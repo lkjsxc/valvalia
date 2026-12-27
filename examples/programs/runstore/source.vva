@@ -1,0 +1,29 @@
+// Rows borrow either one immutable image or an entry in an owned buffer.
+pub struct Row<'a> {
+    pub key: &'a [u8],
+    pub value: &'a [u8],
+    pub deleted: bool,
+}
+
+pub trait Sorted {
+    fn len(&self) -> usize;
+    fn row(&self, index: usize) -> Row<'_>;
+}
+
+pub fn lower<S: Sorted>(source: &S, key: &[u8]) -> usize {
+    let mut lo = 0usize;
+    let mut hi = source.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if source.row(mid).key < key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+pub fn valid_key(key: &[u8]) -> bool {
+    !key.is_empty() && key.len() <= 32 && key.iter().all(|b| *b < 128)
+}

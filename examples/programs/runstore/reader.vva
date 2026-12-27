@@ -1,0 +1,126 @@
+use crate::source::{Row, Sorted, valid_key};
+use crate::buffer::Buffer;
+
+pub const CAP: usize = 131072;
+pub const RUNS: usize = 8;
+
+#[derive(Debug)]
+pub enum Fault {
+    Limit,
+    Short,
+    Magic,
+    Version,
+    Length,
+    Offset,
+    Count,
+    Tag,
+    Key,
+    Order,
+    Value,
+    Trailing,
+}
+
+pub struct Corruption {
+    pub at: usize,
+    pub fault: Fault,
+}
+
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    index: usize,
+    count: usize,
+}
+
+pub enum Run<'a> {
+    File(Reader<'a>),
+    Memory(Buffer),
+}
+
+impl<'a> Sorted for Run<'a> {
+    fn len(&self) -> usize {
+        match self {
+            Run::File(view) => view.len(),
+            Run::Memory(buffer) => buffer.len(),
+        }
+    }
+
+    fn row(&self, i: usize) -> Row<'_> {
+        match self {
+            Run::File(view) => view.row(i),
+            Run::Memory(buffer) => buffer.row(i),
+        }
+    }
+}
+
+fn word(data: &[u8], at: usize) -> usize {
+    u32::from_le_bytes([data[at], data[at+1], data[at+2], data[at+3]]) as usize
+}
+
+fn short(data: &[u8], at: usize) -> usize {
+    u16::from_le_bytes([data[at], data[at+1]]) as usize
+}
+
+impl<'a> Sorted for Reader<'a> {
+    fn len(&self) -> usize { self.count }
+
+    fn row(&self, i: usize) -> Row<'_> {
+        let bytes = self.bytes;
+        let at = word(bytes, self.index + 4 * i);
+        let start = at + 4;
+        let mid = start + bytes[at+1] as usize;
+        let end = mid + short(bytes, at+2);
+        Row { key: &bytes[start..mid], value: &bytes[mid..end], deleted: bytes[at] == 1 }
+    }
+}
+
+// Only this module can construct a Reader. Reconstruct every boundary from
+// lengths, then compare the stored offsets with the exact running position.
+fn validate_run(view: &Reader<'_>) -> Result<usize, Corruption> {
+    let data = view.bytes;
+    let mut cursor = view.index + 4 * view.count;
+    for i in 0..view.count {
+        let slot = view.index + 4 * i;
+        if word(data, slot) != cursor { return Err(Corruption { at: slot, fault: Fault::Offset }); }
+        if data.len() - cursor < 4 { return Err(Corruption { at: cursor, fault: Fault::Short }); }
+
+        let tag = data[cursor];
+        let k = data[cursor+1] as usize;
+        let v = short(data, cursor+2);
+        if tag > 1 { return Err(Corruption { at: cursor, fault: Fault::Tag }); }
+        if k == 0 || k > 32 { return Err(Corruption { at: cursor+1, fault: Fault::Key }); }
+        if v > 256 || (tag == 1 && v != 0) { return Err(Corruption { at: cursor+2, fault: Fault::Value }); }
+        let end = cursor + 4 + k + v;
+        if end > data.len() { return Err(Corruption { at: data.len(), fault: Fault::Short }); }
+
+        let key = view.row(i).key;
+        if !valid_key(key) { return Err(Corruption { at: cursor+4, fault: Fault::Key }); }
+        if i > 0 && view.row(i-1).key >= key { return Err(Corruption { at: cursor+4, fault: Fault::Order }); }
+        cursor = end;
+    }
+    Ok(cursor)
+}
+
+pub fn decode<'a>(data: &'a [u8]) -> Result<Vec<Run<'a>>, Corruption> {
+    if data.len() > CAP { return Err(Corruption { at: CAP, fault: Fault::Limit }); }
+    if data.len() < 12 { return Err(Corruption { at: data.len(), fault: Fault::Short }); }
+    if &data[..4] != b"RSTR" { return Err(Corruption { at: 0, fault: Fault::Magic }); }
+    if short(data, 4) != 1 { return Err(Corruption { at: 4, fault: Fault::Version }); }
+    let n = short(data, 6);
+    if n > RUNS { return Err(Corruption { at: 6, fault: Fault::Count }); }
+    if word(data, 8) != data.len() { return Err(Corruption { at: 8, fault: Fault::Length }); }
+
+    let mut cursor = 12 + 8 * n;
+    if cursor > data.len() { return Err(Corruption { at: data.len(), fault: Fault::Short }); }
+    let mut runs = Vec::new();
+    for i in 0..n {
+        let slot = 12 + 8 * i;
+        if word(data, slot) != cursor { return Err(Corruption { at: slot, fault: Fault::Offset }); }
+        let count = word(data, slot+4);
+        if count == 0 || count > (data.len() - cursor) / 4 { return Err(Corruption { at: slot+4, fault: Fault::Count }); }
+        let view = Reader { bytes: data, index: cursor, count };
+        cursor = validate_run(&view)?;
+        runs.push(Run::File(view));
+    }
+    if cursor != data.len() { return Err(Corruption { at: cursor, fault: Fault::Trailing }); }
+    Ok(runs)
+}

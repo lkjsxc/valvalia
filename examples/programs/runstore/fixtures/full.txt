@@ -1,0 +1,10 @@
+open mixed.bin
+range 00 7f
+get 61
+get 62
+put 61 -
+delete 63
+put 65 00ff
+compact 0 3
+range 00 7f
+save

@@ -1,0 +1,4 @@
+open partial.bin
+get 6b
+range 61 7f
+save

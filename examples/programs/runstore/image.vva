@@ -1,0 +1,60 @@
+use std::antivalue::{Draft, Le, Hole};
+use crate::source::Sorted;
+use crate::reader::{Run, CAP};
+
+// A fixed-size directory precedes the variable-size index and record areas.
+// The index is relative to the start of the image, just like the directory.
+fn write_run<S: Sorted>(draft: &mut Draft, run: &S) {
+    let mut offset = draft.len() + 4 * run.len();
+    for i in 0..run.len() {
+        draft.put(Le(offset as u32));
+        let row = run.row(i);
+        offset += 4 + row.key.len() + row.value.len();
+    }
+    for i in 0..run.len() {
+        let row = run.row(i);
+        draft.put(Le(row.deleted as u8));
+        draft.put(Le(row.key.len() as u8));
+        draft.put(Le(row.value.len() as u16));
+        draft.write(row.key);
+        draft.write(row.value);
+    }
+}
+
+// A loaded image plus one batch may exceed CAP. Settle every ticket even
+// on that path and discard the entire failed draft, leaving all runs live.
+pub fn encode(runs: &[Run<'_>]) -> Option<Vec<u8>> {
+    let mut draft = Draft::new();
+    draft.write(b"RSTR");
+    draft.put(Le(1u16));
+    draft.put(Le(runs.len() as u16));
+    let (length, size) = draft.later::<Le<u32>>();
+    draft.place(length);
+    let mut holes: Vec<Hole<Le<u32>>> = Vec::new();
+    for run in runs {
+        let (start, hole) = draft.later::<Le<u32>>();
+        draft.place(start);
+        holes.push(hole);
+        draft.put(Le(run.len() as u32));
+    }
+
+    let mut offsets = Vec::new();
+    for run in runs {
+        offsets.push(draft.len() as u32);
+        write_run(&mut draft, run);
+    }
+    let end = draft.len();
+    while let Some(hole) = holes.pop() {
+        if end > CAP {
+            hole.give_up(&mut draft);
+        } else {
+            hole.fill(&mut draft, Le(offsets.pop().unwrap()));
+        }
+    }
+    if end > CAP {
+        size.give_up(&mut draft);
+    } else {
+        size.fill(&mut draft, Le(end as u32));
+    }
+    draft.finish()
+}

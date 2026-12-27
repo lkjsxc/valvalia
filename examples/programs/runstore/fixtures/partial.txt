@@ -1,0 +1,11 @@
+new
+put 6b 6f6c64
+flush
+delete 6b
+flush
+put 7a 6f74686572
+flush
+compact 1 3
+get 6b
+range 61 7f
+save
