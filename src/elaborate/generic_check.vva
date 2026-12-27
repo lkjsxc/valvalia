@@ -2259,10 +2259,11 @@ impl super::Builder<'_, '_> {
     fn method_argument(
         &mut self,
         argument: usize,
+        later: &[a::ExprId],
         ty: a::TypeId,
         application: &BTreeMap<String, usize>,
         substitutions: &mut BTreeMap<String, usize>,
-    ) -> Result<usize> {
+    ) -> Result<(usize, Option<Receiver>)> {
         let mut expected = self.compiler.resolve(ty, substitutions).ok();
         let written = expected.is_none() && self.declared_reference_shape(ty, substitutions);
         if written {
@@ -2286,15 +2287,16 @@ impl super::Builder<'_, '_> {
                 }
             }
         }
-        let mut value = self.expr(argument, expected)?;
+        let (mut value, reserved) = self.argument(argument, expected, later.to_vec())?;
         self.infer_argument(argument, ty, value.1, substitutions)?;
+        if reserved.is_some() { return Ok((value.0, reserved)); }
         // The operand can complete a box or reference to an erased type.
         if expected.is_none() || written {
             let parameter = self.compiler.resolve(ty, substitutions).ok();
             let span = self.compiler.source.exprs[argument].span;
             if parameter != expected { value = self.coerce_operand(value, parameter, None, (argument, Walk::Late), span)?; }
         }
-        Ok(value.0)
+        Ok((value.0, None))
     }
 
     pub(super) fn source_method_with_application(
@@ -2354,11 +2356,15 @@ impl super::Builder<'_, '_> {
             ));
         };
         let mut values = vec![0usize];
+        let mut waiting: Vec<(usize, Receiver)> = Vec::new();
         for index in 0..args.len() {
             let ty = definition.params[index + 1].ty;
-            values.push(self.method_argument(args[index], ty, &application, &mut substitutions)?);
+            let (value, reserved) = self.method_argument(args[index], &args[index + 1usize..], ty, &application, &mut substitutions)?;
+            if let Some(receiver) = reserved { waiting.push((index + 1usize, receiver)); }
+            values.push(value);
         }
         values[0] = self.claim_receiver(receiver, span.line)?;
+        for (at, receiver) in waiting { values[at] = self.claim_receiver(receiver, span.line)?; }
         // The solved application proves candidate eligibility, but does not
         // turn an inferred reference argument into an authored coercion site.
         // Evaluate with the receiver/preceding arguments first, then complete
@@ -2497,12 +2503,16 @@ impl super::Builder<'_, '_> {
             _ => Receiver::value(self.read(target.clone(), span.line)?.0),
         };
         let mut values = vec![0usize];
+        let mut waiting: Vec<(usize, Receiver)> = Vec::new();
         let solved: BTreeMap<String, usize> = BTreeMap::new();
         for index in 0..args.len() {
             let ty = function.params[index + 1].ty;
-            values.push(self.method_argument(args[index], ty, &solved, &mut substitutions)?);
+            let (value, reserved) = self.method_argument(args[index], &args[index + 1usize..], ty, &solved, &mut substitutions)?;
+            if let Some(receiver) = reserved { waiting.push((index + 1usize, receiver)); }
+            values.push(value);
         }
         values[0] = self.claim_receiver(receiver, span.line)?;
+        for (at, receiver) in waiting { values[at] = self.claim_receiver(receiver, span.line)?; }
         let called = self.compiler.instantiate(index, substitutions.clone())?;
         self.compiler.contracts.as_mut().unwrap().methods.insert(
             called,

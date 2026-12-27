@@ -1,0 +1,13 @@
+// expect: value 9709071
+// A later argument points the passed variable elsewhere and reads the new referent. The call keeps the old one.
+struct W<'a> { v: &'a mut [i64] }
+fn g(v: &mut [i64], x: i64) -> i64 { v[0] += x; v[0] }
+fn local<'a>(mut v: &'a mut [i64], o: &'a mut [i64]) -> i64 { let r = g(v, { v = o; v[1] }); r * 10 + v[0] }
+fn field<'a>(mut w: W<'a>, o: &'a mut [i64]) -> i64 { let r = g(w.v, { w.v = o; w.v[1] }); r * 10 + w.v[0] }
+pub fn probe() -> i64 {
+    let mut a = [1i64, 2]; let mut b = [7i64, 8];
+    let r = local(&mut a, &mut b); let first = r * 10000 + a[0] * 100 + b[0];
+    let mut c = [1i64, 2]; let mut d = [7i64, 8];
+    let s = field(W { v: &mut c }, &mut d); let second = s * 10000 + c[0] * 100 + d[0];
+    first * 10 + (if first == second { 1 } else { 0 })
+}

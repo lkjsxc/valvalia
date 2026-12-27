@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// As passed_reference.vva, but a written `&mut` is exclusive at once.
+fn g(v: &mut Vec<i64>, x: i64) -> i64 { v.push(x); x }
+fn f(v: &mut Vec<i64>) -> i64 { g(&mut *v, v[0]) }
+pub fn probe() -> i64 { let mut v = vec![4i64]; f(&mut v) }

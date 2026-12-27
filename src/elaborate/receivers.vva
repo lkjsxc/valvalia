@@ -16,6 +16,9 @@ use std::collections::BTreeSet;
 pub(super) struct Receiver { borrowed: usize, held: Vec<usize>, exclusive: Option<ir::Place> }
 impl Receiver {
     pub(super) fn value(local: usize) -> Self { Receiver { borrowed: local, held: Vec::new(), exclusive: None } }
+    pub(super) fn local(&self) -> usize { self.borrowed }
+    /// Whether the exclusive borrow is still to be made.
+    pub(super) fn waits(&self) -> bool { self.exclusive.is_some() }
 }
 
 impl Builder<'_, '_> {
@@ -23,6 +26,40 @@ impl Builder<'_, '_> {
         let read = mutable && args.iter().any(|argument| self.reads_receiver(*argument, &target));
         if !read { return Ok(Receiver::value(self.borrow(target, mutable, line)?.0)); }
         self.share_until_claimed(target, line)
+    }
+
+    /// Evaluate an argument that others follow. A variable or field of type `&mut T`
+    /// is reborrowed for the call, and as for a receiver that borrow begins at the
+    /// call if a later argument reads it: `g(v, v[0])`. A written `&mut` begins at once.
+    /// The caller claims a reserved argument after the last one.
+    pub(super) fn argument(&mut self, id: a::ExprId, expected: Option<usize>, later: Vec<a::ExprId>)
+        -> Result<((usize, usize), Option<Receiver>)> {
+        self.reserving = if later.is_empty() { None } else { Some((id, later)) };
+        let value = self.expr(id, expected)?;
+        self.reserving = None;
+        Ok((value, self.reserved.take()))
+    }
+
+    /// A later argument may point the variable elsewhere and read the new referent:
+    /// `g(v, { v = o; v[0] })`. The call keeps the old one, so that borrow begins at once.
+    pub(super) fn reserve_passed(&mut self, target: ir::Place, later: &[a::ExprId], line: usize) -> Result<Receiver> {
+        if later.iter().any(|argument| self.assigns_path(*argument, &target)) {
+            return Ok(Receiver::value(self.borrow(target, true, line)?.0));
+        }
+        self.reserve_receiver(target, true, later, line)
+    }
+
+    /// The arguments of a call whose parameter types are known.
+    pub(super) fn typed_arguments(&mut self, args: &[a::ExprId], types: &[usize], line: usize) -> Result<Vec<usize>> {
+        let mut values: Vec<usize> = Vec::new();
+        let mut waiting: Vec<(usize, Receiver)> = Vec::new();
+        for at in 0..args.len() {
+            let (value, reserved) = self.argument(args[at], Some(types[at]), args[at + 1usize..].to_vec())?;
+            if let Some(receiver) = reserved { waiting.push((at, receiver)); }
+            values.push(value.0);
+        }
+        for (at, receiver) in waiting { values[at] = self.claim_receiver(receiver, line)?; }
+        Ok(values)
     }
 
     /// Reserve the destination of a compound assignment. The operand may read it, also
