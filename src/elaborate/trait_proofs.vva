@@ -97,8 +97,7 @@ impl Compiler<'_> {
             self.source.traits[index].associated.iter().any(|item: &a::AssociatedType| item.generics.is_empty()));
         if !named {
             for (bound, ty, environment) in &declared {
-                let span = self.source.types[*bound].span;
-                self.check_type_bound(*ty, *bound, environment, span)?;
+                self.check_declared_bound(goal, *ty, *bound, environment)?;
             }
             declared.clear();
         }
@@ -115,7 +114,7 @@ impl Compiler<'_> {
         let associated = self.implementation_associated(witness.implementation, witness.substitutions.clone())?;
         let proved = self.trait_proofs.as_ref().unwrap().proved.clone();
         self.trait_proofs.as_mut().unwrap().projections.insert(goal.clone(), associated.clone());
-        let mut checked = self.check_declared_bounds(declared, &associated);
+        let mut checked = self.check_declared_bounds(goal, declared, &associated);
         if checked.is_ok() { checked = self.check_where_predicates(&predicates, &witness.substitutions); }
         if checked.is_ok() {
             let environment = self.trait_environment(goal.ty, &goal.bound);
@@ -130,14 +129,43 @@ impl Compiler<'_> {
 
     /// The bounds that a trait puts on itself and on its parameters. They can
     /// name the types that the implementation gives its associated types.
-    fn check_declared_bounds(&mut self, bounds: Vec<(a::TypeId, usize, BTreeMap<String, usize>)>,
+    fn check_declared_bounds(&mut self, goal: &Goal, bounds: Vec<(a::TypeId, usize, BTreeMap<String, usize>)>,
         associated: &BTreeMap<String, usize>) -> Result<()> {
         for (bound, ty, mut environment) in bounds {
             for (name, value) in associated { environment.insert(format!("Self::{name}"), *value); }
-            let span = self.source.types[bound].span;
-            self.check_type_bound(ty, bound, &environment, span)?;
+            self.check_declared_bound(goal, ty, bound, &environment)?;
         }
         Ok(())
+    }
+
+    fn check_declared_bound(&mut self, goal: &Goal, ty: usize, bound: a::TypeId,
+        environment: &BTreeMap<String, usize>) -> Result<()> {
+        let span = self.source.types[bound].span;
+        let checked = self.check_type_bound(ty, bound, environment, span);
+        if checked.is_ok() { return checked; }
+        let Some(identity) = self.static_parent(goal, ty, bound, environment)? else { return checked; };
+        if self.satisfies_identity(ty, &identity) { Ok(()) } else { checked }
+    }
+
+    /// `IndexMut<&'static K>` needs its parent `Index<Idx>` for `&'static K` only.
+    fn static_parent(&mut self, goal: &Goal, ty: usize, bound: a::TypeId,
+        environment: &BTreeMap<String, usize>) -> Result<Option<TraitIdentity>> {
+        let (Some(owner), Some(given)) = (goal.bound.declaration(), goal.bound.region().cloned()) else { return Ok(None); };
+        if given.region != a::TraitRegion::Static { return Ok(None); }
+        let node = self.source.types[bound].clone();
+        let a::Type::Path(path) = node.kind else { return Ok(None); };
+        if !path.bindings.is_empty() { return Ok(None); }
+        let parameter = self.source.traits[owner].generics[given.position].name.clone();
+        let mut found = None;
+        for (index, argument) in path.args.iter().enumerate() {
+            let a::Type::Path(written) = &self.source.types[*argument].kind else { continue; };
+            if found.is_none() && written.name == parameter && written.args.is_empty() { found = Some(index); }
+        }
+        let Some(position) = found else { return Ok(None); };
+        let TraitIdentity::Applied(parent, arguments, None) = self.trait_identity(ty, &path, environment, node.span)?
+            else { return Ok(None); };
+        let region = crate::generics::trait_regions::Argument { position, region: a::TraitRegion::Static };
+        Ok(Some(TraitIdentity::Applied(parent, arguments, Some(region))))
     }
 
     fn prove_identity(

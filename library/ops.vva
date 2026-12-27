@@ -315,6 +315,13 @@ pub trait Index<Idx> {
 pub fn __valvalia_index<'a, T: ?Sized + Index<I>, I>(value: &'a T, index: I) -> &'a T::Output {
     value.index(index)
 }
+/// The exclusive counterpart, for a place that is written or borrowed exclusively.
+pub trait IndexMut<Idx>: Index<Idx> {
+    fn index_mut(&mut self, index: Idx) -> &mut Self::Output;
+}
+pub fn __valvalia_index_mut<'a, T: ?Sized + IndexMut<I>, I>(value: &'a mut T, index: I) -> &'a mut <T as Index<I>>::Output {
+    value.index_mut(index)
+}
 
 impl AddAssign for f32 {
     fn add_assign(&mut self, rhs: f32) { *self = *self + rhs; }

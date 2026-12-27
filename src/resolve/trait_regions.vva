@@ -96,9 +96,10 @@ fn standard_operator(source: &Program, owner: usize, position: usize) -> bool {
     // the call's returned origins through the ordinary loan checker. A compound
     // method returns unit, so its borrowed RHS cannot reach a result. All keep
     // their standard Sized supertrait and `Rhs = Self` default. The view that
-    // Index returns belongs to its receiver, never to the index.
+    // Index returns belongs to its receiver, never to the index. IndexMut hands
+    // its key on to its supertrait Index.
     declaration.module == "$std::ops" && position == 0usize
-        && (crate::names::binary_trait(&declaration.name) || declaration.name == "Index")
+        && (crate::names::binary_trait(&declaration.name) || matches!(declaration.name.as_str(), "Index" | "IndexMut"))
 }
 
 /// Sized adds no members and no lifetimes to a trait.
@@ -390,6 +391,13 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                     "named trait argument lifetime requires a function bound or implementation header"));
             };
             check_trait(source, owner, position, node.span)?;
+            // The bound on Index that follows from this one names no lifetime,
+            // so it must hold for each.
+            if header.is_none() && !calls.contains(&id) && region != TraitRegion::Fresh
+                && source.traits[owner].module == "$std::ops" && source.traits[owner].name == "IndexMut" {
+                return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
+                    "a bound on IndexMut takes a reference key for every lifetime, as in for<'k> IndexMut<&'k Key>"));
+            }
             if let Some(index) = header {
                 check_impl(source, index, owner, position, lifetime, argument.span, &mut annotations)?;
             }

@@ -73,22 +73,28 @@ impl Builder<'_, '_> {
             if self.function.locals[local].name == "$constant" {
                 self.function.locals[local].name = "$".to_string();
             }
-            let Some(instruction) = self.range_borrows.get(&local).copied() else {
-                continue;
-            };
-            // A call of `deref` becomes one of `deref_mut`, now that the
-            // method behind it is known to need the target exclusively.
+            let made = self.range_borrows.get(&local).copied();
+            let Some(instruction) = made else { continue; };
+            // A call of `deref` becomes one of `deref_mut`, and one of `index`
+            // one of `index_mut`, now that the target is needed exclusively.
             let called = match &self.function.body[instruction].op {
-                ir::Op::Call { args, .. } => Some(args[0usize]),
+                ir::Op::Call { args, .. } => Some((args[0usize], args[args.len() - 1usize])),
                 _ => None,
             };
-            if let Some(input) = called {
+            if let Some((input, key)) = called {
                 let Some(receiver) = self.compiler.pointee(self.ty(input)) else { unreachable!() };
                 if matches!(self.compiler.types[self.ty(local)].kind, ir::TypeKind::Ref { mutable: true, .. }) { continue; }
                 if self.compiler.pointee(self.ty(local)).is_some_and(|inner| matches!(self.compiler.types[inner].kind, ir::TypeKind::Str)) {
                     return Err(err(span, "E_UNSUPPORTED", "mutable text views are not implemented"));
                 }
-                let exclusive = self.compiler.deref_mut_instance(receiver, span)?;
+                let indexed = self.index_calls.get(&local).copied();
+                let exclusive = match indexed {
+                    Some(expression) => {
+                        let key = self.ty(key);
+                        self.index_mut_instance(instruction, receiver, key, expression, span)?
+                    }
+                    None => self.compiler.deref_mut_instance(receiver, span)?,
+                };
                 self.function.locals[local].ty = self.compiler.functions[exclusive].result;
                 if let ir::Op::Call { function, .. } = &mut self.function.body[instruction].op { *function = exclusive; }
                 pending.push(input);

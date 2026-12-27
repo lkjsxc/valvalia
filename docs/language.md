@@ -2601,7 +2601,13 @@ Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The standard `Add` contract permits an associated `Output`
 with a checked return origin; `AddAssign` returns unit. `Index` can take a
 reference too, as in `impl Index<&Key> for Shelf`: the view it returns borrows the
-receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)). Other regional contracts refuse region-dependent
+receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)).
+An element that is written or borrowed exclusively goes through `IndexMut`, which borrows
+the receiver before it evaluates the key ([case](../tests/conformance/operator_traits/index_mut.vva),
+[refusal](../tests/conformance/operator_traits/reject_index_mut_receiver_read.vva)). It can
+take fewer keys than `Index`, such as only `&'static Key`
+([case](../tests/conformance/operator_traits/index_mut_static_key.vva)). A bound on
+`IndexMut` with a reference key has to hold for every lifetime, `for<'k> IndexMut<&'k Key>`. Other regional contracts refuse region-dependent
 results and associated members. Supertraits, implementation prerequisites
 requiring region substitution, other tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
@@ -3063,7 +3069,7 @@ takes values, not references, and `extract_if` is missing.
 front/back push and pop, checked access, reserve/capacity, clear, truncate,
 append, [`insert` and `remove`](../tests/conformance/library_slice4/deque_edit.vva)
 at any position (moving the shorter side; `insert` panics past the length and
-`remove` returns None), `retain`/`retain_mut` (refused elements drop after the last call), `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`,
+`remove` returns None), `retain`/`retain_mut` (refused elements drop after the last call), `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`, `IndexMut<usize>`,
 shared, [exclusive](../tests/conformance/deque_items/iter_mut.vva) and owning iteration,
 [`extend` and `collect`](../tests/conformance/deque_items/extend_collect.vva), Clone, Default and
 conversion from Vec, also as `VecDeque::from(vec)`. `iter_mut` first moves a ring that
@@ -3443,7 +3449,7 @@ when that default applies, lowering requires a receiver or key annotation rather
 than choosing an implementation from the sequence default. Other missing
 Index implementations name the receiver in the refusal. Range syntax keeps the
 existing built-in view rules; nominal range indexing remains unsupported.
-`IndexMut` is not provided; use `get_mut` or an entry method. No hash-table
+As in Rust, no map implements `IndexMut`; use `get_mut` or an entry method. No hash-table
 operation adds checker authority.
 
 ### Borrowed formatting arguments

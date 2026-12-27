@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+// Reading takes any key, writing only one that lives for 'static.
+use std::ops::{Index, IndexMut};
+struct Key(usize);
+struct Shelf(Vec<usize>);
+impl<'k> Index<&'k Key> for Shelf { type Output = usize; fn index(&self, key: &'k Key) -> &usize { &self.0[key.0] } }
+impl IndexMut<&'static Key> for Shelf { fn index_mut(&mut self, key: &'static Key) -> &mut usize { &mut self.0[key.0] } }
+pub fn probe() -> usize { let mut shelf = Shelf(vec![4]); let key = Key(shelf.0.len() - 1); shelf[&key] = 3; 0 }

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// The receiver of index_mut is borrowed exclusively before the key is evaluated.
+use std::ops::{Index, IndexMut};
+struct Pair([usize; 2]);
+impl Index<usize> for Pair { type Output = usize; fn index(&self, at: usize) -> &usize { &self.0[at] } }
+impl IndexMut<usize> for Pair { fn index_mut(&mut self, at: usize) -> &mut usize { &mut self.0[at] } }
+pub fn probe() -> usize { let mut pair = Pair([1, 0]); pair[pair[1]] = 4; pair[0] }
