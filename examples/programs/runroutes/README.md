@@ -22,15 +22,17 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 25 for snapshots, routing, comparison, publication,
+stage number from 1 to 26 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
 publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
-are local test limits.
+are local test limits. Use `--stage N` for one checkpoint plus three
+route cases (ordinary capture, UTF-8 basename and empty segment).
+Checkpoint 26 checks inventory and the missing-case control.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 26
 ```
 
 ## Snapshot
