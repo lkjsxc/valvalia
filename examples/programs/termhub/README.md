@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 50
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 50
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 51
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 51
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 50). Both run three fixed cases first,
+`--stage N` for one stage (1 to 51). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -150,6 +150,7 @@ selection, including the refusal of an incomplete result set.
 48. Measure fixed width transcript exports at 32 and 320 frames.
 49. Time lookup, clipping, copying and receipt insertion with the clock grant.
 50. Compare linear receipt scans with a monotone stream check.
+51. Retime increasing page starts on both scales and on shorter frames.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -609,3 +610,8 @@ count from 1 to 320 and writes elapsed nanoseconds and every u64 position.
 The checker compares a scan with a last-position check for strictly
 increasing inputs only. These are offline fixtures. Keep the full peer
 lookup for duplicate and changed bytes at arbitrary positions.
+
+Checkpoint 51 repeats the phase clocks at both scales and with 320
+short frames. Its local [ordered variant](fixtures/ordered.vva) accepts
+only increasing page starts. It is valid for this traversal. It cannot
+classify replayed requests. No change to the peer or live hub is needed.

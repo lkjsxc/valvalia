@@ -733,6 +733,7 @@ STAGES = (
     'scale',  # 48
     'phases',  # 49
     'reduced',  # 50
+    'prediction',  # 51
 )
 
 
@@ -768,6 +769,7 @@ def inventory():
         scale
         phases
         reduced
+        prediction
     """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
@@ -952,6 +954,9 @@ def run_case(name, engine):
     elif name == 'reduced':
         from specimen_check import reduced
         reduced(engine)
+    elif name == 'prediction':
+        from specimen_check import prediction
+        prediction(engine)
     else:
         raise AssertionError(name)
 

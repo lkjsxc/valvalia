@@ -290,3 +290,26 @@ def reduced(engine):
                     assert answer[8:] == expected
                     print('reduce', engine, variant, count, i, int.from_bytes(answer[:8], 'little'),
                           ns, rss, flush=True)
+
+
+def prediction(engine):
+    import struct
+    for variant in ('linear', 'ordered'):
+        with tempfile.TemporaryDirectory(dir=TARGET) as d:
+            root = Path(d)
+            source = stage(root, 'work.vva', 'page.vva', 'ordered.vva')
+            if variant == 'ordered':
+                text = source.read_text().replace('use receipt_set::ReceiptSet;',
+                                                  'mod ordered;\nuse ordered::Ordered;')
+                text = text.replace('ReceiptSet<Page>', 'Ordered').replace('ReceiptSet::<Page>', 'Ordered')
+                source.write_text(text)
+            instrument(source)
+            cmd = build(engine, source, True)
+            for count, width in ((32, 16), (320, 16), (320, 4)):
+                data, expected = transcript(count, width)
+                for i in range(4):
+                    answer, ns, rss = timed(cmd, data, root)
+                    assert answer[32:] == expected
+                    values = struct.unpack('<4Q', answer[:32])
+                    print('retime', engine, variant, count, width, i, values[3], sum(values),
+                          ns, rss, flush=True)
