@@ -1216,10 +1216,43 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 15
 
 
+    def stage16(self):
+        raw = bytes(range(256)) * 4
+        src, model = self.pack({"a": raw})
+        src, model = self.compact(src, model, 8, [])
+        new, after = self.edit(src, model, "write a 255 0102", "truncate a 768",
+                               "snapshot keep", "write a 600 42")
+        base = (src / IMAGE).read_bytes()
+        target = (new / IMAGE).read_bytes()
+        (src / "next.img").write_bytes(target)
+        wire = Wire(target, after)
+        prefix, pool = target[:wire.base], target[wire.base:]
+        head = struct.pack("<4sIII", b"RUN1", len(base), len(prefix), 2) + base + prefix
+        first = struct.pack("<II", 0, 2) + pool[:512]
+        last = struct.pack("<II", 3, 4) + pool[768:1024]
+        stream = head + first + last
+        self.invoke(src, "delta", stream)
+        runs = src / "runs"
+        runs.write_bytes(stream)
+        result = self.invoke(src, "replay", b"ok 3\n", True)
+        assert (result / IMAGE).read_bytes() == target
+        self.verify_roots(result, after)
+        other, other_model = self.pack({"a": b"!" + raw[1:]})
+        wrong, _ = self.compact(other, other_model, 8, [])
+        shutil.copyfile(runs, wrong / "runs")
+        self.invoke(wrong, "replay", b"error delta-base 4 0\n")
+        for data, error in [(head + first + first, "delta-run 1"),
+                            (stream[:-1], f"short-field {len(stream)-256}"),
+                            (stream+b"x", f"delta-trailing {len(stream)}")]:
+            runs.write_bytes(data)
+            self.invoke(src, "replay", f"error {error} 0\n".encode())
+        self.completed = 16
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 16), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 17), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

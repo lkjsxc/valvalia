@@ -1,3 +1,4 @@
+mod delta;
 mod compare;
 mod mend;
 mod scrub;
@@ -128,6 +129,18 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         let mut file = io(source.open("reference"), "reference")?;
         let bytes = import::read_file(&mut file, LIMIT)?;
         return compare::dense(&image.catalog, &store, words[1], words[2], &bytes);
+    }
+    if words[0] == "delta" && words.len() == 1 {
+        let mut other = io(source.open("next.img"), "target")?;
+        let target = import::read_file(&mut other, delta::IMAGE_MAX)?;
+        return delta::send(&bytes, &image, &target);
+    }
+    if words[0] == "replay" && words.len() == 1 {
+        let mut file = io(source.open("runs"), "runs")?;
+        let stream = import::read_file(&mut file, delta::MAX)?;
+        let result = delta::apply(&bytes, &image, &stream)?;
+        publish::write(dest, &result)?;
+        return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
     }
     if words[0] == "changes" && words.len() == 3 {
         return change::send(&image.catalog, &store, words[1], words[2]);

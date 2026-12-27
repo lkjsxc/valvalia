@@ -400,6 +400,22 @@ selects borrowed bytes or a borrowed range with its allocation flag.
 The [lifetime fixture](fixtures/family.vva) keeps the dense reader alive
 while its slices are used.
 
+## Physical deltas
+
+`delta` compares source/tree.img with source/next.img, checked images with
+the same format and capacity and successive generations. Save stdout as
+`runs` in source. `replay` checks the exact base and publishes to empty dest.
+An unchanged zero page may still change ownership through the new prefix.
+
+RUN1 contains the four magic bytes, three little-endian u32 counts for base
+bytes, target prefix bytes and runs, then the entire base and target prefix
+through metadata. Each run has a u32 start and exclusive end slot followed
+by whole pages. Changed pages form maximal increasing intervals, including
+cleared free slots. The full preimage costs space and exposes old bytes.
+Transfers are buffered up to twice the image cap plus 16 and eight bytes
+per pool slot. Truncation, overlaps, adjacent or unchanged runs and extra
+bytes fail before publication.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -407,10 +423,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 15.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 16.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 15
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 16
 done
 ```
