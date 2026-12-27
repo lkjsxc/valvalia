@@ -1,0 +1,47 @@
+use std::marker::Invariant;
+
+pub const LAST: usize = 2879;
+
+#[derive(Clone, Copy)]
+pub sealed struct Minute { value: usize }
+
+impl Invariant for Minute {
+    fn holds(&self) -> bool { self.value <= 2879usize }
+}
+
+impl Minute {
+    pub fn parse(word: &str) -> Result<Self, Fault> {
+        let value = word.parse::<usize>().map_err(|_| Fault::Time)?;
+        if value > LAST {
+            return Err(Fault::Time);
+        }
+        Ok(Self { value })
+    }
+
+    pub fn read(&self) -> usize { self.value }
+}
+
+#[derive(Clone, Copy)]
+pub enum Fault {
+    Syntax,
+    Time,
+    Order,
+    Name,
+    Limit,
+    Cancelled,
+    Search,
+}
+
+impl Fault {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Fault::Syntax => "syntax",
+            Fault::Time => "time",
+            Fault::Order => "order",
+            Fault::Name => "name",
+            Fault::Limit => "limit",
+            Fault::Cancelled => "cancelled",
+            Fault::Search => "search",
+        }
+    }
+}

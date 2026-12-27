@@ -1,0 +1,93 @@
+use crate::table::Table;
+use crate::parse::Query;
+
+#[derive(Clone, Copy)]
+pub struct Leg {
+    pub trip: usize,
+    pub board: usize,
+    pub alight: usize,
+}
+
+impl Leg {
+    fn less(&self, table: &Table, other: Leg) -> bool {
+        if self.trip != other.trip {
+            return table.trip_name(self.trip) < table.trip_name(other.trip);
+        }
+        if self.board != other.board {
+            return self.board < other.board;
+        }
+        self.alight < other.alight
+    }
+}
+
+pub struct Route {
+    pub legs: Vec<Leg>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Label {
+    pub leg: Leg,
+    pub arrival: usize,
+    pub boardings: usize,
+    pub prev: Option<usize>,
+}
+
+impl Label {
+    // Only compare candidates for the same arrival event here, or
+    // destination labels after comparing arrival times.
+    pub fn preferred(&self, table: &Table, arena: &[Label], other: Label) -> bool {
+        if self.boardings != other.boardings {
+            return self.boardings < other.boardings;
+        }
+        // Walk backwards. Each earlier difference supersedes the later
+        // decision. Shared prefixes need no further comparisons.
+        let mut left = *self;
+        let mut right = other;
+        let mut less = false;
+        loop {
+            if left.leg.less(table, right.leg) {
+                less = true;
+            } else if right.leg.less(table, left.leg) {
+                less = false;
+            }
+            if left.prev == right.prev {
+                return less;
+            }
+            left = arena[left.prev.unwrap()];
+            right = arena[right.prev.unwrap()];
+        }
+    }
+}
+
+pub fn recover(arena: &[Label], mut tail: Option<usize>) -> Route {
+    let mut legs = Vec::new();
+    while let Some(id) = tail {
+        let label = arena[id];
+        legs.push(label.leg);
+        tail = label.prev;
+    }
+    legs.reverse();
+    Route { legs }
+}
+
+pub fn winner(q: Query, table: &Table, arena: &[Label], arrivals: &[usize]) -> Option<Route> {
+    if q.start == q.end {
+        return Some(recover(arena, None));
+    }
+    let mut best: Option<usize> = None;
+    for &id in arrivals {
+        if let Some(old) = best {
+            let a = arena[id];
+            let b = arena[old];
+            if a.arrival > b.arrival ||
+                (a.arrival == b.arrival && !a.preferred(table, arena, b)) {
+                continue;
+            }
+        }
+        best = Some(id);
+    }
+    if best.is_none() {
+        return None;
+    }
+    Some(recover(arena, best))
+}

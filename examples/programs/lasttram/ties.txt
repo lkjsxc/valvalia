@@ -1,0 +1,58 @@
+stop S 0
+stop X 0
+stop D 0
+trip A S 0 1 X 3 3
+trip B X 3 3 D 8 8
+trip Z S 2 2 D 8 8
+query S D 0
+cancel Z
+end
+stop S 0
+stop X 0
+stop D 0
+trip Z S 0 1 X 2 2
+trip A S 1 2 X 3 3
+trip Y X 4 4 D 7 7
+trip B X 4 4 D 7 7
+query S D 0
+cancel B
+cancel A
+end
+stop S 9
+stop X 0
+stop D 0
+trip R S 0 0 X 2 2 S 3 3 X 5 6 D 9 9
+trip T X 6 6 D 8 8
+query S D 0
+query S D 1
+query S S 2879
+query D S 8
+query X D 6
+end
+stop S 0
+stop X 0
+stop Y 0
+stop D 0
+trip A S 0 0 X 1 1
+trip B X 1 1 Y 2 2
+trip Z S 1 1 Y 3 3
+trip W Y 4 4 D 8 8
+query S D 0
+delay Z 2
+end
+stop S 0
+stop D 2
+trip Late S 2877 2877 D 2878 2878
+delay Late 1
+query S D 2878
+delay Late 1
+delay Late -1
+delay Late 2880
+cancel missing
+query S D 2880
+query S D -1
+delay Late 0
+cancel Late
+cancel Late
+delay Late 0
+query S D 2878

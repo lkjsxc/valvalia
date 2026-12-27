@@ -1,0 +1,127 @@
+use crate::minute::Fault;
+use crate::parse::Query;
+use crate::route::{Label, Leg, Route, winner};
+use crate::schedule::Schedule;
+use crate::table::{Table, MAX_TRIPS, MAX_CALLS};
+
+const MAX_EDGES: usize = MAX_TRIPS * (MAX_CALLS - 1);
+
+#[derive(Clone, Copy)]
+struct Edge {
+    leg: Leg,
+    source: usize,
+    dest: usize,
+    depart: usize,
+    arrive: usize,
+}
+
+fn departures<S: Schedule>(table: &Table, view: &S, q: Query) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    for (id, trip) in table.trips.iter().enumerate() {
+        if let Some(offset) = view.shift(id) {
+            for (i, pair) in trip.calls.windows(2).enumerate() {
+                let depart = pair[0].departure.read() + offset;
+                if depart >= q.ready.read() {
+                    edges.push(Edge {
+                        leg: Leg { trip: id, board: i, alight: i + 1 },
+                        source: pair[0].stop,
+                        dest: pair[1].stop,
+                        depart,
+                        arrive: pair[1].arrival.read() + offset,
+                    });
+                }
+            }
+        }
+    }
+    // Positive travel means all ways to reach a departure have already
+    // been considered, even with zero dwell or a zero-minute transfer.
+    edges.sort_by_key(|e| e.depart);
+    edges
+}
+
+struct Frontier {
+    arena: Vec<Label>,
+    at_stop: Vec<Vec<usize>>,
+    on_trip: Vec<Vec<Option<usize>>>,
+}
+
+impl Frontier {
+    fn new(table: &Table) -> Self {
+        let mut at_stop = Vec::new();
+        for _ in &table.stops {
+            at_stop.push(Vec::new());
+        }
+        let mut on_trip = Vec::new();
+        for trip in &table.trips {
+            on_trip.push(vec![None; trip.calls.len()]);
+        }
+        Self { at_stop, on_trip, arena: Vec::new() }
+    }
+
+    // A through ride extends its last leg, preserving its predecessor
+    // and boarding index. A passenger changing here pays the stop minimum.
+    fn continuing(&self, edge: Edge) -> Option<Label> {
+        let id = self.on_trip[edge.leg.trip][edge.leg.board]?;
+        let mut label = self.arena[id];
+        label.leg.alight = edge.leg.alight;
+        label.arrival = edge.arrive;
+        Some(label)
+    }
+
+    fn choose(&self, table: &Table, q: Query, edge: Edge) -> Option<Label> {
+        let mut best = self.continuing(edge);
+        if edge.source == q.start {
+            let direct = Label {
+                leg: edge.leg, arrival: edge.arrive, boardings: 1, prev: None,
+            };
+            // A previous visit may have an earlier boarding index.
+            if let Some(old) = best {
+                if old.preferred(table, &self.arena, direct) {
+                    return Some(old);
+                }
+            }
+            return Some(direct);
+        }
+        let transfer = table.stops[edge.source].transfer.read();
+        for &id in &self.at_stop[edge.source] {
+            let prev = self.arena[id];
+            if prev.arrival + transfer > edge.depart {
+                continue;
+            }
+            let candidate = Label {
+                leg: edge.leg,
+                arrival: edge.arrive,
+                boardings: prev.boardings + 1,
+                prev: Some(id),
+            };
+            if let Some(old) = best {
+                if !candidate.preferred(table, &self.arena, old) {
+                    continue;
+                }
+            }
+            best = Some(candidate);
+        }
+        best
+    }
+
+    fn record(&mut self, edge: Edge, label: Label) -> Result<(), Fault> {
+        let id = self.arena.len();
+        if id >= MAX_EDGES {
+            return Err(Fault::Search);
+        }
+        self.arena.push(label);
+        self.at_stop[edge.dest].push(id);
+        self.on_trip[edge.leg.trip][edge.leg.alight] = Some(id);
+        Ok(())
+    }
+}
+
+pub fn plan<S: Schedule>(table: &Table, view: &S, q: Query) -> Result<Option<Route>, Fault> {
+    let mut paths = Frontier::new(table);
+    for edge in departures(table, view, q) {
+        if let Some(label) = paths.choose(table, q, edge) {
+            paths.record(edge, label)?;
+        }
+    }
+    Ok(winner(q, table, &paths.arena, &paths.at_stop[q.end]))
+}
