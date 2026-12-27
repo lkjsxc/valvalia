@@ -1,0 +1,36 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+mod depfile;
+mod dependency;
+
+use error::{Fault, fault};
+
+fn rebuild(src: &mut ReadDirectory, work: &mut Directory) -> Result<String, Fault> {
+    let data = source::load(src, "out.d", 0)?;
+    let rule = dependency::decode(&depfile::Make, &data)?;
+    if rule.target != "object" || rule.inputs[0] != "root.c" {
+        return Err(fault("rule", 0));
+    }
+    let mut graph = manifest::parse("build *\nunit object join - root.c\nstamp stamp copy - root.c\nlink bundle copy - @unit\n")?;
+    graph.targets[0].inputs = rule.inputs;
+    let mut engine = local::Direct;
+    build::run_plan(src, work, graph, &mut engine, Some(&data))
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
+    let result = rebuild(&mut src, &mut work);
+    build::report(&mut out, result);
+}

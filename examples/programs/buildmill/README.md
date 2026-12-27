@@ -444,3 +444,14 @@ Replace `--through 26` with `--stage N` to run only checkpoint N plus
 `dep.sample` (escaped space), `dep.max` (64 prerequisites) and
 `dep.parent` (parent path refused). Checkpoint 26 checks the inventory
 and deliberately omits one ID. The cumulative mode runs each case once.
+
+## Generated graph
+
+Run [generated.vva](generated.vva) with src, work and out. Put
+`object: root.c a.h` in out.d under src and provide both inputs there.
+One rule, at most 2048 bytes, must target object with root.c first.
+The builder joins those inputs as object, copies it to bundle and copies
+root.c to stamp. It rereads all inputs and then out.d before publication.
+Retry changed-source or changed-rule with a fresh process. Atomic file
+replacement and stable bytes during the final check are assumed. This
+cannot detect a change reversed between reads or promise later freshness.

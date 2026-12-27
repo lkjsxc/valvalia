@@ -527,6 +527,8 @@ class Suite:
         main.write_text(driver.replace("text.as_str(), &mut engine", "text.as_str(), &mut engine, writer"))
         build = race / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)", "text: &str, engine: &mut E, writer: File)")
+        source = source.replace("engine, None)", "engine, None, writer)").replace(
+            "rule: Option<&[u8]>)", "rule: Option<&[u8]>, writer: File)")
         build.write_text(source.replace("    let writer = crate::publication::lock(work)?;", ""))
         program = emit(main, race)
         argv = [COMPILER, "run", program, "--engine", self.engine, "--grant", f"src={self.src}",
@@ -779,6 +781,93 @@ class Suite:
             ready.unlink()
             self.passed()
 
+    def generated_args(self, program):
+        return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
+                "--grant", f"work={self.work}", "--grant", "out"]
+
+    def generated(self):
+        self.put("root.c", b"C")
+        self.put("a.h", b"A")
+        self.put("b.h", b"B")
+        rule = b"object: root.c a.h\n"
+        cold = b"run stamp cold\nrun unit cold\nrun link cold\ngeneration 1\n"
+        def expected():
+            plan = ("build *\nunit object join - " + (self.src / "out.d").read_text().split(": ")[1]
+                    + "stamp stamp copy - root.c\nlink bundle copy - @unit\n")
+            return clean(plan, snapshot(self.src))[1]
+
+        for mutant in (False, True):
+            dest = self.root / ("ignored" if mutant else "validated")
+            dest.mkdir()
+            for path in HERE.glob("*.vva"):
+                shutil.copy(path, dest)
+            entry = dest / "generated.vva"
+            source = entry.read_text().replace("work: &mut Directory)", "work: &mut Directory, gate: &mut Stdin, log: &mut Stdout)")
+            source = source.replace("mut out: Stdout)", "mut out: Stdout, mut input: Stdin)")
+            source = source.replace("rebuild(&mut src, &mut work)", "rebuild(&mut src, &mut work, &mut input, &mut out)")
+            entry.write_text(source.replace("Some(&data))", "Some(&data), gate, log)"))
+            build = dest / "build.vva"
+            body = build.read_text()
+            body = body[:body.index("pub fn execute<")] + body[body.index("pub fn run_plan<"):]
+            body = body.replace("rule: Option<&[u8]>)", "rule: Option<&[u8]>, gate: &mut Stdin, log: &mut Stdout)")
+            build.write_text(body.replace("        sources.recheck(src)?;", r"""
+        log.write(b"scanned\n");
+        let mut ack = [0u8; 1];
+        assert_eq!(gate.read(&mut ack).unwrap(), 1);
+        sources.recheck(src)?;"""))
+            if mutant:
+                build = dest / "build.vva"
+                guard = "live.as_slice() != scanned"
+                assert build.read_text().count(guard) == 1
+                build.write_text(build.read_text().replace(guard, "false"))
+            ir = emit(entry, dest)
+            for edit in ("same", "rule", "source"):
+                self.reset()
+                self.put("out.d", rule)
+                self.put("root.c", b"C")
+                before = snapshot(self.work)
+                with subprocess.Popen([COMPILER, *self.generated_args(ir), "--grant", "input"],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as proc:
+                    try:
+                        assert select.select([proc.stdout], [], [], TIMEOUT)[0]
+                        assert proc.stdout.readline() == b"scanned\n"
+                        if edit == "source":
+                            self.put("swap", b"D")
+                            (self.src / "swap").replace(self.src / "root.c")
+                        else:
+                            self.put("swap", rule.replace(b"a.h", b"b.h") if edit == "rule" else rule)
+                            (self.src / "swap").replace(self.src / "out.d")
+                        log, _ = proc.communicate(b"x", timeout=TIMEOUT)
+                        assert proc.returncode == 0, log
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait(timeout=TIMEOUT)
+                if edit == "same" or (edit == "rule" and mutant):
+                    assert log == cold and list(self.work.glob("files*")) == [self.work / "files1"], log
+                    actual = snapshot(self.active("files"))
+                    wanted = expected()
+                    if edit == "same":
+                        assert actual == wanted
+                    else:
+                        assert actual == dict(stamp=b"C", object=b"CA", bundle=b"CA")
+                        assert wanted == dict(stamp=b"C", object=b"CB", bundle=b"CB")
+                        assert actual != wanted
+                        print("ignored rule installed CA instead of CB")
+                else:
+                    assert log == f"error changed-{edit} 0\n".encode(), log
+                    assert snapshot(self.work) == before
+                    if edit == "rule":
+                        direct = emit(HERE / "generated.vva", self.root)
+                        assert command(*self.generated_args(direct)) == cold
+                        rebuilt = snapshot(self.active("files"))
+                        assert rebuilt == expected()
+                        self.reset()
+                        assert command(*self.generated_args(direct)) == cold
+                        assert rebuilt == snapshot(self.active("files"))
+                self.passed()
+        self.reset()
+
     def make(self):
         self.reset()
         program = emit(HERE / "makefile.vva", self.root)
@@ -967,6 +1056,8 @@ fn barrier(work: &mut Directory, point: u8) {
         build = dest / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)",
             "text: &str, engine: &mut E, pause: &mut Stdin, log: &mut Stdout)")
+        source = source.replace("engine, None)", "engine, None, pause, log)").replace(
+            "rule: Option<&[u8]>)", "rule: Option<&[u8]>, pause: &mut Stdin, log: &mut Stdout)")
         gate = r'''
     log.write(b"pause\n");
     let mut ack = [0u8; 1];
@@ -1550,7 +1641,7 @@ LEGACY = {
     18: dict(wide=7), 19: dict(isolated=6), 20: dict(epochs=6),
     21: dict(cuts=20), 22: dict(make=6), 23: dict(rolling=6),
     24: dict(checkpoint=7), 25: dict(audit=4, crossing=2),
-    27: dict(interrupted=8),
+    27: dict(interrupted=8), 28: dict(generated=6),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

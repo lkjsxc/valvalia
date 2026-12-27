@@ -113,7 +113,11 @@ fn complete(item: Ready, node: &Node, result: Vec<u8>) -> Artifact {
 
 pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     text: &str, engine: &mut E) -> Result<String, Fault> {
-    let manifest = manifest::parse(text)?;
+    run_plan(src, work, manifest::parse(text)?, engine, None)
+}
+
+pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
+    manifest: manifest::Manifest, engine: &mut E, rule: Option<&[u8]>) -> Result<String, Fault> {
     let graph = plan(&manifest)?;
     let writer = crate::publication::lock(work)?;
     let current = selected(work)?;
@@ -155,6 +159,11 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     crate::source::validate(src, epoch)?;
     engine.finish()?;
     crate::source::validate(src, epoch)?;
+    if let Some(scanned) = rule {
+        sources.recheck(src)?;
+        let live = crate::source::load(src, "out.d", 0)?;
+        if live.as_slice() != scanned { return Err(fault("changed-rule", 0)); }
+    }
     let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
         current
     } else {
