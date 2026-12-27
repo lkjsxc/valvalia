@@ -398,3 +398,5 @@ retained_gray one
 retained_gray two
 retained_gray four
 retained_gray format
+cleanup_sync uncertain
+cleanup_sync retry

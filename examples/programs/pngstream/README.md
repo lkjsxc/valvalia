@@ -267,8 +267,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 40 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 40 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 41 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 41 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -469,6 +469,10 @@ Stage 40 accepts packed in place of crop for 1-, 2- or 4-bit grayscale.
 The held iterator returns source levels directly for Adam7 repacking.
 Other formats report packed.format. As in indices mode, the stored
 blocks contain filter zero, zero pad bits and no bytes for empty passes.
+
+Stage 41 reports the directory sync errno after cleanup. The checker injects
+errno 5 after unlink and retries in a fresh process with the slot absent.
+The published name and the peer slot must keep their bytes.
 
 Run the two-selection demo below from the repository root with the same
 compiler and p variables. It compares the reopened samples with the

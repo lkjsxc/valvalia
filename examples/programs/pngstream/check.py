@@ -2203,6 +2203,24 @@ def retained_gray(run):
         yield "format"
 
 
+def cleanup_sync(run):
+    edit = ("spool.vva", "if let Err(errno) = root.sync()", "if let Some(errno) = Some(5usize)")
+    with stage_fixture(run, edit) as (cmd, work):
+        winner = work/"image.png"
+        peer = work/"b.part"
+        own = work/"a.part"
+        winner.write_bytes(b"published")
+        peer.write_bytes(b"busy")
+        own.write_bytes(b"abandoned")
+        staged(cmd, ["cleanup", "a"], b"", "cleanup.sync 5")
+        assert not own.exists() and winner.read_bytes() == b"published" and peer.read_bytes() == b"busy"
+        yield "uncertain"
+        clean = stage_command(run, work)
+        assert staged(clean, ["cleanup", "a"], b"") == b""
+        assert not own.exists() and winner.read_bytes() == b"published" and peer.read_bytes() == b"busy"
+        yield "retry"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2250,7 +2268,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (sparse_indices, 5),
           (race_recovery, 5),
           (slot_names, 3),
-          (retained_gray, 4)]
+          (retained_gray, 4),
+          (cleanup_sync, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

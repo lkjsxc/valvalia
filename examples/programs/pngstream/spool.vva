@@ -105,8 +105,8 @@ pub fn cleanup(root: &mut Directory, slot: Slot) -> Result<(), Error> {
             return Err(fail("cleanup.remove", errno as usize));
         }
     }
-    if root.sync().is_err() {
-        return Err(fail("cleanup.sync", 0));
+    if let Err(errno) = root.sync() {
+        return Err(fail("cleanup.sync", errno as usize));
     }
     Ok(())
 }
