@@ -609,3 +609,24 @@ the old workspace, runs `accept review.json moved.txt 1 2 1 2 2 1` and
 interrupts the next checkpoint at each barrier in a private directory.
 Both retries reopen, compare names, versions, history and bytes, then
 check that each document can undo its edit.
+
+## Two reviewed renames
+
+Use `moveoffer2 FILE NEW1 NEW2 ID1 VERSION1 HEAD1 ID2 VERSION2 HEAD2`
+and `accept2` with the same arguments. Both keys refer to the workspace
+before either move. Use distinct documents and distinct new names.
+A target may be the other source. Chains free the occupied name first.
+A swap reserves the first unused logical basename of the form
+`.pt-move-N` starting at zero, then emits three RenameFile operations
+before either text edit. This checks only names in the open workspace.
+External clients must check their own filesystem before applying the JSON.
+
+The existing name, 64-hunk and JSON limits apply. Acceptance also checks
+the live byte budget across every open document before publishing names
+or edits. Run the following demo from the repository root. It uses
+private read and destination directories, stdin, stdout and one thread.
+
+```sh
+p=examples/programs/piecetext
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --stage 41
+```
