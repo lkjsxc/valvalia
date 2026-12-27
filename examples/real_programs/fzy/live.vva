@@ -1,0 +1,12 @@
+mod scoring;
+mod choices;
+
+fn main() {
+    let mut input = b"az\nab".to_vec();
+    let hits = {
+        let lines = choices::split(&input, b'\n');
+        choices::rank(b"a", &lines, 0, 1)
+    };
+    input[0] = b'z';
+    assert!(hits[0].text == b"az");
+}
