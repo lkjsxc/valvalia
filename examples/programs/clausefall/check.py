@@ -200,11 +200,32 @@ def graph(text, answer):
     verify(answer, n*k, clauses, truth)
 
 
+def mistakes(engine):
+    directory = HERE / "mistakes"
+    for name, diagnostic in {
+        "arena": "4:5: E_BORROW",
+        "model": "4:5: E_BORROW",
+        "policy": "3:5: E_BORROW",
+        "thread": "7:41: E_BORROW",
+        "watches": "5:18: E_BORROW",
+    }.items():
+        bad = directory / f"{name}.vva"
+        proc = subprocess.run([COMPILER, "check", bad], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+        assert proc.returncode == 1 and f"{name}.vva:{diagnostic}" in proc.stdout, proc
+        grants = ["--grant", "threads=2"] if name == "thread" else []
+        subprocess.run([COMPILER, "run", directory / f"{name}_ok.vva",
+                        "--engine", engine, *grants], check=True)
+        print(f"PASS {name} rejected at {diagnostic} and twin ran on {engine}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True)
     args = parser.parse_args()
+    if args.through >= 12:
+        mistakes(args.engine)
     problems = list(small())
     expected = [brute(*p) for p in problems]
     cases = [cnf(*p) for p in problems]

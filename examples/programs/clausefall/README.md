@@ -4,8 +4,8 @@ Set VALVALIA_COMPILER to the valvalia executable. From the repository root run
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/clausefall/main.vva --engine native --grant input --grant out < examples/programs/clausefall/fixtures/pigeon4.cnf
-python3 -B examples/programs/clausefall/check.py interpreter --through 11
-python3 -B examples/programs/clausefall/check.py native --through 11
+python3 -B examples/programs/clausefall/check.py interpreter --through 12
+python3 -B examples/programs/clausefall/check.py native --through 12
 ```
 
 Supply UTF-8 DIMACS CNF on stdin, optionally separating problems with %.
@@ -94,3 +94,12 @@ The final 9×9 grid has the most blanks of the supplied 9×9 cases.
 For a larger UNSAT stress case use --seed 422030. The interpreter
 exceeded five minutes on that seed. Both engines can take several
 minutes on the cumulative check.
+
+## Compiler checks
+
+Stage 12 checks each source under mistakes against a diagnostic code
+and source location, then runs its _ok twin. The twins clone a clause
+before arena growth, split watch storage into disjoint halves, move a
+budget into a policy, transfer model ownership beyond the solver scope,
+and copy a model before moving the solver into a paired call. Only the
+thread twin requests a width grant (threads=2).
