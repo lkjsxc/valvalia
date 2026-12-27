@@ -12,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 26
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 38
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 38
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -440,7 +440,7 @@ both jobs instead.
 
 ## Focused checks
 
-Replace `--through 26` with `--stage N` to run only checkpoint N plus
+Replace `--through 38` with `--stage N` to run only checkpoint N plus
 `dep.sample` (escaped space), `dep.max` (64 prerequisites) and
 `dep.parent` (parent path refused). Checkpoint 26 checks the inventory
 and deliberately omits one ID. The cumulative mode runs each case once.
@@ -542,3 +542,40 @@ creation until the owner checks it. With out.d listing root.c then
 generated.h, deleting the header blocks publication. A new version
 rebuilds unit and link and reuses stamp. The stage checks the whole
 output set against [a clean Make build](fixtures/header.mk).
+
+### Reopening a generated graph (38)
+
+The generated entry recovers previous claims under the writer lock
+before consulting the selected cache. A competitor gets busy while
+publication is in progress. Once the lock is released, a new request
+reclaims incomplete staging and plans its own changes from the selected
+generation. Invalid claims stop recovery. Use an exclusive private work
+root with the permanent writer inode, reliable local locks, atomic rename
+and working file and directory sync. Readers pin a sealed generation.
+Before selection only the old set is visible. After durable selection
+the new set must survive. The existing cut tests also cover loss of an
+unsynced rename.
+
+Stage 38 kills a process after all prerequisite records have been
+written, before syncing their directory. A competing rule requests
+c.h with identical bytes to the interrupted b.h. The check compares
+every selected record including ordered identities and bytes. Separate
+copies model lost directory entries and inject a damaged claim.
+These tests make no physical power-loss claim.
+
+Try a complete rebuild from the repository root with the same compiler
+and b variable as above.
+
+```sh
+demo=$(mktemp -d "$PWD/target/mill-graph.XXXXXXXX")
+mkdir "$demo/src" "$demo/work"
+printf 'C\n' > "$demo/src/root.c"
+printf 'object: root.c generated.h\n' > "$demo/src/out.d"
+for version in 17 18; do
+  printf %s "$version" | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/header.vva" --engine interpreter --no-store \
+    --grant input --grant src="$demo/src" --grant out
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/generated.vva" --engine interpreter --no-store \
+    --grant src="$demo/src" --grant work="$demo/work" --grant out
+done
+cat "$demo/work/files2/bundle"
+```

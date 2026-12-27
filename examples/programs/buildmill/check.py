@@ -1126,6 +1126,109 @@ class Suite:
         self.passed()
         self.reset()
 
+    def interrupted_graph(self):
+        import fcntl
+
+        self.reset()
+        self.put("root.c", b"C")
+        for name, value in (("a.h", b"A"), ("b.h", b"B"), ("c.h", b"B")):
+            self.put(name, value)
+
+        def request(name):
+            self.put("next-rule", f"object: root.c {name}\n".encode())
+            (self.src / "next-rule").replace(self.src / "out.d")
+
+        def selected(root, number, name, value):
+            assert (root / "current").read_bytes() == (root / f"sealed{number}").read_bytes() == bytes([number])
+            result = b"C" + value
+            assert snapshot(root / f"files{number}") == dict(stamp=b"C", object=result, bundle=result)
+            # Derive every expected identity, value and checksum from the request.
+            def field(data):
+                return len(data).to_bytes(4, "little") + data
+
+            def record(kind, output, edges, data):
+                ordered = len(edges).to_bytes(4, "little") + b"".join(field(k) + field(v) for k, v in edges)
+                body = (b"MILL03" + bytes([kind]) + field(output) + field(b"") + field(ordered)
+                        + field(b"") + field(data))
+                return body + zlib.adler32(body).to_bytes(4, "little")
+
+            first = (b"root.c", b"C")
+            assert snapshot(root / f"cache{number}") == {
+                "stamp": record(1, b"stamp", [first], b"C"),
+                "unit": record(2, b"object", [first, (name, value)], result),
+                "link": record(1, b"bundle", [(b"@unit", result)], result),
+            }
+
+        direct = emit(HERE / "generated.vva", self.root)
+        def run(root, want):
+            actual = command("run", direct, "--engine", self.engine, "--grant", f"src={self.src}",
+                             "--grant", f"work={root}", "--grant", "out")
+            assert actual == want, (want, actual)
+
+        request("a.h")
+        run(self.work, b"run stamp cold\nrun unit cold\nrun link cold\ngeneration 1\n")
+        selected(self.work, 1, b"a.h", b"A")
+        self.passed()
+        dest = self.root / "graph-cut"
+        dest.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, dest)
+        publication = dest / "publication.vva"
+        code = publication.read_text()
+        anchor = "    tree.sync().map_err"
+        assert code.count(anchor) == 1
+        publication.write_text(code.replace(anchor, """
+    let mut marker = work.open_append("writer").unwrap();
+    marker.write_all(b"!").unwrap();
+    let mut gate = work.open_regular("sealed1").unwrap();
+    gate.lock_wait().unwrap();
+""" + anchor))
+        paused = emit(dest / "generated.vva", dest)
+        request("b.h")
+        with (self.work / "sealed1").open("rb") as gate:
+            fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with subprocess.Popen([COMPILER, *self.generated_args(paused)], stdout=subprocess.PIPE) as child:
+                try:
+                    deadline = time.monotonic() + TIMEOUT
+                    while (self.work / "writer").read_bytes() != b"!":
+                        assert child.poll() is None and time.monotonic() < deadline
+                        time.sleep(.02)
+                    assert (self.work / "claim2").read_bytes() == b"\x02"
+                    assert (self.work / "files2/object").read_bytes() == b"CB"
+                    assert b"b.h" in (self.work / "cache2/unit").read_bytes()
+                    assert not (self.work / "sealed2").exists()
+                    request("c.h")
+                    run(self.work, b"error busy 0\n")
+                    selected(self.work, 1, b"a.h", b"A")
+                    self.passed()
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait(timeout=TIMEOUT)
+                assert child.returncode == -9 and not child.stdout.read()
+        selected(self.work, 1, b"a.h", b"A")
+        self.passed()
+
+        # One damaged claim and a separate loss model, each on a fresh copy.
+        damaged = self.root / "bad-claim"
+        shutil.copytree(self.work, damaged)
+        (damaged / "claim2").write_bytes(b"\x01")
+        run(damaged, b"error claim 2\n")
+        selected(damaged, 1, b"a.h", b"A")
+        self.passed()
+        loss = self.root / "lost-names"
+        shutil.copytree(self.work, loss)
+        shutil.rmtree(loss / "files2")
+        (loss / "cache2/link").unlink()
+        for root in (self.work, loss):
+            run(root, b"hit stamp exact\nrun unit inputs\nrun link inputs\ngeneration 2\n")
+            assert not list(root.glob("claim*"))
+            selected(root, 2, b"c.h", b"B")
+            run(root, b"hit stamp exact\nhit unit exact\nhit link exact\ngeneration 2\n")
+            selected(root, 2, b"c.h", b"B")
+            self.passed()
+        self.reset()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1995,6 +2098,7 @@ LEGACY = {
     35: dict(seal=5),
     36: dict(contracts=7),
     37: dict(regenerate=6),
+    38: dict(interrupted_graph=6),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
