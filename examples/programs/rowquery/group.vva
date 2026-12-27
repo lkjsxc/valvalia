@@ -151,12 +151,12 @@ pub fn unique(rows: &mut Rows, slots: &[usize]) {
     let mut seen: HashSet<Vec<Key>> = HashSet::new();
     let mut flags: Vec<bool> = Vec::new();
     for row in &*rows {
-        let mut fields: Vec<Key> = Vec::new();
-        for slot in slots {
-            if *slot < crate::parameter::FIRST { fields.push(key(row[*slot])); }
-        }
+        let cells = crate::project::columns(row, slots);
+        let fields: Vec<Key> = cells.iter().map(|cell| key(*cell)).collect();
         flags.push(seen.insert(fields));
     }
+    // The retain closure consumes owned decisions. Capturing the borrowed
+    // set mutably here would change external view provenance.
     let mut keep = flags.into_iter();
     rows.retain(|_| keep.next().unwrap());
 }

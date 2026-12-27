@@ -90,6 +90,11 @@ fn shipment<'a, 'b, 'c>(tables: &[Table], projects: &'a Table, runs: &'b Table, 
     let mut counts = explain::Counts::default();
     let mut sorted = execute::filtered(&plan, tables, &params, &mut counts).ok().unwrap();
     order::sort(&mut sorted, &plan.plan.keys);
+    let held = project::columns(&sorted[0], &plan.plan.slots);
+    let again = project::columns(&sorted[0], &[6, 1]);
+    group::unique(&mut sorted, &plan.plan.slots);
+    assert!(held.len() == 3 && held[2].text == again[0].text);
+    assert!(held[0].text == again[1].text && held[1].text == sorted[0][3].text);
     let a = scan::scan(projects, true);
     let b = scan::scan(runs, true);
     let c = scan::scan(releases, true);

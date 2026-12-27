@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 14
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–14. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–15. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -288,3 +288,9 @@ The ordinal tie break keeps each group's additions in input order.
 Overflow anywhere in the reduction rejects the entire reply, including
 pages that would omit the overflowing group. The [fold control](fold.vva)
 checks a pure transition beside an indirect stream write.
+
+The distinct projection filters out constant arguments and maps slots to
+borrowed cells. It retains first occurrences using a local set and owned
+decisions. The view witness keeps columns across a second projection and
+deduplication. Stage 15 checks duplicate text across runs, empty strings,
+NULL column values and missing LEFT matches.

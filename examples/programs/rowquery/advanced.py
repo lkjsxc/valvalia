@@ -137,3 +137,27 @@ def aggregate(here, root, engine, command, check_frame, cases):
     assert next(lines, None) is None
     assert "group_runs=3\tgroup_bytes=10" in raw
     print("complete 8/8 external aggregate frames, fold 5, E_AUTHORITY step -> trace -> stdout_write")
+
+
+def borrowed(s):
+    start = len(s.cases)
+    s.dataset("borrowed", A=("k:i64", [(1,), (2,), (1,), (3,)]),
+              B=("k:i64 v:text", [(1, "x"), (2, None), (1, ""), (1, "x")]))
+    join = " from A left join B on A.k=B.k "
+    for mode in ["nested", "split-hash"]:
+        s.query("borrowed", "select distinct A.k,B.v,? as note" + join +
+                "order by A.k,B.v", mode, True, ("held",))
+        s.query("borrowed", "select A.k,count(distinct B.v) as n,count(B.v) as c" + join +
+                "group by A.k order by A.k", mode, True)
+    return s.cases[start:]
+
+
+def check_borrowed(root, engine, command, check_frame, cases):
+    for size in [1, 3]:
+        raw = invoke(command, root / "spill.vvair", engine, root, [c.line for c in cases], size, 2)
+        lines = iter(raw.splitlines())
+        for case in cases:
+            check_frame(case, lines)
+        assert next(lines, None) is None
+        assert raw.count(f"group_runs={(8+size-1)//size}\tgroup_bytes=16") == 2
+    print("complete 8/8 distinct joined pages and cross-run sets")
