@@ -47,6 +47,12 @@ impl<T: Ord> BTreeSet<T> {
     pub fn take<Q: Ord + ?Sized>(&mut self, value: &Q) -> Option<T> where T: Borrow<Q> {
         match self.entries.remove_entry(value) { Option::Some((stored, _)) => Option::Some(stored), Option::None => Option::None }
     }
+    /// Moves every value out of `other`; an equal value that is here stays.
+    pub fn append(&mut self, other: &mut Self) { self.entries.append(&mut other.entries); }
+    /// Moves the values at and after this one into a new set.
+    pub fn split_off<Q: Ord + ?Sized>(&mut self, value: &Q) -> Self where T: Borrow<Q> {
+        BTreeSet { entries: self.entries.split_off(value) }
+    }
     pub fn clear(&mut self) {
         self.entries.clear();
     }
