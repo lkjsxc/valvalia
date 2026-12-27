@@ -52,6 +52,22 @@ pub fn read(root: &Root, store: &Store, words: &[&str]) -> Result<Vec<u8>, Error
 }
 
 pub fn query(catalog: &Catalog, store: &Store, words: &[&str]) -> Result<Vec<u8>, Error> {
+    if words[0] == "owners" {
+        return crate::report::owners(catalog, words);
+    }
+    if words[0] == "roots" && words.len() == 1 {
+        return Ok(crate::snapshots::list(catalog));
+    }
+    if words[0] == "at" && words.len() >= 3 {
+        let saved = crate::snapshots::select(catalog, words[1])?;
+        if words[2] == "list" && words.len() == 3 {
+            return listing(saved);
+        }
+        if words[2] == "get" || words[2] == "extents" {
+            return read(saved, store, &words[2..]);
+        }
+        return Err(error("syntax", 0));
+    }
     let root = &catalog.roots[0];
     match words[0] {
         "list" if words.len() == 1 => listing(root),

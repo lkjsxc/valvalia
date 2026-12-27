@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import tempfile
 
@@ -97,7 +98,16 @@ class Model:
             op, path, *args = line.split()
             root = self.live
             inode = root.paths.get(path)
-            if op == "mkdir":
+            if op == "snapshot":
+                self.roots[path] = deepcopy(root)
+            elif op == "drop":
+                del self.roots[path]
+            elif op == "restore":
+                self.roots["live"] = deepcopy(self.roots[path])
+                self.live.generation = self.generation
+            elif op == "refs":
+                assert self.owners()[int(path)] == int(args[0])
+            elif op == "mkdir":
                 root.paths[path] = 0
             elif op == "create":
                 self.new(path)
@@ -304,10 +314,77 @@ class Suite:
         self.completed = 2
 
 
+    def reference_case(self, src, model):
+        # This oracle and input stay identical when the program is changed.
+        count = model.owners()[0]
+        assert count == 2
+        self.invoke(src, "owners 0", f"0 {count} live:1:0 s:1:0\n".encode())
+
+    def wrong_version(self, src, model):
+        original = self.ir
+        scratch = self.folder()
+        for path in HERE.glob("*.vva"):
+            shutil.copyfile(path, scratch / path.name)
+        report = scratch / "report.vva"
+        source = report.read_text()
+        assert source.count("row.count += 1;") == 1
+        report.write_text(source.replace("row.count += 1;", "row.count += file.links;"))
+        self.ir = checked_ir(scratch / "main.vva")
+        try:
+            self.reference_case(src, model)
+        except AssertionError as mismatch:
+            actual = mismatch.args[0]
+            assert actual == ("owners 0", b"0 3 live:1:0 s:1:0\n", b"0 2 live:1:0 s:1:0\n")
+            print(self.engine, "wrong version rejected", actual, flush=True)
+            self.results += 1
+        else:
+            raise AssertionError("owner mutant survived")
+        finally:
+            self.ir = original
+
+    def brand(self):
+        src = HERE / "fixtures/brand.vva"
+        subprocess.run([COMPILER, "run", checked_ir(src), "--engine", self.engine],
+                       check=True, timeout=55)
+        self.results += 1
+        wrong = self.work / "foreign.vva"
+        wrong.write_text(src.read_text().replace(
+            "finish(&mut packet, length)", "finish(&mut other, length)"))
+        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=55)
+        report = result.stderr + result.stdout
+        assert result.returncode != 0 and b":11:5: E_BRAND foreign arena handle" in report, report
+        print(self.engine, report.splitlines()[0].decode(), flush=True)
+        self.results += 1
+
+    def stage3(self):
+        self.brand()
+        base, original = self.pack({"a": b"\x01"})
+        script = (HERE / "fixtures/owners.txt").read_text().splitlines()
+        assert script[0] == "edit"
+        shared, model = self.edit(base, original, *script[1:])
+        self.reference_case(shared, model)
+        self.wrong_version(shared, model)
+        self.invoke(shared, "roots", b"live 2 1 1\ns 2 2 1\n")
+        changed, cow = self.edit(shared, model, "refs 0 2", "write a 0 02", "refs 0 1")
+        self.invoke(changed, "at s get b", b"\x01")
+        self.invoke(changed, "get a", b"\x02")
+        deleted, invisible = self.edit(changed, cow, "unlink a", "refs 0 1", "refs 1 0")
+        restored, back = self.edit(deleted, invisible, "restore s", "refs 0 2")
+        self.invoke(restored, "get b", b"\x01")
+        self.edit(restored, back, "drop s", "refs 0 1", "unlink a", "unlink b", "refs 0 0")
+        self.invoke(shared, "edit\nsnapshot t\nsnapshot u\nsnapshot v",
+                    b"error snapshot-limit 3 4\n")
+        full, initial = self.pack({"a": b"z" * 32768})
+        pinned, state = self.edit(full, initial, "snapshot hold")
+        self.invoke(pinned, "edit\nwrite a 0 ff", b"error space 128 2\n")
+        self.edit(pinned, state, "drop hold", "write a 0 ff")
+        self.completed = 3
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

@@ -1,3 +1,5 @@
+mod snapshots;
+mod report;
 mod directory;
 mod pages;
 mod transaction;

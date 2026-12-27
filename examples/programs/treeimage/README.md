@@ -73,6 +73,45 @@ by one. New inode numbers grow monotonically. Both counters stop before
 overflow. The allocator takes the lowest free slot. It reuses a private slot
 when overwriting it, with a new buffer kept separate from the original file.
 
+## Saved roots
+
+Within an edit, `snapshot NAME` saves the live tree at that operation.
+`restore NAME` replaces live with a copy and retains the snapshot.
+`drop NAME` removes a saved tree. Up to three distinct snapshot names
+follow the same rules as components, with `live` reserved. A snapshot
+records the batch generation. `roots` reports name, generation, entry count
+and file count. Prefix a list, get or extents request with `at NAME` to
+select a root.
+
+```sh
+mkdir "$work/v3"
+treeimage "$work/v2" "$work/v3" <<'END'
+edit
+snapshot before
+refs 0 2
+write a 1 00
+refs 0 1
+END
+echo roots | treeimage "$work/v3" "$work/out"
+echo owners 0 2 | treeimage "$work/v3" "$work/out"
+echo at before get d/b 0 3 | treeimage "$work/v3" "$work/out" | od -tx1
+```
+
+`owners [SLOT [COUNT]]` returns each slot, its reference count and
+`root:inode:page` triples. A page shared between roots must belong to
+the same inode number and page index in each. Multiple links in one
+root contribute just one owner. An edit can check this count before
+a write with `refs SLOT EXPECTED`. Shared pages require free space to
+overwrite. A slot becomes free when no root references it.
+
+The [owner fixture](fixtures/owners.txt) begins with one nonzero block
+under a. After saving a and b as links in s and removing live b, the
+expected row is `0 2 live:1:0 s:1:0`. The check also builds a scratch
+copy that increments by the number of names. It requires a mismatch
+only in the count, 3 instead of 2. A separate [draft test](fixtures/brand.vva)
+passes a length hole through a helper. Changing its direct call to use
+the other draft must fail at 11:5 with E_BRAND.
+
 ## Version 1
 
 All integers are little-endian u32 unless given a different width. Offsets
@@ -95,6 +134,6 @@ and map byte 114 selects slot 0. Pool byte 115 is the first byte of abc.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 2
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 3
 done
 ```
