@@ -13,9 +13,18 @@ fn decimal(bytes: &[u8]) -> Option<u64> {
 }
 
 pub fn parse(parts: &[&[u8]], store: &Storage) -> Option<Feed> {
-    if parts.len() != 3 { return None; }
-    let cursor = decimal(parts[1])?;
-    let left = decimal(parts[2])?;
+    let start = if parts[0] == b"RESUME" {
+        if parts.len() != 4 || store.stream == 0 || parts[1] != &store.stream.to_be_bytes()[..] {
+            return None;
+        }
+        2usize
+    } else {
+        if parts.len() != 3 { return None; }
+        1usize
+    };
+    if store.uncertain { return None; }
+    let cursor = decimal(parts[start])?;
+    let left = decimal(parts[start + 1])?;
     if left == 0 || left > 16 || cursor > store.last { return None; }
     Some(Feed { cursor, left: left as usize })
 }

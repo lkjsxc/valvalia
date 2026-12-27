@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 13
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 14
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 14
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -354,3 +354,13 @@ an interruption. A no-replace rename publishes the synced directory as
 `ready`. Success writes the CLM bytes. A refusal exits 1. If the final
 directory sync fails, inspect ready before retrying. Listing assumes a
 small trusted directory. [Checks](restore.py) interrupt after the first file.
+
+## Stream-bound resume
+
+`RESUME stream cursor count` uses the same finite connection as SUBSCRIBE
+with an extra eight-byte big-endian nonzero stream. A mismatched stream,
+a frozen writer or a bad cursor or count gets a subscription error.
+Advance a local cursor only after consuming the entire frame. [Checks](resume.py)
+disconnect without reading the batch reply, compact, reopen and compare
+both replay paths with a separate map and subscriber positions. A scratch
+checkpoint that omits the only client increments both keys a second time.

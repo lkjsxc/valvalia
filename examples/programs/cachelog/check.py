@@ -786,10 +786,16 @@ def restore(suite):
     exercise(suite)
 
 
+def resume(suite):
+    from resume import resume as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
     restore,
+    resume,
 ]
 
 
