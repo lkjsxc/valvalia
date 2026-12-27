@@ -141,3 +141,16 @@ def policies(engine):
             ledger(validate(path), 2, (1, 'a', 3, 3, 4, 2, 2, b'row 4'),
                    (2, 'b', 3, 4, 5, 4, 1, b''))
     print('owned starts 2 and 4, changed only a, offers 4/5 across restart')
+
+
+def paused(engine):
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    frames = [b'a\x00cdefg\n.\n', b'hi\0j\n.\n'] + [b'tail\n.\n']*3
+    data = b''.join(frames)
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        with channels(engine, ir, ['--grant', f'store={d}']) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            feed(c, 'docs', 1, frames)
+            for start, count in [(1, 15), (0, 3), (3, 10), (13, 30), (len(data), 1)]:
+                c.expect(f'bytes docs 4 {start} {count}', reply('docs', 4, data, start, count))
+    print('transfer paused after four bytes inside frame one, resumed through NUL and cold/hot boundary')

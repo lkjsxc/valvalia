@@ -713,6 +713,7 @@ STAGES = (
     'slices',  # 28
     'windows',  # 29
     'policies',  # 30
+    'paused',  # 31
 )
 
 
@@ -854,6 +855,9 @@ def run_case(name, engine):
     elif name == 'policies':
         from byte_check import policies
         policies(engine)
+    elif name == 'paused':
+        from byte_check import paused
+        paused(engine)
     else:
         raise AssertionError(name)
 

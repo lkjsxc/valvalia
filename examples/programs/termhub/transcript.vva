@@ -28,16 +28,35 @@ pub fn read(book: &Book, logs: &[History], c: &Command, out: &mut Records) -> Op
         out.write(format!("bytegap {} {} {}\n", label, offset, base).as_bytes());
         return Some(());
     }
-    let mut data = Vec::new();
-    for bytes in cold.iter().map(|c| c.frame.text.as_bytes())
-        .chain(hot.iter().map(|e| e.frame.text.as_bytes()))
-        .filter(|part| !part.is_empty()) {
-        if data.len() == limit { break; }
-        let start = offset.saturating_sub(base).min(bytes.len());
-        let n = (limit - data.len()).min(bytes.len() - start);
-        data.extend_from_slice(&bytes[start..start + n]);
-        base += bytes.len();
-    }
+    let mut transfer = Transfer { source: stream(log, offset - base, limit), data: Vec::new() };
+    let prefix = limit.min(4);
+    transfer.fill(prefix);
+    transfer.fill(limit - prefix);
+    let data = transfer.data;
     wire::blob(out, &format!("bytes {} {} {}", label, identity, offset + data.len()), &data);
     Some(())
+}
+
+// The transfer holds a loan on the transcript throughout the fill calls.
+fn stream<'a>(log: &'a History, skip: usize, limit: usize) -> impl Iterator<Item = u8> + 'a {
+    let cold = &log.cold[..];
+    let hot = &log.entries[..];
+    cold.iter().map(|c| c.frame.text.as_bytes())
+        .chain(hot.iter().map(|e| e.frame.text.as_bytes()))
+        .filter(|part| !part.is_empty())
+        .flat_map(|part| part.iter().copied()).skip(skip).take(limit)
+}
+
+struct Transfer<I> {
+    source: I,
+    data: Vec<u8>,
+}
+
+impl<I: Iterator<Item = u8>> Transfer<I> {
+    fn fill(&mut self, count: usize) {
+        for _ in 0..count {
+            if let Some(byte) = self.source.next() { self.data.push(byte); }
+            else { break; }
+        }
+    }
 }
