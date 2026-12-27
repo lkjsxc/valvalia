@@ -98,8 +98,8 @@ impl Server {
         let answer = match hit.route.id {
             Action::Cache => {
                 let Some(cache) = &self.cache else { return ranges::error("404 Not Found"); };
-                Answer::Json(format!("{{\"cache\":{},\"partial\":{},\"overlap\":{}}}",
-                    cache.stats(), self.in_flight, self.reloads_during_write))
+                Answer::Json(format!("{{\"cache\":{},\"partial\":{},\"overlap\":{},\"abandoned_fills\":{}}}",
+                    cache.stats(), self.in_flight, self.reloads_during_write, cache.abandoned_fills()))
             }
             Action::Refresh => {
                 if self.store.prepare().is_err() || self.store.commit().is_err() {

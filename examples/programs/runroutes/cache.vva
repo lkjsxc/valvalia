@@ -31,6 +31,7 @@ pub struct Cache {
     failed: usize,
     bypass: usize,
     cancelled: usize,
+    abandoned: usize,
 }
 
 pub fn open(peer: Connector, clock: Clock) -> Cache {
@@ -46,6 +47,7 @@ pub fn open(peer: Connector, clock: Clock) -> Cache {
         failed: 0usize,
         bypass: 0usize,
         cancelled: 0usize,
+        abandoned: 0usize,
     }
 }
 
@@ -97,7 +99,13 @@ impl Cache {
         bytes
     }
 
+    pub fn abandoned_fills(&self) -> usize { self.abandoned }
+
     pub fn invalidate(&mut self) {
+        // A remote SET may still commit. This counts discarded local work.
+        for item in &self.pending {
+            if item.filling { self.abandoned = self.abandoned.saturating_add(1usize); }
+        }
         self.cancelled = self.cancelled.saturating_add(self.pending.len());
         self.pending.clear();
         self.verified = None;

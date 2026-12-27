@@ -995,6 +995,7 @@ EXTRA[34] = ('width1', 'width2', 'overlap')
 EXTRA[35] = ('allowed', 'expired', 'splice')
 EXTRA[36] = ('one', 'static', 'pre', 'post', 'external')
 EXTRA[37] = ('parts', 'mixed', 'unsatisfied', 'invalid', 'limits')
+EXTRA[38] = ('hold', 'swaps', 'restart', 'obsolete', 'conflict', 'current')
 
 
 def identity(stage, number):
@@ -1090,6 +1091,9 @@ def checkpoint(c, engine, stage, writer):
     if stage == 37:
         import check_resume
         return check_resume.multipart(c, engine)
+    if stage == 38:
+        import check_resume
+        return check_resume.late_fill(c, engine, writer())
     if stage == 26:
         return selection()
     if stage == 8:

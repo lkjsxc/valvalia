@@ -449,3 +449,91 @@ def multipart(c, engine):
             for value in ("0-4096,4096-8191", "0-0,-10"):
                 c.verify(fetch(value), expected(1, data, 400))
             c.mark("limits")
+
+
+def late_fill(c, engine, peer_ir):
+    import contextlib
+    import time
+    import check_cache as cache
+    from check_download import ack, subscriber, tag
+    from check_feed import frame, receive
+
+    archive = c.emit(c.HERE, function="cached_download")
+    builds = {n: sample(n) for n in (1, 2, 3)}
+    data = {n: bytes([n, 0, 255]) for n in builds}
+    progress = "/drain?subscriber=slow"
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp, contextlib.ExitStack() as stack:
+        root = Path(tmp)/"archive"
+        store = Path(tmp)/"cache"
+        root.mkdir()
+        store.mkdir()
+        for n, runs in builds.items():
+            c.generation(root, n, runs)
+        c.publish(root, 1)
+        writer = stack.enter_context(cache.writer(c, peer_ir, engine, store))
+        listener = stack.enter_context(cache.proxy())
+        proxy = listener.getsockname()[1]
+
+        def accept():
+            sock = listener.accept()[0]
+            sock.settimeout(c.TIMEOUT)
+            return sock
+
+        with c.server(archive, engine, root, publishing=True, download=True, peer=proxy) as port:
+            slow = subscriber(c, stack, port, "slow")
+            c.verify(receive(slow), (1, frame(1, builds)))
+            c.verify(get(c, port, LOG, []), expected(1, data[1]))
+            with accept() as conn:
+                request = cache.read_command(conn)
+                c.verify(request, cache.command(b"GET", b"1/r7/log"))
+                result = cache.raw(c, writer, request)
+                c.verify(result, cache.NULL)
+                conn.sendall(result)
+            held = stack.enter_context(accept())
+            delayed = cache.read_command(held)
+            c.verify(delayed, cache.command(b"SET", b"1/r7/log", data[1]))
+            c.verify(cache.stats(c, port)["cache"]["pending"], 1)
+            c.mark("hold")
+            for n in (2, 3):
+                (root/"HISTORY").write_bytes(pub.history(n))
+                c.publish(root, n)
+                c.fetch(port, "/refresh", dict(generation=n), "POST")
+                c.fetch(port, progress, dict(cursor=1, waiting=True, latest=n, next="replay", view=n==2))
+            counts = cache.stats(c, port)
+            c.verify((counts["abandoned_fills"], counts["cache"]["pending"], counts["cache"]["fills"]), (1, 0, 0))
+            c.verify(held.recv(1), b"")
+            c.mark("swaps")
+
+        with c.server(archive, engine, root, download=True, peer=proxy) as port, c.connect(port) as stream, stream.makefile("rb") as source:
+            stream.sendall(b"GET /events?subscriber=slow HTTP/1.1\r\nHost: localhost\r\nLast-Event-ID: 1\r\n\r\n")
+            c.verify([source.readline(128) for _ in range(4)], [b"HTTP/1.1 200 OK\r\n", b"Connection: close\r\n",
+                      b"Content-Type: text/event-stream\r\n", b"\r\n"])
+            for n in (2, 3):
+                c.verify(receive(source), (n, frame(n, builds)))
+            waiting = dict(cursor=3, waiting=True, latest=3, next="current", view=True)
+            c.fetch(port, progress, waiting)
+            c.mark("restart")
+            c.verify(cache.raw(c, writer, delayed), b"+OK\r\n")
+            old = cache.raw(c, writer, cache.command(b"GET", b"1/r7/log"))
+            c.verify(old, cache.bulk(data[1]))
+            key = cache.command(b"GET", b"3/r7/log")
+            c.verify(cache.raw(c, writer, key), cache.NULL)
+            c.verify(get(c, port, LOG+"?generation=1", []), expected(1, b"", 404))
+            c.fetch(port, progress, waiting)
+            c.mark("obsolete")
+            for validator, answer in [(1, expected(3, data[3])), (3, expected(3, data[3], 206, (0, 2)))]:
+                headers = [("Last-Event-ID", "3"), ("Range", "bytes=0-1"), ("If-Range", tag(validator))]
+                c.verify(get(c, port, LOG, headers), answer)
+                with accept() as conn:
+                    c.verify(cache.read_command(conn), key)
+                    conn.sendall(old)
+                deadline = time.monotonic()+c.TIMEOUT
+                while (stats := cache.stats(c, port)["cache"])["pending"]:
+                    assert time.monotonic() < deadline
+                    time.sleep(.02)
+                c.verify((stats["conflicts"], stats["served"], stats["hits"]), (1 if validator == 1 else 2, 0, 0))
+                c.fetch(port, progress, waiting)
+            c.mark("conflict")
+            ack(c, port, "slow", 3)
+            c.fetch(port, progress, dict(waiting, waiting=False))
+            c.mark("current")

@@ -572,3 +572,16 @@ delimiter `--rr-parts` yield 400. Each part has its own Content-Range
 and binary Content-Type. A stale If-Range still returns the full object.
 The client fragments requests and reads into three-byte pieces and
 checks headers and payloads with Python's MIME parser.
+
+## Delayed cache writes
+
+Checkpoint 38 pauses a full generation 1 SET at a loopback proxy.
+Two refreshes retire the view and the archive stops via SIGTERM.
+After restart, the subscriber replays 2 and 3 from Last-Event-ID 1.
+Only then does the proxy send the old command to Cache Log. Its value
+is visible under the original key. The test also deliberately supplies
+that value for generation 3. Neither request can turn it into a hit or
+an acknowledgement. The cached download entry adds `abandoned_fills`
+to GET /cache to count local fills discarded on refresh. A disconnected
+socket does not undo a command at the writer. This is a process restart
+with a controlled transport delay on a stable filesystem.
