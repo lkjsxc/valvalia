@@ -77,13 +77,20 @@ fn inventory(work: &mut Directory) -> Result<Inventory, Fault> {
     Ok(Inventory { ids, sealed, claims })
 }
 
-fn retire(work: &mut Directory, id: usize, sealed: bool) -> Result<bool, Fault> {
+fn retire(work: &mut Directory, id: usize, sealed: bool, collecting: bool) -> Result<bool, Fault> {
     if sealed {
         let mut file = lease(work, id)?;
         match file.lock_exclusive() {
             Ok(()) => (),
             Err(11) => return Ok(false),
             Err(_) => return Err(fault("lease", id)),
+        }
+        // The pin was excluded while the seal still existed. Persist
+        // ownership before unlinking it so recovery can finish the job.
+        if collecting {
+            let name = format!("claim{}", id);
+            crate::publication::write(work, name.as_str(), &crate::publication::encoded(id))?;
+            work.sync().map_err(|_| fault("retire-claim", id))?;
         }
         work.remove(format!("sealed{}", id).as_str()).map_err(|_| fault("retire", id))?;
         work.sync().map_err(|_| fault("retire", id))?;
@@ -92,6 +99,11 @@ fn retire(work: &mut Directory, id: usize, sealed: bool) -> Result<bool, Fault> 
     clear(work, format!("files{}", id).as_str())?;
     clear(work, format!("cache{}", id).as_str())?;
     work.sync().map_err(|_| fault("retire", id))?;
+    if collecting {
+        let name = format!("claim{}", id);
+        work.remove(name.as_str()).map_err(|_| fault("retire-release", id))?;
+        work.sync().map_err(|_| fault("retire-release", id))?;
+    }
     Ok(true)
 }
 
@@ -99,7 +111,7 @@ pub fn reserve(work: &mut Directory, current: usize) -> Result<(), Fault> {
     let state = inventory(work)?;
     if state.ids.len() < QUOTA { return Ok(()); }
     for &id in &state.sealed {
-        if id < current && !state.claims.contains(&id) && retire(work, id, true)? {
+        if id < current && !state.claims.contains(&id) && retire(work, id, true, true)? {
             return Ok(());
         }
     }
@@ -112,6 +124,13 @@ pub fn recover(work: &mut Directory) -> Result<usize, Fault> {
     let writer = lock(work)?;
     let current = selected(work)?;
     let state = inventory(work)?;
+    // Pending is never selected. With the writer lock held it can only
+    // be a leftover from a pre-rename interruption.
+    match work.remove("pending") {
+        Ok(()) => work.sync().map_err(|_| fault("pending-sync", 0))?,
+        Err(2) => (),
+        Err(_) => return Err(fault("pending", 0)),
+    }
     let mut removed = 0usize;
     for &id in &state.claims {
         let claim = format!("claim{}", id);
@@ -120,7 +139,7 @@ pub fn recover(work: &mut Directory) -> Result<usize, Fault> {
             return Err(fault("claim", id));
         }
         if id != current {
-            if !retire(work, id, state.sealed.contains(&id))? { continue; }
+            if !retire(work, id, state.sealed.contains(&id), false)? { continue; }
             removed += 1;
         }
         work.remove(claim.as_str()).map_err(|_| fault("release", id))?;

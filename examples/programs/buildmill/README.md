@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 20
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 21
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -220,7 +220,7 @@ drops just the claim on the selected generation, skips busy seals and
 removes other claimed directories before releasing their claims. Repeating
 recovery after interruption is safe. A malformed claim stops recovery.
 Unclaimed incomplete directories still require manual inspection with all
-clients stopped. Collection unlinks the seal first and can strand space.
+clients stopped. Collection syncs a claim before unlinking any seal.
 
 ## Run Routes archive
 
@@ -345,3 +345,19 @@ A changed or invalid marker refuses the build. Retry from a fresh request.
 The result identifies a consistent past snapshot. A later edit during
 staging can make it stale by publication. An uncooperative writer can
 defeat this convention. The manifest itself must remain stable.
+
+## Interrupted collection
+
+Once the collector holds an older seal it syncs a claim before removing
+the seal. It syncs the deletion before removing the claim. Recovery can
+therefore finish a partial collection using the same ownership check as
+an interrupted publication. A sync error leaves durability uncertain.
+Keep the root, reopen the selector and recover under the writer lock.
+
+The checks interrupt a one-output publisher under the real lock, race a
+second writer and retain a pinned older generation. A separate model drops
+unsynced bytes and entries in copies of the private tree before reopening. It assumes
+a local filesystem with coherent advisory locks, atomic rename, durable file
+sync and durable directory sync, and models rollback to the last synced
+directory state. It does not test physical power loss or arbitrary torn
+writes. Malformed ownership evidence always requires inspection.

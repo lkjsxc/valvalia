@@ -18,7 +18,7 @@ pub fn lock(work: &mut Directory) -> Result<File, Fault> {
 }
 
 // Canonical little endian, one byte through 255 and two thereafter.
-fn encoded(id: usize) -> Vec<u8> {
+pub fn encoded(id: usize) -> Vec<u8> {
     let mut bytes = vec![(id % 256) as u8];
     if id >= 256 { bytes.push((id / 256) as u8); }
     bytes
@@ -73,7 +73,7 @@ fn allocate(work: &mut Directory, current: usize) -> Result<usize, Fault> {
     Err(fault("generation-limit", 0))
 }
 
-fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
+pub fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
     let mut file = dir.create_new(name).map_err(|_| fault("create", 0))?;
     file.write_all(bytes).map_err(|_| fault("write", 0))?;
     file.sync().map_err(|_| fault("sync", 0))

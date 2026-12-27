@@ -579,6 +579,126 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def cuts(self):
+        import fcntl
+        import time
+        self.reset()
+        self.put("data", b"old")
+        text = "build *\na out copy - data\n"
+        self.run(text)
+        base = self.root / "full"
+        shutil.copytree(self.work, base)
+        for i in range(2, 9):
+            for name in ("files", "cache"):
+                shutil.copytree(base / f"{name}1", base / f"{name}{i}")
+            (base / f"sealed{i}").write_bytes(bytes([i]))
+        (base / "current").write_bytes(b"\x08")
+        self.put("data", b"new")
+
+        # Instrument after each successful file/directory sync, plus rename.
+        # The test owns a second lease on the current generation as a gate.
+        scratch = self.root / "cuts"
+        scratch.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, scratch / source.name)
+        main = scratch / "main.vva"
+        with main.open("a") as file:
+            file.write("""
+fn barrier(work: &mut Directory, point: u8) {
+    let mut control = work.open_regular("writer").unwrap();
+    let mut which = [0u8; 1];
+    if control.read(&mut which).unwrap() == 1 && which[0] == point {
+        let mut marker = work.open_append("writer").unwrap();
+        marker.write_all(b"!").unwrap();
+        let mut wait = work.open_regular("sealed8").unwrap();
+        wait.lock_wait().unwrap();
+    }
+}
+""")
+        index = 0
+        for module, begin, end in [("retention", "fn retire(", "pub fn reserve("),
+                                   ("publication", "pub fn publish(", None)]:
+            path = scratch / (module + ".vva")
+            code = path.read_text()
+            if module == "publication":
+                anchor = "    file.sync().map_err"
+                assert code.count(anchor) == 1
+                code = code.replace(anchor, '    if name == "pending" { crate::barrier(dir, 0); }\n' + anchor)
+            start = code.index(begin)
+            stop = code.index(end, start) if end else len(code)
+            lines = []
+            for line in code[start:stop].splitlines(keepends=True):
+                lines.append(line)
+                if "if let Some(log)" not in line and any(op in line for op in (".sync()", "write(", 'rename("pending"')):
+                    index += 1
+                    lines.append(f"    crate::barrier(work, {index});\n")
+            path.write_text(code[:start] + "".join(lines) + code[stop:])
+        assert index == 17, index
+        program = emit(main, scratch)
+        recovery = emit(HERE / "recover.vva", scratch)
+
+        for point in range(index + 1):
+            self.reset()
+            shutil.copytree(base, self.work, dirs_exist_ok=True)
+            writer = self.work / "writer"
+            writer.write_bytes(bytes([point]))
+            with (self.work / "sealed1").open("rb") as pin, (self.work / "sealed8").open("rb") as gate:
+                for lock in (pin, gate):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with subprocess.Popen([COMPILER, "run", program, "--engine", self.engine,
+                        "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                        "--grant", "input", "--grant", "out"], stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE) as proc:
+                    try:
+                        proc.stdin.write(text.encode())
+                        proc.stdin.close()
+                        deadline = time.monotonic() + TIMEOUT
+                        while writer.read_bytes() != bytes([point]) + b"!":
+                            assert proc.poll() is None and time.monotonic() < deadline, point
+                            time.sleep(.02)
+                        if point == 3:
+                            self.run(text, error="busy 0")
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                        proc.wait(timeout=TIMEOUT)
+                # Model a loss of all entries created since the last root
+                # sync. This is separate from reopening the actual crash.
+                model = self.root / f"loss{point}"
+                shutil.copytree(self.work, model)
+                if point == 0:
+                    # The unsynced file may retain its entry but lose all data.
+                    assert (model / "pending").read_bytes() == b"\x09"
+                    (model / "pending").write_bytes(b"")
+                if point == 1:
+                    (model / "claim2").unlink()
+                if point == 6:
+                    (model / "claim9").unlink()
+                if 8 <= point <= 12:
+                    for tree in ("files9", "cache9"):
+                        shutil.rmtree(model / tree)
+                    (model / "sealed9").unlink(missing_ok=True)
+                if point == 14:
+                    (model / "pending").unlink()
+                if point == 15:
+                    (model / "current").write_bytes(b"\x08")
+                for root, committed in [(self.work, point >= 15), (model, point >= 16)]:
+                    out = command("run", recovery, "--engine", self.engine,
+                                  "--grant", f"work={root}", "--grant", "out")
+                    assert out.startswith(b"recovered "), (point, out)
+                    assert not list(root.glob("claim*"))
+                    assert not (root / "pending").exists()
+                    assert (root / "files1/out").read_bytes() == b"old"
+                    assert (root / "files8/out").read_bytes() == b"old"
+                    assert (root / "current").read_bytes() == bytes([9 if committed else 8])
+                    assert (root / "files9").exists() == committed
+                    if committed:
+                        assert snapshot(root / "files9") == clean(text, snapshot(self.src))[1]
+                    assert (root / "files2").exists() == (point == 1 and root == model)
+                    assert (root / "cache2").exists() == (point == 1 and root == model)
+            self.count += 1
+        self.reset()
+
     def epochs(self):
         self.reset()
         text = "guarded *\na out expand - root\n"
@@ -1147,9 +1267,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 21))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 22))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -1157,6 +1277,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 21:
+                suite.cuts()
             if args.through >= 20:
                 suite.epochs()
             if args.through >= 18:
