@@ -51,8 +51,11 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words.is_empty() {
         return Err(error("syntax", 0));
     }
-    if words[0] == "pack" && words.len() == 1 {
+    if (words[0] == "pack" || words[0] == "pack2") && words.len() == 1 {
         let mut catalog = inodes::empty();
+        if words[0] == "pack2" {
+            catalog.widen();
+        }
         let mut store = blocks::open(&[]);
         import::pack(source, &mut catalog, &mut store)?;
         publish::save(dest, &catalog, &store)?;
@@ -79,6 +82,14 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "upgrade" && words.len() == 1 {
+        if image.catalog.version != 1 {
+            return Err(error("version", 4));
+        }
+        image.catalog.widen();
+        publish::save(dest, &image.catalog, &store)?;
+        return Ok(format!("ok {}\n", image.catalog.generation).into_bytes());
+    }
     if words[0] == "batch" {
         return batch::read(&image.catalog, &store, text);
     }

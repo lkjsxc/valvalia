@@ -18,7 +18,7 @@ HERE = Path(__file__).parent
 TARGET = Path("target/treeimage")
 IMAGE = "tree.img"
 BLOCK = 256
-HOLE = 255
+HOLE = 65535
 COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
@@ -53,7 +53,9 @@ class Root:
 
 
 class Model:
-    def __init__(self, tree):
+    def __init__(self, tree, version=1):
+        self.version = version
+        self.capacity = 128 if version == 1 else 320
         self.next_id = 1
         self.roots = {"live": Root()}
         self.generation = 1
@@ -85,7 +87,7 @@ class Model:
 
     def free(self):
         used = self.owners()
-        return next(i for i in range(128) if i not in used)
+        return next(i for i in range(self.capacity) if i not in used)
 
 
     def touch(self, inode, index):
@@ -159,13 +161,18 @@ class Wire:
         magic, version, gen, size, roots, next_id, meta, data = struct.unpack_from("<4s7I", raw)
         self.base = size + 32
         assert (magic, version, gen, roots, next_id) == (
-            b"TREE", 1, model.generation, len(model.roots), model.next_id)
-        assert len(raw) == self.base + 32768
+            b"TREE", model.version, model.generation, len(model.roots), model.next_id)
+        assert len(raw) == self.base + 256 * model.capacity
         assert digest(raw[:24] + bytes(4) + raw[28:self.base]) == meta
         assert digest(raw[self.base:]) == data
-        assert int.from_bytes(raw[32:48], "little") == sum(1 << n for n in model.owners())
-        self.at = 48
-        pool = bytearray(32768)
+        self.at = 32
+        if version == 2:
+            assert self.word() == model.capacity
+        end = self.at + model.capacity // 8
+        assert int.from_bytes(raw[self.at:end], "little") == sum(1 << n for n in model.owners())
+        self.at = end
+        pool = bytearray(256 * model.capacity)
+        identity = {}
         seen = set()
         for _ in range(roots):
             label = self.name()
@@ -199,15 +206,19 @@ class Wire:
                 self.inodes[label, inode] = pos
                 assert (length, nlink, n) == (
                     len(root.data[inode]), links[inode], (length + 255) // 256)
-                slots = list(raw[self.at:self.at + n])
-                self.at += n
+                if version == 1:
+                    slots = [HOLE if b == 255 else b for b in raw[self.at:self.at+n]]
+                else:
+                    slots = list(struct.unpack_from(f"<{n}H", raw, self.at))
+                self.at += n * version
                 assert slots == root.pages[inode], (slots, root.pages[inode])
                 for j, slot in enumerate(slots):
                     chunk = root.data[inode][256*j:256*j+256].ljust(256, b"\0")
                     if slot == HOLE:
                         assert chunk == bytes(256)
                     else:
-                        assert 0 <= slot < 128
+                        assert 0 <= slot < model.capacity
+                        assert identity.setdefault(slot, (inode, j)) == (inode, j)
                         start = 256 * slot
                         assert raw[self.base+start:self.base+start+256] == chunk
                         pool[start:start+256] = chunk
@@ -232,6 +243,7 @@ class Suite:
         self.ir = checked_ir(HERE / "main.vva")
         self.results = 0
         self.completed = 0
+        self.executables = {}
 
     def folder(self):
         return Path(tempfile.mkdtemp(dir=self.work))
@@ -240,9 +252,19 @@ class Suite:
         dest = dest or self.folder()
         before = {p: p.read_bytes() for p in src.rglob("*") if p.is_file()}
         prior = {p: p.read_bytes() for p in dest.iterdir()}
+        if self.engine == "native":
+            if self.ir not in self.executables:
+                executable = self.work / (self.ir.stem + ".elf")
+                subprocess.run([COMPILER, "build", self.ir, "-o", executable,
+                                "--grant", "source=env:TREE_SOURCE", "--grant", "dest=env:TREE_DEST",
+                                "--grant", "input", "--grant", "out"], check=True, timeout=90)
+                self.executables[self.ir] = executable
+            argv = [self.executables[self.ir]]
+        else:
+            argv = [COMPILER, "run", self.ir, "--engine", self.engine, "--grant", f"source={src}",
+                    "--grant", f"dest={dest}", "--grant", "input", "--grant", "out"]
         result = subprocess.run(
-            [COMPILER, "run", self.ir, "--engine", self.engine, "--grant", f"source={src}",
-             "--grant", f"dest={dest}", "--grant", "input", "--grant", "out"],
+            argv, env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
             input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=90)
         assert before == {p: p.read_bytes() for p in src.rglob("*") if p.is_file()}
         if publish:
@@ -253,15 +275,15 @@ class Suite:
         self.results += 1
         return dest
 
-    def pack(self, tree):
+    def pack(self, tree, version=1):
         src = self.folder()
         for name, data in tree.items():
             if data is None:
                 (src / name).mkdir()
             else:
                 (src / name).write_bytes(data)
-        model = Model(tree)
-        dest = self.invoke(src, "pack", b"ok 1\n", True)
+        model = Model(tree, version)
+        dest = self.invoke(src, "pack" if version == 1 else "pack2", b"ok 1\n", True)
         Wire((dest / IMAGE).read_bytes(), model)
         return dest, model
 
@@ -448,7 +470,7 @@ class Suite:
         # Change one fact at a time. Recalculate both enclosing checks unless
         # the checksum itself is the subject of the test.
         corruptions = [
-            (4, 2, "version", 4, True),
+            (4, 3, "version", 4, True),
             (a + 4, 256, "length", a + 4, True),
             (a + 16, b"\x80", "pointer", a + 16, True),
             (b + 16, b"\x00", "alias", b + 16, True),
@@ -481,10 +503,62 @@ class Suite:
         self.completed = 4
 
 
+    def verify_roots(self, src, model):
+        Wire((src / IMAGE).read_bytes(), model)
+        self.extracts(src, model)
+        rows = [[] for _ in range(model.capacity)]
+        for label, root in model.roots.items():
+            for inode, pages in root.pages.items():
+                for index, slot in enumerate(pages):
+                    if slot != HOLE:
+                        rows[slot].append(f" {label}:{inode}:{index}")
+        expected = "".join(f"{i} {len(row)}{''.join(row)}\n" for i, row in enumerate(rows))
+        self.invoke(src, "owners", expected.encode())
+
+    def stage5(self):
+        base, initial = self.pack({"a": b"a", "d": None})
+        old, model = self.edit(base, initial, "link a d/b", "truncate a 32768", "snapshot old")
+        self.invoke(old, "edit\ntruncate a 32769", b"error range 32769 2\n")
+        wide = self.invoke(old, "upgrade", b"ok 2\n", True)
+        model.version, model.capacity = 2, 320
+        self.verify_roots(wide, model)
+        self.invoke(wide, "upgrade", b"error version 4 0\n")
+        changed, after = self.edit(wide, model, "write d/b 32768 fe", "write a 81919 7f")
+        self.verify_roots(changed, after)
+        self.invoke(changed, "edit\nwrite a 81920 00", b"error range 81920 2\n")
+        self.invoke(changed, "edit\ntruncate a 81921", b"error range 81921 2\n")
+        self.invoke(changed, "scan", b"scan 3 2 6 2 4 3\n")
+        full, total = self.pack({"x": bytes(81919) + b"A"}, 2)
+        self.invoke(full, "edit\ncreate y\nwrite y 0 ff", b"error space 320 3\n")
+        self.invoke(full, "get x 81919 1", b"A")
+        wire = Wire((full / IMAGE).read_bytes(), total)
+        pos = wire.inodes["live", 1] + 16
+        for offset, value, code in [(pos + 2, b"\0\0", "alias"),
+                                    (pos + 638, struct.pack("<H", 320), "pointer"),
+                                    (32, 328, "pool"), (32, 319, "pool")]:
+            bad = self.damage(wire, offset, value)
+            self.invoke(bad, "repair", f"error {code} {offset} 0\n".encode())
+            self.invoke(bad, "check", f"error {code} {offset} 0\n".encode())
+        bad = self.damage(wire, 75, b"\x7f", False)
+        repaired = self.invoke(bad, "repair", b"repaired 1\n", True)
+        assert (repaired / IMAGE).read_bytes() == wire.raw
+        # Remove one map byte, preserving a full pool and both checksums.
+        broken = self.folder()
+        raw = bytearray(wire.raw)
+        del raw[wire.base-1]
+        struct.pack_into("<I", raw, 12, wire.base - 33)
+        raw[24:28] = bytes(4)
+        struct.pack_into("<I", raw, 24, digest(raw[:wire.base-1]))
+        (broken / IMAGE).write_bytes(raw)
+        for op in ("check", "repair"):
+            self.invoke(broken, op, f"error short-field {pos} 0\n".encode())
+        self.completed = 5
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

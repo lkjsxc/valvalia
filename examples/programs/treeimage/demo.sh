@@ -53,3 +53,7 @@ test "$(echo owners 0 2 | treeimage "$work/v3" "$work/out")" = "0 1 before:1:0
 1 1 live:1:0"
 test "$(echo scan | treeimage "$work/fixed" "$work/out")" = "scan 1 1 2 1 1 1"
 printf '%s\n' "$work"
+mkdir "$work/wide" "$work/sparse"
+echo upgrade | treeimage "$work/v3" "$work/wide"
+printf 'edit\nwrite a 65280 5a\n' | treeimage "$work/wide" "$work/sparse"
+test "$(echo get d/b 65280 1 | treeimage "$work/sparse" "$work/out")" = Z

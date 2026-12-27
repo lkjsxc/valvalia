@@ -1,6 +1,6 @@
 use crate::blocks::Store;
 use crate::error::{Error, error};
-use crate::inodes::{Catalog, Inode, LIMIT, BLOCK, HOLE, blocks};
+use crate::inodes::{Catalog, Inode, BLOCK, HOLE, blocks};
 use crate::ownership::{Owners, collect};
 
 fn grow(file: &mut Inode, length: usize) {
@@ -12,7 +12,7 @@ fn grow(file: &mut Inode, length: usize) {
 
 // Reserve against the complete root set. The original image stays read-only,
 // even if its physical number is reused by the next generation.
-fn reserve(owners: &mut Owners, old: u8) -> Result<usize, Error> {
+fn reserve(owners: &mut Owners, old: u16) -> Result<usize, Error> {
     if old != HOLE {
         let index = old as usize;
         if owners.counts[index] == 1 {
@@ -32,13 +32,13 @@ fn replace(file: &mut Inode, store: &mut Store, owners: &mut Owners,
     data[offset..offset + bytes.len()].copy_from_slice(bytes);
     let slot = reserve(owners, old)?;
     store.stage.replacements[slot] = data;
-    file.map[page] = slot as u8;
+    file.map[page] = slot as u16;
     Ok(())
 }
 
 pub fn write(catalog: &mut Catalog, store: &mut Store, path: &str,
              start: usize, data: &[u8]) -> Result<(), Error> {
-    if start > LIMIT || data.len() > LIMIT - start {
+    if start > crate::inodes::limit(catalog.version) || data.len() > crate::inodes::limit(catalog.version) - start {
         return Err(error("range", start));
     }
     let index = catalog.roots[0].file_index(path)?;
@@ -64,7 +64,7 @@ pub fn write(catalog: &mut Catalog, store: &mut Store, path: &str,
 
 pub fn truncate(catalog: &mut Catalog, store: &mut Store,
                 path: &str, length: usize) -> Result<(), Error> {
-    if length > LIMIT {
+    if length > crate::inodes::limit(catalog.version) {
         return Err(error("range", length));
     }
     let index = catalog.roots[0].file_index(path)?;

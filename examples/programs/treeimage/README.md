@@ -1,6 +1,6 @@
 # Tree Image
 
-An offline tree archive with a fixed pool of 128 × 256 bytes. Its format is
+An offline tree archive with a pool of 128 or up to 320 pages of 256 bytes. Its format is
 specific to this example. Use disjoint directories, a stable source and an
 empty private destination. Start in the repository root with
 `VALVALIA_COMPILER` set to a valvalia binary. Run the shell blocks below
@@ -189,10 +189,24 @@ The [driver](check.py) compares decoded records and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler and source digest.
 Each compiler or engine invocation has a 90-second test deadline. Run one
-engine at a time. Use `--through 1`, `2` or `3` to stop at a checkpoint.
+engine at a time. Use `--through N` to stop at any checkpoint from 1 to 5.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 4
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 5
 done
 ```
+
+## Version 2
+
+Use `pack2` for a new 320-slot pool or `upgrade` on a checked v1 source
+to widen it without changing generations, roots, inodes or physical slots.
+Ordinary edits keep the input format. Both versions support scan and repair.
+
+Version 2 stores a u32 slot count at byte 32, then one bitmap byte per eight
+slots. The count must be a multiple of eight from 8 to 320. Map entries are
+little-endian u16 with 65535 for a hole, including in extents output.
+Logical file size is capped at 81,920 bytes regardless of pool capacity.
+Metadata including the capacity word is capped at 131,072 bytes. Both
+readers bound counts before multiplying and require exactly the declared
+pool length. All other fields follow version 1.

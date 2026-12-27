@@ -4,7 +4,7 @@ use crate::inodes::{BLOCK, Root};
 
 pub struct Extent<'a> {
     pub logical: usize,
-    pub physical: u8,
+    pub physical: u16,
     pub bytes: &'a [u8],
 }
 
@@ -12,7 +12,7 @@ pub struct Extent<'a> {
 // reference to the directory, its temporary path or the inode escapes.
 struct Pages<'a> {
     store: &'a Store<'a>,
-    slots: Vec<u8>,
+    slots: Vec<u16>,
     first: usize,
     cursor: usize,
     end: usize,
