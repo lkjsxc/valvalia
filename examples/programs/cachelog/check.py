@@ -902,6 +902,11 @@ def watchers(suite):
     exercise(suite)
 
 
+def paused(suite):
+    from paused import paused as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -936,6 +941,7 @@ CASES = [
     "binary",  # 30
     "batches pages",  # 31
     "closure",  # 32
+    "iterator",  # 33
 ]
 
 
@@ -993,6 +999,7 @@ STAGES = [
     adapters,
     shared,
     watchers,
+    paused,
 ]
 
 

@@ -603,3 +603,12 @@ WATCH stores a [returned closure](watcher.vva) over the original stream
 and owned prefixes. A later stream with identical IDs cannot match the old
 predicate. Empty keys remain invalid. Checkpoint 32 exercises both stored
 predicates and real subscriptions including deletion.
+
+## Inspect a complete packet
+
+Pipe one stored packet to [drain.vva](drain.vva) with input, out and
+status grants. Each step through the [borrowed iterator](reader.vva)
+emits three RESP bulks, the key, the operand (empty for DEL or INCR),
+and null until the last step returns the full ticket. Inspect the ticket
+for opcodes. This is a structural decoder. It does not establish durability
+or replay the operations. Trailing data or truncation fails before output.
