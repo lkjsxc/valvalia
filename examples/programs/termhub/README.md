@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 36
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 36
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 37
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 37
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 36). Both run three fixed cases first,
+`--stage N` for one stage (1 to 37). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -507,3 +507,14 @@ A second hold before finish or a finish without a pin gives reject.
 Pins are private in-memory copies, at most one for each of 16 readers.
 Retiring, unfollowing or restarting drops them. Neither operation confirms
 delivery. Checkpoint 36 interleaves a hold and finish with actual eviction.
+
+Use `retireif NAME ID` to retire an inactive member after an uncertain
+reply. A missing or replaced name gives reject, so retrying cannot
+remove a replacement. Inspect `member` before registering again.
+Checkpoint 37 interrupts the publisher during retirement and again during
+registration, each after header, file sync, rename and directory sync.
+Restart accepts only the old or new complete primary. Process death
+preserves a visible rename. The separate loss model discards pending data
+and rolls back a rename until directory sync. A failed pending-file
+creation leaves the old primary intact. These are local filesystem
+assumptions, with no physical power-loss claim.

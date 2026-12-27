@@ -198,8 +198,11 @@ impl Hub {
             out.write(format!("registered {} {}\n", c.args[0], i).as_bytes());
             return Some(());
         }
-        if c.verb == "retire" {
+        if c.verb == "retire" || c.verb == "retireif" {
             let i = self.book.slot(c.args[0])?;
+            if c.verb == "retireif" {
+                self.book.resolve(self.book.key(i), c.args[1].parse::<usize>().ok()?).ok()?;
+            }
             if self.links[i].active || self.links[i].live { return None; }
             self.deferred.retire(&self.book, i, &mut self.outputs[i], out);
             self.readers.retire(self.book.key(i));
