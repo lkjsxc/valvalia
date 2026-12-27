@@ -1,6 +1,10 @@
 # Build Mill
 
 Run from the repository root with VALVALIA_COMPILER pointing to valvalia.
+The cumulative checks use Python 3, GNU Make, Git and private Linux
+loopback and worker fixtures. The cc -MMD comparison runs when cc is
+available. For a busy host set VALVALIA_MILL_TEST_SECONDS=240 in the
+environment to raise the per-invocation harness timeout.
 
 ```sh
 b=examples/programs/buildmill
@@ -8,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 24
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 25
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -204,8 +208,8 @@ A pin requires a Directory for coordination, so use trusted local readers.
 
 At most eight generation numbers can occupy the root at once. When a build
 needs space it collects the oldest unlocked sealed generation older than
-the selector. Unsealed reservations consume quota. A pin, uncertain owner,
-interrupted reservation or unknown name cannot authorize deletion.
+the selector. Unsealed reservations consume quota. A pin prevents collection. Neither an
+unknown name nor an incomplete directory alone authorizes deletion.
 After the commit sync the publisher removes its claim and syncs again.
 An error releasing the claim can therefore follow a successful commit.
 Run [recover.vva](recover.vva) under the same private-root assumptions.
@@ -279,6 +283,24 @@ from xy to xz changes the copy, both branches and their join exactly once.
 The checker also runs a scratch length-only comparison against the same
 cold oracle and requires a stale xy,xy result.
 
+This demo reopens the watch process on each line. The last invocation
+reuses generation 2. The middle invocation explains the right-hand path.
+
+```sh
+b=examples/programs/buildmill
+mkdir -p target
+demo=$(mktemp -d "$PWD/target/mill-resume.XXXXXXXX")
+mkdir "$demo/src" "$demo/work"
+cp "$b/fixtures/resume" "$demo/src/build.mill"
+for value in xy xz xz; do
+  printf %s "$value" > "$demo/src/next"
+  mv "$demo/src/next" "$demo/src/seed"
+  printf '\n' | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/watch.vva" --engine interpreter \
+    --grant src="$demo/src" --grant work="$demo/work" --grant input --grant out
+done
+cat "$demo/work/files2/final"
+```
+
 ## Importing dependencies
 
 Run [imports.vva](imports.vva) with --grant input --grant out and
@@ -310,7 +332,7 @@ After the content inputs, an optional vertical bar introduces 1–64 target
 references. They enter the goal closure, cycle check and dispatch order.
 Their bytes and names stay out of the recipe and cache key. In the
 [policy example](fixtures/policy) a version edit rebuilds tool alone.
-The manifest stores the requested goal set in an owned closure for the
+The planner stores the requested goal set in an owned closure for the
 duration of planning. Repeated roots and order edges schedule a job once.
 
 ## Wide plans
@@ -402,3 +424,13 @@ starts over. Replaying the walk restores include stack and output order.
 Only consume result after complete for the desired epoch. A partial or
 failed invocation may leave the previous result. Use a private root,
 one client and no external edits. The checksum detects accidental damage.
+
+## Explaining reuse
+
+The audit command is a dry why query with one additional observation per
+eligible hit. If a prerequisite changed its inputs or discovery record,
+the consumer's exact ordered key still proves equal input bytes at that
+edge. The reuse line names the first such prerequisite in input order and
+its first changed path. Reversing two equal fragments reruns the join and
+keeps a downstream copy. A changed fragment with different bytes plans
+both jobs instead.

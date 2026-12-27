@@ -579,6 +579,29 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def audit(self):
+        self.reset()
+        text = "build *\na one join 2c left right\nb two copy - @a\n"
+        self.put("left", b"x")
+        self.put("right", b"x")
+        self.run(text)
+        swapped = text.replace("left right", "right left")
+        def explain(target):
+            before = snapshot(self.work)
+            result = command("run", self.program, "--engine", self.engine, "--grant", f"src={self.src}",
+                             "--grant", f"work={self.work}", "--grant", "input", "--grant", "out",
+                             data=swapped.replace("build", "audit", 1).encode())
+            assert result == b"plan a inputs\npath a -> right\n" + target + b"generation 1\n", result
+            assert snapshot(self.work) == before
+            self.count += 1
+
+        explain(b"hit b exact\nreuse b via @a equal-bytes after a -> right\n")
+        self.put("right", b"y")
+        explain(b"plan b inputs\npath b -> a -> right\n")
+        self.put("right", b"x")
+        self.run(swapped, reasons=dict(a="inputs", b="exact"))
+        self.reset()
+
     def checkpoint(self):
         self.reset()
         program = emit(HERE / "discover.vva", self.root)
@@ -933,6 +956,9 @@ fn barrier(work: &mut Directory, point: u8) {
             self.extra = ["--grant", f"threads={width}"]
             assert self.run(text) == expected
             self.run(text.replace("c0 b0 copy - s", "c0 b0 copy - @c60"), error="cycle 0")
+            crossing = text.replace("c0 b0 copy - s", "c0 b0 copy - @base")
+            crossing = crossing.replace("base root copy - s", "base root copy - @c60")
+            self.run(crossing, error="cycle 0")
         self.extra = []
         self.program = direct
         self.run(text.replace("dry", "build", 1))
@@ -1412,9 +1438,9 @@ fn barrier(work: &mut Directory, point: u8) {
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 25))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 26))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258, 23: 264, 24: 271}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258, 23: 264, 24: 271, 25: 277}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -1422,6 +1448,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 25:
+                suite.audit()
             if args.through >= 24:
                 suite.checkpoint()
             if args.through >= 23:

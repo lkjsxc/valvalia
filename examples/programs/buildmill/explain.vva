@@ -3,10 +3,11 @@ pub struct Trace {
     pub changed: bool,
     dry: bool,
     pub why: bool,
+    pub audit: bool,
 }
 
-pub fn start(dry: bool, why: bool) -> Trace {
-    Trace { text: String::new(), changed: false, dry, why }
+pub fn start(dry: bool, why: bool, audit: bool) -> Trace {
+    Trace { text: String::new(), changed: false, dry, why, audit }
 }
 
 impl Trace {
@@ -31,6 +32,22 @@ impl Trace {
 }
 
 impl Trace {
+    // Exact equality includes each input's identity, position and bytes.
+    // A changed upstream key therefore need not invalidate its consumer.
+    pub fn reuse(&mut self, node: &crate::graph::Node, staged: &[crate::publication::Artifact]) {
+        for edge in &node.inputs {
+            if let Some(id) = edge.dependency {
+                for item in staged {
+                    if item.id == id && !item.cause.is_empty() {
+                        self.text.push_str(format!("reuse {} via {} equal-bytes after {}\n",
+                            node.spec.name.as_str(), edge.identity, item.cause.as_str()).as_str());
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn path(&mut self, text: &str) {
         self.text.push_str(format!("path {}\n", text).as_str());
     }

@@ -11,6 +11,7 @@ pub struct Target {
 }
 
 pub struct Manifest {
+    pub audit: bool,
     pub guarded: bool,
     pub dry: bool,
     pub why: bool,
@@ -112,10 +113,10 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
     let head = rows.next().ok_or(fault("command", 0))?;
     let mut words = head.split_ascii_whitespace();
     let mode = words.next();
-    let why = mode == Some("why") || mode == Some("resume");
+    let why = mode == Some("why") || mode == Some("resume") || mode == Some("audit");
     let dry = match mode {
         Some("build") | Some("resume") | Some("guarded") => false,
-        Some("why") => true,
+        Some("why") | Some("audit") => true,
         Some("dry") => true,
         _ => return Err(fault("command", 0)),
     };
@@ -133,5 +134,5 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
         targets.push(target);
     }
     if targets.is_empty() { return Err(fault("empty", 0)); }
-    Ok(Manifest { guarded: mode == Some("guarded"), dry, why, goal: goal.to_string(), targets })
+    Ok(Manifest { audit: mode == Some("audit"), guarded: mode == Some("guarded"), dry, why, goal: goal.to_string(), targets })
 }
