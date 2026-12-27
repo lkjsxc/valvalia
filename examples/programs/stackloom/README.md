@@ -85,3 +85,67 @@ iterator borrows one heap object at a time and skips non-reference values.
 Sweeping releases unreachable slots, advancing their generations and
 retiring a slot permanently at generation exhaustion. `--audit` checks
 rejection of a handle after reuse.
+
+## Listing and execution
+
+Use `--dump` to print the instruction count and one line per instruction
+with its offset, source position and operands. Switch back with `--run`.
+Use `--plain` to retain constant arithmetic or `--fold` to fold it again.
+A constant operation that would fail still executes at its source location
+if control reaches it.
+
+```sh
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
+  --grant args --grant out --grant files="$p/fixtures" -- \
+  --dump --plain 09-fold.loom --fold 09-fold.loom
+```
+
+The machine has a direct-mapped cache of 256 integer results. It applies
+only to top-level unary functions whose instructions read the argument,
+literals and their own global binding, perform arithmetic and control flow
+or call one argument. The global must still point at the same closure.
+This excludes writes, other globals, captured inputs and native dispatch.
+It stores only integer arguments and integer results, with exact key
+checks on lookup. The cache is private to one execution.
+
+Maps, interned strings and globals use one open-addressing table. Its
+bucket array indexes a dense insertion-ordered vector, doubling at 75%
+occupancy. The interning table is weak. After tracing, sweeping removes
+dead strings before a handle can be reused. Map keys are strong edges to
+canonical strings, so a key remains valid while its map is live.
+
+## Checks
+
+Run the following from the repository root. The compiler uses its embedded
+library. The harness emits fresh checked IR under `target/`. It compares
+each fixture's stored output with a separate Python expression-tree evaluator
+and compares the complete byte stream from each engine with the stored
+answers. The evaluator covers the fixture dialect, including the ten error
+cases, and uses Python's parser for expressions. It is not a general loader
+for arbitrary scripts. The benchmark's two single-function Fibonacci inputs
+use a Python cache.
+
+```sh
+for engine in interpreter native; do
+  nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 12
+done
+```
+
+The default runs all checks. On a busy host use `--part scripts` and
+`--part controls` separately. Controls match the location, diagnostic code
+and reason for each refused source in [mistakes](mistakes/) and run its
+corrected twin. The arena control checks valvalia's standard arena brands.
+The script heap uses its own generation check inside one machine.
+
+The [timing entry](bench.vva) embeds the [four workloads](speed/) and needs
+only a clock and output. It prints workload, stress mode, execution time
+in nanoseconds and result. The timed interval includes machine creation
+and cleanup and excludes script compilation and output. Use the same
+host for comparisons. Individual short samples are sensitive to scheduling.
+
+```sh
+for engine in interpreter native; do
+  "$VALVALIA_COMPILER" run "$p/bench.vva" --engine "$engine" \
+    --grant clock --grant out
+done
+```

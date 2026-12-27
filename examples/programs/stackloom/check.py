@@ -16,7 +16,35 @@ def invoke(*args):
                           timeout=155).stdout
 
 
-def check(engine, stage):
+REFUSALS = {
+    "arena": "10:5: E_BRAND foreign arena handle",
+    "native": "4:20: E_BORROW a boxed closure cannot hold a borrow",
+    "object": "3:5: E_TYPE match is not exhaustive",
+    "stack": "4:5: E_BORROW stack conflicts with exclusive borrow held by top",
+    "thread": "6:5: E_BORROW interior mutable storage cannot cross par",
+}
+
+
+def controls(engine):
+    for name, diagnostic in REFUSALS.items():
+        bad = ROOT / "mistakes" / (name + ".bad.vva")
+        good = ROOT / "mistakes" / (name + ".good.vva")
+        result = subprocess.run([COMPILER, "check", bad, "--no-store"],
+                                capture_output=True, text=True, timeout=45)
+        if not result.returncode or f"{bad.name}:{diagnostic}" not in result.stderr:
+            raise AssertionError((name, result))
+        if invoke("run", good, "--engine", engine, "--no-store"):
+            raise AssertionError(good)
+    print(f"{engine} complete 5/5 refusals and 5/5 passing twins", flush=True)
+
+
+def check(engine, stage, part):
+    if stage >= 12 and part in ("all", "controls"):
+        controls(engine)
+    if part == "controls":
+        if stage < 12:
+            raise ValueError("controls start at stage 12")
+        return
     scripts = sorted(f for f in (ROOT / "fixtures").glob("*.loom")
                      if int(f.name[:2]) <= stage)
     if stage >= 10:
@@ -59,6 +87,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--part", choices=["all", "scripts", "controls"], default="all")
     args = parser.parse_args()
-    check(args.engine, args.through)
+    check(args.engine, args.through, args.part)

@@ -1,0 +1,6 @@
+fn main() {
+    let mut stack = vec![1i32];
+    let top = &mut stack[0];
+    stack.push(2);
+    *top = 3;
+}
