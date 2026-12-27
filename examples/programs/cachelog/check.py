@@ -887,6 +887,11 @@ def stalled(suite):
     exercise(suite)
 
 
+def adapters(suite):
+    from adapters import adapters as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -918,6 +923,7 @@ CASES = [
     "inventory",  # 27
     "restart",  # 28
     "inspect stale",  # 29
+    "binary",  # 30
 ]
 
 
@@ -972,6 +978,7 @@ STAGES = [
     inventory,
     resnapshot,
     stalled,
+    adapters,
 ]
 
 

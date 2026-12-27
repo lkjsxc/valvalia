@@ -576,3 +576,9 @@ Checkpoint 29 captures three rotated PULL1 replies, stalls readers at
 different cuts and checks every file before and after GET, OBSERVE and
 RECEIPT. Its changed guard accepts any positive version. Only the exact
 wrong GET (1 instead of 2) and the installed stale file count as detection.
+
+Checkpoint 30 sends empty, NUL, absent and increment fields through JOIN,
+then reopens both roles. The tested compiler still needs the lifetime on
+Visitor, an owned follower outcome and associated error, and an explicit
+empty slice in groups. Both forms of static error in the associated
+result were refused.
