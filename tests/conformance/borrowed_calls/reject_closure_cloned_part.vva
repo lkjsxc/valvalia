@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The cloned label still shows the text, so the text must stay.
+#[derive(Clone)] enum Label<'a> { Plain(&'a str), Blank }
+pub fn main() -> usize {
+    let kept = {
+        let text = String::from("abc");
+        let labels = [Label::Plain(&text)];
+        let made = labels.get(0).map(|label| label.clone()).unwrap();
+        made
+    };
+    match kept { Label::Plain(text) => text.len(), Label::Blank => 0usize }
+}
