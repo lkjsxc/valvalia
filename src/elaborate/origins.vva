@@ -680,7 +680,7 @@ impl Compiler<'_> {
     /// The shared views stored directly behind an input view that can lead to a
     /// stored view of type `to`. Nothing is named where an exclusive view lies
     /// there, for that one stays with its holder.
-    fn views_behind(&self, root: usize, input: &ir::InputLeaf, to: Option<usize>) -> Vec<ir::InputLeaf> {
+    pub(super) fn views_behind(&self, root: usize, input: &ir::InputLeaf, to: Option<usize>) -> Vec<ir::InputLeaf> {
         let mut behind = input.projections.clone();
         behind.push(ir::Projection::Deref);
         let mut found = Vec::new();

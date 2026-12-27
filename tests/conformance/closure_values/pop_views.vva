@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+// Two results can live across calls and outlive the vector. Each borrows
+// the number in its element, even when the Option and element are recursive.
+struct Node<'a> { mark: &'a usize, children: Children<'a> }
+enum Children<'a> { Nil, More(Vec<Option<Node<'a>>>) }
+fn empty<'a>() -> Children<'a> { Children::Nil }
+fn node<'a>(mark: &'a usize) -> Node<'a> { Node { mark, children: empty() } }
+pub fn probe() -> usize {
+    let (left, right) = (17usize, 25usize);
+    let first;
+    let second;
+    {
+        let mut nodes = vec![node(&left), node(&right)];
+        let mut next = || nodes.pop();
+        first = next().unwrap().mark;
+        second = next().unwrap().mark;
+        nodes.push(node(&left));
+    }
+    *first + *second
+}

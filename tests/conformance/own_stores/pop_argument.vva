@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+// The closure writes a view from one argument to another. The enclosing
+// function names the same lifetime in both places.
+struct Node<'a> { mark: &'a usize, children: Children<'a> }
+enum Children<'a> { Nil, More(Vec<Option<Node<'a>>>) }
+fn transfer<'a, F: Fn(&mut Vec<Node<'a>>, &mut Option<Node<'a>>)>(
+    f: F, nodes: &mut Vec<Node<'a>>, out: &mut Option<Node<'a>>,
+) { f(nodes, out) }
+pub fn probe() -> usize {
+    let long = 42usize;
+    let initial = 0usize;
+    let mut result = Some(Node { mark: &initial, children: Children::Nil });
+    {
+        let mut nodes = vec![Node { mark: &long, children: Children::Nil }];
+        transfer(|v, slot| { *slot = v.pop(); }, &mut nodes, &mut result);
+    }
+    *result.unwrap().mark
+}

@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+// Calling the closure through an iterator also leaves the popped view
+// independent of the vector that held it.
+struct Mark<'a> { number: &'a usize }
+pub fn probe() -> usize {
+    let long = 42usize;
+    let zero = 0usize;
+    let mut last = &zero;
+    {
+        let mut marks = vec![Mark { number: &long }];
+        for mark in std::iter::from_fn(|| marks.pop()) {
+            last = mark.number;
+        }
+    }
+    *last
+}

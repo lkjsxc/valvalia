@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The number borrowed by the popped element must live until its last use.
+struct Node<'a> { mark: &'a usize, children: Children<'a> }
+enum Children<'a> { Nil, More(Vec<Option<Node<'a>>>) }
+fn empty<'a>() -> Children<'a> { Children::Nil }
+pub fn probe() -> usize {
+    let out;
+    {
+        let short = 42usize;
+        let mut nodes = vec![Node { mark: &short, children: empty() }];
+        let mut next = || nodes.pop();
+        out = next().unwrap().mark;
+    }
+    *out
+}
