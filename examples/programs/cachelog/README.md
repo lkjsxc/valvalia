@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 24
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 25
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -89,8 +89,8 @@ after the original key and value slices have been released and overwritten.
 
 ## Pull replication
 
-For a complete disposable run including the pinned client, two writer
-lifetimes and two live follower lifetimes, use the [demo](demo.py).
+For a complete disposable run including the pinned client, three writer
+lifetimes, a lost fenced reply and three live follower lifetimes, use the [demo](demo.py).
 
 ```sh
 nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/demo.py native
@@ -489,7 +489,7 @@ of the known keys and index. Never mix ordinary upload with this mode.
 [Checks](publication.py) run the pinned builder, fail one build, hold a
 writer just before sync while reading the follower, then reopen both.
 
-### Invalidate selected cache entries
+## Invalidate selected cache entries
 
 On a dedicated writer connection send `TOUCHES stream cursor count` with the
 same eight stream bytes, decimal exclusive cursor and 1–16 count as RESUME.
@@ -500,3 +500,17 @@ or a committed delete of an absent key still invalidates. Refused operations
 and receipt replays issue no new notice. There are no values in this feed.
 Advance the cursor only after the complete bulk. On a gap discard stale
 entries and use PULL1 to obtain a fresh image and cursor before resuming.
+
+## Compare replicated reads
+
+Use `OBSERVE key...` on a writer or follower with 1..7 UTF-8 keys. One
+RESP array gives the stream (eight bytes), decimal last ID, then decimal
+version and value for each key, all as bulks. A null version means a live
+untracked value. A never-enrolled absent key returns version 0. A missing
+value is null even if its version survives as a tombstone.
+
+[Replica tests](two_replicas.py) split different pulls to two followers
+across two writer rotations. They compare each old or new view with the
+observed commit ID and check both persisted files against the same model
+when the replacement snapshot and retained suffix coincide. Replicas
+at the same ID can otherwise retain different duplicate evidence.

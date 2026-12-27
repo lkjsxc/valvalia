@@ -33,6 +33,18 @@ impl<'a> Visitor<'a> for Database {
                 self.table.get(key, out);
                 return false;
             }
+            Command::Observe(keys) => {
+                out.extend_from_slice(format!("*{}\r\n", 2 + 2 * keys.len()).as_bytes());
+                crate::resp::bulk(out, &self.store.stream.to_be_bytes());
+                crate::resp::bulk(out, self.store.last.to_string().as_bytes());
+                for key in keys {
+                    match self.table.version(key) {
+                        Some(n) => crate::resp::bulk(out, n.to_string().as_bytes()),
+                        None => out.extend_from_slice(b"$-1\r\n"),
+                    }
+                    self.table.get(key, out);
+                }
+            }
             Command::Many(keys) => {
                 out.extend_from_slice(format!("*{}\r\n", keys.len()).as_bytes());
                 for key in keys { self.table.get(key, out); }

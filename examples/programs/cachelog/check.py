@@ -841,6 +841,11 @@ def touches(suite):
     exercise(suite)
 
 
+def two_replicas(suite):
+    from two_replicas import two_replicas as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -856,6 +861,7 @@ STAGES = [
     peers,
     publication,
     touches,
+    two_replicas,
 ]
 
 
