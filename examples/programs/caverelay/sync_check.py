@@ -154,3 +154,42 @@ def turn_errors(here, target, compiler, emit, engine, timeout):
                 (root / fault).unlink()
             assert turn.read_text() == (new if not reason or fault == "directory" else old)
         print("decode, verify and save errors preserve attempt, tick and uncertainty")
+
+
+def sealed_scores(here, target, compiler, emit, engine, timeout):
+    import subprocess
+
+    pending, done, _, old, new = states()
+    score = trace(levels()[11][2], [(5, 0), (2, 0)])[1][-1]
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        (root / "pack").write_text(SOURCE)
+        turn = root / "turn"
+        ir = emit(here, "duo.vva")
+        turn.write_text(old)
+        check = (0, "confirm")
+        compare(session(root, compiler, ir, engine, timeout,
+                        [REOPEN, check, (1, "resolve 1 2 52 00"), check]),
+                [pending, "E confirm 0 pending", "resolved " + done, score, "closed"])
+        assert turn.read_text() == new
+        compare(session(root, compiler, ir, engine, timeout, [REOPEN, check]),
+                [done, score, "closed"])
+        turn.write_text(new.replace("S 2 ", "S 3 "))
+        session(root, compiler, ir, engine, timeout, [], "E turn 0 mismatch\n")
+        for src in here.glob("*.vva"):
+            shutil.copyfile(src, root / src.name)
+        duo = root / "duo.vva"
+        marker = "confirmed::Confirmed::open(root, pack, id).map(|turn| turn.record())"
+        assert duo.read_text().count(marker) == 1
+        duo.write_text(duo.read_text().replace(marker, "Ok(scoring::forge(game).record())"))
+        with (root / "scoring.vva").open("a") as source:
+            source.write("""
+pub fn forge(game: &crate::round::Round) -> crate::confirmed::Confirmed {
+    crate::confirmed::Confirmed { score: measure(&game.log.state) }
+}
+""")
+        proc = subprocess.run([compiler, "check", duo], text=True, capture_output=True, timeout=timeout)
+        site = ("scoring.vva:82:5: E_SEAL only the defining unit may access a sealed representation "
+                "through a declared member of confirmed::Confirmed in scoring::forge")
+        assert proc.returncode == 1 and site in proc.stderr, proc
+        print("pending and changed replay refused, verified", score, site)

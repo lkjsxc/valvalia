@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 32` with `--stage N`. Each stage includes the three frozen
+replace `--through 33` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 32
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 33
 done
 ```
 
@@ -613,3 +613,10 @@ separate slots. Ties use numeric pair order. Stage 32 compares six paths
 at widths 1 and 2 with Python breadth-first search, rejects an overlapping
 write and samples the native child's Linux task directory during 60
 bounded searches. A second task shows concurrency, without measuring speedup.
+
+The durable peer command `confirm` reopens, replays and syncs the turn.
+Only a nonempty history with both slots clear produces a confirmed Q
+record. Stage 33 refuses pending and corrupted images. It also checks
+E_SEAL when scoring tries to construct the sealed value directly from
+a pending game. The seal restricts representation access to declared
+members even with public fields. Replay and sync remain their responsibility.

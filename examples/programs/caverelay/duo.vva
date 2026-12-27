@@ -1,3 +1,4 @@
+mod confirmed;
 mod retry;
 mod fallback;
 mod journal;
@@ -120,6 +121,8 @@ fn session(
                     let old = game.log.state.tick;
                     let result = if !row.is_empty() && row[0] == "delegate" {
                         fallback::set(&mut policies, game, seat.id, &row)
+                    } else if text == "confirm" && lock.is_some() {
+                        confirmed::Confirmed::open(root, pack, id).map(|turn| turn.record())
                     } else if !row.is_empty() && row[0] == "resolve" && lock.is_some() {
                         Ok(retry::resolve(root, pack, id, game, seat.id, &row)?)
                     } else if row.len() == 2 && row[0] == "submit" {

@@ -1,0 +1,22 @@
+// Only a canonical, replayed and synced image with no pending slot can
+// become the source of a recovered score.
+use crate::fields::{bad, Problem};
+use crate::{journal, pack, scoring};
+
+pub sealed struct Confirmed {
+    pub score: scoring::Score,
+}
+
+impl Confirmed {
+    pub fn open(root: &mut Directory, pack: &pack::Pack, id: usize) -> Result<Confirmed, Problem> {
+        let game = journal::restore(root, pack, id)?;
+        if game.slots[0].is_some() || game.slots[1].is_some() || game.log.state.tick == 0 {
+            return Err(bad("confirm", 0, "pending"));
+        }
+        Ok(Confirmed { score: scoring::measure(&game.log.state) })
+    }
+
+    pub fn record(&self) -> String {
+        scoring::record(self.score)
+    }
+}
