@@ -8,10 +8,11 @@ struct Source {
 pub struct Snapshot {
     files: Vec<Source>,
     size: usize,
+    limit: usize,
 }
 
 pub fn snapshot() -> Snapshot {
-    Snapshot { files: Vec::new(), size: 0 }
+    Snapshot { files: Vec::new(), size: 0, limit: 64 }
 }
 
 fn load(src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
@@ -49,10 +50,67 @@ impl Snapshot {
             if file.path.as_str() == path { return Ok(file.bytes.clone()); }
         }
         if self.files.len() == 64 { return Err(fault("source-count", line)); }
+        if self.files.len() == self.limit { return Err(fault("checkpoint", line)); }
         let bytes = load(src, path, line)?;
         if self.size + bytes.len() > 65536 { return Err(fault("source-total", line)); }
         self.size += bytes.len();
         self.files.push(Source { path: path.to_string(), bytes: bytes.clone() });
         Ok(bytes)
     }
+}
+
+// A private discovery checkpoint restores only successfully read source
+// files. Replaying the traversal reconstructs the active include stack.
+impl Snapshot {
+    pub fn checkpoint(&self, epoch: usize) -> Vec<u8> {
+        let mut data = b"DISC01".to_vec();
+        crate::encoding::field(&mut data, format!("{}", epoch).as_bytes());
+        for file in &self.files {
+            crate::encoding::field(&mut data, file.path.as_bytes());
+            crate::encoding::field(&mut data, &file.bytes);
+        }
+        let checksum = crate::record::checksum(&data);
+        crate::encoding::number(&mut data, checksum);
+        data
+    }
+
+    pub fn count(&self) -> usize { self.files.len() }
+
+    pub fn budget(&mut self, additional: usize) {
+        self.limit = self.files.len() + additional;
+    }
+}
+
+fn restore(data: &[u8], epoch: usize) -> Option<Snapshot> {
+    if data.len() < 10 { return None; }
+    let end = data.len() - 4;
+    let mut footer = crate::encoding::Cursor { offset: end };
+    if footer.number(data)? != crate::record::checksum(&data[..end]) { return None; }
+    let mut cursor = crate::encoding::Cursor { offset: 0 };
+    let body = &data[..end];
+    if cursor.take(body, 6)? != b"DISC01" { return None; }
+    let mut state = snapshot();
+    if cursor.field(body)? != format!("{}", epoch).as_bytes() { return Some(state); }
+    while cursor.offset < end {
+        let name = std::str::from_utf8(cursor.field(body)?).ok()?;
+        let bytes = cursor.field(body)?;
+        if !crate::manifest::relative(name) || state.files.len() == 64 || bytes.len() > 2048 {
+            return None;
+        }
+        if state.files.iter().any(|file| file.path.as_str() == name) { return None; }
+        state.size += bytes.len();
+        if state.size > 65536 { return None; }
+        state.files.push(Source { path: name.to_string(), bytes: bytes.to_vec() });
+    }
+    Some(state)
+}
+
+pub fn reopen(work: &mut Directory, epoch: usize) -> Result<Snapshot, Fault> {
+    match work.open_regular("index") {
+        Err(2) => return Ok(snapshot()),
+        Err(_) => return Err(fault("index", 0)),
+        Ok(file) => drop(file),
+    }
+    let bytes = crate::cache::read(work, "index", 75000).ok_or(fault("index", 0))?;
+    restore(&bytes, epoch).ok_or(fault("index", 0))
 }

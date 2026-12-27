@@ -579,6 +579,39 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def checkpoint(self):
+        self.reset()
+        program = emit(HERE / "discover.vva", self.root)
+        self.put(".epoch", b"2")
+        self.put("root", b"".join(f"!include f{i}\n".encode() for i in range(31)))
+        for i in range(31):
+            self.put(f"f{i}", bytes([i]))
+        def discover(want):
+            actual = command("run", program, "--engine", self.engine, "--grant", f"src={self.src}",
+                             "--grant", f"work={self.work}", "--grant", "out")
+            assert actual == want, actual
+            self.count += 1
+
+        discover(b"partial 2 0 8\n")
+        assert not (self.work / "result").exists()
+        self.put(".epoch", b"3")
+        self.put("f0", b"z")
+        self.put(".epoch", b"4")
+        discover(b"partial 4 0 8\n")
+        discover(b"partial 4 8 16\n")
+        discover(b"partial 4 16 24\n")
+        discover(b"complete 4 24 32\n")
+        expected = expand("root", snapshot(self.src))
+        assert (self.work / "result").read_bytes() == expected == b"z" + bytes(range(1, 31))
+        discover(b"complete 4 32 32\n")
+        index = self.work / "index"
+        damaged = bytearray(index.read_bytes())
+        damaged[-1] ^= 1
+        index.write_bytes(damaged)
+        discover(b"error index 0\n")
+        assert (self.work / "result").read_bytes() == expected
+        self.reset()
+
     def rolling(self):
         import peer
         import json
@@ -1379,9 +1412,9 @@ fn barrier(work: &mut Directory, point: u8) {
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 24))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 25))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258, 23: 264}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258, 23: 264, 24: 271}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -1389,6 +1422,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 24:
+                suite.checkpoint()
             if args.through >= 23:
                 suite.rolling()
             if args.through >= 22:

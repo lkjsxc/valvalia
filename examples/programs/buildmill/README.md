@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 23
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 24
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -389,3 +389,16 @@ maps from overlapping old and new servers and requiring stale IDs to fail.
 A failed export may leave a private partial snapshot and an advanced build
 selector. Inspect both selectors and start a fresh pair of roots after an
 export failure. There is no cross-root transaction or archive collection.
+
+## Partial discovery
+
+Run [discover.vva](discover.vva) with src, a separate empty work directory
+and out. The fixed entry file is root. Follow the guarded .epoch protocol.
+Each process reads up to eight previously unseen files. Reopen on partial
+until complete. The four fields give status, epoch, prior and current
+counts. The index stores DISC01, a length-prefixed decimal epoch, path and
+byte fields in first-read order and an Adler-32 footer. A changed epoch
+starts over. Replaying the walk restores include stack and output order.
+Only consume result after complete for the desired epoch. A partial or
+failed invocation may leave the previous result. Use a private root,
+one client and no external edits. The checksum detects accidental damage.
