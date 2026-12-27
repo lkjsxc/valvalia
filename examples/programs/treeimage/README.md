@@ -371,6 +371,24 @@ Stage 13 passes a Linux anonymous shmem file on a second device as stdin,
 then reopens and scrubs in fresh processes. This tests transport across
 filesystems and restart. The memory copy has no persistence guarantee.
 
+## Sibling repair
+
+`mend GENERATION SLOT` holds the dest writer lock. Supply a stable,
+independently checked copy as source/tree.img. The images must agree on
+the exact header, all metadata, and every byte outside one damaged,
+allocated page. A partial scrub must match and the visited prefix is
+rechecked. Reset first if damage precedes the cursor. One free slot is
+required. All references move together to the lowest free slot. The live
+generation advances on publication. Use `scrub reset` after repair before
+starting a new pass. Neither checksums nor a matching sibling authenticate
+the sender. Use trusted copies only. Missing, stale, unrelated or damaged
+witnesses cannot supply bytes from a bitmap alone.
+
+The [generic settlement check](fixtures/settle.vva) must reject abandonment
+on a validation error. A separate scratch program changes just the first
+reference. A shared second root then reads `!hare` instead of `share`
+even though a private repair still works.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -378,10 +396,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 13.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 14.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 13
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 14
 done
 ```

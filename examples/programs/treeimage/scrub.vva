@@ -165,3 +165,26 @@ pub fn run(dest: &mut Directory, word: &str) -> Result<Vec<u8>, Error> {
     drop(lock);
     result
 }
+
+// Recompute the visited prefix even if the timestamps still match.
+// A successful repair advances the generation and invalidates the cursor.
+pub fn before_repair(dest: &mut Directory, bytes: &[u8], slot: usize) -> Result<(), Error> {
+    let image = decode::prefix(bytes)?;
+    let slots = image.catalog.slots();
+    if bytes.len() != image.data + slots * BLOCK {
+        return Err(error("size", 12));
+    }
+    let mut file = io(dest.open_regular(layout::IMAGE), "open-image")?;
+    let mut pos = Position {
+        generation: image.catalog.generation,
+        prefix: layout::checksum(&bytes[..image.data]),
+        modified: io(file.modified_nanoseconds(), "modified")?,
+        slot: 0,
+        sum: 2166136261u32,
+    };
+    resume(dest, &mut pos, slots)?;
+    if pos.slot > slot || layout::checksum(&bytes[image.data..image.data + pos.slot * BLOCK]) != pos.sum {
+        return Err(error("scrub-prefix", pos.slot));
+    }
+    Ok(())
+}

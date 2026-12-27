@@ -1118,10 +1118,85 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 13
 
 
+    def mutant(self, module, before, after):
+        scratch = self.folder()
+        for path in HERE.glob("*.vva"):
+            shutil.copyfile(path, scratch / path.name)
+        file = scratch / (module + ".vva")
+        text = file.read_text()
+        assert text.count(before) == 1
+        file.write_text(text.replace(before, after))
+        return checked_ir(scratch / "main.vva")
+
+    def stage14(self):
+        source = HERE / "fixtures/settle.vva"
+        subprocess.run([COMPILER, "run", checked_ir(source), "--engine", self.engine],
+                       check=True, timeout=90)
+        bad = self.folder() / "unsettled.vva"
+        bad.write_text(source.read_text().replace("        p.cancel();", "        // abandoned"))
+        trial = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=90)
+        diagnostic = trial.stdout + trial.stderr
+        assert trial.returncode and b":10:9: E_OBLIGATION cannot drop p" in diagnostic, diagnostic
+        print(self.engine, diagnostic.splitlines()[0].decode(), flush=True)
+        self.results += 2
+
+        src, model = self.pack({"a": b"first", "b": b"share"})
+        src, model = self.edit(src, model, "snapshot old", "create c", "write c 0 70726976")
+        src, model = self.compact(src, model, 8, ["old"])
+        wire = Wire((src / IMAGE).read_bytes(), model)
+
+        def damaged(slot):
+            dest = self.folder()
+            data = bytearray(wire.raw)
+            data[wire.base + BLOCK * slot] = ord("!")
+            (dest / IMAGE).write_bytes(data)
+            return dest
+
+        dest = damaged(1)
+        original = (dest / IMAGE).read_bytes()
+        other, _ = self.edit(src, model, "write b 0 4b")
+        self.request(other, dest, "mend 3 1", b"error sibling 1 0\n")
+        self.request(self.folder(), dest, "mend 3 1", b"error witness 2 0\n")
+        self.request(src, dest, "mend 2 1", b"error stale 3 0\n")
+        self.request(src, dest, "scrub 2", b"partial 3 0 2 8\n")
+        self.request(src, dest, "mend 3 1", b"error scrub-prefix 2 0\n")
+        assert (dest / IMAGE).read_bytes() == original
+        first = self.mutant("mend", "if *number as usize == slot {",
+                            "if *number as usize == slot && changed == 0 {")
+        for slot, path, labels in [(2, "c", ["live"]), (1, "b", ["live", "old"])]:
+            expected = deepcopy(model)
+            expected.edit([])
+            for root in expected.roots.values():
+                for pages in root.pages.values():
+                    pages[:] = [3 if p == slot else p for p in pages]
+            oracle = [model.roots[label].data[slot+1] for label in labels]
+            for version in (self.ir, first):
+                dest = damaged(slot)
+                self.request(src, dest, "scrub 1", b"partial 3 0 1 8\n")
+                previous = self.ir
+                self.ir = version
+                try:
+                    self.request(src, dest, f"mend 3 {slot}", b"ok 4\n")
+                finally:
+                    self.ir = previous
+                reads = [self.invoke(dest, f"at {label} get {path}", None) for label in labels]
+                if version == first and slot == 1:
+                    assert reads != oracle and reads == [b"share", b"!hare"], reads
+                    print(self.engine, "first-only repair", reads, "expected", oracle, flush=True)
+                else:
+                    assert reads == oracle
+                    Wire((dest / IMAGE).read_bytes(), expected)
+                self.results += len(reads)
+                self.request(src, dest, "scrub 8", b"error stale-scrub 3 0\n")
+                self.request(src, dest, "scrub reset", b"reset\n")
+                self.request(src, dest, "scrub 8", b"complete 4 0 8 8\n")
+        self.completed = 14
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 15), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

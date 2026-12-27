@@ -1,3 +1,4 @@
+mod mend;
 mod scrub;
 mod change;
 mod revision;
@@ -56,6 +57,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.is_empty() {
         return Err(error("syntax", 0));
+    }
+    if words[0] == "mend" && words.len() == 3 {
+        return update::mend(source, dest, export::number(words[1])?, export::number(words[2])?);
     }
     if words[0] == "scrub" && words.len() == 2 {
         return scrub::run(dest, words[1]);
