@@ -64,6 +64,7 @@ pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Tab
     if let Some(other) = &query.union {
         let mut second = Counts::default();
         arm(sorter, other, query.split, tables, &params[cut..], &mut second, &mut result, budget - counts.visible)?;
+        counts.merge_bytes += second.merge_bytes;
         counts.group_runs += second.group_runs;
         counts.group_bytes += second.group_bytes;
         counts.union_rows = second.visible;

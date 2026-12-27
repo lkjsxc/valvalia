@@ -8,6 +8,7 @@ pub struct Counts {
     pub resume: Option<usize>,
     pub skip: usize,
     pub last: Option<usize>,
+    pub merge_bytes: usize,
     pub union_rows: usize,
     pub group_runs: usize,
     pub group_bytes: usize,
@@ -79,6 +80,9 @@ pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
     }
     if c.runs != 0 {
         s.push_str(&format!("\truns={}\tbytes={}", c.runs, c.spilled));
+    }
+    if c.runs > 0 || c.group_runs > 0 {
+        s.push_str(&format!("\tmerge_bytes={}", c.merge_bytes));
     }
     let emitted = c.visible.saturating_sub(plan.offset + c.skip).min(plan.limit);
     s.push_str(&format!("\temitted={}\n", emitted));

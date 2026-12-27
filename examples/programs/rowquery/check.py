@@ -132,6 +132,8 @@ def check_frame(case, lines):
     keys = set("scan join reduce order reuse left right unmatched extra joined kept groups visible emitted".split())
     if "+" in counters["join"]:
         keys.update(("first", "third", "unmatched2", "extra2"))
+    if "runs" in counters or "group_runs" in counters:
+        keys.add("merge_bytes")
     if "runs" in counters:
         keys.update(("runs", "bytes"))
     if "group_runs" in counters:
@@ -438,7 +440,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 17), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 18), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -513,6 +515,8 @@ def main(progress):
             advanced.aggregate(HERE, root, opt.engine, command, check_frame, totals)
         if opt.through >= 15:
             advanced.check_borrowed(root, opt.engine, command, check_frame, borrowed)
+        if opt.through >= 17:
+            advanced.pairwise(suite, opt.engine, command)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

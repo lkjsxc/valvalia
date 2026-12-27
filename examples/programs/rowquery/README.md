@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–16. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–17. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -177,7 +177,7 @@ For count-only reductions a split plan builds two partial group tables
 over contiguous filtered ranges. Merge combines value sets and adds
 ordinary counts. SUM and text extrema keep a single ordered fold for
 overflow and byte accounting. Both plans use the same split scan when
-requested. Only the scan arms use `par`. The Threads grant allows
+requested. Scan ranges and pairs of spill runs use `par`. The Threads grant allows
 scheduling up to its width, without measuring overlap.
 
 ## Anonymous runs
@@ -194,7 +194,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/spill.vva" --engine native \
 The input and projected views remain resident. For ordered relations
 larger than the run size the sorter writes stable source ordinals to one
 anonymous file (two bytes each), validates its length before returning
-any page and merges one head per run. OFFSET and LIMIT apply to this
+any page and merges two heads at a time. OFFSET and LIMIT apply to this
 merged order. A page holds at most 4,096 indices. The file closes on
 return, including early termination and errors. The explanation includes
 `runs` and `bytes` when the sort writes a file. The regular entry has
@@ -255,8 +255,8 @@ Group keys compare in binary order, with NULLs equal. The merge keeps
 distinct sets for one group at a time, releases them at each boundary
 and orders completed groups by their first input ordinal before HAVING.
 `group_runs` and `group_bytes` account separately for that file.
-Output groups, the largest group's distinct keys, input rows and one
-cursor per run remain resident. A run size bounds the sort buffer only.
+Output groups, the largest group's distinct keys, input rows and up to two
+merge heads remain resident. A run size bounds the sort buffer only.
 MIN and MAX retain their ordered in-memory reductions.
 
 The cumulative check also reruns a named three-table reconciliation over
@@ -300,3 +300,14 @@ schema, mode and parameter types before opening any table. It replaces
 the plan's bound comparison closures for each request, including NULLs
 and both UNION arms. A cached predicate owns its arguments until the next
 binding or eviction. No data rows survive in the cache.
+
+## Pairwise merging
+
+Two concrete sort arms each produce at most one run of ordinals. A final
+unpaired run uses a single call. The comparator orders equal keys by input
+ordinal. Adjacent pairs merge through successive anonymous files until
+one pair remains. At most two files, two active heads and one output
+buffer of run size are needed during a pass. The final merge streams
+into grouping or paging. `bytes` and `group_bytes` count initial writes.
+`merge_bytes` adds the bytes rewritten in all intermediate passes.
+Thread grants allow scheduling and do not establish physical overlap.

@@ -185,3 +185,28 @@ def predicates(s, wire):
         case.meta = dict(reuse=str(int(i > 0)), generation="plan" + name + "/" + name)
         if i == 2:
             s.refuse("@badplan", ":owned\tta\ti0", "schema_change", "split-scan")
+
+
+def pairwise(s, engine, command):
+    values = [(i, key) for i, key in enumerate([4, 2, 1, 1, 1, None, 2, 2, 4, 1, 3, 2])]
+    s.dataset("pairwise", T=("id:i64 k:i64", values))
+    sql = "select id,k from T order by k desc"
+    expected = [(f"i{i}", "n" if k is None else f"i{k}") for i, k in
+                s.db["pairwise"].execute(sql + " nulls last,rowid")]
+    assert expected == [(f"i{i}", "n" if k is None else f"i{k}") for i, k in
+                        sorted(values, key=lambda row: (row[1] is None, -(row[1] or 0), row[0]))]
+    for size in [1, 3, 5, 6, 12]:
+        for width in [1, 2]:
+            requests = [f"pairwise\t{mode}\t{sql}" for mode in ["scan", "split-scan"]]
+            result = frames(invoke(command, s.root / "spill.vvair", engine, s.root, requests, size, width))
+            assert len(result) == 2
+            for cols, rows, meta in result:
+                assert cols == ["id", "k"] and rows == expected
+                runs = (len(values) + size - 1) // size
+                if runs == 1:
+                    assert "runs" not in meta and "merge_bytes" not in meta
+                else:
+                    assert int(meta["runs"]) == runs and int(meta["bytes"]) == 24
+                    passes = (runs - 1).bit_length() - 1
+                    assert int(meta["merge_bytes"]) == passes * 24
+    print("complete 20/20 paired sorts, serial and split, widths 1/2, five run sizes")
