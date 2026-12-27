@@ -173,6 +173,16 @@ impl<T: Ord> PartialEq for BTreeSet<T> {
     }
 }
 impl<T: Ord> Eq for BTreeSet<T> {}
+// The unit values of the map write nothing.
+impl<T: crate::hash::Hash> crate::hash::Hash for BTreeSet<T> {
+    fn hash<H: crate::hash::Hasher>(&self, state: &mut H) { <BTreeMap<T, ()> as crate::hash::Hash>::hash(&self.entries, &mut *state); }
+}
+impl<T: Ord> PartialOrd for BTreeSet<T> {
+    fn partial_cmp(&self, other: &Self) -> crate::Option<crate::cmp::Ordering> { self.iter().partial_cmp(other.iter()) }
+}
+impl<T: Ord> Ord for BTreeSet<T> {
+    fn cmp(&self, other: &Self) -> crate::cmp::Ordering { self.iter().cmp(other.iter()) }
+}
 
 pub struct IntoIter<T> {
     inner: crate::ordered_map::IntoIter<T, ()>,

@@ -1,0 +1,9 @@
+// expect: value 1
+use std::ops::Add;
+trait Depth { fn depth() -> usize; }
+impl Depth for usize { fn depth() -> usize { 0 } }
+impl<T: Depth> Depth for &T { fn depth() -> usize { 1 + T::depth() } }
+trait Mark { fn mark(&self) -> usize; }
+impl<T: Add + Depth> Mark for T { fn mark(&self) -> usize { T::depth() } }
+// A reference to a number has Add as well, so the call stops there.
+pub fn probe() -> usize { (&&3usize).mark() }

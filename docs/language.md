@@ -56,6 +56,10 @@ so `value.clone() + 2` takes the operand type that `T` declares ([case](../tests
 `calc(3)` with `fn calc<A: Number>(value: A)` the number takes the one number type that
 implements the program's trait `Number`; if several fit, it stays an i32
 ([cases](../tests/conformance/literal_bounds/)).
+A method is looked up while the literal in its receiver is open: with `impl S for W<usize>` alone,
+`W(1).score()` calls the method of `S` with a `usize`
+([case](../tests/conformance/open_literals/method_receiver.vva)). The receiver form decides first, and two
+implementations of one trait [leave the default](../tests/conformance/open_literals/method_receiver_default.vva).
 Inside generic code the one bound that a parameter declares for a trait types the literal:
 `V: FromIterator<u64>` makes the items collected into `V` u64
 ([case](../tests/conformance/open_literals/declared_bound.vva)); two bounds that
@@ -325,6 +329,27 @@ selected `Add::Output` is the receiver for `Neg`, even when the `Add`
 implementation omits its default RHS and returns a different type. When more
 than one RHS fits an untyped literal, its default type, i32 or f64, selects it
 ([case](../tests/conformance/operator_traits/literal_operand_default.vva)).
+An implementation whose bound an operand surely fails
+[does not count](../tests/conformance/operator_traits/unmet_bound_operand.vva).
+It still counts where only this library lacks an implementation that
+[Rust may have](../tests/conformance/operator_traits/reject_open_library_type.vva).
+An implementation for a [projection](../tests/conformance/operator_traits/reject_open_projection_implementation.vva)
+such as `<u8 as Has>::Part` leaves the choice open.
+A bound of the item that names a parameter comes before the implementations, and
+one that names none comes after them; the trait that an `impl` block implements
+is no such bound ([cases](../tests/conformance/operator_traits/stated_bound_order.vva)).
+The only such bound [fixes the operand](../tests/conformance/operator_traits/reject_only_bound_operand.vva).
+An operand that Rust converts, such as `&mut u8` for `Add<&u8>`,
+[is converted](../tests/conformance/operator_traits/stated_bound_conversion.vva) before the call.
+It also fixes the [open parts of the receiver](../tests/conformance/operator_traits/stated_bound_open_receiver.vva),
+and one on a scalar holds for [two scalars](../tests/conformance/operator_traits/reject_scalar_bound_operand.vva) too.
+Rust applies it when it reads the operator. A receiver whose type a
+[later line](../tests/conformance/operator_traits/reject_later_receiver_part.vva) settles otherwise is refused, and
+one that was [not known at all](../tests/conformance/operator_traits/reject_late_receiver_operand.vva) converts no operand.
+Bounds that differ [only in a lifetime](../tests/conformance/operator_traits/reject_two_region_bounds.vva) are two.
+Where only a lifetime decides whether a bound names a parameter, the operator
+[is refused](../tests/conformance/operator_traits/reject_open_region_bound.vva)
+unless both readings agree.
 Annotate any other untyped operand that several implementations fit.
 Generic bodies must establish the canonical library
 trait and its exact RHS and output types even when unused. A same-spelled local
@@ -2006,7 +2031,19 @@ So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva
 [within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva), unless the elements
 [fail a bound of the method](../tests/conformance/method_forms/vector_unmet_bounds.vva). On a slice
 such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva), except that of
-`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva). A trait's method
+`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva), also where only
+the rows [tell the element](../tests/conformance/method_forms/concat_rows_bound.vva) that the bound is on. In a chain of
+references, an implementation for `&T` whose bound `T` fails
+[leaves the call to the next one](../tests/conformance/method_forms/reference_unmet.vva). A reference meets
+[the bounds that the library gives it](../tests/conformance/method_forms/reference_library_bound.vva), such as
+`Display` and [the operators of numbers](../tests/conformance/method_forms/reference_operator.vva), which take
+[borrowed numbers and any shift count](../tests/conformance/operator_traits/borrowed_numbers.vva). Of several
+implementations that match a receiver, [the bounds on its parts](../tests/conformance/method_forms/bounds_choose.vva)
+can leave one. An implementation with an argument that nothing tells
+[still counts](../tests/conformance/method_forms/reject_open_argument.vva), also
+[beside another trait's](../tests/conformance/method_forms/reject_open_other_trait.vva): the call is refused. The library
+has [many of the implementations](../tests/conformance/method_forms/library_bounds_met.vva) that Rust gives its types. A
+bound that only this library fails to meet still leaves the call to another trait's method. A trait's method
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds
@@ -2635,6 +2672,12 @@ ambiguous (`E_TRAIT`). All implementations of one trait for one type are
 [one candidate](../tests/conformance/method_forms/one_trait_twice.vva): with `Score<usize>` and `Score<u16>`
 for `S`, the arguments and the result of `s.score(2u16)` tell which is meant. If they fit none, the call
 [is refused](../tests/conformance/method_forms/reject_one_trait_twice.vva); it does not go on to another trait.
+Inside an item whose bounds state the trait for the receiver, as `where W<T>: Put<u64>`, that bound
+[tells the argument](../tests/conformance/method_forms/stated_bound.vva) before the call does, and another argument
+[is an error](../tests/conformance/method_forms/reject_stated_bound.vva). A bound without a type parameter tells nothing.
+On a number without a type yet, the one visible trait with the method is a bound on the number: its implementations
+[tell the type](../tests/conformance/method_forms/untyped_number.vva), as in `1.into()`. If several can apply the number
+[becomes i32 or f64](../tests/conformance/method_forms/reject_untyped_number.vva).
 An implementation for a `&'static` argument beside another one is not found this way: call it by its path.
 
 The same steps decide when a type and a trait both have a method of that name:
@@ -3312,6 +3355,8 @@ that Rust takes are refused with E_BORROW:
 
 A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut map)` is
 the same loop ([case](../tests/conformance/map_loops/converted.vva)).
+The full path `<&mut BTreeMap<u16, u8> as IntoIterator>::into_iter(&mut map)` is too, and
+states the type of the operand ([case](../tests/conformance/map_loops/qualified.vva)).
 These cursors do not implement `Iterator` or `IntoIterator`, so a function that takes
 an `IntoIterator` refuses `&mut map`, and adapters such as
 `enumerate` refuse them: use `for`, `while let` or their consuming `for_each`
@@ -3420,6 +3465,8 @@ As in Rust, an `IntoIterator` implementation states `Item` and `IntoIter`, and t
 iterator must [yield that Item](../tests/conformance/trait_resolution/reject_iterator_item_mismatch.vva).
 `I: IntoIterator<Item = T>` works as a bound, a `where` clause, a supertrait and an
 `impl` argument, and `I::Item` names the item ([case](../tests/conformance/trait_resolution/iterator_item_bound.vva)).
+The item of a loop over such an `I` [has that type at once](../tests/conformance/trait_resolution/loop_item_closure.vva),
+also for a closure that takes it.
 A [bound on the iterator](../tests/conformance/trait_resolution/iterator_item_sibling.vva)
 such as `I::IntoIter: DoubleEndedIterator` keeps the item type stated on `I`.
 In general, a projected `where` target inherits the
@@ -3547,7 +3594,11 @@ adapter and the rest stays with its owner. A method that takes `self` by value,
 from a trait implemented for every type with some bound, consumes such a
 reference and not the iterator behind it.
 `it.by_ref().last()` [exhausts the owner's iterator](../tests/conformance/library_slice5/borrowed_last_references.vva).
-An item that is a reference still counts as a loan of `it`, so it must be used before the next call on `it`.
+An item that is a reference [outlives the adapter](../tests/conformance/library_slice5/lent_adapter_item.vva)
+in `it.by_ref().skip(1).next()` and the next call on `it`.
+With a closure in the adapter, as in `map` or `filter`, it can also be
+[what the closure captured](../tests/conformance/library_slice5/lent_adapter_closure.vva), so
+[that has to live as long](../tests/conformance/library_slice5/reject_lent_adapter_capture.vva).
 A borrowed `iter_mut` [hands its exclusive items on](../tests/conformance/library_slice4/by_ref_items.vva):
 to `for x in it.by_ref()`, to `take` or `next_back` through `by_ref`, and to a function.
 An adapter that stores an item, such as `peekable` or `flatten`, still refuses
@@ -3713,13 +3764,13 @@ contract. Dot calls to `cmp` compare borrowed values and return
 calls its callback once on equality. The qualified builtin `Ord::cmp` path
 remains unsupported.
 
-`slice::Join<str>` borrows a separator and builds a `String` from slice or
-array elements implementing `Borrow<str>`. It preserves UTF-8 and inserts
-the separator between adjacent pieces, including empty pieces. The source
-prelude supplies the join method. Ordinary dot calls keep an existing source
-method when one applies. The heap-view rules still govern the construction of
-any sequence containing references. The source trait takes its unsized
-separator parameter by reference.
+`concat` and `join` take [every element that can be borrowed](../tests/conformance/method_forms/rows_by_borrow.vva)
+as text or as a slice, through `Borrow<str>` or `Borrow<[T]>`. Text gives a
+`String`, rows give a `Vec<T>`. `join` puts text between pieces of text, also
+empty ones, and one element or a slice of elements between rows. Elements that
+can be borrowed as both [leave the call open](../tests/conformance/method_forms/reject_open_concat.vva).
+The heap-view rules still govern the construction of any sequence containing
+references. The source trait takes its unsized separator parameter by reference.
 
 `mem::drop/replace/take`
 compose the existing ownership operations, with `take` requiring `Default`.

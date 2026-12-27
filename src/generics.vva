@@ -2283,6 +2283,16 @@ fn names_trait(source: &Program, bound: TypeId, name: &str) -> bool {
         Type::Path(path) if path.declaration.is_some_and(|id| source.declarations[id].name == name))
 }
 
+/// A bound by an operator that takes its operands by value, as Add. Rust has
+/// each of them for references to numbers too.
+pub(crate) fn value_operator(source: &Program, bound: TypeId) -> bool {
+    let Type::Path(path) = &source.types[bound].kind else { return false; };
+    let Some(declaration) = path.declaration else { return false; };
+    matches!(source.declarations[declaration].name.as_str(), "$std::ops::Add" | "$std::ops::Sub" | "$std::ops::Mul"
+        | "$std::ops::Div" | "$std::ops::Rem" | "$std::ops::BitOr" | "$std::ops::BitAnd" | "$std::ops::BitXor"
+        | "$std::ops::Shl" | "$std::ops::Shr" | "$std::ops::Neg" | "$std::ops::Not")
+}
+
 /// A method declared with plain `self`.
 pub(crate) fn takes_self(source: &Program, method: usize) -> bool {
     source.functions[method].params.first().is_some_and(|parameter|
@@ -2427,7 +2437,8 @@ impl ImplementationIndex {
         let head = match &terms[target] {
             Term::Named(name, _)
                 if !matches!(name.as_str(), "&" | "&mut" | "[]" | "tuple" | "fn" | "!")
-                    && name != "$array" && name != "$dyn" =>
+                    // `impl K for <u8 as Tr>::X` is one for whatever type X is.
+                    && name != "$array" && name != "$dyn" && !name.starts_with("$projection:") =>
             {
                 term_head(&terms, target)
             }

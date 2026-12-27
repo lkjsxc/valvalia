@@ -136,6 +136,7 @@ impl<T: ?Sized> crate::ops::Deref for Rc<T> {
 }
 impl<T: ?Sized> crate::convert::AsRef<T> for Rc<T> { fn as_ref(&self) -> &T { &**self } }
 impl<T> crate::convert::From<T> for Rc<T> { fn from(value: T) -> Rc<T> { Rc::new(value) } }
+impl<T> crate::convert::From<Box<T>> for Rc<T> { fn from(value: Box<T>) -> Rc<T> { Rc::new(*value) } }
 impl<T: Default> Default for Rc<T> { fn default() -> Rc<T> { Rc::new(T::default()) } }
 impl<T: ?Sized + PartialEq> PartialEq for Rc<T> {
     fn eq(&self, other: &Rc<T>) -> bool { **self == **other }

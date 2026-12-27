@@ -1,0 +1,28 @@
+// expect: value 218917
+// witness: {}
+// A closure that only reads what it captured does not lend it to its result, so
+// the capture can end first. A result that is the capture keeps only that one.
+fn reads() -> usize {
+    let v = vec![1usize, 2, 3];
+    let r;
+    { let w = vec![7usize, 8, 9]; r = { let mut i = v.iter(); i.by_ref().skip(1).map(|x| if w.len() > 1 { x } else { x }).next() }; }
+    *r.unwrap()
+}
+fn pairs() -> usize {
+    let v = vec![1usize, 2, 3];
+    let r;
+    { let w = vec![7usize, 8, 9]; r = { let mut i = v.iter(); i.by_ref().map(|x| (x, &w[1])).map(|p| p.0).next() }; }
+    *r.unwrap()
+}
+fn captured() -> usize {
+    let w = vec![7usize, 8, 9];
+    let r = { let v = vec![1usize, 2, 3]; let mut i = v.iter(); i.by_ref().map(|x| &w[*x]).next() };
+    *r.unwrap()
+}
+fn written() -> usize {
+    let v = vec![9usize, 2, 3];
+    let w = vec![1usize];
+    let r = { let mut i = v.iter(); i.by_ref().map(|x| { let mut r = &w[0]; if *x > 1 { r = x; } r }).next() };
+    *r.unwrap()
+}
+pub fn probe() -> usize { reads() * 100000 + pairs() * 10000 + captured() * 1000 + written() * 100 + 17 }

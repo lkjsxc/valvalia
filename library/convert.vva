@@ -1133,3 +1133,24 @@ impl AsRef<[u8]> for crate::string::String { fn as_ref(&self) -> &[u8] { self.as
 impl<T> AsRef<[T]> for [T] { fn as_ref(&self) -> &[T] { self } }
 impl<T> AsRef<[T]> for Vec<T> { fn as_ref(&self) -> &[T] { self.as_slice() } }
 impl<T, const N: usize> AsRef<[T]> for [T; N] { fn as_ref(&self) -> &[T] { self.as_slice() } }
+impl<T> AsRef<Vec<T>> for Vec<T> { fn as_ref(&self) -> &Vec<T> { self } }
+impl<T> AsMut<Vec<T>> for Vec<T> { fn as_mut(&mut self) -> &mut Vec<T> { self } }
+impl<T> AsMut<[T]> for Vec<T> { fn as_mut(&mut self) -> &mut [T] { self.as_mut_slice() } }
+impl<T> AsMut<[T]> for [T] { fn as_mut(&mut self) -> &mut [T] { self } }
+impl<T, const N: usize> AsMut<[T]> for [T; N] { fn as_mut(&mut self) -> &mut [T] { self.as_mut_slice() } }
+impl<T> From<T> for Option<T> { fn from(value: T) -> Option<T> { Option::Some(value) } }
+impl<T> From<T> for Box<T> { fn from(value: T) -> Box<T> { Box::new(value) } }
+impl<T> From<crate::vec_deque::VecDeque<T>> for Vec<T> { fn from(value: crate::vec_deque::VecDeque<T>) -> Vec<T> { value.into_iter().collect() } }
+impl<T> From<crate::binary_heap::BinaryHeap<T>> for Vec<T> { fn from(value: crate::binary_heap::BinaryHeap<T>) -> Vec<T> { value.into_vec() } }
+// Every conversion that cannot fail is also one that can: the reflexive ones, and those into f64.
+impl TryFrom<bool> for bool { type Error = Infallible; fn try_from(value: bool) -> Result<bool, Infallible> { Ok(value) } }
+impl TryFrom<char> for char { type Error = Infallible; fn try_from(value: char) -> Result<char, Infallible> { Ok(value) } }
+impl TryFrom<u8> for char { type Error = Infallible; fn try_from(value: u8) -> Result<char, Infallible> { Ok(value as char) } }
+impl TryFrom<f32> for f32 { type Error = Infallible; fn try_from(value: f32) -> Result<f32, Infallible> { Ok(value) } }
+impl TryFrom<f64> for f64 { type Error = Infallible; fn try_from(value: f64) -> Result<f64, Infallible> { Ok(value) } }
+impl TryFrom<crate::String> for crate::String { type Error = Infallible; fn try_from(value: crate::String) -> Result<crate::String, Infallible> { Ok(value) } }
+impl<T> TryFrom<Vec<T>> for Vec<T> { type Error = Infallible; fn try_from(value: Vec<T>) -> Result<Vec<T>, Infallible> { Ok(value) } }
+impl<T, const N: usize> TryFrom<Vec<T>> for [T; N] {
+    type Error = Vec<T>;
+    fn try_from(value: Vec<T>) -> Result<[T; N], Vec<T>> { if value.len() == N { Ok(Vec::__valvalia_into_array(value)) } else { Err(value) } }
+}

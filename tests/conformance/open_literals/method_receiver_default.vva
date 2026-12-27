@@ -1,0 +1,26 @@
+// expect: value 11111
+// The literal keeps its default where two implementations of one trait fit,
+// where the type's own method comes first and where the bound of the
+// implementation accepts no number.
+struct W<T>(T);
+impl<T> W<T> { fn own(self) -> usize { 1 } fn low(&self) -> usize { 1000 } }
+trait Two { fn two(self) -> usize; }
+impl Two for W<u8> { fn two(self) -> usize { 0 } }
+impl Two for W<i32> { fn two(self) -> usize { 10 } }
+trait Own { fn own(self) -> usize; }
+impl Own for W<usize> { fn own(self) -> usize { 0 } }
+struct Plain;
+trait Marker {}
+impl Marker for Plain {}
+trait Low { fn low(self) -> usize; }
+impl<T: Marker> Low for W<T> { fn low(self) -> usize { 0 } }
+mod hidden {
+    pub trait High { fn high(self) -> usize; }
+    impl High for super::V<usize> { fn high(self) -> usize { 0 } }
+}
+pub struct V<T>(T);
+impl<T> V<T> { fn high(&self) -> usize { 10000 } }
+pub fn probe() -> usize {
+    let known = W(1u8);
+    W(1).own() + W(1).two() + W(1).low() + V(1).high() + if known.two() == 0 { 100 } else { 0 }
+}

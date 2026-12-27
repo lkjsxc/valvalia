@@ -1,0 +1,36 @@
+// expect: value 1190
+// witness: {}
+// The full path is the same loop and also states the type of the operand.
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
+struct Row { note: String, count: usize }
+struct Noisy<'a>(&'a Cell<usize>);
+impl Drop for Noisy<'_> { fn drop(&mut self) { self.0.set(self.0.get() * 10 + 7); } }
+fn made(_: &Noisy) -> BTreeMap<usize, usize> { BTreeMap::from([(1, 2)]) }
+fn fill<T: Clone>(map: &mut BTreeMap<usize, T>, value: T) {
+    for (_, slot) in <&mut BTreeMap<usize, T> as IntoIterator>::into_iter(map) { *slot = value.clone(); }
+}
+fn width(_: &u8) -> usize { 1 }
+pub fn probe() -> usize {
+    let mut rows = BTreeMap::new();
+    rows.insert(3usize, Row { note: String::from("a"), count: 4 });
+    for (key, row) in <&mut BTreeMap<usize, Row> as IntoIterator>::into_iter(&mut rows) { row.count += *key; row.note.push('b'); }
+    let mut table = HashMap::new();
+    table.insert(1usize, 10usize);
+    for (key, value) in <&mut HashMap<usize, usize> as std::iter::IntoIterator>::into_iter(&mut table) { *value += *key; }
+    for (_, value) in <&mut _ as IntoIterator>::into_iter(&mut table) { *value += 1; }
+    let mut words = BTreeMap::from([(1usize, String::new())]);
+    fill(&mut words, String::from("abc"));
+    // Only the path gives these numbers a type.
+    let mut small = BTreeMap::from([(1, 2)]);
+    let mut widths = 0;
+    for (_, value) in <&mut BTreeMap<u16, u8> as IntoIterator>::into_iter(&mut small) { widths += width(value); }
+    // A temporary of the operand lives as long as the loop.
+    let log = Cell::new(0);
+    for (_, value) in <&mut BTreeMap<usize, usize> as IntoIterator>::into_iter(&mut made(&Noisy(&log))) { log.set(log.get() * 10 + *value); }
+    let mut list = vec![1usize, 2];
+    let mut last = None;
+    for item in <&mut Vec<usize> as IntoIterator>::into_iter(&mut list) { *item += 1; last = Some(item); }
+    if let Some(item) = last { *item += 1; }
+    rows[&3].count * 100 + rows[&3].note.len() * 100 + table[&1] * 10 + words[&1].len() * 10 + widths + log.get() * 5 + list[1]
+}

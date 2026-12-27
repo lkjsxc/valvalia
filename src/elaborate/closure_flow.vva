@@ -1,0 +1,264 @@
+//! Which views that a callable gets can be the ones it returns or writes. As in
+//! Rust, a local has one set of regions for all the values that it ever holds, so
+//! the order of the writes says nothing. It decides which regions a bound such as
+//! `F: FnMut(A) -> B` ties, and proves no lifetime.
+use super::{Compiler, ir};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A view in a local of the body.
+type View = (usize, Vec<ir::Projection>);
+
+fn join(path: &[ir::Projection], rest: &[ir::Projection]) -> Vec<ir::Projection> {
+    let mut joined = path.to_vec();
+    joined.extend_from_slice(rest);
+    joined
+}
+
+impl Compiler<'_> {
+    /// The parameters' views that can be this view of the result, or this view
+    /// behind an exclusive parameter. None where the body has a step that this
+    /// does not read.
+    pub(super) fn view_origins(&self, function: usize, wanted: Option<usize>, path: &[ir::Projection])
+        -> Option<BTreeSet<ir::InputLeaf>> {
+        let function = &self.functions[function];
+        let mut pending: Vec<View> = Vec::new();
+        match wanted {
+            Some(parameter) => pending.push((parameter, path.to_vec())),
+            None => {
+                for instruction in &function.body {
+                    if let ir::Op::Return { src } = instruction.op { pending.push((src, path.to_vec())); }
+                }
+            }
+        }
+        let mut seen: BTreeSet<View> = BTreeSet::new();
+        let mut found: BTreeSet<ir::InputLeaf> = BTreeSet::new();
+        let mut related: BTreeMap<usize, super::implementation_regions::Related> = BTreeMap::new();
+        while let Some((local, reached)) = pending.pop() {
+            let ty = function.locals[local].ty;
+            let path = crate::check::class_path(&self.types, ty, &reached)?;
+            if !seen.insert((local, path.clone())) { continue; }
+            if seen.len() > 400usize { return None; }
+            if local < function.params { found.insert(ir::InputLeaf { index: local, projections: path.clone() }); }
+            // Two fields of `S<'a>` have one region, so what fills one ties the other.
+            if !related.contains_key(&ty) { related.insert(ty, self.related_views(ty)); }
+            if let Some(longer) = related.get(&ty).unwrap().get(&path) {
+                for other in longer { pending.push((local, other.clone())); }
+            }
+            for instruction in &function.body {
+                self.step_back(function, &instruction.op, local, &path, &mut pending)?;
+            }
+        }
+        Some(found)
+    }
+
+    /// The views that one operation gives to this one, and those that share its
+    /// region because either can be written through an exclusive reference.
+    fn step_back(&self, function: &ir::Function, op: &ir::Op, local: usize, path: &[ir::Projection], next: &mut Vec<View>)
+        -> Option<()> {
+        match op {
+            ir::Op::Read { dst, place, .. } => {
+                if *dst == local { next.push((place.local, join(&place.projections, path))); }
+                if let Some(rest) = self.within(function, place, local, path)? {
+                    if self.shared_region(function.locals[*dst].ty, &rest) { next.push((*dst, rest)); }
+                }
+            }
+            ir::Op::Assign { place, src } => {
+                if let Some(rest) = self.within(function, place, local, path)? { next.push((*src, rest)); }
+                if *src == local && self.shared_region(function.locals[local].ty, path) {
+                    next.push((place.local, join(&place.projections, path)));
+                }
+            }
+            ir::Op::Borrow { dst, place, mutable } =>
+                self.borrow_back(function, (*dst, place, *mutable), false, local, path, next)?,
+            ir::Op::SliceBorrow { dst, place, mutable } => {
+                let source = super::place_type(&self.types, function, place)?;
+                let single = ir::views_one_value(&self.types, source, function.locals[*dst].ty);
+                self.borrow_back(function, (*dst, place, *mutable), single, local, path, next)?;
+            }
+            ir::Op::ViewRange { dst, place, mutable, .. } =>
+                self.borrow_back(function, (*dst, place, *mutable), false, local, path, next)?,
+            ir::Op::Struct { dst, fields } => {
+                for at in 0usize..fields.len() {
+                    self.part_back(function, *dst, ir::Projection::Field(at), fields[at], local, path, next)?;
+                }
+            }
+            ir::Op::Variant { dst, variant, fields } => {
+                for at in 0usize..fields.len() {
+                    self.part_back(function, *dst, ir::Projection::VariantField(*variant, at), fields[at], local, path, next)?;
+                }
+            }
+            ir::Op::Array { dst, elements } => {
+                for element in elements {
+                    self.part_back(function, *dst, ir::Projection::Each, *element, local, path, next)?;
+                }
+            }
+            ir::Op::Call { dst, function: called, args } => {
+                if *dst != local && !args.contains(&local) { return Some(()); }
+                self.contract_back(function, &self.functions[*called].return_source, *dst, args, local, path, next)?;
+                // What the signature ties has the region whatever the body returns.
+                if *dst == local {
+                    if let Some(named) = self.return_named.get(called) { self.leaves_back(function, named, *dst, args, local, path, next)?; }
+                }
+            }
+            ir::Op::DynCall { dst, callee, slot, args } => {
+                if *dst != local && *callee != local && !args.contains(&local) { return Some(()); }
+                let ir::TypeKind::Ref { inner, .. } = self.types[function.locals[*callee].ty].kind else { return None; };
+                let ir::TypeKind::Dyn { slots, .. } = &self.types[inner].kind else { return None; };
+                let mut inputs = vec![*callee];
+                inputs.extend_from_slice(args);
+                self.contract_back(function, &slots.get(*slot)?.return_source, *dst, &inputs, local, path, next)?;
+            }
+            // An erased value hides what it holds.
+            ir::Op::DynBind { dst, .. } | ir::Op::Bind { dst, .. } | ir::Op::Invoke { dst, .. } => {
+                if *dst == local { return None; }
+            }
+            ir::Op::Intrinsic { dst, name, args } => {
+                // An operation such as push writes behind its first argument.
+                let behind = path.contains(&ir::Projection::Deref) && args.contains(&local)
+                    && (args[0usize] == local || *name == ir::IntrinsicOp::Swap);
+                if *dst != local && !behind { return Some(()); }
+                let wanted = crate::check::projected_type(&self.types, function.locals[local].ty, path)?;
+                for argument in args {
+                    if *argument != local { self.views_of_type(function, *argument, wanted, next)?; }
+                }
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// A borrow of a place. `single` views one value as a slice.
+    fn borrow_back(&self, function: &ir::Function, borrow: (usize, &ir::Place, bool), single: bool, local: usize,
+        path: &[ir::Projection], next: &mut Vec<View>) -> Option<()> {
+        let (dst, place, mutable) = borrow;
+        let mut inner = vec![ir::Projection::Deref];
+        if single { inner.push(ir::Projection::Each); }
+        if dst == local {
+            if path.is_empty() { self.borrowed_from(function, place, next)?; }
+            else if path.starts_with(&inner) { next.push((place.local, join(&place.projections, &path[inner.len()..]))); }
+            else { return None; }
+        }
+        if mutable {
+            if let Some(rest) = self.within(function, place, local, path)? { next.push((dst, join(&inner, &rest))); }
+        }
+        Some(())
+    }
+
+    /// The part of a value that one operand fills.
+    fn part_back(&self, function: &ir::Function, dst: usize, step: ir::Projection, source: usize, local: usize,
+        path: &[ir::Projection], next: &mut Vec<View>) -> Option<()> {
+        if dst == local {
+            // A path of a recursive type names every level at once.
+            if matches!(path.first(), Some(ir::Projection::Knot(_))) { return None; }
+            if path.first() == Some(&step) { next.push((source, path[1usize..].to_vec())); }
+        }
+        if source == local && self.shared_region(function.locals[local].ty, path) {
+            let mut whole = vec![step];
+            whole.extend_from_slice(path);
+            next.push((dst, whole));
+        }
+        Some(())
+    }
+
+    /// The rest of a path that goes through a place. The inner None says that it
+    /// does not, the outer one that the place has no class.
+    fn within(&self, function: &ir::Function, place: &ir::Place, local: usize, path: &[ir::Projection])
+        -> Option<Option<Vec<ir::Projection>>> {
+        if place.local != local { return Some(None); }
+        let start = crate::check::class_path(&self.types, function.locals[local].ty, &place.projections)?;
+        if !path.starts_with(&start) { return Some(None); }
+        Some(Some(path[start.len()..].to_vec()))
+    }
+
+    /// Whether a view can be replaced through a copy of the value that holds it.
+    fn shared_region(&self, ty: usize, path: &[ir::Projection]) -> bool {
+        crate::check::scoped::invariant_path(&self.types, ty, path)
+    }
+
+    /// The references that a new borrow of this place lives within: up to the
+    /// innermost shared one. Storage of the body itself has no region here.
+    fn borrowed_from(&self, function: &ir::Function, place: &ir::Place, next: &mut Vec<View>) -> Option<()> {
+        let mut at = place.projections.len();
+        while at > 0usize {
+            at -= 1usize;
+            if place.projections[at] != ir::Projection::Deref { continue; }
+            let pointer = ir::Place { local: place.local, projections: place.projections[..at].to_vec() };
+            let ty = super::place_type(&self.types, function, &pointer)?;
+            let ir::TypeKind::Ref { mutable, .. } = self.types[ty].kind else { continue; };
+            next.push((pointer.local, pointer.projections));
+            if !mutable { break; }
+        }
+        Some(())
+    }
+
+    /// The arguments that a contract names for a view of the result, or for one
+    /// in the storage behind an argument.
+    fn contract_back(&self, function: &ir::Function, contract: &Option<ir::ReturnSource>, dst: usize, args: &[usize],
+        local: usize, path: &[ir::Projection], next: &mut Vec<View>) -> Option<()> {
+        match contract {
+            Some(ir::ReturnSource::Leaves(leaves)) => self.leaves_back(function, leaves, dst, args, local, path, next),
+            Some(ir::ReturnSource::Parameter { index, projections }) => {
+                if dst != local { return Some(()); }
+                // Every view of the result is this one, wherever the result holds it.
+                if !path.contains(&ir::Projection::Deref) {
+                    next.push((args[*index], projections.clone()));
+                    return Some(());
+                }
+                let wanted = crate::check::projected_type(&self.types, function.locals[local].ty, path)?;
+                let same = join(projections, path);
+                if crate::check::projected_type(&self.types, function.locals[args[*index]].ty, &same) == Some(wanted) {
+                    next.push((args[*index], same));
+                    return Some(());
+                }
+                self.views_of_type(function, args[*index], wanted, next)
+            }
+            Some(ir::ReturnSource::Static) => Some(()),
+            None => if dst == local { None } else { Some(()) },
+        }
+    }
+
+    fn leaves_back(&self, function: &ir::Function, leaves: &[ir::ReturnLeaf], dst: usize, args: &[usize],
+        local: usize, path: &[ir::Projection], next: &mut Vec<View>) -> Option<()> {
+        for leaf in leaves {
+            let holds = match leaf.store {
+                Some(index) => args[index] == local && path.contains(&ir::Projection::Deref),
+                None => dst == local && path.starts_with(&leaf.projections),
+            };
+            if !holds { continue; }
+            // What lies behind a returned view has no leaf of its own.
+            let behind = leaf.store.is_none() && path.len() > leaf.projections.len();
+            match &leaf.origin {
+                ir::LeafOrigin::Static => {}
+                ir::LeafOrigin::Taken(input) => next.push((args[input.index], input.projections.clone())),
+                ir::LeafOrigin::Inputs { inputs, .. } => {
+                    for input in inputs {
+                        if behind {
+                            let wanted = crate::check::projected_type(&self.types, function.locals[local].ty, path)?;
+                            self.views_of_type(function, args[input.index], wanted, next)?;
+                        } else { next.push((args[input.index], input.projections.clone())); }
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Every view of one type in a value, also behind its references.
+    fn views_of_type(&self, function: &ir::Function, local: usize, wanted: usize, next: &mut Vec<View>) -> Option<()> {
+        let root = function.locals[local].ty;
+        let mut pending: Vec<(usize, Vec<ir::Projection>)> = vec![(root, Vec::new())];
+        let mut visited: BTreeSet<usize> = BTreeSet::new();
+        while let Some((ty, start)) = pending.pop() {
+            for (leaf, _) in crate::check::reference_paths(&self.types, ty) {
+                let mut whole = join(&start, &leaf);
+                let view = crate::check::projected_type(&self.types, root, &whole)?;
+                if view == wanted { next.push((local, whole.clone())); }
+                let ir::TypeKind::Ref { inner, .. } = self.types[view].kind else { return None; };
+                if !self.has_view(inner) || !visited.insert(inner) { continue; }
+                whole.push(ir::Projection::Deref);
+                pending.push((inner, whole));
+            }
+        }
+        Some(())
+    }
+}

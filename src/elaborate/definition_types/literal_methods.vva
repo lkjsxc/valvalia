@@ -1,0 +1,131 @@
+//! A method call can fix the type of an untyped literal in its receiver. Rust
+//! looks the method up while the literal is still open: with `impl S for
+//! W<usize>`, `W(1).score()` calls the method of S and makes the 1 a usize.
+use super::*;
+use super::super::methods;
+use super::super::primitive_methods::{self as primitive, adapted_rank};
+use super::super::reference_methods::{Supplied, implemented_trait, supplied, view_rank};
+
+impl Infer<'_, '_, '_> {
+    /// Runs once every ordinary constraint is known and before the numeric
+    /// defaults, one call at a time in source order.
+    pub(super) fn settle_literal_methods(&mut self) -> Result<bool> {
+        let mut changed = false;
+        for id in 0..self.obligations.len() {
+            let Some(Obligation::Method { receiver, name, scope, span, .. }) = self.obligations[id].clone() else { continue; };
+            let (literals, others) = self.open_parts(receiver);
+            if literals == 0usize || others != 0usize { continue; }
+            self.settle_literal_method(receiver, &name, scope, span)?;
+            if self.open_parts(receiver).0 == literals { continue; }
+            self.enqueue(id);
+            self.solve()?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// The open numbers in a type, and its other open parts.
+    fn open_parts(&self, value: Variable) -> (usize, usize) {
+        let mut pending = vec![value];
+        let mut seen = std::collections::BTreeSet::<Variable>::new();
+        let mut literals = 0usize;
+        let mut others = 0usize;
+        while let Some(variable) = pending.pop() {
+            let root = self.definition.root(variable);
+            if !seen.insert(root) { continue; }
+            match self.shape(root) {
+                Some(shape) => pending.extend_from_slice(&shape.children()),
+                None => if self.definition.nodes[root].integer || self.definition.nodes[root].float { literals += 1usize; }
+                    else { others += 1usize; },
+            }
+        }
+        (literals, others)
+    }
+
+    /// Equate the receiver with the target of the one implementation in the
+    /// earliest receiver form. Only an implementation of the program does so:
+    /// the library's own headers already type their literals.
+    fn settle_literal_method(&mut self, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<()> {
+        let mut owners = vec![receiver];
+        let mut references = Vec::new();
+        let mut base = receiver;
+        while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
+            references.push(mutable); owners.push(inner); base = inner;
+        }
+        let float = self.definition.nodes[self.definition.root(base)].float;
+        let kind = match self.shape(base) {
+            Some(shape) => shape.primitive(),
+            None => {
+                // Rust asks for the type of a number before one of its own methods.
+                if primitive::method(if float { "f64" } else { "i32" }, name).is_some() { return Ok(()); }
+                if float { methods::Receiver::Float } else { methods::Receiver::Integer }
+            }
+        };
+        let builtin = supplied(kind, name);
+        let given = match builtin {
+            Supplied::Always => return Ok(()),
+            Supplied::Inherent(form) => adapted_rank(&references, references.len(), None, form).unwrap_or(!0usize),
+            Supplied::View => view_rank(&references),
+            Supplied::Never => !0usize,
+        };
+        let mut variants: Vec<(Variable, usize, Option<bool>)> = Vec::new();
+        for depth in 0..owners.len() {
+            variants.push((owners[depth], depth, None));
+            for mutable in [false, true] {
+                let borrowed = self.shaped(Shape::Ref(mutable, owners[depth]));
+                let mut existing = false;
+                for owner in &owners { existing |= self.same_projection_receiver(borrowed, *owner); }
+                if !existing { variants.push((borrowed, depth, Some(mutable))); }
+            }
+        }
+        let mut best = given;
+        let mut found: Vec<(usize, Variable, Option<BTreeMap<String, Variable>>)> = Vec::new();
+        for (owner, depth, autoref) in variants {
+            let head = self.shape_head(owner);
+            for index in primitive::candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name) {
+                if methods::view_member(self.source, index, name) || !self.visible_trait(index, scope, span) { continue; }
+                let environment = match self.implementation_environment(index, owner)? {
+                    projection_equations::Match::No => continue,
+                    projection_equations::Match::Deferred => None,
+                    projection_equations::Match::Yes(environment) => {
+                        if self.unmet(index, name, &environment)? { continue; }
+                        Some(environment)
+                    }
+                };
+                let Some(method) = crate::generics::implementation_method(self.source, index, name) else { continue; };
+                let mut itself = BTreeMap::new();
+                itself.insert("Self".to_string(), owner);
+                let Some(form) = self.receiver_form(method, owner, &itself) else { continue; };
+                let Some(rank) = adapted_rank(&references, depth, autoref, form) else { continue; };
+                if rank > best || rank == given { continue; }
+                if rank < best { best = rank; found = Vec::new(); }
+                found.push((index, owner, environment));
+            }
+        }
+        // The type's own method wins within one form.
+        let mut own = Vec::new();
+        for candidate in &found { if methods::own_member(self.source, candidate.0, name) { own.push(candidate.clone()); } }
+        if !own.is_empty() { found = own; }
+        // Several implementations of one trait leave the literal to its default.
+        if found.len() != 1usize { return Ok(()); }
+        let Some((index, owner, environment)) = found.pop() else { return Ok(()); };
+        let implementation = self.source.impls[index].clone();
+        if implementation.module.starts_with("$std") { return Ok(()); }
+        let mut environment = match environment {
+            Some(environment) => environment,
+            None => {
+                let mut environment = BTreeMap::new();
+                for parameter in &implementation.generics {
+                    if !parameter.lifetime { environment.insert(parameter.name.clone(), self.unknown()); }
+                }
+                let target = self.source_type(implementation.target, &environment)?;
+                self.unify(owner, target, span)?;
+                environment
+            }
+        };
+        environment.insert("Self".to_string(), owner);
+        self.parameter_equations(&implementation.generics, &mut environment, false)?;
+        self.predicate_equations(&implementation.predicates, &mut environment, false)?;
+        self.solve()
+    }
+}

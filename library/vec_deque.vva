@@ -370,3 +370,19 @@ impl<T> crate::iter::FromIterator<T> for VecDeque<T> {
         result
     }
 }
+impl<T: PartialEq> PartialEq for VecDeque<T> {
+    fn eq(&self, other: &Self) -> bool { self.len() == other.len() && self.iter().eq(other.iter()) }
+}
+impl<T: Eq> Eq for VecDeque<T> {}
+impl<T: PartialOrd> PartialOrd for VecDeque<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<crate::cmp::Ordering> { self.iter().partial_cmp(other.iter()) }
+}
+impl<T: Ord> Ord for VecDeque<T> {
+    fn cmp(&self, other: &Self) -> crate::cmp::Ordering { self.iter().cmp(other.iter()) }
+}
+impl<T: crate::hash::Hash> crate::hash::Hash for VecDeque<T> {
+    fn hash<H: crate::hash::Hasher>(&self, state: &mut H) {
+        state.write_usize(self.len());
+        for value in self.iter() { value.hash(&mut *state); }
+    }
+}

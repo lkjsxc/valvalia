@@ -14,7 +14,9 @@ pub(super) enum Source {
     Part(ir::Place),
     Value(ir::Place),
 }
-pub(super) struct Flow { target: ir::Place, sources: Vec<Source> }
+/// `wider` holds what a contract can fall back to. The regions rule it out, so the
+/// value does not depend on it, but it is not certain to come from `sources` either.
+pub(super) struct Flow { target: ir::Place, sources: Vec<Source>, wider: Vec<Source> }
 
 impl Builder<'_, '_> {
     /// What a local can point into here, where the walk over the finished body
@@ -152,8 +154,8 @@ impl Builder<'_, '_> {
     /// Sources for each leaf of a declared result, and for the storage behind
     /// each parameter that the contract says the call writes. The cleanup order
     /// is fixed before a contract can fall back to its wider origins, so the one
-    /// flow into the result holds those as well.
-    fn contract(&self, contract: &Option<ir::ReturnSource>, wider: Option<&Vec<ir::ReturnLeaf>>, inputs: &[usize],
+    /// flow into the result names those too.
+    fn contract(&self, contract: &Option<ir::ReturnSource>, fallback: Option<&Vec<ir::ReturnLeaf>>, inputs: &[usize],
         dst: usize, flows: &mut Vec<Flow>) {
         let mut sources = Vec::new();
         match contract {
@@ -162,8 +164,9 @@ impl Builder<'_, '_> {
             Some(ir::ReturnSource::Leaves(leaves)) => self.leaves(leaves, inputs, &mut sources, flows),
             _ => {}
         }
-        if let Some(leaves) = wider { self.leaves(leaves, inputs, &mut sources, flows); }
-        if !sources.is_empty() { flows.push(Flow { target: ir::Place::local(dst), sources }); }
+        let mut wider = Vec::new();
+        if let Some(leaves) = fallback { self.leaves(leaves, inputs, &mut wider, flows); }
+        if !sources.is_empty() { flows.push(Flow { target: ir::Place::local(dst), sources, wider }); }
     }
     fn leaves(&self, leaves: &[ir::ReturnLeaf], inputs: &[usize], sources: &mut Vec<Source>, flows: &mut Vec<Flow>) {
         for leaf in leaves {
@@ -179,7 +182,7 @@ impl Builder<'_, '_> {
             }
             if let Some(index) = leaf.store {
                 let target = ir::Place { local: inputs[index], projections: vec![ir::Projection::Deref] };
-                if !stored.is_empty() { flows.push(Flow { target, sources: stored }); }
+                if !stored.is_empty() { flows.push(Flow { target, sources: stored, wider: Vec::new() }); }
             }
         }
     }
@@ -233,7 +236,7 @@ impl Builder<'_, '_> {
                     if *name == ir::IntrinsicOp::Replace {
                         let mut incoming = Vec::new();
                         self.value(ir::Place::local(args[1]), &mut incoming);
-                        if !incoming.is_empty() { flows.push(Flow { target, sources: incoming }); }
+                        if !incoming.is_empty() { flows.push(Flow { target, sources: incoming, wider: Vec::new() }); }
                     }
                 } else {
                     // An operation such as push keeps the view in the container
@@ -242,7 +245,7 @@ impl Builder<'_, '_> {
                         let mut stored = Vec::new();
                         for argument in &args[1..] { self.value(ir::Place::local(*argument), &mut stored); }
                         let target = ir::Place { local: args[0], projections: vec![ir::Projection::Deref] };
-                        if !stored.is_empty() { flows.push(Flow { target, sources: stored }); }
+                        if !stored.is_empty() { flows.push(Flow { target, sources: stored, wider: Vec::new() }); }
                     }
                     if self.carries_references(self.ty(*dst)) {
                         for argument in args { self.value(ir::Place::local(*argument), &mut sources); }
@@ -252,7 +255,7 @@ impl Builder<'_, '_> {
             }
             _ => return flows,
         };
-        if !sources.is_empty() { flows.push(Flow { target, sources }); }
+        if !sources.is_empty() { flows.push(Flow { target, sources, wider: Vec::new() }); }
         flows
     }
 
@@ -311,7 +314,7 @@ impl Builder<'_, '_> {
     pub(super) fn through(&self, flow: &Flow, known: &BTreeMap<usize, super::loan_ends::View>) -> Option<(usize, BTreeSet<usize>)> {
         if !flow.target.projections.is_empty() { return None; }
         let mut common: Option<BTreeSet<usize>> = None;
-        for source in &flow.sources {
+        for source in flow.sources.iter().chain(flow.wider.iter()) {
             let (place, storage) = match source {
                 Source::Storage(place) | Source::Part(place) => (place, true),
                 Source::Value(place) => (place, false),

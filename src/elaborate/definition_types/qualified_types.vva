@@ -2,7 +2,7 @@
 use super::*;
 use super::super::generic_check::BuiltinMethod;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn qualified_projection(
         &mut self, receiver: Variable, declaration: a::DeclarationId, arguments: &[Variable], member: &str, span: a::Span,
     ) -> Variable {
@@ -97,6 +97,12 @@ impl Infer<'_, '_> {
             };
             trait_arguments.push(value);
             environment.insert(definition.generics[index].name.clone(), value);
+        }
+        // The one bound that states the trait for this receiver tells its
+        // arguments before the operands do.
+        let stated = self.stated_arguments(receiver, owner, &trait_arguments);
+        if stated.len() == 1usize {
+            for position in 0..trait_arguments.len() { self.unify(trait_arguments[position], stated[0usize][position], span)?; }
         }
         if !trait_arguments.is_empty() || !definition.associated.is_empty() {
             self.obligation(Obligation::Predicate { receiver, owner, arguments: trait_arguments.clone(), span });
@@ -261,7 +267,7 @@ impl Infer<'_, '_> {
             let headers = self.trait_headers.clone();
             let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
             let mut selected: Option<(usize, BTreeMap<String, Variable>)> = None;
-            for (target, declaration, trait_arguments, environment) in headers {
+            for Recorded { receiver: target, declaration, arguments: trait_arguments, environment } in headers {
                 if self.root(target) != root { continue; }
                 // The bound of a type parameter names its trait. It needs no import.
                 if !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }
@@ -426,7 +432,12 @@ impl Infer<'_, '_> {
             let receiver = self.source_type(predicate.target, environment)?;
             let alias = super::super::semantic::source_type_name(self.source, predicate.target);
             for bound in &predicate.bounds {
+                let first = self.declared_bounds.len();
                 self.trait_equations(receiver, &alias, *bound, environment, rigid)?;
+                if crate::resolve::trait_regions::uses_lifetime(self.source, predicate.target)
+                    || crate::resolve::trait_regions::uses_lifetime(self.source, *bound) {
+                    for position in first..self.declared_bounds.len() { self.lifetime_bounds.insert(position); }
+                }
             }
         }
         for predicate in predicates {

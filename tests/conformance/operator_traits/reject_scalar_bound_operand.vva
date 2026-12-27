@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 8
+// witness: {"rustCode":"E0308"}
+// The only bound on a scalar fixes the operand of every such operator, also of
+// one on two scalars.
+use std::ops::Mul;
+struct W<T>(T);
+impl<T> Mul<W<T>> for f64 { type Output = usize; fn mul(self, _: W<T>) -> usize { 10 } }
+fn area<T>(x: f64, value: W<T>) -> usize where f64: Mul<W<T>, Output = usize> { (x * 2.0) as usize + x * value }
+pub fn probe() -> usize { area(1.5, W('a')) }

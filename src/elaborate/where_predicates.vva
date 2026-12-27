@@ -38,7 +38,7 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn check_where_bound(
+    pub(super) fn check_where_bound(
         &mut self,
         receiver: usize,
         bound: a::TypeId,

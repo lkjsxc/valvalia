@@ -1,0 +1,9 @@
+// expect: value 1
+use std::ops::Mul;
+trait Depth { fn depth() -> usize; }
+impl Depth for i32 { fn depth() -> usize { 0 } }
+impl<T: Depth> Depth for &T { fn depth() -> usize { 1 + T::depth() } }
+trait Mark { fn mark(self) -> usize; }
+impl<T: Mul<i32> + Depth> Mark for &T { fn mark(self) -> usize { T::depth() } }
+// T = &i32 has Mul<i32>, so the call does not pass on to T = i32.
+pub fn probe() -> usize { (&&3i32).mark() }

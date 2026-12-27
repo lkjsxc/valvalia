@@ -1,0 +1,33 @@
+// expect: value 1111111
+// A method is looked up while the literal in its receiver is still open. The
+// one implementation of the earliest receiver form then types the literal.
+struct W<T>(T);
+impl<T> W<T> {
+    fn score(&self) -> usize { 2 }
+    fn same(self) -> W<T> { self }
+}
+trait Score { fn score(self) -> usize; }
+impl Score for W<usize> { fn score(self) -> usize { 8 + self.0 } }
+impl Score for W<f32> { fn score(self) -> usize { 7 } }
+trait Count { fn len(self) -> usize; }
+impl Count for Vec<u16> { fn len(self) -> usize { (self[0] - 1).leading_zeros() as usize } }
+trait Zeros { fn zeros(&self) -> u32; }
+impl Zeros for u8 { fn zeros(&self) -> u32 { self.leading_zeros() } }
+trait Marker {}
+impl Marker for i32 {}
+trait Mark { fn mark(&self) -> usize; }
+impl<T: Marker> Mark for T { fn mark(&self) -> usize { 1 } }
+trait Seen { fn mark(&self) -> usize; }
+impl<T: Seen> Seen for &T { fn mark(&self) -> usize { 10 + (**self).mark() } }
+impl Seen for u8 { fn mark(&self) -> usize { 2 } }
+fn wide<V: Count>(value: V) -> usize { value.len() }
+pub fn probe() -> usize {
+    let held = W(1);
+    let mut total = if held.score() == 9 { 1 } else { 0 };
+    total += if W(1).same().score() == 9 { 10 } else { 0 };
+    total += if W(1.5).score() == 7 { 100 } else { 0 };
+    total += if vec![1, 2].len() == 16 { 1000 } else { 0 };
+    total += if 1.zeros() == 7 { 10000 } else { 0 };
+    total += if (&&3).mark() == 12 { 100000 } else { 0 };
+    total + if wide(vec![1, 2]) == 16 && W(1u8).score() == 2 { 1000000 } else { 0 }
+}

@@ -914,7 +914,7 @@ impl SplitAsciiWhitespaceSource for str {
 /// Why integer text was rejected; the variants and their texts follow Rust.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntErrorKind { Empty, InvalidDigit, PosOverflow, NegOverflow, Zero }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseIntError { kind: IntErrorKind }
 impl ParseIntError {
     pub fn kind(&self) -> &IntErrorKind { &self.kind }
@@ -1051,6 +1051,10 @@ impl crate::fmt::Display for ParseBoolError {
 }
 
 /// Text of exactly one scalar.
+impl FromStr for crate::String {
+    type Err = crate::convert::Infallible;
+    fn from_str(value: &str) -> Result<Self, crate::convert::Infallible> { Result::Ok(crate::String::from_str(value)) }
+}
 impl FromStr for char {
     type Err = crate::char::ParseCharError;
     fn from_str(value: &str) -> Result<Self, crate::char::ParseCharError> {

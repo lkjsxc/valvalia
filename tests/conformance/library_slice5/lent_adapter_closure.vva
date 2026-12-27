@@ -1,0 +1,24 @@
+// expect: value 2312923
+// witness: {}
+// A closure in the adapter hands on what it is given and what it captured, and nothing else.
+fn above<'a>(items: &mut std::slice::Iter<'a, i64>, least: i64) -> Option<&'a i64> {
+    items.filter(|x| **x > least).next()
+}
+pub fn probe() -> i64 {
+    let values = vec![1i64, 2, 3, 4];
+    let mut items = values.iter();
+    let kept = above(&mut items, 1);
+    let after = items.next();
+    let mut again = values.iter();
+    let same = again.by_ref().map(|x| x).next();
+    let next = again.next();
+    let other = 9i64;
+    let mut lent = values.iter();
+    let captured = lent.by_ref().map(|x| if *x > 5 { x } else { &other }).next();
+    let beside = lent.next();
+    let mut ends = values.iter();
+    let some = ends.by_ref().filter_map(|x| if *x > 1 { Some(x) } else { None }).next();
+    let last = ends.next();
+    *kept.unwrap() * 1000000 + *after.unwrap() * 100000 + *same.unwrap() * 10000 + *next.unwrap() * 1000
+        + *captured.unwrap() * 100 + *beside.unwrap() * 10 - 0 * *some.unwrap() + *last.unwrap()
+}

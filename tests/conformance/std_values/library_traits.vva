@@ -1,0 +1,48 @@
+// expect: value 0
+use std::borrow::{Borrow, BorrowMut};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::ops::{Bound, Index, Range, RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive};
+use std::rc::Rc;
+use std::time::Duration;
+fn cut<T: ?Sized + Index<Range<usize>, Output = str>>(text: &T) -> String { text.index(1..3).to_owned() }
+fn sums<T: ?Sized + Index<usize, Output = i32> + Index<RangeFrom<usize>, Output = [i32]> + Index<RangeTo<usize>, Output = [i32]>
+    + Index<RangeToInclusive<usize>, Output = [i32]> + Index<RangeInclusive<usize>, Output = [i32]> + Index<RangeFull, Output = [i32]>>(items: &T) -> usize {
+    let one: &i32 = items.index(1usize);
+    let (from, to): (&[i32], &[i32]) = (items.index(1usize..), items.index(..1usize));
+    let (upto, within, all): (&[i32], &[i32], &[i32]) = (items.index(..=1usize), items.index(1usize..=2), items.index(..));
+    *one as usize * 100000 + from.len() * 10000 + to.len() * 1000 + upto.len() * 100 + within.len() * 10 + all.len()
+}
+fn borrowed<B: Borrow<i32>>(value: B) -> i32 { *value.borrow() }
+fn first<A: AsMut<[i32]>>(mut items: A) -> i32 { items.as_mut()[0] = 9; items.as_mut()[0] }
+fn whole<A: AsRef<Vec<i32>>>(items: A) -> usize { items.as_ref().len() }
+fn fits<T, U: TryFrom<T>>(value: T) -> bool { U::try_from(value).is_ok() }
+fn wrapped<T: From<i32>>() -> T { T::from(4) }
+pub fn probe() -> i32 {
+    if format!("{:?} {:?} {:?} {:?} {:?}", 1..3, 1.., ..3, ..=3, ..) != "1..3 1.. ..3 ..=3 .." { return 1; }
+    if format!("{:>5?} {:?} {:?}", 1..3, 'a'..'c', Bound::Included(1)) != "    1..    3 'a'..'c' Included(1)" { return 2; }
+    if cut("abcd") != "bc" || cut(&String::from("abcd")) != "bc" { return 3; }
+    if sums(&vec![1i32, 2, 3]) != 221223 || sums(&[1i32, 2, 3]) != 221223 { return 4; }
+    if borrowed(Box::new(3)) != 3 || borrowed(Rc::new(4)) != 4 { return 5; }
+    let mut boxed = Box::new(1i32); { let inner: &mut i32 = boxed.borrow_mut(); *inner = 5; } if *boxed != 5 { return 6; }
+    if first(vec![1i32]) != 9 || first([1i32, 2]) != 9 || whole(vec![1i32, 2]) != 2 { return 7; }
+    if wrapped::<Option<i32>>() != Some(4) || *wrapped::<Box<i32>>() != 4 || wrapped::<Cell<i32>>().get() != 4 || *wrapped::<RefCell<i32>>().borrow() != 4 { return 8; }
+    if !fits::<char, char>('a') || !fits::<char, u8>('\u{ff}') || fits::<char, u8>('\u{100}') || fits::<u32, char>(0xd800) || !fits::<u32, char>(97) { return 9; }
+    if fits::<Vec<i32>, [i32; 2]>(vec![1]) || <[i32; 2]>::try_from(vec![1i32, 2]) != Ok([1, 2]) { return 10; }
+    if format!("{}/{}", char::try_from(0xd800u32).unwrap_err(), u8::try_from('\u{100}').unwrap_err()) != "converted integer out of range for `char`/unicode code point out of range" { return 11; }
+    if "ab".parse::<String>() != Ok(String::from("ab")) { return 12; }
+    let mut heap: BinaryHeap<i32> = vec![2, 5, 1].into(); heap.extend([7, 3]);
+    if heap.pop() != Some(7) || Vec::from(heap).len() != 4 || [3, 8].into_iter().collect::<BinaryHeap<i32>>().pop() != Some(8) { return 13; }
+    let (left, mut right) = (VecDeque::from([1, 2, 3]), VecDeque::from([0, 1, 2])); right.pop_front(); right.push_back(3);
+    if left != right || !(left < VecDeque::from([1, 3])) || Vec::from(right) != [1, 2, 3] { return 14; }
+    if !(BTreeMap::from([(1, 2)]) < BTreeMap::from([(1, 3)])) || BTreeSet::from([2]).cmp(&BTreeSet::from([1, 5])) != std::cmp::Ordering::Greater { return 15; }
+    let second = Duration::from_secs(1); let half = Duration::from_millis(500);
+    if second + half != half * 3 || second - half != half || 2 * half != second { return 16; }
+    let mut time = second; time -= half; time *= 6; time /= 3; if time != second { return 17; }
+    if [second, half].into_iter().sum::<Duration>() != Duration::from_millis(1500) { return 18; }
+    if ('\u{d7fe}'..'\u{e002}').count() != 4 || ('a'..='e').rev().collect::<String>() != "edcba" { return 19; }
+    if ('a'..'z').size_hint() != (25, Some(25)) || ('\u{d7ff}'..='\u{e000}').next_back() != Some('\u{e000}') { return 20; }
+    if *Rc::<i32>::from(Box::new(3i32)) != 3 || *Box::<i32>::default() != 0 { return 21; }
+    if [(), ()].into_iter().collect::<()>() != () { return 23; } if std::fmt::Error != std::fmt::Error { return 22; }
+    0
+}

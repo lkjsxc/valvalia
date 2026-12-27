@@ -1,0 +1,11 @@
+// expect: reject E_TYPE 9
+// witness: {"rustCode":"E0277"}
+// Plain meets the bound, so both implementations count and no default type fits.
+use std::ops::Add;
+trait Marker {}
+struct Plain;
+impl Marker for Plain {}
+struct Card<T>(T);
+pub fn probe() -> usize { let sum: usize = Card(Plain) + 2; sum }
+impl<T> Add<u64> for Card<T> { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl<T: Marker> Add<u32> for Card<T> { type Output = usize; fn add(self, _: u32) -> usize { 1 } }

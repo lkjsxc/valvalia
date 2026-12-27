@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0502"}
+// It still borrows what the iterator reads.
+pub fn probe() -> i64 {
+    let mut values = vec![1i64, 2, 3];
+    let mut items = values.iter(); let skipped = items.by_ref().skip(1).next();
+    values.push(4);
+    *skipped.unwrap()
+}

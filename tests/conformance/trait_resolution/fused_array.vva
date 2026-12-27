@@ -1,0 +1,16 @@
+// expect: value 33303
+// witness: {}
+// The iterator of an array ends for good, also behind an adapter that asks for it.
+use std::iter::FusedIterator;
+fn total<I: FusedIterator<Item = usize>>(mut i: I) -> usize { let mut n = 0; while let Some(x) = i.next() { n += x; } if i.next().is_none() { n } else { 0 } }
+struct Twice<const N: usize>(std::array::IntoIter<usize, N>);
+impl<const N: usize> Iterator for Twice<N> { type Item = usize; fn next(&mut self) -> Option<usize> { self.0.next().map(|x| x * 2) } }
+fn fused(i: std::array::IntoIter<usize, 2>) -> impl FusedIterator<Item = usize> { i }
+pub fn probe() -> usize {
+    let plain = total([1usize, 2].into_iter());
+    let mapped = total([4usize, 6].into_iter().map(|x| x * 30));
+    let back = total([1usize, 2].into_iter().rev()) * 1000;
+    let empty = total(Twice([0usize; 0].into_iter()).fuse());
+    let hidden = total(fused([1usize, 2].into_iter())) * 10000;
+    back + mapped + plain + empty + hidden
+}

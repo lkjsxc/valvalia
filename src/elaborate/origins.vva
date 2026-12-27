@@ -48,6 +48,7 @@ struct Leaf {
     transport: bool,
     mutable: bool,
 }
+#[derive(Clone)]
 struct Candidate {
     input: ir::InputLeaf,
     transport: bool,
@@ -876,6 +877,53 @@ impl Compiler<'_> {
         fresh && self.names_views(locals[candidate.input.index].ty, &candidate.input, inventory)
     }
 
+    /// The views that `signature_leaves` leaves out of the inputs: an exclusive
+    /// reference behind another one, and what lies behind the references of a type
+    /// parameter. A shared view is offered as an input where the implementations
+    /// name its region. An exclusive one can be none, so it is known only where it
+    /// supplies no result.
+    fn views_behind(&self, index: usize, root: usize, leaf: Leaf, wanted: &[Label],
+        members: &Option<super::implementation_regions::MemberRegions>, inventory: &mut BTreeSet<ir::InputLeaf>,
+        behind: &mut Vec<(Label, Candidate)>) {
+        if leaf.borrowed && leaf.mutable && matches!(leaf.label, Label::Elided { .. }) {
+            inventory.insert(ir::InputLeaf { index, projections: leaf.path });
+            return;
+        }
+        let Some(members) = members else { return; };
+        let (name, relative, associated) = match &leaf.label {
+            Label::Parameter(name, path) => (name.clone(), path.clone(), false),
+            Label::Associated(name, path) => (name.clone(), path.clone(), true),
+            _ => return,
+        };
+        let supplied = |label: &Label| -> bool { wanted.iter().any(|output| members.supplies(label, output, true)) };
+        if leaf.borrowed && leaf.mutable && !supplied(&leaf.label) {
+            inventory.insert(ir::InputLeaf { index, projections: leaf.path.clone() });
+        }
+        let mut pending: Vec<(Vec<ir::Projection>, Vec<ir::Projection>, Vec<usize>)> = vec![(leaf.path, relative, Vec::new())];
+        while let Some((path, relative, before)) = pending.pop() {
+            let Some(view) = self.leaf_type(root, &path) else { continue; };
+            let ir::TypeKind::Ref { inner, .. } = self.types[view].kind else { continue; };
+            if before.contains(&inner) { continue; }
+            let mut referents = before;
+            referents.push(inner);
+            for (step, mutable) in crate::check::reference_paths(&self.types, inner) {
+                let mut full = path.clone();
+                full.push(ir::Projection::Deref);
+                full.extend_from_slice(&step);
+                let mut within = relative.clone();
+                within.push(ir::Projection::Deref);
+                within.extend_from_slice(&step);
+                let label = if associated { Label::Associated(name.clone(), within.clone()) } else { Label::Parameter(name.clone(), within.clone()) };
+                if members.knows(&label) && (!mutable || !supplied(&label)) {
+                    let input = ir::InputLeaf { index, projections: full.clone() };
+                    inventory.insert(input.clone());
+                    if !mutable { behind.push((label, Candidate { input, transport: false, mutable: false })); }
+                }
+                pending.push((full, within, referents.clone()));
+            }
+        }
+    }
+
     /// Whether every view behind an input reference is an input leaf itself.
     fn names_views(&self, root: usize, input: &ir::InputLeaf, inventory: &BTreeSet<ir::InputLeaf>) -> bool {
         let Some(reference) = self.leaf_type(root, &input.projections) else { return false; };
@@ -1557,9 +1605,17 @@ impl Compiler<'_> {
         let families = self.families(source_index);
         let mut wanted: Vec<Label> = Vec::new();
         for leaf in &outputs {
-            if !leaf.mutable && matches!(leaf.label, Label::Associated(_, _)) { wanted.push(leaf.label.clone()); }
+            // A parameter that a callable's result fixes, as in `F: FnMut(T) -> B`, is one as well.
+            if !leaf.mutable && (matches!(leaf.label, Label::Associated(_, _))
+                || produced.contains(&leaf.label)) { wanted.push(leaf.label.clone()); }
         }
         let members: Option<super::implementation_regions::MemberRegions> = if wanted.is_empty() { None } else { self.member_regions(source_index, source, &wanted, substitutions) };
+        let mut behind: Vec<(Label, Candidate)> = Vec::new();
+        for (index, parameter) in source.params.iter().enumerate() {
+            for leaf in self.signature_leaf_inventory(source, source_index, parameter.ty, locals[index].ty, LeafPurpose::Regions) {
+                self.views_behind(index, locals[index].ty, leaf, &wanted, &members, &mut inventory, &mut behind);
+            }
+        }
         let mut widened = false;
         let mut taken = false;
         let mut mappings = Vec::new();
@@ -1626,36 +1682,46 @@ impl Compiler<'_> {
                     let mut candidates: BTreeSet<ir::InputLeaf> = BTreeSet::new();
                     let mut excluded: BTreeSet<ir::InputLeaf> = BTreeSet::new();
                     let forwarded = self.forwarded_views(source_index, substitutions, &leaf.label);
-                    for (label, entries) in &inputs {
-                        for candidate in entries {
-                            if let (Some((owner, fields)), Label::Parameter(name, path)) = (&forwarded, label) {
-                                if name == owner && path.is_empty() && !leaf.mutable {
-                                    for field in fields {
-                                        let mut input = candidate.input.clone();
-                                        input.projections.push(ir::Projection::Deref);
-                                        input.projections.push(ir::Projection::Field(*field));
-                                        candidates.insert(input);
-                                    }
-                                    excluded.insert(candidate.input.clone());
-                                    continue;
+                    let shown = self.leaf_type(result, &leaf.path);
+                    let mut offered: Vec<(Label, Candidate)> = Vec::new();
+                    for (label, entries) in &inputs { for candidate in entries { offered.push((label.clone(), candidate.clone())); } }
+                    if !leaf.mutable {
+                        for (label, candidate) in &behind {
+                            if self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections), shown) { offered.push((label.clone(), candidate.clone())); }
+                        }
+                    }
+                    for (label, candidate) in &offered {
+                        if let (Some((owner, fields)), Label::Parameter(name, path)) = (&forwarded, label) {
+                            if name == owner && path.is_empty() && !leaf.mutable {
+                                for field in fields {
+                                    let mut input = candidate.input.clone();
+                                    input.projections.push(ir::Projection::Deref);
+                                    input.projections.push(ir::Projection::Field(*field));
+                                    candidates.insert(input);
                                 }
-                            }
-                            if !leaf.mutable && candidate.mutable && families.withholds(label) { continue; }
-                            let (supplied, ties) = match &members {
-                                Some(members) => (members.supplies(label, &leaf.label), members.ties(label, &leaf.label)),
-                                None => (true, false),
-                            };
-                            let apart = !leaf.mutable && !supplied;
-                            if apart || !leaf.mutable && self.unsupplied(source_index, &families, label, &leaf.label,
-                                candidate, &inventory, locals) {
                                 excluded.insert(candidate.input.clone());
                                 continue;
                             }
-                            if !leaf.mutable || candidate.mutable {
-                                candidates.insert(candidate.input.clone());
-                                if ties || shares(label) {
-                                    tied.insert(candidate.input.clone());
-                                }
+                        }
+                        if !leaf.mutable && candidate.mutable && families.withholds(label) { continue; }
+                        let (supplied, ties) = match &members {
+                            Some(members) => {
+                                let apart = !leaf.mutable && matches!(label, Label::Parameter(_, _) | Label::Associated(_, _))
+                                    && self.names_views(locals[candidate.input.index].ty, &candidate.input, &inventory);
+                                (members.supplies(label, &leaf.label, apart), members.ties(label, &leaf.label))
+                            }
+                            None => (true, false),
+                        };
+                        let apart = !leaf.mutable && !supplied;
+                        if apart || !leaf.mutable && self.unsupplied(source_index, &families, label, &leaf.label,
+                            candidate, &inventory, locals) {
+                            excluded.insert(candidate.input.clone());
+                            continue;
+                        }
+                        if !leaf.mutable || candidate.mutable {
+                            candidates.insert(candidate.input.clone());
+                            if ties || shares(label) {
+                                tied.insert(candidate.input.clone());
                             }
                         }
                     }

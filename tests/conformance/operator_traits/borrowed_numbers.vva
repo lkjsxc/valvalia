@@ -1,0 +1,27 @@
+// expect: value 0
+// The operators of two numbers also take borrowed ones, in a bound and in a call.
+use std::ops::{Add, AddAssign, BitXor, Mul, Neg, Not, Shl, ShrAssign, Sub};
+fn plus<T: Copy + for<'a> Add<&'a T, Output = T>>(left: T, right: T) -> T { left + &right }
+fn times<T: Mul<f32, Output = f32>>(left: T) -> f32 { left * 2.0 }
+fn total<T: Copy + for<'a> AddAssign<&'a T>>(start: T, items: &[T]) -> T { let mut sum = start; for item in items { sum += item; } sum }
+fn minus<T: Neg<Output = i32>>(value: T) -> i32 { -value }
+fn flipped<T: Not<Output = u8>>(value: T) -> u8 { !value }
+fn shifted<T: Shl<u8, Output = T>>(value: T) -> T { value << 3u8 }
+fn halved<T: ShrAssign<i32>>(mut value: T) -> T { value >>= 1i32; value }
+pub fn probe() -> i32 {
+    if plus(1i32, 2) != 3 || plus(1.5f64, 2.0) != 3.5 { return 1; }
+    if times(&1.5f32) != 3.0 || times(1.5f32) != 3.0 { return 2; }
+    if total(1u64, &[2, 3]) != 6 || total(0.5f64, &[1.0]) != 1.5 { return 3; }
+    if minus(&3i32) != -3 || minus(3i32) != -3 { return 4; }
+    if flipped(&1u8) != 254 || flipped(1u8) != 254 { return 5; }
+    if shifted(1i32) != 8 || shifted(1u128) != 8 { return 6; }
+    if halved(9i64) != 4 || halved(9usize) != 4 { return 7; }
+    let seven = 7i32;
+    if (&seven).sub(2) != 5 || 9i32.sub(&seven) != 2 || (&seven).sub(&seven) != 0 { return 8; }
+    if (&true).bitxor(true) || !true.bitxor(&false) { return 9; }
+    let values = [1i32, 2, 3];
+    if values.iter().map(|value| value * 2).sum::<i32>() != 12 { return 10; }
+    if values.iter().fold(0, |sum, value| sum + value) != 6 { return 11; }
+    if 1i32.shl(3) != 8 || 1i32 << 2u64 != 4 { return 12; }
+    0
+}

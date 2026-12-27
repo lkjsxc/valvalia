@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0277"}
+// Two implementations of the library's join are possible for rows, so it keeps the name.
+struct Plain;
+trait Glue { fn join(&self, by: &Plain) -> usize; }
+impl Glue for [Vec<Plain>] { fn join(&self, _by: &Plain) -> usize { self.len() } }
+pub fn main() -> usize { let rows = [vec![Plain]]; rows.as_slice().join(&Plain) }

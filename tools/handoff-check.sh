@@ -226,6 +226,7 @@ launch 1 trait-default bash tools/trait-default-test.sh "$compiler"
 launch 1 trait-contract timeout --kill-after=10s 300s bash tools/trait-contract-test.sh "$compiler"
 launch 1 trait-regions bash tools/trait-regions-test.sh "$compiler"
 launch 1 lending-callables bash tools/lending-callables-test.sh "$compiler"
+launch 1 selector-doors python3 tools/selector-test.py "$compiler" doors
 launch 1 dyn-traits timeout --kill-after=10s 270s bash tools/dyn-trait-test.sh "$compiler"
 launch 1 partial-nominal timeout --kill-after=10s 300s bash tools/partial-nominal-test.sh "$compiler"
 launch 1 nominal-derive timeout --kill-after=10s 600s bash tools/nominal-derive-test.sh "$compiler"

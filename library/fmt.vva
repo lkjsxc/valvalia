@@ -1,6 +1,7 @@
 //! Formatting is source code over String appends. Macros select these declared
 //! trait contracts and never implement numeric or character encoding themselves.
 use crate::{Option, String};
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Error;
 pub type Result = crate::Result<(), Error>;
 // The compiler gives this exact private implementation type an unsized pure
@@ -287,6 +288,18 @@ impl Write for Formatter<'_> {
         crate::Result::Ok(())
     }
 }
+// A reference shows its referent, as in Rust.
+impl<T: ?Sized + Display> Display for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Display> Display for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + LowerHex> LowerHex for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + LowerHex> LowerHex for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + UpperHex> UpperHex for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + UpperHex> UpperHex for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Binary> Binary for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Binary> Binary for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Octal> Octal for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Octal> Octal for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<W: ?Sized + Write> Write for &mut W { fn write_str(&mut self, value: &str) -> Result { (**self).write_str(value) } }
 impl<T: Display + ?Sized> Display for Box<T> {
     fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) }
 }
@@ -1455,5 +1468,12 @@ impl Display for f64 {
 impl Debug for f64 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
         formatter.float(self.to_bits(), crate::float_text::BINARY64, true)
+    }
+}
+impl<T: Debug> Debug for crate::binary_heap::BinaryHeap<T> {
+    fn fmt(&self, formatter: &mut Formatter) -> Result {
+        let mut list = formatter.debug_list();
+        for value in self { list.entry(value); }
+        list.finish()
     }
 }

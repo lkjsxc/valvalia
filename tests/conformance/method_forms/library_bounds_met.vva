@@ -1,0 +1,141 @@
+// expect: value 0
+// The library has these implementations, as Rust does. So the method that takes self
+// comes first, before the one that every type has by reference.
+trait X_into_opt { fn into_opt(self) -> bool; }
+impl<T: Into<Option<i32>>> X_into_opt for T { fn into_opt(self) -> bool { true } }
+trait Y_into_opt { fn into_opt(&self) -> bool; }
+impl<T> Y_into_opt for T { fn into_opt(&self) -> bool { false } }
+trait X_from_opt { fn from_opt(self) -> bool; }
+impl<T: From<i32>> X_from_opt for T { fn from_opt(self) -> bool { true } }
+trait Y_from_opt { fn from_opt(&self) -> bool; }
+impl<T> Y_from_opt for T { fn from_opt(&self) -> bool { false } }
+trait X_shl_u8 { fn shl_u8(self) -> bool; }
+impl<T: std::ops::Shl<u8>> X_shl_u8 for T { fn shl_u8(self) -> bool { true } }
+trait Y_shl_u8 { fn shl_u8(&self) -> bool; }
+impl<T> Y_shl_u8 for T { fn shl_u8(&self) -> bool { false } }
+trait X_add_ref { fn add_ref(self) -> bool; }
+impl<T: for<'a> std::ops::Add<&'a i32>> X_add_ref for T { fn add_ref(self) -> bool { true } }
+trait Y_add_ref { fn add_ref(&self) -> bool; }
+impl<T> Y_add_ref for T { fn add_ref(&self) -> bool { false } }
+trait X_addassign_ref { fn addassign_ref(self) -> bool; }
+impl<T: for<'a> std::ops::AddAssign<&'a i32>> X_addassign_ref for T { fn addassign_ref(self) -> bool { true } }
+trait Y_addassign_ref { fn addassign_ref(&self) -> bool; }
+impl<T> Y_addassign_ref for T { fn addassign_ref(&self) -> bool { false } }
+trait X_mul_dur { fn mul_dur(self) -> bool; }
+impl<T: std::ops::Mul<std::time::Duration>> X_mul_dur for T { fn mul_dur(self) -> bool { true } }
+trait Y_mul_dur { fn mul_dur(&self) -> bool; }
+impl<T> Y_mul_dur for T { fn mul_dur(&self) -> bool { false } }
+trait X_dur_mul { fn dur_mul(self) -> bool; }
+impl<T: std::ops::Mul<u32>> X_dur_mul for T { fn dur_mul(self) -> bool { true } }
+trait Y_dur_mul { fn dur_mul(&self) -> bool; }
+impl<T> Y_dur_mul for T { fn dur_mul(&self) -> bool { false } }
+trait X_sum_dur { fn sum_dur(self) -> bool; }
+impl<T: std::iter::Sum<std::time::Duration>> X_sum_dur for T { fn sum_dur(self) -> bool { true } }
+trait Y_sum_dur { fn sum_dur(&self) -> bool; }
+impl<T> Y_sum_dur for T { fn sum_dur(&self) -> bool { false } }
+trait X_asmut_vec { fn asmut_vec(self) -> bool; }
+impl<T: AsMut<[i32]>> X_asmut_vec for T { fn asmut_vec(self) -> bool { true } }
+trait Y_asmut_vec { fn asmut_vec(&self) -> bool; }
+impl<T> Y_asmut_vec for T { fn asmut_vec(&self) -> bool { false } }
+trait X_asref_vec { fn asref_vec(self) -> bool; }
+impl<T: AsRef<Vec<i32>>> X_asref_vec for T { fn asref_vec(self) -> bool { true } }
+trait Y_asref_vec { fn asref_vec(&self) -> bool; }
+impl<T> Y_asref_vec for T { fn asref_vec(&self) -> bool { false } }
+trait X_borrow_box { fn borrow_box(self) -> bool; }
+impl<T: std::borrow::Borrow<i32>> X_borrow_box for T { fn borrow_box(self) -> bool { true } }
+trait Y_borrow_box { fn borrow_box(&self) -> bool; }
+impl<T> Y_borrow_box for T { fn borrow_box(&self) -> bool { false } }
+trait X_borrow_rc { fn borrow_rc(self) -> bool; }
+impl<T: std::borrow::Borrow<i32>> X_borrow_rc for T { fn borrow_rc(self) -> bool { true } }
+trait Y_borrow_rc { fn borrow_rc(&self) -> bool; }
+impl<T> Y_borrow_rc for T { fn borrow_rc(&self) -> bool { false } }
+trait X_extend_unit { fn extend_unit(self) -> bool; }
+impl<T: Extend<()>> X_extend_unit for T { fn extend_unit(self) -> bool { true } }
+trait Y_extend_unit { fn extend_unit(&self) -> bool; }
+impl<T> Y_extend_unit for T { fn extend_unit(&self) -> bool { false } }
+trait X_fromiter_unit { fn fromiter_unit(self) -> bool; }
+impl<T: FromIterator<()>> X_fromiter_unit for T { fn fromiter_unit(self) -> bool { true } }
+trait Y_fromiter_unit { fn fromiter_unit(&self) -> bool; }
+impl<T> Y_fromiter_unit for T { fn fromiter_unit(&self) -> bool { false } }
+trait X_from_heap { fn from_heap(self) -> bool; }
+impl<T: From<std::collections::BinaryHeap<i32>>> X_from_heap for T { fn from_heap(self) -> bool { true } }
+trait Y_from_heap { fn from_heap(&self) -> bool; }
+impl<T> Y_from_heap for T { fn from_heap(&self) -> bool { false } }
+trait X_from_deque { fn from_deque(self) -> bool; }
+impl<T: From<std::collections::VecDeque<i32>>> X_from_deque for T { fn from_deque(self) -> bool { true } }
+trait Y_from_deque { fn from_deque(&self) -> bool; }
+impl<T> Y_from_deque for T { fn from_deque(&self) -> bool { false } }
+trait X_index_range { fn index_range(self) -> bool; }
+impl<T: std::ops::Index<std::ops::Range<usize>>> X_index_range for T { fn index_range(self) -> bool { true } }
+trait Y_index_range { fn index_range(&self) -> bool; }
+impl<T> Y_index_range for T { fn index_range(&self) -> bool { false } }
+trait X_index_text { fn index_text(self) -> bool; }
+impl<T: std::ops::Index<std::ops::RangeFull>> X_index_text for T { fn index_text(self) -> bool { true } }
+trait Y_index_text { fn index_text(&self) -> bool; }
+impl<T> Y_index_text for T { fn index_text(&self) -> bool { false } }
+trait X_into_array { fn into_array(self) -> bool; }
+impl<T: TryInto<[i32; 1]>> X_into_array for T { fn into_array(self) -> bool { true } }
+trait Y_into_array { fn into_array(&self) -> bool; }
+impl<T> Y_into_array for T { fn into_array(&self) -> bool { false } }
+trait X_tree_hash { fn tree_hash(self) -> bool; }
+impl<T: std::hash::Hash> X_tree_hash for T { fn tree_hash(self) -> bool { true } }
+trait Y_tree_hash { fn tree_hash(&self) -> bool; }
+impl<T> Y_tree_hash for T { fn tree_hash(&self) -> bool { false } }
+trait X_order_hash { fn order_hash(self) -> bool; }
+impl<T: std::hash::Hash> X_order_hash for T { fn order_hash(self) -> bool { true } }
+trait Y_order_hash { fn order_hash(&self) -> bool; }
+impl<T> Y_order_hash for T { fn order_hash(&self) -> bool { false } }
+trait X_range_hash { fn range_hash(self) -> bool; }
+impl<T: std::hash::Hash> X_range_hash for T { fn range_hash(self) -> bool { true } }
+trait Y_range_hash { fn range_hash(&self) -> bool; }
+impl<T> Y_range_hash for T { fn range_hash(&self) -> bool { false } }
+trait X_range_debug { fn range_debug(self) -> bool; }
+impl<T: std::fmt::Debug> X_range_debug for T { fn range_debug(self) -> bool { true } }
+trait Y_range_debug { fn range_debug(&self) -> bool; }
+impl<T> Y_range_debug for T { fn range_debug(&self) -> bool { false } }
+trait X_same_char { fn same_char(self) -> bool; }
+impl<T: TryFrom<char>> X_same_char for T { fn same_char(self) -> bool { true } }
+trait Y_same_char { fn same_char(&self) -> bool; }
+impl<T> Y_same_char for T { fn same_char(&self) -> bool { false } }
+trait X_chars { fn chars(self) -> bool; }
+impl<T: Iterator> X_chars for T { fn chars(self) -> bool { true } }
+trait Y_chars { fn chars(&self) -> bool; }
+impl<T> Y_chars for T { fn chars(&self) -> bool { false } }
+trait X_deque_eq { fn deque_eq(self) -> bool; }
+impl<T: PartialEq> X_deque_eq for T { fn deque_eq(self) -> bool { true } }
+trait Y_deque_eq { fn deque_eq(&self) -> bool; }
+impl<T> Y_deque_eq for T { fn deque_eq(&self) -> bool { false } }
+trait X_box_default { fn box_default(self) -> bool; }
+impl<T: Default> X_box_default for T { fn box_default(self) -> bool { true } }
+trait Y_box_default { fn box_default(&self) -> bool; }
+impl<T> Y_box_default for T { fn box_default(&self) -> bool { false } }
+pub fn probe() -> i32 {
+    if !(1i32).into_opt() { return 1; }
+    if !(Some(1i32)).from_opt() { return 2; }
+    if !(1i32).shl_u8() { return 3; }
+    if !(1i32).add_ref() { return 4; }
+    if !(1i32).addassign_ref() { return 5; }
+    if !(2u32).mul_dur() { return 6; }
+    if !(std::time::Duration::from_secs(1)).dur_mul() { return 7; }
+    if !(std::time::Duration::from_secs(1)).sum_dur() { return 8; }
+    if !(vec![1i32]).asmut_vec() { return 9; }
+    if !(vec![1i32]).asref_vec() { return 10; }
+    if !(Box::new(1i32)).borrow_box() { return 11; }
+    if !(std::rc::Rc::new(1i32)).borrow_rc() { return 12; }
+    if !(()).extend_unit() { return 13; }
+    if !(()).fromiter_unit() { return 14; }
+    if !(vec![1i32]).from_heap() { return 15; }
+    if !(vec![1i32]).from_deque() { return 16; }
+    if !(vec![1i32]).index_range() { return 17; }
+    if !(String::new()).index_text() { return 18; }
+    if !(vec![1i32]).into_array() { return 19; }
+    if !(std::collections::BTreeMap::from([(1i32, 2u8)])).tree_hash() { return 20; }
+    if !(std::cmp::Ordering::Less).order_hash() { return 21; }
+    if !(1i32..3).range_hash() { return 22; }
+    if !(1i32..3).range_debug() { return 23; }
+    if !('a').same_char() { return 24; }
+    if !('a'..'c').chars() { return 25; }
+    if !(std::collections::VecDeque::from([1i32])).deque_eq() { return 26; }
+    if !(Box::new(1i32)).box_default() { return 27; }
+    0
+}

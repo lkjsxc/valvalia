@@ -48,86 +48,92 @@ impl<T: Borrow<str>, const N: usize> Join<str> for [T; N] {
     }
 }
 
-/// An element of a sequence that `concat` puts together: rows of cloned
-/// elements, or pieces of text. Each type fixes the owned result.
-pub trait ConcatItem: Sized {
-    type Joined;
-    fn concat_items(items: &[Self]) -> Self::Joined;
-}
-impl<T: Clone> ConcatItem for Vec<T> {
-    type Joined = Vec<T>;
-    fn concat_items(items: &[Vec<T>]) -> Vec<T> {
-        let mut result: Vec<T> = Vec::new();
-        for item in items { result.extend_from_slice(item.as_slice()); }
-        result
-    }
-}
-impl<T: Clone, const N: usize> ConcatItem for [T; N] {
-    type Joined = Vec<T>;
-    fn concat_items(items: &[[T; N]]) -> Vec<T> {
-        let mut result: Vec<T> = Vec::new();
-        for item in items { result.extend_from_slice(item.as_slice()); }
-        result
-    }
-}
-impl<'a, T: Clone> ConcatItem for &'a [T] {
-    type Joined = Vec<T>;
-    fn concat_items(items: &[&'a [T]]) -> Vec<T> {
-        let mut result: Vec<T> = Vec::new();
-        let mut index = 0usize;
-        while index < items.len() {
-            result.extend_from_slice(items[index]);
-            index += 1usize;
-        }
-        result
-    }
-}
-impl ConcatItem for String {
-    type Joined = String;
-    fn concat_items(items: &[String]) -> String { <[String] as Join<str>>::join(items, "") }
-}
-impl<'a> ConcatItem for &'a str {
-    type Joined = String;
-    fn concat_items(items: &[&'a str]) -> String { <[&'a str] as Join<str>>::join(items, "") }
-}
-
-pub trait Concat {
+/// Put the items of a sequence together. As in Rust, `Item` tells pieces of text
+/// from rows of elements, and what the items can be borrowed as decides it.
+pub trait Concat<Item: ?Sized> {
     type Output;
     fn concat(&self) -> Self::Output;
 }
-impl<R: ConcatItem> Concat for [R] {
-    type Output = R::Joined;
-    fn concat(&self) -> R::Joined { <R as ConcatItem>::concat_items(self) }
+impl<S: Borrow<str>> Concat<str> for [S] {
+    type Output = String;
+    fn concat(&self) -> String { <[S] as Join<str>>::join(self, "") }
 }
-impl<R: ConcatItem> Concat for Vec<R> {
-    type Output = R::Joined;
-    fn concat(&self) -> R::Joined { <R as ConcatItem>::concat_items(self.as_slice()) }
+impl<S: Borrow<str>> Concat<str> for Vec<S> {
+    type Output = String;
+    fn concat(&self) -> String { <[S] as Join<str>>::join(self.as_slice(), "") }
 }
-impl<R: ConcatItem, const N: usize> Concat for [R; N] {
-    type Output = R::Joined;
-    fn concat(&self) -> R::Joined { <R as ConcatItem>::concat_items(self.as_slice()) }
+impl<S: Borrow<str>, const N: usize> Concat<str> for [S; N] {
+    type Output = String;
+    fn concat(&self) -> String { <[S] as Join<str>>::join(self.as_slice(), "") }
 }
-
-/// Rows of cloned elements with one element between them.
-impl<T: Clone> Join<T> for [Vec<T>] {
-    type Output = Vec<T>;
-
-    fn join(&self, separator: &T) -> Vec<T> {
-        let mut result: Vec<T> = Vec::new();
-        let mut index = 0usize;
-        while index < self.len() {
-            if index > 0usize { result.push(separator.clone()); }
-            result.extend_from_slice(self[index].as_slice());
-            index += 1usize;
-        }
-        result
+fn concat_rows<T: Clone, V: Borrow<[T]>>(rows: &[V]) -> Vec<T> {
+    let mut result: Vec<T> = Vec::new();
+    let mut index = 0usize;
+    while index < rows.len() {
+        result.extend_from_slice(<V as Borrow<[T]>>::borrow(&rows[index]));
+        index += 1usize;
     }
+    result
+}
+impl<T: Clone, V: Borrow<[T]>> Concat<T> for [V] {
+    type Output = Vec<T>;
+    fn concat(&self) -> Vec<T> { concat_rows::<T, V>(self) }
+}
+impl<T: Clone, V: Borrow<[T]>> Concat<T> for Vec<V> {
+    type Output = Vec<T>;
+    fn concat(&self) -> Vec<T> { concat_rows::<T, V>(self.as_slice()) }
+}
+impl<T: Clone, V: Borrow<[T]>, const N: usize> Concat<T> for [V; N] {
+    type Output = Vec<T>;
+    fn concat(&self) -> Vec<T> { concat_rows::<T, V>(self.as_slice()) }
 }
 
-impl<T: Clone> Join<T> for Vec<Vec<T>> {
+fn join_rows<T: Clone, V: Borrow<[T]>>(rows: &[V], separator: &[T]) -> Vec<T> {
+    let mut result: Vec<T> = Vec::new();
+    let mut index = 0usize;
+    while index < rows.len() {
+        if index > 0usize { result.extend_from_slice(separator); }
+        result.extend_from_slice(<V as Borrow<[T]>>::borrow(&rows[index]));
+        index += 1usize;
+    }
+    result
+}
+/// Rows of cloned elements with one element between them.
+impl<T: Clone, V: Borrow<[T]>> Join<T> for [V] {
     type Output = Vec<T>;
 
-    fn join(&self, separator: &T) -> Vec<T> { <[Vec<T>] as Join<T>>::join(self.as_slice(), separator) }
+    fn join(&self, separator: &T) -> Vec<T> { join_rows::<T, V>(self, from_ref(separator)) }
+}
+
+impl<T: Clone, V: Borrow<[T]>> Join<T> for Vec<V> {
+    type Output = Vec<T>;
+
+    fn join(&self, separator: &T) -> Vec<T> { <[V] as Join<T>>::join(self.as_slice(), separator) }
+}
+
+impl<T: Clone, V: Borrow<[T]>, const N: usize> Join<T> for [V; N] {
+    type Output = Vec<T>;
+
+    fn join(&self, separator: &T) -> Vec<T> { <[V] as Join<T>>::join(self.as_slice(), separator) }
+}
+
+/// Rows of cloned elements with a slice of elements between them.
+impl<T: Clone, V: Borrow<[T]>> Join<[T]> for [V] {
+    type Output = Vec<T>;
+
+    fn join(&self, separator: &[T]) -> Vec<T> { join_rows::<T, V>(self, separator) }
+}
+
+impl<T: Clone, V: Borrow<[T]>> Join<[T]> for Vec<V> {
+    type Output = Vec<T>;
+
+    fn join(&self, separator: &[T]) -> Vec<T> { join_rows::<T, V>(self.as_slice(), separator) }
+}
+
+impl<T: Clone, V: Borrow<[T]>, const N: usize> Join<[T]> for [V; N] {
+    type Output = Vec<T>;
+
+    fn join(&self, separator: &[T]) -> Vec<T> { join_rows::<T, V>(self.as_slice(), separator) }
 }
 
 fn visit_chunks<T, A: ?Sized, B: ?Sized, F: Fn(usize, &mut [T], &A, &B)>(

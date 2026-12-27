@@ -6,7 +6,7 @@ use super::super::generic_check::BuiltinMethod;
 use super::super::primitive_methods::adapted_rank;
 use std::collections::BTreeSet;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn opaque_environment(&mut self, ty: a::TypeId, names: &[String], values: &[Variable])
         -> Result<BTreeMap<String, Variable>> {
         let mut environment = BTreeMap::new();
@@ -63,7 +63,7 @@ impl Infer<'_, '_> {
         // A preceding call can add obligations for this same receiver. Its
         // applied trait never becomes a declaration on the caller.
         for index in self.declared_bounds.clone() {
-            let (target, declaration, trait_arguments, environment) = self.trait_headers[index].clone();
+            let Recorded { receiver: target, declaration, arguments: trait_arguments, environment } = self.trait_headers[index].clone();
             if self.definition.root(target) != self.definition.root(receiver) { continue; }
             if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &trait_arguments)) { continue; }
             seen.push((declaration, trait_arguments));
@@ -201,7 +201,7 @@ impl Infer<'_, '_> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// A blanket trait implementation covers an abstract receiver only when its
     /// target is exactly one of its own type parameters. Concrete heads and
     /// nested, repeated, alias or projection patterns cannot supply that fact.
@@ -261,6 +261,24 @@ impl Infer<'_, '_> {
         bounds
     }
 
+    /// The parameters that the receiver gives, and those that only a bound gives:
+    /// rows of type V tell T in `impl<T: Clone, V: Borrow<[T]>> Concat<T> for [V]`.
+    fn told_by_bounds(&mut self, index: usize, environment: &BTreeMap<String, Variable>) -> Result<BTreeMap<String, Variable>> {
+        let mut told = environment.clone();
+        for parameter in self.source.impls[index].generics.clone() {
+            if parameter.lifetime { continue; }
+            let Some(argument) = told.get(&parameter.name).copied() else { continue; };
+            for bound in self.written_bounds(index, &parameter.name) {
+                for (open, given) in self.told_by_bound(bound, argument, &told)? {
+                    let mut next: BTreeMap<String, Variable> = BTreeMap::new();
+                    for (name, value) in &told { next.insert(name.clone(), if self.root(*value) == open { given } else { *value }); }
+                    told = next;
+                }
+            }
+        }
+        Ok(told)
+    }
+
     /// Whether the receiver surely fails a bound of this implementation, as
     /// `Vec<Plain>` fails that of `dedup`. An open type fails none.
     pub(super) fn unmet(&mut self, index: usize, name: &str, environment: &BTreeMap<String, Variable>) -> Result<bool> {
@@ -277,25 +295,69 @@ impl Infer<'_, '_> {
         self.arguments_excluded(index, environment)
     }
 
+    fn implemented_trait(&self, index: usize) -> Option<a::DeclarationId> {
+        let a::Type::Path(path) = &self.source.types[self.source.impls[index].trait_ty?].kind else { return None; };
+        path.declaration
+    }
+
     /// These candidates without those whose bounds the receiver surely fails.
     /// All of them stay if no other applies: the selector then names the bound.
     pub(super) fn fitting(&mut self, candidates: Vec<usize>, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span)
         -> Result<Vec<usize>> {
         if candidates.len() < 2usize { return Ok(candidates); }
-        let mut rest = Vec::new();
-        let mut applies = false;
+        let mut left: Vec<(usize, Option<BTreeMap<String, Variable>>)> = Vec::new();
         for index in &candidates {
             match self.implementation_environment(*index, receiver)? {
-                projection_equations::Match::No => continue,
-                projection_equations::Match::Deferred => {}
+                projection_equations::Match::No => {}
+                projection_equations::Match::Deferred => left.push((*index, None)),
                 projection_equations::Match::Yes(environment) => {
-                    if self.unmet(*index, name, &environment)? { continue; }
+                    if !self.unmet(*index, name, &environment)? { left.push((*index, Some(environment))); }
+                }
+            }
+        }
+        // Two possible implementations of one trait keep the name, as `Join<T>` and
+        // `Join<[T]>` do. The only one also has to meet what its bounds tell.
+        let mut rest = Vec::new();
+        let mut applies = false;
+        for (index, environment) in &left {
+            let supplier = self.implemented_trait(*index);
+            if let Some(environment) = environment {
+                if supplier.is_some() && left.iter().filter(|(other, _)| self.implemented_trait(*other) == supplier).count() == 1usize {
+                    let told = self.told_by_bounds(*index, environment)?;
+                    if self.unmet(*index, name, &told)? { continue; }
                 }
             }
             applies |= self.visible_trait(*index, scope, span);
             rest.push(*index);
         }
         Ok(if applies { rest } else { candidates })
+    }
+
+    /// The trait of this implementation, if a bound of the enclosing item states
+    /// it for the receiver.
+    pub(super) fn stated_trait(&mut self, receiver: Variable, implementation: usize) -> Option<a::DeclarationId> {
+        let declaration = self.implemented_declaration(implementation)?;
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return None; };
+        let mut open = Vec::new();
+        for _ in self.source.traits[owner].generics.iter().filter(|parameter: &&a::GenericParam| !parameter.lifetime) { open.push(self.unknown()); }
+        if self.stated_arguments(receiver, owner, &open).is_empty() { None } else { Some(declaration) }
+    }
+
+    /// The candidates of the slice behind the receiver, unless another can apply.
+    fn behind(&mut self, candidates: &[usize], receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<Vec<usize>> {
+        let mut found = Vec::new();
+        for index in candidates {
+            if super::super::methods::view_member(self.source, *index, name) { found.push(*index); continue; }
+            if !self.visible_trait(*index, scope, span) { continue; }
+            match self.implementation_environment(*index, receiver)? {
+                projection_equations::Match::No => {}
+                projection_equations::Match::Deferred => return Ok(Vec::new()),
+                projection_equations::Match::Yes(environment) => {
+                    if !self.unmet(*index, name, &environment)? { return Ok(Vec::new()); }
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn parameter_excluded(&mut self, index: usize, parameter: a::TypeId, receiver: Variable) -> Result<bool> {
@@ -307,6 +369,9 @@ impl Infer<'_, '_> {
         let nominal = match self.shape(receiver) {
             Some(Shape::Nominal(_, _)) => true,
             Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_)) => false,
+            Some(Shape::Ref(..)) => return self.reference_lacks(index, parameter, receiver),
+            // An untyped literal is a number: it meets a bound that some number meets.
+            None if self.open_literal(receiver) => return self.reference_lacks(index, parameter, receiver),
             _ => return Ok(false),
         };
         let head = self.shape_head(receiver);
@@ -337,6 +402,33 @@ impl Infer<'_, '_> {
                 if possible { break; }
                 possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No)
                     && !self.boxed_excluded(candidate, receiver)?;
+            }
+            if !possible { return Ok(true); }
+        }
+        Ok(false)
+    }
+
+    /// Whether a reference surely fails a bound. Only a written implementation or
+    /// a declared bound gives a reference a trait of the program. Rust's library
+    /// has implementations for references that this one lacks, as of Display, so
+    /// a missing one proves nothing for a library trait.
+    fn reference_lacks(&mut self, index: usize, parameter: &str, reference: Variable) -> Result<bool> {
+        for bound in self.written_bounds(index, parameter) {
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            let Some(declaration) = path.declaration else {
+                if self.lacks(reference, &path.name) { return Ok(true); }
+                continue;
+            };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            if self.source.traits[owner].module.starts_with("$std") || self.implementations.accepts_callables(owner)
+                || self.declared_bounds.iter().any(|index| {
+                    let Recorded { receiver: target, .. } = &self.trait_headers[*index];
+                    self.may_equal_arguments(&[*target], &[reference])
+                }) { continue; }
+            let mut possible = false;
+            for candidate in self.implementations.trait_candidates_by_head(owner, None) {
+                if possible { break; }
+                possible = !matches!(self.implementation_environment(candidate, reference)?, projection_equations::Match::No);
             }
             if !possible { return Ok(true); }
         }
@@ -388,7 +480,7 @@ impl Infer<'_, '_> {
             // A written interface retains precedence even when its own method
             // header is ambiguous or still lacks an argument equation.
             for index in &self.declared_bounds {
-                let (target, declaration, _, _) = &self.trait_headers[*index];
+                let Recorded { receiver: target, declaration, .. } = &self.trait_headers[*index];
                 if self.definition.root(*target) != self.definition.root(receiver) { continue; }
                 let a::Item::Trait(owner) = self.source.declarations[*declaration].item else { continue; };
                 if self.source.traits[owner].methods.iter().any(|method|
@@ -411,11 +503,16 @@ impl Infer<'_, '_> {
             if super::super::methods::supplied_member(self.source, *index, name)
                 && super::super::methods::serves(self.source, *index, kind) { own.push(*index); }
         }
-        if own.is_empty() {
-            if let Some(declaration) = self.shared_trait(receiver, name, scope, span)? {
+        // The type's own methods come first, also where one trait of the library
+        // writes them more than once: `concat` for pieces of text and for rows.
+        // Those of the slice behind a Vec or an array count if nothing else is left.
+        if own.is_empty() { own = self.behind(&candidates, receiver, name, scope, span)?; }
+        if own.len() != 1usize {
+            if let Some(declaration) = self.shared_trait(receiver, name, &own, scope, span)? {
                 return self.shared_method_header(expression, receiver, declaration, name, type_args, arguments, result, span);
             }
-        } else { candidates = own; }
+        }
+        if !own.is_empty() { candidates = own; }
         let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut fallback = None;
         for candidate in candidates {
@@ -488,6 +585,9 @@ impl Infer<'_, '_> {
         let Some((candidate, method, mut environment)) = selected.or(fallback) else {
             return self.provided_header(receiver, head_view, name, type_args, arguments, result, (id, expression, scope, span));
         };
+        if let Some(declaration) = self.stated_trait(receiver, candidate) {
+            return self.shared_method_header(expression, receiver, declaration, name, type_args, arguments, result, span);
+        }
         let generics = self.source.impls[candidate].generics.clone();
         self.parameter_equations(&generics, &mut environment, false)?;
         let predicates = self.source.impls[candidate].predicates.clone();
@@ -612,7 +712,7 @@ impl Infer<'_, '_> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     // A unique inherent associated header supplies equations for an omitted
     // owner type. Eligibility remains a later obligation of the normal selector.
     pub(super) fn associated_header(
@@ -857,7 +957,7 @@ pub(super) fn type_parameter_count(parameters: &[a::GenericParam]) -> usize {
     count
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// The object that this box owns, when its traits have a method of this name.
     pub(super) fn boxed_object(&mut self, boxed: Variable, name: &str) -> Option<Variable> {
         let Some(Shape::Box(inner)) = self.shape(boxed) else { return None; };
@@ -885,7 +985,7 @@ impl Infer<'_, '_> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// The builtin Clone of a scalar, a builtin container or a deriving nominal
     /// returns its receiver's type. A written `clone` that could cover the
     /// receiver leaves the choice to the ordinary selector.
