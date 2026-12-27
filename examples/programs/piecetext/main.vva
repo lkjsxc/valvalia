@@ -1,3 +1,5 @@
+mod lookup;
+mod runs;
 mod hunks;
 mod line_diff;
 mod multi;

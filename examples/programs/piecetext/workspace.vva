@@ -44,7 +44,7 @@ impl Document {
         Ok(format!("{} {} {} {} {}", self.id, self.version, self.history.tree(), marks, bytes))
     }
 
-    fn paste(&mut self, start: usize, end: usize, data: Vec<u8>) -> Result<String, Fault> {
+    pub fn paste(&mut self, start: usize, end: usize, data: Vec<u8>) -> Result<String, Fault> {
         self.history.transaction(&mut self.store, vec![Edit { start, end, data }])?;
         self.version += 1;
         Ok(self.size().to_string())
@@ -189,6 +189,17 @@ impl Space {
             "snap" if n == 3 => self.docs[i].snapshot(),
             "do" if n >= 4 => self.docs[i].run(dest, &w[3..]),
             "copy" if n == 9 => self.copy(i, w),
+            "clip" if n == 7 => {
+                let a = self.key(w, 3)?;
+                let b = self.key(w, 5)?;
+                if a == b || i == a || i == b { return Err(syntax(3)); }
+                let mut target = self.docs.remove(i);
+                let result = crate::runs::clip(&mut target,
+                    &self.docs[if a > i { a - 1 } else { a }],
+                    &self.docs[if b > i { b - 1 } else { b }]);
+                self.docs.insert(i, target);
+                result
+            }
             "join" if n == 13 => self.join(i, w),
             _ => Err(syntax(0)),
         }

@@ -40,7 +40,7 @@ pub fn current(doc: &Document) -> Text { snapshot(doc, doc.history.text()) }
 pub fn revision(doc: &Document, id: usize) -> Result<Text, Fault> {
     let h = &doc.history;
     if !h.live(id) { return Err(Fault { reason: "revision", at: id }); }
-    Ok(snapshot(doc, &h.roots[h.at(id).root]))
+    Ok(snapshot(doc, &h.roots[crate::lookup::read(&h.arena, h.nodes[id]).root]))
 }
 
 #[derive(Clone, Copy)]

@@ -111,3 +111,36 @@ def hunk_checks(suite, tree):
         (src / "a").write_bytes(b"q\n" * 512)
         suite.run(src, out, script(["workspace/1", "open a", "hunks 1 0 0"]),
                   ["ok 1", "err hunks matrix 263169"])
+
+
+def borrowed(suite, tree):
+    from check import invoke
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        shutil.copy(HERE / "lookup.vva", root)
+        main = root / "main.vva"
+        twin = (HERE / "lookup.txt").read_text()
+        main.write_text(twin)
+        invoke("run", emit(root), "--engine", suite.engine)
+        main.write_text(twin.replace("read(&a, local)", "read(&a, foreign)"))
+        diagnostic = invoke("check", main, success=False)
+        assert "main.vva:10:" in diagnostic and "E_BRAND foreign arena handle" in diagnostic, diagnostic
+        print(suite.engine, diagnostic.splitlines()[0])
+    f = Family(tree, {"a": "a\r\nkeep\nb\nmore\nlast", "b": "a\r\nkeep\nmore\nlast", "c": "scratch"})
+    for name in "acb":
+        f.open(name)
+    a, target, b = f.docs.values()
+    a.batch([(0, 0, "😀")])
+    f.update(1)
+    b.batch([(0, 1, "β"), (13, 17, "x\n終")])
+    f.update(3)
+    f.check("clip 2 0 2 0 3 1", "clip syntax 3", True)
+    f.check("clip 2 0 1 1 3 0", "clip version 0", True)
+    pairs = [("😀a\r\n", "β\r\n"), ("b\n", ""), ("last", "x\n終")]
+    target.batch([(0, 7, "".join(q for p, q in pairs))])
+    f.version[2] += 1
+    answer = "|".join(f"{encoded(p.encode())} {encoded(q.encode())}" for p, q in pairs)
+    f.check("clip 2 0 1 1 3 1", answer)
+    target.travel()
+    f.update(2)
+    f.run(suite)

@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 14
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 14
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -336,3 +336,11 @@ This review materializes both inputs and limits the score table to
 `delta` or `diff` for a covering interval on larger inputs. Stage 13 checks
 Git ranges on unique LF records, repeated lines, CRLF, lone CR, missing LF,
 saved forks, exact replay in both directions and a covering-hunk mutant.
+
+`clip DST OLD NEW` compares two open documents and writes the concatenated
+replacement bytes into a third. Supply three distinct keys. It returns
+`xOLD xNEW` pairs separated by `|` and makes one undo step. Equal inputs
+return a dash and leave the target alone. Stage 14 checks every borrowed
+run against flat bytes across UTF-16 conversion and the target edit.
+The [generic lookup](lookup.vva) uses handles from a particular revision
+arena. A foreign handle of the same type fails with `E_BRAND`.

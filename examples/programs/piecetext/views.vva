@@ -37,3 +37,15 @@ pub fn flatten(rows: &[Vec<&[u8]>]) -> Vec<u8> {
     }
     bytes
 }
+
+use crate::runs::LineSource;
+
+pub fn borrow<'a, T: LineSource>(input: &'a T, ranges: &[(usize, usize)]) -> Vec<Vec<&'a [u8]>> {
+    let mut groups: Vec<Vec<&'a [u8]>> = Vec::new();
+    for range in ranges {
+        let plan = input.runs(range.0, range.1);
+        let parts: Vec<&'a [u8]> = plan.iter().map(|run| input.bytes(*run)).collect();
+        groups.push(parts);
+    }
+    groups
+}
