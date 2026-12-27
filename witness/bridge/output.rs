@@ -765,8 +765,14 @@ pub fn observe(entry: impl FnOnce() -> u8) {
     // unwinds so output/destructor observations obey that declared departure.
     std::panic::set_hook(Box::new(|info| {
         let text = info.to_string();
-        // Rust 1.101 words the overflow of Duration::new without that word.
-        let kind = if text.contains("overflow") || text.contains("should not exceed u64::MAX") {
+        // The operators and the sum of Duration panic with a text of their own, as the
+        // library does. Rust 1.101 words the overflow of Duration::new without "overflow".
+        let kind = if text.contains("adding durations should not exceed")
+            || text.contains("multiplying duration by scalar should not exceed")
+            || text.contains("sum over duration iterator should not overflow")
+        {
+            "R0004"
+        } else if text.contains("overflow") || text.contains("should not exceed u64::MAX") {
             "R0001"
         } else if text.contains("divide by zero") || text.contains("divisor of zero") {
             "R0002"
