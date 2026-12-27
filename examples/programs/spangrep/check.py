@@ -616,10 +616,99 @@ def authority(engine):
     print("memory sink passed, writer refused", refusal.splitlines()[0].decode())
 
 
+PEER = "f80a831ffd84ffffd2f04de14cd9644b58bacb57"
+
+
+def editor():
+    source = "examples/programs/piecetext"
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        archive = invoke(["git", "archive", PEER, source, "LICENSE", "NOTICE"]).stdout
+        invoke(["tar", "-xf", "-", "-C", work], archive)
+        return emit(Path(work) / source, "piece")
+
+
+def xhex(data):
+    return b"x" + data.hex().encode()
+
+
+def piece_answer(log, rules):
+    hits = []
+    for i, (_, pattern, replacement) in enumerate(rules, 1):
+        for _, start, end, data in grep(pattern, log)[0]:
+            groups = capture_answer(pattern, data) if b"(" in pattern else []
+            hits.append((start, end, i, expand(replacement, data, groups)))
+    script = b"source.txt\n"
+    result = b""
+    cursor = 0
+    for start, end, i, text in merge(hits):
+        if not cursor:
+            script += b"batch"
+        script += b" %d %d %s" % (start, end, xhex(text))
+        result += log[cursor:start] + text
+        cursor = end
+    if cursor:
+        script += b"\n"
+    return script, result + log[cursor:], cursor != 0
+
+
+def apply_editor(ir, engine, root, data, original, saved, changed):
+    with tempfile.TemporaryDirectory(dir=BUILD) as dest:
+        commands = data + b"export\nsave edited\n"
+        expected = b"ok %d\n" % len(saved) if changed else b""
+        expected += b"ok %s\nok %d\n" % (xhex(saved), len(saved))
+        if changed:
+            commands += b"undo\nexport\n"
+            expected += b"ok 0\nok %s\n" % xhex(original)
+        actual = invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                         "--grant", "out", "--grant", f"source={root}", "--grant", f"dest={dest}"],
+                        commands).stdout
+        compare("editor replies", actual, expected)
+        compare("editor saved", (Path(dest) / "edited").read_bytes(), saved)
+        compare("unchanged input", (Path(root) / "source.txt").read_bytes(), original)
+
+
+def peer_cases():
+    yield b"ab\n", TIE, None, True
+    yield b"ac\n", TIE, None, True
+    yield b"abab--ab\r\nab", [(b"x", b"ab", b"longer")], None, False
+    yield b"xyyyx", [(b"empty", b"y+", b"")], None, False
+    yield b"a:100 b:23\n", [(b"foo", b"([a-z]+):([0-9]+)", rb"\2|\1")], None, False
+    yield b"none\n", TIE, None, False
+    yield b"ab\nc\r\n", [(b"all", b".", b"x")], b"crlf:5", False
+    yield b"ab\n\xff", TIE, b"ascii:3", False
+    yield b"ab\n", [(b"bad", b"a", b"\xff")], b"replacement-ascii:0", False
+    yield b"a" * 257, [(b"big", b"a", b"x" * 256)], b"result:65536", False
+    yield b"a" * 1025, [(b"big", b"a+", rb"\0" * 128)], b"inserted:131072", False
+    yield b"a" * 65537, TIE, b"bytes:65536", False
+
+
+def peer_check(ir, bad, peer, engine, case):
+    log, rules, error, mutate = case
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), {"source.txt": log})
+        data = pattern_file(rules, 1, 2, b"piece\nsource.txt")
+        script = forest(ir, engine, work, data, 2)
+        if error is not None:
+            compare("whole refusal", script, b"E:" + error + b"\n")
+            return
+        wanted, result, changed = piece_answer(log, rules)
+        compare("peer script", script, wanted)
+        apply_editor(peer, engine, work, script, log, result, changed)
+        if mutate:
+            wrong = forest(bad, engine, work, data, 2)
+            if log == b"ab\n":
+                assert wrong != wanted and result == b"X\n"
+                compare("editor mutant", wrong, b"source.txt\nbatch 0 2 x59\n")
+                apply_editor(peer, engine, work, wrong, log, b"Y\n", True)
+            else:
+                compare("editor uncontested", wrong, wanted)
+                apply_editor(peer, engine, work, wrong, log, result, changed)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -633,6 +722,8 @@ def main():
         boundaries = list(boundary_cases())
         errors = list(protocol_cases())
         total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
+    peers = list(peer_cases()) if args.through >= 10 else []
+    total += len(peers)
     sets = list(rule_cases()) if args.through >= 7 else []
     if args.through >= 9:
         sets.extend(capture_cases())
@@ -651,6 +742,12 @@ def main():
                 authority(args.engine)
                 done += 2
                 bad = tie_mutant()
+                if peers:
+                    peer = editor()
+                    for case in peers:
+                        peer_check(directory_ir, bad, peer, args.engine, case)
+                        done += 1
+                    print(f"Piece Text {PEER} {len(peers)} cases, saved ab X vs Y, ac X both, undo")
                 tie_checks(directory_ir, bad, args.engine)
                 done += 4
                 for files, data, width, expected in sets:

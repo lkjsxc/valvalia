@@ -7,6 +7,7 @@ mod collector;
 mod rules;
 mod history;
 mod expand;
+mod piece;
 mod many;
 mod winners;
 mod diagnostics;
@@ -56,6 +57,9 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"piece" {
+        return piece::send(root, src, out);
+    }
     let capture = &mode[..] == b"capture";
     if capture || &mode[..] == b"set" {
         let plan = rules::read(src, capture)?;
@@ -63,7 +67,7 @@ fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(
         rules::names(out, &plan);
         for file in &held.files {
             header(out, file);
-            many::search(out, &plan, file)?;
+            many::search(many::Delivery::Report(out), &plan, file)?;
         }
         return Ok(());
     }

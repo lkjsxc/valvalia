@@ -4,9 +4,9 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 
 ```sh
 p=examples/programs/spangrep
-{ printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
+{ printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 9
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 10
 done
 ```
 
@@ -29,7 +29,8 @@ empty length line.
 A branch is a sequence of atoms. Separate branches by `|`, and group
 branches with parentheses. Empty branches are allowed. Quantify one atom
 or group with `?`, `*`, `+` or `{m}`, `{m,}`, `{m,n}` with decimal bounds
-from 0 through 16 and m ≤ n when both are given. Only an outer branch can start with `^` or end with
+from 0 through 16 and m ≤ n when both are given. Only an outer branch
+can start with `^` or end with
 `$`. For example, `^a|b$` anchors each branch separately. Use
 `^(a|b)$` to anchor both ends. A zero-width match selects a line and emits
 no span. At each earliest start keep the greatest accepting end across
@@ -53,12 +54,12 @@ Use another first line to select the operation. `count` prints only a decimal
 selected-line count and LF. `extract` prints each nonempty match and LF.
 `literal` and `template` take an extra LF-terminated field of up to 256 bytes
 after the pattern. The former substitutes that field verbatim. In the latter
-each `&` inserts the whole match, `\&` inserts an ampersand and `\` a
+each `&` inserts the whole match, `\&` inserts an ampersand and `\\` a
 backslash. Other escapes fail. Both write just the rewritten log with its
 original LF bytes. Earlier output may already have been written on error.
 
 ```sh
-printf 'template\na|aa\n<&>\naaa\n\naa' | "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine interpreter --grant input --grant out --grant threads=1
+printf 'template\na|aa\n<&>\naaa\n\naa' | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine interpreter --grant input --grant out --grant threads=1
 ```
 
 For deterministic split checks the `frames` driver takes an LF-terminated
@@ -96,7 +97,7 @@ The `batch` header has five LF-terminated fields in order.
 Then send the log to EOF. For example, from the repository root run
 
 ```sh
-{ printf 'batch\na|aa\n[a-z]+$\n32\n[&]\n'; cat examples/programs/spangrep/demo.log; } | "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine native --grant input --grant out --grant threads=2
+{ printf 'batch\na|aa\n[a-z]+$\n32\n[&]\n'; cat examples/programs/spangrep/demo.log; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine native --grant input --grant out --grant threads=2
 ```
 
 Blocks hold up to eight lines. Each line produces records for pattern 1
@@ -252,3 +253,52 @@ affect suffix feasibility. Skip a cycle returning to that same state and
 boundary, even if it writes tags. A repeated group retains its last
 completed participation. Stage 9 compares unambiguous edits with GNU sed
 -E and exhausts small competing decompositions of runs of a's.
+
+## Piece Text transaction
+
+Use the [editor request](piece.txt) with the directory entry. Give the
+operation piece, a UTF-8 basename (1–256 bytes without CR, LF, NUL or
+slash, excluding dot and dot-dot), then the cache, chunk, count and
+declaration fields from capture. Each file uses a separate request.
+The source must remain unchanged through the editor's read.
+
+After validation, stdout contains the filename line, then a batch line
+with a space-separated list of start, end and x-prefixed hex triples.
+All coordinates refer to the same file snapshot. With no edits only
+the filename is written. A refusal writes only an E record. Check for
+success before forwarding output. Only ASCII text and substitutions
+are supported. No endpoint may split CRLF. Allow 65536 bytes before
+and after, 131072 inserted bytes, 1048576 script bytes including LF,
+and the normal per-line limit. Reserve room for any appended commands.
+
+Stage 10 exports Piece Text revision
+f80a831ffd84ffffd2f04de14cd9644b58bacb57 with git archive including
+LICENSE and NOTICE under target. The check needs that local Git object,
+tar, GNU sed and GNU grep. The peer receives read-only source, a separate
+writable dest, input and out. The check appends export, save to a fresh
+name, then undo and export for a changed file. It verifies every reply,
+saved bytes and the original file, including both tie-break versions.
+
+To export, apply, save and undo the sample with the pinned peer, run
+the following from the repository root. The source and destination
+directories stay separate. The last export restores the original bytes.
+
+```sh
+set -eu
+p=examples/programs/spangrep
+mkdir -p target
+work=$(mktemp -d target/spangrep-demo.XXXXXX)
+mkdir "$work/dest"
+peer=f80a831ffd84ffffd2f04de14cd9644b58bacb57
+git archive "$peer" examples/programs/piecetext LICENSE NOTICE > "$work/peer.tar"
+tar -xf "$work/peer.tar" -C "$work"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native \
+    --grant root="$p/sample" --grant input --grant out --grant threads=2 \
+    <"$p/piece.txt" >"$work/script"
+test "$(head -n 1 "$work/script")" = example.log
+printf 'export\nsave edited\nundo\nexport\n' >>"$work/script"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/examples/programs/piecetext/main.vva" \
+    --engine native --grant source="$p/sample" --grant dest="$work/dest" \
+    --grant input --grant out <"$work/script"
+cat "$work/dest/edited"
+```

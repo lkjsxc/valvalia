@@ -1,3 +1,4 @@
+use crate::piece::Batch;
 use crate::collector::{self, Record};
 use crate::diagnostics::Fault;
 use crate::lines::{self, Line};
@@ -66,21 +67,38 @@ pub fn render(plan: &Plan, line: &Line, hit: Range) -> Vec<u8> {
     (plan.formats[hit.id - 1].apply)(line, &memory.spans)
 }
 
-fn explain(out: &mut Stdout, line: &Line, id: usize, rule: &Rule, hits: &Hits, total: &mut Total) -> Memory {
+// A transaction has no stdout handle. The same block and merge order
+// supply both destinations, even when a later line stops a transaction.
+pub enum Delivery<'a> {
+    Report(&'a mut Stdout),
+    Edit(&'a mut Batch),
+}
+
+fn explain(
+    delivery: &mut Delivery,
+    line: &Line,
+    id: usize,
+    rule: &Rule,
+    hits: &Hits,
+    total: &mut Total,
+) -> Memory {
     if hits.selected {
         total.selected += 1;
-        out.write(format!("S:{}:{}\n", id, line.number).as_bytes());
+        if let Delivery::Report(out) = &mut *delivery {
+            out.write(format!("S:{}:{}\n", id, line.number).as_bytes());
+        }
     }
     total.matches += hits.spans.len();
-    // Accumulate only bytes actually delivered to the sink.
     let mut records = Vec::new();
     for hit in &hits.spans {
         let at = line.base + hit.start;
         let n = hit.bytes.len();
-        out.write(format!("M:{}:{}:{}:{}:{}:", id, line.number, at, at + n, n).as_bytes());
-        out.write(hit.bytes);
-        out.write(b"\n");
-        describe(out, line, rule, Range { id, start: at, end: at + n });
+        if let Delivery::Report(out) = &mut *delivery {
+            out.write(format!("M:{}:{}:{}:{}:{}:", id, line.number, at, at + n, n).as_bytes());
+            out.write(hit.bytes);
+            out.write(b"\n");
+            describe(out, line, rule, Range { id, start: at, end: at + n });
+        }
         records.push(Record { id, start: at, bytes: hit.bytes });
     }
     let mut memory = Memory { spans: Vec::new() };
@@ -88,7 +106,13 @@ fn explain(out: &mut Stdout, line: &Line, id: usize, rule: &Rule, hits: &Hits, t
     memory
 }
 
-fn join(out: &mut Stdout, plan: &Plan, block: &[Line], totals: &mut [Total]) {
+fn join(
+    delivery: &mut Delivery,
+    plan: &Plan,
+    block: &[Line],
+    totals: &mut [Total],
+    data: &[u8],
+) -> Result<(), Fault> {
     let rules = &plan.rules;
     let split = (rules.len() + 1) / 2;
     let (left, right) = par {
@@ -97,21 +121,28 @@ fn join(out: &mut Stdout, plan: &Plan, block: &[Line], totals: &mut [Total]) {
     };
     for i in 0..block.len() {
         let mut lists = Vec::new();
-        let mut id = 1;
+        let mut j = 0;
         for column in left.iter().chain(right.iter()) {
-            lists.push(explain(out, &block[i], id, &rules[id - 1], &column.rows[i], &mut totals[id - 1]));
-            id += 1;
+            lists.push(explain(delivery, &block[i], j + 1, &rules[j], &column.rows[i], &mut totals[j]));
+            j += 1;
         }
         for hit in winners::choose(&lists) {
             let bytes = render(plan, &block[i], hit);
-            out.write(format!("W:{}:{}:{}:{}:", hit.id, hit.start, hit.end, bytes.len()).as_bytes());
-            out.write(&bytes);
-            out.write(b"\n");
+            match &mut *delivery {
+                Delivery::Edit(batch) => batch.add(data, hit, &bytes)?,
+                Delivery::Report(out) => {
+                    let header = format!("W:{}:{}:{}:{}:", hit.id, hit.start, hit.end, bytes.len());
+                    out.write(header.as_bytes());
+                    out.write(&bytes);
+                    out.write(b"\n");
+                }
+            }
         }
     }
+    Ok(())
 }
 
-pub fn search(out: &mut Stdout, plan: &Plan, file: &Source) -> Result<(), Fault> {
+pub fn search(mut delivery: Delivery, plan: &Plan, file: &Source) -> Result<(), Fault> {
     let mut totals = Vec::new();
     for _ in &plan.rules {
         totals.push(Total { selected: 0, matches: 0, bytes: 0 });
@@ -129,12 +160,14 @@ pub fn search(out: &mut Stdout, plan: &Plan, file: &Source) -> Result<(), Fault>
         if block.is_empty() {
             break;
         }
-        join(out, plan, &block, &mut totals);
+        join(&mut delivery, plan, &block, &mut totals, &file.bytes)?;
         block.clear();
     }
-    for i in 0..totals.len() {
-        let t = &totals[i];
-        out.write(format!("T:{}:{}:{}:{}\n", i + 1, t.selected, t.matches, t.bytes).as_bytes());
+    if let Delivery::Report(out) = delivery {
+        for i in 0..totals.len() {
+            let t = &totals[i];
+            out.write(format!("T:{}:{}:{}:{}\n", i + 1, t.selected, t.matches, t.bytes).as_bytes());
+        }
     }
     Ok(())
 }
