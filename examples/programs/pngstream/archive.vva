@@ -57,3 +57,40 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     }
     Ok(out.finish().unwrap())
 }
+
+/// Select zero-based ordinals. Whole-member validation includes all the
+/// original pixels of every member, even when copying its bytes unchanged.
+pub fn repack(bytes: &[u8], selection: &[usize]) -> Result<Vec<u8>, Error> {
+    let parts = members(bytes)?;
+    let mut chosen = [false; 64];
+    for index in selection {
+        if *index >= parts.len() || chosen[*index] {
+            return Err(fail("archive.selection", *index));
+        }
+        chosen[*index] = true;
+    }
+    let mut result = Vec::new();
+    for i in 0..parts.len() {
+        let frame = crate::decode::read(parts[i], 0, false)?.frame;
+        if chosen[i] {
+            let member = crate::repack::compressed_frame(&frame)?;
+            append_member(&mut result, &member, i)?;
+        } else {
+            append_member(&mut result, parts[i], i)?;
+        }
+    }
+    Ok(result)
+}
+
+fn append_member(out: &mut Vec<u8>, member: &[u8], i: usize) -> Result<(), Error> {
+    if member.len() > MEMBER_LIMIT {
+        return Err(fail("archive.repacked", i));
+    }
+    let next = out.len() + 2 + member.len();
+    if next > FILE_LIMIT {
+        return Err(fail("archive.size", next));
+    }
+    out.extend_from_slice(&(member.len() as u16).to_le_bytes());
+    out.extend_from_slice(member);
+    Ok(())
+}

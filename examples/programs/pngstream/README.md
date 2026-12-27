@@ -1,9 +1,11 @@
 # PNG Stream
 
-This example reads one bounded byte stream from stdin. Successful commands
-write only the requested bytes to stdout. A failure writes the operation and
-one decimal position to stderr and exits with status 1. The program validates
-the entire input before publishing output.
+This example reads one bounded byte stream from stdin. Commands write
+the requested bytes to stdout. Export publishes a file and cleanup removes
+a private staging name.
+Input errors write the operation and a decimal position to stderr and
+exit with status 1. The program validates the entire input before publishing
+output. See the staging and export sections for publication failures.
 
 From the repository root with a [built compiler](../../../README.md#bootstrap-and-use)
 and Python 3 with Pillow, run the following in Bash.
@@ -60,7 +62,7 @@ bytes. Adam7 adds at most 7 × 128 filter bytes to 131,072 sample bytes.
 Empty passes have no filter bytes. The zlib window must be 32 KiB with
 no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
-iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
+iTXt, zTXt) are CRC-checked and discarded by ordinary image commands.
 For grayscale (type 0) below depth 8, values scale to 0..255. Each
 packed row begins with its most significant sample. Filters apply to bytes
 including the final padding bits, which are discarded after reconstruction.
@@ -68,8 +70,9 @@ Indexed PLTE size cannot exceed 2^depth.
 Color types 2 (RGB) and 6 (RGBA) may carry a suggested PLTE. Type 3
 (indexed) requires PLTE with 1..256 entries. It may have one tRNS with
 1..entry-count bytes, after PLTE and before the first IDAT. Remaining
-entries are opaque. Other ancillary types, including color transformations,
-are refused. Inspection reports source offsets and sizes before expansion.
+entries are opaque. Buffered commands also accept a checked pHYs
+chunk. Other ancillary types, including color transformations, are refused.
+Inspection reports source offsets and sizes before expansion.
 
 The [indexed fixture](fixtures/indices.png) includes a one-byte IDAT, an
 empty IDAT and a split Adler-32. Compare the complete result to the
@@ -82,10 +85,13 @@ cmp target/indices.rgba "$p/fixtures/samples.rgba"
 
 ## Live input
 
-[stream.vva](stream.vva) decodes straight RGB and RGBA, depths 8 and 16,
-noninterlaced, without tRNS. The only optional argument is the maximum
-stdin read size (1..4096, default 4096). Input may span 270,336 bytes,
-width 1..256, height 1..128. There is no thread grant on this entry.
+[stream.vva](stream.vva) accepts ordinary and Adam7 grayscale,
+grayscale-alpha, RGB and RGBA images without tRNS. The default output
+is the whole image. Pass a maximum read size (1..4096, default 4096) or
+`crop X Y WIDTH HEIGHT [READ]` to output just
+a rectangle as raw bytes. Grayscale stays single-channel, scaled to 8 bits
+for depths 1/2/4. Channels at depth 16 retain network byte order. Input
+limits are 270,336 bytes, width 1..256, height 1..128. No thread grant.
 
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
@@ -97,12 +103,17 @@ cmp target/pair.rgb target/live.rgb
 A [cursor](wire.vva) checks CRCs across reads, joining consecutive IDAT
 payloads on demand. The [inflater](inflate.vva) decodes stored, fixed
 and dynamic blocks into a 32 KiB ring. The [row writer](window.vva)
-uses at most 2,049 bytes for the current filtered row and 262,144 private
-pixel bytes including the previous restored row. It publishes after
+uses at most 2,049 filtered bytes, two 2,048-byte predictor rows and 262,144
+private pixel bytes for the requested rectangle only. It publishes after
 Adler, chunk order, IEND CRC and EOF all pass. Errors reached earlier in
 the live stream may precede a later chunk error.
 
-## Sample precision
+The demo takes the rightmost nine columns from the last eight rows of
+[a 129 × 9 Adam7 image](fixtures/wide.png). Its two-bit samples at (x,y)
+are (3x + 7y + floor(x/8)) mod 4. The [72 expected bytes](fixtures/right.gray)
+are these levels multiplied by 85.
+
+## Buffered sample precision
 
 Raw output uses one byte per channel at depths through 8. Depth 16 uses
 two bytes per channel, most significant byte first. The output has three
@@ -126,10 +137,12 @@ signed byte values widened before taking the magnitude. The lowest filter
 number wins ties. The resulting rows go through the same stored-block
 encoder as `encode`. This policy gives reproducible bytes without trying to
 minimize the compressed file length.
+Stage 16 adds `squared`. It ranks the same predictors by sum of squared
+signed residuals, with the same tie rule, stored blocks and 32,768-byte split.
 
 [The chunk writer](encode.vva) places big-endian lengths with
-`std::antivalue`, passes its vector of unfinished holes to a helper and
-settles them after IEND. A return before settlement is a compile-time
+`std::antivalue` and settles each on the issuing draft immediately after
+its payload. A return before settlement is a compile-time
 error. Byte comparisons separately check the arithmetic and chunk order.
 
 ```sh
@@ -162,6 +175,11 @@ pngstream decode < target/small.png > target/small.rgba
 cmp target/small.rgba "$p/fixtures/samples.rgba"
 ```
 
+Stage 17 adds `bands CUT`, equivalent to `compress` with an explicit split
+at row 0..height. The second arm reads one extra preceding row when present.
+Cut zero at width one runs a single nonempty band. Only the join scores rows
+and compresses the ordered stream.
+
 ## Build Mill archive
 
 `archive` consumes 1..64 PNG members in Build Mill order. Each member
@@ -191,15 +209,27 @@ under a temporary target directory. It runs the unmodified direct
 `png bundle archive - z.png a.png last.png`. It verifies both generations
 after changing only the last input.
 
+Stage 22 adds `bundle INDEX...` on the buffered entry. Select 1..64 distinct
+zero-based member positions. It validates even unselected PNGs, compresses
+selected images as expanded RGB or RGBA and copies all remaining members
+byte for byte, in original order. Input and output have the same Build Mill
+bounds. The new bundle reaches stdout only after the final member passes.
+
 ## Exact palette
 
-`indexed` maps expanded 8-bit pixels to the first occurrence of each
+`indexed [LIMIT]` maps expanded 8-bit pixels to the first occurrence of each
 RGBA tuple. RGB gets opaque alpha. Hidden colors and alpha differences
 remain distinct. The [writer](indexed.vva) emits the smallest legal
 1/2/4/8-bit depth, zero padding and filter zero. It omits trailing opaque
 alpha bytes and chooses fixed or stored compression. A 257th distinct
 color reports its zero-based pixel index. Depth 16 is refused to avoid
 silently changing precision.
+Stage 15 permits a smaller palette limit (1..256, default 256). The first
+new color beyond it fails at its pixel position, without quantization.
+
+Stage 18 adds `adam7` for the same exact palette subset. Each nonempty
+pass starts fresh, uses filter zero and zero padding per row. All passes
+share a single compressed stream.
 
 ## Cropping
 
@@ -231,20 +261,30 @@ listing escapes on a parse error.
 
 From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 3 and Pillow. Run sequentially. It caches emitted valvalia IR in
-`target/pngstream` by compiler and source contents. Each entry uses its
+`target/pngstream` by compiler, entry path, source contents and grants. Each entry uses its
 documented grants. Repeated small repacks also use `threads=2`. This
 permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 12 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 12 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 41 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 41 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
 reading, palettes with failures and deterministic repacking. Stages 5–8
 add packed rows, sample precision, Adam7 and live input. Stages 9–12 add
 compression, Build Mill, exact palettes and cropping.
+Stage 13 adds live crops, a byte-rounded origin mutant and a generic draft writer.
+Stage 14 checks [typed row sinks](sink.vva) across all filters.
+Live gray-alpha keeps both channels. Stages 15–18 exercise palette limits,
+squared costs, band joins and interlaced output. Stages 19–23 check metadata,
+staging, no-replace export, mixed bundles and bounded compressed text.
+Stage 24 checks the same region across different IDAT splits and read sizes.
+Stage 25 checks a staged crop, its export and failures outside the crop.
+Stage 26 checks [case IDs](cases.txt) and detects an omitted refusal.
+Use `--stage N` in place of `--through N` for one stage with its controls
+and three old cases (RGBA 1×1, RGB 7×3 and short input).
 The native harness builds once per source and thread width in each run.
 Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
@@ -266,3 +306,190 @@ the returned code, consumed bytes, produced bytes and Adler-32.
 [Pass reconstruction](scanlines.vva) returns two disjoint bands after
 dropping its row reader. The generic sink scatters both before reusing
 scratch. A scratch edit writes early and must fail the borrow check.
+
+## Metadata
+
+Stage 19 adds `metadata` on the buffered entry. After complete image validation
+it emits records in file order. Each has the four type bytes, a big-endian
+u16 payload length and the exact payload. One pHYs before IDAT holds two
+big-endian u32 densities and unit 0 (unspecified) or 1 (metres). tEXt can
+precede or follow IDAT. At most 16 distinct, case-sensitive keywords use
+1..79 printable Latin-1 bytes without leading, trailing or repeated spaces.
+A NUL separates each keyword from up to 1,024 non-NUL Latin-1 bytes.
+Repeated keywords and iTXt fail this command. Stage 23 accepts zTXt
+method zero with at most 2,048 zlib bytes and a separate 1,024-byte
+inflation limit. It emits the equivalent tEXt record. Compressed errors
+use offsets within the zlib stream. The live entry
+still refuses pHYs. Repacking drops metadata.
+
+## Private staging
+
+Stage 20 uses [stage.vva](stage.vva) and the live input subset. Supply
+the live grants and a private, stable, single-writer directory. The three
+decimal ceilings count retained rows (output height plus three work rows),
+encoded bytes and logical temporary file bytes. They exclude allocator
+overhead, encoded work buffers and filesystem block rounding. The default output
+uses ordinary rows, filter zero, stored blocks and at most 270,336 bytes.
+Packed gray expands to gray8. Other channels retain their input depth.
+
+~~~sh
+work=$(mktemp -d "$PWD/target/png-stage.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stage.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    --grant root="$work" -- 131 270336 270336 < target/pair.png > target/staged.png
+cmp target/pair.png target/staged.png
+rmdir "$work"
+~~~
+
+The [spool](spool.vva) exclusively creates stream.part, rejects short
+writes, syncs, verifies every byte, unlinks and streams the held descriptor.
+A failed cleanup or interruption may leave the private name. Remove it only
+with all writers stopped. Publication read failures name the bytes already
+sent. A stdout write failure traps with R0007 and can leave a prefix.
+
+Stage 25 allows `crop X Y WIDTH HEIGHT` after the three budgets for
+both streaming and export. The crop bounds apply to the live source.
+The program keeps the cropped pixels and checks the entire source,
+including rows below the rectangle, before creating a private file.
+For instance, `export a 5 76 76 crop 117 7 3 2` takes a 3 × 2 gray8
+rectangle from [wide.png](fixtures/wide.png) at exact budgets.
+
+## No-replace export
+
+Stage 21 uses the same entry and grants with arguments
+`export a 131 270336 270336` or slot `b`. A writer must own its slot
+(a.part or b.part). Readers open only image.png. Writers need a trusted
+directory with no other modifiers and a filesystem supporting file sync,
+atomic no-replace rename and directory sync. On success stdout is empty.
+An occupied name returns export.rename 17. A directory sync error reports
+export.uncertain with the complete visible length. Never delete a winner
+on an error. Reopen it before deciding whether to retry. Interrupted slots
+can be discarded after stopping their writers, or use the other slot.
+
+~~~sh
+work=$(mktemp -d "$PWD/target/png-export.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stage.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    --grant root="$work" -- export a 5 76 76 crop 117 7 3 2 < "$p/fixtures/wide.png"
+pngstream inspect < "$work/image.png"
+rm "$work/image.png"
+rmdir "$work"
+~~~
+
+The test gates both processes with a file lock, kills scratch writers
+before and after rename, and restarts with unchanged code. Separate
+modeled restarts drop unsynced data or directory changes. An unsynced
+rename may be absent or present. The model assumes a synced file and
+a completed atomic rename whenever the new name survives. It makes
+no physical power-loss claim.
+
+## Live region modes
+
+Stage 27 accepts indexed live input at 1, 2, 4 or 8 bits. PLTE and optional
+tRNS occupy at most 256 RGBA entries. Live and staged crops expand to RGBA8,
+including RGB beneath zero alpha. A missing entry anywhere in the source
+reports palette.index with the zero-based raster position, even in Adam7.
+
+Stage 28 optionally takes a second X Y WIDTH HEIGHT after the first
+crop. The rectangles must be disjoint, with equal widths and combined
+height at most 128. One pass fills a single PNG, first selection above
+second. The row ceiling covers both heights plus three. For example,
+export a 6 77 77 crop 3 1 2 2 0 0 2 1 publishes a 2 × 3 gray8
+image from wide.png. Overlap reports crop.overlap, unequal widths
+crop.width. A bad discarded row or trailer prevents publication.
+
+Stage 29 maps packed samples from a borrowed pass row straight into
+the indexed sink. A changed writer that settles on a different draft
+must fail with E_BRAND.
+
+Stage 30 reserves complete chunks including framing after the signature.
+The same [budget](budget.vva) counts bytes of completed Build Mill recipes.
+Run check.py ENGINE --stage 30 --controls with the pinned Build Mill
+commit dc77774c968d35aba175f7cec28a14cb5dccde5a available locally.
+The test archives its sources, LICENSE and NOTICE under target, verifies
+identical library bytes and runs [the second entry](mill_budget.vva)
+with only a stdout grant. Empty artifacts fit even at zero remaining room.
+A failed reservation changes neither used bytes nor accepted item count.
+
+Stage 31 accepts adaptive in place of crop. The stored cost closure
+penalizes Up by one eighth of the preceding raw row’s sum of absolute
+signed bytes, rounded down. Ties prefer None, Sub, then Up. The first
+row of each rectangle starts independently with None or Sub. The output
+size and staging limits are unchanged.
+
+Stage 32 stores an iterator over the held grayscale pass row in a crop
+reader. A first sample and a separate continuation share a bit cursor,
+including at an unaligned origin and across a byte boundary.
+
+Stage 33 adds locate X Y WIDTH HEIGHT [READ] to stream.vva with the same
+output as crop. For inflation failures it reports the consumed file offset
+(the next byte), even across split IDATs. Chunk CRC errors report the
+first checksum byte. Other envelope and argument errors keep their usual
+positions. The ordinary crop path still reports logical row or stream
+positions through the same [conversions](validation.vva).
+
+For stage 34 add --grant threads=2 to the stage.vva command for adaptive
+filter costs. The default width is one. Both bands read the held samples,
+including a shared row at the split, and write disjoint cost slices.
+The stored scoring closures run after the join. The test compares exact
+rows at both grants and samples Linux /proc tasks on a larger native
+case. A second task is evidence of scheduling, without a speed claim.
+
+Stage 35 requires a sealed Validated region for staged rendering.
+Its constructor checks the inflated length, checksums, IEND and EOF.
+Even a free function alongside it cannot construct this value from
+provisional pixels. A malformed source returns an ordinary input error.
+
+Stage 36 checks [exclusive ends](bounds.vva) in source samples,
+before scaling or packing. Left plus width must fit the source stride.
+The result must be the same sum. Invalid requests still report crop.x
+before reaching the checked operation. Isolated calls in the checker
+exercise the located precondition and a byte-rounded result.
+
+Stage 37 accepts indices in place of crop for indexed input. It retains
+one byte per requested index, preserves bit depth, PLTE order and the
+exact optional tRNS payload, and emits Adam7 with zero row padding.
+Empty passes have no filter byte. Other colors report indices.color.
+Both byte budgets include palette framing. The result can be reopened
+as indexed data without assigning new indices to duplicate colors.
+
+Stage 38 adds cleanup a (or b) to stage.vva with the usual grants.
+Use it only with exclusive control of that idle slot, after its writer
+has exited. It removes just the private name and syncs the directory
+even on a repeated request. Retry cleanup.sync after regaining exclusive
+control. An existing image.png always remains in place. The test kills
+one ready crop writer while both wait before rename, checks both files,
+then exercises cleanup and no-replace retry in fresh processes.
+
+Stage 39 passes a sealed slot to the export and cleanup helpers.
+Only the slot parser constructs it. Trying to construct a slot for
+image.png inside the cleanup function must fail with E_SEAL.
+
+Stage 40 accepts packed in place of crop for 1-, 2- or 4-bit grayscale.
+The held iterator returns source levels directly for Adam7 repacking.
+Other formats report packed.format. As in indices mode, the stored
+blocks contain filter zero, zero pad bits and no bytes for empty passes.
+
+Stage 41 reports the directory sync errno after cleanup. The checker injects
+errno 5 after unlink and retries in a fresh process with the slot absent.
+The published name and the peer slot must keep their bytes.
+
+Run the two-selection demo below from the repository root with the same
+compiler and p variables. It compares the reopened samples with the
+corresponding two pieces of the known right-edge crop.
+
+~~~sh
+mkdir -p target
+work=$(mktemp -d "$PWD/target/png-packed.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stage.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    --grant root="$work" -- export a 11 256 256 packed 120 5 9 4 120 1 9 4 \
+    < "$p/fixtures/wide.png"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    < "$work/image.png" > "$work/result"
+{ tail -c 36 "$p/fixtures/right.gray"; head -c 36 "$p/fixtures/right.gray"; } > "$work/want"
+cmp "$work/result" "$work/want"
+rm "$work/image.png" "$work/result" "$work/want"
+rmdir "$work"
+~~~

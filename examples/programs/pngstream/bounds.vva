@@ -1,0 +1,5 @@
+#[requires(left + width <= stride)]
+#[ensures(result == left + width)]
+pub fn end(left: usize, width: usize, stride: usize) -> usize {
+    left + width
+}

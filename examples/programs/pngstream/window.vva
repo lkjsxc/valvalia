@@ -1,13 +1,20 @@
-//! The 32 KiB dictionary is over filtered bytes. The prior restored row
-//! lives separately in the private output, outside that sliding history.
-use crate::raw::Layout;
+//! The dictionary holds filtered bytes. Two restored rows suffice even
+//! when successive passes update different pixels of the same output row.
+use crate::passes::Plan;
+use crate::region::Rect;
 use crate::error::{fail, Error};
-use crate::scanlines;
+use crate::sink;
 
 const WINDOW: usize = 32768;
 
 pub struct Output {
-    layout: Layout,
+    plan: Plan,
+    areas: Vec<Rect>,
+    preserve: bool,
+    palette: Vec<[u8; 4]>,
+    pass: usize,
+    previous: Vec<u8>,
+    current: Vec<u8>,
     history: Vec<u8>,
     row: Vec<u8>,
     pub written: usize,
@@ -17,33 +24,70 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn new(layout: Layout) -> Output {
+    pub fn new(plan: Plan, areas: Vec<Rect>, palette: Vec<[u8; 4]>, preserve: bool) -> Output {
+        let pitch = plan.image.row;
+        let stride = if plan.image.kind == 3 && !preserve { 4 } else { plan.image.stride };
+        let mut size = 0usize;
+        for area in &areas {
+            size += area.width * area.height * stride;
+        }
         Output {
-            layout, history: vec![0u8; WINDOW], row: vec![0u8; layout.row + 1],
-            written: 0, low: 1, high: 0, pixels: vec![0u8; layout.samples],
+            plan, areas, palette, preserve, pass: 0, history: vec![0u8; WINDOW], row: vec![0u8; pitch + 1],
+            previous: vec![0u8; pitch], current: vec![0u8; pitch],
+            written: 0, low: 1, high: 0, pixels: vec![0u8; size],
         }
     }
 
+    fn finish_row(&mut self, line: usize) -> Result<(), Error> {
+        let pass = self.plan.passes[self.pass];
+        let layout = pass.layout;
+        let width = layout.row;
+        let previous = if line == 0 { &self.previous[..0] } else { &self.previous[..width] };
+        let rows = sink::Rows { previous, current: &mut self.current[..width] };
+        let filtered = &self.row[..width+1];
+        crate::scanlines::restore_row(filtered[0], layout.stride, &filtered[1..],
+                                      rows.previous, rows.current);
+        let stride = if layout.kind == 3 && !self.preserve { 4 } else { layout.stride };
+        let mut at = 0usize;
+        for area in &self.areas {
+            let end = at + area.width * area.height * stride;
+            let target = &mut self.pixels[at..end];
+            if layout.kind == 3 {
+                sink::indexed(pass, line, self.plan.image.width, rows.current, &self.palette,
+                              self.preserve, area, target)?;
+            } else if layout.depth == 16 {
+                sink::deliver(&sink::Words {}, pass, line, rows.current, self.plan.image.width,
+                              self.preserve, area, target);
+            } else {
+                sink::deliver(&sink::Bytes {}, pass, line, rows.current, self.plan.image.width,
+                              self.preserve, area, target);
+            }
+            at = end;
+        }
+        self.previous[..width].copy_from_slice(&self.current[..width]);
+        if line + 1 == layout.height {
+            self.pass += 1;
+        }
+        Ok(())
+    }
+
     pub fn put(&mut self, value: u8) -> Result<(), Error> {
-        if self.written >= self.layout.filtered {
+        if self.written >= self.plan.length {
             return Err(fail("rows.excess", self.written));
         }
         self.history[self.written % WINDOW] = value;
         self.low = (self.low + value as u32) % 65521;
         self.high = (self.high + self.low) % 65521;
-        let column = self.written % self.row.len();
+        let pass = self.plan.passes[self.pass];
+        let offset = self.written - pass.start;
+        let column = offset % (pass.layout.row + 1);
         self.row[column] = value;
         if column == 0 && value > 4 {
             return Err(fail("row.filter", self.written));
         }
         self.written += 1;
-        if column == self.layout.row {
-            let pitch = self.layout.row;
-            let start = (self.written / self.row.len() - 1) * pitch;
-            let (before, tail) = self.pixels.split_at_mut(start);
-            let prev = if start == 0 { &before[..0] } else { &before[start - pitch..] };
-            scanlines::restore_row(self.row[0], self.layout.stride, &self.row[1..],
-                                   prev, &mut tail[..pitch]);
+        if column == pass.layout.row {
+            self.finish_row(offset / (pass.layout.row + 1))?;
         }
         Ok(())
     }
@@ -62,7 +106,7 @@ impl Output {
     }
 
     pub fn validate(&self, expected: u32, trailer: usize) -> Result<(), Error> {
-        if self.written != self.layout.filtered {
+        if self.written != self.plan.length {
             return Err(fail("rows.short", self.written));
         }
         if expected != ((self.high << 16) | self.low) {

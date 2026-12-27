@@ -1,5 +1,6 @@
 """Independent numeric fixtures and byte oracles for PNG Stream."""
 import argparse
+from contextlib import contextmanager
 import binascii
 import hashlib
 import io
@@ -79,10 +80,11 @@ def verify(png, w, h, mode, samples, filtered, split=262144):
     assert pillow(png, mode) == samples
 
 
-def compile_ir(compiler, root, entry):
+def compile_ir(compiler, root, entry, grants):
     # Reuse the same emission across engines only for identical inputs.
     key = hashlib.sha256(Path(compiler).read_bytes())
-    key.update(entry.encode() + b"\0")
+    key.update(repr(grants).encode() + b"\0")
+    key.update(os.fsencode((root / entry).resolve()) + b"\0")
     for path in sorted(root.glob("*.vva")):
         key.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -99,21 +101,26 @@ def compile_ir(compiler, root, entry):
 class Runner:
     def __init__(self, engine, root=HERE, entry='main.vva'):
         self.compiler = os.environ["VALVALIA_COMPILER"]
-        self.ir = compile_ir(self.compiler, root, entry)
+        self.root, self.entry = root, entry
+        self.cache = {}
         self.parallel = entry == 'main.vva'
         self.engine = engine
         self.built = {}
 
     def __call__(self, data, *args, threads=1, error=None):
-        cmd = [self.compiler, "run", self.ir, "--engine", self.engine]
-        for grant in GRANTS + ([f"threads={threads}"] if self.parallel else []):
+        grants = GRANTS + ([f"threads={threads}"] if self.parallel else [])
+        if threads not in self.cache:
+            self.cache[threads] = compile_ir(self.compiler, self.root, self.entry, grants)
+        ir = self.cache[threads]
+        cmd = [self.compiler, "run", ir, "--engine", self.engine]
+        for grant in grants:
             cmd.extend(["--grant", grant])
         if self.engine == "native":
             # Emit once per IR and grant set in this run. Every case still
             # receives fresh streams, arguments, exit status and heap.
             if threads not in self.built:
-                dest = self.ir.with_suffix(f".{threads}.elf")
-                subprocess.run([self.compiler, "build", self.ir, "--no-store",
+                dest = ir.with_suffix(f".{threads}.elf")
+                subprocess.run([self.compiler, "build", ir, "--no-store",
                                 "-o", dest, *cmd[5:]], check=True, timeout=100)
                 self.built[threads] = dest
             cmd = [self.built[threads]]
@@ -129,8 +136,13 @@ class Runner:
         return p.stdout
 
 
-def encodes(run):
+SAMPLE = {"encode RGBA 1x1", "encode RGB 7x3", "short input"}
+
+
+def encodes(run, selected=None):
     for w, h, mode in [(1, 1, "RGB"), (1, 1, "RGBA"), (7, 3, "RGB"), (128, 128, "RGBA")]:
+        if selected is not None and f"encode {mode} {w}x{h}" not in selected:
+            continue
         row = w * len(mode)
         data = bytes((i * 71 + i // 17 + 43) % 256 for i in range(row * h))
         filtered = b"".join(b"\0" + data[j:j + row] for j in range(0, len(data), row))
@@ -254,7 +266,7 @@ def controls(run):
         p = subprocess.run([run.compiler, "check", root / "main.vva"],
                            capture_output=True, text=True, timeout=55)
         assert p.returncode != 0 and "E_OBLIGATION cannot drop hole" in p.stderr, p.stderr
-        yield "skipped length " + p.stderr.splitlines()[0]
+        yield "skipped length"
 
 
 def indexed_fixture():
@@ -567,7 +579,7 @@ pub fn probe() -> u32 {
         path.write_text(twin.replace("settle(&mut out, hole);", "hole.fill(&mut other, Be(3u32));"))
         p = subprocess.run([run.compiler, "check", path], capture_output=True, text=True, timeout=55)
         assert p.returncode and "E_BRAND" in p.stderr, p.stderr
-        yield p.stderr.splitlines()[0]
+        yield "foreign draft"
         path.write_text(twin)
         p = subprocess.run([run.compiler, "run", path, "--engine", run.engine],
                            capture_output=True, timeout=55)
@@ -741,7 +753,7 @@ def reuse_control(run):
         p = subprocess.run([run.compiler, "check", root / "main.vva"],
                            capture_output=True, text=True, timeout=55)
         assert p.returncode != 0 and "E_BORROW" in p.stderr, p.stderr
-        yield p.stderr.splitlines()[0]
+        yield "early reuse"
 
 
 def window_crossing():
@@ -1105,40 +1117,1226 @@ def crops(run):
     yield "validate excluded row"
 
 
+def wide_gray(w, h, depth):
+    levels = [bytes([(x*3+y*7+x//8) % (1 << depth)]) for y in range(h) for x in range(w)]
+    rows, _ = adam_rows(w, h, depth, 1, levels)
+    png = source(w, h, 0, depth, rows, interlace=1)
+    gray = bytes(v[0] * (255 // ((1 << depth)-1)) for v in levels)
+    assert Image.open(io.BytesIO(png)).convert("L").tobytes() == gray
+    return png, gray
+
+
+def regions(run):
+    read = Runner(run.engine, entry="stream.vva")
+    for w, depth in [(128, 1), (129, 2), (256, 4)]:
+        png, raw = wide_gray(w, 9, depth)
+        if w == 128:
+            assert run(png, "decode") == bytes(c for v in raw for c in [v]*3)
+        else:
+            run(png, "decode", error=f"width {w}")
+        assert read(png) == raw
+        want = b"".join(raw[y*w-9:y*w] for y in range(2, 10))
+        assert read(png, "crop", w-9, 1, 9, 8) == want
+        if w == 129:
+            fixture = (HERE/"fixtures/wide.png").read_bytes()
+            assert Image.open(io.BytesIO(fixture)).convert("L").tobytes() == raw
+            assert read(fixture, "crop", 120, 1, 9, 8) == (HERE/"fixtures/right.gray").read_bytes() == want
+        yield f"Adam7 gray crop through last row {w=} {depth=}"
+    read(png[:-1]+bytes([png[-1]^1]), "crop", 1, 1, 3, 1, error=f"chunk.crc {len(png)-4}")
+    yield "late CRC hides complete region"
+    for args, err in [((256, 0, 1, 1), "crop.x 256"), ((0, 8, 1, 2), "crop.y 2"),
+                      ((0, 0, 0, 1), "crop.x 0"), (("x", 0, 1, 1), "argument.number 1")]:
+        read(png, "crop", *args, error=err)
+        yield err
+
+
+def region_control(run):
+    png = source(8, 1, 0, 1, b"\0\x55")
+
+    def oracle(read, x):
+        got = read(png, "crop", x, 0, 3, 1)
+        want = bytes([0, 255] * 4)[x:x+3]
+        assert got == want, (got, want)
+
+    direct = Runner(run.engine, entry="stream.vva")
+    oracle(direct, 0)
+    oracle(direct, 1)
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root / path.name).write_bytes(path.read_bytes())
+        path = root / "sink.vva"
+        text = path.read_text()
+        line = "let bit = i * layout.depth;"
+        assert text.count(line) == 1
+        path.write_text(text.replace(line, "let bit = i * layout.depth / 8 * 8;"))
+        mutant = Runner(run.engine, root, "stream.vva")
+        oracle(mutant, 0)
+        try:
+            oracle(mutant, 1)
+        except AssertionError as exc:
+            assert exc.args == ((b"\0\xff\0", b"\xff\0\xff"),), exc
+            yield "one-bit crop x=1 mutant 010 vs 101, x=0 both 010"
+        else:
+            raise AssertionError("missed byte-rounded crop")
+
+
+def generic_control(run):
+    twin = r"""use std::antivalue::{Be, Draft, Hole};
+fn chunk<const N: usize>(out: &mut Draft, h: Hole<Be<u32>>, data: &[u8; N]) -> Hole<Be<u32>> {
+    out.write(data);
+    h
+}
+pub fn probe() -> u32 {
+    let mut out = Draft::new();
+    let mut other = Draft::new();
+    let (length, h) = out.later::<Be<u32>>();
+    out.place(length);
+    let hole = chunk::<3>(&mut out, h, b"abc");
+    hole.fill(&mut out, Be(3u32));
+    assert!(out.finish().unwrap().as_slice() == b"\x00\x00\x00\x03abc");
+    7
+}
+"""
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        path = Path(tmp) / "generic.vva"
+        path.write_text(twin.replace("fill(&mut out", "fill(&mut other"))
+        proc = subprocess.run([run.compiler, "check", path], capture_output=True, text=True, timeout=55)
+        assert proc.returncode and "E_BRAND" in proc.stderr, proc
+        yield "generic foreign draft"
+        path.write_text(twin)
+        proc = subprocess.run([run.compiler, "run", path, "--engine", run.engine], capture_output=True, timeout=55)
+        assert (proc.returncode, proc.stdout, proc.stderr) == (0, b"7\n", b""), proc
+        yield "generic writer settles on issuing draft"
+
+
+def typed_rows(run):
+    read = Runner(run.engine, entry="stream.vva")
+    for depth in (8, 16):
+        for color, count in [(0, 1), (2, 3), (4, 2), (6, 4)]:
+            unit = depth//8
+            stride = count * unit
+            channels = [(i*0x2fa3 + i//3 + 0xff80) % (1 << depth) for i in range(35*count)]
+            raw = b"".join(v.to_bytes(unit, "big") for v in channels)
+            png = source(7, 5, color, depth, force(raw, 7*stride, stride, [0, 1, 2, 3, 4]))
+            got = read(png)
+            assert list(v[0] for v in struct.iter_unpack(">H" if unit == 2 else "B", got)) == channels
+            assert read(png, "crop", 2, 1, 3, 4) == b"".join(
+                raw[(y*7+2)*stride:(y*7+5)*stride] for y in range(1, 5))
+            if depth == 8:
+                assert pillow(png, {0:"L", 2:"RGB", 4:"LA", 6:"RGBA"}[color]) == raw
+            yield f"all predictors, adjacent rows {depth=} {color=}"
+
+
+def palette_limits(run):
+    for n in (1, 2, 3, 16, 17, 256, 257):
+        colors = [struct.pack(">I", (j << 8) | (0 if j % 3 else 99)) for j in range(n)]
+        count = (n + 16)//17*17
+        raw = b"".join(colors[j % n] for j in range(count))
+        png = source(17, count//17, 6, 8, force(raw, 68, 4, [4]*(count//17)))
+        if n == 257:
+            run(png, "indexed", 256, error="indexed.colors 256")
+        else:
+            result = run(png, "indexed", n)
+            assert pillow(result, "RGBA") == raw
+            parts = {tag: data for _, tag, data in unpack(result)}
+            table = parts[b"PLTE"]
+            alpha = parts[b"tRNS"].ljust(n, b"\xff")
+            assert [table[i:i+3]+alpha[i//3:i//3+1] for i in range(0, len(table), 3)] == colors
+            if n > 1:
+                run(png, "indexed", n-1, error=f"indexed.colors {n-1}")
+        yield f"palette limit {n}"
+    for n in [0, 257]:
+        run(b"", "indexed", n, error=f"indexed.limit {n}")
+        yield f"invalid palette limit {n}"
+
+
+def squared_rows(run):
+    for depth, count in [(8, 3), (8, 4), (16, 3), (16, 4)]:
+        stride = count * depth//8
+        pitch = 5*stride
+        raw = bytes(pitch) + bytes((i*213 + i*i//5 + 128) % 256 for i in range(pitch*12))
+        rows = []
+        prev = b""
+        for i in range(13):
+            line = raw[i*pitch:(i+1)*pitch]
+            choices = [residuals(line, prev, stride, k) for k in range(5)]
+            scores = [sum((b if b < 128 else b-256)**2 for b in r[1:]) for r in choices]
+            rows.append(choices[scores.index(min(scores))])
+            prev = line
+        want = b"".join(rows)
+        assert rows[0] == bytes(pitch+1)
+        assert want != choose(raw, 5, "x"*stride)[0]
+        color = 2 if count == 3 else 6
+        png = source(5, 13, color, depth, force(raw, pitch, stride, [4]*13))
+        result = run(png, "squared")
+        assert stream_bytes(result)[2] == want and run(result, "decode") == raw
+        if depth == 8:
+            assert pillow(result, "RGB" if count == 3 else "RGBA") == raw
+        yield f"squared scores including zero ties and -128 {count=} {depth=}"
+
+
+def pairs(run):
+    for stride in (3, 4, 6, 8):
+        pitch = 3 * stride
+        raw = bytes((i*51 + i//3 + 195) % 256 for i in range(pitch)) * 5
+        png = source(3, 5, 2 if stride in (3, 6) else 6, 16 if stride > 4 else 8,
+                     force(raw, pitch, stride, [4, 2, 1, 3, 0]))
+        expected, kinds = choose(raw, 3, "x"*stride)
+        assert kinds[1:] == [2]*4
+        serial = run(png, "bands", 0, threads=1)
+        assert stream_bytes(serial)[2] == expected
+        for cut in (1, 4, 5):
+            for width in (1, 2):
+                assert run(png, "bands", cut, threads=width) == serial
+        assert run(serial, "decode") == raw
+        yield f"explicit prior row {stride=}, cuts 0/1/4/5"
+    run(png, "bands", 6, error="bands.split 6")
+    yield "first excess band"
+
+
+def write_adam(run):
+    for w, h, n in [(1, 1, 1), (1, 7, 2), (7, 1, 3), (5, 5, 16), (9, 7, 17), (17, 17, 256)]:
+        colors = [bytes([i, 255-i, i^31, 0 if i < 3 else 255]) for i in range(n)]
+        indices = [i%n for i in range(w*h)]
+        raw = b"".join(colors[i] for i in indices)
+        result = run(source(w, h, 6, 8, force(raw, 4*w, 4, [4]*h)), "adam7")
+        parts = list(unpack(result))
+        depth = next(d for d in (1, 2, 4, 8) if 2**d >= n)
+        assert parts[0][2] == struct.pack(">IIBBBBB", w, h, depth, 3, 0, 0, 1)
+        rows = inflate_exact(b"".join(payload for _, tag, payload in parts if tag == b"IDAT"))
+        at = 0
+        for number in "1234567":
+            for y in range(h):
+                row = [indices[y*w+x] for x in range(w) if TILE[y%8][x%8] == number]
+                if row:
+                    bits = "".join(format(i, f"0{depth}b") for i in row)
+                    bits += "0" * (-len(bits)%8)
+                    want = b"\0" + int(bits, 2).to_bytes(len(bits)//8, "big")
+                    assert rows[at:at+len(want)] == want
+                    at += len(want)
+        assert at == len(rows)
+        assert pillow(result, "RGBA") == raw == run(result, "decode")
+        yield f"Adam7 output {w}x{h} depth {depth}"
+
+
+def records(items):
+    return b"".join(struct.pack(">4sH", tag, len(data)) + data for tag, data in items)
+
+
+def metadata(run):
+    density = struct.pack(">IIB", 3780, 7560, 1)
+    phys = chunk(b"pHYs", density)
+    text = chunk(b"tEXt", b"Title\0caf\xe9")
+    body = [zlib.compress(b"\0abc")]
+    base = fixture(1, 1, 2, body)
+    png = fixture(1, 1, 2, body, phys + text, chunk(b"tEXt", b"After\0line\n2"))
+    expected = [(tag, data) for _, tag, data in unpack(png) if tag in (b"pHYs", b"tEXt")]
+    assert run(png, "metadata") == records(expected)
+    with Image.open(io.BytesIO(png)) as im:
+        im.load()
+        assert im.text == {"Title": "café", "After": "line\n2"}
+        assert tuple(round(v/.0254) for v in im.info["dpi"]) == (3780, 7560)
+    yield "Latin-1, LF and integer pixels per metre"
+    before = b"".join(chunk(b"tEXt", str(i).encode()+b"\0") for i in range(16))
+    png = fixture(1, 1, 2, body, before)
+    assert run(png, "metadata") == records([(b"tEXt", str(i).encode()+b"\0") for i in range(16)])
+    yield "sixteen distinct keys"
+    payload = b"k"*79 + b"\0" + b"v"*1024
+    assert run(fixture(1, 1, 2, body, chunk(b"tEXt", payload)), "metadata") == records([(b"tEXt", payload)])
+    yield "keyword and value limits"
+    for head, tail, error in [
+        (phys*2, b"", "phys.order 54"), (b"", phys, f"phys.order {len(base)-12}"),
+        (chunk(b"pHYs", density[:-1]), b"", "phys.size 33"),
+        (chunk(b"pHYs", density[:-1]+b"\2"), b"", "phys.unit 49"),
+        (text*2, b"", f"text.duplicate {33+len(text)}"),
+        (before+text, b"", f"text.count {33+len(before)}"),
+        (text, chunk(b"TEST"), f"chunk.critical {len(base)+len(text)-12}"),
+        (chunk(b"iTXt"), b"", "text.encoding 33")]:
+        run(fixture(1, 1, 2, body, head, tail), "metadata", error=error)
+        yield error
+    for payload, why in [(b"", "keyword"), (b"two  spaces\0", "keyword"),
+                         (b"a"*80+b"\0", "keyword"), (b"k\0v\0", "value"),
+                         (b"k\0"+b"v"*1025, "value")]:
+        run(fixture(1, 1, 2, body, chunk(b"tEXt", payload)), "metadata", error=f"text.{why} 33")
+        yield f"invalid text {why}"
+
+
+def stage_command(run, directory, root=HERE, threads=1):
+    grants = [item for g in GRANTS + [f"root={directory}", f"threads={threads}"] for item in ["--grant", g]]
+    ir = compile_ir(run.compiler, root, "stage.vva", grants)
+    if run.engine == "native":
+        exe = ir.with_suffix(".stage.elf")
+        subprocess.run([run.compiler, "build", ir, "--no-store", "-o", exe, *grants],
+                       check=True, timeout=100)
+        return [exe]
+    return [run.compiler, "run", ir, "--engine", run.engine, *grants, "--"]
+
+
+def staged(cmd, args, png, error=None):
+    proc = subprocess.run([*cmd, *map(str, args)], input=png, capture_output=True, timeout=120)
+    if error:
+        assert (proc.returncode, proc.stdout, proc.stderr) == (1, b"", (error+"\n").encode()), proc
+    else:
+        assert (proc.returncode, proc.stderr) == (0, b""), proc
+    return proc.stdout
+
+
+def spool(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        work = root/"work"
+        work.mkdir()
+        cmd = stage_command(run, work)
+        raw = bytes(i % 251 for i in range(129*4*9))
+        filtered = force(raw, 129*4, 4, [0]*9)
+        png = source(129, 9, 6, 8, filtered)
+        size = 57 + len(stored(filtered))
+        limits = [12, size, size]
+        result = staged(cmd, limits, png)
+        verify(result, 129, 9, "RGBA", raw, filtered)
+        assert len(result) == size and not list(work.iterdir())
+        yield "two output reads at exact staging budgets"
+        for i, name in enumerate(["rows", "encoded", "space"]):
+            small = limits[:]
+            small[i] -= 1
+            staged(cmd, small, png, f"stage.{name} {limits[i]}")
+            assert not list(work.iterdir())
+            yield f"staging {name} one short"
+        staged(cmd, limits, png[:-1]+bytes([png[-1]^1]), f"chunk.crc {len(png)-4}")
+        assert not list(work.iterdir())
+        yield "late input CRC before staging"
+        path = work/"stream.part"
+        path.write_bytes(b"previous")
+        staged(cmd, limits, png, "stage.create 0")
+        assert path.read_bytes() == b"previous"
+        path.unlink()
+        yield "exclusive scratch creation"
+        # Make the actual write one byte shorter, preserving the comparison.
+        for path in HERE.glob("*.vva"):
+            (root/path.name).write_bytes(path.read_bytes())
+        path = root/"spool.vva"
+        text = path.read_text()
+        assert text.count("file.write(data)") == 1
+        path.write_text(text.replace("file.write(data)", "file.write(&data[..data.len()-1])"))
+        staged(stage_command(run, work, root), limits, png, f"stage.short {size-1}")
+        assert not list(work.iterdir())
+        yield "short file write cleans staging"
+        with open("/dev/full", "wb") as full:
+            proc = subprocess.run([*cmd, *map(str, limits)], input=png, stdout=full,
+                                  stderr=subprocess.PIPE, timeout=120)
+        assert proc.returncode and b"R0007" in proc.stderr and b"ENOSPC" in proc.stderr, proc
+        assert not list(work.iterdir())
+        yield "stdout failure after publication begins"
+
+
+def export_barrier(cmd, work, jobs, interrupt, selection=()):
+    import fcntl
+    import signal
+    import time
+    children = []
+    with (work/"gate").open("wb") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        try:
+            for slot, png in jobs:
+                child = subprocess.Popen([*cmd, "export", slot, "131", "270336", "270336", *selection],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, start_new_session=True)
+                children.append(child)
+                child.stdin.write(png)
+                child.stdin.close()
+                child.stdin = None
+            until = time.monotonic() + 90
+            for (slot, _), child in zip(jobs, children):
+                marker = work/(slot+".part.ready")
+                while not marker.exists():
+                    if child.poll() is not None:
+                        raise AssertionError(child.communicate(timeout=5))
+                    if time.monotonic() > until:
+                        raise TimeoutError(marker)
+                    time.sleep(.025)
+                marker.unlink()
+            for (slot, _), child in zip(jobs, children):
+                if interrupt is True or interrupt == slot:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    assert child.wait(timeout=10) == -signal.SIGKILL
+            if interrupt is True:
+                return []
+            assert not (work/"image.png").exists()
+            fcntl.flock(gate, fcntl.LOCK_UN)
+            outcome = []
+            for child in children:
+                stdout, stderr = child.communicate(timeout=60)
+                outcome.append((child.returncode, stdout, stderr))
+            return outcome
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=10)
+
+
+def atomic(run):
+    raw = [bytes([v, 100, 222])*6 for v in [10, 20]]
+    images = [source(3, 2, 2, 8, force(data, 9, 3, [4, 3])) for data in raw]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        work = root/"work"
+        work.mkdir()
+        clean = stage_command(run, work)
+        args = ["export", "b", 131, 270336, 270336]
+        dest = work/"image.png"
+        barrier = '''root.create_private(&format!("{}.ready", name)).unwrap();
+    root.open_regular("gate").unwrap().lock_wait().unwrap();
+    '''
+        def edit(old, new):
+            for path in HERE.glob("*.vva"):
+                (root/path.name).write_bytes(path.read_bytes())
+            path = root/"spool.vva"
+            text = path.read_text()
+            assert text.count(old) == 1
+            path.write_text(text.replace(old, new))
+            return stage_command(run, work, root)
+
+        rename = 'if let Err(errno) = root.rename_new(name, "image.png")'
+        before = edit(rename, barrier+rename)
+        answers = export_barrier(before, work, [("a", images[0]), ("b", images[1])], False)
+        good, lost = (0, b"", b""), (1, b"", b"export.rename 17\n")
+        assert sorted(answers) == [good, lost], answers
+        winner = dest.read_bytes()
+        assert pillow(winner, "RGB") == raw[answers.index(good)]
+        assert not list(work.glob("*.part"))
+        staged(clean, args, images[1-answers.index(good)], "export.rename 17")
+        assert dest.read_bytes() == winner
+        yield "two ready writers and fresh no-replace retry"
+        dest.unlink()
+        export_barrier(before, work, [("a", images[0])], True)
+        assert not dest.exists() and (work/"a.part").is_file()
+        assert staged(clean, args, images[1]) == b""
+        new = dest.read_bytes()
+        assert pillow(new, "RGB") == raw[1]
+        (work/"a.part").unlink()
+        dest.unlink()
+        yield "interrupt before rename and restart on second slot"
+        sync = "if root.sync().is_err()"
+        after = edit(sync, barrier+sync)
+        export_barrier(after, work, [("a", images[0])], True)
+        old = dest.read_bytes()
+        assert pillow(old, "RGB") == raw[0]
+        staged(clean, args, images[1], "export.rename 17")
+        assert dest.read_bytes() == old
+        dest.unlink()
+        yield "interrupt after rename and keep complete winner"
+        file_fail = edit("if file.sync().is_err()", "if true")
+        staged(file_fail, args, images[1], f"stage.sync {len(new)}")
+        assert not dest.exists() and not list(work.glob("*.part"))
+        yield "file sync failure leaves no export"
+        dir_fail = edit(sync, "if true")
+        staged(dir_fail, args, images[0], f"export.uncertain {len(old)}")
+        assert dest.read_bytes() == old
+        yield "directory sync failure reports visible but uncertain"
+        # A new mount drops unsynced bytes. After file sync only the rename
+        # can be lost. Restart against each permitted destination state.
+        for file_synced, renamed, dir_synced in [(False, False, False), (True, False, False),
+                                                 (True, True, False), (True, True, True)]:
+            stable = old if file_synced else b""
+            for keep in ([False, True] if renamed and not dir_synced else [dir_synced]):
+                dest.unlink(missing_ok=True)
+                leftover = work/"a.part"
+                if keep:
+                    dest.write_bytes(stable)
+                else:
+                    # The private name may survive without the rename. Model
+                    # lost file data before sync, retained bytes afterwards.
+                    leftover.write_bytes(stable)
+                staged(clean, args, images[1], "export.rename 17" if keep else None)
+                assert dest.read_bytes() == (old if keep else new)
+                assert pillow(dest.read_bytes(), "RGB") == raw[0 if keep else 1]
+                if not keep:
+                    assert leftover.read_bytes() == stable
+                    leftover.unlink()
+                yield f"modeled restart {file_synced=} {renamed=} {dir_synced=} {keep=}"
+
+
+def bundles(run):
+    gray = wide_gray(13, 7, 2)[0]
+    word = source(1, 1, 6, 16, b"\0"+struct.pack(">4H", 65535, 0x807f, 1, 0))
+    parts = [indexed_fixture()[0], gray, word]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        export = subprocess.run(["git", "archive", MILL, "examples/programs/buildmill",
+                                 "LICENSE", "NOTICE"], capture_output=True, check=True, timeout=30)
+        subprocess.run(["tar", "-x", "-C", root], input=export.stdout, check=True, timeout=30)
+        src = root/"src"
+        work = root/"work"
+        src.mkdir()
+        work.mkdir()
+        for name, data in zip(["index", "gray", "word"], parts):
+            (src/name).write_bytes(data)
+        peer = root/"examples/programs/buildmill/main.vva"
+        cmd = [run.compiler, "run", peer, "--engine", run.engine, "--grant", f"src={src}",
+               "--grant", f"work={work}", "--grant", "input", "--grant", "out"]
+        proc = subprocess.run(cmd, input=b"build png\npng mixed archive - index gray word\n",
+                              capture_output=True, timeout=100, check=True)
+        assert proc.stdout == b"run png cold\ngeneration 1\n"
+        blob = (work/"files1/mixed").read_bytes()
+        assert mill_members(blob) == parts
+        result = run(blob, "bundle", 2, 0)
+        new = mill_members(result)
+        assert len(new) == 3 and new[1] == parts[1]
+        for i in (0, 2):
+            assert new[i] != parts[i] and new[i] == run(parts[i], "compress")
+        assert run(blob, "archive") == run(result, "archive")
+        assert pillow(new[0], "RGBA") == indexed_fixture()[1]
+        assert stream_bytes(new[2])[2] == b"\0"+struct.pack(">4H", 65535, 0x807f, 1, 0)
+        yield "real mixed Build Mill selection 2,0"
+        for selection in [(0,), (2,)]:
+            run(blob[:-1]+bytes([blob[-1]^1]), "bundle", *selection,
+                error=f"chunk.crc {len(word)-4}")
+            yield f"bad last member {selection}"
+        for seq in [(0, 0), (3,)]:
+            run(blob, "bundle", *seq, error=f"archive.selection {seq[-1]}")
+            yield f"bad selection {seq}"
+        run(blob[:-1], "bundle", 0, error=f"archive.payload {len(blob)-len(word)}")
+        yield "short final member"
+
+
+def compressed_text(run):
+    body = [zlib.compress(b"\0abc")]
+    def picture(payload):
+        return fixture(1, 1, 2, body, chunk(b"zTXt", payload))
+
+    for value in (b"", b"caf\xe9", b"a"*1024):
+        stream = zlib.compress(value)
+        png = picture(b"Title\0\0"+stream)
+        assert run(png, "metadata") == records([(b"tEXt", b"Title\0"+inflate_exact(stream))])
+        with Image.open(io.BytesIO(png)) as im:
+            im.load()
+            assert im.text["Title"].encode("latin1") == value
+        yield f"bounded zTXt {len(value)}"
+    good = zlib.compress(b"message")
+    for payload, error in [(b"k\0", "text.method 33"), (b"k\0\1"+good, "text.method 33"),
+                           (b"k\0\0"+zlib.compress(b"x"*1025), "text.excess 1024"),
+                           (b"k\0\0"+zlib.compress(b"x\0x"), "text.value 33"),
+                           (b"k\0\0"+bytes(2049), "text.compressed 33"),
+                           (b"k\0\0"+good[:-1]+bytes([good[-1]^1]), f"zlib.adler {len(good)-4}"),
+                           (b"k\0\0"+good+b"!", f"deflate.trailing {len(good)-4}")]:
+        run(picture(payload), "metadata", error=error)
+        yield error
+    head = chunk(b"tEXt", b"k\0other")
+    png = fixture(1, 1, 2, body, head+chunk(b"zTXt", b"k\0\0"+good))
+    run(png, "metadata", error=f"text.duplicate {33+len(head)}")
+    yield "duplicate keyword across text encodings"
+
+
+def fragmented_regions(run):
+    read = Runner(run.engine, entry="stream.vva")
+    png, raw = wide_gray(137, 6, 2)
+    ihdr, stream, filtered = stream_bytes(png)
+    expected = b"".join(raw[y*137+7:y*137+12] for y in range(1, 6))
+    for amount, maximum in [(1, 1), (3, 7), (13, 2), (len(stream)-2, 4096)]:
+        pieces = [stream[i:i+amount] for i in range(0, len(stream), amount)]
+        pieces.insert(1, b"")
+        data = SIGNATURE+chunk(b"IHDR", ihdr)+b"".join(chunk(b"IDAT", p) for p in pieces)+chunk(b"IEND")
+        assert stream_bytes(data)[2] == filtered
+        assert read(data, "crop", 7, 1, 5, 5, maximum) == expected
+        yield f"same interlaced region {amount=} {maximum=}"
+    for n in (0, 4097):
+        read(png, "crop", 7, 1, 5, 5, n, error=f"read.size {n}")
+        yield f"bounded region read {n}"
+    corrupt = data[:-13]+bytes([data[-13]^1])+data[-12:]
+    read(corrupt, "crop", 7, 1, 5, 5, 1, error=f"chunk.crc {len(data)-16}")
+    yield "last fragmented IDAT CRC"
+
+
+def staged_regions(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp).resolve()
+        cmd = stage_command(run, work)
+        dest = work/"image.png"
+        png, gray = wide_gray(129, 9, 2)
+        samples = b"".join(gray[y*129+117:y*129+120] for y in range(7, 9))
+        rows = force(samples, 3, 1, [0, 0])
+        expected = SIGNATURE + header(3, 2, 0) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+        n = len(expected)
+        args = [5, n, n, "crop", 117, 7, 3, 2]
+        assert staged(cmd, args, png) == expected
+        assert not list(work.iterdir())
+        yield "two rows from a nine-row interlaced image at exact file limits"
+        export = ["export", "a"]
+        staged(cmd, [*export, 4, *args[1:]], png, "stage.rows 5")
+        staged(cmd, [*export, *args[:-1], 3], png, "crop.y 3")
+        assert not list(work.iterdir())
+        yield "export rejects insufficient retained rows and invalid crop"
+        staged(cmd, export+args, png[:-1]+bytes([png[-1]^1]), f"chunk.crc {len(png)-4}")
+        bad = source(1, 2, 0, 8, b"\0a\5b")
+        staged(cmd, [*export, 4, n, n, "crop", 0, 0, 1, 1], bad, "row.filter 2")
+        assert not list(work.iterdir())
+        yield "late CRC or bad predictor outside crop leaves no file"
+        assert staged(cmd, export+args, png) == b""
+        assert dest.read_bytes() == expected and pillow(dest.read_bytes(), "L") == samples
+        other = ["export", "b", *args[:4], 0, 0, 3, 2]
+        staged(cmd, other, png, "export.rename 17")
+        assert dest.read_bytes() == expected and list(work.iterdir()) == [dest]
+        yield "atomic gray8 crop survives a second selection"
+        raw = struct.pack(">8H", 0, 1, 255, 65535, 0xabcd, 32768, 5, 77)
+        word = source(2, 1, 6, 16, force(raw, 16, 8, [1]))
+        result = staged(cmd, [4, 128, 128, "crop", 1, 0, 1, 1], word)
+        verify_samples(result, 1, 1, 4, 16, raw[8:], plain=True)
+        yield "staged crop preserves both halves of RGBA16"
+
+
+def account(expected, seen):
+    if expected != seen:
+        raise AssertionError((expected - seen, seen - expected))
+
+
+RGB = bytes([95, 11, 22, 0, 1, 255, 5, 9, 3])
+ALPHA = b"\0\x74"
+
+
+def indexed_input(w, h, values, alpha=ALPHA, depth=2):
+    rows, _ = adam_rows(w, h, depth, 1, [bytes([i]) for i in values])
+    colors = chunk(b"PLTE", RGB) + (chunk(b"tRNS", alpha) if alpha else b"")
+    return source(w, h, 3, depth, rows, colors, 1, True)
+
+
+def live_palette(run):
+    read = Runner(run.engine, entry="stream.vva")
+    values = [i % 3 for i in range(35)]
+    crop = ["crop", 1, 1, 4, 2]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp).resolve()
+        cmd = stage_command(run, work)
+        args = ["export", "a", 5, 128, 128, *crop]
+        for alpha in [ALPHA, b""]:
+            png = indexed_input(7, 5, values, alpha)
+            raw = pillow(png, "RGBA")
+            samples = raw[32:48] + raw[60:76]
+            assert read(png, *crop, 1) == samples
+            assert RGB[:3] + (b"\0" if alpha else b"\xff") in samples
+            assert staged(cmd, args, png) == b""
+            dest = work/"image.png"
+            verify(dest.read_bytes(), 4, 2, "RGBA", samples, force(samples, 16, 4, [0, 0]))
+            dest.unlink()
+            yield "alpha" if alpha else "opaque"
+        for i, label in [(13, "column"), (34, "row")]:
+            invalid = values[:]
+            invalid[i] = 3
+            staged(cmd, args, indexed_input(7, 5, invalid), f"palette.index {i}")
+            assert not list(work.iterdir())
+            yield label
+        for bad, reason, label in [
+                (source(1, 1, 3, 1, b"\0\0"), "plte.missing 33", "missing"),
+                (source(1, 1, 3, 1, b"\0\0", chunk(b"PLTE", RGB)), "plte.depth 33", "depth"),
+                (png+b"!", f"iend.trailing {len(png)}", "trailer")]:
+            staged(cmd, args, bad, reason)
+            assert not list(work.iterdir())
+            yield label
+
+
+@contextmanager
+def stage_fixture(run, edit=None):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        work = root/"work"
+        work.mkdir()
+        if edit:
+            for path in HERE.glob("*.vva"):
+                (root/path.name).write_bytes(path.read_bytes())
+            filename, old, new = edit
+            path = root/filename
+            text = path.read_text()
+            assert text.count(old) == 1
+            path.write_text(text.replace(old, new))
+        yield stage_command(run, work, root if edit else HERE), work
+
+
+def pair_input():
+    samples = b"abcdefghijklmnopqrst"
+    rows = force(samples, 5, 1, [1, 2, 4, 3])
+    good = source(5, 4, 0, 8, rows)
+    bad = source(5, 4, 0, 8, rows[:18]+b"\5"+rows[19:])
+    answer = samples[8:10] + samples[13:15] + samples[:2]
+    encoded = SIGNATURE + header(2, 3, 0) + chunk(b"IDAT", stored(force(answer, 2, 1, [0]*3))) + chunk(b"IEND")
+    args = ["export", "a", 6, len(encoded), len(encoded), "crop", 3, 1, 2, 2, 0, 0, 2, 1]
+    return args, good, bad, encoded
+
+
+def pair_oracle(cmd, work, args, png, expected, error=None):
+    proc = subprocess.run([*cmd, *map(str, args)], input=png, capture_output=True, timeout=120)
+    files = {p.name: p.read_bytes() for p in work.iterdir()}
+    actual = (proc.returncode, proc.stdout, proc.stderr, files)
+    want = (1, b"", (error+"\n").encode(), {}) if error else (0, b"", b"", {"image.png": expected})
+    assert actual == want, (actual, want)
+
+
+def two_crops(run):
+    args, good, bad, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        pair_oracle(cmd, work, args, good, expected)
+        dest = work/"image.png"
+        assert pillow(dest.read_bytes(), "L") == b"ijnoab"
+        dest.unlink()
+        yield "exact"
+        for i, label in enumerate(["rows", "encoded", "space"], 2):
+            short = args[:]
+            short[i] -= 1
+            pair_oracle(cmd, work, short, good, expected, f"stage.{label} {args[i]}")
+            yield label
+        pair_oracle(cmd, work, args[:-4]+[2, 2, 2, 1], good, expected, "crop.overlap 8")
+        yield "overlap"
+        pair_oracle(cmd, work, args[:-2]+[1, 1], good, expected, "crop.width 1")
+        yield "width"
+        pair_oracle(cmd, work, args, bad, expected, "row.filter 18")
+        yield "bad-row"
+        damaged = good[:-1] + bytes([good[-1]^1])
+        pair_oracle(cmd, work, args, damaged, expected, f"chunk.crc {len(good)-4}")
+        yield "trailer"
+        dest.write_bytes(b"old")
+        staged(cmd, args, good, "export.rename 17")
+        assert dest.read_bytes() == b"old" and list(work.iterdir()) == [dest]
+        yield "occupied"
+
+
+def tail_control(run):
+    args, good, bad, expected = pair_input()
+    # Omit row checks and restoration after the last selected scanline.
+    anchor = "let offset = self.written - pass.start;"
+    edit = ("window.vva", anchor, anchor + """
+        if offset >= (self.areas[0].y + self.areas[0].height) * (pass.layout.row + 1) {
+            self.written += 1;
+            return Ok(());
+        }""")
+    with stage_fixture(run, edit) as (cmd, work):
+        pair_oracle(cmd, work, args, good, expected)
+        (work/"image.png").unlink()
+        yield "twin"
+        try:
+            pair_oracle(cmd, work, args, bad, expected, "row.filter 18")
+        except AssertionError as exc:
+            assert exc.args == (((0, b"", b"", {"image.png": expected}),
+                                 (1, b"", b"row.filter 18\n", {})),), exc
+            yield "published-invalid"
+        else:
+            raise AssertionError("missed unchecked tail")
+
+
+def borrowed_samples(run):
+    values = [i % 3 for i in range(27)]
+    with stage_fixture(run) as (cmd, work):
+        for depth, label in [(2, "two"), (4, "four"), (8, "eight")]:
+            png = indexed_input(9, 3, values, depth=depth)
+            raw = pillow(png, "RGBA")
+            answer = raw[4:20] + raw[56:72]
+            data = staged(cmd, [5, 102, 102, "crop", 1, 0, 4, 1, 5, 1, 4, 1], png)
+            verify(data, 4, 2, "RGBA", answer, force(answer, 16, 4, [0, 0]))
+            assert not list(work.iterdir())
+            yield label
+
+
+def issuer_control(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root/path.name).write_bytes(path.read_bytes())
+        path = root/"encode.vva"
+        original = path.read_text()
+        assert original.count("hole.fill(out, Be(size));") == 1
+        text = original.replace("hole.fill(out,", "let mut other = Draft::new();\n    hole.fill(&mut other,")
+        path.write_text(text)
+        proc = subprocess.run([run.compiler, "check", root/"stage.vva"],
+                              capture_output=True, text=True, timeout=55)
+        line = text[:text.index("hole.fill(")].count("\n")+1
+        assert proc.returncode and f"encode.vva:{line}:5: E_BRAND foreign arena handle" in proc.stderr, proc
+        yield "foreign"
+
+
+def common_budget(run):
+    args, good, _, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        for limit, label in [(8, "empty"), (len(expected)-1, "overflow"), (len(expected), "exact")]:
+            args[3] = limit
+            why = None if limit == len(expected) else f"stage.encoded {len(expected)}"
+            pair_oracle(cmd, work, args, good, expected, why)
+            yield label
+    pin = "dc77774c968d35aba175f7cec28a14cb5dccde5a"
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        peer = root/"examples/programs/buildmill"
+        tape = subprocess.check_output(["git", "archive", pin, "examples/programs/buildmill",
+                                        "LICENSE", "NOTICE"], timeout=30)
+        subprocess.run(["tar", "-x", "-C", root], input=tape, check=True, timeout=30)
+        for name in ["budget.vva", "mill_budget.vva"]:
+            with (peer/name).open("xb") as dest:
+                dest.write((HERE/name).read_bytes())
+            assert (peer/name).read_bytes() == (HERE/name).read_bytes()
+        answer = bytearray()
+        for limit in range(6):
+            data, count = b"", 0
+            for item in [b"", b"ab", b"cde"]:
+                fits = len(data+item) <= limit
+                if fits:
+                    data += item
+                    count += 1
+                answer.extend([fits, len(data), count])
+            answer.extend(data)
+        got = subprocess.check_output([run.compiler, "run", peer/"mill_budget.vva",
+                                       "--engine", run.engine, "--grant", "out"], timeout=90)
+        assert got == answer, got
+        yield "peer"
+
+
+def adaptive_oracle(data, pitch, stride, boundary):
+    rows = bytearray()
+    previous = b""
+    weight = 0
+    for at in range(0, len(data), pitch):
+        if at == boundary*pitch:
+            previous, weight = b"", 0
+        row = data[at:at+pitch]
+        choices = [residuals(row, previous, stride, k) for k in range(3 if previous else 2)]
+        costs = [sum(min(v, 256-v) for v in c[1:]) for c in choices]
+        if previous:
+            costs[2] += weight // 8
+        rows.extend(choices[costs.index(min(costs))])
+        previous = row
+        weight = costs[0]
+    return bytes(rows)
+
+
+def adaptive_rows(run):
+    with stage_fixture(run) as (cmd, work):
+        for label, raw, kinds in [
+                ("reset", b"ab"*4, [1, 2, 1, 2]),
+                ("tie", bytes(8), [0]*4),
+                ("weight", bytes([80, 80, 55, 55]*2), [1, 1, 1, 1])]:
+            rows = adaptive_oracle(raw, 2, 1, 2)
+            assert list(rows[::3]) == kinds, rows
+            png = source(2, 4, 0, 8, force(raw, 2, 1, [0, 1, 2, 3]))
+            result = staged(cmd, [7, 80, 80, "adaptive", 0, 0, 2, 2, 0, 2, 2, 2], png)
+            assert result == SIGNATURE + header(2, 4, 0) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+            assert pillow(result, "L") == raw
+            yield label
+
+
+def resumed_samples(run):
+    read = Runner(run.engine, entry="stream.vva")
+    for depth, label in [(1, "one"), (2, "two"), (4, "four")]:
+        values = [(i*3 + i//4) % (1 << depth) for i in range(17)]
+        png = source(17, 1, 0, depth, b"\0" + pack_row(values, depth))
+        start = 8//depth-2
+        expected = bytes(x*(255//((1 << depth)-1)) for x in values[start:start+7])
+        assert read(png, "crop", start, 0, 7, 1, 1) == expected
+        yield label
+
+
+def file_offsets(run):
+    read = Runner(run.engine, entry="stream.vva")
+    args = ["locate", 1, 0, 1, 1, 1]
+    png = source(2, 1, 0, 8, b"\0ab", cuts=True)
+    assert read(png, *args) == b"b"
+    yield "valid"
+    for pos, label in [(41+1, "idat"), (len(png)-4, "iend")]:
+        corrupt = png[:pos] + bytes([png[pos]^1]) + png[pos+1:]
+        read(corrupt, *args, error=f"chunk.crc {pos}")
+        yield label
+    short = source(2, 1, 0, 8, b"\0a", cuts=True)
+    assert inflate_exact(b"".join(d for _, t, d in unpack(short) if t == b"IDAT")) == b"\0a"
+    read(short, *args, error=f"rows.short {len(short)-16}")
+    yield "short"
+
+
+def observe_tasks(cmd, args, png, expected):
+    import time
+    peak = 0
+    for _ in range(5):
+        with tempfile.TemporaryFile(dir=BUILD) as src, tempfile.TemporaryFile(dir=BUILD) as out:
+            src.write(png)
+            src.seek(0)
+            with subprocess.Popen([*cmd, *map(str, args)], stdin=src, stdout=out,
+                                  stderr=subprocess.PIPE) as child:
+                try:
+                    tasks = Path(f"/proc/{child.pid}/task")
+                    deadline = time.monotonic()+30
+                    while child.poll() is None:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("native filter bands")
+                        try:
+                            peak = max(peak, len(os.listdir(tasks)))
+                        except FileNotFoundError:
+                            break
+                        if peak > 1:
+                            break
+                    _, err = child.communicate(timeout=30)
+                    out.seek(0)
+                    assert (child.returncode, err, out.read()) == (0, b"", expected)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=10)
+            if peak > 1:
+                print("native band child", child.pid, "tasks", peak, flush=True)
+                return
+    raise AssertionError(("second native task not observed", peak))
+
+
+def shared_rows(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp).resolve()
+        for grant in [1, 2]:
+            cmd = stage_command(run, work, threads=grant)
+            sizes = [(65, 9)]
+            if run.engine == "native":
+                sizes.append((256, 95))
+            for w, h in sizes:
+                row = bytes((i*83+17) % 256 for i in range(w))
+                pixels = row*h
+                png = source(w, h, 0, 8, force(pixels, w, 1, [0]+[2]*(h-1)))
+                args = [h+3, 270336, 270336, "adaptive", 0, 0, w, h]
+                rows = adaptive_oracle(pixels, w, 1, h)
+                assert rows[(w+1)*(h//2)] == 2
+                expected = SIGNATURE + header(w, h, 0) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+                assert pillow(expected, "L") == pixels
+                if grant == 2 and h == 95:
+                    observe_tasks(cmd, args, png, expected)
+                else:
+                    assert staged(cmd, args, png) == expected
+                assert not list(work.iterdir())
+            yield "serial" if grant == 1 else "parallel"
+
+
+def reject_edit(run, filename, old, new, reason, entry="stage.vva"):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root/path.name).write_bytes(path.read_bytes())
+        path = root/filename
+        text = path.read_text()
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, new))
+        proc = subprocess.run([run.compiler, "check", root/entry],
+                              capture_output=True, text=True, timeout=60)
+        assert proc.returncode and reason in proc.stderr.splitlines()[0], proc
+
+
+def overlap_control(run):
+    reject_edit(run, "adaptive.vva", "layout, split, bottom", "layout, split, top",
+                "adaptive.vva:53:38: E_BORROW top.* conflicts with exclusive borrow")
+    yield "refused"
+
+
+def sealed_crop(run):
+    args, good, bad, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        pair_oracle(cmd, work, args, bad, expected, "row.filter 18")
+        yield "row"
+        pair_oracle(cmd, work, args, good[:-12], expected, f"iend.missing {len(good)-12}")
+        yield "iend"
+        pair_oracle(cmd, work, args, good, expected)
+        yield "valid"
+
+
+def seal_control(run):
+    # The free function in the very same module may not issue the proof.
+    reject_edit(run, "validation.vva", "Validated::finish(cursor, output)",
+                "let mut draft = output;\n    inflate::read(cursor, &mut draft)?;\n"
+                "    Ok(Validated { pixels: draft.pixels })",
+                "validation.vva:43:8: E_SEAL only the defining unit may access a sealed "
+                "representation through a declared member of validation::Validated in validation::check")
+    yield "provisional"
+
+
+def sample_end(run):
+    read = Runner(run.engine, entry="stream.vva")
+    png = source(8, 1, 0, 1, b"\0\1")
+    assert read(png, "crop", 7, 0, 1, 1) == b"\xff"
+    yield "last"
+    read(png, "crop", 7, 0, 2, 1, error="crop.x 2")
+    yield "outside"
+
+
+def clauses(run):
+    function = (HERE/"bounds.vva").read_text()
+    rounded = function.replace("    left + width\n", "    (left + width) / 8 * 8\n")
+    assert rounded != function
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        path = Path(tmp)/"contract.vva"
+        for body, left, width, reason, label in [
+                (function, 7, 1, "", "exact"),
+                (function, 7, 2, "1: R0009 precondition failed", "pre"),
+                (rounded, 6, 1, "2: R0010 postcondition failed", "post")]:
+            path.write_text(body + f"pub fn probe() -> usize {{ end({left}, {width}, 8) }}\n")
+            p = subprocess.run([run.compiler, "run", path, "--engine", run.engine],
+                               capture_output=True, text=True, timeout=60)
+            if reason:
+                assert p.returncode and not p.stdout and p.stderr.strip().endswith(
+                    f"contract.vva:{reason}"), p
+            else:
+                assert (p.returncode, p.stdout, p.stderr) == (0, "8\n", ""), p
+            yield label
+
+
+def sparse_indices(run):
+    with stage_fixture(run) as (cmd, work):
+        for w, h, x, y, width, height, label in [
+                (3, 11, 1, 1, 1, 9, "vertical"), (11, 1, 2, 0, 7, 1, "horizontal"),
+                (3, 3, 0, 1, 2, 2, "tiny")]:
+            values = [(i+i//w) % 3 for i in range(w*h)]
+            alpha = ALPHA + b"\xff"
+            png = indexed_input(w, h, values, alpha)
+            indices = bytes(values[j*w+i] for j in range(y, y+height) for i in range(x, x+width))
+            by_pass = {}
+            for j in range(height):
+                for i in range(width):
+                    by_pass.setdefault(TILE[j%8][i%8], {}).setdefault(j, []).append(indices[j*width+i])
+            assert len(by_pass) < 7
+            rows = bytearray()
+            for _, lines in sorted(by_pass.items()):
+                for line in lines.values():
+                    rows.append(0)
+                    rows.extend(pack_row(line+[0]*(-len(line)%4), 2))
+            ihdr = struct.pack(">IIBBBBB", width, height, 2, 3, 0, 0, 1)
+            expected = (SIGNATURE + chunk(b"IHDR", ihdr) + chunk(b"PLTE", RGB) +
+                        chunk(b"tRNS", alpha) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND"))
+            size = len(expected)
+            args = ["export", "a", height+3, size, size, "indices", x, y, width, height]
+            pair_oracle(cmd, work, args, png, expected)
+            dest = work/"image.png"
+            with Image.open(dest) as image:
+                assert image.mode == "P" and image.tobytes() == indices
+                assert image.info["transparency"] == alpha
+            dest.unlink()
+            yield label
+        args[4] -= 1
+        pair_oracle(cmd, work, args, png, expected, f"stage.space {size}")
+        yield "short"
+        pair_oracle(cmd, work, args, source(3, 3, 0, 8, bytes(12)), expected, "indices.color 25")
+        yield "color"
+
+
+def race_recovery(run):
+    import signal
+    anchor = 'if let Err(errno) = root.rename_new(name, "image.png")'
+    barrier = '''root.create_private(&format!("{}.ready", name)).unwrap();
+    root.open_regular("gate").unwrap().lock_wait().unwrap();
+    '''
+    selection = ["crop", "1", "0", "2", "1"]
+    images, answers = [], []
+    for raw in [b"abcd", b"wxyz"]:
+        images.append(source(4, 1, 0, 8, b"\0"+raw))
+        answers.append(SIGNATURE + header(2, 1, 0) + chunk(b"IDAT", stored(b"\0"+raw[1:3])) + chunk(b"IEND"))
+    with stage_fixture(run, ("spool.vva", anchor, barrier+anchor)) as (cmd, work):
+        results = export_barrier(cmd, work, list(zip("ab", images)), "a", selection)
+        assert results == [(-signal.SIGKILL, b"", b""), (0, b"", b"")], results
+        dest, part = work/"image.png", work/"a.part"
+        assert dest.read_bytes() == answers[1] and part.read_bytes() == answers[0]
+        assert not (work/"b.part").exists()
+        yield "killed"
+        clean = stage_command(run, work)
+        args = ["export", "a", 4, 80, 80, *selection]
+        staged(clean, args, images[0], "stage.create 0")
+        assert part.read_bytes() == answers[0] and dest.read_bytes() == answers[1]
+        yield "blocked"
+        for _ in range(2):
+            assert staged(clean, ["cleanup", "a"], b"") == b""
+            assert not part.exists() and dest.read_bytes() == answers[1]
+        yield "cleanup"
+        staged(clean, args, images[0], "export.rename 17")
+        assert not part.exists() and dest.read_bytes() == answers[1]
+        yield "retry"
+        staged(clean, ["cleanup", "image.png"], b"", "export.slot 1")
+        assert dest.read_bytes() == answers[1]
+        yield "foreign"
+
+
+def slot_names(run):
+    args, good, _, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        args[1] = "b"
+        pair_oracle(cmd, work, args, good, expected)
+        yield "export"
+        (work/"b.part").write_bytes(b"old")
+        (work/"a.part").write_bytes(b"held")
+        assert staged(cmd, ["cleanup", "b"], b"") == b""
+        assert not (work/"b.part").exists() and (work/"a.part").read_bytes() == b"held"
+        yield "cleanup"
+        staged(cmd, ["cleanup", "image.png"], b"", "export.slot 1")
+        assert (work/"image.png").read_bytes() == expected
+        yield "invalid"
+
+
+def forged_slot(run):
+    start = "pub fn cleanup(root: &mut Directory, slot: Slot) -> Result<(), Error> {"
+    reject_edit(run, "spool.vva", start, start + '\n    let slot = Slot { name: "image.png" };',
+                "spool.vva:102:16: E_SEAL only the defining unit may access a sealed "
+                "representation through a declared member of spool::Slot in spool::cleanup")
+    yield "destination"
+
+
+def retained_gray(run):
+    with stage_fixture(run) as (cmd, work):
+        for depth, label in [(1, "one"), (2, "two"), (4, "four")]:
+            png, gray = wide_gray(19, 5, depth)
+            crop = [3, 1, 7, 2, 11, 3, 7, 1]
+            selected = gray[22:29] + gray[41:48] + gray[68:75]
+            args = ["export", "b", 6, 150, 150, "packed", *crop]
+            assert staged(cmd, args, png) == b""
+            dest = work/"image.png"
+            got = dest.read_bytes()
+            with Image.open(dest) as image:
+                assert image.convert("L").tobytes() == selected
+            ihdr = struct.pack(">IIBBBBB", 7, 3, depth, 0, 0, 0, 1)
+            rows = bytearray()
+            for order in "1234567":
+                for y in range(3):
+                    line = [selected[y*7+x] // (255//((1 << depth)-1))
+                            for x in range(7) if TILE[y][x] == order]
+                    if line:
+                        rows.append(0)
+                        rows.extend(pack_row(line + [0]*(-len(line) % (8//depth)), depth))
+            assert got == SIGNATURE + chunk(b"IHDR", ihdr) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+            dest.unlink()
+            yield label
+        staged(cmd, args, source(19, 5, 0, 8, bytes(100)), "packed.format 24")
+        assert not list(work.iterdir())
+        yield "format"
+
+
+def cleanup_sync(run):
+    edit = ("spool.vva", "if let Err(errno) = root.sync()", "if let Some(errno) = Some(5usize)")
+    with stage_fixture(run, edit) as (cmd, work):
+        winner = work/"image.png"
+        peer = work/"b.part"
+        own = work/"a.part"
+        winner.write_bytes(b"published")
+        peer.write_bytes(b"busy")
+        own.write_bytes(b"abandoned")
+        staged(cmd, ["cleanup", "a"], b"", "cleanup.sync 5")
+        assert not own.exists() and winner.read_bytes() == b"published" and peer.read_bytes() == b"busy"
+        yield "uncertain"
+        clean = stage_command(run, work)
+        assert staged(clean, ["cleanup", "a"], b"") == b""
+        assert not own.exists() and winner.read_bytes() == b"published" and peer.read_bytes() == b"busy"
+        yield "retry"
+
+
+def inventory(run):
+    full = selection(len(STAGES), False, True)
+    assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
+        n for i, _, n in CONTROLS if i > 25)
+    focused = selection(26, True, True)
+    assert focused == {encodes: SAMPLE, inventory: ["complete manifest", "omission detected"]}
+    yield "complete manifest"
+    ids = case_ids(focused)
+    missing = ("encodes", "short input", 1)
+    try:
+        account(ids, ids - {missing})
+    except AssertionError as exc:
+        assert exc.args == (({missing}, set()),)
+        yield "omission detected"
+    else:
+        raise AssertionError("unnoticed omission")
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
-          (archive, 12), (indexed, 10), (crops, 15)]
+          (archive, 12), (indexed, 10), (crops, 15),
+          (regions, 8),
+          (typed_rows, 8),
+          (palette_limits, 9),
+          (squared_rows, 4),
+          (pairs, 5),
+          (write_adam, 6),
+          (metadata, 16),
+          (spool, 8),
+          (atomic, 10),
+          (bundles, 6),
+          (compressed_text, 11),
+          (fragmented_regions, 7),
+          (staged_regions, 5), (inventory, 2),
+          (live_palette, 7),
+          (two_crops, 9),
+          (borrowed_samples, 3),
+          (common_budget, 4),
+          (adaptive_rows, 3),
+          (resumed_samples, 3),
+          (file_offsets, 4),
+          (shared_rows, 2),
+          (sealed_crop, 3),
+          (sample_end, 2),
+          (sparse_indices, 5),
+          (race_recovery, 5),
+          (slot_names, 3),
+          (retained_gray, 4),
+          (cleanup_sync, 2)]
+
+
+CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
+            (7, reuse_control, 1), (13, region_control, 1), (13, generic_control, 2),
+            (28, tail_control, 2),
+            (29, issuer_control, 1),
+            (34, overlap_control, 1),
+            (35, seal_control, 1),
+            (36, clauses, 3),
+            (39, forged_slot, 1)]
+
+
+def selection(number, focused, controls_enabled):
+    manifest = {}
+    for line in (HERE / "cases.txt").read_text().splitlines():
+        suite, label = line.split(" ", 1)
+        manifest.setdefault(suite, []).append(label)
+    all_suites = [(i, fn, n) for i, (fn, n) in enumerate(STAGES, 1)]
+    assert set(manifest) == {fn.__name__ for _, fn, _ in all_suites + CONTROLS}
+    result = {encodes: SAMPLE} if focused else {}
+    for i, fn, count in all_suites + (CONTROLS if controls_enabled else []):
+        labels = manifest[fn.__name__]
+        assert len(labels) == count, fn
+        if i == number or (not focused and i < number):
+            result[fn] = labels
+    return result
+
+
+def identify(fn, labels):
+    # Distinguish repeated diagnostics from independent malformed fixtures.
+    counts = {}
+    for label in labels:
+        counts[label] = counts.get(label, 0) + 1
+        yield fn.__name__, label, counts[label]
+
+
+def case_ids(plan):
+    return {key for fn, labels in plan.items() for key in identify(fn, labels)}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", required=True, type=int, choices=range(1, len(STAGES) + 1))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for option in ("--through", "--stage"):
+        mode.add_argument(option, type=int, choices=range(1, len(STAGES) + 1))
     parser.add_argument("--controls", action="store_true")
     options = parser.parse_args()
-    stages = STAGES[:options.through]
-    if options.controls:
-        stages.append((controls, 2))
-        if options.through >= 5:
-            stages.extend([(order_control, 1), (draft_control, 2)])
-        if options.through >= 7:
-            stages.append((reuse_control, 1))
-    scope = f"{options.engine} through {options.through}"
-    expected = sum(n for _, n in stages)
-    completed = 0
+    number = options.stage or options.through
+    scope = f"{options.engine} {'stage' if options.stage else 'through'} {number}"
+    plan = selection(number, options.stage, options.controls)
+    expected, seen = case_ids(plan), set()
     try:
+        BUILD.mkdir(parents=True, exist_ok=True)
         run = Runner(options.engine)
-        for suite, count in stages:
-            start = completed
-            for name in suite(run):
-                print("PASS", name, flush=True)
-                completed += 1
-            assert completed - start == count
+        for fn, labels in plan.items():
+            cases = encodes(run, SAMPLE) if labels is SAMPLE else fn(run)
+            for key in identify(fn, cases):
+                assert key in expected, key
+                print("PASS", *key, flush=True)
+                seen.add(key)
+        account(expected, seen)
     except Exception as exc:
-        print(scope, f"expected={expected} completed={completed} results={completed}",
+        print(scope, f"expected={len(expected)} completed={len(seen)} results={len(seen)}",
               "failed", repr(exc), flush=True)
         raise
-    print(scope, f"expected={expected} completed={completed} results={completed} complete")
+    print(scope, f"expected={len(expected)} completed={len(seen)} results={len(seen)} complete")
 
 
 if __name__ == "__main__":

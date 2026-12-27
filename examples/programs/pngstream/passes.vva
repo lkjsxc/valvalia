@@ -34,7 +34,7 @@ impl Plan {
         if w == 0 || h == 0 {
             return Ok(());
         }
-        let layout = Layout::source(w, h, image.kind, image.depth)?;
+        let layout = Layout::scan(w, h, image.kind, image.depth)?;
         let start = self.length;
         self.passes.push(Pass { number, x, y, dx, dy, layout, start });
         self.length += layout.filtered;
