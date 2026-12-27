@@ -256,6 +256,7 @@ CASES = {
     35: ("rejoin",),
     36: ("rebuild",),
     37: ("award",),
+    38: ("origins",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -275,10 +276,10 @@ def selection():
         partners history audit edits challenges full_season races journal slices policies duet
         segments writers recovery exchange league brackets transfers""".split()
     continuation = """selection sync_errors interrupted_delivery ranked_pages roster expansion
-        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award""".split()
+        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award origins""".split()
     inventory = SAMPLE + tuple(legacy + continuation)
-    account(inventory, selected(37, True))
-    assert list(CASES) == list(range(1, 38))
+    account(inventory, selected(max(CASES), True))
+    assert list(CASES) == list(range(1, max(CASES) + 1))
     for stage in CASES:
         own = CASES[stage] if stage < 25 else (continuation[stage - 25],)
         account(SAMPLE + own, selected(stage, False))
@@ -379,6 +380,9 @@ def execute(stage, name, engine):
     elif name == "award":
         from sync_check import award
         award(*common)
+    elif name == "origins":
+        from transfer_check import origins
+        origins(*common, invoke)
     elif name == "selection":
         selection()
     else:

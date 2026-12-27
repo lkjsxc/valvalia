@@ -117,7 +117,7 @@ pub fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<Strin
     };
     let m = &pack::find(pack, level)?.mission;
     let log = playback::replay(m, &pairs, "branch", 2)?;
-    history.rows.push(Attempt { id, level, log });
+    history.rows.push(Attempt { id, level, log, origin: None });
     let answer = history::show(pack, history::find(&history, id)?)?;
     storage::replace(store, "campaign", &history::encode(pack, &history))?;
     Ok(answer)

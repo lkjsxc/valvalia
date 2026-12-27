@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 37` with `--stage N`. Each stage includes the three frozen
+replace `--through 38` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 37
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 38
 done
 ```
 
@@ -639,11 +639,19 @@ inode, exact journal bytes, receipt and charge.
 
 Start a new season with `begin`. In the store place a stable copy of a
 recovered season as `guest.campaign`, made with the same pack. Use
-`rebuild slot attempt` to replay a win into the next local slot (1–32).
-Keep the same slot on retry. A matching level and both identical tracks
-return duplicate after directory sync. A different history in that slot
-conflicts, even at the same score. Keep the source-to-slot mapping
-outside the store. Stage 36 recovers two final turns after different
+`rebuild slot attempt campaign` to replay a win into the next local slot
+(1–32). Assign a stable campaign number (1–999999) to each independent
+source before the first import. Preserve that number even when the source
+appends more rows. The number is supplied by a cooperating publisher and
+is unauthenticated. Never recycle it within a league.
+
+The winning row includes a suffix `source campaign attempt`. A retry in
+the original slot or any free slot returns `duplicate originalSlot` after
+directory sync if level and both tracks match. Changed content for that
+key or a slot occupied by another key gives `E rebuild 1 conflict`.
+Only a new key may append. Stage 38 checks identical wins across campaigns,
+multiple attempts in one campaign and invalid source suffixes.
+Stage 36 recovers two final turns after different
 sync errors, confirms both, creates their campaigns and checks league
 ranks before and after duplicate imports with SQLite.
 

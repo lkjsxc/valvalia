@@ -90,7 +90,7 @@ def rebuild(here, target, compiler, emit, engine, timeout, invoke):
             campaigns.append((source / "campaign").read_text())
             assert campaigns[-1] == content
             (root / "guest.campaign").write_text(content)
-            compare(invoke(root, [f"rebuild {slot} 1"]), [f"rebuilt {slot}"])
+            compare(invoke(root, [f"rebuild {slot} 1 {slot}"]), [f"rebuilt {slot}"])
         sql = ("select rank() over(order by loads desc, turns, energy desc), * "
                "from runs order by 1,id")
         ranks = db.execute(sql).fetchall()
@@ -101,7 +101,65 @@ def rebuild(here, target, compiler, emit, engine, timeout, invoke):
         identity = league.stat().st_ino
         for slot in (2, 1):
             (root / "guest.campaign").write_text(campaigns[slot-1])
-            compare(invoke(root, [f"rebuild {slot} 1", f"rebuild {3-slot} 1", "league"]),
+            compare(invoke(root, [f"rebuild {slot} 1 {slot}", f"rebuild {3-slot} 1 {slot}", "league"]),
                     [f"duplicate {slot}", "E rebuild 1 conflict", *expected])
-            assert league.stat().st_ino == identity and league.read_text() == saved(RUNS[:2])[0]
+            assert league.stat().st_ino == identity and league.read_text() == image(RUNS[:2], [(1, 1), (2, 1)])
         print("two sync recoveries, two campaigns, SQLite ranks 1 1 before and after both duplicates")
+
+
+def image(runs, keys):
+    lines = saved(runs)[0].splitlines()
+    for i, (campaign, attempt) in enumerate(keys, -len(runs)-1):
+        lines[i] += f" source {campaign} {attempt}"
+    return "\n".join(lines) + "\n"
+
+
+class League:
+    def __init__(self):
+        self.keys = {}
+        self.wins = []
+
+    def admit(self, slot, campaign, attempt, win):
+        key = campaign, attempt
+        old = self.keys.get(key)
+        if slot <= len(self.wins) and slot != old:
+            return "E rebuild 1 conflict"
+        if old:
+            if self.wins[old-1] != win:
+                return "E rebuild 1 conflict"
+            return f"duplicate {old}"
+        assert slot == len(self.wins) + 1
+        self.keys[key] = slot
+        self.wins.append(win)
+        return f"rebuilt {slot}"
+
+    def check(self, root, run):
+        assert (root / "campaign").read_text() == image(self.wins, self.keys)
+        boards = saved(self.wins)[2]
+        scores = [(-b.delivered, b.time, -b.energy()) for b in boards]
+        rows = [f"league {len(scores)}"]
+        for slot in sorted(range(len(scores)), key=scores.__getitem__):
+            rank = sorted(scores).index(scores[slot]) + 1
+            loads, ticks, energy = scores[slot]
+            rows.append(f"rank {rank} {slot+1} {self.wins[slot][0]} 1 Q {-loads} {ticks} {-energy}")
+        compare(run(root, ["league"]), rows)
+
+
+def origins(here, target, compiler, emit, engine, timeout, invoke):
+    with TemporaryDirectory(dir=target) as temp:
+        root = Path(temp)
+        (root / "pack").write_text(SOURCE)
+        (root / "guest.campaign").write_text(saved(RUNS[:3])[0])
+        compare(invoke(root, ["begin", "rebuild 1 1 0", "rebuild 1 3 9"]),
+                ["open 11", "E rebuild 3 campaign", "E rebuild 2 unfinished"])
+        model = League()
+        for slot, campaign, attempt in [(1, 8, 1), (1, 9, 1), (2, 9, 1), (3, 8, 2), (3, 8, 2)]:
+            answer = model.admit(slot, campaign, attempt, RUNS[attempt-1])
+            compare(invoke(root, [f"rebuild {slot} {attempt} {campaign}"]), [answer])
+            model.check(root, invoke)
+        path = root / "campaign"
+        text = path.read_text()
+        for suffix in ("source 8 1", "source 9 0", "source 0 1"):
+            path.write_text(text.replace("source 9 1", suffix))
+            compare(invoke(root, ["league"]), ["E campaign 0 source"])
+        print("three tied slots, distinct and identical tracks, three malformed bindings refused")

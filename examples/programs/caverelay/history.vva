@@ -8,6 +8,7 @@ pub struct Attempt {
     pub id: usize,
     pub level: usize,
     pub log: Log,
+    pub origin: Option<(usize, usize)>,
 }
 
 pub struct History {
@@ -37,7 +38,7 @@ pub fn admit(pack: &Pack, history: &mut History, row: &[&str]) -> Result<(), Pro
     }
     let pairs = tracks::parse(row, 3)?;
     let log = playback::replay(&level.mission, &pairs, "record", 3)?;
-    history.rows.push(Attempt { id, level: level.id, log });
+    history.rows.push(Attempt { id, level: level.id, log, origin: None });
     Ok(())
 }
 
@@ -66,6 +67,9 @@ pub fn encode(pack: &Pack, history: &History) -> String {
     let mut text = heading(pack);
     for a in &history.rows {
         text.push_str(&line(a));
+        if let Some((campaign, attempt)) = a.origin {
+            text.push_str(&format!(" source {} {}", campaign, attempt));
+        }
         text.push('\n');
     }
     text.push_str(&availability(pack, history));
@@ -90,10 +94,24 @@ pub fn load_file(pack: &Pack, store: &mut Directory, name: &str) -> Result<Histo
         if !row.is_empty() && row[0] == "open" {
             break;
         }
-        if row.len() != 21 || row[0] != "record" {
+        if (row.len() != 21 && row.len() != 24) || row[0] != "record" {
             return Err(bad("campaign", 0, "format"));
         }
         admit(pack, &mut history, &row)?;
+        if row.len() == 24 {
+            let campaign = number(&row, 22, 999999)?;
+            let attempt = number(&row, 23, 32)?;
+            let key = (campaign, attempt);
+            if row[21] != "source" || campaign == 0 || attempt == 0
+                || history.rows.iter().any(|a| a.origin == Some(key)) {
+                return Err(bad("campaign", 0, "source"));
+            }
+            let last = history.rows.len() - 1;
+            if history.rows[last].log.state.status != objectives::WON {
+                return Err(bad("campaign", 0, "unfinished"));
+            }
+            history.rows[last].origin = Some(key);
+        }
     }
     if text != encode(pack, &history) {
         return Err(bad("campaign", 0, "mismatch"));
