@@ -549,3 +549,25 @@ the empty-reply boundary and settlement (6.packet). Checkpoint 27 also
 verifies that omitting 6.packet fails accounting. The first 26 checkpoints
 now report 56 IDs because length and refusal used to share one result.
 Only stages using a peer export it. Every run uses a fresh scratch directory.
+
+## Resnapshot a local read cache
+
+Give [resnapshot.vva](resnapshot.vva) a separate private directory containing
+the eight stream bytes in `stream`. With a running writer and its port set,
+run from the repository root.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/resnapshot.vva \
+  --engine native --grant args --grant out --grant status --grant clock --grant ready \
+  --grant "root=$cache" --grant "peer=127.0.0.1:$port" -- 2
+```
+
+The first run, count 0 or a compaction gap fetches PULL1 from zero.
+Otherwise wait for 1..16 TOUCHES notices (15 seconds per exchange).
+Complete pages evict touched keys. A miss requires a writer read.
+The locked client replaces `cache` with the stream, cursor and remaining
+rows in one CLS1 file and writes those bytes to stdout. Short replies,
+bad IDs or wrong streams fail before replacement. Reopen on a sync error.
+Checkpoint 28 kills a test copy before and after rename and compares both
+resumptions against the next cut. This tests process death on a local
+filesystem with atomic rename, file sync and directory sync.

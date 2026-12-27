@@ -1,0 +1,131 @@
+mod binary;
+mod checkpoint;
+mod command;
+mod failure;
+mod files;
+mod identity;
+mod journal;
+mod keyspace;
+mod groups;
+mod revision;
+mod manifest;
+mod packet;
+mod quota;
+mod receipt;
+mod resp;
+mod rotation;
+mod sequence;
+mod source;
+mod storage;
+mod inspect;
+mod replication;
+mod replica;
+mod catchup;
+mod transfer;
+mod upload_link;
+
+use failure::{Failure, invalid, io};
+use source::span;
+
+// Read one bounded page to EOF. The writer closes after the requested count
+// or a gap. A prefix can never move the durable cursor.
+fn page(peer: &mut Connector, clock: &mut Clock, ready: &mut Readiness,
+        stream: u64, after: u64, count: usize) -> Result<Vec<u8>, Failure> {
+    let mut link = upload_link::connect(peer, clock)?;
+    let mut query = b"*4\r\n$7\r\nTOUCHES\r\n".to_vec();
+    resp::bulk(&mut query, &stream.to_be_bytes());
+    resp::bulk(&mut query, after.to_string().as_bytes());
+    resp::bulk(&mut query, count.to_string().as_bytes());
+    link.send(&query, ready, clock)?;
+    link.expect(b"+OK\r\n", ready, clock)?;
+    let mut data = Vec::new();
+    let mut buf = [0u8; 512];
+    loop {
+        link.wait(ready, clock, data.len())?;
+        match link.socket.read(&mut buf) {
+            Ok(0) => return Ok(data),
+            Ok(n) => {
+                if data.len() + n > 4608 { return Err(invalid("page", data.len())); }
+                data.extend_from_slice(&buf[..n]);
+            }
+            Err(4i64) | Err(11i64) => {}
+            Err(errno) => return Err(Failure { op: "read", at: data.len(), errno }),
+        }
+    }
+}
+
+fn invalidate(cache: &mut checkpoint::Image, bytes: &[u8], count: usize) -> Result<bool, Failure> {
+    let mut at = 0usize;
+    for _ in 0..count {
+        let rest = &bytes[at..];
+        if rest.starts_with(b"-ERR gap ") && rest.ends_with(b"\r\n") {
+            let gap = std::str::from_utf8(&rest[9..rest.len()-2]).ok()
+                .and_then(|s| s.parse::<u64>().ok()).ok_or(invalid("gap", at))?;
+            if gap <= cache.id { return Err(invalid("gap", at)); }
+            return Ok(false);
+        }
+        let size = resp::number(bytes, &mut at, b'$', 268)?;
+        let item = span(bytes, &mut at, size)?;
+        if span(bytes, &mut at, 2)? != b"\r\n" { return Err(invalid("trailer", at)); }
+        let mut pos = 0usize;
+        let id = binary::wide(item, &mut pos)?;
+        sequence::consecutive(cache.id, id, at)?;
+        let mut keys = 0usize;
+        while pos < item.len() {
+            let n = span(item, &mut pos, 1)?[0] as usize;
+            let key = span(item, &mut pos, n)?;
+            if !command::valid_key(key) || keys == 4 { return Err(invalid("key", pos)); }
+            cache.table.rows.retain(|row| row.key.as_slice() != key);
+            keys += 1;
+        }
+        if keys == 0 { return Err(invalid("empty", at)); }
+        cache.id = id;
+    }
+    if at != bytes.len() { return Err(invalid("trailing", at)); }
+    Ok(true)
+}
+
+fn refresh(root: &mut Directory, peer: &mut Connector, clock: &mut Clock,
+           ready: &mut Readiness, count: usize) -> Result<Vec<u8>, Failure> {
+    if count > 16 { return Err(invalid("count", 0)); }
+    let mut lock = io(root.open_append("lock"), "open", 0)?;
+    io(lock.lock_exclusive(), "lock", 0)?;
+    let identity = files::load(root, "stream", 8)?.ok_or(invalid("stream", 0))?;
+    let mut at = 0usize;
+    let stream = binary::wide(&identity, &mut at)?;
+    if stream == 0 { return Err(invalid("stream", 0)); }
+    let mut cache = checkpoint::Image { table: keyspace::Table::empty(), id: 0 };
+    let mut reload = true;
+    if let Some(saved) = files::load(root, "cache", checkpoint::MAX_SNAPSHOT)? {
+        cache = checkpoint::decode(&saved, stream)?;
+        if count > 0 {
+            let data = page(peer, clock, ready, stream, cache.id, count)?;
+            reload = !invalidate(&mut cache, &data, count)?;
+        }
+    }
+    if reload {
+        let bytes = transfer::fetch(peer, clock, ready, stream, 0)?;
+        let update = replication::decode(&bytes, stream)?;
+        if update.through < cache.id { return Err(invalid("rollback", 0)); }
+        let mut all = replica::Replica { table: keyspace::Table::empty(), cursor: 0, history: Vec::new() };
+        catchup::apply_batch(&mut all, &update, stream)?;
+        cache.id = all.cursor;
+        cache.table = keyspace::Table::empty();
+        cache.table.rows = all.table.rows;
+    }
+    let result = checkpoint::encode(&cache.table, stream, cache.id);
+    files::publish(root, "cache", &result)?;
+    Ok(result)
+}
+
+pub fn main(mut root: Directory, mut peer: Connector, mut clock: Clock, mut ready: Readiness,
+            mut args: Arguments, mut out: Stdout, mut status: ExitStatus) {
+    let a = args.args();
+    let count = if a.len() == 1 {
+        std::str::from_utf8(&a[0]).ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(17)
+    } else { 17 };
+    match refresh(&mut root, &mut peer, &mut clock, &mut ready, count) {
+        Ok(data) => out.write(&data),
+        Err(e) => { failure::report(&mut out, e); status.set_status(1); }
+    }
+}

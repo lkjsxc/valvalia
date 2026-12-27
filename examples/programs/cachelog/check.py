@@ -877,6 +877,11 @@ def lookup(suite):
     exercise(suite)
 
 
+def resnapshot(suite):
+    from resnapshot import resnapshot as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -906,6 +911,7 @@ CASES = [
     "observe",  # 25
     "lookup",  # 26
     "inventory",  # 27
+    "restart",  # 28
 ]
 
 
@@ -958,6 +964,7 @@ STAGES = [
     two_replicas,
     lookup,
     inventory,
+    resnapshot,
 ]
 
 
