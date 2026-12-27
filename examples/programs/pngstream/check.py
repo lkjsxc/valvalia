@@ -2309,6 +2309,50 @@ def retry_exports(run):
                 yield "retry"
 
 
+PROBES = HERE / "probes"
+
+
+def probe(run, entry, edits=(), refusal=None, grants=(), extra=()):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in (*PROBES.glob("*.vva"), *extra):
+            (root/path.name).write_bytes(path.read_bytes())
+        for filename, old, new in edits:
+            path = root/filename
+            text = path.read_text()
+            assert text.count(old) == 1, old
+            path.write_text(text.replace(old, new))
+        cmd = [run.compiler, "run", root/entry, "--engine", run.engine]
+        for grant in grants:
+            cmd.extend(["--grant", grant])
+        result = subprocess.run(cmd, timeout=55, capture_output=True)
+        if refusal:
+            first = result.stderr.decode().splitlines()[0]
+            print(first, flush=True)
+            assert result.returncode == 1 and refusal in first, result
+        else:
+            assert (result.returncode, result.stderr) == (0, b""), result
+        return result.stdout
+
+
+def ranges(run):
+    name = "ranges.vva"
+    probe(run, name)
+    yield "loop"
+    body = (PROBES/name).read_text().split(" {\n", 1)[1].split("\n}", 1)[0]
+    nested = """    plan.iter().map(|pass| {
+        pass.starts.iter().map(|i| &data[*i..*i + pass.pitch]).collect::<Vec<&[u8]>>()
+    }).collect()"""
+    probe(run, name, [(name, body, nested)], "E_BORROW returned view differs")
+    yield "nested"
+    probe(run, name, [(name, ".collect()", ".collect::<Vec<&'a [u8]>>()")],
+          "E_UNSUPPORTED explicit named-region")
+    yield "named"
+    probe(run, name, [(name, "select(&data, &plan)", "let local = data; select(&local, &plan)")],
+          "E_BORROW")
+    yield "escape"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2359,7 +2403,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (retained_gray, 4),
           (cleanup_sync, 2),
           (live_keys, 5),
-          (retry_exports, 8)]
+          (retry_exports, 8),
+          (ranges, 4)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

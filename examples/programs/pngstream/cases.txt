@@ -413,3 +413,7 @@ retry_exports first
 retry_exports interrupted
 retry_exports corrupt
 retry_exports retry
+ranges loop
+ranges nested
+ranges named
+ranges escape

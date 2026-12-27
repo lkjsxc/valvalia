@@ -513,3 +513,8 @@ place while the second is retried under a fresh root. The test kills the
 second process at the pre-rename barrier and compares the complete pending
 bytes to the retry. The abandoned private slot needs cleanup at the old
 root after its writer exits. This tests process interruption only.
+
+Stage 44 checks borrowed pass ranges, empty passes and padding after
+dropping the plan. The loop infers collect's type. The checker also
+tries the nested map, explicit named region and a dangling local owner
+in temporary source copies. The first two record compiler limitations.
