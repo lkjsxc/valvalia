@@ -2361,6 +2361,29 @@ def guided_profile(_, engine):
             phases(cmd, workload(factor, other), f"{label}-{shape}-{factor}", label == "guided")
 
 
+def record_memory(_, engine):
+    # The driver's own resident pages before exec can dominate wait4.
+    # Measure again from a small launcher with a zero-record control.
+    import signal
+    root = work_root("records", "records.vva")
+    cmd = timed_entry(root, "records", "records.vva", engine, ["input", "out", "threads=1"])
+    for factor in (0, 1, 10):
+        lines = workload(factor)
+        data, want = record_work(SCALE_RULES, lines, len(lines)//2)
+        with subprocess.Popen(["/usr/bin/time", "-f", "%M %R %F", *cmd], start_new_session=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                got, stats = child.communicate(data, timeout=300)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.communicate()
+                raise
+            assert child.returncode == 0, stats
+        compare(("memory", factor), got, want)
+        peak, minor, major = map(int, stats.split())
+        print("memory", engine, factor, peak, minor, major, flush=True)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2443,8 +2466,9 @@ EXTRA = {
     51: phase_profile,
     52: restart_cost,
     53: guided_profile,
+    54: record_memory,
 }
-STANDALONE = {53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
