@@ -1,2 +1,3 @@
 projects id:i64 name:text
 runs project:i64 status:text seconds:i64
+releases project:i64 version:text

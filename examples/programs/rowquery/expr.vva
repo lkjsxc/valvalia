@@ -29,8 +29,9 @@ pub fn mask(symbol: &str) -> u8 {
     }
 }
 
-fn read<'a>(arg: &'a Operand, row: &[&'a Cell]) -> &'a Cell {
+fn read<'a>(arg: &'a Operand, row: &[&'a Cell], params: &'a [Cell]) -> &'a Cell {
     if arg.slot == LITERAL { return &arg.literal; }
+    if arg.slot >= crate::parameter::FIRST { return &params[arg.slot - crate::parameter::FIRST]; }
     row[arg.slot]
 }
 
@@ -43,22 +44,22 @@ fn truth(b: bool) -> u8 {
     if b { YES } else { NO }
 }
 
-fn test(inst: &Instruction, row: &[&Cell]) -> u8 {
-    let a = read(&inst.left, row);
+fn test(inst: &Instruction, row: &[&Cell], params: &[Cell]) -> u8 {
+    let a = read(&inst.left, row, params);
     if inst.action == IS_NULL { return truth(a.kind == NULL); }
     if inst.action == PRESENT { return truth(a.kind != NULL); }
-    let b = read(&inst.right, row);
+    let b = read(&inst.right, row, params);
     if a.kind == NULL || b.kind == NULL { return UNKNOWN; }
     truth((inst.accept)(value::compare(a, b)))
 }
 
-pub fn keep(code: &[Instruction], row: &[&Cell]) -> bool {
+pub fn keep(code: &[Instruction], row: &[&Cell], params: &[Cell]) -> bool {
     if code.is_empty() { return true; }
     let mut stack: Vec<u8> = Vec::new();
     for inst in code {
         let action = inst.action;
         if action == TEST || action == IS_NULL || action == PRESENT {
-            stack.push(test(inst, row));
+            stack.push(test(inst, row, params));
         } else if action == NOT {
             let a = stack.pop().unwrap();
             stack.push(YES - a);

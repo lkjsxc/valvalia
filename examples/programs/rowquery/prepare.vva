@@ -1,0 +1,70 @@
+//! One reusable plan per input batch. The shape includes table/column
+//! order and exact spelling because result names and ordinals depend on it.
+use crate::error::{Error, fail};
+use crate::table::Table;
+use crate::value::Cell;
+use crate::plan::Plan;
+use crate::{parse, bind, parameter};
+
+pub struct Shape {
+    table: String,
+    columns: Vec<(String, u8)>,
+}
+
+fn snapshot(tables: &[Table]) -> Vec<Shape> {
+    let mut result: Vec<Shape> = Vec::new();
+    for table in tables {
+        let mut columns: Vec<(String, u8)> = Vec::new();
+        for field in &table.columns {
+            columns.push((field.name.clone(), field.kind));
+        }
+        result.push(Shape { table: table.name.clone(), columns });
+    }
+    result
+}
+
+fn matches(shape: &Shape, table: &Table) -> bool {
+    if shape.table != table.name || shape.columns.len() != table.columns.len() {
+        return false;
+    }
+    for i in 0..shape.columns.len() {
+        let field = &table.columns[i];
+        if field.name != shape.columns[i].0 || field.kind != shape.columns[i].1 {
+            return false;
+        }
+    }
+    true
+}
+
+pub struct Prepared {
+    pub plan: Plan,
+    pub split: bool,
+    mode: String,
+    schema: Vec<Shape>,
+}
+
+impl Prepared {
+    pub fn validate(&self, tables: &[Table], mode: &str, values: &[Cell]) -> Result<(), Error> {
+        if self.mode != mode { return Err(fail("mode", 0)); }
+        if self.schema.len() != tables.len() { return Err(fail("schema_change", 0)); }
+        for i in 0..tables.len() {
+            if !matches(&self.schema[i], &tables[i]) {
+                return Err(fail("schema_change", i));
+            }
+        }
+        parameter::check(&self.plan.params, values)
+    }
+}
+
+pub fn prepare(sql: &str, mode: &str, tables: &[Table], values: &[Cell]) -> Result<Prepared, Error> {
+    let query = parse::parse(sql)?;
+    let physical = mode.strip_prefix("split-").unwrap_or(mode);
+    let plan = bind::bind(&query, tables, physical, values)?;
+    parameter::check(&plan.params, values)?;
+    Ok(Prepared {
+        plan,
+        split: physical != mode,
+        mode: String::from(mode),
+        schema: snapshot(tables),
+    })
+}

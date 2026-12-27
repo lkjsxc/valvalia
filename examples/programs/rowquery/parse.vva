@@ -3,6 +3,7 @@
 use crate::tokens::{self, Token, Tokens};
 use crate::error::{Error, fail};
 
+pub const PARAM: u8 = 6;
 pub const FIELD: u8 = 0;
 pub const COUNT_ALL: u8 = 1;
 pub const COUNT: u8 = 2;
@@ -104,6 +105,12 @@ fn join(t: &mut Tokens) -> Result<Option<Join>, Error> {
 }
 
 fn expression(t: &mut Tokens, sql: &str) -> Result<Item, Error> {
+    if t.peek().kind == tokens::MARK && t.peek().text == "?" {
+        return Ok(Item {
+            column: t.take(), function: PARAM,
+            spelling: String::from("?"), alias: String::new(),
+        });
+    }
     let name = column(t)?;
     if !t.eat("(") {
         return Ok(Item {
@@ -146,7 +153,7 @@ fn selection(t: &mut Tokens, sql: &str) -> Result<Vec<Item>, Error> {
 
 fn operand(t: &mut Tokens) -> Result<Token, Error> {
     let kind = t.peek().kind;
-    if kind == tokens::STRING || kind == tokens::NUMBER {
+    if kind == tokens::STRING || kind == tokens::NUMBER || (kind == tokens::MARK && t.peek().text == "?") {
         return Ok(t.take());
     }
     if kind == tokens::WORD && t.peek().text.eq_ignore_ascii_case("null") {

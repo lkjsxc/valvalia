@@ -35,11 +35,12 @@ impl Reduction {
 }
 
 pub struct Plan {
+    pub params: Vec<crate::parameter::Parameter>,
     pub reduction: Reduction,
     pub join: Option<Join>,
     pub table: usize,
     pub names: Vec<String>,
-    pub slots: Vec<usize>,
+    pub layout: crate::project::Layout,
     pub filter: Vec<Instruction>,
     pub keys: Vec<SortKey>,
     pub limit: usize,

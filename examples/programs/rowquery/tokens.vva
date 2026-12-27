@@ -104,6 +104,9 @@ pub fn lex(sql: &str) -> Result<Tokens, Error> {
         } else if ch.is_ascii_digit() || (ch == b'-' && i < b.len() && b[i].is_ascii_digit()) {
             kind = NUMBER;
             while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+            if i < b.len() && (b[i].is_ascii_alphabetic() || b[i] == b'_') {
+                return Err(fail("token", i));
+            }
         } else if ch == b'\'' {
             let text = literal(sql, at, &mut i)?;
             items.push(Token { kind: STRING, text, at });

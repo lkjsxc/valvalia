@@ -1,0 +1,147 @@
+# Row Query
+
+Run a read-only batch against stable, local exports. All SQL handling,
+CSV decoding, planning and execution are in valvalia. The checker uses
+Python's in-memory SQLite as a separate implementation.
+
+## Run
+
+From the repository root with a current valvalia compiler on PATH, run
+
+```sh
+export VALVALIA_COMPILER="$(command -v valvalia)"
+p=examples/programs/rowquery
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
+  --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+```
+
+The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
+The first project has three runs, two successful, using 23 seconds in all.
+The left join emits five pairs for three projects. Two extra matches come
+from the first project. The last project's unmatched row makes `COUNT(*)`
+one, `COUNT(r.project)` zero and `SUM(r.seconds)` NULL. Two frames reuse a split hash plan with different labels and thresholds.
+The final query finds the project without a release.
+
+## Files and framing
+
+Grant a read-only directory as `tables`. Each dataset is a child directory
+with a UTF-8 file named `schema`. One line per table gives the table name
+and one or more whitespace-separated `name:i64` or `name:text` declarations.
+Use the declared case for the headerless `TableName.csv` filename.
+Names are ASCII identifiers of 1–64 bytes starting with a letter or
+underscore and continuing with letters, underscores or digits. Table names
+and column names within one table must be unique ignoring ASCII case.
+
+CSV records use LF or CRLF with optional final terminator. Double quotes
+enclose a whole field. Double a quote within quoted text. Quoted fields
+may contain commas and newlines. Only unquoted `\N` denotes NULL.
+Both an empty text field and `""` denote empty text. Numeric fields must
+parse as signed decimal i64. A zero-byte file has zero rows. Use stable
+exports for a batch. Each request opens the schema and files afresh and
+there is no cross-file snapshot during concurrent replacement.
+
+Grant stdin as `input`, stdout as `out` and `threads=1` or `threads=2`.
+Input is a UTF-8 batch terminated by EOF. Each line contains tab-separated
+fields in this order.
+
+1. Dataset name.
+2. `scan` for one table, `nested` or `hash` for a join. Prefix the mode with
+   `split-` to scan contiguous halves in parallel, merging in source order.
+3. A single SQL statement, or `=` for the last successfully prepared plan.
+4. Zero or more positional bindings, one field per `?` from left to right.
+
+Each new preparation replaces the one batch-local plan after binding and
+type checks succeed. Reuse requires the same mode and exactly the same
+ordered table and column names and types. Row counts and contents can
+change. Each execution rebuilds scans, hash buckets and group state.
+
+A typed value is `n` for NULL, `i` followed by a signed decimal integer,
+or `t` followed by text. Text escapes are `\\`, `\t`, `\r` and `\n`.
+Comparison parameters take their type from the other operand. A projected
+parameter takes its type from its first non-NULL binding at prepare time.
+A known type accepts a NULL binding on reuse. No type can be inferred
+for `? IS NULL`, `? = ?`, `? = NULL` or a projected NULL at preparation.
+
+Output uses tab-separated records. A successful frame starts with `C`
+and the column names, followed by one `R` per row of typed values and
+an `E` record of key/value fields. The [explanation](explain.vva)
+reports scan strategy, join algorithm and kind, reduction, effective
+sort key count, reuse flag, left and right input counts, unmatched left
+rows and extra pairs beyond the first per matched left row. `joined` is
+the input to WHERE, `kept` its true rows, `groups` the pre-HAVING group
+count (zero without reduction), `visible` the pre-LIMIT count and `emitted`
+the result count. A split scan with fewer than two input rows uses a
+single range. A refusal replaces the whole frame with `!`, operation
+and zero-based position. Positions are byte offsets in SQL or CSV,
+schema line numbers, table or parameter ordinals, or counts at a limit.
+A batch read or decoding failure replaces the whole batch with one error.
+
+## SQL subset
+
+```text
+query     = SELECT item {, item} FROM table [join] [WHERE expr]
+            [GROUP BY column [, column]] [HAVING test]
+            [ORDER BY key [ASC|DESC] {, key [ASC|DESC]}] [LIMIT uint] [;]
+item      = (column | aggregate | ?) [AS name]
+table     = name [[AS] name]
+join      = [INNER|LEFT] JOIN table ON column = column
+column    = [name .] name
+aggregate = COUNT(*) | (COUNT|SUM|MIN|MAX) (column)
+expr      = term {OR term}
+term      = factor {AND factor}
+factor    = NOT factor | (expr) | operand (op operand | IS [NOT] NULL)
+operand   = column | literal | ?
+literal   = signed-decimal | single-quoted-text | NULL
+op        = = | <> | != | < | <= | > | >=
+key       = column | output-name
+test      = (key | aggregate) (op (literal | ?) | IS [NOT] NULL)
+```
+
+Keywords and identifiers ignore ASCII case. Use unquoted identifiers
+outside the reserved words in [tokens.vva](tokens.vva). Double single
+quotes inside strings. Use parameters for embedded line breaks and tabs.
+Table aliases hide original names. Column references must resolve uniquely.
+ON requires one column from each side with the same type. NULL never
+matches, including another NULL. Only true predicates survive WHERE and
+HAVING. Ordering is stable with binary UTF-8 text order and NULL first
+ascending. Output names take precedence in ORDER BY and HAVING, with
+the first output selected for duplicate names. Use distinct aliases to
+avoid conflicts with input names. HAVING requires grouping or a selected
+aggregate. Projected fields and sort keys in a reduction must be grouping
+columns, aggregates or constant bindings. HAVING excludes parameter aliases.
+
+NULLs form one grouping key. Aggregates except `COUNT(*)` skip NULL.
+An empty ungrouped aggregate has one row before HAVING, counts of zero
+and other values NULL. SUM requires i64 and checks each addition in
+input order. Other syntax such as arithmetic, subqueries, quoted names,
+DISTINCT, comments, additional joins and coercions is outside this subset.
+
+## Bounds and checks
+
+Up to four tables of eight columns and 128 rows each, 4,096 schema bytes,
+65,536 bytes per CSV and 65,536 bytes per input batch. Each SQL statement
+has at most 4,096 bytes, 256 tokens, 16 nested NOT/parenthesis levels,
+16 projected items and 16 bindings. LIMIT is 0–4,096. The intermediate
+row limit is 4,096 **before** filtering or LIMIT. Aggregate text storage
+and encoded row output each have a 1 MiB guard. The latter is checked
+after encoding each field, before appending the explanation. Host heap,
+stack and I/O limits still apply.
+
+[check.py](check.py) accepts cumulative stages 1–4. It generates CSV and
+SQLite tables separately from typed fixtures, checks typed sequences
+for total orders and multisets otherwise, and tests stable ties against
+original ordinals. It computes selected explanations with Python loops
+and checks a temporary hash-join mutation for the exact spurious NULL
+match. Each run uses a private directory under `target/` and freshly
+emitted IR. Each checker subprocess has a 300-second deadline.
+
+[authority.vva](authority.vva) and a temporary write-enabled twin check
+the generic authority ceiling. [views.vva](views.vva) uses the real
+projection and aggregation code with two table borrows and a shorter
+binding. After the plan and bindings drop, the test compares table views
+and owned sums from serial and split scans. Parallel arms run concrete
+scanners. Captured comparisons run after merging. The language checks
+cover authority and borrow origins. SQLite independently checks query
+semantics.

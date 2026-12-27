@@ -1,6 +1,7 @@
 //! Both paths preserve (left ordinal, right ordinal) order and stop at
 //! the same budget, before the filter has had a chance to drop a pair.
 use std::collections::HashMap;
+use crate::explain::Counts;
 use crate::table::Table;
 use crate::value::{self, Cell, NULL};
 use crate::scan::{self, Rows};
@@ -20,7 +21,7 @@ fn pair<'a>(out: &mut Rows<'a>, a: &[&'a Cell], b: &[&'a Cell]) -> Result<(), Er
     Ok(())
 }
 
-fn nested<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell]) -> Result<Rows<'a>, Error> {
+fn nested<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
     let mut out: Rows = Vec::new();
     for a in left {
         let start = out.len();
@@ -33,6 +34,7 @@ fn nested<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cel
                 }
             }
         }
+        counts.matches(out.len() - start);
         if spec.outer && out.len() == start {
             pair(&mut out, a, missing)?;
         }
@@ -57,7 +59,7 @@ fn build<'a>(right: &Rows<'a>, slot: usize) -> HashMap<Key<'a>, Vec<usize>> {
     index
 }
 
-fn hash<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell]) -> Result<Rows<'a>, Error> {
+fn hash<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
     let index = build(right, spec.right_key);
     let mut out: Rows = Vec::new();
     for a in left {
@@ -70,6 +72,7 @@ fn hash<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell]
                 }
             }
         }
+        counts.matches(out.len() - start);
         if spec.outer && out.len() == start {
             pair(&mut out, a, missing)?;
         }
@@ -77,16 +80,18 @@ fn hash<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell]
     Ok(out)
 }
 
-pub fn execute<'a>(plan: &Plan, tables: &'a [Table]) -> Result<Rows<'a>, Error> {
-    let left = scan::scan(&tables[plan.table]);
+pub fn execute<'a>(plan: &Plan, tables: &'a [Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
+    let left = scan::scan(&tables[plan.table], split);
+    counts.left = left.len();
     let Some(spec) = &plan.join else { return Ok(left); };
     let other = &tables[spec.right];
-    let right = scan::scan(other);
+    let right = scan::scan(other, split);
+    counts.right = right.len();
     let mut missing: Vec<&Cell> = Vec::new();
     for field in &other.columns { missing.push(&other.missing); }
     if spec.hash {
-        hash(spec, &left, &right, &missing)
+        hash(spec, &left, &right, &missing, counts)
     } else {
-        nested(spec, &left, &right, &missing)
+        nested(spec, &left, &right, &missing, counts)
     }
 }

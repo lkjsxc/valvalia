@@ -1,0 +1,98 @@
+//! Keep input origins separate from the two shorter-lived sources,
+//! execution-local aggregates and parameters. Layout contains no views.
+use crate::value::Cell;
+use crate::parameter::FIRST;
+
+const LEFT: u8 = 0;
+const RIGHT: u8 = 1;
+const TOTAL: u8 = 2;
+const PARAM: u8 = 3;
+
+pub struct Position {
+    source: u8,
+    index: usize,
+}
+
+pub struct Layout {
+    pub boundary: usize,
+    pub width: usize,
+    left: Vec<usize>,
+    right: Vec<usize>,
+    totals: Vec<usize>,
+    params: Vec<usize>,
+    sequence: Vec<Position>,
+}
+
+fn add(slots: &mut Vec<usize>, slot: usize, source: u8) -> Position {
+    let index = slots.len();
+    slots.push(slot);
+    Position { source, index }
+}
+
+pub fn layout(slots: &[usize], boundary: usize, width: usize) -> Layout {
+    let mut result = Layout {
+        boundary, width,
+        left: Vec::new(),
+        right: Vec::new(),
+        totals: Vec::new(),
+        params: Vec::new(),
+        sequence: Vec::new(),
+    };
+    for slot in slots {
+        let position = if *slot >= FIRST {
+            add(&mut result.params, *slot - FIRST, PARAM)
+        } else if *slot >= width {
+            add(&mut result.totals, *slot - width, TOTAL)
+        } else if *slot >= boundary {
+            add(&mut result.right, *slot - boundary, RIGHT)
+        } else {
+            add(&mut result.left, *slot, LEFT)
+        };
+        result.sequence.push(position);
+    }
+    result
+}
+
+pub struct Projection<'a, 'b, 'p> {
+    pub left: Vec<&'a Cell>,
+    pub right: Vec<&'b Cell>,
+    pub totals: Vec<&'p Cell>,
+    pub params: Vec<&'p Cell>,
+}
+
+#[authority()]
+fn select<'a>(source: &[&'a Cell], slots: &[usize]) -> Vec<&'a Cell> {
+    let mut result: Vec<&Cell> = Vec::with_capacity(slots.len());
+    for slot in slots {
+        result.push(source[*slot]);
+    }
+    result
+}
+
+#[authority()]
+pub fn project<'a, 'b, 'p>(
+    layout: &Layout,
+    left: &[&'a Cell],
+    right: &[&'b Cell],
+    totals: &[&'p Cell],
+    params: &'p [Cell],
+) -> Projection<'a, 'b, 'p> {
+    let mut bindings: Vec<&Cell> = Vec::with_capacity(layout.params.len());
+    for slot in &layout.params {
+        bindings.push(&params[*slot]);
+    }
+    Projection {
+        left: select(left, &layout.left),
+        right: select(right, &layout.right),
+        totals: select(totals, &layout.totals),
+        params: bindings,
+    }
+}
+
+pub fn ordered<'a>(layout: &Layout, row: &Projection<'a, 'a, 'a>, ordinal: usize) -> &'a Cell {
+    let pos = &layout.sequence[ordinal];
+    if pos.source == LEFT { return row.left[pos.index]; }
+    if pos.source == RIGHT { return row.right[pos.index]; }
+    if pos.source == TOTAL { return row.totals[pos.index]; }
+    row.params[pos.index]
+}

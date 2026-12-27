@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -14,13 +15,20 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
 def command(*args, stdin="", reject=False):
-    result = subprocess.run([COMPILER, *args], input=stdin.encode(), capture_output=True, timeout=155)
-    err = result.stderr.decode()
+    with subprocess.Popen([COMPILER, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, start_new_session=True) as result:
+        try:
+            stdout, stderr = result.communicate(stdin.encode(), timeout=300)
+        except subprocess.TimeoutExpired:
+            os.killpg(result.pid, signal.SIGKILL)
+            result.communicate()
+            raise
+    err = stderr.decode()
     if reject:
         assert result.returncode == 1, (args, result, err)
         return err
-    assert result.returncode == 0, (args, err, result.stdout[-500:])
-    return result.stdout.decode()
+    assert result.returncode == 0, (args, err, stdout[-500:])
+    return stdout.decode()
 
 
 def authority(root, engine):
@@ -59,6 +67,7 @@ class Case:
     rows: list
     ordered: bool
     error: str = ""
+    explanation: dict | None = None
 
 
 class Suite:
@@ -82,11 +91,12 @@ class Suite:
             (directory / f"{table}.csv").write_bytes(data.encode())
         (directory / "schema").write_text("".join(schema))
 
-    def query(self, name, sql, mode="scan", ordered=False):
-        cursor = self.db[name].execute(sql)
+    def query(self, name, sql, mode="scan", ordered=False, params=(), reuse=False, explanation=None):
+        cursor = self.db[name].execute(sql, params)
         cols = [col[0] for col in cursor.description]
         rows = [tuple(map(wire, row)) for row in cursor]
-        self.cases.append(Case(f"{name}\t{mode}\t{sql}", cols, rows, ordered))
+        line = "\t".join([name, mode, "=" if reuse else sql, *map(wire, params)])
+        self.cases.append(Case(line, cols, rows, ordered, explanation=explanation))
 
     def refuse(self, name, sql, error, mode="scan"):
         self.cases.append(Case(f"{name}\t{mode}\t{sql}", [], [], False, error))
@@ -95,13 +105,15 @@ class Suite:
 def check_frame(case, lines):
     first = next(lines).split("\t")
     if case.error:
+        if case.error == "intermediate":
+            assert first == ["!", "intermediate", "4096"], first
         assert first[:2] == ["!", case.error] and len(first) == 3 and first[2].isdigit(), (case, first)
         return
     assert first == ["C", *case.columns], (case.line, case.columns, first)
     rows = []
     while True:
         record = next(lines).split("\t")
-        if record == ["E"]:
+        if record[0] == "E":
             break
         assert record[0] == "R", (case.line, record)
         rows.append(tuple(record[1:]))
@@ -109,9 +121,20 @@ def check_frame(case, lines):
     if not case.ordered:
         rows, expected = Counter(rows), Counter(expected)
     assert rows == expected, (case.line, rows, expected)
+    counters = dict(field.split("=", 1) for field in record[1:])
+    assert len(counters) == 14 and int(counters["emitted"]) == len(case.rows), counters
+    mode = case.line.split("\t")[1]
+    assert counters["scan"] == ("split" if mode.startswith("split-") else "serial")
+    join = mode.removeprefix("split-")
+    if join == "scan":
+        assert counters["join"] == "none"
+    else:
+        assert counters["join"].startswith(join + "-")
+    if case.explanation is not None:
+        assert record[1:] == [f"{k}={v}" for k, v in case.explanation.items()], (case.line, counters, case.explanation)
 
 
-def run(program, engine, root, cases, threads=1):
+def run(program, engine, root, cases, threads=1, progress=None):
     batch = "".join(c.line + "\n" for c in cases)
     data = command("run", program, "--engine", engine, "--grant", f"tables={root}",
                    "--grant", "input", "--grant", "out", "--grant", f"threads={threads}", stdin=batch)
@@ -119,6 +142,8 @@ def run(program, engine, root, cases, threads=1):
     lines = iter(data[:-1].split("\n"))
     for case in cases:
         check_frame(case, lines)
+        if progress is not None:
+            progress["frames"] += 1
     assert next(lines, None) is None
 
 
@@ -249,6 +274,115 @@ def aggregates(s):
     s.cases.append(Case(stable.line, ["id"], [(wire(i),) for i in (1, 5, 3, 7, 2, 4, 8, 6)], True))
 
 
+def counters(mode, left, right, cutoff, minimum, reused):
+    # Count from typed inputs independently of both SQLite and the engine.
+    joined = []
+    extra = missing = 0
+    for i, key in left:
+        hits = [n for k, n in right if k is not None and k == key]
+        if not hits:
+            missing += 1
+        else:
+            extra += len(hits) - 1
+        for value in hits or [None]:
+            joined.append((i, value))
+    kept = [(i, v) for i, v in joined if v is None or v >= cutoff]
+    groups = Counter(i for i, _ in kept)
+    visible = sum(n >= minimum for n in groups.values())
+    return dict(scan="split" if mode.startswith("split-") else "serial",
+                join=mode.removeprefix("split-") + "-left", reduce="group", order=2,
+                reuse=int(reused), left=len(left), right=len(right), unmatched=missing, extra=extra,
+                joined=len(joined), kept=len(kept), groups=len(groups), visible=visible,
+                emitted=min(2, visible))
+
+
+def prepared(s):
+    a = [(1, None), (2, 7), (3, 0), (4, 8), (5, 7)]
+    b = [(7, 9), (7, 1), (None, 9), (0, 5)]
+    c = [(8, 17), (2, 77), (3, 7)]
+    d = [(17, 100), (17, 30), (77, 5)]
+    for name, left, right in [("old", a, b), ("new", c, d)]:
+        s.dataset(name, L=("id:i64 k:i64", left), R=("k:i64 v:i64", right))
+    s.dataset("changed", L=("id:i64 k:i64", []), R=("k:i64 v:text", []))
+    s.dataset("renamed", L=("id:i64 k:i64", []), R=("k:i64 other:i64", []))
+    sql = ("select ? as tag, L.id, count(*) as n, sum(R.v) as total from L left join R "
+           "on L.k=R.k where R.v >= ? or R.v is null group by L.id having count(*) >= ? "
+           "order by n desc,L.id limit 2")
+    start = len(s.cases)
+    for mode in ("hash", "split-hash", "nested", "split-nested"):
+        for name, x, y, label, cutoff, minimum, reuse in [
+            ("old", a, b, "first", 0, 2, False),
+            ("old", a, b, "2\t\\\n", 4, 1, True),
+            ("new", c, d, "旅", 9, 1, True),
+        ]:
+            explanation = counters(mode, x, y, cutoff, minimum, reuse)
+            s.query(name, sql, mode, True, (label, cutoff, minimum), reuse, explanation)
+    for mode in ("scan", "split-scan"):
+        s.query("one", "select id, label from T where ? <= id order by id", mode, True, (2,))
+        s.query("one", "select id, label from T where ? <= id order by id", mode, True, (None,), True)
+        # Input order is a separate operator invariant on this otherwise unordered query.
+        s.query("one", "select id from T", mode)
+        s.cases.append(Case(s.cases[-1].line, ["id"], [(wire(i),) for i in range(1, 9)], True))
+    small = s.cases[start:]
+    s.query("old", sql, "hash", True, ("a", 0, 1))
+    for name in ("changed", "renamed", "one"):
+        s.refuse(name, "=\ttb\ti0\ti1", "schema_change", "hash")
+    s.refuse("new", "=\ttb\ti0\ti1", "mode", "nested")
+    s.refuse("old", "=\ti1\ti0\ti1", "parameter_type", "hash")
+    s.refuse("old", "=\ttb\ti1", "arity", "hash")
+    s.query("new", sql, "hash", True, (None, 1, 1), True)
+    s.query("one", "select id from T where label = ? order by id", "scan", True, (r"\N",))
+    s.query("one", "select id from T where label = ? order by id", "scan", True, ("",), True)
+    s.refuse("empty", "select id from T where id = ?\tt1", "parameter_type")
+    s.refuse("empty", "select id from T where ? is null\tn", "infer")
+    s.refuse("empty", "select ? from T\tn", "infer")
+    s.refuse("empty", "select id from T where ? = ?\ti1\ti2", "infer")
+    s.refuse("empty", "select id from T where label = ?\tt\\x", "escape")
+    return small
+
+
+def boundaries(s):
+    pairs = [(a, b) for a in [0, 1, None] for b in [0, 1, None]]
+    s.dataset("logic", T=("id:i64 a:i64 b:i64", [(i, *ab) for i, ab in enumerate(pairs)]))
+    for op in ("and", "or"):
+        for prefix in ("", "not "):
+            s.query("logic", f"select id from T where {prefix}(a=1 {op} b=1) order by id", ordered=True)
+    s.dataset("fields", T=("id:i64 v:text", [(1, ""), (2, ""), (3, None), (4, r"\N")]))
+    (s.root / "fields" / "T.csv").write_bytes(b'1,\n2,""\n3,\\N\n4,"\\N"')
+    s.query("fields", "select id, v from T order by id", ordered=True)
+    s.refuse("empty", "select id from T" + " " * 4096, "sql")
+    s.refuse("empty", "select id from T where " + "id=1 or " * 64 + "id=1", "tokens")
+    s.refuse("empty", "select id from T where id = 1and id = 1", "token")
+    s.refuse("empty", "select id from T\rwhere id=1", "frame")
+    s.refuse("empty", "select id from T limit 4097", "limit")
+    s.refuse("empty", "select id from T" + "\ti1" * 17, "parameters")
+    s.refuse("empty", "select id from T where " + "(" * 17 + "id=1" + ")" * 17, "depth")
+    s.query("one", "select id from T where " + "(" * 16 + "id=1" + ")" * 16)
+    s.dataset("fifth", **{name: ("k:i64", []) for name in "ABCDE"})
+    s.refuse("fifth", "select k from A", "tables")
+    s.dataset("wide", T=(" ".join(f"c{i}:i64" for i in range(9)), []))
+    s.refuse("wide", "select c0 from T", "schema")
+    s.dataset("full", T=("k:i64", [(i,) for i in range(128)]))
+    s.query("full", "select count(*) from T")
+
+
+def budget(s):
+    for name, n in [("fits", 64), ("over", 65)]:
+        s.dataset(name, A=("k:i64", [(0,)] * n), B=("k:i64", [(0,)] * 64))
+    s.query("fits", "select count(*) from A join B on A.k=B.k", "hash")
+    for mode in ("hash", "nested"):
+        s.refuse("over", "select A.k from A join B on A.k=B.k where A.k>0 limit 0", "intermediate", mode)
+    s.query("one", "select count(*) from T")
+
+
+def views(root, engine):
+    program = emit(HERE / "views.vva", root / "views.vvair")
+    data = command("run", program, "--engine", engine, "--grant", f"tables={HERE / 'fixtures'}",
+                   "--grant", "out", "--grant", "threads=2")
+    assert data == "alpha, beta ok 17\nalpha, beta failed 6\n旅 ok 8\n", data
+    print("views after plan and parameter drop, both scan halves and three owned sums")
+
+
 def wrong_version(root, engine, witness):
     scratch = root / "mutant"
     scratch.mkdir()
@@ -276,10 +410,10 @@ def emit(source, dest):
     return dest
 
 
-def main():
+def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 5), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -290,18 +424,34 @@ def main():
             witness = joins(suite)
         if opt.through >= 3:
             aggregates(suite)
-        print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames and authority pair", flush=True)
+        small = []
+        if opt.through >= 4:
+            small = prepared(suite)
+            boundaries(suite)
+            budget(suite)
+        progress["expected"] = len(suite.cases) + len(small)
+        print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
+              f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
+              f"views={bool(small)}", flush=True)
         authority(root, opt.engine)
         ir = emit(HERE / "main.vva", root / "main.vvair")
-        run(ir, opt.engine, root, suite.cases)
+        run(ir, opt.engine, root, suite.cases, progress=progress)
+        if small:
+            run(ir, opt.engine, root, small, threads=2, progress=progress)
+            views(root, opt.engine)
         if opt.through >= 2:
             wrong_version(root, opt.engine, witness)
-        print(f"complete {len(suite.cases)} frames and authority pair")
+        print(f"complete {progress['frames']}/{progress['expected']} frames, "
+              f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
+              f"views={bool(small)}")
 
 
 if __name__ == "__main__":
+    progress = {"frames": 0, "expected": 0}
+    if not __debug__:
+        raise RuntimeError("checks require Python assertions")
     try:
-        main()
+        main(progress)
     except Exception as error:
-        print("failed, incomplete suite", repr(error)[:400])
+        print(f"failed {progress['frames']}/{progress['expected']} frames", repr(error)[:400])
         raise

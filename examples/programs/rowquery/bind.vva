@@ -1,5 +1,6 @@
 //! Bind every reference before looking at the row count.
 use crate::table::Table;
+use crate::parameter::{self, Parameter};
 use crate::parse::{self, Item, Query, Predicate, TEST, PRESENT, IS_NULL};
 use crate::plan::{Measure, Reduction, Plan, SortKey, Join};
 use crate::tokens::{Token, NUMBER, STRING};
@@ -90,6 +91,9 @@ fn constant(literal: Cell) -> Operand {
 }
 
 fn operand(table: &Scope, token: &Token) -> Result<Operand, Error> {
+    if token.kind == crate::tokens::MARK && token.text == "?" {
+        return Ok(Operand { slot: parameter::FIRST, kind: NULL, literal: value::null() });
+    }
     if token.kind == NUMBER {
         return Ok(constant(value::parse_number(&token.text, token.at)?));
     }
@@ -103,7 +107,7 @@ fn operand(table: &Scope, token: &Token) -> Result<Operand, Error> {
     Ok(Operand { slot, kind: table.columns[slot].kind, literal: value::null() })
 }
 
-fn compile(table: &Scope, pred: &Predicate, left: Operand) -> Result<Instruction, Error> {
+fn compile(table: &Scope, pred: &Predicate, mut left: Operand, params: &mut Vec<Parameter>) -> Result<Instruction, Error> {
     let action = pred.action;
     let mut right = constant(value::null());
     if action == TEST {
@@ -111,6 +115,12 @@ fn compile(table: &Scope, pred: &Predicate, left: Operand) -> Result<Instruction
         if left.kind != NULL && right.kind != NULL && left.kind != right.kind {
             return Err(fail("type", pred.op.at));
         }
+    }
+    if left.slot >= parameter::FIRST {
+        left.slot = parameter::declare(params, right.kind, pred.left.at)?;
+    }
+    if right.slot >= parameter::FIRST {
+        right.slot = parameter::declare(params, left.kind, pred.right.at)?;
     }
     let bits = expr::mask(&pred.op.text);
     Ok(Instruction {
@@ -161,14 +171,16 @@ fn require_group(r: &Reduction, slot: usize, at: usize) -> Result<(), Error> {
     Ok(())
 }
 
-fn having(query: &Query, scope: &Scope, r: &mut Reduction, names: &[String], slots: &[usize]) -> Result<(), Error> {
+fn having(query: &Query, scope: &Scope, r: &mut Reduction, names: &[String], slots: &[usize], params: &mut Vec<Parameter>) -> Result<(), Error> {
     let Some(h) = &query.having else { return Ok(()); };
     if !r.active() { return Err(fail("having", h.item.column.at)); }
+    if h.item.function == parse::PARAM { return Err(fail("having", h.item.column.at)); }
     let slot = if h.item.function == parse::FIELD {
         order_slot(scope, &h.item.column, names, slots)?
     } else {
         measure(scope, &h.item, r)?
     };
+    if slot >= parameter::FIRST { return Err(fail("having", h.item.column.at)); }
     require_group(r, slot, h.item.column.at)?;
     let kind = if slot < r.width {
         scope.columns[slot].kind
@@ -176,13 +188,13 @@ fn having(query: &Query, scope: &Scope, r: &mut Reduction, names: &[String], slo
         r.measures[slot - r.width].kind
     };
     let left = Operand { slot, kind, literal: value::null() };
-    let inst = compile(scope, &h.test, left)?;
-    if inst.right.slot != LITERAL { return Err(fail("having", h.test.right.at)); }
+    let inst = compile(scope, &h.test, left, params)?;
+    if inst.right.slot < LITERAL { return Err(fail("having", h.test.right.at)); }
     r.having.push(inst);
     Ok(())
 }
 
-pub fn bind(query: &Query, tables: &[Table], mode: &str) -> Result<Plan, Error> {
+pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Result<Plan, Error> {
     let index = find(tables, &query.from.table)?;
     let mut scope = Scope { columns: Vec::new() };
     append(&mut scope, &tables[index], &query.from.alias);
@@ -198,9 +210,14 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str) -> Result<Plan, Error> 
         reduction.groups.push(column(table, key)?);
     }
     let mut slots: Vec<usize> = Vec::new();
+    let mut params: Vec<Parameter> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     for item in &query.items {
-        let slot = if item.function == parse::FIELD {
+        let slot = if item.function == parse::PARAM {
+            if params.len() >= values.len() { return Err(fail("arity", values.len())); }
+            let kind = values[params.len()].kind;
+            parameter::declare(&mut params, kind, item.column.at)?
+        } else if item.function == parse::FIELD {
             column(table, &item.column)?
         } else {
             measure(table, item, &mut reduction)?
@@ -217,7 +234,6 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str) -> Result<Plan, Error> 
     for i in 0..slots.len() {
         require_group(&reduction, slots[i], query.items[i].column.at)?;
     }
-    having(query, table, &mut reduction, &names, &slots)?;
     let mut filter: Vec<Instruction> = Vec::new();
     for pred in &query.tests {
         let left = if pred.action == TEST || pred.action == IS_NULL || pred.action == PRESENT {
@@ -225,13 +241,16 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str) -> Result<Plan, Error> 
         } else {
             constant(value::null())
         };
-        filter.push(compile(table, pred, left)?);
+        filter.push(compile(table, pred, left, &mut params)?);
     }
+    having(query, table, &mut reduction, &names, &slots, &mut params)?;
     let mut keys: Vec<SortKey> = Vec::new();
     for sort in &query.sorts {
         let slot = order_slot(table, &sort.key, &names, &slots)?;
         require_group(&reduction, slot, sort.key.at)?;
-        keys.push(SortKey { slot, desc: sort.desc });
+        // A projected parameter is constant for the entire execution.
+        if slot < parameter::FIRST { keys.push(SortKey { slot, desc: sort.desc }); }
     }
-    Ok(Plan { table: index, reduction, join, names, slots, filter, keys, limit: query.limit })
+    let layout = crate::project::layout(&slots, tables[index].columns.len(), reduction.width);
+    Ok(Plan { table: index, params, reduction, join, names, layout, filter, keys, limit: query.limit })
 }

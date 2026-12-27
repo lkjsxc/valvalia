@@ -15,35 +15,34 @@ mod join;
 mod order;
 mod group;
 mod output;
+mod project;
+mod execute;
+mod parameter;
+mod prepare;
+mod explain;
 
 use error::{Error, fail};
-use table::Table;
 
-fn execute(plan: &plan::Plan, tables: &[Table]) -> Result<String, Error> {
-    let source = join::execute(plan, tables)?;
-    let mut rows: scan::Rows = source.into_iter()
-        .filter(|row| expr::keep(&plan.filter, row))
-        .collect();
-    if plan.reduction.active() {
-        let groups = group::summarize(&plan.reduction, &rows, &tables[plan.table].missing)?;
-        let mut reduced = group::visible(&plan.reduction, &groups);
-        order::sort(&mut reduced, &plan.keys);
-        return output::render(plan, &reduced);
-    }
-    order::sort(&mut rows, &plan.keys);
-    output::render(plan, &rows)
-}
-
-fn request(root: &mut ReadDirectory, line: &str) -> Result<String, Error> {
+fn request(root: &mut ReadDirectory, line: &str, cache: &mut Option<prepare::Prepared>) -> Result<String, Error> {
+    if line.contains('\r') { return Err(fail("frame", 0)); }
     let mut parts = line.split('\t');
-    let dataset = parts.next().unwrap();
+    let Some(dataset) = parts.next() else { return Err(fail("frame", 0)); };
     let Some(mode) = parts.next() else { return Err(fail("frame", 0)); };
     let Some(sql) = parts.next() else { return Err(fail("frame", 0)); };
-    if parts.next().is_some() { return Err(fail("frame", 0)); }
+    let mut params: Vec<value::Cell> = Vec::new();
+    for field in parts {
+        let value = parameter::decode(field, params.len())?;
+        params.push(value);
+    }
     let tables = load::dataset(root, dataset)?;
-    let query = parse::parse(sql)?;
-    let plan = bind::bind(&query, &tables, mode)?;
-    execute(&plan, &tables)
+    let reused = sql == "=";
+    if !reused {
+        let fresh = prepare::prepare(sql, mode, &tables, &params)?;
+        *cache = Some(fresh);
+    }
+    let Some(query) = cache.as_ref() else { return Err(fail("unprepared", 0)); };
+    query.validate(&tables, mode, &params)?;
+    execute::execute(query, &tables, &params, reused)
 }
 
 fn batch(input: &mut Stdin) -> Result<String, Error> {
@@ -73,8 +72,9 @@ pub fn main(mut tables: ReadDirectory, mut input: Stdin, mut out: Stdout, thread
         Ok(s) => s,
         Err(err) => { report(&mut out, err); return; }
     };
+    let mut cache = None;
     for line in commands.lines() {
-        match request(&mut tables, line) {
+        match request(&mut tables, line, &mut cache) {
             Ok(s) => { out.write(s.as_bytes()); }
             Err(err) => report(&mut out, err),
         }

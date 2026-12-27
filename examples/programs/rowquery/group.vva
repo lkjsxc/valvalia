@@ -91,13 +91,13 @@ pub fn summarize<'a>(r: &Reduction, input: &Rows<'a>, missing: &'a Cell) -> Resu
     Ok(result)
 }
 
-pub fn visible<'a>(r: &Reduction, groups: &'a [Group<'a>]) -> Rows<'a> {
+pub fn visible<'a>(r: &Reduction, groups: &'a [Group<'a>], params: &[Cell]) -> Rows<'a> {
     let mut rows: Rows = Vec::new();
     for group in groups {
         let mut row: Vec<&Cell> = Vec::new();
         for field in &group.sample { row.push(*field); }
         for total in &group.totals { row.push(total); }
-        if expr::keep(&r.having, &row) { rows.push(row); }
+        if expr::keep(&r.having, &row, params) { rows.push(row); }
     }
     rows
 }
