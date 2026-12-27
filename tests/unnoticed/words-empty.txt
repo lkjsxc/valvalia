@@ -1,0 +1,6 @@
+FAIL tests/unnoticed/words-empty.vva clear$words$unnoticed native
+words of read / clear (a search)
+  length 1: TOO FEW TRIALS
+    width 4: 0 of 2 edits noticed
+tests/unnoticed/words-empty.vva:6: R0020 too few trials for words after clear
+exit 1

@@ -114,8 +114,11 @@
   · [only what one fact changed](language.md#what-one-fact-changed), with `std::turn::interfere`
 - [Changes nobody may notice](language.md#changes-nobody-may-notice): a function
   that rearranges a value lists the questions that must not see it, and the
-  compiler writes the test. It searches 2,000 drawn cases and proves nothing.
-  [Union-find, bag and fraction](../tests/unnoticed/)
+  compiler writes the test. It can draw [single questions](../tests/unnoticed/)
+  or search [sequences of calls](language.md#clients-that-make-several-calls)
+  shortest first. Cutting an edge and then asking about connectivity exposes
+  [120 of 500 edits](../tests/unnoticed/words.txt) on four vertices. Without
+  the cut, [none](../tests/unnoticed/words-find.txt) are noticed in two calls.
 - [Named constants and length expressions](language.md#named-constants-and-length-expressions)
   such as `[T; N + 1]` work as array lengths, repeat counts and const arguments.
   A scalar constant can call a const fn.

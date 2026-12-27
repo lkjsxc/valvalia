@@ -1,0 +1,6 @@
+// expect: reject E_UNNOTICED 3
+struct State { flag: bool }
+#[unnoticed_by(words(2) of compare)]
+fn flip(s: &mut State) { s.flag = !s.flag; }
+fn compare(a: &State, b: &State) -> bool { a.flag == b.flag }
+fn main() {}

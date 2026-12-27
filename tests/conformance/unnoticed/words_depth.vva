@@ -1,0 +1,6 @@
+// expect: reject E_UNNOTICED 3
+struct State { flag: bool }
+#[unnoticed_by(words(0) of read)]
+fn flip(s: &mut State) { s.flag = !s.flag; }
+fn read(s: &State) -> bool { s.flag }
+fn main() {}

@@ -1,0 +1,20 @@
+// Only vertex 1 may be cut. Both endpoints of same still range over all four vertices.
+use std::cell::Cell;
+#[valid(is_forest)]
+struct Sets { parent: Vec<Cell<usize>> }
+fn is_forest(s: &Sets) -> bool {
+    s.parent.len() == 4 && s.parent[0].get() == 0 && s.parent[1].get() == 0
+        && s.parent[2].get() == 1 && s.parent[3].get() == 2
+}
+fn find(s: &Sets, mut x: usize) -> usize {
+    let mut root = x;
+    while s.parent[root].get() != root { root = s.parent[root].get(); }
+    while s.parent[x].get() != root { let next = s.parent[x].get(); s.parent[x].set(root); x = next; }
+    root
+}
+fn same(s: &Sets, a: usize, b: usize) -> bool { find(s, a) == find(s, b) }
+#[asked_when(x == 1)]
+fn detach(s: &Sets, x: usize) { assert!(x == 1); s.parent[x].set(x); }
+
+#[unnoticed_by(words(2) of same, detach when x == 3)]
+fn compress(s: &Sets, x: usize) { assert!(x == 3); find(s, x); }

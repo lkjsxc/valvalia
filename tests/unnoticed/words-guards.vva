@@ -1,0 +1,23 @@
+// An operation can become legal after two calls. A guard must hold on both sides.
+use std::cell::Cell;
+#[valid(start)]
+struct Counter { value: Cell<usize>, bit: bool }
+fn start(c: &Counter) -> bool { c.value.get() == 0 && !c.bit }
+
+#[asked_when(!c.bit)]
+fn disabled(c: &Counter) -> bool { assert!(!c.bit); c.bit }
+
+#[asked_when(key == -2 && c.value.get() < 2)]
+fn advance(c: &Counter, key: i64) {
+    assert!(key == -2 && c.value.get() < 2);
+    c.value.set(c.value.get() + 1);
+}
+
+#[asked_when(enabled && c.value.get() == 2)]
+fn read(c: &Counter, enabled: bool) -> bool {
+    assert!(enabled && c.value.get() == 2);
+    c.bit
+}
+
+#[unnoticed_by(words(3) of disabled, advance, read)]
+fn flip(c: &mut Counter) { c.bit = true; }

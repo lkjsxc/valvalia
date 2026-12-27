@@ -1,6 +1,6 @@
-//! Draws values, makes failing cases smaller and writes the report for the
-//! tests that `#[unnoticed_by(..)]` asks for. The compiler writes one trial
-//! function per question; everything here is ordinary checked source.
+//! Searches drawn values for a single question or walks bounded sequences
+//! of calls for `#[unnoticed_by(words(..) of ..)]`. The compiler supplies
+//! the operations. Everything here is ordinary checked source.
 //! It searches. It never proves.
 use crate::cell::Cell;
 use crate::fmt::Debug;
@@ -398,4 +398,274 @@ pub fn trace<F: Fn(&mut Trial) -> End>(out: Stdout, mut arguments: Arguments, ru
     let draws = allowance(&mut arguments);
     let mut trial = Trial::new(Some(out));
     search(&run, &mut trial, SHRUNK, draws);
+}
+
+// A finite search for clients. At width n, each vector has n elements and each
+// usize is in 0..n. This includes every four-vertex parent table at width 4.
+// Charge attempted inputs and calls, including ones refused by a guard.
+const WIDTH: usize = 4usize;
+const STEPS: usize = 500000usize;
+
+/// Mixed-radix enumeration. A rejected prefix consumes no more digits, so the
+/// next increment skips its whole subtree. Changing an operation discards the
+/// old arguments, even when its replacement has a different arity.
+pub struct Digits {
+    width: usize,
+    digits: Vec<(usize, usize)>,
+    at: usize,
+}
+
+impl Digits {
+    fn new(width: usize) -> Digits { Digits { width, digits: Vec::new(), at: 0usize } }
+    pub fn pick(&mut self, radix: usize) -> usize {
+        if self.at == self.digits.len() { self.digits.push((0usize, radix)); }
+        let value = self.digits[self.at].0;
+        self.at += 1usize;
+        value
+    }
+    fn next(&mut self) -> bool {
+        while self.at != 0usize {
+            self.at -= 1usize;
+            let (value, radix) = self.digits[self.at];
+            if value + 1usize < radix {
+                self.digits[self.at].0 = value + 1usize;
+                self.digits.truncate(self.at + 1usize);
+                self.at = 0usize;
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Enumerate fields and arguments, and spell them as expressions for replay.
+pub trait Member {
+    fn member(digits: &mut Digits) -> Self;
+    fn literal(&self, text: &mut String);
+}
+pub fn member<T: Member>(digits: &mut Digits) -> T { T::member(digits) }
+
+impl Member for usize {
+    fn member(digits: &mut Digits) -> usize { digits.pick(digits.width) }
+    fn literal(&self, text: &mut String) { text.push_str(&format!("{}usize", *self)); }
+}
+impl Member for i64 {
+    fn member(digits: &mut Digits) -> i64 { digits.pick(13usize) as i64 - 6i64 }
+    fn literal(&self, text: &mut String) { text.push_str(&format!("{}i64", *self)); }
+}
+impl Member for bool {
+    fn member(digits: &mut Digits) -> bool { digits.pick(2usize) != 0usize }
+    fn literal(&self, text: &mut String) { text.push_str(if *self { "true" } else { "false" }); }
+}
+impl<T: Member + Copy> Member for Cell<T> {
+    fn member(digits: &mut Digits) -> Cell<T> { Cell::new(T::member(digits)) }
+    fn literal(&self, text: &mut String) {
+        text.push_str("std::cell::Cell::new(");
+        self.get().literal(text);
+        text.push_str(")");
+    }
+}
+impl<T: Member> Member for Vec<T> {
+    fn member(digits: &mut Digits) -> Vec<T> {
+        let mut items = Vec::new();
+        for _ in 0usize..digits.width { items.push(T::member(digits)); }
+        items
+    }
+    fn literal(&self, text: &mut String) {
+        text.push_str("vec![");
+        for i in 0usize..self.len() {
+            if i != 0usize { text.push_str(", "); }
+            self[i].literal(text);
+        }
+        text.push_str("]");
+    }
+}
+
+pub struct Words {
+    pub inputs: Digits,
+    pub calls: Digits,
+    length: usize,
+    remaining: usize,
+    stopped: bool,
+    first: bool,
+    edits: usize,
+    trials: usize,
+    noticed: usize,
+    trace: Option<Stdout>,
+    client: String,
+    operation: String,
+    args: String,
+    writing: bool,
+}
+
+impl Words {
+    pub fn input(&mut self) -> bool {
+        if !self.first && !self.inputs.next() { return false; }
+        self.first = false;
+        self.charge()
+    }
+    fn charge(&mut self) -> bool {
+        if self.remaining == 0usize { self.stopped = true; return false; }
+        self.remaining -= 1usize;
+        true
+    }
+    pub fn tracing(&self) -> bool { self.trace.is_some() }
+    pub fn telling(&self) -> bool { self.writing || self.tracing() }
+
+    // Print a standalone test in the declaring module. Both sides run every
+    // call once, in order, including those with no reply.
+    pub fn start(&mut self, target: &str) {
+        self.args = format!("{target} {{ ");
+    }
+    pub fn field<T: Member>(&mut self, name: &str, value: &T) {
+        self.args.push_str(name);
+        self.args.push_str(": ");
+        value.literal(&mut self.args);
+        self.args.push_str(", ");
+    }
+    pub fn change(&mut self, name: &str, exclusive: bool) {
+        self.args.push_str("}");
+        if let Some(out) = &mut self.trace { out.write(format!("\n{}; {name}", self.args).as_bytes()); }
+        else {
+            let borrow = if exclusive { "&mut " } else { "&" };
+            let value = &self.args;
+            self.client = format!("#[test]\nfn noticed_client() {{\n    let before = {value};\n    let mut after = {value};\n    self::{name}({borrow}after");
+        }
+        self.args = String::new();
+    }
+    pub fn call(&mut self, name: &str) {
+        self.operation = name.to_string();
+        self.args = String::new();
+        if let Some(out) = &mut self.trace { out.write(format!("; {name}").as_bytes()); }
+    }
+    pub fn argument<T: Member>(&mut self, value: &T) {
+        self.args.push_str(", ");
+        value.literal(&mut self.args);
+        if let Some(out) = &mut self.trace { out.write(self.args.as_bytes()); self.args = String::new(); }
+    }
+    pub fn ready(&mut self) {
+        if !self.tracing() { self.client.push_str(&self.args); self.client.push_str(");\n"); }
+    }
+    pub fn unit(&mut self) -> End {
+        if self.writing {
+            let op = &self.operation;
+            let args = &self.args;
+            self.client.push_str(&format!("    self::{op}(&before{args});\n    self::{op}(&after{args});\n"));
+        }
+        End::Unnoticed
+    }
+    pub fn reply<R: PartialEq + Debug>(&mut self, before: &R, after: &R) -> End {
+        let same = *before == *after;
+        if self.writing {
+            let op = &self.operation;
+            let args = &self.args;
+            let compare = if same { "==" } else { "!=" };
+            let replies = format!("{before:?} before, {after:?} after").replace("\n", "\\n");
+            self.client.push_str(&format!("    assert!(self::{op}(&before{args}) {compare} self::{op}(&after{args})); // {replies}\n"));
+        }
+        if same { End::Unnoticed } else { End::Noticed }
+    }
+
+    /// Keep the two states at each shared prefix and the end of its digits.
+    /// A branch runs on fresh copies. A reply is the only observation.
+    pub fn visit<T: Drawn, F: Fn(&mut Words, &T, &T) -> End>(&mut self, before: &T, after: &T, step: F) -> bool {
+        self.edits += 1usize;
+        // Once the copies coincide, no deterministic suffix can distinguish
+        // them. Establish one legal word of this length before pruning, so
+        // an empty domain cannot look like a pass.
+        if self.trials != 0usize && before.alike(after) { return false; }
+        self.calls = Digits::new(self.inputs.width);
+        let mut path: Vec<(T, T, usize)> = Vec::new();
+        loop {
+            if !self.charge() { return false; }
+            let (a, b) = match path.last() {
+                Some(pair) => (pair.0.again(), pair.1.again()),
+                None => (before.again(), after.again()),
+            };
+            let reply = step(self, &a, &b);
+            if reply != End::NotAsked {
+                if path.len() + 1usize == self.length {
+                    self.trials += 1usize;
+                    if reply == End::Noticed {
+                        self.noticed += 1usize;
+                        return self.client.is_empty() && !self.tracing();
+                    }
+                } else if self.trials == 0usize || !a.alike(&b) {
+                    path.push((a, b, self.calls.at));
+                    continue;
+                }
+            }
+            if !self.calls.next() { return false; }
+            // next retained exactly the digits through the one it changed.
+            while let Some(pair) = path.last() {
+                if pair.2 < self.calls.digits.len() { self.calls.at = pair.2; break; }
+                path.pop();
+            }
+        }
+    }
+
+    pub fn client<T: Drawn, F: Fn(&mut Words, &T, &T) -> End>(&mut self, before: &T, after: &T, step: F) {
+        self.writing = true;
+        self.calls.at = 0usize;
+        let a = before.again();
+        let b = after.again();
+        for _ in 0usize..self.length { step(self, &a, &b); }
+        self.client.push_str("}\n");
+        self.writing = false;
+    }
+}
+
+/// The outer loop is the word length, across every width and every edit.
+/// Finish the whole first distinguishing length, counting each edit once.
+pub fn words<F: Fn(&mut Words)>(depth: usize, vectors: bool, operations: &str, change: &str, edits: F,
+    mut out: Option<Stdout>, trace: bool) -> Verdict {
+    let mut walk = Words {
+        inputs: Digits::new(WIDTH), calls: Digits::new(WIDTH), length: 0usize, remaining: STEPS,
+        first: true, stopped: false, edits: 0usize, trials: 0usize, noticed: 0usize,
+        trace: if trace { out.take() } else { None }, client: String::new(), operation: String::new(),
+        args: String::new(), writing: false,
+    };
+    let mut text = format!("words of {operations} / {change} (a search)\n");
+    let mut found = false;
+    let mut short = false;
+    while walk.length < depth {
+        walk.length += 1usize;
+        walk.edits = 0usize;
+        walk.trials = 0usize;
+        walk.noticed = 0usize;
+        let mut details = String::new();
+        let first = if vectors { 1usize } else { WIDTH };
+        for width in first..WIDTH + 1usize {
+            let start = walk.edits;
+            let old = walk.noticed;
+            walk.inputs = Digits::new(width);
+            walk.first = true;
+            edits(&mut walk);
+            if walk.stopped { break; }
+            if walk.edits > start {
+                details.push_str(&format!("    width {width}: {} of {} edits noticed\n", walk.noticed - old, walk.edits - start));
+            }
+        }
+        let length = walk.length;
+        let trials = walk.trials;
+        if walk.noticed != 0usize {
+            found = true;
+            text.push_str(&format!("  length {length}: NOTICED by this client\n"));
+        } else if trials != 0usize {
+            let unit = if trials == 1usize { "trial" } else { "trials" };
+            text.push_str(&format!("  length {length}: not noticed in {trials} {unit}\n"));
+        } else {
+            text.push_str(&format!("  length {length}: TOO FEW TRIALS\n"));
+            short = true;
+        }
+        text.push_str(&details);
+        if walk.stopped {
+            text.push_str(&format!("  TOO FEW TRIALS: stopped at {STEPS} attempted inputs and calls\n"));
+            short = true;
+        }
+        if short || found { break; }
+    }
+    text.push_str(&walk.client);
+    if let Some(output) = &mut out { output.write(text.as_bytes()); }
+    if found { Verdict::Noticed } else if short { Verdict::TooFew } else { Verdict::Unnoticed }
 }
