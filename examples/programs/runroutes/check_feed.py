@@ -235,3 +235,31 @@ def pages(c, engine, ir):
                 c.fetch(port, "/history?"+text, 400)
             c.fetch(port, "/history?after=0&budget=262144", 404)
             c.fetch(port, "/history?after=1&budget=262144", event_page(c, model, 1, 4))
+
+
+def subscriptions(c, engine, ir):
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        model = History()
+        for n in range(1, 7):
+            runs = sample(n)
+            c.generation(root, n, runs)
+            model.publish(n, runs)
+        c.publish(root, 1)
+        with c.server(ir, engine, root, publishing=True) as port:
+            for n in range(2, 7):
+                c.publish(root, n)
+                c.fetch(port, "/refresh", dict(generation=n), "POST")
+            for after, names in [(1, "missing"), (1, "tools"), (2, "core"), (4, "tools,core"), (6, "core")]:
+                page = event_page(c, model, after, 6)
+                page["events"] = [event for event in page["events"]
+                                  if any(run[0] in names.split(",")
+                                         for run in model.builds[event["generation"]].values())]
+                c.fetch(port, f"/history?after={after}&budget=4096&projects={names}", page)
+            limited = event_page(c, model, 1, 2)
+            limited["cursor"] = 3
+            c.fetch(port, f"/history?after=1&budget={size(limited)}&projects=tools", limited)
+            c.fetch(port, "/history?after=3&budget=4096&projects=core", event_page(c, model, 3, 6))
+            for names in ("core,core", ",core", "bad.name", "a,b,c,d,e,f,g,h,i", "core,"):
+                c.fetch(port, "/history?after=1&budget=4096&projects="+names, 400)
+            c.fetch(port, "/history?after=1&budget=4096&projects=a,b,c,d,e,f,g,h", dict(events=[], cursor=6))

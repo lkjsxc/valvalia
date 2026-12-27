@@ -53,7 +53,7 @@ impl Journal {
         for line in text.lines() {
             if rows.len() == HISTORY { return None; }
             let (number, size) = line.split_once(' ')?;
-            let entry = Build { id: names::number(number)?, count: names::number(size)? };
+            let entry = Build { id: names::number(number)?, count: names::number(size)?, projects: Vec::new() };
             if entry.id == 0usize || entry.count == 0usize || entry.count > 64usize { return None; }
             rows.push(entry);
         }

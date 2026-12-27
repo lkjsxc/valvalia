@@ -8,6 +8,7 @@ pub const HISTORY: usize = 8usize;
 pub struct Build {
     pub id: usize,
     pub count: usize,
+    pub projects: Vec<String>,
 }
 
 pub struct Feed {
@@ -15,8 +16,16 @@ pub struct Feed {
     notified: usize,
 }
 
-pub fn start(id: usize, count: usize) -> Feed {
-    Feed { builds: vec![Build { id, count }], notified: id }
+fn summary(id: usize, rows: &[crate::catalog::Run]) -> Build {
+    let mut projects = Vec::<String>::new();
+    for row in rows {
+        if !projects.contains(&row.project) { projects.push(row.project.clone()); }
+    }
+    Build { id, count: rows.len(), projects }
+}
+
+pub fn start(id: usize, rows: &[crate::catalog::Run]) -> Feed {
+    Feed { builds: vec![summary(id, rows)], notified: id }
 }
 
 fn frame(kind: &str, build: &Build) -> String {
@@ -34,14 +43,14 @@ impl Feed {
         Feed { builds, notified }
     }
 
-    pub fn publish(&mut self, id: usize, count: usize) {
+    pub fn publish(&mut self, id: usize, rows: &[crate::catalog::Run]) {
         // Only called for strictly newer builds.
         if id - self.revision() != 1usize {
             self.builds.clear();
         } else if self.builds.len() == HISTORY {
             self.builds.remove(0usize);
         }
-        self.builds.push(Build { id, count });
+        self.builds.push(summary(id, rows));
     }
 
     pub fn revision(&self) -> usize {

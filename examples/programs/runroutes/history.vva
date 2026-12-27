@@ -9,6 +9,7 @@ use crate::replay::{self, Source, Position};
 use crate::{names, serialize};
 
 struct Query {
+    subscription: crate::subscription::Subscription,
     after: usize,
     budget: usize,
 }
@@ -22,8 +23,9 @@ fn parse(text: &str) -> Result<Query, Invalid> {
     if budget == 0usize || budget > 262144usize {
         return Err(invalid("budget", bound.offset));
     }
+    let subscription = crate::subscription::take(&mut fields)?;
     fields.finish()?;
-    Ok(Query { after, budget })
+    Ok(Query { after, budget, subscription })
 }
 
 pub struct Event<'a> {
@@ -43,24 +45,33 @@ fn borrow<'a>(store: &'a Store, after: usize) -> Vec<Event<'a>> {
     events
 }
 
-fn page(events: &[Event], cursor: usize, budget: usize) -> Option<String> {
+fn page(events: &[Event], query: &Query) -> Option<String> {
     // Compute lengths without retaining the serialized payload. The same
     // borrowed rows are live through the second call for selected events.
     let mut used = "{\"events\":[".len();
     let mut end = 0usize;
-    let mut next = cursor;
+    let budget = query.budget;
+    let mut next = query.after;
+    let mut selected = Vec::<&Event>::new();
     for event in events {
+        if !(query.subscription.test)(&event.summary.projects) {
+            let skipped = event.summary.id;
+            if used + format!("],\"cursor\":{skipped}}}").len() > budget { break; }
+            next = skipped;
+            continue;
+        }
         used += serialize::event(event).len();
         if end != 0usize { used += 1usize; }
         let id = event.summary.id;
         if used + format!("],\"cursor\":{id}}}").len() > budget { break; }
+        selected.push(event);
         end += 1usize;
         next = id;
     }
-    if end == 0usize && !events.is_empty() { return None; }
+    if next == query.after && !events.is_empty() { return None; }
     let mut out = String::from("{\"events\":[");
     let mut comma = "";
-    for event in &events[..end] {
+    for event in selected {
         out.push_str(comma);
         out.push_str(&serialize::event(event));
         comma = ",";
@@ -76,7 +87,12 @@ pub fn respond(store: &Store, text: &str) -> Answer {
         return Answer::Error(404u16);
     }
     let events = borrow(store, query.after);
-    match page(&events, query.after, query.budget) {
+    if query.subscription.filtered {
+        for event in &events {
+            if event.summary.projects.is_empty() { return Answer::Error(404u16); }
+        }
+    }
+    match page(&events, &query) {
         Some(body) => Answer::Json(body),
         None => Answer::Error(400u16),
     }

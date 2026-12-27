@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 15 for snapshots, routing, comparison, publication,
+stage number from 1 to 16 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 15
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 16
 ```
 
 ## Snapshot
@@ -326,3 +326,10 @@ eviction. Supply the returned cursor to continue. A current cursor
 returns an empty array. A position requiring reset returns 404.
 The 1–262144 byte budget includes all UTF-8 JSON bytes. Malformed
 queries and budgets too small for any complete answer return 400.
+
+Add `&projects=core,tools` to select builds containing at least one
+listed project. Supply one to eight distinct project tokens. The page
+contains whole matching builds. The cursor advances through skipped
+builds, even with no deliveries. To reconsider them after changing a
+filter, replay from the earlier cursor. A summary restored without
+project membership causes a filtered request spanning it to return 404.
