@@ -1,0 +1,27 @@
+use crate::checksum;
+
+const BLOCK: usize = 65535;
+
+/// Each stored block starts on a byte boundary. BFINAL occupies bit zero,
+/// BTYPE and the alignment padding are zero. LEN and NLEN are little endian.
+fn stored(out: &mut Vec<u8>, data: &[u8], last: bool) {
+    let len = data.len() as u16;
+    out.push(last as u8);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(data);
+}
+
+pub fn wrap(rows: &[u8]) -> Vec<u8> {
+    // Even an empty stream would need a final block. Valid layouts have rows.
+    let mut stream = Vec::with_capacity(rows.len() + 16);
+    stream.extend_from_slice(&[0x78u8, 0x01u8]);
+    let mut at = 0;
+    while rows.len() - at > BLOCK {
+        stored(&mut stream, &rows[at..at + BLOCK], false);
+        at += BLOCK;
+    }
+    stored(&mut stream, &rows[at..], true);
+    stream.extend_from_slice(&checksum::adler(rows).to_be_bytes());
+    stream
+}

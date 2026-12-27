@@ -1,0 +1,48 @@
+//! PNG Stream. The entry alone owns the process streams.
+mod checksum;
+mod command;
+mod encode;
+mod error;
+mod raw;
+mod scanlines;
+mod zlib;
+
+use error::{Error, fail};
+use raw::MAX_INPUT;
+
+fn read(input: &mut Stdin) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        // At the limit, read just enough to distinguish EOF from excess input.
+        let room = MAX_INPUT - bytes.len();
+        let want = (room + 1).min(block.len());
+        let Ok(count) = input.read(&mut block[..want]) else {
+            return Err(fail("input.read", bytes.len()));
+        };
+        if count == 0 {
+            return Ok(bytes);
+        }
+        if count > room {
+            return Err(fail("input.limit", MAX_INPUT));
+        }
+        bytes.extend_from_slice(&block[..count]);
+    }
+}
+
+fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
+    let task = command::parse(args)?;
+    let bytes = read(input)?;
+    command::execute(task, &bytes)
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
+            mut errors: Stderr, mut status: ExitStatus, threads: Threads) {
+    match run(&args.args(), &mut input) {
+        Ok(data) => out.write(&data),
+        Err(error) => {
+            errors.write(format!("{} {}\n", error.operation, error.position).as_bytes());
+            status.set_status(1);
+        }
+    }
+}

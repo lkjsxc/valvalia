@@ -1,0 +1,44 @@
+use crate::error::{Error, fail};
+use crate::raw::Layout;
+use crate::{encode, scanlines};
+
+pub enum Command {
+    Encode(Layout),
+}
+
+fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Err(fail("argument.number", index));
+    };
+    match text.parse::<usize>() {
+        Ok(value) => Ok(value),
+        Err(_) => Err(fail("argument.number", index)),
+    }
+}
+
+pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
+    if args.len() == 4 && args[0].as_slice() == b"encode" {
+        let stride = if args[1].as_slice() == b"rgb" {
+            3
+        } else if args[1].as_slice() == b"rgba" {
+            4
+        } else {
+            return Err(fail("argument.mode", 1));
+        };
+        let width = number(&args[2], 2)?;
+        let height = number(&args[3], 3)?;
+        return Ok(Command::Encode(Layout::new(width, height, stride)?));
+    }
+    Err(fail("arguments", args.len()))
+}
+
+#[authority()]
+pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    match task {
+        Command::Encode(layout) => {
+            layout.validate(bytes)?;
+            let rows = scanlines::plain(layout, bytes);
+            Ok(encode::file(layout, &rows))
+        }
+    }
+}

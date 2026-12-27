@@ -1,0 +1,12 @@
+use crate::raw::Layout;
+
+/// Filter zero leaves every channel, including transparent RGB, untouched.
+pub fn plain(layout: Layout, samples: &[u8]) -> Vec<u8> {
+    let mut rows = Vec::with_capacity(layout.filtered);
+    for y in 0..layout.height {
+        let start = y * layout.row;
+        rows.push(0u8);
+        rows.extend_from_slice(&samples[start..start + layout.row]);
+    }
+    rows
+}
