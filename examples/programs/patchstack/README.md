@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 14
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 15
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -333,7 +333,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–14 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–15 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -387,3 +387,13 @@ This assumes a trusted builder and private files. It detects accidental
 changes and provides no sender authentication. Checkpoint 14 reports
 one fresh process per lookup, including engine startup and warm filesystem
 caches. These measurements alone cannot establish a speed advantage.
+
+### Review one path
+
+`audit BRANCH TIP PATH` requires the named current tip and compares one
+exact path after the same bounded read-only walk. Counts and edits cover
+only that path. A path absent on both sides contributes zero to every
+count. Missing a tracked empty file produces a remove with a create as
+its inverse. The stage 15 mutation substitutes an empty file for a
+missing directory entry and must incorrectly report one equal file.
+Use the ordinary commit with the same expected tip to accept a batch.

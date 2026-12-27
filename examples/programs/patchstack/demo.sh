@@ -66,3 +66,6 @@ cat "$work/audit"
 
 printf 'index\n' | run_stack imported | grep -qx 'indexed 7'
 printf 'indexed 3\n' | run_stack imported | cmp - "$work/picked"
+
+printf 'audit topic 6 note\n' | run_stack imported > "$work/one"
+grep -qx 'missing note 4' "$work/one"

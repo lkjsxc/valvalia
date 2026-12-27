@@ -151,6 +151,9 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
     if pos != request.len() {
         return Err(at("tail", pos));
     }
+    if words.len() == 4 && words[0] == "audit" {
+        return audit::single(&history, source, &words);
+    }
     if words.len() == 2 && words[0] == "audit" {
         return audit::inspect(&history, source, &words[1]);
     }

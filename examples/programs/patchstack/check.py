@@ -1228,10 +1228,66 @@ class Test:
         self.expect(b"indexed 3\n", archive({"f": b"now", "new": b""}))
 
 
+    def stage15(self):
+        unchanged = b"audit 0 1 0 0 0\npatch 0\ninverse 0\n"
+        drop = record("remove", "k")
+        restore = record("create", "k")
+        missing = (b"audit 0 0 1 0 0\nmissing k 0\n"
+                   + f"patch {len(drop)}\n".encode() + drop
+                   + f"inverse {len(restore)}\n".encode() + restore)
+
+        def audit():
+            model = Oracle(self, {"k": b"", "other": b"original"})
+            (self.source / "other").write_bytes(b"dirty")
+            before = walk(self.store)
+            self.expect(b"audit main 0 k\n", unchanged)
+            (self.source / "k").unlink()
+            actual = self.run(b"audit main 0 k\n")
+            assert before == walk(self.store) and walk(self.source) == {"other": b"dirty"}
+            print(self.engine, "absent empty", actual, "oracle", actual == missing, flush=True)
+            if actual != missing:
+                raise AssertionError(actual)
+            self.count += 1
+            return model
+
+        model = audit()
+        model.change("take", "main", {"other": b"original"}, drop)
+        self.expect(b"inverse 1\n", restore)
+        before = walk(self.store)
+        self.expect(b"audit main 0 k\n", b"error stale 1\n")
+        self.expect(b"commit main 0 old\n" + drop, b"error stale 1\n")
+        self.expect(b"audit main 1 ../k\n", b"error path 0\n")
+        self.expect(b"audit main 1 k\n", b"audit 1 0 0 0 0\npatch 0\ninverse 0\n")
+        assert before == walk(self.store)
+        model.change("restore", "main", model.trees[0], restore)
+        model.reopened()
+        clone = self.root / "audit-mutant"
+        clone.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, clone)
+        target = clone / "audit.vva"
+        anchor = "None => Vec::new(),\n    };\n    review(id, &expected"
+        text = target.read_text()
+        assert text.count(anchor) == 1
+        target.write_text(text.replace(anchor, anchor.replace("Vec::new()",
+                          "vec![crate::objects::entry(name.to_string(), Vec::new())]")))
+        original = self.ir
+        self.ir = emit(clone)
+        try:
+            audit()
+        except AssertionError as mismatch:
+            assert mismatch.args == (unchanged,), mismatch
+            self.count += 1
+        else:
+            raise AssertionError("missing path mutation survived")
+        finally:
+            self.ir = original
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 15), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 16), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
