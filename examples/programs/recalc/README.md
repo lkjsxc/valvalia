@@ -495,3 +495,13 @@ printf 'IMPORT,2\nbolt,5\nnut,4\nCOMPAREFILE,deliveries.csv,A1:B2\n' |
 
 The nut count differs by one. The two bolt deliveries match the five
 declared units.
+
+## Focused checks
+
+Replace `--through 28` with `--stage 29` to exercise selection alone.
+Use exactly one option. Each focused run adds first:03 (arithmetic),
+first:11 (53 columns) and first:04 (unfinished sum), numbered from one.
+The full run includes every earlier case and control once. Counts include
+one ID per multi-step control. Record counts include only comparisons
+that return a line count. Checkpoint 29 verifies the sample against the
+original generator and proves that omission of first:04 fails accounting.

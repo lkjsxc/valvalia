@@ -1771,61 +1771,112 @@ def check_file(ir, engine):
         print(f"{engine} external 320-cell ledger, empty file, row 161, overflow at row 129, live undo")
 
 
+# Case IDs are the original generator name and one-based yield number.
+# Freeze the old population independently of the generators' current lengths.
+GENERATORS = [
+    (1, first, 13), (2, second, 3), (3, third, 4), (4, fourth, 18), (4, limits, 2),
+    (5, fifth, 4), (6, sixth, 3), (7, seventh, 2), (8, eighth, 2), (9, ninth, 1),
+    (10, tenth, 1), (11, eleventh, 2), (12, twelfth, 2), (13, thirteenth, 2),
+    (14, fourteenth, 4), (15, fifteenth, 3), (16, stage16, 2), (17, stage17, 2),
+    (18, stage18, 2), (19, stage19, 2), (20, stage20, 6), (21, stage21, 1),
+    (22, stage22, 3), (23, stage23, 1), (24, stage24, 1), (25, stage25, 1),
+    (26, stage26, 2), (27, stage27, 2), (28, stage28, 2),
+]
+SAMPLE = ("first:03", "first:11", "first:04")
+
+
+def sample():
+    return [("IMPORT,1\n=1+2*3-8/4/2,= - -2,=CLAMP(501)\nCSV,A1:C1\n", "OK,0\n6,2,100\n"),
+            (f"IMPORT,1\n{','*52}\n", "ERR,WIDTH\n"),
+            ("IMPORT,1\n=1+\n", "ERR,PARSE,A1,3\n")]
+
+
+def account(expected, completed):
+    assert len(completed) == len(set(completed)), "duplicate ID"
+    assert expected == set(completed), (expected - set(completed), set(completed) - expected)
+
+
+def inventory(stages):
+    cases = {f"{gen.__name__}:{n:02}" for stage, gen, size in GENERATORS
+             if stage in stages for n in range(1, size + 1)}
+    return cases | {fn.__name__ for stage, fn in CONTROLS if stage in stages}
+
+
+def selection(ir, engine):
+    old = inventory(range(1, 29))
+    assert len(old) == 93 + 19
+    assert inventory(range(1, LAST + 1)) == old | {fn.__name__ for n, fn in CONTROLS if n >= 29}
+    before = list(first())
+    assert sample() == [before[i-1] for i in (3, 11, 4)]
+    try:
+        account(set(SAMPLE), SAMPLE[:-1])
+    except AssertionError as exc:
+        assert exc.args[0] == ({"first:04"}, set())
+    else:
+        raise AssertionError("missed omission")
+    for n in range(1, LAST + 1):
+        assert inventory(range(1, n+1)) == inventory(range(1, n)) | inventory([n])
+    print("inventory and deliberate omission checked")
+
+
+CONTROLS = [
+    (1, brand), (2, mutation), (4, history_runs), (6, movement), (8, named_brand),
+    (9, recovery), (10, peer_export), (12, paired_width), (16, adjacency),
+    (17, subtotal_brand), (19, restore_rules), (20, paired_summary), (21, ledgers),
+    (23, competing), (24, power), (25, closed), (26, reverse_control),
+    (27, feed_control), (28, check_file), (29, selection),
+]
+LAST = 29
+
+
+def batches(stages, focused):
+    if focused and 1 not in stages:
+        yield list(zip(SAMPLE, sample()))
+    for stage, gen, size in GENERATORS:
+        if stage not in stages:
+            continue
+        items = [(f"{gen.__name__}:{i:02}", case) for i, case in enumerate(gen(), 1)]
+        width = 5 if stage <= 3 else size if gen in (
+            fourth, sixth, seventh, eighth, eleventh, twelfth, thirteenth, fourteenth,
+            fifteenth, stage16, stage18, stage20, stage22, stage26) else 1
+        for start in range(0, len(items), width):
+            yield items[start:start+width]
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 29), required=True)
+    mode = cli.add_mutually_exclusive_group(required=True)
+    for flag in ("--stage", "--through"):
+        mode.add_argument(flag, type=int, choices=range(1, LAST + 1))
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
-    cases = []
+    stages = [args.stage] if args.stage else range(1, args.through + 1)
+    scope = f"{args.engine} stage {args.stage}" if args.stage else f"{args.engine} through {args.through}"
+    expected = inventory(stages) | set(SAMPLE)
+    completed = []
     count = 0
-    completed = 0
-    scope = f"{args.engine} through {args.through}"
     try:
-        initial = [first, second, third]
-        for generate in initial[:args.through]:
-            cases.extend(generate())
-        batches = [cases[i:i+5] for i in range(0, len(cases), 5)]
-        if args.through >= 4:
-            extra = list(fourth())
-            cases.extend(extra)
-            batches.append(extra)
-        generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25, stage26, stage27, stage28]
-        for generate in generators[:max(0, args.through - 3)]:
-            # Share one startup for a sequence of small resetting imports.
-            # Keep separate roots for file cases and process-local state.
-            group = list(generate())
-            cases.extend(group)
-            if generate in (sixth, seventh, eighth, eleventh, twelfth, thirteenth,
-                            fourteenth, fifteenth, stage16, stage18, stage20, stage22, stage26):
-                batches.append(group)
-            else:
-                batches.extend([case] for case in group)
         TARGET.mkdir(exist_ok=True, parents=True)
         ir = emit(HERE, "recalc")
-        for batch in batches:
-            count += compare(ir, args.engine, batch)
-            completed += len(batch)
-        if args.through >= 4:
-            count += history_runs(ir, args.engine)
-        if args.through >= 8:
-            named_brand(args.engine)
-        for stage, control in [(2, mutation), (6, movement), (9, recovery),
-                               (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
-                               (20, paired_summary), (21, ledgers), (23, competing),
-                               (24, power), (25, closed), (26, reverse_control), (27, feed_control),
-                               (28, check_file)]:
-            if args.through >= stage:
-                control(ir, args.engine)
-        brand(args.engine)
-        assert completed == len(cases) and count > 0
+        for batch in batches(stages, args.stage):
+            count += compare(ir, args.engine, [pair for _, pair in batch])
+            completed.extend(key for key, _ in batch)
+        for stage, fn in CONTROLS:
+            if stage in stages:
+                if fn in (brand, named_brand):
+                    fn(args.engine)
+                else:
+                    count += fn(ir, args.engine) or 0
+                completed.append(fn.__name__)
+        account(expected, completed)
+        assert count > 0
     except Exception as exc:
-        print(f"FAILED {scope}, {completed}/{len(cases)} cases, {count} records, "
-              f"{type(exc).__name__} {str(exc)[:300]!r}", flush=True)
+        print(f"FAILED {scope}, {len(completed)}/{len(expected)} IDs, {count} records, "
+              f"pending {sorted(expected - set(completed))}, {type(exc).__name__} {str(exc)[:500]!r}", flush=True)
         raise
-    print(f"PASS {scope}, {completed}/{len(cases)} cases, {count} records, all controls, complete")
+    print(f"PASS {scope}, {len(completed)}/{len(expected)} IDs, {count} counted records, complete")
 
 
 if __name__ == "__main__":
