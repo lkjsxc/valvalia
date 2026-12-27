@@ -79,7 +79,8 @@ fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
     file.sync().map_err(|_| fault("sync", 0))
 }
 
-pub fn publish(work: &mut Directory, current: usize, outputs: &[Artifact]) -> Result<usize, Fault> {
+pub fn publish(work: &mut Directory, current: usize, outputs: &[Artifact],
+               history: Option<&str>) -> Result<usize, Fault> {
     let next = allocate(work, current)?;
     crate::retention::reserve(work, current)?;
     let claim = format!("claim{}", next);
@@ -91,6 +92,8 @@ pub fn publish(work: &mut Directory, current: usize, outputs: &[Artifact]) -> Re
         write(&mut tree, item.name.as_str(), &item.bytes)?;
         write(&mut cache, item.target.as_str(), &item.record)?;
     }
+    // @ is outside the target namespace. Its lifetime follows the cache.
+    if let Some(log) = history { write(&mut cache, "@", log.as_bytes())?; }
     tree.sync().map_err(|_| fault("sync", 0))?;
     cache.sync().map_err(|_| fault("sync", 0))?;
     write(work, format!("sealed{}", next).as_str(), &encoded(next))?;

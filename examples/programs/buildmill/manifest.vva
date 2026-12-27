@@ -96,9 +96,9 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
     let head = rows.next().ok_or(fault("command", 0))?;
     let mut words = head.split_ascii_whitespace();
     let mode = words.next();
-    let why = mode == Some("why");
+    let why = mode == Some("why") || mode == Some("resume");
     let dry = match mode {
-        Some("build") => false,
+        Some("build") | Some("resume") => false,
         Some("why") => true,
         Some("dry") => true,
         _ => return Err(fault("command", 0)),

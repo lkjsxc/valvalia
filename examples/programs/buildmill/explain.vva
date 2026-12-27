@@ -20,6 +20,10 @@ impl Trace {
         self.text.push_str(format!("{} {} {}\n", action, name, reason).as_str());
     }
 
+    pub fn history(&self) -> Option<&str> {
+        if self.why { Some(self.text.as_str()) } else { None }
+    }
+
     pub fn complete(mut self, generation: usize) -> String {
         self.text.push_str(format!("generation {}\n", generation).as_str());
         self.text

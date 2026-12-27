@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 13
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 13
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 14
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 14
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -265,3 +265,16 @@ A removed trailing input is identified by its old zero-based index.
 A recipe, option or output-name change already has a direct reason.
 Detailed explanations reopen mismatching records under the writer lock.
 They never publish a generation.
+
+## Resuming a watched build
+
+Use [this manifest](fixtures/resume) as build.mill with a file named seed.
+The resume command publishes with the same first-cause paths as why.
+The cache records retain exact ordered inputs and discovered dependencies.
+A published resume generation also stores the decision lines and paths
+in cacheN/@, outside the target namespace. Read it under a pin. Exact hits
+leave this last publication history alone. On restart send LF again.
+Each tick rechecks the files against the selected records. A replacement
+from xy to xz changes the copy, both branches and their join exactly once.
+The checker also runs a scratch length-only comparison against the same
+cold oracle and requires a stale xy,xy result.

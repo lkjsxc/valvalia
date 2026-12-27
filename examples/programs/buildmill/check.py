@@ -577,6 +577,66 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def resume(self):
+        manifest = (HERE / "fixtures/resume").read_text()
+        self.put("build.mill", manifest.encode())
+        scratch = self.root / "length"
+        scratch.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, scratch / source.name)
+        record = scratch / "record.vva"
+        old = "entry.ordered != key.ordered.as_slice()"
+        assert record.read_text().count(old) == 1
+        record.write_text(record.read_text().replace(old, "entry.ordered.len() != key.ordered.len()"))
+        direct = self.root / "resume"
+        direct.mkdir()
+        honest = emit(HERE / "watch.vva", direct)
+        mutant = emit(scratch / "watch.vva", scratch)
+        order = ["base", "left", "right", "top"]
+        hits = "".join(f"hit {name} exact\n" for name in order)
+        paths = ["base -> seed", "left -> base -> seed", "right -> base -> seed",
+                 "top -> right -> base -> seed"]
+        rebuild = "".join(f"run {name} inputs\npath {path}\n" for name, path in zip(order, paths))
+
+        def sample(program):
+            return command("run", program, "--engine", self.engine,
+                           "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                           "--grant", "input", "--grant", "out", data=b"\n").decode()
+
+        for program in (honest, mutant):
+            self.reset()
+            self.put("seed", b"xy")
+            cold = "".join(f"run {name} cold\n" for name in order)
+            assert sample(program) == cold + "generation 1\n"
+            assert (self.active("cache") / "@").read_text() == cold
+            original = snapshot(self.active("files"))
+            assert original == clean(manifest, snapshot(self.src))[1]
+            before = snapshot(self.work)
+            assert sample(program) == hits + "generation 1\n"
+            assert snapshot(self.work) == before
+            self.count += 1
+
+            self.put("next", b"xz")
+            (self.src / "next").replace(self.src / "seed")
+            log = sample(program)
+            actual = snapshot(self.active("files"))
+            expected = clean(manifest, snapshot(self.src))[1]
+            if program == honest:
+                assert log == rebuild + "generation 2\n", log
+                assert (self.active("cache") / "@").read_text() == rebuild
+                assert actual == expected
+                assert sample(program) == hits + "generation 2\n"
+                self.reset()
+                assert sample(program) == cold + "generation 1\n"
+                assert snapshot(self.active("files")) == actual
+            else:
+                assert log == hits + "generation 1\n" and actual == original
+                assert actual != expected and actual["b"] == b"xy" and expected["b"] == b"xz"
+                assert actual["final"] == b"xy,xy" and expected["final"] == b"xz,xz"
+                print("same-size mutant kept xy,xy instead of xz,xz after unchanged xy hit")
+            self.count += 1
+        self.reset()
+
     def recovery(self):
         self.reset()
         text = "build *\na result copy - data\n"
@@ -868,9 +928,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 14))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 15))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -878,6 +938,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 14:
+                suite.resume()
             if args.through >= 13:
                 suite.recovery()
             if args.through >= 12:

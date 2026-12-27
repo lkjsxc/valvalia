@@ -154,7 +154,7 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
         current
     } else {
-        publish(work, current, &staged)?
+        publish(work, current, &staged, trace.history())?
     };
     drop(writer);
     Ok(trace.complete(generation))

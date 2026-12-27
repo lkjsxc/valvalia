@@ -35,7 +35,9 @@ pub fn exact_set(work: &mut Directory, current: usize, count: usize) -> bool {
         let path = format!("{}{}", prefix, current);
         let Ok(mut dir) = work.open_directory(path.as_str()) else { return false; };
         let Ok(entries) = dir.list() else { return false; };
-        if entries.len() != count { return false; }
+        let history = prefix == "cache" && entries.iter().any(|raw| raw.as_slice() == b"@");
+        let expected = if history { count + 1 } else { count };
+        if entries.len() != expected { return false; }
     }
     true
 }
