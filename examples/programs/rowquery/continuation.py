@@ -306,3 +306,37 @@ pub fn main(mut args: Arguments) -> usize {
         result = command("run", program, "--engine", engine, "--grant", f"tables={s.root/name}",
                          "--grant", "out", "--grant", "threads=1")
         assert result == expected
+
+
+def ties(here, s, engine, command, emit, wire):
+    from advanced import publish
+    catalog = s.root / "three"
+    catalog.mkdir()
+    data = [(i, 1, 0 if i == 0 else 9 if i in (10, 21, 32) else 3,
+             None if i % 4 == 0 else i-5) for i in range(33)]
+    s.dataset("triple", T=("id:i64 k:i64 score:i64 v:i64", data))
+    shutil.copytree(s.root / "triple", catalog / "tie")
+    publish(catalog, "tie")
+    sql = ("select id,score,rank() over w as place,sum(v) over w as total from T "
+           "window w as (partition by k order by score rows between 2 preceding and current row) "
+           "qualify rank() over w <= 2 order by score limit 9")
+    oracle = ("select * from (select id,score,rank() over (partition by k order by score) as place,"
+              "sum(v) over (partition by k order by score,id rows between 2 preceding and current row) "
+              "from T) where place<=2 order by score,id")
+    expected = [tuple(map(wire, row)) for row in s.db["triple"].execute(oracle)]
+    assert len(expected) == 30 and all(row[2] == "i2" for row in expected[1:])
+    program = emit(here / "spill.vva", s.root / "triple.vvair")
+    query = "@three\tpage-scan\t"+sql
+    request = query
+    for start in range(0, len(expected), 9):
+        [(cols, rows, meta)] = frames(invoke(command, program, engine, s.root, [request], 11))
+        assert cols == ["id", "score", "place", "total"] and rows == expected[start:start+9], rows
+        assert meta["window_runs"] == meta["runs"] == "3" and meta["frame_peak"] == "3"
+        if start+9 < len(expected):
+            # The cursor ordinal is in the qualified relation in input order.
+            token = f"+{start+8}:9:three/tie4:scan0:{len(sql)}:{sql}"
+            assert meta["next"] == token, meta
+            request = query+"\t"+token
+        else:
+            assert "next" not in meta
+    print("complete 30/30 top rows, 29 tied over three runs, four pages and three exact cursors")

@@ -515,3 +515,8 @@ The [frame width](span.vva) operation requires ordered endpoints and
 ensures the length excludes the end. Checkpoint 35 exercises an empty
 span, reversed endpoints and an inclusive-end implementation. Unsorted
 input returns an ordinary order error before the parallel call.
+
+Checkpoint 36 projects `rank() over w`. Ties compare only the window
+keys. Stable input position orders peers for ROWS and output. The
+fixture cuts three times inside one rank across three external runs,
+including NULL contributions and the final short page.

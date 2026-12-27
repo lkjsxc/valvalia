@@ -58,15 +58,15 @@ impl Stream {
             counts.frame_peak = counts.frame_peak.max(self.frame.items.len());
         }
         self.number += 1;
-        if plan.top != 0 {
-            if self.number == 1 || crate::order::compare(row, &rows[self.prev], &plan.window) != 0 {
-                self.rank = self.number;
-            }
-            self.values.selected[id] = self.rank <= plan.top;
+        if self.number == 1 || crate::order::compare(row, &rows[self.prev], &plan.window) != 0 {
+            self.rank = self.number;
         }
+        self.values.selected[id] = plan.top == 0 || self.rank <= plan.top;
         for i in 0..plan.reduction.measures.len() {
             let m = &plan.reduction.measures[i];
-            if m.function == NUMBER {
+            if m.function == crate::parse::RANK {
+                self.values.cells[id].push(value::integer(self.rank as i64));
+            } else if m.function == NUMBER {
                 self.values.cells[id].push(value::integer(self.number as i64));
             } else {
                 let mut sum = Sum { at: m.at };
