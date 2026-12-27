@@ -16,6 +16,18 @@ pub trait Deref {
 pub trait DerefMut: Deref {
     fn deref_mut(&mut self) -> &mut Self::Target;
 }
+// A reference reaches what it refers to, so `&x` fits `P: Deref<Target = X>`.
+impl<'a, T: ?Sized> Deref for &'a T {
+    type Target = T;
+    fn deref(&self) -> &T { &**self }
+}
+impl<'a, T: ?Sized> Deref for &'a mut T {
+    type Target = T;
+    fn deref(&self) -> &T { &**self }
+}
+impl<'a, T: ?Sized> DerefMut for &'a mut T {
+    fn deref_mut(&mut self) -> &mut T { &mut **self }
+}
 impl<T> Deref for Vec<T> {
     type Target = [T];
     fn deref(&self) -> &[T] { self.as_slice() }
