@@ -2027,8 +2027,8 @@ the rows [tell the element](../tests/conformance/method_forms/concat_rows_bound.
 references, an implementation for `&T` whose bound `T` fails
 [leaves the call to the next one](../tests/conformance/method_forms/reference_unmet.vva). A reference meets
 [the bounds that the library gives it](../tests/conformance/method_forms/reference_library_bound.vva), such as
-`Display`. Rust also gives `&i32` the operators of `i32`. The library lacks them, so a call that
-needs one [is refused](../tests/conformance/method_forms/reject_reference_operator.vva). Of several
+`Display` and [the operators of numbers](../tests/conformance/method_forms/reference_operator.vva), which take
+[borrowed numbers and any shift count](../tests/conformance/operator_traits/borrowed_numbers.vva). Of several
 implementations that match a receiver, [the bounds on its parts](../tests/conformance/method_forms/bounds_choose.vva)
 can leave one. An implementation with an argument that nothing tells
 [still counts](../tests/conformance/method_forms/reject_open_argument.vva), also
