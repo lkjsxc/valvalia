@@ -1193,10 +1193,33 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 14
 
 
+    def stage15(self):
+        subprocess.run([COMPILER, "run", checked_ir(HERE / "fixtures/family.vva"),
+                        "--engine", self.engine], check=True, timeout=90)
+        self.results += 1
+        src, base = self.pack({"a": b"abc"})
+        src, base = self.compact(src, base, 8, [])
+        src, model = self.edit(src, base, "truncate a 2310", "snapshot old",
+                               "write a 256 00", "write a 2309 41")
+        self.invoke(src, "compare old live a 0 0", b"")
+        self.invoke(src, "compare old live a 2309 2", b"error range 2309 0\n")
+        rows = ["1 255 data data same", "256 256 hole data same"]
+        rows += [f"{i*256} 256 hole hole same" for i in range(2, 9)]
+        rows += ["2304 6 hole data different"]
+        self.invoke(src, "compare old live a 1 2309", ("\n".join(rows) + "\n").encode())
+        (src / "reference").write_bytes(model.live.data[1])
+        self.invoke(src, "dense live a", b"equal 2310 7\n")
+        self.invoke(src, "dense old a", b"error dense-page 9 0\n")
+        (src / "reference").write_bytes(b"")
+        self.invoke(src, "dense live a", b"error dense-length 2310 0\n")
+        self.verify_roots(src, model)
+        self.completed = 15
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 15), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 16), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

@@ -389,6 +389,17 @@ on a validation error. A separate scratch program changes just the first
 reference. A shared second root then reads `!hare` instead of `share`
 even though a private repair still works.
 
+## Comparing extents
+
+`compare LEFT RIGHT PATH START COUNT` reads the same interval in two roots.
+Each row gives byte offset, length, each side's allocation kind and byte
+equality. A hole and a stored zero page compare equal as bytes.
+`dense ROOT PATH` compares against the exact file `reference` in source,
+reporting length and number of holes on equality. The [page family](reader.vva)
+selects borrowed bytes or a borrowed range with its allocation flag.
+The [lifetime fixture](fixtures/family.vva) keeps the dense reader alive
+while its slices are used.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -396,10 +407,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 14.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 15.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 14
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 15
 done
 ```

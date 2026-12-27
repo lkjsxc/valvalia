@@ -5,3 +5,18 @@ pub trait Reader<K> {
 pub fn read<R: Reader<usize>>(reader: &R, key: usize) -> &[u8] {
     reader.get_block(key)
 }
+
+// The range producer chooses what a page means. Dense readers expose
+// physical bytes. Sparse readers can distinguish absence from zero data.
+pub trait Family {
+    type Extent;
+    fn extent(&self, page: usize) -> Self::Extent;
+}
+
+pub fn project<F: Family>(family: &F, count: usize) -> Vec<F::Extent> {
+    (0..count).map(|index| family.extent(index)).collect()
+}
+
+pub fn equal(a: &[u8], b: &[u8]) -> bool {
+    a == b
+}

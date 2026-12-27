@@ -1,3 +1,4 @@
+mod compare;
 mod mend;
 mod scrub;
 mod change;
@@ -120,6 +121,14 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "compare" && words.len() == 6 {
+        return compare::ranges(&image.catalog, &store, &words[1..]);
+    }
+    if words[0] == "dense" && words.len() == 3 {
+        let mut file = io(source.open("reference"), "reference")?;
+        let bytes = import::read_file(&mut file, LIMIT)?;
+        return compare::dense(&image.catalog, &store, words[1], words[2], &bytes);
+    }
     if words[0] == "changes" && words.len() == 3 {
         return change::send(&image.catalog, &store, words[1], words[2]);
     }
