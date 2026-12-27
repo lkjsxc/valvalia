@@ -201,13 +201,15 @@ after changing only the last input.
 
 ## Exact palette
 
-`indexed` maps expanded 8-bit pixels to the first occurrence of each
+`indexed [LIMIT]` maps expanded 8-bit pixels to the first occurrence of each
 RGBA tuple. RGB gets opaque alpha. Hidden colors and alpha differences
 remain distinct. The [writer](indexed.vva) emits the smallest legal
 1/2/4/8-bit depth, zero padding and filter zero. It omits trailing opaque
 alpha bytes and chooses fixed or stored compression. A 257th distinct
 color reports its zero-based pixel index. Depth 16 is refused to avoid
 silently changing precision.
+Stage 15 permits a smaller palette limit (1..256, default 256). The first
+new color beyond it fails at its pixel position, without quantization.
 
 ## Cropping
 
@@ -245,8 +247,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 14 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 14 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 15 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 15 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,

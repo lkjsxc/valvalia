@@ -1216,11 +1216,35 @@ def typed_rows(run):
             yield f"all predictors, adjacent rows {depth=} {color=}"
 
 
+def palette_limits(run):
+    for n in (1, 2, 3, 16, 17, 256, 257):
+        colors = [struct.pack(">I", (j << 8) | (0 if j % 3 else 99)) for j in range(n)]
+        count = (n + 16)//17*17
+        raw = b"".join(colors[j % n] for j in range(count))
+        png = source(17, count//17, 6, 8, force(raw, 68, 4, [4]*(count//17)))
+        if n == 257:
+            run(png, "indexed", 256, error="indexed.colors 256")
+        else:
+            result = run(png, "indexed", n)
+            assert pillow(result, "RGBA") == raw
+            parts = {tag: data for _, tag, data in unpack(result)}
+            table = parts[b"PLTE"]
+            alpha = parts[b"tRNS"].ljust(n, b"\xff")
+            assert [table[i:i+3]+alpha[i//3:i//3+1] for i in range(0, len(table), 3)] == colors
+            if n > 1:
+                run(png, "indexed", n-1, error=f"indexed.colors {n-1}")
+        yield f"palette limit {n}"
+    for n in [0, 257]:
+        run(b"", "indexed", n, error=f"indexed.limit {n}")
+        yield f"invalid palette limit {n}"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
           (regions, 8),
-          (typed_rows, 8)]
+          (typed_rows, 8),
+          (palette_limits, 9)]
 
 
 def main():

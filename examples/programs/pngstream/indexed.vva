@@ -22,14 +22,14 @@ impl Table {
         }
     }
 
-    fn index(&mut self, pixel: &[u8], position: usize) -> Result<u8, Error> {
+    fn index(&mut self, pixel: &[u8], position: usize, limit: usize) -> Result<u8, Error> {
         let opacity = if pixel.len() == 3 { 255 } else { pixel[3] };
         let key = u32::from_be_bytes([pixel[0], pixel[1], pixel[2], opacity]);
         if let Some(index) = self.colors.get(&key) {
             return Ok(*index);
         }
         let count = self.alpha.len();
-        if count == 256 {
+        if count == limit {
             return Err(fail("indexed.colors", position));
         }
         self.colors.insert(key, count as u8);
@@ -41,15 +41,14 @@ impl Table {
         Ok(count as u8)
     }
 
-    fn map(&mut self, frame: &Frame) -> Result<Vec<u8>, Error> {
+    fn map(&mut self, frame: &Frame, limit: usize) -> Result<Vec<u8>, Error> {
         let count = frame.layout.width * frame.layout.height;
         let stride = frame.layout.stride;
-        let mut indices = Vec::with_capacity(count);
-        for i in 0..count {
-            let pixel = &frame.pixels[i * stride..(i + 1) * stride];
-            indices.push(self.index(pixel, i)?);
-        }
-        Ok(indices)
+        frame.pixels.chunks_exact(stride).enumerate().try_fold(
+            Vec::with_capacity(count), |mut indices, (position, pixel)| {
+                indices.push(self.index(pixel, position, limit)?);
+                Ok(indices)
+            })
     }
 
     fn depth(&self) -> usize {
@@ -72,14 +71,14 @@ fn pack(layout: Layout, indices: &[u8]) -> Vec<u8> {
     rows
 }
 
-pub fn file(input: &[u8]) -> Result<Vec<u8>, Error> {
+pub fn file(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let image = decode::read(input, 0, false)?;
     let source = image.frame.layout;
     if source.depth != 8 {
         return Err(fail("indexed.depth", source.depth));
     }
     let mut table = Table::new();
-    let indices = table.map(&image.frame)?;
+    let indices = table.map(&image.frame, limit)?;
     let layout = Layout::source(source.width, source.height, 3, table.depth())?;
     let rows = pack(layout, &indices);
     let result = fixed::compress(&rows);
