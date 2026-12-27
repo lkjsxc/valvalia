@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 CORE = [
@@ -106,12 +107,45 @@ def cases(stage):
             yield ["wrap=[ok=", p, t], re.sub(p, lambda m: "[ok=" + m[0] + "]", t)
 
 
-def run(engine, stage):
+def grep_cases():
+    for engine in ["--sim", "--dfa"]:
+        for flags, p, files in [
+            ("n", "(?i)note", ["alpha.txt", "beta.txt"]),
+            ("c", "[0-9]+", ["alpha.txt", "beta.txt"]),
+            ("nv", "^N", ["alpha.txt"]),
+            ("no", "[0-9]+", ["alpha.txt", "beta.txt"]),
+            ("o", "1|123", ["beta.txt"]),
+            ("vc", "^$", ["alpha.txt"]),
+        ]:
+            expected = []
+            for name in files:
+                label = name + ":" if len(files) > 1 else ""
+                count = 0
+                for i, line in enumerate((HERE / "fixtures" / name).read_text().splitlines(), 1):
+                    if bool(re.search(p, line)) == ("v" in flags):
+                        continue
+                    count += 1
+                    if "c" in flags:
+                        continue
+                    prefix = label + (f"{i}:" if "n" in flags else "")
+                    if "o" in flags:
+                        while line:
+                            m = longest(p, line)
+                            if not m:
+                                break
+                            expected.append(prefix + m[0])
+                            line = line[m.end():]
+                    else:
+                        expected.append(prefix + line)
+                if "c" in flags:
+                    expected.append(label + str(count))
+            yield [engine, "-" + flags, p, *files], "".join(x + "\n" for x in expected).encode()
+
+
+def check(cmd, stage):
     rows = list(cases(stage))
-    cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),
-           "--engine", engine, "--grant", "args", "--grant", "out", "--"]
-    proc = subprocess.run(cmd + [s for args, _ in rows for s in args],
-                          stdout=subprocess.PIPE, timeout=45, check=True)
+    proc = subprocess.run(cmd + ["--table"] + [s for args, _ in rows for s in args],
+                          stdout=subprocess.PIPE, timeout=160, check=True)
     expected = "".join(answer + "\n" for _, answer in rows).encode()
     if proc.stdout != expected:
         lines = proc.stdout.decode().splitlines()
@@ -120,7 +154,27 @@ def run(engine, stage):
             if got != want:
                 raise AssertionError((i, args, want, got))
         raise AssertionError(proc.stdout[len(expected):])
-    print(f"{engine} through {stage} complete {len(rows)}/{len(rows)}")
+    count = len(rows)
+    if stage >= 9:
+        for args, answer in grep_cases():
+            got = subprocess.check_output(cmd + args, timeout=60)
+            if got != answer:
+                raise AssertionError((args, answer, got))
+            count += 1
+    return count
+
+
+def run(engine, stage):
+    cc = os.environ["VALVALIA_COMPILER"]
+    root = HERE.parents[2] / "target"
+    root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        ir = Path(temp) / "main.vvair"
+        subprocess.run([cc, "ir", HERE / "main.vva", "-o", ir], timeout=120, check=True)
+        cmd = [cc, "run", ir, "--engine", engine, "--grant", "args", "--grant", "out",
+               "--grant", "files=" + str(HERE / "fixtures"), "--"]
+        count = check(cmd, stage)
+    print(f"{engine} through {stage} complete {count}/{count}")
 
 
 if __name__ == "__main__":

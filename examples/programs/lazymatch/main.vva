@@ -1,3 +1,4 @@
+mod grep;
 mod replace;
 mod matcher;
 mod alphabet;
@@ -83,9 +84,16 @@ fn probe<M: matcher::Matcher>(p: &nfa::Program, engine: M, mode: &[u8], text: &[
     "-".to_string()
 }
 
-pub fn main(mut args: Arguments, mut out: Stdout) {
+pub fn main(mut args: Arguments, mut out: Stdout, mut files: ReadDirectory) {
     let argv = args.args();
-    for pair in argv.chunks_exact(3) {
+    if argv.is_empty() || argv[0] != b"--table" {
+        match grep::command(&argv, &mut files) {
+            Ok(bytes) => out.write(&bytes),
+            Err(reason) => out.write(format!("{}\n", reason).as_bytes()),
+        }
+        return;
+    }
+    for pair in argv[1..].chunks_exact(3) {
         let answer = execute(&pair[0], &pair[1], &pair[2]);
         out.write(answer.as_bytes());
         out.write(b"\n");
