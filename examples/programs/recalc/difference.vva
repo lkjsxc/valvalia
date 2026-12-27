@@ -1,0 +1,106 @@
+//! Compare the destinations of one transaction by stable sheet number and
+//! coordinate. A cell can change spellings or inputs without changing value.
+use crate::book::Book;
+use crate::expression::Value;
+use crate::{address, csv, export, ranges};
+
+struct Display {
+    tag: &'static str,
+    text: String,
+}
+
+pub struct Before {
+    id: usize,
+    value: Display,
+    raw: String,
+    deps: Vec<usize>,
+}
+
+pub struct Difference {
+    id: usize,
+    before: Display,
+    after: Display,
+    field: bool,
+    edges: bool,
+    value: bool,
+}
+
+fn display(book: &Book, id: usize) -> Display {
+    let value: Value = crate::reader::fetch(book, id);
+    Display {
+        tag: export::tag(value),
+        text: export::displayed(book, id, value),
+    }
+}
+
+pub fn capture(book: &Book, ids: &[usize]) -> Vec<Before> {
+    let mut rows = Vec::new();
+    for key in ids {
+        let id = *key;
+        let raw: String = crate::reader::fetch(book, id);
+        let deps = match book.cell(id) {
+            Some(cell) => cell.deps.clone(),
+            None => Vec::new(),
+        };
+        rows.push(Before { id, value: display(book, id), raw, deps });
+    }
+    rows
+}
+
+pub fn compare(book: &Book, rows: Vec<Before>) -> Vec<Difference> {
+    let mut changes = Vec::new();
+    for before in rows {
+        let id = before.id;
+        let after = display(book, id);
+        let value = before.value.tag != after.tag || before.value.text != after.text;
+        let (field, edges) = match book.cell(id) {
+            Some(cell) => (cell.raw != before.raw, cell.deps != before.deps),
+            None => (!before.raw.is_empty(), !before.deps.is_empty()),
+        };
+        if value || field || edges {
+            changes.push(Difference { id, before: before.value, after, field, edges, value });
+        }
+    }
+    changes.sort_by_key(|change| change.id);
+    changes
+}
+
+pub fn rebuild(old: &Book, next: &Book) -> Vec<Difference> {
+    let mut ids = Vec::new();
+    for page in &old.pages {
+        for cell in page { ids.push(cell.id); }
+    }
+    for page in &next.pages {
+        for cell in page {
+            if old.cell(cell.id).is_none() { ids.push(cell.id); }
+        }
+    }
+    compare(next, capture(old, &ids))
+}
+
+fn emit(out: &mut String, value: &Display) {
+    out.push(',');
+    out.push_str(value.tag);
+    out.push(',');
+    csv::write(out, &value.text);
+}
+
+pub fn report(book: &Book, area: &str, out: &mut String) {
+    let Some(rect) = ranges::parse(&book.labels, area) else {
+        out.push_str("ERR,RECT\n");
+        return;
+    };
+    let mut changed = 0usize;
+    let mut total = 0usize;
+    for diff in &book.changes {
+        if !rect.contains(diff.id) { continue; }
+        total += 1;
+        if diff.value { changed += 1; }
+        out.push_str("CHANGE,");
+        out.push_str(&address::name(&book.labels, diff.id));
+        emit(out, &diff.before);
+        emit(out, &diff.after);
+        out.push_str(&format!(",{},{},{}\n", diff.field as usize, diff.edges as usize, diff.value as usize));
+    }
+    out.push_str(&format!("CHANGES,{},{},{}\n", book.version, total, changed));
+}

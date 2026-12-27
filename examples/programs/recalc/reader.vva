@@ -6,3 +6,7 @@ pub trait Reader<T> {
 pub fn fetch<T, R: Reader<T>>(source: &R, id: usize) -> T {
     source.read(id)
 }
+
+pub trait Fields {
+    fn field(&self, id: usize) -> &str;
+}

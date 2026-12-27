@@ -16,7 +16,13 @@ pub struct Cell {
     pub value: Value,
 }
 
+pub const CAPACITY: usize = 320;
+
 pub struct Book {
+    pub changes: Vec<crate::difference::Difference>,
+    pub names: crate::names::Names,
+    pub labels: Vec<String>,
+    pub slots: HashMap<usize, usize>,
     pub store: Store,
     pub pages: Vec<Vec<Cell>>,
     pub reverse: Reverse,
@@ -29,7 +35,11 @@ pub struct Book {
 
 pub fn new() -> Book {
     Book {
+        changes: Vec::new(),
         store: Arena::new(),
+        names: crate::names::empty(),
+        labels: vec![String::from("STOCK"), String::from("PLAN")],
+        slots: HashMap::new(),
         pages: vec![Vec::new(), Vec::new()],
         reverse: HashMap::new(),
         functions: evaluate::functions(0, 100),
@@ -42,20 +52,22 @@ pub fn new() -> Book {
 
 impl Book {
     pub fn cell(&self, id: usize) -> Option<&Cell> {
-        self.pages[sheet(id)].iter().find(|cell| cell.id == id)
+        let index = *self.slots.get(&id)?;
+        Some(&self.pages[sheet(id)][index])
     }
 
     pub fn insert(&mut self, id: usize, raw: String, expr: Expression) {
         let deps = precedents(&expr);
         dependencies::connect(&mut self.reverse, id, &deps);
         let root = self.store.insert(expr);
+        self.slots.insert(id, self.pages[sheet(id)].len());
         self.pages[sheet(id)].push(Cell {
             id, raw, root, deps, value: Value::Empty,
         });
     }
 
     pub fn length(&self) -> usize {
-        self.pages[0].len() + self.pages[1].len()
+        self.slots.len()
     }
 
     pub fn calculate(&mut self) {
@@ -67,7 +79,43 @@ impl Book {
         self.recalculate(&dirty);
     }
 
+    pub fn selected(&self, cell: &Cell) -> Vec<usize> {
+        let expr = lookup(&self.store, cell.root);
+        if !expr.code.iter().any(|op| matches!(op, crate::expression::Op::Choose(_, _) | crate::expression::Op::Recover(_))) {
+            return precedents(expr);
+        }
+        let mut code = Vec::new();
+        evaluate::run(self, expr, &self.functions, &mut code);
+        precedents(&Expression { code })
+    }
+
     pub fn recalculate(&mut self, dirty: &Dirty) {
+        // Re-evaluate branch selection after prerequisite values settle,
+        // including predicates in components which can now break a cycle.
+        loop {
+            self.schedule(dirty);
+            let mut changed = false;
+            for key in &dirty.queue {
+                let id = *key;
+                let Some(cell) = self.cell(id) else { continue };
+                let expr = lookup(&self.store, cell.root);
+                if !expr.code.iter().any(|op| matches!(op, crate::expression::Op::Choose(_, _) | crate::expression::Op::Recover(_))) {
+                    continue;
+                }
+                let next = self.selected(cell);
+                if next == cell.deps { continue; }
+                let index = *self.slots.get(&id).unwrap();
+                let current = &mut self.pages[sheet(id)][index];
+                dependencies::disconnect(&mut self.reverse, id, &current.deps);
+                dependencies::connect(&mut self.reverse, id, &next);
+                current.deps = next;
+                changed = true;
+            }
+            if !changed { break; }
+        }
+    }
+
+    fn schedule(&mut self, dirty: &Dirty) {
         self.visits.clear();
         self.cycles.retain(|group| !dirty.marked.contains(group[0]));
         let groups = schedule::plan(self, dirty);
@@ -77,13 +125,13 @@ impl Book {
                 self.visits.push(id);
                 // An erased cell still participates as an empty root.
                 let page = sheet(id);
-                let Some(i) = self.pages[page].iter().position(|c| c.id == id) else { continue };
+                let Some(&i) = self.slots.get(&id) else { continue };
                 let result = if group.cyclic {
                     Value::Cycle
                 } else {
                     let root = self.pages[page][i].root;
                     let expr = lookup(&self.store, root);
-                    evaluate::run(self, expr, &self.functions)
+                    evaluate::run(self, expr, &self.functions, &mut Vec::new())
                 };
                 self.pages[page][i].value = result;
             }

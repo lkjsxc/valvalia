@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import shutil
 import subprocess
+import tempfile
 import zlib
 
 HERE = Path(__file__).resolve().parent
@@ -21,7 +22,7 @@ BLANK = ("B", "")
 
 def invoke(*args, data="", reject=False):
     command = [str(COMPILER), *map(str, args)]
-    result = subprocess.run(command, input=data.encode(), capture_output=True, timeout=120)
+    result = subprocess.run(command, input=data.encode(), capture_output=True, timeout=300)
     if reject:
         assert result.returncode and b"E_BRAND " in result.stderr, result.stderr
         print(result.stderr.decode().splitlines()[0])
@@ -42,9 +43,12 @@ def emit(root, key):
     return ir
 
 
-def execute(ir, engine, data):
+def execute(ir, engine, data, root=None, width=1):
+    if root is None:
+        with tempfile.TemporaryDirectory(dir=TARGET) as private:
+            return execute(ir, engine, data, private, width)
     return invoke("run", ir, "--engine", engine, "--grant", "input",
-                  "--grant", "out", data=data)
+                  "--grant", "out", "--grant", f"root={root}", "--grant", f"threads={width}", data=data)
 
 
 def scratch(key):
@@ -262,7 +266,7 @@ def first():
     for bad, why in [("=1+", "PARSE,A1,3"), ("=FOO()", "PARSE,A1,1"),
                      ("=A0", "PARSE,A1,1"), ("=1@", "TOKEN,A1,2"),
                      ("=SUM(B1:A1)", "PARSE,A1,8"), ('"ab', "CSV,1,3"),
-                     ('"a"x', "CSV,1,3"), (","*26, "WIDTH"),
+                     ('"a"x', "CSV,1,3"), (","*52, "WIDTH"),
                      ("="+"("*25+"1"+")"*25, "PARSE,A1,26")]:
         yield f"IMPORT,1\n{bad}\n", f"ERR,{why}\n"
     rng = random.Random(SEED)
@@ -416,7 +420,7 @@ def third():
                          "USERS,B2,C2,PLAN!A1,PLAN!B1,PLAN!C1,PLAN!A2\nPATH\n")
     yield data, expected
     yield ("IMPORT,1\n1,2,3,4\nCOPY,0,A1:C1,B1\nCSV,A1:D1\n"
-           "COPY,1,B1:D1,A1\nCSV,A1:D1\nCOPY,2,A1:D1,Z64\n",
+           "COPY,1,B1:D1,A1\nCSV,A1:D1\nCOPY,2,A1:D1,AZ1000000\n",
            "OK,0\nOK,1\n1,1,2,3\nOK,2\n1,2,3,3\nERR,BOUNDS\n")
     yield ("IMPORT,1\n3,=A1,=SUM(A1:B1)\nCOPY,0,B1:C1,A1\nDUMP,A1:C1\n"
            "COPY,1,A1:B1,A2\nDUMP,A2:B2\n",
@@ -446,7 +450,7 @@ def fourth():
            "OK,3\n57,114\nOK,4\nOK,4\n" + final)
     for row, why in [("A1,9", "DUP,A1"), ("STOCK!$A$1,7", "DUP,A1"),
                      ("B1,=1@", "TOKEN,B1,2"), ("B1,=SUM(", "PARSE,B1,5"),
-                     ("B1,3,4", "FIELDS"), ("A65,7", "ADDRESS"),
+                     ("B1,3,4", "FIELDS"), ("A1000001,7", "ADDRESS"),
                      ('B1,"1', "CSV,5")]:
         yield ("IMPORT,1\n2,=A1\nSET,0,A1,3\nUNDO,1\nBATCH,2,2\nA1,=B1\n"
                + row + "\nVERIFY\nCSV,A1:B1\nDEPS,A1\nUSERS,A1\nVISITS\nREDO,2\nCSV,A1:B1\n",
@@ -478,7 +482,7 @@ def limits():
     replies = "".join(line("OK", v+1) for v in range(128))
     yield ("IMPORT,0\n" + changes + "SET,128,Z64,3\nCSV,Z64\n",
            "OK,0\n" + replies + "ERR,LIMIT\n127\n")
-    grid = line(*([1] * 16)) * 16
+    grid = line(*([1] * 20)) * 16
     yield ("IMPORT,16\n" + grid + "SET,0,PLAN!A1,1\nBATCH,0,2\n"
            "PLAN!A1,=STOCK!P16\nA1,\nDUMP,PLAN!A1\nSET,1,P16,8\nVISITS\nCSV,PLAN!A1\n",
            "OK,0\nERR,FULL\nOK,1\nPLAN!A1,N,1\nOK,2\nVISITS,P16,PLAN!A1\n8\n")
@@ -565,31 +569,589 @@ def assert_equal(expected, got):
     return len(expected.splitlines())
 
 
+def fifth():
+    old = line(*([1] * 16)) * 16
+    yield ("IMPORT,16\n" + old + "SET,0,Z64,2\nSTATS\nCSV,Z64\n",
+           "OK,0\nOK,1\nSTATS,2,257,257,0,0\n2\n")
+    labels = "SHEETS,STOCK,PLAN,DEPOT\n"
+    fields = {f"A{i}": i % 7 for i in range(1, 318)}
+    fields.update({"PLAN!AA65": "=A1+DEPOT!AZ1000000", "DEPOT!A1": "'猫",
+                   "DEPOT!AZ1000000": 7})
+    rows = [line(k, v) for k, v in fields.items()]
+    body = labels + "".join(rows)
+    saved_frame = line("WORKBOOK", 3, 321, zlib.adler32(body.encode())) + body
+    stats = line("STATS", 3, len(fields), sum(len(str(v).encode()) for v in fields.values()), 2, 2)
+    expected = "".join(line(k, "N", v) for k, v in list(fields.items())[:317])
+    yield ("SPARSE,321\n" + body + "STATS\nDUMP,A1:A317\nSET,0,A318,3\n"
+           "BATCH,0,2\nA1,99\nPLAN!A1,1\nSTATS\nDUMP,PLAN!AA65\nSAVE\n" +
+           saved_frame + "DUMP,DEPOT!A1\nUSERS,DEPOT!AZ1000000\nVERIFY\n",
+           "OK,0\n" + stats + expected + "ERR,FULL\nERR,FULL\n" + stats +
+           "PLAN!AA65,N,7\n" + saved_frame + "OK,0\nDEPOT!A1,T,猫\nUSERS,PLAN!AA65\nOK,0\n")
+    yield ("SPARSE,1\nSHEETS,A,B,C,D,E,F,G,H\nSET,0,H!AZ1000000,7\n"
+           "SET,1,H!BA1,3\nSPARSE,1\nSHEETS,A,B,C,D,E,F,G,H,I\nSPARSE,1\nSHEETS,A,A\n"
+           "CSV,H!AZ1000000\nIMPORT,1\n" + ","*51 + "5\nCSV,AZ1\n",
+           "OK,0\nOK,1\nERR,ADDRESS\nERR,SHEETS\nERR,SHEETS\n7\nOK,0\n5\n")
+    yield ("IMPORT,512\n" + "\n"*511 + "7\nCSV,A512\nIMPORT,513\n",
+           "OK,0\n7\nERR,FRAME\n")
+
+
+def movement(ir, engine):
+    fixture = (HERE / "fixtures/absolute.txt").read_text()
+    answer = "OK,0\nOK,1\nOK,2\n7\nUSERS,PLAN!B1\n"
+    nearby = fixture.replace("ROW,A2", "ROW,A3").replace("USERS,A3", "USERS,A2")
+
+    def check(source):
+        assert_equal(answer, execute(source, engine, nearby))
+        result = execute(source, engine, fixture)
+        assert result == answer, result
+
+    check(ir)
+    root = scratch("absolute")
+    source = root / "reshape.vva"
+    text = source.read_text()
+    old = "if self.vertical && shift != 0 {"
+    assert text.count(old) == 1
+    source.write_text(text.replace(old, "if self.vertical && shift != 0 && !addr.fixed_row {"))
+    wrong = emit(root, "absolute")
+    try:
+        check(wrong)
+    except AssertionError as mismatch:
+        assert mismatch.args == ("OK,0\nOK,1\nOK,2\n0\nUSERS\n",), mismatch
+        print(f"{engine} rejected stationary absolute row 0 for 7, adjacent control 7")
+    else:
+        raise AssertionError("stationary absolute row escaped")
+
+
+def sixth():
+    # Independent identities. Each tuple gives the live position of each original
+    # row and column. Formula spelling is asserted separately from its value.
+    data = ("IMPORT,3\n\n7,3\n5,4\nBATCH,0,2\nPLAN!A1,=SUM(STOCK!A2:A3)\n"
+            "PLAN!B1,=STOCK!$A2+STOCK!B$3\n")
+    expected = "OK,0\nOK,1\n"
+    steps = [
+        ("", "AB", "23"),
+        ("INSERT,1,ROW,A3", "AB", "24"),
+        ("INSERT,2,COL,A1", "BC", "24"),
+        ("DELETE,3,ROW,A3", "BC", "23"),
+        ("DELETE,4,COL,A1", "AB", "23"),
+        ("UNDO,5", "BC", "23"),
+        ("REDO,6", "AB", "23"),
+    ]
+    previous = {}
+    for version, (op, (a, b), (y, z)) in enumerate(steps, 1):
+        book = {a+y: 7, b+y: 3, a+z: 5, b+z: 4,
+                "PLAN!A1": ("SUM", a+y, a+z), "PLAN!B1": ("+", ref(a+y), ref(b+z))}
+        roots = {k for k in book.keys() | previous.keys() if book.get(k) != previous.get(k)}
+        if not op:
+            roots = {"PLAN!A1", "PLAN!B1"}
+        else:
+            data += op + "\n"
+            expected += line("OK", version)
+        query, answer = audit(book, 3, 4, roots, True)
+        spellings = dict(book, **{"PLAN!A1": f"=SUM(STOCK!{a}{y}:{a}{z})",
+                                 "PLAN!B1": f"=STOCK!${a}{y}+STOCK!{b}${z}"})
+        data += query + "SAVE\nVERIFY\n" + line("USERS", a+y)
+        expected += answer + saved(spellings) + line("OK", version) + "USERS,PLAN!A1,PLAN!B1\n"
+        previous = book
+    yield data, expected
+    yield ("IMPORT,2\n=A2,=SUM(A1:A2)\n7\nDELETE,0,ROW,A2\nSET,1,A2,9\n"
+           "DUMP,A1:B1\nDEPS,A1\nUSERS,A2\nUNDO,2\nUNDO,3\nCSV,A1:B1\nREDO,4\nCSV,A1:B1\n",
+           "OK,0\nOK,1\nOK,2\nA1,E,#REF\nB1,E,#REF\nDEPS\nUSERS\nOK,3\nOK,4\n7,14\nOK,5\n#REF,#REF\n")
+    yield ("IMPORT,1\n7,=$A$1\nSET,0,AZ1,1\nSET,1,A1,9\nUNDO,2\nINSERT,3,COL,A1\n"
+           "VISITS\nCSV,A1:B1\nDEPS,B1\nREDO,3\nCSV,A1:B1\n",
+           "OK,0\nOK,1\nOK,2\nOK,3\nERR,BOUNDS\nVISITS,A1,B1\n7,7\nDEPS,A1\nOK,4\n9,9\n")
+
+
+def seventh():
+    # Branch choices are made independently from the literal inputs before
+    # computing reachability. Equal switches must still replace both edges.
+    data = ('IMPORT,1\n1,5,5,"=IF(A1>0,B1,C1)","=IF(A1=0,1/0,D1)",'
+            '"=IFERROR(E1,C1)","=IF(A1<0,G1,F1)"\n')
+    expected = "OK,0\n"
+    inputs = {"A1": 1, "B1": 5, "C1": 5}
+    previous = {}
+    for i, change in enumerate([None, ("A1", 0), ("B1", 11), ("C1", 8),
+                                ("A1", -1), ("A1", 1), ("B1", -5)]):
+        if change:
+            key, value = change
+            inputs[key] = value
+            data += line("SET", i-1, key, value)
+            expected += line("OK", i)
+        positive = inputs["A1"] > 0
+        zero = inputs["A1"] == 0
+        # Hold the test edges even when a selected result is a literal error.
+        book = dict(inputs)
+        def tested(arg):
+            return ("+", ("*", ref("A1"), 0), arg)
+        book["D1"] = tested(ref("B1" if positive else "C1"))
+        book["E1"] = tested(("/", 1, 0) if zero else ref("D1"))
+        book["G1"] = tested(ref("G1" if inputs["A1"] < 0 else "F1"))
+        graph, values = fresh(book)
+        graph["F1"] = {"E1", "C1"} if zero else {"E1"}
+        values["F1"] = values["C1" if zero else "E1"]
+        if inputs["A1"] >= 0:
+            values["G1"] = values["F1"]
+        roots = reach(reverse_edges(previous), [key]) if change else set(graph)
+        previous = graph
+        data += "VISITS\nCYCLES\nDUMP,A1:G1\nVERIFY\n"
+        expected += line("VISITS", *sorted(roots, key=pos))
+        expected += "CYCLES,1\nGROUP,G1\n" if inputs["A1"] < 0 else "CYCLES,0\n"
+        keys = members("A1", "G1")
+        expected += "".join(line(k, *values[k]) for k in keys) + line("OK", i)
+        for k in keys:
+            data += line("DEPS", k) + line("USERS", k)
+            expected += line("DEPS", *sorted(graph[k], key=pos))
+            expected += line("USERS", *sorted(reach(reverse_edges(graph), [k]) - {k}, key=pos))
+    yield data, expected
+    yield ('IMPORT,1\n0,"=IF(A1,1/0,IF(1,3,1/0))","=IFERROR(3,C1)",'
+           '"=IF(1/0,B1,C1)","=IFERROR(9223372036854775807+1,9)"\n'
+           'CSV,A1:E1\nDEPS,C1\nDEPS,D1\nCYCLES\n',
+           "OK,0\n0,3,3,#DIV0,9\nDEPS\nDEPS\nCYCLES,0\n")
+
+
+def named_brand(engine):
+    root = scratch("named-brand")
+    main = root / "main.vva"
+    preamble = main.read_text().split("pub fn main(")[0]
+    probe = """
+pub fn main(mut out: Stdout) {
+    let mut one = book::new();
+    let mut two = book::new();
+    let own = one.names.store.insert(names::Definition {
+        scope: 0, word: String::from("QTY"), target: String::from("A1"),
+    });
+    let other = two.names.store.insert(names::Definition {
+        scope: 0, word: String::from("QTY"), target: String::from("A2"),
+    });
+    let name = names::lookup(&one.names.store, own);
+    out.write(name.target.as_bytes());
+    let rect = ranges::parse(&one.labels, "A1:B1").unwrap();
+    one.insert(0, String::from("7"), expression::literal(expression::Value::Number(7)));
+    one.insert(address::AREA, String::from("9"), expression::literal(expression::Value::Number(9)));
+    {
+        let (stock, plan) = one.pages.split_at_mut(1);
+        let borrowed = views::rows(&stock[0], &one.labels[0], rect);
+        plan[0][0].raw.push_str("5");
+        assert!(plan[0][0].raw == "95");
+        out.write(borrowed[0].label.as_bytes());
+        out.write(borrowed[0].fields[0].as_bytes());
+    }
+    one.pages[0].clear();
+}
+"""
+    main.write_text(preamble + probe)
+    assert invoke("run", emit(root, "named-twin"), "--engine", engine,
+                  "--grant", "out") == "A1STOCK7"
+    main.write_text(preamble + probe.replace("one.names.store, own", "one.names.store, other"))
+    invoke("check", main, reject=True)
+
+
+def eighth():
+    yield ("IMPORT,2\n2,3\n3,2\nNAME,0,*,QTY,STOCK!A1:A2\nNAME,1,*,TOTAL,@QTY\n"
+           "SET,2,C1,=SUM(@TOTAL)\nCOPY,3,C1,PLAN!C1\nNAME,4,PLAN,QTY,STOCK!B1:B2\n"
+           "ROWS,PLAN,TOTAL\nCSV,C1\nCSV,PLAN!C1\nUSERS,A1\nUSERS,B1\nPATH,PLAN!C1,B2\n"
+           "NAME,5,*,QTY,STOCK!B1:B2\nVISITS\nDEPS,C1\nUSERS,A1\nUSERS,B1\n"
+           "SET,6,B1,7\nVISITS\nCSV,C1\nCSV,PLAN!C1\nNAME,7,*,QTY,@TOTAL\n"
+           "UNNAME,7,PLAN,QTY\nRENAME,8,STOCK,WAREHOUSE\nNAMES\nROWS,PLAN,TOTAL\n"
+           "UNNAME,9,*,QTY\nCSV,C1\nUSERS,B2\nUNDO,10\nCSV,C1\nREDO,11\nCSV,C1\nVERIFY\n",
+           "OK,0\nOK,1\nOK,2\nOK,3\nOK,4\nOK,5\nSTOCK,3\nSTOCK,2\n5\n5\n"
+           "USERS,C1\nUSERS,PLAN!C1\nPATH,PLAN!C1,B2\nOK,6\nVISITS,A1,B1,C1,A2,B2,PLAN!C1\n"
+           "DEPS,B1,B2\nUSERS\nUSERS,C1,PLAN!C1\nOK,7\nVISITS,B1,C1,PLAN!C1\n9\n9\n"
+           "ERR,NAME_CYCLE\nOK,8\nOK,9\nBIND,*,TOTAL,@QTY\nBIND,*,QTY,WAREHOUSE!B1:B2\n"
+           "WAREHOUSE,7\nWAREHOUSE,2\nOK,10\n#REF\nUSERS\nOK,11\n9\nOK,12\n#REF\nOK,12\n")
+    yield ("IMPORT,1\n7\nSET,0,PLAN!A1,=STOCK!A1\nRENAME,1,STOCK,BASE\n"
+           "RENAME,2,PLAN,ORDERS\nSET,3,BASE!A1,8\nCSV,ORDERS!A1\nUSERS,A1\n"
+           "RENAME,4,BASE,ORDERS\nVERIFY\n",
+           "OK,0\nOK,1\nOK,2\nOK,3\nOK,4\n8\nUSERS,ORDERS!A1\nERR,SHEET\nOK,4\n")
+
+
+def recovery(ir, engine):
+    def encode(version, body):
+        return line("SESSION", 1, version, len(body), zlib.adler32(body)).encode() + body
+
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        file = root / "session"
+
+        def run(commands, answer, source=ir):
+            assert_equal(answer, execute(source, engine, commands, root))
+
+        edits = ("NAME,0,*,QTY,A1:A2\nSET,1,PLAN!B1,=SUM(@QTY)\nINSERT,2,ROW,A2\n"
+                 "BATCH,3,2\nA2,4\nB2,delivery\nUNDO,4\n")
+        run("IMPORT,2\n2\n3\n" + edits + "CHECKPOINT,5\n",
+            "".join(line("OK", i) for i in range(6)) + "OK,5\n")
+        body = (saved({"A1": 2, "A2": 3}) + edits).encode()
+        good = encode(5, body)
+        assert file.read_bytes() == good and file.stat().st_mode & 0o077 == 0
+        run("RESUME,4\nVERIFY\n", "ERR,STALE\nOK,0\n")
+        for broken in [good[:-1], encode(5, body.replace(b"UNDO,4", b"UNDO,3")),
+                       encode(5, body.replace(b"UNDO,4", b"UNDO,4,bad"))]:
+            file.write_bytes(broken)
+            run("IMPORT,1\n8\nRESUME,5\nCSV,A1\nVERIFY\n", "OK,0\nERR,SESSION\n8\nOK,0\n")
+        file.write_bytes(good)
+        resume = ("RESUME,5\nCSV,PLAN!B1\nNAMES\nREDO,5\nCSV,PLAN!B1\n"
+                  "PATH,PLAN!B1,A2\nUNDO,6\nREDO,7\nSET,8,A2,9\nCSV,PLAN!B1\nCHECKPOINT,9\n")
+        expected = ("OK,5\n5\nBIND,*,QTY,A1:A3\nOK,6\n9\nPATH,PLAN!B1,A2\n"
+                    "OK,7\nOK,8\nOK,9\n14\nOK,9\n")
+        run(resume, expected)
+        last = file.read_bytes()
+        run("RESUME,9\nUNDO,9\nCSV,PLAN!B1\nVERIFY\n", "OK,9\nOK,10\n9\nOK,10\n")
+        # Inject an early return immediately adjacent to the atomic operation.
+        for after in (False, True):
+            directory = scratch("interrupt")
+            source = directory / "snapshot.vva"
+            original = source.read_text()
+            rename = '    root.rename("session.next", "session").map_err(io)?;'
+            assert original.count(rename) == 1
+            stop = '    if revision == 9 { return Err(String::from("STOP")); }'
+            point = [rename, stop] if after else [stop, rename]
+            source.write_text(original.replace(rename, "\n".join(point)))
+            file.write_bytes(good)
+            run(resume, expected[:-5] + "ERR,STOP\n", emit(directory, "interrupt"))
+            assert file.read_bytes() == (last if after else good)
+            assert (root / "session.next").exists() != after
+            v = 9 if after else 5
+            run(line("RESUME", v) + "CSV,PLAN!B1\n", line("OK", v) + line(14 if after else 5))
+        print(f"{engine} replay and interruption controls, two rename boundaries")
+
+
+def ninth():
+    yield ("IMPORT,1\n7\nCHECKPOINT,1\nCHECKPOINT,0\nSET,0,A1,9\nRESUME,0\nCSV,A1\n",
+           "OK,0\nERR,VERSION,0\nOK,0\nOK,1\nOK,0\n7\n")
+
+
+PEER = "f0d4145a9baacc1a90f8d456ef95d53c929040bb"
+
+
+def peer_export(ir, engine):
+    import sqlite3
+    path = "examples/programs/rowquery"
+    initial = [("bolt", 2, None), ("bolt", 3, ""), ("nut", 4, r"\N"),
+               ("nut", 1, "box, large")]
+    delivered = initial[:1] + [("bolt", 7, "delivery")] + initial[1:]
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        directory = Path(folder)
+        archive = subprocess.check_output(["git", "archive", PEER, path, "LICENSE", "NOTICE"], timeout=30)
+        subprocess.run(["tar", "-x", "-C", folder], input=archive, timeout=30, check=True)
+        assert all((directory / name).is_file() for name in ("LICENSE", "NOTICE"))
+        sql_ir = emit(directory / path, "rowquery")
+        root = directory / "tables"
+        root.mkdir(mode=0o700)
+        data = (HERE / "fixtures/delivery.txt").read_text()
+        output = execute(ir, engine, data + "SET,6,B1,=1/0\nAUDIT,bad,A1:B2,sku:text,qty:i64\n", root)
+        assert not (root / "bad").exists() and not (root / ".audit").exists()
+        sql = ("SELECT sku, SUM(qty) AS total, COUNT(*) AS entries, COUNT(note) AS notes "
+               "FROM Inventory GROUP BY sku ORDER BY sku")
+        requests = ""
+        expected = []
+        totals = []
+        for dataset, rows in (("before", initial), ("after", delivered)):
+            with sqlite3.connect(":memory:") as db:
+                db.execute("CREATE TABLE Inventory(sku TEXT, qty INTEGER, note TEXT)")
+                db.executemany("INSERT INTO Inventory VALUES (?,?,?)", rows)
+                groups = db.execute(sql).fetchall()
+            db.close()
+            totals.append("".join(line(row[1]) for row in groups) +
+                          "".join(line("SUBTOTAL", k, s, n, n, m) for k, s, n, m in groups))
+            expected.extend(["R", "t"+k, f"i{s}", f"i{n}", f"i{m}"] for k, s, n, m in groups)
+            requests += f"{dataset}\tsplit-scan\t{sql}\n"
+            schema = (root / dataset / "schema").read_bytes()
+            assert schema == b"Inventory sku:text qty:i64 note:text\n"
+            csv_bytes = (root / dataset / "Inventory.csv").read_bytes()
+            assert csv_bytes == "".join(line(k, n).strip() + "," + (
+                "\\N\n" if v is None else '"\\N"\n' if v == r"\N" else line(v))
+                for k, n, v in rows).encode()
+        assert_equal("OK,0\nOK,1\nOK,2\nOK,3\nOK,4\n" + totals[0] +
+                     "OK,4\nOK,5\nOK,6\nVISITS,A2,B2,C2,PLAN!A1\n" +
+                     line("CHANGE", "PLAN!A1", "N", 5, "N", 12, 0, 0, 1) +
+                     line("CHANGES", 6, 1, 1) + totals[1] +
+                     "OK,6\nOK,6\nOK,7\nERR,CELL,B1\n", output)
+        for width in (1, 2):
+            result = invoke("run", sql_ir, "--engine", engine, "--grant", "input",
+                            "--grant", "out", "--grant", f"threads={width}",
+                            "--grant", f"tables={root}", data=requests)
+            records = [r.split("\t") for r in result.splitlines()]
+            assert [r[0] for r in records] == list("CRRECRRE"), result
+            assert [r for r in records if r[0] == "R"] == expected, result
+        print(f"{engine} Row Query {PEER}, 2 exports, 4 groups x 2 widths, SQLite and sheet totals")
+
+
+def tenth():
+    yield ("IMPORT,1\ntext,7\nAUDIT,bad,A1,A:i64\nAUDIT,wide,A1:I1,x:text\n"
+           "AUDIT,tall,A1:A129,x:text\nAUDIT,dup,A1:B1,x:text,X:i64\n",
+           "OK,0\nERR,CELL,A1\nERR,SHAPE\nERR,SHAPE\nERR,SCHEMA\n")
+
+
+def eleventh():
+    items = [[3, 7], [1, 2], [3, 9]]
+    keys = ["FIRST", "LAST", "UNIQUE"]
+    formulas = [f"=LOOKUP(C1,A1:B3,{key})" for key in keys]
+    data = line("IMPORT", 3) + line(*items[0], 3, *formulas) + line(*items[1]) + line(*items[2])
+    expected = "OK,0\n"
+    needle = 3
+    for i, edit in enumerate([None, ("B3", 8), ("C1", 1), ("C1", 9), ("A3", 9)]):
+        if edit:
+            cell, n = edit
+            data += line("SET", i-1, cell, n)
+            expected += line("OK", i)
+            if cell == "C1":
+                needle = n
+            else:
+                y, x = pos(cell)
+                items[y][x] = n
+            data += line("VISITS")
+            expected += line("VISITS", *sorted([cell, "D1", "E1", "F1"], key=pos))
+        found = [n for k, n in items if k == needle]
+        output = ["#MISSING"] * 3 if not found else [
+            found[0], found[-1], found[0] if len(found) == 1 else "#DUP"]
+        data += "CSV,D1:F1\nDEPS,F1\nUSERS,B3\nPATH,D1,B3\nVERIFY\n"
+        expected += line(*output) + ("DEPS,A1,B1,C1,A2,B2,A3,B3\nUSERS,D1,E1,F1\n"
+                                     "PATH,D1,B3\n") + line("OK", i)
+    yield data, expected
+    yield ('IMPORT,1\n1,4,"=LOOKUP(1,A1:B128,FIRST)"\nCSV,C1\n'
+           'SET,0,C1,"=LOOKUP(1,A1:B129,FIRST)"\nCSV,C1\n',
+           "OK,0\n4\nERR,PARSE,C1,13\n4\n")
+
+
+def twelfth():
+    data = ("IMPORT,2\n2,=A1*3\n4,=CLAMP(A2*100)\nBATCH,0,4\nPLAN!A1,7\n"
+            "PLAN!B1,=A1*2\nPLAN!A2,=B2\nPLAN!B2,=A2\n")
+    expected = "OK,0\nOK,1\n"
+    for i, n in enumerate([2, 3, -4]):
+        if i:
+            data += line("SET", i, "A1", n)
+            expected += line("OK", i+1)
+        data += "REPORT,A1:B2,PLAN!A1:B2\nVERIFY\n"
+        expected += line("REGION", "A1:B2", 4, 2 if i else 0, 0, 4, 104 + 4*n)
+        expected += line("REGION", "PLAN!A1:B2", 4, 0 if i else 4, 2, 2, 21)
+        expected += line("OK", i+1)
+    yield data, expected
+    yield ("IMPORT,1\n2,=A1,7\nREPORT,A1:B1,B1:C1\nREPORT,B1,C1\n"
+           "REPORT,A1:B1,C1\n",
+           "OK,0\nERR,OVERLAP\nERR,EXTERNAL,A1\nREGION,A1:B1,2,2,0,2,4\nREGION,C1,1,1,0,1,7\n")
+
+
+def paired_width(ir, engine):
+    for data, expected in twelfth():
+        assert_equal(expected, execute(ir, engine, data, width=2))
+    print(f"{engine} paired region reports width 2")
+
+
+def thirteenth():
+    data = "IMPORT,1\n2,2,=A1,=C1\nCHANGES,A1:D1\n"
+    expected = "OK,0\nCHANGES,0,0,0\n"
+    book = {"A1": 2, "B1": 2, "C1": ref("A1"), "D1": ref("C1")}
+    for i, (key, value) in enumerate([("C1", ref("B1")), ("B1", 7), ("B1", "'"),
+                                      ("B1", ""), ("B1", "'M6, bolt"), ("B1", 2)], 1):
+        old = book.copy()
+        old_graph, before = fresh(old)
+        if value == "":
+            del book[key]
+        else:
+            book[key] = value
+        graph, after = fresh(book)
+        data += line("SET", i-1, key, raw(value)) + "CHANGES,A1:D1\n"
+        answer = ""
+        rows = changed = 0
+        for cell in members("A1", "D1"):
+            field = old.get(cell) != book.get(cell)
+            edges = old_graph.get(cell, set()) != graph.get(cell, set())
+            a, b = before.get(cell, BLANK), after.get(cell, BLANK)
+            if field or edges or a != b:
+                answer += line("CHANGE", cell, *a, *b, int(field), int(edges), int(a != b))
+                rows += 1
+                changed += a != b
+        answer += line("CHANGES", i, rows, changed)
+        data += line("SET", i-1, key, 8) + "CHANGES,A1:D1\n"
+        expected += line("OK", i) + answer + line("ERR", "VERSION", i) + answer
+    yield data, expected
+    yield ("IMPORT,1\n2,=A1\nSET,0,A1,3\nUNDO,1\nCHANGES,B1\nREDO,2\nCHANGES,B1\n",
+           "OK,0\nOK,1\nOK,2\nCHANGE,B1,N,3,N,2,0,0,1\nCHANGES,2,1,1\n"
+           "OK,3\nCHANGE,B1,N,2,N,3,0,0,1\nCHANGES,3,1,1\n")
+
+
+def fourteenth():
+    import sqlite3
+    rows = [("bolt", 3, ""), ("bolt", 0, None), ("bolt", -2, "return"),
+            ("nut", 1, r"\N"), ("nut", None, ""), ("pack,12", None, '"'),
+            ("001", 7, "box"), ("", None, None), ("", 0, "")]
+    random.Random(SEED).shuffle(rows)
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute("CREATE TABLE stock(sku TEXT, qty INTEGER, note TEXT)")
+        db.executemany("INSERT INTO stock VALUES (?,?,?)", rows)
+        groups = db.execute(
+            "SELECT sku, SUM(qty), COUNT(*), COUNT(qty), COUNT(note) "
+            "FROM stock GROUP BY sku ORDER BY sku").fetchall()
+    finally:
+        db.close()
+    data = line("IMPORT", len(rows))
+    for key, qty, note in rows:
+        data += line("'" + key, qty, None if note is None else "'" + note)
+    source = f"A1:C{len(rows)}"
+    data += line("SUBTOTAL", source)
+    expected = line("OK", 0) + "".join(line("SUBTOTAL", *g) for g in groups)
+    data += line("BATCH", 0, 2*len(groups))
+    for i, (key, total, *_) in enumerate(reversed(groups), 1):
+        data += line(f"PLAN!A{i}", "'" + key) + line(f"PLAN!B{i}", total)
+    query = line("RECONCILE", source, f"PLAN!A1:B{len(groups)}")
+    data += query + "BATCH,1,2\nPLAN!A1,zzz\nPLAN!B3,5\n" + query
+    expected += ("OK,1\nRECONCILE,5,0\nOK,2\nMISMATCH,bolt,1,5\n"
+                 'MISSING,"pack,12",,\nEXTRA,zzz,,\nRECONCILE,3,3\n')
+    data += "SET,2,PLAN!A1,nut\n" + query + "UNDO,3\nUNDO,4\n" + query
+    expected += "OK,3\nERR,DUP,PLAN!A2\nOK,4\nOK,5\nRECONCILE,5,0\n"
+    yield data, expected
+    yield (f"IMPORT,3\nnut,1,\nbolt,{MAX},\nbolt,1,\nSUBTOTAL,A1:C3\n"
+           "SET,0,B3,=1/0\nSUBTOTAL,A1:C3\nSET,1,B3,bad\nSUBTOTAL,A1:C3\n"
+           "SET,2,B3,0\nSET,3,C3,7\nSUBTOTAL,A1:C3\nSUBTOTAL,A1:B3\nVERIFY\n",
+           "OK,0\nERR,OVERFLOW,B3\nOK,1\nERR,CELL,B3\nOK,2\nERR,CELL,B3\n"
+           "OK,3\nOK,4\nERR,CELL,C3\nERR,SHAPE\nOK,4\n")
+    yield ("IMPORT,128\n" + "bolt,1\n"*128 +
+           "SUBTOTAL,A1:C128\nSUBTOTAL,A1:C129\nRECONCILE,A1:C128,D1:E129\n",
+           "OK,0\nSUBTOTAL,bolt,128,128,128,0\nERR,SHAPE\nERR,SHAPE\n")
+    yield named_delivery()
+
+
+def named_delivery():
+    # Stable identities for the four endpoints and the new delivery. Reconstruct
+    # sparse addresses, both edge directions and portable bytes from scratch.
+    stock = {"p": ("bolt", 2), "q": ("bolt", 3), "r": ("nut", 4), "s": ("nut", 1),
+             "d": ("bolt", 7)}
+    summary = {"PLAN!A1": "bolt", "PLAN!B1": "=SUM(@BOLTS)",
+               "PLAN!A2": "nut", "PLAN!B2": "=SUM(@NUTS)"}
+    frames = [
+        ("", "pqrs", 0, None),
+        ("INSERT,0,ROW,AA66\n", "p_qrs", 1, None),
+        ("BATCH,1,2\nAA66,bolt\nAB66,7\n", "pdqrs", 2, ["AA66", "AB66", "PLAN!B1"]),
+        ("BATCH,2,2\nAB66,3\nSTOCK!AB66,4\n", "pdqrs", 2, ["AA66", "AB66", "PLAN!B1"]),
+        ("DELETE,2,ROW,A66\n", "pqrs", 3, None),
+        ("UNDO,3\n", "pdqrs", 4, None),
+        ("REDO,4\n", "pqrs", 5, None),
+    ]
+    data = expected = ""
+    for command, order, version, visits in frames:
+        fields = {}
+        for y, item in enumerate(order, 65):
+            if item in stock:
+                fields[f"AA{y}"], fields[f"AB{y}"] = stock[item]
+        fields.update(summary)
+        names = ""
+        graph = {}
+        totals = []
+        for i, (sku, left, right) in enumerate([("BOLTS", "p", "q"), ("NUTS", "r", "s")], 1):
+            keys = [f"AB{65+j}" for j in range(order.index(left), order.index(right)+1)]
+            names += line("BIND", "*", sku, f"{keys[0]}:{keys[-1]}")
+            graph[f"PLAN!B{i}"] = keys
+            total = 0
+            for k in keys:
+                total += fields.get(k, 0)
+                assert MIN <= total <= MAX
+            totals.append(line(f"PLAN!B{i}", "N", total))
+        body = "SHEETS,STOCK,PLAN,DEPOT\n" + names + "".join(line(*pair) for pair in fields.items())
+        size = len(fields) + 3
+        data += command or line("SPARSE", size) + body
+        expected += "ERR,BATCH,2,DUP,AB66\n" if command.startswith("BATCH,2") else line("OK", version)
+        data += "NAMES\nDUMP,PLAN!B1:B2\nVISITS\nSAVE\nVERIFY\n"
+        expected += names + "".join(totals) + line("VISITS", *(visits or fields))
+        expected += line("WORKBOOK", 3, size, zlib.adler32(body.encode())) + body + line("OK", version)
+        for cell, keys in graph.items():
+            data += line("DEPS", cell)
+            expected += line("DEPS", *keys)
+            for key in keys:
+                data += line("USERS", key)
+                expected += line("USERS", cell)
+        data += line("RECONCILE", f"AA65:AC{64+len(order)}", "PLAN!A1:B2")
+        expected += "ERR,CELL,AA66\n" if "_" in order else "RECONCILE,2,0\n"
+    return data, expected
+
+
+def fifteenth():
+    # Keep the three policies on another sheet while inserting a duplicate.
+    data = "IMPORT,3\n3,8\n1,2\n3,9\nBATCH,0,3\n"
+    for col, policy in zip("ABC", ("FIRST", "LAST", "UNIQUE")):
+        data += line("PLAN!" + col + "1", f"=LOOKUP(3,STOCK!A1:B3,{policy})")
+    expected = "OK,0\nOK,1\n"
+    base = [(3, 8), (1, 2), (3, 9)]
+    gap = base[:1] + [(None, None)] + base[1:]
+    extra = base[:1] + [(3, 7)] + base[1:]
+    for i, (command, rows) in enumerate([
+            ("", base), ("INSERT,1,ROW,A2\n", gap),
+            ("BATCH,2,2\nA2,3\nB2,7\n", extra), ("UNDO,3\n", gap),
+            ("REDO,4\n", extra), ("DELETE,5,ROW,A2\n", base)], 1):
+        data += command + line("MATCHES", 3, f"A1:B{len(rows)}")
+        if command:
+            expected += line("OK", i)
+        values = []
+        for y, (key, value) in enumerate(rows, 1):
+            if key == 3:
+                expected += line("MATCH", f"A{y}", f"B{y}", "N", value)
+                values.append(value)
+        data += "CSV,PLAN!A1:C1\nUSERS,B2\nVERIFY\n"
+        expected += line("MATCHES", len(values)) + line(values[0], values[-1], "#DUP")
+        expected += "USERS,PLAN!A1,PLAN!B1,PLAN!C1\n" + line("OK", i)
+    yield data, expected
+    yield ('IMPORT,1\n1\nBATCH,0,5\nPLAN!A1,-1\nPLAN!A2,-1\nPLAN!B2,"box, blue"\n'
+           'PLAN!A3,-1\nPLAN!B3,=1/0\nMATCHES,-1,PLAN!A1:B3\nMATCHES,1,PLAN!A1:B3\n'
+           'SET,1,PLAN!A3,text\nMATCHES,-1,PLAN!A1:B3\nSET,2,PLAN!A3,=1/0\n'
+           'MATCHES,-1,PLAN!A1:B3\nMATCHES,bad,A1:B1\nMATCHES,1,A1:B129\nVERIFY\n',
+           'OK,0\nOK,1\nMATCH,PLAN!A1,PLAN!B1,B,\nMATCH,PLAN!A2,PLAN!B2,T,"box, blue"\n'
+           'MATCH,PLAN!A3,PLAN!B3,E,#DIV0\nMATCHES,3\nMATCHES,0\nOK,2\nERR,#TYPE\n'
+           'OK,3\nERR,#DEP\nERR,KEY\nERR,SHAPE\nOK,3\n')
+    data = 'IMPORT,1\n"=LOOKUP(1,#REF!:B2,FIRST)"\nCSV,A1\n'
+    expected = "OK,0\n#REF\n"
+    for endpoints in ("#REF!:BAD", "BAD:#REF!"):
+        expr = f"=LOOKUP(1,{endpoints},FIRST)"
+        data += line("SET", 0, "A1", expr) + "CSV,A1\nVERIFY\n"
+        expected += line("ERR", "PARSE", "A1", expr.index("BAD")) + "#REF\nOK,0\n"
+    yield data, expected
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 16), required=True)
     args = cli.parse_args()
-    TARGET.mkdir(exist_ok=True, parents=True)
-    ir = emit(HERE, "recalc")
-    cases = list(first())
-    if args.through >= 2:
-        cases.extend(second())
-        mutation(ir, args.engine)
-    if args.through >= 3:
-        cases.extend(third())
-    count = sum(compare(ir, args.engine, cases[start:start+5])
-                for start in range(0, len(cases), 5))
-    if args.through >= 4:
-        extra = list(fourth())
-        count += compare(ir, args.engine, extra)
-        boundary = list(limits())
-        for case in boundary:
-            count += compare(ir, args.engine, [case])
-        count += history_runs(ir, args.engine)
-        cases.extend(extra + boundary)
-    brand(args.engine)
-    print(f"PASS {args.engine} through {args.through}, {len(cases)} cases, {count} records, brand pair")
+    if not __debug__:
+        cli.error("the checker requires Python assertions")
+    cases = []
+    count = 0
+    completed = 0
+    scope = f"{args.engine} through {args.through}"
+    try:
+        initial = [first, second, third]
+        for generate in initial[:args.through]:
+            cases.extend(generate())
+        batches = [cases[i:i+5] for i in range(0, len(cases), 5)]
+        if args.through >= 4:
+            extra = list(fourth())
+            cases.extend(extra)
+            batches.append(extra)
+        generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
+                      twelfth, thirteenth, fourteenth, fifteenth]
+        for generate in generators[:max(0, args.through - 3)]:
+            for case in generate():
+                cases.append(case)
+                batches.append([case])
+        TARGET.mkdir(exist_ok=True, parents=True)
+        ir = emit(HERE, "recalc")
+        for batch in batches:
+            count += compare(ir, args.engine, batch)
+            completed += len(batch)
+        if args.through >= 4:
+            count += history_runs(ir, args.engine)
+        if args.through >= 8:
+            named_brand(args.engine)
+        for stage, control in [(2, mutation), (6, movement), (9, recovery),
+                               (10, peer_export), (12, paired_width)]:
+            if args.through >= stage:
+                control(ir, args.engine)
+        brand(args.engine)
+        assert completed == len(cases) and count > 0
+    except Exception as exc:
+        print(f"FAILED {scope}, {completed}/{len(cases)} cases, {count} records, "
+              f"{type(exc).__name__} {str(exc)[:300]!r}", flush=True)
+        raise
+    print(f"PASS {scope}, {completed}/{len(cases)} cases, {count} records, all controls, complete")
 
 
 if __name__ == "__main__":

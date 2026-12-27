@@ -1,0 +1,98 @@
+//! Validate a typed rectangle completely before creating any files.
+use crate::book::Book;
+use crate::expression::Value;
+use crate::{csv, export, ranges};
+
+pub struct Dataset {
+    pub schema: String,
+    pub rows: String,
+}
+
+fn identifier(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 64 &&
+        text.as_bytes()[0].is_ascii_alphabetic() &&
+        text.as_bytes().iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+fn columns(fields: &[String]) -> Result<(String, Vec<bool>), String> {
+    let mut schema = String::from("Inventory");
+    let mut numeric = Vec::new();
+    let mut seen = Vec::new();
+    for field in fields {
+        let (name, kind) = field.split_once(':').ok_or(String::from("SCHEMA"))?;
+        if !identifier(name) { return Err(String::from("SCHEMA")); }
+        let key = name.to_ascii_lowercase();
+        if seen.contains(&key) { return Err(String::from("SCHEMA")); }
+        seen.push(key);
+        match kind {
+            "i64" => numeric.push(true),
+            "text" => numeric.push(false),
+            _ => return Err(String::from("SCHEMA")),
+        }
+        schema.push(' ');
+        schema.push_str(field);
+    }
+    schema.push('\n');
+    Ok((schema, numeric))
+}
+
+#[authority()]
+pub fn encode(book: &Book, args: &[String]) -> Result<Dataset, String> {
+    if !identifier(&args[1]) || args[1] == "session" { return Err(String::from("DATASET")); }
+    let rect = ranges::parse(&book.labels, &args[2]).ok_or(String::from("RECT"))?;
+    if rect.height > 128 || rect.width > 8 || args.len() != 3 + rect.width {
+        return Err(String::from("SHAPE"));
+    }
+    let (schema, numeric) = columns(&args[3..])?;
+    let mut rows = String::new();
+    for i in 0..rect.len() {
+        let id = rect.member(i);
+        let col = i % rect.width;
+        if col > 0 { rows.push(','); }
+        let value: Value = crate::reader::fetch(book, id);
+        match value {
+            Value::Empty => rows.push_str("\\N"),
+            Value::Number(n) if numeric[col] => rows.push_str(&n.to_string()),
+            Value::Text if !numeric[col] => {
+                let text = export::displayed(book, id, value);
+                if text.is_empty() || text == "\\N" {
+                    rows.push('"');
+                    rows.push_str(&text);
+                    rows.push('"');
+                } else {
+                    csv::write(&mut rows, &text);
+                }
+            }
+            _ => return Err(format!("CELL,{}", crate::address::name(&book.labels, id))),
+        }
+        if col + 1 == rect.width { rows.push('\n'); }
+        if rows.len() > 65536 { return Err(String::from("DATA_SIZE")); }
+    }
+    Ok(Dataset { schema, rows })
+}
+
+fn write(root: &mut Directory, path: &str, data: &str) -> Result<(), i64> {
+    let mut file = root.create_private(path)?;
+    file.write_all(data.as_bytes())?;
+    file.sync()
+}
+
+fn stage(root: &mut Directory, data: &Dataset) -> Result<(), i64> {
+    let mut dir = root.open_directory(".audit")?;
+    write(&mut dir, "Inventory.csv", &data.rows)?;
+    write(&mut dir, "schema", &data.schema)?;
+    dir.sync()
+}
+
+pub fn publish(root: &mut Directory, book: &Book, args: &[String]) -> Result<(), String> {
+    let data = encode(book, args)?;
+    root.create_directory(".audit").map_err(|_| String::from("STAGE"))?;
+    let result = stage(root, &data).and_then(|_| root.rename_new(".audit", args[1].as_str()));
+    if let Err(reason) = result {
+        let _ = root.remove(".audit/schema");
+        let _ = root.remove(".audit/Inventory.csv");
+        let _ = root.remove_directory(".audit");
+        return Err(format!("PUBLISH,{}", reason));
+    }
+    root.sync().map_err(|_| String::from("SYNC"))
+}

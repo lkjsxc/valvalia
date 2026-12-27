@@ -29,7 +29,7 @@ fn freeze<R: Reader<String>>(source: &R, area: Rect) -> Frozen {
 
 /// Rewrite address tokens only. Whitespace, operators and literal spellings
 /// survive. A copied broken endpoint stays broken in subsequent copies.
-fn translate(text: String, from: usize, to: usize) -> Result<String, String> {
+fn translate(book: &Book, text: String, from: usize, to: usize) -> Result<String, String> {
     if !text.starts_with('=') { return Ok(text); }
     let dx = col(to) as i64 - col(from) as i64;
     let dy = row(to) as i64 - row(from) as i64;
@@ -40,9 +40,9 @@ fn translate(text: String, from: usize, to: usize) -> Result<String, String> {
         Err(error) => return Err(format!("TOKEN,{}", error.at)),
     };
     for token in &tokens {
-        if let Some(addr) = reference(token.text, sheet(from)) {
+        if let Some(addr) = reference(&book.labels, token.text, sheet(from)) {
             result.push_str(&text[start..token.at]);
-            result.push_str(&shifted(addr, dx, dy));
+            result.push_str(&shifted(&book.labels, addr, dx, dy));
             start = token.at + token.text.len();
         }
     }
@@ -51,6 +51,7 @@ fn translate(text: String, from: usize, to: usize) -> Result<String, String> {
 }
 
 fn translate_area<R: Reader<String>>(
+    book: &Book,
     source: &R,
     area: Rect,
     destination: Rect,
@@ -59,22 +60,22 @@ fn translate_area<R: Reader<String>>(
     for index in 0..area.len() {
         let from = area.member(index);
         let to = destination.member(index);
-        let raw = translate(fetch(source, from), from, to)?;
-        edits.push(transactions::prepare(to, raw)?);
+        let raw = translate(book, fetch(source, from), from, to)?;
+        edits.push(transactions::prepare(book, to, raw)?);
     }
     Ok(edits)
 }
 
 pub fn copy(book: &mut Book, args: &[String]) -> Result<(), String> {
     transactions::version(book, &args[1])?;
-    let area = ranges::parse(&args[2]).ok_or(String::from("RECT"))?;
+    let area = ranges::parse(&book.labels, &args[2]).ok_or(String::from("RECT"))?;
     if area.len() > 128 { return Err(String::from("BATCH_SIZE")); }
-    let first = reference(&args[3], 0).ok_or(String::from("ADDRESS"))?.id;
+    let first = reference(&book.labels, &args[3], 0).ok_or(String::from("ADDRESS"))?.id;
     if col(first) + area.width > WIDTH || row(first) + area.height > HEIGHT {
         return Err(String::from("BOUNDS"));
     }
     let destination = Rect { first, width: area.width, height: area.height };
     let frozen = freeze(book, area);
-    let edits = translate_area(&frozen, area, destination)?;
+    let edits = translate_area(book, &frozen, area, destination)?;
     crate::history::commit(book, edits)
 }

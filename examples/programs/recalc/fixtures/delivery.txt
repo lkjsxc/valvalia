@@ -1,0 +1,23 @@
+IMPORT,4
+bolt,2,
+bolt,3,'
+nut,4,'\N
+nut,1,"box, large"
+NAME,0,*,BOLTS,B1:B2
+NAME,1,*,NUTS,B3:B4
+SET,2,PLAN!A1,=SUM(@BOLTS)
+SET,3,PLAN!A2,=SUM(@NUTS)
+CSV,PLAN!A1:A2
+SUBTOTAL,A1:C4
+AUDIT,before,A1:C4,sku:text,qty:i64,note:text
+INSERT,4,ROW,A2
+BATCH,5,3
+A2,bolt
+B2,7
+C2,delivery
+VISITS
+CHANGES,PLAN!A1:A2
+CSV,PLAN!A1:A2
+SUBTOTAL,A1:C5
+AUDIT,after,A1:C5,sku:text,qty:i64,note:text
+CHECKPOINT,6

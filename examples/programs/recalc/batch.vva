@@ -19,13 +19,13 @@ pub fn apply(book: &mut Book, version: &str, lines: &[&str]) -> Result<(), Strin
             Err(error) => return Err(format!("BATCH,{},CSV,{}", n, error.at)),
         };
         if fields.len() != 2 { return Err(format!("BATCH,{},FIELDS", n)); }
-        let Some(addr) = reference(&fields[0], 0) else {
+        let Some(addr) = reference(&book.labels, &fields[0], 0) else {
             return Err(format!("BATCH,{},ADDRESS", n));
         };
         if !targets.add(addr.id) {
-            return Err(format!("BATCH,{},DUP,{}", n, name(addr.id)));
+            return Err(format!("BATCH,{},DUP,{}", n, name(&book.labels, addr.id)));
         }
-        match transactions::prepare(addr.id, fields[1].clone()) {
+        match transactions::prepare(book, addr.id, fields[1].clone()) {
             Ok(edit) => edits.push(edit),
             Err(reason) => return Err(format!("BATCH,{},{}", n, reason)),
         }

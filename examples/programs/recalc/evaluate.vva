@@ -6,6 +6,15 @@ pub struct Functions {
     pub clamp: Box<dyn Fn(i64) -> i64>,
 }
 
+pub trait Clamp {
+    #[authority()]
+    fn clamp(&self, n: i64) -> i64;
+}
+
+impl Clamp for Functions {
+    fn clamp(&self, n: i64) -> i64 { (self.clamp)(n) }
+}
+
 pub fn functions(low: i64, high: i64) -> Functions {
     Functions { clamp: Box::new(move |n| n.max(low).min(high)) }
 }
@@ -24,12 +33,15 @@ fn binary(op: u8, left: Value, right: Value) -> Value {
         b'+' => checked(a.checked_add(b)),
         b'-' => checked(a.checked_sub(b)),
         b'*' => checked(a.checked_mul(b)),
+        b'<' => Value::Number((a < b) as i64),
+        b'>' => Value::Number((a > b) as i64),
+        b'=' => Value::Number((a == b) as i64),
         _ if b == 0 => Value::Division,
         _ => checked(a.checked_div(b)),
     }
 }
 
-fn operand<R: Reader<Value>>(source: &R, id: usize) -> Value {
+pub fn operand<R: Reader<Value>>(source: &R, id: usize) -> Value {
     let value: Value = fetch(source, id);
     match value {
         Value::Empty => Value::Number(0),
@@ -58,10 +70,40 @@ fn fold<R: Reader<Value>>(source: &R, kind: Aggregate, rect: Rect) -> Value {
 }
 
 #[authority()]
-pub fn run<R: Reader<Value>>(source: &R, expr: &Expression, functions: &Functions) -> Value {
+pub fn run<R: Reader<Value>, C: Clamp>(source: &R, expr: &Expression, functions: &C, active: &mut Vec<Op>) -> Value {
     let mut stack: Vec<Value> = Vec::new();
-    for op in &expr.code {
-        let result = match *op {
+    let mut cursor = 0usize;
+    while cursor < expr.code.len() {
+        let op = expr.code[cursor];
+        cursor += 1;
+        match op {
+            Op::Skip(end) => { cursor = end; continue; }
+            Op::Choose(no, end) => {
+                match stack.pop().unwrap() {
+                    Value::Number(0) => cursor = no,
+                    Value::Number(_) => {}
+                    error => { stack.push(error); cursor = end; }
+                }
+                continue;
+            }
+            Op::Recover(end) => {
+                if matches!(stack.last(), Some(Value::Number(_))) {
+                    cursor = end;
+                } else {
+                    stack.pop();
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if matches!(op, Op::Read(_) | Op::Fold(_, _) | Op::Lookup(_, _)) { active.push(op); }
+        let result = match op {
+            Op::Choose(_, _) | Op::Skip(_) | Op::Recover(_) => unreachable!(),
+            Op::Lookup(rect, policy) => crate::index::lookup(source, stack.pop().unwrap(), rect, policy),
+            Op::BrokenLookup => {
+                stack.pop();
+                Value::Reference
+            }
             Op::Literal(value) => value,
             Op::Read(id) => operand(source, id),
             Op::Fold(kind, rect) => fold(source, kind, rect),
@@ -70,7 +112,7 @@ pub fn run<R: Reader<Value>>(source: &R, expr: &Expression, functions: &Function
                 error => error,
             },
             Op::Clamp => match stack.pop().unwrap() {
-                Value::Number(n) => Value::Number((functions.clamp)(n)),
+                Value::Number(n) => Value::Number(functions.clamp(n)),
                 error => error,
             },
             Op::Binary(symbol) => {

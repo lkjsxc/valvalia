@@ -7,7 +7,7 @@ use crate::transactions;
 
 /// Adler-32 over canonical records, including each LF. Accidental corruption
 /// check only. Every loaded field still goes through normal validation.
-fn checksum(data: &str) -> u32 {
+pub fn checksum(data: &str) -> u32 {
     let mut a = 1u32;
     let mut b = 0u32;
     for byte in data.as_bytes() {
@@ -17,8 +17,8 @@ fn checksum(data: &str) -> u32 {
     b * 65536 + a
 }
 
-fn row(id: usize, raw: &str) -> String {
-    let mut result = name(id);
+fn row(book: &Book, id: usize, raw: &str) -> String {
+    let mut result = name(&book.labels, id);
     result.push(',');
     csv::write(&mut result, raw);
     result
@@ -31,22 +31,32 @@ pub fn save(book: &Book, out: &mut String) {
     }
     ids.sort();
     let mut body = String::new();
-    for id in &ids {
-        let cell = book.cell(*id).unwrap();
-        body.push_str(&row(*id, &cell.raw));
+    let extended = !book.names.keys.is_empty() || book.labels.len() != 2 || book.labels[0] != "STOCK" || book.labels[1] != "PLAN";
+    if extended {
+        body.push_str("SHEETS");
+        for label in &book.labels {
+            body.push(',');
+            body.push_str(label);
+        }
         body.push('\n');
     }
-    out.push_str(&format!("WORKBOOK,1,{},{}\n", ids.len(), checksum(&body)));
+    book.names.write(&book.labels, &mut body);
+    for id in &ids {
+        let cell = book.cell(*id).unwrap();
+        body.push_str(&row(book, *id, &cell.raw));
+        body.push('\n');
+    }
+    out.push_str(&format!("WORKBOOK,{},{},{}\n", if extended { 3 } else { 1 }, ids.len() + extended as usize + book.names.keys.len(), checksum(&body)));
     out.push_str(&body);
 }
 
 fn checked_header(fields: &[String], lines: &[&str]) -> Result<(), String> {
-    if fields[1] != "1" { return Err(String::from("FORMAT")); }
-    if lines.len() > 256 { return Err(String::from("FULL")); }
+    if fields[1] != "1" && fields[1] != "3" { return Err(String::from("FORMAT")); }
+    if lines.len() > book::CAPACITY + 1 + crate::names::LIMIT { return Err(String::from("FULL")); }
     if fields[2] != lines.len().to_string() { return Err(String::from("COUNT")); }
     let mut body = String::new();
     for line in lines {
-        if line.len() > 2064 { return Err(String::from("RECORD_SIZE")); }
+        if line.len() > 2100 { return Err(String::from("RECORD_SIZE")); }
         body.push_str(line);
         body.push('\n');
     }
@@ -62,20 +72,53 @@ fn load_record(next: &mut Book, line: &str, previous: Option<usize>) -> Result<u
         Err(error) => return Err(format!("CSV,{}", error.at)),
     };
     if fields.len() != 2 { return Err(String::from("FIELDS")); }
-    let addr = reference(&fields[0], 0).ok_or(String::from("ADDRESS"))?;
+    let addr = reference(&next.labels, &fields[0], 0).ok_or(String::from("ADDRESS"))?;
     if let Some(last) = previous {
         if addr.id <= last { return Err(String::from("ORDER")); }
     }
     if fields[1].is_empty() { return Err(String::from("EMPTY")); }
-    if row(addr.id, &fields[1]) != line { return Err(String::from("SPELLING")); }
-    let edit = transactions::prepare(addr.id, fields[1].clone())?;
+    if row(next, addr.id, &fields[1]) != line { return Err(String::from("SPELLING")); }
+    let edit = transactions::prepare(next, addr.id, fields[1].clone())?;
     next.insert(edit.id, edit.raw, edit.expr);
     Ok(addr.id)
 }
 
 pub fn open(fields: &[String], lines: &[&str]) -> Result<Book, String> {
     checked_header(fields, lines)?;
+    if fields[1] == "3" { return sparse(lines); }
+    load(book::new(), lines)
+}
+
+pub fn sparse(lines: &[&str]) -> Result<Book, String> {
+    if lines.is_empty() { return Err(String::from("SHEETS")); }
     let mut next = book::new();
+    next.labels.clear();
+    next.pages.clear();
+    let mut labels = lines[0].split(',');
+    if labels.next() != Some("SHEETS") { return Err(String::from("SHEETS")); }
+    for label in labels {
+        if label.is_empty() || label.len() > 16 || next.labels.len() >= 8 ||
+           !label.as_bytes().iter().all(|b| b.is_ascii_uppercase()) ||
+           next.labels.iter().any(|s| s.as_str() == label) {
+            return Err(String::from("SHEETS"));
+        }
+        next.labels.push(label.to_string());
+        next.pages.push(Vec::new());
+    }
+    if next.labels.is_empty() { return Err(String::from("SHEETS")); }
+    let mut i = 1usize;
+    while i < lines.len() && lines[i].starts_with("BIND,") {
+        let fields: Vec<&str> = lines[i].split(',').collect();
+        if fields.len() != 4 { return Err(String::from("NAME")); }
+        next.names.add(&next.labels, fields[1], fields[2], fields[3])?;
+        i += 1;
+    }
+    next.names.check(&next.labels)?;
+    load(next, &lines[i..])
+}
+
+fn load(mut next: Book, lines: &[&str]) -> Result<Book, String> {
+    if lines.len() > book::CAPACITY { return Err(String::from("FULL")); }
     let mut previous: Option<usize> = None;
     for (index, line) in lines.iter().enumerate() {
         match load_record(&mut next, line, previous) {
@@ -85,4 +128,17 @@ pub fn open(fields: &[String], lines: &[&str]) -> Result<Book, String> {
     }
     next.calculate();
     Ok(next)
+}
+
+pub fn stats(book: &Book, out: &mut String) {
+    let mut bytes = 0usize;
+    let mut edges = 0usize;
+    for page in &book.pages {
+        for cell in page {
+            bytes += cell.raw.len();
+            edges += cell.deps.len();
+        }
+    }
+    out.push_str(&format!("STATS,{},{},{},{},{}\n",
+        book.pages.len(), book.length(), bytes, edges, book.reverse.len()));
 }

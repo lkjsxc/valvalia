@@ -11,6 +11,7 @@ struct Change {
 }
 
 struct Revision {
+    images: Option<(String, String)>,
     changes: Vec<Change>,
 }
 
@@ -33,7 +34,7 @@ fn remember(book: &Book, edits: &[Edit]) -> Revision {
             after: edit.raw.clone(),
         });
     }
-    Revision { changes }
+    Revision { changes, images: None }
 }
 
 pub fn commit(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
@@ -44,11 +45,11 @@ pub fn commit(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
     Ok(())
 }
 
-fn replay(revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
+fn replay(book: &Book, revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
     let mut edits: Vec<Edit> = Vec::new();
     for change in &revision.changes {
         let value = if forward { change.after.clone() } else { change.before.clone() };
-        edits.push(transactions::prepare(change.id, value)?);
+        edits.push(transactions::prepare(book, change.id, value)?);
     }
     Ok(edits)
 }
@@ -57,8 +58,13 @@ fn replay(revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
 pub fn undo(book: &mut Book, version: &str) -> Result<(), String> {
     transactions::version(book, version)?;
     let entry = book.history.past.last().ok_or(String::from("NO_UNDO"))?;
-    let edits = replay(entry, false)?;
-    transactions::install(book, edits)?;
+    if let Some(images) = &entry.images {
+        let next = restore(&images.0)?;
+        publish(book, next);
+    } else {
+        let edits = replay(book, entry, false)?;
+        transactions::install(book, edits)?;
+    }
     let revision = book.history.past.pop().unwrap();
     book.history.future.push(revision);
     Ok(())
@@ -67,9 +73,47 @@ pub fn undo(book: &mut Book, version: &str) -> Result<(), String> {
 pub fn redo(book: &mut Book, version: &str) -> Result<(), String> {
     transactions::version(book, version)?;
     let entry = book.history.future.last().ok_or(String::from("NO_REDO"))?;
-    let edits = replay(entry, true)?;
-    transactions::install(book, edits)?;
+    if let Some(images) = &entry.images {
+        let next = restore(&images.1)?;
+        publish(book, next);
+    } else {
+        let edits = replay(book, entry, true)?;
+        transactions::install(book, edits)?;
+    }
     let revision = book.history.future.pop().unwrap();
     book.history.past.push(revision);
     Ok(())
+}
+
+fn image(book: &Book) -> String {
+    let mut out = String::new();
+    crate::workbook::save(book, &mut out);
+    out
+}
+
+fn restore(text: &str) -> Result<Book, String> {
+    let mut lines = text.lines();
+    let header = lines.next().ok_or(String::from("HISTORY"))?;
+    let args = crate::csv::record(header).map_err(|_| String::from("HISTORY"))?;
+    let body: Vec<&str> = lines.collect();
+    crate::workbook::open(&args, &body)
+}
+
+fn publish(book: &mut Book, mut next: Book) {
+    next.changes = crate::difference::rebuild(book, &next);
+    next.version = book.version + 1;
+    std::mem::swap(&mut book.history, &mut next.history);
+    *book = next;
+}
+
+/// Changes to the namespace can alter every parse, including unresolved names.
+/// Keep the canonical state on both sides, separate from ordinary field deltas.
+pub fn replace(book: &mut Book, next: Book) {
+    let revision = Revision {
+        changes: Vec::new(),
+        images: Some((image(book), image(&next))),
+    };
+    publish(book, next);
+    book.history.future.clear();
+    book.history.past.push(revision);
 }

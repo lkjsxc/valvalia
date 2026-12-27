@@ -12,6 +12,8 @@ pub enum Value {
     Cycle,
     Dependency,
     Reference,
+    Missing,
+    Duplicate,
 }
 
 #[derive(Clone, Copy)]
@@ -25,6 +27,11 @@ pub enum Op {
     Negate,
     Binary(u8),
     Clamp,
+    Lookup(Rect, crate::index::Policy),
+    BrokenLookup,
+    Choose(usize, usize),
+    Skip(usize),
+    Recover(usize),
 }
 
 pub struct Expression {
