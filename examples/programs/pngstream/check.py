@@ -58,6 +58,14 @@ def pillow(png, mode):
         return image.tobytes()
 
 
+def inflate_exact(body):
+    reader = zlib.decompressobj()
+    data = reader.decompress(body) + reader.flush()
+    assert reader.eof and reader.unused_data == reader.unconsumed_tail == b""
+    assert body[-4:] == struct.pack(">I", zlib.adler32(data))
+    return data
+
+
 def verify(png, w, h, mode, samples, filtered, split=262144):
     stream = stored(filtered)
     pieces = [stream[i:i + split] for i in range(0, len(stream), split)]
@@ -67,7 +75,7 @@ def verify(png, w, h, mode, samples, filtered, split=262144):
     chunks = list(unpack(png))
     assert [t for _, t, _ in chunks] == [b"IHDR"] + [b"IDAT"] * len(pieces) + [b"IEND"]
     body = b"".join(p for _, _, p in chunks[1:-1])
-    assert zlib.decompress(body) == filtered
+    assert inflate_exact(body) == filtered
     assert pillow(png, mode) == samples
 
 
@@ -572,10 +580,7 @@ def stream_bytes(png):
     assert pieces[0][1] == b"IHDR" and pieces[-1][1:] == (b"IEND", b"")
     assert all(t == b"IDAT" for _, t, _ in pieces[1:-1])
     body = b"".join(p for _, _, p in pieces[1:-1])
-    reader = zlib.decompressobj()
-    data = reader.decompress(body) + reader.flush()
-    assert reader.eof and reader.unused_data == reader.unconsumed_tail == b""
-    assert body[-4:] == struct.pack(">I", zlib.adler32(data))
+    data = inflate_exact(body)
     return pieces[0][2], body, data
 
 
@@ -757,7 +762,7 @@ def window_crossing():
     encoder = zlib.compressobj()
     start = encoder.compress(prefix) + encoder.flush(zlib.Z_SYNC_FLUSH)
     stream = start + block + struct.pack(">I", zlib.adler32(rows))
-    assert zlib.decompress(stream) == rows
+    assert inflate_exact(stream) == rows
     raw = b"".join(rows[i+1:i+514] for i in range(0, len(rows), 514))
     return fixture(171, 64, 2, [stream[:-8], b"", stream[-8:-3], stream[-3:]]), raw
 
@@ -790,6 +795,11 @@ def live(run):
     yield "last live byte after 256 KiB"
     read(full+b"!", error=f"input.limit {limit}")
     yield "first excess live byte"
+    for size in [0, 4097]:
+        read(base, size, error=f"read.size {size}")
+        yield f"read size {size}"
+    assert read(base, 4096) == raw
+    yield "maximum requested read size"
     good = zlib.compress(b"\0abc")
     for data, error in [
         (base[:-1], f"chunk.crc.short {len(base)-4}"),
@@ -801,6 +811,12 @@ def live(run):
         (fixture(1, 1, 2, [good[:-1]+bytes([good[-1]^1])]), f"zlib.adler {len(good)-4}"),
         (fixture(1, 1, 2, [b"\x78\x20"+good[2:]]), "zlib.dictionary 1"),
         (fixture(1, 1, 2, [b"\x78\x01\x07"]), "deflate.block 3"),
+        # Stored LEN/NLEN disagree, then an impossible dynamic alphabet,
+        # an empty dynamic code-length tree, and a match before any output.
+        (fixture(1, 1, 2, [b"\x78\x01\x01\x01\0\0\0"]), "deflate.stored 7"),
+        (fixture(1, 1, 2, [b"\x78\x01\xfd\0\0"]), "deflate.alphabet 5"),
+        (fixture(1, 1, 2, [b"\x78\x01\x05\0\0\0"]), "deflate.tree 6"),
+        (fixture(1, 1, 2, [b"\x78\x01\x03\x02"]), "deflate.distance 4"),
         (source(1, 2, 2, 8, b"\0abc\5xyz"), "row.filter 4"),
         (source(1, 1, 2, 8, b"\0ab"), "rows.short 3"),
         (source(1, 1, 2, 8, b"\0abcd"), "rows.excess 4")]:
@@ -870,7 +886,7 @@ def fixed_oracle(rows):
     bits += "0" * (-len(bits) % 8)
     block = bytes(int(bits[i:i+8][::-1], 2) for i in range(0, len(bits), 8))
     result = b"\x78\x01" + block + struct.pack(">I", zlib.adler32(rows))
-    assert zlib.decompress(result) == rows
+    assert inflate_exact(result) == rows
     metrics = (literals, len(matches), max((a for a, _ in matches), default=0),
                max((b for _, b in matches), default=0), len(result), len(stored(rows)))
     return result, metrics, matches
@@ -992,6 +1008,22 @@ def archive(run):
         run(blob, "archive", error=error)
         yield error
 
+    one = struct.pack("<H", len(packed[1])) + packed[1]
+    assert run(one * 64, "archive") == decoded[1] * 64
+    yield "64 members"
+    run(one * 65, "archive", error=f"archive.count {len(one)*64}")
+    yield "65th member"
+
+    def padded(size):
+        base = packed[1]
+        text = chunk(b"tEXt", b"k\0" + b"x" * (size - len(base) - 14))
+        return struct.pack("<H", size) + base[:-12] + text + base[-12:]
+
+    # Seven 2050-byte records and one 2034-byte record exactly fill 16 KiB.
+    full = padded(2048) * 7 + padded(2032)
+    assert len(full) == 16384 and run(full, "archive") == decoded[1] * 8
+    yield "last archive and member bytes"
+
 
 def indexed(run):
     for n in (1, 2, 3, 4, 5, 16, 17, 256):
@@ -1020,7 +1052,7 @@ def indexed(run):
             rows += int(bits, 2).to_bytes(len(bits)//8, "big")
         body = min([stored(rows), fixed_oracle(rows)[0]], key=len)
         assert result == SIGNATURE+before+chunk(b"IDAT", body)+chunk(b"IEND")
-        assert zlib.decompress(body) == rows
+        assert inflate_exact(body) == rows
         assert pillow(result, "RGBA") == run(result, "decode") == raw
         assert run(result, "indexed") == result
         yield f"exact palette {n} entries depth {depth}"
@@ -1031,9 +1063,51 @@ def indexed(run):
     yield "no silent 16-bit palette loss"
 
 
+def crops(run):
+    for w, h, depth, channels in [(7, 5, 8, 3), (9, 7, 16, 4)]:
+        n = depth//8*channels
+        raw = bytes((17*i + i//5) % 256 for i in range(w*h*n))
+        color = 2 if channels == 3 else 6
+        pixels = [raw[i:i+n] for i in range(0, len(raw), n)]
+        rows, _ = adam_rows(w, h, depth, channels, pixels)
+        png = source(w, h, color, depth, rows, interlace=1)
+        original = run(png, "decode")
+        assert original == raw
+        for x, y, width, height in [(0, 0, w, h), (w-1, h-1, 1, 1), (1, 1, w-3, h-2)]:
+            want = b"".join(original[(j*w+x)*n:(j*w+x+width)*n] for j in range(y, y+height))
+            args = ["crop", x, y, width, height]
+            result = run(png, *args)
+            assert run(png, *args, threads=2) == result
+            ihdr, _, filtered = stream_bytes(result)
+            assert ihdr == struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, 0)
+            assert filtered == choose(want, width, "x"*n)[0]
+            assert run(result, "decode") == want
+            yield f"crop {depth=} {args}"
+    png, raw, _ = indexed_fixture()
+    sub = run(png, "crop", 1, 0, 2, 2)
+    assert pillow(sub, "RGBA") == run(sub, "decode") == raw[4:12]+raw[16:24]
+    yield "expanded palette crop"
+    levels = [0, 1, 2, 3, 1, 2, 3, 1, 0, 2]
+    rgba = b"".join(bytes([v*85]*3 + [0 if v == 1 else 255]) for v in levels)
+    packed = pack_row(levels[:5], 2) + pack_row(levels[5:], 2)
+    gray = source(5, 2, 0, 2, force(packed, 2, 1, [1, 4]), chunk(b"tRNS", b"\0\1"))
+    assert run(gray, "decode") == rgba
+    result = run(gray, "crop", 3, 0, 2, 2)
+    assert pillow(result, "RGBA") == run(result, "decode") == rgba[12:20] + rgba[32:]
+    yield "packed keyed crop across byte boundary"
+    for args, error in [((3, 0, 1, 1), "crop.x 3"), ((0, 0, 0, 1), "crop.x 0"),
+                        ((0, 2, 3, 2), "crop.y 2"), ((0, 3, 1, 1), "crop.y 3"),
+                        ((0, 0, 1, 0), "crop.y 0"), ((1, 0, 2**64-1, 1), f"crop.x {2**64-1}")]:
+        run(png, "crop", *args, error=error)
+        yield error
+    png = source(1, 2, 2, 8, b"\0abc\5def")
+    run(png, "crop", 0, 0, 1, 1, error="row.filter 4")
+    yield "validate excluded row"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
-          (precision, 24), (adam, 11), (live, 21), (compression, 4),
-          (archive, 9), (indexed, 10)]
+          (precision, 24), (adam, 11), (live, 28), (compression, 4),
+          (archive, 12), (indexed, 10), (crops, 15)]
 
 
 def main():

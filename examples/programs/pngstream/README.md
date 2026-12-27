@@ -41,7 +41,8 @@ cmp target/pair.rgb target/decoded.rgb
   index, filter-byte offset in the inflated stream, packed offset and filter
   number. For Adam7, `pass` precedes the rows of each nonempty pass
   with its one-based number, width, height and filtered offset. Row and
-  packed offsets count across passes, including row padding. `filters` counts rows using filters 0 through 4 in that order.
+  packed offsets count across passes, including row padding. `filters`
+  counts rows using filters 0 through 4 in that order.
 - `repack [SPLIT]` emits a canonical RGB or RGBA PNG. Indexed samples
   become RGBA. SPLIT (1..262144, default 32768) limits each IDAT payload.
   All IDATs belong to one zlib stream. A split that would exceed the
@@ -50,13 +51,17 @@ cmp target/pair.rgb target/decoded.rgb
   the reader must traverse separately, including across lengths and CRCs.
   Omit it for a contiguous borrow. Both modes buffer the bounded input.
 
-Input is limited to 256 KiB, each dimension to 1..128, depth to 8, 16 (except indexed) or 1, 2 or 4 (types 0 and 3), interlace
-to none or Adam7, compression and filter methods to zero. The largest filtered stream
-is 131,200 bytes for ordinary rows. Adam7 adds at most 7 × 128 filter
-bytes to 131,072 sample bytes. Empty passes have no filter bytes. The zlib window must be 32 KiB with no preset dictionary.
+The buffered commands accept up to 256 KiB. Each dimension is 1..128.
+Both ordinary and Adam7 images are accepted. All five PNG color types
+accept depth 8. Depth 16 excludes indexed images.
+Depths 1, 2 and 4 require grayscale or indexed color. The compression and
+filter methods must be zero. Ordinary rows use up to 131,200 filtered
+bytes. Adam7 adds at most 7 × 128 filter bytes to 131,072 sample bytes.
+Empty passes have no filter bytes. The zlib window must be 32 KiB with
+no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
 iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
-Grayscale (type 0) expands to RGB with values scaled to 0..255. Each
+For grayscale (type 0) below depth 8, values scale to 0..255. Each
 packed row begins with its most significant sample. Filters apply to bytes
 including the final padding bits, which are discarded after reconstruction.
 Indexed PLTE size cannot exceed 2^depth.
@@ -196,35 +201,57 @@ alpha bytes and chooses fixed or stored compression. A 257th distinct
 color reports its zero-based pixel index. Depth 16 is refused to avoid
 silently changing precision.
 
+## Cropping
+
+`crop X Y WIDTH HEIGHT` uses a zero-based top-left origin and positive
+extents. It validates all rows before selecting the rectangle. Each
+[cropped row](crop.vva) borrows the decoded store. The two groups copy
+their slices to disjoint destinations, then use the same filter selection
+and compression as `compress`. Output precision matches `decode`.
+
+```sh
+pngstream indexed < target/canonical.png > target/indexed.png
+pngstream crop 1 0 2 2 < target/indexed.png > target/crop.png
+pngstream inspect < target/crop.png
+```
+
 ## Failure positions
 
 All positions start at zero. Container errors give file offsets, usually
 the start of the offending field or chunk. Zlib and DEFLATE positions count
 bytes in the joined IDAT payload, with decoder failures giving the consumed
 prefix length. Row errors refer to the filtered stream. A bad palette index
-names a packed pixel position. Size and dimension errors give the observed
-value or the first excess byte. Argument errors give the argument index or
-argument count. No partial pixel buffer or listing escapes on a parse error.
+names the pixel in row-major order after pass reconstruction. Crop errors
+name the invalid origin or extent on the indicated axis. Size and dimension
+errors give the observed value or the first excess byte. Argument errors
+give the argument index or argument count. No partial pixel buffer or
+listing escapes on a parse error.
 
 ## Verification
 
 From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 3 and Pillow. Run sequentially. It caches emitted valvalia IR in
-`target/pngstream` by compiler and source contents. All program calls use
-the grants above, repeating small repacks with `threads=2`.
+`target/pngstream` by compiler and source contents. Each entry uses its
+documented grants. Repeated small repacks also use `threads=2`. This
+permits concurrency, and the checks compare results across widths. They
+do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 11 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 11 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 12 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 12 --controls
 ```
 
-`--through` selects encoding (1), reading (2), palettes and failures (3)
-deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7), live input (8), compression (9), Build Mill (10) or exact palette (11), cumulatively.
+`--through` selects cumulative stages. Stages 1–4 cover encoding,
+reading, palettes with failures and deterministic repacking. Stages 5–8
+add packed rows, sample precision, Adam7 and live input. Stages 9–12 add
+compression, Build Mill, exact palettes and cropping.
 The native harness builds once per source and thread width in each run.
+Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
 while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,
-then a helper fills the correct draft. The wrong RGB Sub stride must reconstruct 10,30,60,61,63,66 where
-the valid decoder gives 10,20,30,11,22,33. Skipping a length on early
+then a helper fills the correct draft. The wrong RGB Sub stride must
+reconstruct 10,30,60,61,63,66 where the valid decoder gives
+10,20,30,11,22,33. Skipping a length on early
 return must produce `E_OBLIGATION`. The checks use numeric fixtures,
 independent Python chunk and filter calculations, zlib and Pillow.
 

@@ -6,11 +6,11 @@ p=examples/programs/pngstream
 mkdir -p target
 work=$(mktemp -d target/pngstream-demo.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
-nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir "$p/main.vva" -o "$work/main.vvair"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" build "$p/main.vva" --no-store \
+    --grant args --grant input --grant out --grant errors --grant status \
+    --grant threads=2 -o "$work/pngstream"
 pngstream() {
-    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/main.vvair" \
-        --engine native --grant args --grant input --grant out --grant errors \
-        --grant status --grant threads=2 -- "$@"
+    nice -n 19 ionice -c 3 "$work/pngstream" "$@"
 }
 pngstream inspect 1 < "$p/fixtures/indices.png"
 pngstream decode < "$p/fixtures/indices.png" > "$work/samples.rgba"
@@ -28,3 +28,8 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native 
 cmp "$work/live.rgba" "$p/fixtures/samples.rgba"
 pngstream archive < "$p/fixtures/bundle.bin" > "$work/records.bin"
 cmp "$work/records.bin" "$p/fixtures/records.bin"
+pngstream compress < "$work/plain.png" > "$work/small.png"
+pngstream indexed < "$work/small.png" > "$work/palette.png"
+pngstream crop 0 0 3 3 < "$work/palette.png" > "$work/crop.png"
+pngstream decode < "$work/crop.png" > "$work/full.rgba"
+cmp "$work/full.rgba" "$p/fixtures/samples.rgba"
