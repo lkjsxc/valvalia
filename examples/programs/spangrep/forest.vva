@@ -1,0 +1,65 @@
+mod analysis;
+mod cache;
+mod classes;
+mod cursor;
+mod diagnostics;
+mod future;
+mod grammar;
+mod graph;
+mod lines;
+mod linker;
+mod matching;
+mod slices;
+mod snapshot;
+mod states;
+mod stream;
+mod syntax;
+
+use diagnostics::{Fault, fault};
+use stream::Stream;
+
+fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -> Result<(), Fault> {
+    let mut input = slices::cursor(&file.bytes);
+    let mut lines = lines::begin();
+    let mut search = matching::begin(machine, cache::NORMAL);
+    let mut count = 0;
+    out.write(format!("F:{}:", file.name.len()).as_bytes());
+    out.write(&file.name);
+    out.write(b"\n");
+    while let Some(line) = lines.read(&mut input)? {
+        let hits = search.find(&line.text);
+        if hits.selected {
+            count += 1;
+            out.write(format!("S:{}\n", line.number).as_bytes());
+        }
+        for span in &hits.spans {
+            let start = line.base + span.start;
+            let n = span.bytes.len();
+            out.write(format!("M:{}:{}:{}:{}:", line.number, start, start + n, n).as_bytes());
+            out.write(span.bytes);
+            out.write(b"\n");
+        }
+    }
+    out.write(format!("C:{}\n", count).as_bytes());
+    Ok(())
+}
+
+fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
+    let mode = cursor::field(src, 16)?;
+    if &mode[..] != b"tree" {
+        return Err(fault("mode", 0));
+    }
+    let machine = graph::compile(&cursor::pattern(src)?)?;
+    let held = snapshot::hold(root)?;
+    for file in &held.files {
+        search(out, file, &machine)?;
+    }
+    Ok(())
+}
+
+pub fn main(mut root: ReadDirectory, input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut src = stream::open(input);
+    if let Err(err) = run(&mut root, &mut src, &mut out) {
+        diagnostics::write(&mut out, err);
+    }
+}

@@ -1,0 +1,115 @@
+// A held tree owns the exact bytes read through each regular descriptor.
+// list() already owns all the names in one directory before we can count them.
+use crate::diagnostics::{Fault, fault};
+
+pub const PATH: usize = 256;
+const DEPTH: usize = 8;
+const ENTRIES: usize = 128;
+const TOTAL: usize = 262144;
+
+pub struct Source {
+    pub name: Vec<u8>,
+    pub bytes: Vec<u8>,
+}
+
+pub struct Snapshot {
+    pub files: Vec<Source>,
+    entries: usize,
+    bytes: usize,
+}
+
+pub fn read(file: &mut ReadFile, limit: usize) -> Result<Vec<u8>, Fault> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let size = (limit - bytes.len() + 1).min(buf.len());
+        let n = match file.read(&mut buf[..size]) {
+            Ok(n) => n,
+            Err(_) => return Err(fault("read", bytes.len())),
+        };
+        if n == 0 {
+            return Ok(bytes);
+        }
+        if n > limit - bytes.len() {
+            return Err(fault("bytes", limit));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+}
+
+fn before(a: &[u8], b: &[u8]) -> bool {
+    for i in 0..a.len().min(b.len()) {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    a.len() < b.len()
+}
+
+fn order(names: &mut Vec<Vec<u8>>) {
+    for i in 1..names.len() {
+        let mut j = i;
+        while j > 0 && before(&names[j], &names[j - 1]) {
+            names.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+}
+
+impl Snapshot {
+    fn visit(&mut self, dir: &mut ReadDirectory, prefix: &[u8], depth: usize) -> Result<(), Fault> {
+        let mut names = match dir.list() {
+            Ok(items) => items,
+            Err(_) => return Err(fault("list", self.entries)),
+        };
+        if names.len() > ENTRIES - self.entries {
+            return Err(fault("entries", ENTRIES));
+        }
+        order(&mut names);
+        for name in &names {
+            if self.entries == ENTRIES {
+                return Err(fault("entries", ENTRIES));
+            }
+            self.entries += 1;
+            let mut path = prefix.to_vec();
+            path.extend_from_slice(name);
+            if path.len() > PATH {
+                return Err(fault("path", PATH));
+            }
+            let local = match std::str::from_utf8(name) {
+                Ok(s) => s,
+                Err(_) => return Err(fault("name", self.entries)),
+            };
+            if let Ok(mut child) = dir.open_directory(local) {
+                if depth == DEPTH {
+                    return Err(fault("depth", DEPTH));
+                }
+                path.push(b'/');
+                self.visit(&mut child, &path, depth + 1)?;
+            } else {
+                let mut file = match dir.open(local) {
+                    Ok(file) => file,
+                    Err(_) => return Err(fault("entry", self.entries)),
+                };
+                let bytes = read(&mut file, TOTAL - self.bytes)?;
+                self.bytes += bytes.len();
+                self.files.push(Source { name: path, bytes });
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn hold(root: &mut ReadDirectory) -> Result<Snapshot, Fault> {
+    let mut tree = Snapshot { files: Vec::new(), entries: 0, bytes: 0 };
+    tree.visit(root, b"", 0)?;
+    // A sibling "a-" precedes "a/file", even though "a" precedes "a-".
+    for i in 1..tree.files.len() {
+        let mut j = i;
+        while j > 0 && before(&tree.files[j].name, &tree.files[j - 1].name) {
+            tree.files.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+    Ok(tree)
+}

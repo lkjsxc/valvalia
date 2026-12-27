@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 4
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 5
 done
 ```
 
@@ -35,7 +35,7 @@ and 0 ≤ m ≤ n ≤ 16. Only an outer branch can start with `^` or end with
 no span. At each earliest start keep the greatest accepting end across
 all alternatives, then resume there after a nonempty match.
 
-Escape one of `.^$*+?()[]{}|\` with a backslash for a literal.
+Escape one of `.^$*+?()[]{}|` with a backslash for a literal.
 In brackets a leading caret negates, an initial closing bracket represents
 itself and a hyphen is literal at either edge. Brackets exclude backslashes,
 nested opening brackets and hyphen range endpoints. There are no captures,
@@ -53,7 +53,7 @@ Use another first line to select the operation. `count` prints only a decimal
 selected-line count and LF. `extract` prints each nonempty match and LF.
 `literal` and `template` take an extra LF-terminated field of up to 256 bytes
 after the pattern. The former substitutes that field verbatim. In the latter
-each `&` inserts the whole match, `\&` inserts an ampersand and `\\` a
+each `&` inserts the whole match, `\&` inserts an ampersand and `\` a
 backslash. Other escapes fail. Both write just the rewritten log with its
 original LF bytes. Earlier output may already have been written on error.
 
@@ -146,3 +146,26 @@ oracle requires [0,2) with the same selected line. The
 [arena twin](brand.vva) runs the product linker, then a one-argument change
 in scratch must get `E_BRAND` for a foreign destination. The compiler checks
 arena provenance. Selecting the longest end remains a matching rule.
+
+## Directory search
+
+The separate [directory entry](forest.vva) adds the read-only grant
+`root`. Give it a stable tree of regular ASCII files with UTF-8 names.
+
+```sh
+p=examples/programs/spangrep
+printf 'tree\na.\n' | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native --grant root="$p/sample" --grant input --grant out --grant threads=1
+```
+
+The two input lines are the operation and expression. Files come in unsigned
+byte order of full relative paths. Each starts with `F:length:path` and LF.
+Read the exact byte length, even across LF. Each file restarts line numbers
+at 1 and offsets at 0, with the usual S and C records. Match records use
+`M:line:start:end:length:bytes` and LF, counting bytes from the final colon.
+The walker checks at most 128 entries (including directories), 8 nested
+directories, 256 path bytes and 262144 retained file bytes. Each list call
+allocates the names of one directory before the entry check. Reading probes
+one extra byte at the quota. An inaccessible or nonregular entry including
+a link stops the walk with its one-based sorted depth-first entry number.
+All file reads finish before scanning. Content errors may follow prior output.
+Stage 5 checks sibling order, framing, quotas, refusals and GNU grep per file.

@@ -4,6 +4,7 @@ import hashlib
 import itertools
 import os
 import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 
@@ -20,14 +21,15 @@ def invoke(args, data=b"", codes=(0,)):
     return run
 
 
-def emit(source, name):
+def emit(source, name, entry="main.vva"):
     digest = hashlib.sha256(Path(COMPILER).read_bytes())
+    digest.update(entry.encode())
     for path in sorted(source.glob("*.vva")):
         digest.update(path.name.encode())
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     ir = BUILD / f"{name}-{digest.hexdigest()}.vvair"
     if not ir.exists():
-        invoke([COMPILER, "ir", source / "main.vva", "-o", ir])
+        invoke([COMPILER, "ir", source / entry, "-o", ir])
     return ir
 
 
@@ -333,10 +335,54 @@ def protocol_cases():
     yield b"cases\n5\n.\n" + b"\xffaaaa0\nx\n\n", b"E:ascii:0\nC:0\n"
 
 
+def forest(ir, engine, root, data, width=1):
+    return invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                   "--grant", "out", "--grant", f"threads={width}",
+                   "--grant", f"root={root}"], data).stdout
+
+
+def populate(root, files):
+    for name, data in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if data is None:
+            path.symlink_to("missing")
+        else:
+            path.write_bytes(data)
+
+
+def tree_answer(pattern, files):
+    rows = []
+    for name, log in sorted(files.items(), key=lambda kv: kv[0].encode()):
+        spans, selected = grep(pattern, log)
+        rows.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        for line in selected:
+            rows.append(b"S:%d\n" % line)
+            for n, start, end, data in spans:
+                if n == line:
+                    rows.append(b"M:%d:%d:%d:%d:%s\n" % (n, start, end, len(data), data))
+        rows.append(b"C:%d\n" % len(selected))
+    return b"".join(rows)
+
+
+def directories():
+    files = {"z/f": b"a\nb\nba", "a/a:\n": b"\0ab:\n", "a-": b"",
+             "z/b": b"\n:a:\na", "x": b"aba", "a/f": b"a\n"}
+    for pattern in (b"a.|b$", b"a*"):
+        yield files, pattern, tree_answer(pattern, files)
+    for files, error in [
+            ({"bad": None}, b"entry:1"),
+            ({"a/" * 9 + "f": b""}, b"depth:8"),
+            ({"a/" + "b" * 255: b""}, b"path:256"),
+            ({str(i): b"" for i in range(129)}, b"entries:128"),
+            ({"big": b"a" * 262145}, b"bytes:262144")]:
+        yield files, b"a", b"E:" + error + b"\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -350,8 +396,18 @@ def main():
         boundaries = list(boundary_cases())
         errors = list(protocol_cases())
         total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
+    trees = list(directories()) if args.through >= 5 else []
+    total += len(trees)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
+        if trees:
+            directory_ir = emit(HERE, "forest", "forest.vva")
+            for files, pattern, expected in trees:
+                with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                    populate(Path(work), files)
+                    compare("tree", forest(directory_ir, args.engine, work, b"tree\n" + pattern + b"\n"), expected)
+                    done += 1
+            print(f"{len(trees)} tree cases complete")
         ir = emit(HERE, "main")
         data = b"cases\n"
         wanted = b""
