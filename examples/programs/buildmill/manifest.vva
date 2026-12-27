@@ -1,0 +1,117 @@
+use crate::error::{Fault, Syntax, fault};
+
+pub struct Target {
+    pub line: usize,
+    pub name: String,
+    pub output: String,
+    pub kind: u8,
+    pub separator: Vec<u8>,
+    pub inputs: Vec<String>,
+}
+
+pub struct Manifest {
+    pub dry: bool,
+    pub goal: String,
+    pub targets: Vec<Target>,
+}
+
+pub fn component(s: &str) -> bool {
+    if s.is_empty() || s.len() > 48 || s == "." || s == ".." {
+        return false;
+    }
+    s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b'.')
+}
+
+pub fn relative(s: &str) -> bool {
+    s.len() <= 128 && s.split('/').all(|part| component(part))
+}
+
+fn syntax(field: &'static str, line: usize) -> Syntax {
+    Syntax { field, line }
+}
+
+fn nibble(c: u8, line: usize) -> Result<u8, Syntax> {
+    if c >= b'0' && c <= b'9' { return Ok(c - b'0'); }
+    if c >= b'a' && c <= b'f' { return Ok(c - b'a' + 10); }
+    Err(syntax("separator", line))
+}
+
+fn decode(raw: &str, line: usize) -> Result<Vec<u8>, Syntax> {
+    let mut sep = Vec::new();
+    if raw == "-" { return Ok(sep); }
+    if raw.len() > 64 || raw.len() % 2 != 0 {
+        return Err(syntax("separator", line));
+    }
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let high = nibble(bytes[i], line)?;
+        let low = nibble(bytes[i + 1], line)?;
+        sep.push(high * 16 + low);
+        i += 2;
+    }
+    Ok(sep)
+}
+
+fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
+    let mut words = row.split_ascii_whitespace();
+    let name = words.next().ok_or(syntax("name", line))?;
+    let output = words.next().ok_or(syntax("output", line))?;
+    if !component(name) || !component(output) {
+        return Err(syntax("component", line));
+    }
+    let kind = match words.next() {
+        Some("copy") => 1u8,
+        Some("join") => 2u8,
+        Some("archive") => 3u8,
+        Some("expand") => 4u8,
+        _ => return Err(syntax("recipe", line)),
+    };
+    let raw = words.next().ok_or(syntax("option", line))?;
+    if kind != 2 && raw != "-" { return Err(syntax("option", line)); }
+    let separator = decode(raw, line)?;
+    let mut inputs = Vec::new();
+    for word in words {
+        if inputs.len() == 64 { return Err(syntax("arity", line)); }
+        if word.starts_with("@") {
+            if kind == 4 { return Err(syntax("fragment", line)); }
+            if !component(&word[1..]) { return Err(syntax("reference", line)); }
+        } else if !relative(word) {
+            return Err(syntax("path", line));
+        }
+        inputs.push(word.to_string());
+    }
+    if inputs.is_empty() || ((kind == 1 || kind == 4) && inputs.len() != 1) {
+        return Err(syntax("arity", line));
+    }
+    Ok(Target {
+        line, name: name.to_string(), output: output.to_string(),
+        kind, separator, inputs,
+    })
+}
+
+pub fn parse(text: &str) -> Result<Manifest, Fault> {
+    let mut rows = text.lines();
+    let head = rows.next().ok_or(fault("command", 0))?;
+    let mut words = head.split_ascii_whitespace();
+    let dry = match words.next() {
+        Some("build") => false,
+        Some("dry") => true,
+        _ => return Err(fault("command", 0)),
+    };
+    let goal = words.next().ok_or(fault("goal", 0))?;
+    if words.next().is_some() { return Err(fault("command", 0)); }
+    let mut targets: Vec<Target> = Vec::new();
+    for row in rows {
+        let line = targets.len() + 1;
+        if line > 32 { return Err(fault("target-limit", line)); }
+        let target = declaration(row, line)?;
+        for prev in &targets {
+            if prev.name == target.name { return Err(fault("duplicate", line)); }
+            if prev.output == target.output { return Err(fault("collision", line)); }
+        }
+        targets.push(target);
+    }
+    if targets.is_empty() { return Err(fault("empty", 0)); }
+    Ok(Manifest { dry, goal: goal.to_string(), targets })
+}

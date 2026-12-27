@@ -1,0 +1,137 @@
+# Build Mill
+
+Run from the repository root with VALVALIA_COMPILER pointing to valvalia.
+
+```sh
+b=examples/programs/buildmill
+mkdir -p target
+work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
+  --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 4
+```
+
+The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
+Start with `build GOAL` or `dry GOAL`, where `*` selects everything.
+Each subsequent line is `NAME OUTPUT RECIPE OPTION INPUT...` split on ASCII
+whitespace. Names and outputs are unique basenames of 1–48 ASCII letters,
+digits, periods, hyphens or underscores, excluding dot and dot-dot.
+Use @NAME for target results and slash-separated components relative to
+the stable read-only source root for files (128 bytes maximum).
+All target references and cycles are checked. Only selected sources are read.
+Among ready targets the smallest name in byte order runs first.
+
+- `copy -` takes one input.
+- `join HEX` inserts a separator of up to 32 bytes in lowercase hex, or - for empty.
+- `archive -` prefixes each item with its two-byte little-endian length.
+
+Limits are 32 targets, 1–64 inputs per recipe, 64 distinct sources of up to
+2 KiB each, 64 KiB total source and 16 KiB per output. Order and repeats matter.
+A dry run computes proposed bytes in memory. Stdout records actions and generation,
+or `error OP POSITION` with one-based declaration number or zero for global errors.
+
+Use a separate empty private work root and a single writer. Consumers read the
+one-byte binary selector `current` (1 or 2) then open `files1` or `files2`.
+Zero in the log means nothing published. The inactive directory is disposable.
+A rename selects a fully staged generation. Coordinate readers before recycling
+the old slot. No power-loss durability or concurrent tree changes are assumed.
+
+## Reuse
+
+Each slot also has a cache directory named `cache1` or `cache2` with a record
+per selected target, keyed by name. MILL03 and a one-byte recipe code precede
+five fields (output basename, separator, ordered inputs, dependencies, result). A field is a
+little-endian u32 length followed by bytes. The inputs field contains a u32
+count then pairs of identity and content fields. A final little-endian u32
+Adler-32 covers all previous bytes. Reject records larger than 128 KiB.
+Use an exclusively owned work root. Exact comparison detects stale artifacts,
+incomplete records and version mismatches. This is not authentication against
+someone who can rewrite private state.
+
+Decisions appear in build order. A hit requires exact equality, including the
+actual output. Miss reasons are cold (no generation), absent (unreadable
+record), damaged (framing/version), recipe, output, options, dependencies, inputs or artifact.
+A complete hit with the same file set leaves the selector unchanged.
+A subset goal publishes only its selected closure, even when it all hits.
+The check makes a scratch copy and sorts just the input pairs in its key.
+The same clean builder must then catch the erroneous hit after reversing a join.
+
+## Discovery
+
+The [include fixture](fixtures/includes) uses `expand -` with one source.
+Replace an entire `!include PATH` line including its LF or CRLF with the
+recursively expanded bytes of PATH. The directive also works at EOF.
+The spelling requires one ASCII space, no indentation or trailing spaces.
+Bare `!include` is an error. Other lines pass through verbatim. Paths use
+the source grant root even in nested files. Count the root in the limits of
+16 active files and 256 visits per expansion. Active repeats are cycles.
+The 16 KiB output bound applies during expansion. Each distinct file is
+read once per invocation and shared by all jobs.
+
+The dependencies field for expansion is a sequence of path and raw content
+field pairs in first-visit order. Rediscovering it from scratch drops removed
+edges. A switch between equal fragments reruns the expansion but can leave a
+downstream recipe eligible for reuse. Other recipes have an empty dependencies
+field. A failed expansion never reaches publication.
+
+## Isolated execution
+
+`main.vva` evaluates directly. `parent.vva` adds an Image and Clock. Both
+take a ReadDirectory for src, Directory for work, Stdin for input and
+Stdout for out. This example uses a fresh test key outside both granted
+trees and deletes the private test material on exit.
+
+```sh
+(
+  set -eu
+  umask 077
+  b=examples/programs/buildmill
+  mkdir -p target
+  testdir=$(mktemp -d "$PWD/target/mill-worker.XXXXXXXX")
+  mkdir "$testdir/private" "$testdir/work"
+  key="$testdir/private/key"
+  trap 'unlink "$key"' EXIT
+  head -c 32 /dev/urandom > "$key"
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" build-child "$b/worker.vva" \
+    --no-store --image-key "$key" -o "$testdir/child"
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/parent.vva" --engine interpreter \
+    --grant src="$PWD/$b/fixtures/src" --grant work="$testdir/work" --grant input --grant out \
+    --grant image="$testdir/child" --grant clock --image-key "$key" < "$b/fixtures/includes"
+)
+```
+
+The child is native even for an interpreted parent. Only the parent opens
+files and expands includes. A single attached worker receives a Channel
+and no handles in subsequent messages. It reuses a 17000-byte receive
+buffer for one request at a time. Job numbers start at 1 and count misses.
+The entire session uses a 60-second absolute monotonic deadline. The harness allows 90 seconds
+per compiler invocation, including interpretation of the full source limit.
+Set VALVALIA_MILL_TEST_SECONDS to adjust that harness limit.
+
+Each packet is BM01, a one-byte tag, a little-endian u32 job number and
+one length-prefixed field. Tag 1 carries a recipe byte (copy 1, join 2,
+archive 3, expanded copy 4), separator field, u32 count and that many byte
+fields. Tag 2 returns output bytes. Tag 3 with an empty body reports output
+overflow. The parent checks the expected byte count and the validity of
+an overflow response separately. Stop (4) and finished (5) have empty
+bodies and the next job number. Publication requires the final reply, EOF,
+a successful wait and a zero i64 entry result. Errors terminate and reap
+the worker. Protocol errors identify the expected sequence number.
+
+The [worker contract](../../process-workers.md) preserves packet boundaries.
+Checking the ID, size, tag and deadline cannot establish the meaning of a
+same-size answer. Use the trusted child built from these sources. The test
+builder independently compares every output byte. Scratch children exercise
+malformed messages, replay, early exit and failed completion. A scratch
+parent expires the deadline immediately after a successful receive.
+
+The generic evaluator in [recipe.vva](recipe.vva) accepts a manifest-backed
+view from [local.vva](local.vva) or nested packet views from
+[packet.vva](packet.vva). The trait methods and evaluator have empty
+authority ceilings. Its boxed size calculation captures owned overhead.
+[graph.vva](graph.vva) keeps borrowed inputs after the iterator is gone.
+The parser converts Syntax to Fault with From and the question-mark operator.
+The [authority twin](fixtures/authority.vva) passes until a scratch edit adds
+a transitive stdout write. A Rust or C function signature alone does not
+declare a transitive operation ceiling.

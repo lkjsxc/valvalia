@@ -1,0 +1,55 @@
+use crate::encoding::Cursor;
+use crate::recipe::{Inputs, LIMIT};
+
+// Both the configuration and every part borrow the receive buffer. The
+// offset cursor owns no data and is gone by the time the evaluator runs.
+struct Options<'a> {
+    kind: u8,
+    separator: &'a [u8],
+}
+
+struct Part<'a> {
+    bytes: &'a [u8],
+}
+
+pub struct Packet<'a> {
+    options: Options<'a>,
+    parts: Vec<Part<'a>>,
+}
+
+impl<'a> Inputs<'a> for Packet<'a> {
+    fn kind(&self) -> u8 { self.options.kind }
+    fn separator(&self) -> &'a [u8] { self.options.separator }
+    fn count(&self) -> usize { self.parts.len() }
+    fn part(&self, i: usize) -> &'a [u8] { self.parts[i].bytes }
+}
+
+fn options<'a>(cursor: &mut Cursor, payload: &'a [u8]) -> Option<Options<'a>> {
+    let kind = cursor.take(payload, 1)?[0];
+    if kind < 1 || kind > 4 { return None; }
+    let separator = cursor.field(payload)?;
+    if separator.len() > 32 || (kind != 2 && !separator.is_empty()) {
+        return None;
+    }
+    Some(Options { kind, separator })
+}
+
+pub fn decode(payload: &[u8]) -> Option<Packet<'_>> {
+    let mut cursor = Cursor { offset: 0 };
+    let options = options(&mut cursor, payload)?;
+    let count = cursor.number(payload)?;
+    if count == 0 || count > 64 { return None; }
+    if (options.kind == 1 || options.kind == 4) && count != 1 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut total = 0usize;
+    for _ in 0..count {
+        let bytes = cursor.field(payload)?;
+        total += bytes.len();
+        if total > LIMIT { return None; }
+        parts.push(Part { bytes });
+    }
+    if cursor.offset != payload.len() { return None; }
+    Some(Packet { options, parts })
+}

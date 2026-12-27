@@ -1,0 +1,38 @@
+mod encoding;
+mod error;
+mod frame;
+mod packet;
+mod recipe;
+
+fn reply(channel: &mut Channel, tag: u8, id: usize, payload: &[u8]) -> bool {
+    let bytes = frame::encode(tag, id, payload);
+    match channel.send(&bytes, !0usize) {
+        Ok(n) => n == bytes.len(),
+        Err(_) => false,
+    }
+}
+
+fn handle(channel: &mut Channel, id: usize, payload: &[u8]) -> bool {
+    let Some(job) = packet::decode(payload) else { return false; };
+    match recipe::evaluate(&job, id) {
+        Ok(bytes) => reply(channel, frame::RESULT, id, &bytes),
+        Err(_) => reply(channel, frame::TOO_LARGE, id, b""),
+    }
+}
+
+pub fn main(mut channel: Channel) -> i64 {
+    let mut buffer = [0u8; frame::CAPACITY];
+    let mut next = 1usize;
+    loop {
+        let Ok(n) = channel.receive(&mut buffer, !0usize) else { return 1; };
+        let Ok(request) = frame::decode(&buffer[..n], next) else { return 2; };
+        if request.tag == frame::STOP {
+            if !request.payload.is_empty() { return 3; }
+            if !reply(&mut channel, frame::FINISHED, next, b"") { return 4; }
+            return 0;
+        }
+        if request.tag != frame::JOB || next > 32 { return 5; }
+        if !handle(&mut channel, request.job, request.payload) { return 6; }
+        next += 1;
+    }
+}

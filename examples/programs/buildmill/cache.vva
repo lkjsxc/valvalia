@@ -1,0 +1,41 @@
+use crate::record::{Key, MAX_RECORD, compare};
+use crate::manifest::Target;
+use crate::recipe::LIMIT;
+
+fn read(dir: &mut Directory, leaf: &str, limit: usize) -> Option<Vec<u8>> {
+    let mut file = dir.open_regular(leaf).ok()?;
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = file.read(&mut block).ok()?;
+        if n == 0 { return Some(bytes); }
+        if n > limit - bytes.len() { return None; }
+        bytes.extend_from_slice(&block[..n]);
+    }
+}
+
+pub fn lookup(work: &mut Directory, current: u8, spec: &Target,
+              key: &Key) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
+    if current == 0 { return Err("cold"); }
+    let mut cache = work.open_directory(format!("cache{}", current).as_str())
+        .map_err(|_| "absent")?;
+    let bytes = read(&mut cache, spec.name.as_str(), MAX_RECORD).ok_or("absent")?;
+    let expected = compare(key, &bytes)?;
+    let mut tree = work.open_directory(format!("files{}", current).as_str())
+        .map_err(|_| "artifact")?;
+    let actual = read(&mut tree, spec.output.as_str(), LIMIT).ok_or("artifact")?;
+    if expected != actual.as_slice() { return Err("artifact"); }
+    Ok((actual, bytes))
+}
+
+// All selected files were checked individually. A larger set means that
+// the new goal or manifest removed an output, even when every job hit.
+pub fn exact_set(work: &mut Directory, current: u8, count: usize) -> bool {
+    for prefix in ["files", "cache"] {
+        let path = format!("{}{}", prefix, current);
+        let Ok(mut dir) = work.open_directory(path.as_str()) else { return false; };
+        let Ok(entries) = dir.list() else { return false; };
+        if entries.len() != count { return false; }
+    }
+    true
+}

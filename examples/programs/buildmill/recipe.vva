@@ -1,0 +1,45 @@
+use crate::error::{Fault, fault};
+
+pub const LIMIT: usize = 16384;
+
+pub trait Inputs<'a> {
+    #[authority()]
+    fn kind(&self) -> u8;
+    #[authority()]
+    fn separator(&self) -> &'a [u8];
+    #[authority()]
+    fn count(&self) -> usize;
+    #[authority()]
+    fn part(&self, i: usize) -> &'a [u8];
+}
+
+struct Policy {
+    size: Box<dyn Fn(usize) -> usize>,
+}
+
+fn policy(kind: u8, sep: usize) -> Policy {
+    // The first item is always handled separately by the caller.
+    let overhead = if kind == 3 { 2usize } else { sep };
+    Policy { size: Box::new(move |length| length + overhead) }
+}
+
+#[authority()]
+pub fn evaluate<'a, T: Inputs<'a>>(job: &T, line: usize) -> Result<Vec<u8>, Fault> {
+    let kind = job.kind();
+    let sep = job.separator();
+    let rules = policy(kind, sep.len());
+    let mut out = Vec::new();
+    for i in 0..job.count() {
+        let part = job.part(i);
+        let required = if i == 0 && kind == 2 { part.len() } else { (rules.size)(part.len()) };
+        if required > LIMIT - out.len() { return Err(fault("output-size", line)); }
+        if kind == 3 {
+            out.push((part.len() % 256) as u8);
+            out.push((part.len() / 256) as u8);
+        } else if i > 0 {
+            out.extend_from_slice(sep);
+        }
+        out.extend_from_slice(part);
+    }
+    Ok(out)
+}

@@ -1,0 +1,19 @@
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut input: Stdin, mut out: Stdout) {
+    let mut engine = local::Direct;
+    let result = build::execute(&mut src, &mut work, &mut input, &mut engine);
+    build::report(&mut out, result);
+}
