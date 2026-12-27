@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
 ```
 
 ## Records and cells
@@ -417,3 +417,21 @@ saved type, displayed value and raw spelling. No edits are saved on
 conflict. Disjoint destinations reapply as one batch on the latest
 book, so formulas can see new inputs. Reopen after a SYNC error before
 attempting further publication.
+
+## Recovery boundary
+
+`RECOVER` reads the published session, validates its embedded revision,
+replays the journal and checks the resulting graph before replacing the
+current book. Even a complete session.next is uncommitted. A subsequent
+locked save removes that orphan. A missing or invalid published file
+leaves the live book alone.
+
+The checker interrupts real processes after private creation, write,
+file sync, rename and directory sync. Fresh processes verify both edge
+directions, names, totals and history. A separate model assumes a durable
+prior session and a local filesystem with atomic old-or-new rename after
+a crash, file sync preserving content and directory sync preserving the
+rename. Before rename the old session wins. After rename but before a
+successful directory sync either version may survive. Afterwards the new
+one must survive. These are modeled losses of unsynced writes and names.
+No physical power failure is tested.

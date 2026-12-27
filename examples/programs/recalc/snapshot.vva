@@ -219,3 +219,12 @@ pub fn retry(root: &mut Directory, current: &mut Book, journal: &mut Journal,
     *journal = next;
     Ok(format!("OK,{}\n", current.version))
 }
+
+/// Only the published name is a commit point. A staging file may be
+/// complete and synced but still belong to a failed save.
+pub fn recover(root: &mut Directory) -> Result<(Book, Journal), String> {
+    let text = read(root)?.ok_or(String::from("IO"))?;
+    let (book, journal) = decode(&text, version(&text)?)?;
+    crate::verify::audit(&book)?;
+    Ok((book, journal))
+}

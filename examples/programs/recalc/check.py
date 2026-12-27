@@ -1456,10 +1456,118 @@ def competing(ir, engine):
     print(f"{engine} two writers, locked and stale refusals, disjoint retry and aliased conflict")
 
 
+def stage24():
+    yield ("RECOVER\nIMPORT,1\n3\nSET,0,A1,5\nCHECKPOINT,1\nSET,1,A1,9\nRECOVER\nCSV,A1\nVERIFY\n",
+           "ERR,IO\nOK,0\nOK,1\nOK,1\nOK,2\nOK,1\n5\nOK,1\n")
+
+
+def lost_writes(point, old, new):
+    """Model file data and directory durability independently.
+
+    Start with a stable old session and no pending name. A file sync
+    makes bytes durable, but only directory sync commits the new name.
+    A private entry may survive on its own before the rename commits.
+    """
+    data = b"" if point < 1 else new
+    durable = data if point >= 2 else b""
+    for keep_bytes in (False, True):
+        private = data if keep_bytes else durable
+        for keep_names in (False, True):
+            if point >= 4 or (point >= 3 and keep_names):
+                yield private, None
+            else:
+                yield old, private if keep_names else None
+
+
+def power(ir, engine):
+    import fcntl
+    import time
+
+    # One scratch entry with a test barrier after each real syscall.
+    folder = scratch("power")
+    module = folder / "snapshot.vva"
+    source = module.read_text()
+    for point, event in enumerate([
+            'let mut file = root.create_private("session.next").map_err(io)?;',
+            "file.write_all(data.as_bytes()).map_err(io)?;",
+            "file.sync().map_err(io)?;",
+            'root.rename("session.next", "session").map_err(io)?;',
+            'root.sync().map_err(|_| String::from("SYNC"))?;']):
+        assert source.count(event) == 1
+        pause = '''
+    if root.open_regular("pointPOINT").is_ok() {
+        let mut stop = root.open_append("barrier").map_err(io)?;
+        let _ack = root.create_private("ready").map_err(io)?;
+        stop.lock_wait().map_err(io)?;
+    }'''.replace("POINT", str(point))
+        source = source.replace(event, event + pause)
+    module.write_text(source)
+    probe = emit(folder, "power")
+    start = ("IMPORT,2\n2\n3\nNAME,0,*,QTY,A1:A2\nSET,1,PLAN!A1,=SUM(@QTY)\n"
+             "SET,2,A1,8\nUNDO,3\nCHECKPOINT,4\n")
+    finish = "RESUME,4\nREDO,4\nSET,5,A1,9\nUNDO,6\nCHECKPOINT,7\n"
+
+    def inspect(root, v):
+        value, redone = (2, 8) if v == 4 else (8, 9)
+        script = "RECOVER\nNAMES\n"
+        expected = line("OK", v) + "BIND,*,QTY,A1:A2\n"
+        for i, x in enumerate((value, redone, value)):
+            if i:
+                script += line("REDO" if i == 1 else "UNDO", v+i-1)
+                expected += line("OK", v+i)
+            script += "CSV,A1:A2\nCSV,PLAN!A1\nDEPS,PLAN!A1\nUSERS,A1\nUSERS,A2\nVERIFY\n"
+            expected += line(x) + "3\n" + line(x+3) + "DEPS,A1,A2\nUSERS,PLAN!A1\nUSERS,PLAN!A1\n" + line("OK", v+i)
+        assert_equal(expected, execute(ir, engine, script, root))
+
+    with tempfile.TemporaryDirectory(dir=TARGET) as home:
+        root = Path(home)
+        session = root / "session"
+        assert_equal("OK,0\nOK,1\nOK,2\nOK,3\nOK,4\nOK,4\n", execute(ir, engine, start, root))
+        old = session.read_bytes()
+        assert_equal("OK,4\nOK,5\nOK,6\nOK,7\nOK,7\n", execute(ir, engine, finish, root))
+        new = session.read_bytes()
+        assert old != new
+        for point in range(5):
+            session.write_bytes(old)
+            toggle = root / f"point{point}"
+            toggle.touch()
+            with (root / "barrier").open("a") as barrier:
+                fcntl.flock(barrier, fcntl.LOCK_EX)
+                client = interactive(probe, engine, root)
+                try:
+                    client.stdin.write(finish.encode())
+                    deadline = time.monotonic() + 120
+                    while not (root / "ready").exists():
+                        assert client.poll() is None and time.monotonic() < deadline, point
+                        time.sleep(.05)
+                finally:
+                    stop_client(client)
+            toggle.unlink()
+            (root / "ready").unlink()
+            pending = root / "session.next"
+            assert pending.exists() == (point < 3)
+            if point < 3:
+                assert pending.read_bytes() == (b"" if point == 0 else new)
+            assert session.read_bytes() == (old if point < 3 else new)
+            inspect(root, 4 if point < 3 else 7)
+            outcomes = set(lost_writes(point, old, new))
+            assert {s for s, _ in outcomes} == ({old} if point < 3 else ({old, new} if point == 3 else {new}))
+            for published, orphan in sorted(outcomes, key=lambda pair: (pair[0], pair[1] is None, pair[1])):
+                with tempfile.TemporaryDirectory(dir=TARGET) as copy:
+                    image = Path(copy)
+                    (image / "session").write_bytes(published)
+                    if orphan is not None:
+                        (image / "session.next").write_bytes(orphan)
+                    inspect(image, 4 if published == old else 7)
+        session.write_bytes(new[:-1])
+        assert_equal("OK,0\nERR,SESSION\n8\n", execute(ir, engine, "IMPORT,1\n8\nRECOVER\nCSV,A1\n", root))
+        print(f"{engine} five interrupted saves and ten modeled disk images, damaged session rejected")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 24), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 25), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1477,7 +1585,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
@@ -1499,7 +1607,8 @@ def main():
             named_brand(args.engine)
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
                                (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
-                               (20, paired_summary), (21, ledgers), (23, competing)]:
+                               (20, paired_summary), (21, ledgers), (23, competing),
+                               (24, power)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)
