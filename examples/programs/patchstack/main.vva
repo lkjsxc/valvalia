@@ -1,3 +1,7 @@
+mod branches;
+mod replay;
+mod edit;
+mod validate;
 mod error;
 mod path;
 mod objects;
@@ -30,7 +34,7 @@ fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
     let mut pos = 0usize;
     let words = wire::fields(request, &mut pos)?;
     let image = publication::load(store)?;
-    if pos != request.len() {
+    if pos != request.len() && words[0] != "commit" {
         return Err(at("tail", pos));
     }
     if words.len() == 1 && words[0] == "init" {
@@ -38,25 +42,37 @@ fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
             return Err(at("exists", 0));
         }
         let pending = scan::scan(source)?;
-        publication::install(store, export::listing(&pending, true))?;
+        let history = revision::init(pending.files);
+        publication::install(store, replay::encode(&history))?;
         return Ok(b"written 0\n".to_vec());
     }
     let bytes = match image {
         Some(data) => data,
         None => return Err(at("missing", 0)),
     };
-    let mut cursor = 0usize;
-    let files = export::decode(&bytes, &mut cursor)?;
-    if cursor != bytes.len() {
-        return Err(at("tail", cursor));
+    let mut history = replay::decode(&bytes)?;
+    if words.len() == 4 && words[0] == "commit" {
+        if let Some(reply) = branches::retry(&history, &words[3], request)? {
+            return Ok(reply);
+        }
+        branches::advance(&mut history, request)?;
+        publication::install(store, replay::encode(&history))?;
+        return Ok(history.actions.last().unwrap().reply.clone());
     }
-    let tree = Table { files: &files };
-    if words.len() == 2 && words[1] == "0" {
+    if words.len() == 2 && words[0] == "tip" {
+        return Ok(format!("tip {}\n", branches::tip(&history, &words[1])?).into_bytes());
+    }
+    if words.len() < 2 {
+        return Err(at("command", 0));
+    }
+    let id = wire::number(&words[1], history.revisions.len() - 1, 0)?;
+    let tree = Table { files: &history.revisions[id].files };
+    if words.len() == 2 {
         if words[0] == "list" || words[0] == "export" {
             return Ok(export::listing(&tree, words[0] == "export"));
         }
     }
-    if words.len() == 3 && words[0] == "show" && words[1] == "0" {
+    if words.len() == 3 && words[0] == "show" {
         if let Some(file) = objects::find(&tree, &words[2]) {
             return Ok(file.data.as_slice().to_vec());
         }

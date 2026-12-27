@@ -19,3 +19,29 @@ impl Reader<Entry> for Pending {
         &self.files
     }
 }
+
+use crate::edit::Edit;
+
+pub struct Revision {
+    pub parent: usize,
+    pub edits: Vec<Edit>,
+    pub files: Vec<Entry>,
+}
+
+pub struct Receipt {
+    pub id: String,
+    pub request: Vec<u8>,
+    pub reply: Vec<u8>,
+    pub result: usize,
+}
+
+pub struct History {
+    pub revisions: Vec<Revision>,
+    pub actions: Vec<Receipt>,
+    pub tip: usize,
+}
+
+pub fn init(files: Vec<Entry>) -> History {
+    let root = Revision { parent: 0, edits: Vec::new(), files };
+    History { revisions: vec![root], actions: Vec::new(), tip: 0 }
+}

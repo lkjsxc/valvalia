@@ -1,0 +1,56 @@
+// Regenerate each accepted reply and result using only its prior prefix.
+use crate::revision::{self, History, Table};
+use crate::error::{Fault, at};
+use crate::wire::{fields, number, take};
+use crate::{branches, export};
+
+fn evidence(history: &History, index: usize) -> Vec<u8> {
+    let action = &history.actions[index];
+    let view = Table { files: &history.revisions[action.result].files };
+    let mut result = action.reply.clone();
+    result.extend_from_slice(&export::listing(&view, true));
+    result
+}
+
+#[authority()]
+pub fn encode(history: &History) -> Vec<u8> {
+    let mut image = format!("stack 1 {}\n", history.actions.len()).into_bytes();
+    let root = Table { files: &history.revisions[0].files };
+    image.extend_from_slice(&export::listing(&root, true));
+    for i in 0..history.actions.len() {
+        let action = &history.actions[i];
+        image.extend_from_slice(format!("action {}\n", action.request.len()).as_bytes());
+        image.extend_from_slice(&action.request);
+        image.extend_from_slice(&evidence(history, i));
+    }
+    image
+}
+
+#[authority()]
+pub fn decode(bytes: &[u8]) -> Result<History, Fault> {
+    let mut pos = 0usize;
+    let header = fields(bytes, &mut pos)?;
+    if header.len() != 3 || header[0] != "stack" || header[1] != "1" {
+        return Err(at("version", 0));
+    }
+    let count = number(&header[2], 70, 0)?;
+    let mut history = revision::init(export::decode(bytes, &mut pos)?);
+    for i in 0..count {
+        let row = fields(bytes, &mut pos)?;
+        if row.len() != 2 || row[0] != "action" {
+            return Err(at("record", i));
+        }
+        let size = number(&row[1], 200000, pos)?;
+        let request = take(bytes, &mut pos, size)?;
+        branches::advance(&mut history, request)?;
+        let expected = evidence(&history, i);
+        let actual = take(bytes, &mut pos, expected.len())?;
+        if actual != expected.as_slice() {
+            return Err(at("result", i));
+        }
+    }
+    if pos != bytes.len() {
+        return Err(at("tail", pos));
+    }
+    Ok(history)
+}
