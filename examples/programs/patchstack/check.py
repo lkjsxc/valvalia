@@ -1059,10 +1059,69 @@ class Test:
         assert walk(self.store) == model.storage()
 
 
+    def stage12(self):
+        model = Oracle(self, {"a": b"0", "b": b"0"})
+        model.fork("f", "topic")
+        for name, char, rev in [("main", b"1", 1), ("topic", b"2", 2)]:
+            edits = b"".join(record("splice", path, b"0", char) for path in ("a", "b"))
+            model.change(f"c{rev}", name, {"a": char, "b": char}, edits)
+        report = b"conflicts 0 2\na\nfile 1\n1file 1\n2b\nfile 1\n1file 1\n2"
+        request = b"resolve main 1 review topic 2\n"
+        choices = b"a theirs\nb ours\n"
+        def progress(done):
+            return f"decisions {done} 2\n".encode() + request + b"".join(
+                choices.splitlines(keepends=True)[:done]) + report
+        self.expect(b"begin main 1 review topic 2\n", progress(0))
+        before = walk(self.store)
+        self.expect(b"choose review b ours\n", b"error decision 0\n")
+        self.expect(b"choose review a both\n", b"error choice 0\n")
+        self.expect(b"resume wrong\n", b"error review-id 0\n")
+        self.expect(b"begin main 1 new topic 2\n", b"error pending 0\n")
+        assert before == walk(self.store)
+        self.expect(b"choose review a theirs\n", progress(1))
+        self.close()
+        review = self.store / "review"
+        saved = request + b"a theirs\n"
+        assert review.read_bytes() == saved
+        review.write_bytes(request + b"b theirs\n")
+        self.expect(b"resume review\n", b"error decision 0\n")
+        review.write_bytes(saved)
+        (self.store / "review-next").write_bytes(b"partial")
+        self.expect(b"resume review\n", progress(1))
+        before = walk(self.store)
+        self.expect(b"choose review a theirs\n", progress(1))
+        self.expect(b"choose review a ours\n", b"error decided 0\n")
+        self.expect(b"finish review\n", b"error incomplete 1\n")
+        assert before == walk(self.store)
+        self.expect(b"choose review b ours\n", progress(2))
+        self.close()
+        assert not (self.store / "review-next").exists()
+        assert review.read_bytes() == request + choices
+        self.expect(b"resume review\n", progress(2))
+        self.expect(b"finish review\n", b"written 3\n")
+        self.close()
+        self.expect(b"finish review\n", b"written 3\n")
+        self.expect(b"export 3\n", archive({"a": b"2", "b": b"1"}))
+        self.expect(b"discard review\n", b"discarded\n")
+        self.expect(b"resume review\n", b"error no-review 0\n")
+        model.derived("review", "main", request + choices, {"a": b"2", "b": b"1"},
+                      record("splice", "a", b"1", b"2"), 2)
+        model.reopened()
+        self.expect(b"verify\n", model.summary())
+        self.pair(b"A", b"B", b"C")
+        self.expect(b"begin main 1 other side 2\n",
+                    b"decisions 0 1\nresolve main 1 other side 2\nconflicts 0 1\nk\nfile 1\nBfile 1\nC")
+        self.expect(b"commit side 2 extra\ncreate t 0\n", b"written 3\n")
+        before = walk(self.store)
+        self.expect(b"choose other k ours\n", b"error stale-source 3\n")
+        assert before == walk(self.store)
+        self.expect(b"discard other\n", b"discarded\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

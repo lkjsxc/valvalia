@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 12
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -140,6 +140,22 @@ a store containing exactly that prefix. Any difference in the prefix,
 replayed replies or final digest rejects the entire transfer. Repeating
 a nonempty transfer fails the base check. Compare the receiver's bundle
 if a reply is lost. Digests check agreement without authenticating a sender.
+
+### Resumable conflict queue
+
+`begin DEST TIP ID SOURCE TIP` saves a local review for two conflicting
+tips. `choose ID PATH ours` or `choose ID PATH theirs` records the next
+path in order. Repeating a matching decision is safe. `resume ID` returns
+`decisions DONE COUNT`, the partial resolve request and the complete
+conflict report. `finish ID` requires all choices, checks both tips and
+commits the resulting resolve action. Retry finish to recover its receipt.
+`discard ID` clears the local review without affecting committed actions.
+
+One `review` file stores the exact partial resolve request. The same store
+lock covers updates via synced `review-next` and rename. Unfinished decisions
+are local and excluded from bundles. Reopen recalculates conflicts and
+rejects stale tips. A later review requires discarding the previous review,
+even after finish.
 
 ### Edits
 
@@ -276,7 +292,7 @@ a functioning filesystem. They make no prediction about power loss.
   Cold opens replay the whole history. Stream reads can reuse a checked
   history only after comparing metadata and every referenced body under lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–11 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–12 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
