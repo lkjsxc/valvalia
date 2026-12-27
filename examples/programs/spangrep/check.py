@@ -2113,6 +2113,70 @@ def lazy_order(_, engine):
     refused(path, b"E_TYPE", b"bool", b"usize")
 
 
+def work_root(name, fixture):
+    root = specimen(name)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, root/path.name)
+    source = (HERE/"search.vva").read_text()
+    assert source.count("pub fn main(") == 1
+    entry = source.split("pub fn main(")[0] + (HERE/"controls"/fixture).read_text()
+    (root/fixture).write_text(entry)
+    return root
+
+
+def record_work(rules, lines, split):
+    text = b"".join(line+b"\n" for line in lines)
+    request = pattern_file(rules).split(b"\n", 1)[1]+b"%d\n" % split+blob(text)
+    result = b""
+    base = 0
+    for line in lines:
+        for a, neg, ident, _, _ in enumerated(rules, line):
+            result += b"%d:%d:%d\n" % (ident, base+a, base-neg)
+        base += len(line)+1
+    return request, result
+
+
+def threaded_records(_, engine):
+    root = work_root("records", "records.vva")
+    ir = emit(root, "records", "records.vva")
+    rules = LATE+[(b"tie", b"a(b)", b"unused"), (b"empty", b"()", b"!")]
+    for lines, mid in [([b"abc", b"ab", b"ab", b"", b"Z"], 2), ([b"ab"], 0), ([b"ab"], 1), ([], 0)]:
+        data, want = record_work(rules, lines, mid)
+        for width in (1, 2):
+            compare(("absolute", width, mid), execute(ir, engine, data, width), want)
+    file = root/"records.vva"
+    text = file.read_text()
+    assert text.count("fill_records(text, rules, b)") == 1
+    file.write_text(text.replace("fill_records(text, rules, b)", "fill_records(text, rules, a)"))
+    refused(file, b"E_BORROW", b"conflicts with exclusive borrow")
+    file.write_text(text)
+    if engine == "native":
+        binary = BUILD/"record-child"
+        invoke([COMPILER, "build", ir, "-o", binary, "--grant", "input", "--grant", "out",
+                "--grant", "threads=2"])
+        data, want = record_work(LATE, [b"x"*12000+b"abcZ"]*4, 2)
+        with tempfile.TemporaryFile(dir=BUILD) as stream:
+            stream.write(data)
+            stream.seek(0)
+            with subprocess.Popen([binary], stdin=stream, stdout=subprocess.PIPE) as child:
+                peak = 0
+                deadline = time.monotonic()+30
+                try:
+                    while child.poll() is None:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("record scan")
+                        peak = max(peak, len(os.listdir(f"/proc/{child.pid}/task")))
+                        time.sleep(.0005)
+                    assert child.returncode == 0
+                    compare("observed child", child.stdout.read(), want)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=5)
+                print("record child", child.pid, "peak tasks", peak)
+                assert peak >= 2
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2190,8 +2254,9 @@ EXTRA = {
     46: path_exit,
     47: peer_order,
     48: lazy_order,
+    49: threaded_records,
 }
-STANDALONE = {48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
