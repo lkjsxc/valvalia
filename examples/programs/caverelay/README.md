@@ -247,3 +247,29 @@ does not authenticate the writer. Each expansion uses two host-free
 `par` arms over borrowed intent rows and concatenates their results in
 order. The stage 7 check crosses thread widths 1 and 2 at three cuts.
 Width permits scheduling and says nothing about actual overlap.
+
+## Partner sessions
+
+[duo.vva](duo.vva) takes two Unix-connected Files, a private reconnect
+Directory, the pack, a monotonic clock, readiness and stdout for fatal
+errors. The two peers listen at absolute paths `$links/a` and `$links/b`
+before launch and keep listening for replacement connections. The stage 8
+[peer driver](duo_check.py) runs both sides and an attempt-blind mutation.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/duo.vva" --engine interpreter --grant levels="$game/fixtures" --grant links="$links" --grant a="unix:$links/a" --grant b="unix:$links/b" --grant clock --grant ready --grant out
+```
+
+Use one UTF-8 line per message, at most 96 bytes before LF. Wait for
+the sender's reply before sending again. A sends `join ID` first.
+`order attempt robot tick action` uses robot 0 for A or 1 for B, attempt
+and tick starting at 1. The first order gets `await robot`, the second
+gets T. Pending duplicates get `duplicate`, conflicts and stale orders
+get E. `sync` and join return attempt, pending mask, tracks, S and next
+tick. A can send `rewind attempt tick` to keep that prefix, clear both
+slots and increment the attempt. Reply is `rewound` followed by sync data.
+Either sends `quit` for `closed`. EOF drops any incomplete frame and
+reconnects the same seat with `connected`. Use sync to recover accepted
+orders. Four reconnects and 256 messages total. A 30-second monotonic
+deadline from start or last tick change cancels the session, as do transport
+errors including blocked writes. Silence never supplies a wait.

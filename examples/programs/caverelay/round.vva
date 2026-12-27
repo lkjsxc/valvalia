@@ -1,0 +1,77 @@
+// Transport never chooses an order. A wait is an explicit zero from that seat.
+use crate::model::{Mission, Orders};
+use crate::playback::{self, Log};
+use crate::fields::{arity, bad, number, Problem};
+use crate::{objectives, records, tracks};
+
+pub struct Round {
+    pub log: Log,
+    pub attempt: usize,
+    slots: [Option<usize>; 2],
+}
+
+pub fn start(m: &Mission) -> Result<Round, Problem> {
+    Ok(Round {
+        log: playback::replay(m, &[], "join", 1)?,
+        attempt: 1,
+        slots: [None, None],
+    })
+}
+
+pub fn status(round: &Round) -> String {
+    let a = round.slots[0].is_some() as usize;
+    let b = round.slots[1].is_some() as usize;
+    format!("{} {} {} {} {}", round.attempt, a + 2 * b,
+        tracks::encode(&round.log.pairs), records::state(&round.log.state), round.log.state.tick + 1)
+}
+
+pub fn receive(m: &Mission, round: &mut Round, seat: usize, row: &[&str]) -> Result<String, Problem> {
+    if row.is_empty() {
+        return Err(bad("order", 0, "empty"));
+    }
+    if row[0] == "sync" {
+        arity(row, 1)?;
+        return Ok(status(round));
+    }
+    if row[0] == "rewind" {
+        arity(row, 3)?;
+        let attempt = number(row, 1, 257)?;
+        let tick = number(row, 2, 40)?;
+        if seat != 0 || attempt != round.attempt || tick > round.log.state.tick {
+            return Err(bad("rewind", 1, "stale"));
+        }
+        round.log = playback::replay(m, &round.log.pairs[..tick], "rewind", 2)?;
+        round.attempt += 1;
+        round.slots = [None, None];
+        return Ok(format!("rewound {}", status(round)));
+    }
+    arity(row, 5)?;
+    let attempt = number(row, 1, 257)?;
+    let robot = number(row, 2, 1)?;
+    let tick = number(row, 3, 40)?;
+    let order = number(row, 4, 11)?;
+    if row[0] != "order" || robot != seat {
+        return Err(bad("order", 2, "seat"));
+    }
+    if attempt != round.attempt || tick != round.log.state.tick + 1 {
+        return Err(bad("order", 1, "stale"));
+    }
+    if round.log.state.status != objectives::LIVE {
+        return Err(bad("order", 3, "terminal"));
+    }
+    if let Some(old) = round.slots[seat] {
+        if old == order {
+            return Ok(String::from("duplicate"));
+        }
+        return Err(bad("order", 4, "conflict"));
+    }
+    round.slots[seat] = Some(order);
+    match (round.slots[0], round.slots[1]) {
+        (Some(a), Some(b)) => {
+            let mask = playback::commit(m, &mut round.log, Orders { a, b });
+            round.slots = [None, None];
+            Ok(format!("T {} {} {} {}", a, b, mask, records::state(&round.log.state)))
+        }
+        _ => Ok(format!("await {}", 1 - seat)),
+    }
+}

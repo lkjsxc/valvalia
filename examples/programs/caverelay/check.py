@@ -225,7 +225,7 @@ def brand(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
@@ -252,6 +252,9 @@ def main():
         if args.through >= 6:
             brand(args.engine)
         season(args.through, TARGET, invoke)
+    if args.through >= 8:
+        from duo_check import partners
+        partners(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
           batch.turns, "ticks including 300 strip cases")
 

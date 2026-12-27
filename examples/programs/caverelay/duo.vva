@@ -1,0 +1,132 @@
+mod constraints;
+mod coordinates;
+mod fields;
+mod legal;
+mod model;
+mod moves;
+mod objectives;
+mod orders;
+mod path;
+mod playback;
+mod power;
+mod reason;
+mod records;
+mod rules;
+mod scenario;
+mod scoring;
+mod terrain;
+mod tracks;
+mod pack;
+mod round;
+use fields::{arity, bad, number, Problem};
+
+fn send(peer: &mut File, text: &str) -> Result<(), Problem> {
+    peer.write_all(format!("{}\n", text).as_bytes()).map_err(|_| bad("peer", 0, "write"))
+}
+
+struct Seat {
+    peer: File,
+    buf: Vec<u8>,
+    id: usize,
+}
+
+fn attach(mut peer: File, id: usize, ready: &mut Readiness) -> Result<Seat, Problem> {
+    peer.set_nonblocking(true).map_err(|_| bad("peer", 0, "mode"))?;
+    ready.watch_file(&mut peer, id, 1u8).map_err(|_| bad("peer", 0, "watch"))?;
+    Ok(Seat { peer, id, buf: Vec::new() })
+}
+
+fn session(
+    pack: &pack::Pack, root: &mut Directory, ready: &mut Readiness,
+    clock: &mut Clock, mut a: Seat, mut b: Seat,
+) -> Result<(), Problem> {
+    let mut id = 0;
+    let mut active: Option<round::Round> = None;
+    let mut frames = 0;
+    let mut reconnects = 0;
+    let mut until = clock.nanoseconds().unwrap() + 30000000000usize;
+    while frames < 256 {
+        let events = ready.wait(clock, until).map_err(|_| bad("peer", 0, "poll"))?;
+        if events.is_empty() || clock.nanoseconds().unwrap() >= until {
+            return Err(bad("peer", 0, "timeout"));
+        }
+        for (token, _) in events {
+            let seat = if token == 0 { &mut a } else { &mut b };
+            let mut buf = [0u8; 128];
+            let n = match seat.peer.read(&mut buf) {
+                Ok(n) => n,
+                Err(11) => continue,
+                Err(_) => return Err(bad("peer", 0, "read")),
+            };
+            if n == 0 {
+                if reconnects == 4 {
+                    return Err(bad("peer", 0, "drops"));
+                }
+                ready.unwatch_file(&mut seat.peer).map_err(|_| bad("peer", 0, "unwatch"))?;
+                let name = if token == 0 { "a" } else { "b" };
+                let peer = root.unix_connect(name).map_err(|_| bad("peer", 0, "reconnect"))?;
+                *seat = attach(peer, token, ready)?;
+                reconnects += 1;
+                send(&mut seat.peer, "connected")?;
+                continue;
+            }
+            for byte in &buf[..n] {
+                if *byte != b'\n' {
+                    if seat.buf.len() == 96 {
+                        return Err(bad("peer", 0, "length"));
+                    }
+                    seat.buf.push(*byte);
+                    continue;
+                }
+                frames += 1;
+                let text = std::str::from_utf8(&seat.buf).map_err(|_| bad("peer", 0, "encoding"))?;
+                let row: Vec<&str> = text.split_whitespace().collect();
+                if text == "quit" {
+                    send(&mut seat.peer, "closed")?;
+                    return Ok(());
+                }
+                if let Some(game) = active.as_mut() {
+                    let m = &pack::find(pack, id)?.mission;
+                    let old = game.log.state.tick;
+                    let answer = match round::receive(m, game, seat.id, &row) {
+                        Ok(s) => s,
+                        Err(e) => format!("E {} {} {}", e.op, e.field, e.reason),
+                    };
+                    send(&mut seat.peer, &answer)?;
+                    if old != game.log.state.tick {
+                        until = clock.nanoseconds().unwrap() + 30000000000usize;
+                    }
+                } else {
+                    if row.is_empty() || row[0] != "join" || token != 0 {
+                        return Err(bad("join", 0, "start"));
+                    }
+                    arity(&row, 2)?;
+                    id = number(&row, 1, 9999)?;
+                    let game = round::start(&pack::find(pack, id)?.mission)?;
+                    send(&mut seat.peer, &round::status(&game))?;
+                    active = Some(game);
+                }
+                seat.buf.clear();
+                if frames == 256 {
+                    return Err(bad("peer", 0, "frames"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn serve(levels: &mut ReadDirectory, links: &mut Directory, a: File, b: File,
+         ready: &mut Readiness, clock: &mut Clock) -> Result<(), Problem> {
+    let pack = pack::load(levels)?;
+    let left = attach(a, 0, ready)?;
+    let right = attach(b, 1, ready)?;
+    session(&pack, links, ready, clock, left, right)
+}
+
+pub fn main(mut levels: ReadDirectory, mut links: Directory, a: File, b: File,
+            mut ready: Readiness, mut clock: Clock, mut out: Stdout) {
+    if let Err(e) = serve(&mut levels, &mut links, a, b, &mut ready, &mut clock) {
+        out.write(format!("E {} {} {}\n", e.op, e.field, e.reason).as_bytes());
+    }
+}
