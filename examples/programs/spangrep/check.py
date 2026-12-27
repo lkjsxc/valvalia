@@ -1588,6 +1588,18 @@ def stored_priority(_, engine):
     compare("interleaved owned priorities", search(ir, engine, req), want)
 
 
+def held_iterators(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    for rules, data in [([(b"empty", b"()", b""), (b"byte", b"(a)", b"X")], b"za"),
+                        (GROUP_TIE, b""), ([(b"empty", b"()", b"")], b"")]:
+        rows = [b"M:%d:%d:%d\n" % (i, a, -neg)
+                for a, neg, i, *_ in priority(matches(rules, data))]
+        n = len(rows)+2
+        expected = b"".join(a+b for a, b in zip(rows+[b"D\n"]*2, rows[::-1]+[b"D\n"]*2))
+        request = pattern_file(rules, mode=b"scan")+blob(data)+b"%d\n" % (n*2)+b"0\n1\n"*n
+        compare("stored cursors and repeated exhaustion", search(ir, engine, request), expected)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1649,8 +1661,9 @@ EXTRA = {
     30: direct_records,
     31: shared_selection,
     32: stored_priority,
+    33: held_iterators,
 }
-STANDALONE = {32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

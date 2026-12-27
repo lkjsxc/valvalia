@@ -15,6 +15,7 @@ mod linker;
 mod named;
 mod paths;
 mod rank;
+mod scan;
 mod rules;
 mod selection;
 mod snapshot;
@@ -106,6 +107,7 @@ fn run(src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
         return Ok(());
     }
     let hits = selection.winners;
+    if &mode[..] == b"scan" { return scan::run(&hits, src, out); }
     if &mode[..] != b"pages" { return Err(fault("mode", 0)); }
     let requests = number(src)?;
     if requests > 1024 { return Err(fault("requests", requests)); }

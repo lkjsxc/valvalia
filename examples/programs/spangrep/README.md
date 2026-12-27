@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 32
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 33
 done
 ```
 
@@ -655,3 +655,8 @@ filter, then a path count (0–128) and LF-terminated paths up to 256 bytes.
 It tests the same record at each path. L rows prefer lower IDs and H rows
 prefer higher IDs on equal spans. D ends a path. The stored closures own
 the parsed file rules and the tie direction. No file grant is needed.
+
+Use scan with a step count (0–32774) and one direction per step instead
+of page requests. Two independent iterators borrow the winners. Each
+step returns M:id:start:end or D on exhaustion. A zero-width winner
+consumes one step even at the end of an empty record.
