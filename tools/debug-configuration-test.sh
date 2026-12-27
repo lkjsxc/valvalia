@@ -145,6 +145,12 @@ for command in \
 done
 if "$compiler" run "$work/off.vvair" --debug-assertions on > "$work/out" 2> "$work/err"; then fail 'IR accepted a new source configuration'; fi
 grep -q E_USAGE "$work/err"
+# The debug_assert macros evaluate their operands only when the option is on.
+for setting in on off; do
+    for engine in native interpreter; do
+        [[ $("$compiler" run tests/conformance/debug_assert/selected.vva --library-dir "$PWD/library" --entry probe --debug-assertions "$setting" --engine "$engine" --no-store) == 42 ]] || fail "debug_assert $setting/$engine"
+    done
+done
 # Configured statements use ordinary lowering, preserve tails and discard speculative captures.
 for specimen in selection tails capture_rollback attribute; do
     cp "tests/conformance/pass/cfg_statement_$specimen.vva" "$work/source/statement_$specimen.vva"

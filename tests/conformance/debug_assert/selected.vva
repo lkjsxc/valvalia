@@ -1,0 +1,26 @@
+// expect: value 42
+// witness: {}
+// The operands run once when debug assertions are on and never when they are off.
+fn seen(count: &mut usize, value: usize) -> usize { *count += 1; value }
+macro_rules! small { ($value:expr) => { debug_assert!($value < 10, "{} is too large", $value) }; }
+fn word(bytes: &[u8]) -> u32 {
+    debug_assert_eq!(bytes.len(), 4);
+    let mut value = 0u32;
+    for byte in bytes { value = value * 256 + *byte as u32; }
+    value
+}
+fn chosen(kind: usize) -> usize {
+    match kind { 0 => debug_assert!(kind == 0), _ => debug_assert_ne!(kind, 0, "kind {kind}") }
+    kind
+}
+pub fn probe() -> usize {
+    let mut count = 0;
+    debug_assert!(seen(&mut count, 1) == 1);
+    debug_assert_eq!(seen(&mut count, 2), 2, "two");
+    debug_assert_ne!(seen(&mut count, 3), 2,);
+    small!(count);
+    let nothing: () = debug_assert!(true);
+    assert_eq!(nothing, ());
+    let enabled = if cfg!(debug_assertions) { 3 } else { 0 };
+    if count == enabled && word(&[0, 0, 1, 2]) == 258 && chosen(0) + chosen(1) == 1 { 42 } else { count }
+}
