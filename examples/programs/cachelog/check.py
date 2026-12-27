@@ -373,10 +373,12 @@ def durable(suite):
                            'io(self.log.sync(), "commit", self.end)?',
                            'io(Err::<(), i64>(5i64), "commit", self.end)?')
     root = suite.fresh()
-    with suite.server(root, ir=broken) as port, client(port) as c:
+    with suite.server(root, ir=broken) as port, client(port) as c, client(port) as second:
         c.ask(b"-ERR commit 0 5\r\n", b"SET", b"n", b"7")
         c.get(b"n", None)
         c.ask(b"-ERR uncertain 0 0\r\n", b"INCR", b"n")
+        second.get(b"n", None)
+        status(second, 0, 0)
         same((root / "tail").read_bytes(), first)
     with suite.server(root) as port, client(port) as c:
         c.get(b"n", b"7")
@@ -756,7 +758,12 @@ def continuous(suite):
     from continuous import continuous as exercise
     exercise(suite)
 
-STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous]
+def cuts(suite):
+    from cuts import cuts as exercise
+    exercise(suite)
+
+
+STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous, cuts]
 
 
 def main():

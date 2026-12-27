@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 9
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -253,3 +253,16 @@ nonblocking read or write per readiness event. Validation and durable
 publication run synchronously and can delay readers. These checks use
 one local leader per provisioned stream, with no freshness guarantee while
 it is unavailable.
+
+## Recovery cuts
+
+The [interruption checks](cuts.py) instrument scratch sources only. The
+test arms a named operation in the private root, waits for its reached
+marker, kills the exact interpreter process or native ELF, reaps it, then
+reopens with the ordinary binary. Stops bracket tail sync, snapshot rename,
+snapshot directory sync and follower file publication. These are process
+cuts with a live kernel page cache. In particular the pre-sync barrier comes
+after a complete write and sees that frame again. The separate short-tail
+checks cover lost suffix bytes. An injected EIO checks the uncertain write
+path. A malformed later batch must leave independent readers and the
+published file on the previous view.

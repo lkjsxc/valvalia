@@ -86,7 +86,8 @@ impl Watch {
         }
         if now < self.next { return Ok(Some(self.next)); }
         let next = Exchange::begin(
-            &mut self.peer, ready, db.store.stream, db.store.last, now, self.timeout,
+            &mut self.peer, ready, db.store.stream, db.store.last,
+            now.saturating_add(self.timeout), now.saturating_add(20_000_000),
         )?;
         let end = next.deadline;
         self.active = Some(next);

@@ -4,7 +4,6 @@ use crate::failure::{Failure, invalid, io};
 use crate::replication::{self, MAX_REPLY};
 
 pub const TOKEN: usize = usize::MAX;
-const CONNECT_NS: usize = 20_000_000;
 
 // Header bytes may be split anywhere. Only one RESP bulk is permitted.
 struct Bulk {
@@ -54,10 +53,9 @@ pub struct Exchange {
 impl Exchange {
     pub fn begin(
         peer: &mut Connector, ready: &mut Readiness, stream: u64,
-        after: u64, now: usize, timeout: usize,
+        after: u64, deadline: usize, connect_by: usize,
     ) -> Result<Exchange, Failure> {
-        let deadline = now.saturating_add(timeout);
-        let until = deadline.min(now.saturating_add(CONNECT_NS));
+        let until = deadline.min(connect_by);
         let mut socket = io(peer.connect_deadline(until), "connect", 0)?;
         io(socket.set_nonblocking(true), "nonblocking", 0)?;
         io(ready.watch_file(&mut socket, TOKEN, 2u8), "watch-write", 0)?;
@@ -99,7 +97,9 @@ pub fn fetch(
     stream: u64, after: u64,
 ) -> Result<Vec<u8>, Failure> {
     let start = io(clock.nanoseconds(), "clock", 0)?;
-    let mut exchange = Exchange::begin(peer, ready, stream, after, start, 15_000_000_000)?;
+    // No readers are admitted in finite mode until this exchange finishes.
+    let end = start.saturating_add(15_000_000_000);
+    let mut exchange = Exchange::begin(peer, ready, stream, after, end, end)?;
     loop {
         if io(clock.nanoseconds(), "clock", 0)? >= exchange.deadline {
             return Err(invalid("timeout", 0));
