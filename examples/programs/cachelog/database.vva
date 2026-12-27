@@ -29,6 +29,10 @@ impl<'a> Visitor<'a> for Database {
                 self.table.get(key, out);
                 return false;
             }
+            Command::Many(keys) => {
+                out.extend_from_slice(format!("*{}\r\n", keys.len()).as_bytes());
+                for key in keys { self.table.get(key, out); }
+            }
             Command::Status => {
                 inspect::status(&self.store, out);
                 return false;

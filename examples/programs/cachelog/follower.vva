@@ -16,6 +16,7 @@ mod command;
 mod keyspace;
 mod database;
 mod peer;
+mod quota;
 mod service;
 mod replica;
 mod transfer;

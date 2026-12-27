@@ -21,7 +21,7 @@ pub fn write_rows(table: &Table, dst: &mut Vec<u8>) {
 pub fn read_rows(bytes: &[u8], start: usize, manifest: bool) -> Result<Table, Failure> {
     let mut at = start;
     let count = span(bytes, &mut at, 1)?[0] as usize;
-    if count > 32 || (manifest && count == 0) {
+    if count > 64 || (manifest && (count == 0 || count > 32)) {
         return Err(invalid("count", start));
     }
     let mut table = Table::empty();

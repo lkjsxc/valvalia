@@ -12,6 +12,7 @@ pub struct Change<'a> {
 
 pub enum Command<'a> {
     Get(&'a [u8]),
+    Many(Vec<&'a [u8]>),
     Write(Change<'a>),
     Stop,
     Checkpoint,
@@ -40,6 +41,15 @@ fn validate<'a>(parts: &[&'a [u8]]) -> Command<'a> {
             "STATUS" => Command::Status,
             _ => Command::Invalid,
         };
+    }
+    if name == "MGET" {
+        let mut keys = Vec::new();
+        for i in 1..parts.len() {
+            let key = parts[i];
+            if key.is_empty() || key.len() > 64 { return Command::Invalid; }
+            keys.push(key);
+        }
+        return Command::Many(keys);
     }
     if parts.len() == 3 && name == "PULL1" {
         if parts[1].len() != 8 || parts[2].len() != 8 {

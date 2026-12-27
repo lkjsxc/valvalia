@@ -6,7 +6,7 @@ use crate::keyspace::Table;
 use crate::manifest::{self, MAX_MANIFEST};
 use crate::storage::Storage;
 
-pub const MAX_SNAPSHOT: usize = MAX_MANIFEST + 20;
+pub const MAX_SNAPSHOT: usize = 25 + 64 * 4164;
 
 pub struct Image {
     pub table: Table,

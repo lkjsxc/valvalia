@@ -28,7 +28,7 @@ fn number(bytes: &[u8], at: &mut usize, tag: u8, limit: usize) -> Result<usize, 
 }
 
 fn request<'a>(bytes: &'a [u8], at: &mut usize) -> Result<Vec<&'a [u8]>, Fault> {
-    let n = number(bytes, at, b'*', 3)?;
+    let n = number(bytes, at, b'*', 17)?;
     if n == 0 { return Err(Fault::Invalid(*at)); }
     let mut parts = Vec::new();
     for i in 0..n {
@@ -48,9 +48,14 @@ fn request<'a>(bytes: &'a [u8], at: &mut usize) -> Result<Vec<&'a [u8]>, Fault> 
 
 #[authority()]
 pub fn decode<S: Source>(source: &S) -> Batch<'_> {
+    limited(source, 8)
+}
+
+#[authority()]
+pub fn limited<S: Source>(source: &S, limit: usize) -> Batch<'_> {
     let bytes = source.bytes();
     let mut batch = Batch { requests: Vec::new(), used: 0, bad: false };
-    while batch.used < bytes.len() && batch.requests.len() < 8 {
+    while batch.used < bytes.len() && batch.requests.len() < limit {
         let mut end = batch.used;
         match request(bytes, &mut end) {
             Ok(parts) => {

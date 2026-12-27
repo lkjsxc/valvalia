@@ -4,7 +4,6 @@ use crate::{command, resp};
 use crate::source::Source;
 use crate::database::Database;
 
-const WINDOW: usize = 8192;
 const PHASE_NS: usize = 30_000_000_000;
 
 pub struct Queue {
@@ -42,9 +41,9 @@ impl Peer {
 
     fn process(&mut self, db: &mut Database, now: usize) {
         let used = {
-            let batch = resp::decode(&self.queue);
+            let batch = resp::limited(&self.queue, db.store.quota.batch);
             self.stopping = command::dispatch(&batch, db, &mut self.reply);
-            if batch.bad && !self.stopping {
+            if (batch.bad || (batch.used == 0 && self.queue.data.len() == db.store.quota.window)) && !self.stopping {
                 self.reply.extend_from_slice(b"-ERR frame\r\n");
                 self.closing = true;
             }
@@ -59,7 +58,7 @@ impl Peer {
     pub fn step(&mut self, db: &mut Database, now: usize) -> Result<bool, i64> {
         if self.reply.is_empty() {
             let mut buf = [0u8; 4096];
-            let space = (WINDOW - self.queue.data.len()).min(buf.len());
+            let space = (db.store.quota.window - self.queue.data.len()).min(buf.len());
             let n = self.socket.read(&mut buf[..space])?;
             if n == 0 { return Ok(false); }
             self.queue.data.extend_from_slice(&buf[..n]);

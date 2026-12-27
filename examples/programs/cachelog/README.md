@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 5
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -16,12 +16,12 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.
 
 The writer prints its loopback port. Use disposable private roots and trusted
 local clients only. No authentication. The RESP subset takes arrays of one to
-three bulk strings. Names are ASCII case insensitive. GET, DEL and INCR take
+17 bulk strings. Names are ASCII case insensitive. GET, DEL and INCR take
 one UTF-8 key of 1..64 bytes. SET adds a raw 0..4096 byte value. INCR parses
 signed i64 decimal, starting missing counters at zero. DEL returns 0 or 1.
 STOP is a test hook that sends OK and exits, closing all peers.
 
-Four clients share a 32-key table. The [readiness loop](service.vva) uses
+Eight clients share a 64-key table. The [readiness loop](service.vva) uses
 30-second deadlines per receive and reply phase, 8192 queued bytes per peer,
 up to eight requests per borrowed batch and four digits per RESP length.
 Framing errors close a peer after an error. A complete invalid command
@@ -69,7 +69,7 @@ after the original key and value slices have been released and overwritten.
   directory, then truncates and syncs `tail`. The snapshot starts with
   `43 4c 53 01`, big-endian u64 stream and last ID, then the Cache Carry
   count and records without CCM magic. Count can be zero. All values must
-  be present. FNV-1a-32 covers all preceding bytes. Limit 133,273 bytes.
+  be present. FNV-1a-32 covers all preceding bytes. Limit 266,521 bytes.
   [Recovery](recovery.vva) checks the physical sequence even under overlap,
   skips through the snapshot ID and finishes a pending rotation when the
   old log ends there. A mixed old prefix and newer suffix consume physical
@@ -142,7 +142,7 @@ replication compatibility.
 [Protocol](replication.vva) integers are big-endian. PULL1 is a RESP array
 of three bulk strings containing the command, u64 stream and u64 last ID.
 A cursor above the writer's last ID or the wrong stream returns an error.
-Success is one bulk string, at most 1,203,897 bytes, with these fields.
+Success is one bulk string, at most 1,337,145 bytes, with these fields.
 
 | Bytes | Field |
 | --- | --- |
@@ -161,7 +161,7 @@ ID refuse the batch. [Follower storage](replica.vva) retains up to the last
 byte comparison. The `replica` file stores `43 4c 46 01`, u32 snapshot size,
 u8 history count, the current snapshot including cursor, recent frames and
 a final FNV-1a-32. It uses the same sync and rename protocol as a checkpoint.
-The file is bounded by 267,110 bytes.
+The file is bounded by 400,358 bytes.
 
 The checks use independent RESP and journal parsers and compare exact snapshot,
 batch and replica bytes. They split replies, drop transfers and reject a bad
@@ -170,3 +170,15 @@ applies ID 2 again after SET n 7 and INCR n. The unchanged test requires 8
 at cursor 2 and detects 9 with the same cursor. The compiler's obligation
 check only guarantees settlement of the reserved fields. Replay needs its
 own sequence and state checks.
+
+## Build traffic
+
+MGET takes 1..16 raw 1..64-byte keys and returns an ordered RESP array,
+including repeated keys. Missing entries are null. Empty values are zero-byte
+bulks. Writes retain the UTF-8 key rule including embedded NUL and CRLF.
+The [quota file](quota.vva) named `quota` in either root is optional.
+It contains a u8 connection limit (1..8), u8 requests per turn (1..8)
+and big-endian u32 receive bytes per peer (32..8192). Defaults are the
+upper bounds. A complete request at the window limit succeeds. An incomplete
+one filling that window gets a framing error and disconnects. Responses are
+bounded by one batch, with no further reads until drained.

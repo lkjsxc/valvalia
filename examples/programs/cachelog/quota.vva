@@ -1,0 +1,27 @@
+//! A private root may lower quotas for every connection independently of
+//! other roots. The scheduler advances each ready connection once per turn.
+use crate::failure::{Failure, invalid};
+use crate::files;
+
+#[derive(Clone, Copy)]
+pub struct Quota {
+    pub peers: usize,
+    pub batch: usize,
+    pub window: usize,
+}
+
+pub fn read(root: &mut Directory) -> Result<Quota, Failure> {
+    let data = match files::load(root, "quota", 6)? {
+        Some(bytes) => bytes,
+        None => return Ok(Quota { peers: 8, batch: 8, window: 8192 }),
+    };
+    if data.len() != 6 { return Err(invalid("quota", data.len())); }
+    let peers = data[0] as usize;
+    let batch = data[1] as usize;
+    let mut at = 2usize;
+    let window = crate::binary::word(&data, &mut at)? as usize;
+    if peers == 0 || peers > 8 || batch == 0 || batch > 8 || window < 32 || window > 8192 {
+        return Err(invalid("quota", 0));
+    }
+    Ok(Quota { peers, batch, window })
+}

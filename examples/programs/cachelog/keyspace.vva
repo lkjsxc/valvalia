@@ -43,7 +43,7 @@ impl Table {
     pub fn prepare(&self, change: &Change) -> Result<Plan, &'static [u8]> {
         let slot = self.slot(change.key);
         let found = slot < self.rows.len() && self.rows[slot].key.as_slice() == change.key;
-        if !found && self.rows.len() == 32 && change.kind != Kind::Delete {
+        if !found && self.rows.len() == 64 && change.kind != Kind::Delete {
             return Err(b"-ERR full\r\n");
         }
         let mut number = 1i64;

@@ -16,6 +16,7 @@ mod keyspace;
 mod database;
 mod journal;
 mod peer;
+mod quota;
 
 use command::{Command, Visitor};
 use journal::Record;

@@ -50,7 +50,7 @@ pub fn serve(
                     Err(11i64) | Err(4i64) => continue,
                     Err(_) => return,
                 };
-                if stopping || peers.len() == 4 { continue; }
+                if stopping || peers.len() == db.store.quota.peers { continue; }
                 if socket.set_nonblocking(true).is_err() { continue; }
                 if ready.watch_file(&mut socket, next, 1u8).is_err() { continue; }
                 peers.push(Peer::new(next, socket, time));
