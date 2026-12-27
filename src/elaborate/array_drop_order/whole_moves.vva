@@ -1,0 +1,204 @@
+//! Rust orders the rest of an array also where another path moved the array whole. The
+//! kernel drops a slot only under an owner that is there, so such a move takes the
+//! slots one by one and leaves the empty owner to its cleanup.
+use super::{field, holed_arrays, ir, is_copy, needs_order, predecessors, Compiler, Exit, Kind, Op, Reach, PART, SHARED_SLOTS};
+use super::super::loan_ends::{defined, whole_drop, Moved};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A type that ordinary code can take apart and put together again.
+fn open_struct(compiler: &Compiler, ty: usize) -> bool {
+    matches!(compiler.types[ty].kind, ir::TypeKind::Struct { sealed: false, must_consume: false, .. })
+        && !compiler.has_destructor(ty)
+}
+
+/// Whether some array in this value loses an element elsewhere, so that a move has to
+/// take the value apart. Boxes and enums stay whole.
+fn divides(compiler: &Compiler, ty: usize, moves: &[Vec<ir::Projection>]) -> bool {
+    match &compiler.types[ty].kind {
+        ir::TypeKind::Array { .. } => moves.iter().any(|path: &Vec<ir::Projection>| !path.is_empty()),
+        ir::TypeKind::Struct { fields, .. } => {
+            if !open_struct(compiler, ty) { return false; }
+            for index in 0usize..fields.len() {
+                if divides(compiler, fields[index].ty, &super::below(moves, &ir::Projection::Field(index))) { return true; }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// How many values a move of this place takes one by one.
+fn pieces(compiler: &Compiler, ty: usize, moves: &[Vec<ir::Projection>]) -> usize {
+    if !divides(compiler, ty, moves) { return 1usize; }
+    let mut count = 0usize;
+    match &compiler.types[ty].kind {
+        ir::TypeKind::Array { inner, len } => {
+            if *len > SHARED_SLOTS { return *len; }
+            for slot in 0usize..*len { count += pieces(compiler, *inner, &super::below(moves, &ir::Projection::Field(slot))); }
+        }
+        ir::TypeKind::Struct { fields, .. } => {
+            for index in 0usize..fields.len() {
+                count += pieces(compiler, fields[index].ty, &super::below(moves, &ir::Projection::Field(index)));
+            }
+        }
+        _ => {}
+    }
+    count
+}
+
+/// Whether taking the outer place apart leaves the array, which lies below it, in place.
+fn uncovers(compiler: &Compiler, mut ty: usize, path: &[ir::Projection]) -> bool {
+    for step in path {
+        let ir::Projection::Field(index) = step else { return false; };
+        ty = match &compiler.types[ty].kind {
+            ir::TypeKind::Array { inner, .. } => *inner,
+            ir::TypeKind::Struct { fields, .. } if open_struct(compiler, ty) => fields[*index].ty,
+            _ => return false,
+        };
+    }
+    true
+}
+
+/// Where to drop the empty shell of a local whose whole move at `site` leaves it: on
+/// every path that has no cleanup of the local. None where such a path has no fit place.
+fn shells(body: &[ir::Instruction], jumps: &[Option<usize>], exits: &[Exit], site: usize, local: usize) -> Option<Vec<usize>> {
+    let mut starts: BTreeMap<usize, bool> = BTreeMap::new();
+    for exit in exits { if exit.gone.contains(&local) { starts.insert(exit.start, true); } }
+    let mut found = Vec::new();
+    let mut seen = vec![false; body.len()];
+    let mut work = vec![site + 1usize];
+    while let Some(at) = work.pop() {
+        if at >= body.len() { return None; }
+        if seen[at] { continue; }
+        seen[at] = true;
+        if starts.contains_key(&at) { found.push(at); continue; }
+        let op = &body[at].op;
+        if whole_drop(op) == Some(local) || matches!(op, Op::Trap { .. }) { continue; }
+        if defined(op) == Some(local) {
+            // A later assignment to the variable. An earlier one belongs to the next
+            // turn of a loop, and the scope of the variable may have ended before.
+            if at < site || !matches!(op, Op::Assign { .. }) { return None; }
+            found.push(at);
+            continue;
+        }
+        match op {
+            Op::Return { .. } => return None,
+            Op::If { .. } => { work.push(at + 1usize); work.push(jumps[at]?); }
+            Op::Else | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } => work.push(jumps[at]?),
+            Op::End => work.push(jumps[at].unwrap_or(at + 1usize)),
+            _ => work.push(at + 1usize),
+        }
+    }
+    Some(found)
+}
+
+/// The whole moves to take apart, and where to drop shells they leave.
+struct Plan { sites: BTreeSet<usize>, shells: BTreeMap<usize, Vec<usize>> }
+
+fn plan(compiler: &mut Compiler, function: &ir::Function, reach: &Reach, exits: &[Exit]) -> Plan {
+    let mut plan = Plan { sites: BTreeSet::new(), shells: BTreeMap::new() };
+    let Some(jumps) = crate::interpreter::control_jumps(&function.body).ok() else { return plan; };
+    let mut incoming: Option<Vec<Vec<usize>>> = None;
+    for (at, instruction) in function.body.iter().enumerate() {
+        let (Op::Drop { place: owner } | Op::DropIf { place: owner }) = &instruction.op else { continue; };
+        if reach.dead(at) || reach.moves(owner.local).is_empty() { continue; }
+        let Some(ty) = super::super::place_type(&compiler.types, function, owner) else { continue; };
+        for array in holed_arrays(&compiler.types, ty, &function.body, owner) {
+            let absent = reach.absent(at, &array.place);
+            if absent.is_empty() { continue; }
+            let array_ty = super::super::place_type(&compiler.types, function, &array.place).unwrap();
+            if !super::shows_order(compiler, array_ty) { continue; }
+            if incoming.is_none() { incoming = Some(predecessors(&function.body, &jumps)); }
+            if !needs_order(&function.body, incoming.as_ref().unwrap(), at, &array) { continue; }
+            let mut sites = Vec::new();
+            let mut ends = Vec::new();
+            let mut possible = true;
+            for index in &absent {
+                let site = &reach.sites[*index];
+                let depth = site.place.projections.len();
+                let from = super::super::place_type(&compiler.types, function, &site.place).unwrap();
+                let moves = super::under(&reach.moves(site.place.local), &site.place);
+                let fits = site.kind != Kind::Gone && uncovers(compiler, from, &array.place.projections[depth..])
+                    && pieces(compiler, from, &moves) <= SHARED_SLOTS;
+                let (true, Some(position)) = (fits, site.at) else { possible = false; break; };
+                if depth == 0usize {
+                    let Some(places) = shells(&function.body, &jumps, exits, position, site.place.local) else { possible = false; break; };
+                    for place in places { ends.push((place, site.place.local)); }
+                }
+                sites.push(position);
+            }
+            if !possible { continue; }
+            for site in sites { plan.sites.insert(site); }
+            for (start, local) in ends {
+                let mut locals = plan.shells.remove(&start).unwrap_or(Vec::new());
+                if !locals.contains(&local) { locals.push(local); }
+                plan.shells.insert(start, locals);
+            }
+        }
+    }
+    plan
+}
+
+/// Move a value into `dst`, or a new local, the slots of its arrays one by one.
+fn take_apart(compiler: &Compiler, function: &mut ir::Function, template: &ir::Instruction, place: ir::Place, ty: usize,
+    moves: &[Vec<ir::Projection>], dst: Option<usize>) -> usize {
+    let whole = !divides(compiler, ty, moves);
+    let dst = match dst {
+        Some(dst) => dst,
+        None => {
+            function.locals.push(ir::Local { name: if whole { PART.to_string() } else { "$".to_string() }, ty, mutable: false });
+            function.locals.len() - 1usize
+        }
+    };
+    let mut instruction = template.clone();
+    if whole {
+        instruction.op = Op::Read { dst, place, moving: !is_copy(&compiler.types, ty) };
+        function.body.push(instruction);
+        return dst;
+    }
+    let mut inner = Vec::new();
+    let array = match &compiler.types[ty].kind {
+        ir::TypeKind::Array { inner: element, len } => { for _ in 0usize..*len { inner.push(*element); } true }
+        ir::TypeKind::Struct { fields, .. } => { for field in fields { inner.push(field.ty); } false }
+        _ => unreachable!(),
+    };
+    let mut parts = Vec::new();
+    for index in 0usize..inner.len() {
+        let below = super::below(moves, &ir::Projection::Field(index));
+        parts.push(take_apart(compiler, function, template, field(place.clone(), index), inner[index], &below, None));
+    }
+    instruction.op = if array { Op::Array { dst, elements: parts } } else { Op::Struct { dst, fields: parts } };
+    function.body.push(instruction);
+    dst
+}
+
+/// Take whole moves apart where the order of what another path leaves depends on it.
+pub(super) fn lower(compiler: &mut Compiler, function: &mut ir::Function, reach: &Reach, exits: &[Exit]) -> Option<Moved> {
+    let plan = plan(compiler, function, reach, exits);
+    if plan.sites.is_empty() { return None; }
+    let previous = std::mem::replace(&mut function.body, Vec::new());
+    let mut moved = Moved { points: Vec::new(), operations: Vec::new() };
+    for (at, instruction) in previous.into_iter().enumerate() {
+        moved.points.push(function.body.len());
+        if let Some(locals) = plan.shells.get(&at) {
+            for local in locals { super::drop_if(&instruction, ir::Place::local(*local), &mut function.body); }
+        }
+        let mut whole: Option<(usize, ir::Place)> = None;
+        if plan.sites.contains(&at) {
+            if let Op::Read { dst, place, .. } = &instruction.op { whole = Some((*dst, place.clone())); }
+        }
+        match whole {
+            Some((dst, place)) => {
+                let ty = function.locals[dst].ty;
+                let moves = super::under(&reach.moves(place.local), &place);
+                take_apart(compiler, function, &instruction, place, ty, &moves, Some(dst));
+                moved.operations.push(function.body.len() - 1usize);
+            }
+            None => {
+                moved.operations.push(function.body.len());
+                function.body.push(instruction);
+            }
+        }
+    }
+    Some(moved)
+}

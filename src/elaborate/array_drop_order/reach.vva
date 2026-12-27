@@ -1,0 +1,261 @@
+//! Which moves out of an owner reach each of its cleanups. Rust drops an owner once for
+//! all `return`s of a function, and once for all breaks out of a loop and all its
+//! continues. A move on the way to one of these exits so orders the drop at the others.
+use super::{ir, Op, PART};
+use super::super::loan_ends::{consumed, defined, whole_drop, Moved};
+use crate::facts::Facts;
+use std::collections::BTreeMap;
+
+/// A `return`, `break` or `continue` of the source: where its cleanup starts, where it
+/// jumps, and the variables in scope there that hold no value.
+#[derive(Clone)]
+pub(in super::super) struct Exit {
+    pub(in super::super) start: usize,
+    pub(in super::super) jump: usize,
+    /// Also for a `continue` that ends the loop because its range is at the end.
+    pub(in super::super) continues: bool,
+    pub(in super::super) gone: Vec<usize>,
+}
+
+pub(in super::super) fn move_exits(exits: &mut Vec<Exit>, moved: &Moved) {
+    for index in 0usize..exits.len() {
+        exits[index].start = moved.points[exits[index].start];
+        exits[index].jump = moved.operations[exits[index].jump];
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind { Move, Part, Gone }
+
+/// An operation that leaves a place without a value.
+pub(super) struct Site {
+    /// None where a variable has no value yet.
+    pub(super) at: Option<usize>,
+    pub(super) place: ir::Place,
+    pub(super) kind: Kind,
+}
+
+struct Frame {
+    open: usize,
+    repeats: bool,
+    entry: Option<Facts>,
+    exits: Option<Facts>,
+    turns: Option<Facts>,
+}
+
+fn either(left: Option<Facts>, right: Option<Facts>) -> Option<Facts> {
+    match (left, right) {
+        (Some(a), Some(b)) => Some(a.union(&b)),
+        (Some(a), None) => Some(a),
+        (None, other) => other,
+    }
+}
+
+pub(super) struct Reach {
+    pub(super) sites: Vec<Site>,
+    by_local: BTreeMap<usize, Vec<usize>>,
+    by_operation: BTreeMap<usize, Vec<usize>>,
+    /// The sites that some path runs.
+    used: Facts,
+    /// What reaches each cleanup of an owner and the start of each exit.
+    before: BTreeMap<usize, Facts>,
+    /// The same for a cleanup at an exit, together with the exits that share its drop.
+    shared: BTreeMap<usize, Facts>,
+    /// The loop that each jump belongs to.
+    loops: BTreeMap<usize, usize>,
+}
+
+impl Reach {
+    /// `owners` are the locals to follow.
+    pub(super) fn new(function: &ir::Function, owners: &[bool], exits: &[Exit]) -> Reach {
+        let mut reach = Reach { sites: Vec::new(), by_local: BTreeMap::new(), by_operation: BTreeMap::new(), used: Facts::new(0usize),
+            before: BTreeMap::new(), shared: BTreeMap::new(), loops: BTreeMap::new() };
+        for local in 0usize..owners.len() {
+            if !owners[local] { continue; }
+            reach.by_local.insert(local, Vec::new());
+            if local >= function.params { reach.add(None, ir::Place::local(local), Kind::Gone); }
+        }
+        let mut wanted = vec![false; function.body.len()];
+        for exit in exits { wanted[exit.start] = true; }
+        for (at, instruction) in function.body.iter().enumerate() {
+            match &instruction.op {
+                Op::Read { place, moving: true, dst } => {
+                    let kind = if function.locals[*dst].name == PART { Kind::Part } else { Kind::Move };
+                    if owners[place.local] { reach.add(Some(at), place.clone(), kind); }
+                }
+                Op::Drop { place } | Op::DropIf { place } => {
+                    if owners[place.local] { wanted[at] = true; reach.add(Some(at), place.clone(), Kind::Gone); }
+                }
+                op => {
+                    let mut gone = Vec::new();
+                    consumed(op, &mut gone);
+                    for local in &gone { if owners[*local] { reach.add(Some(at), ir::Place::local(*local), Kind::Gone); } }
+                }
+            }
+        }
+        reach.used = Facts::new(reach.sites.len());
+        reach.walk(&function.body, &wanted);
+        reach.share(&function.body, exits);
+        reach
+    }
+
+    fn add(&mut self, at: Option<usize>, place: ir::Place, kind: Kind) {
+        let site = self.sites.len();
+        self.by_local.get_mut(&place.local).unwrap().push(site);
+        if let Some(at) = at {
+            if !self.by_operation.contains_key(&at) { self.by_operation.insert(at, Vec::new()); }
+            self.by_operation.get_mut(&at).unwrap().push(site);
+        }
+        self.sites.push(Site { at, place, kind });
+    }
+
+    /// The place has a new value, or none at all.
+    fn forget(&self, state: &mut Facts, place: &ir::Place) {
+        let Some(sites) = self.by_local.get(&place.local) else { return; };
+        for site in sites {
+            if self.sites[*site].place.projections.starts_with(&place.projections) { state.set(*site, false); }
+        }
+    }
+
+    fn apply(&mut self, at: usize, op: &Op, state: &mut Facts) {
+        if let Some(sites) = self.by_operation.get(&at) {
+            for site in sites {
+                if self.sites[*site].kind == Kind::Gone { self.forget(state, &self.sites[*site].place); }
+                state.set(*site, true);
+                self.used.set(*site, true);
+            }
+        }
+        if let Op::Assign { place, .. } = op { self.forget(state, place); }
+        if let Some(local) = defined(op) { self.forget(state, &ir::Place::local(local)); }
+    }
+
+    fn walk(&mut self, body: &[ir::Instruction], wanted: &[bool]) {
+        let mut heads: BTreeMap<usize, Facts> = BTreeMap::new();
+        let mut frames: Vec<Frame> = Vec::new();
+        let mut entry = Facts::new(self.sites.len());
+        for site in 0usize..self.sites.len() { if self.sites[site].at.is_none() { entry.set(site, true); } }
+        let mut state = Some(entry);
+        let mut at = 0usize;
+        while at < body.len() {
+            let op = &body[at].op;
+            if let Some(known) = &mut state {
+                if wanted[at] { self.before.insert(at, known.clone()); }
+                self.apply(at, op, known);
+            }
+            match op {
+                Op::If { .. } | Op::Loop => {
+                    let repeats = matches!(op, Op::Loop);
+                    frames.push(Frame { open: at, repeats, entry: state.clone(), exits: None, turns: None });
+                    if repeats && state.is_some() { state = either(state, heads.get(&at).cloned()); }
+                }
+                Op::Else => {
+                    let mut frame = frames.pop().unwrap();
+                    frame.exits = std::mem::replace(&mut state, frame.entry);
+                    frame.entry = None;
+                    frames.push(frame);
+                }
+                Op::End => {
+                    let frame = frames.pop().unwrap();
+                    let last = std::mem::replace(&mut state, None);
+                    if frame.repeats {
+                        let known = either(frame.entry.clone(), heads.get(&frame.open).cloned());
+                        let all = either(known.clone(), either(last, frame.turns));
+                        if frame.entry.is_some() && all != known {
+                            // The next turn starts with more moves than this walk assumed.
+                            heads.insert(frame.open, all.unwrap());
+                            state = frame.entry;
+                            at = frame.open;
+                            continue;
+                        }
+                        state = frame.exits;
+                    } else {
+                        state = either(either(last, frame.exits), frame.entry);
+                    }
+                }
+                Op::Break | Op::BreakTo { .. } | Op::Continue | Op::ContinueTo { .. } => {
+                    let mut skipped = match op { Op::BreakTo { depth } | Op::ContinueTo { depth } => *depth, _ => 0usize };
+                    let mut index = frames.len() - 1usize;
+                    while !frames[index].repeats || skipped != 0usize {
+                        if frames[index].repeats { skipped -= 1usize; }
+                        index -= 1usize;
+                    }
+                    self.loops.insert(at, frames[index].open);
+                    let here = std::mem::replace(&mut state, None);
+                    if matches!(op, Op::Break | Op::BreakTo { .. }) {
+                        let others = std::mem::replace(&mut frames[index].exits, None);
+                        frames[index].exits = either(others, here);
+                    } else {
+                        let others = std::mem::replace(&mut frames[index].turns, None);
+                        frames[index].turns = either(others, here);
+                    }
+                }
+                Op::Return { .. } | Op::Trap { .. } => state = None,
+                _ => {}
+            }
+            at += 1usize;
+        }
+    }
+
+    fn share(&mut self, body: &[ir::Instruction], exits: &[Exit]) {
+        // A return has no loop. The drops of one owner at one target are one.
+        let mut together: BTreeMap<(Option<usize>, bool, usize), Facts> = BTreeMap::new();
+        let mut cleanups = Vec::new();
+        for exit in exits {
+            let Some(state) = self.before.get(&exit.start) else { continue; };
+            let target = self.loops.get(&exit.jump).copied();
+            let mut owners = Vec::new();
+            for local in &exit.gone { if self.by_local.contains_key(local) { owners.push(*local); } }
+            for at in exit.start..exit.jump {
+                let Some(local) = whole_drop(&body[at].op) else { continue; };
+                if !self.by_local.contains_key(&local) { continue; }
+                cleanups.push((at, (target, exit.continues, local)));
+                owners.push(local);
+            }
+            for local in owners {
+                let key = (target, exit.continues, local);
+                let all = match together.get(&key) { Some(others) => others.union(state), None => state.clone() };
+                together.insert(key, all);
+            }
+        }
+        for (at, key) in cleanups {
+            if let Some(all) = together.get(&key) { self.shared.insert(at, all.clone()); }
+        }
+    }
+
+    /// Whether no path runs the operation.
+    pub(super) fn dead(&self, at: usize) -> bool { !self.before.contains_key(&at) }
+
+    /// The sites that can leave this place without a value at a cleanup.
+    pub(super) fn absent(&self, at: usize, place: &ir::Place) -> Vec<usize> {
+        let mut found = Vec::new();
+        let (Some(state), Some(sites)) = (self.before.get(&at), self.by_local.get(&place.local)) else { return found; };
+        for site in sites {
+            if state.at(*site) && place.projections.starts_with(&self.sites[*site].place.projections) { found.push(*site); }
+        }
+        found
+    }
+
+    /// Whether this place, or a part of it, can be without a value at a cleanup or,
+    /// if `shared`, at an exit that has the same drop in Rust.
+    pub(super) fn touched(&self, at: usize, place: &ir::Place, shared: bool) -> bool {
+        let state = if shared && self.shared.contains_key(&at) { self.shared.get(&at) } else { self.before.get(&at) };
+        let (Some(state), Some(sites)) = (state, self.by_local.get(&place.local)) else { return false; };
+        for site in sites {
+            let path = &self.sites[*site].place.projections;
+            if state.at(*site) && (path.starts_with(&place.projections) || place.projections.starts_with(path)) { return true; }
+        }
+        false
+    }
+
+    /// The parts of a local that the function moves by themselves, anywhere.
+    pub(super) fn moves(&self, local: usize) -> Vec<Vec<ir::Projection>> {
+        let mut found: Vec<Vec<ir::Projection>> = Vec::new();
+        let Some(sites) = self.by_local.get(&local) else { return found; };
+        for index in sites {
+            let site = &self.sites[*index];
+            if site.kind != Kind::Move || !self.used.at(*index) || site.place.projections.is_empty() { continue; }
+            if !found.contains(&site.place.projections) { found.push(site.place.projections.clone()); }
+        }
+        found
+    }
+}

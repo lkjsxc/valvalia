@@ -1108,10 +1108,18 @@ the owner's fields go in declaration order, and the rest of the array from right
 So does an array [in an enum variant](../tests/conformance/affine_arrays/inside_enum.vva),
 unless the function moves parts out of two variants of the enum, moves the enum whole on
 another path, borrows it exclusively or writes to a part of it. Its rest then still drops
-from left to right. Whole-array
-replacement starts a fresh drop order; only preceding partial moves count. Conditional holes
-use checked `drop-if`; the remaining owner shell is still retired. This matches
-the measured Rust 1.97 drop elaboration
+from left to right.
+The slots that divide the array are those which the function moves
+[anywhere](../tests/conformance/affine_arrays/rest_order_other_paths.vva), also on a path that
+does not reach this drop. An array is divided where it, or a part of it, can be gone at the drop.
+All `return`s of a function count as one drop of an owner, as do all breaks out of a loop and all
+its continues; the end of a block is a drop of its own. An array that is whole on every path there,
+as after a replacement, drops from left to right.
+Where another path moves the array whole, that move takes the slots one by one. It stays one move,
+and the rest then drops from left to right, above 64 slots, through a box, an enum or a struct
+that cannot be put together here, and where a variable is declared without a value.
+Conditional holes use checked `drop-if`; the remaining owner shell is still retired. This matches
+the measured Rust 1.101 drop elaboration
 ([array qualification](../tests/affine-arrays/README.md)).
 At scope exit, elaboration refuses a shared fixed-array cleanup with
 `E_UNSUPPORTED` when one incoming path moves the whole owner and another moves

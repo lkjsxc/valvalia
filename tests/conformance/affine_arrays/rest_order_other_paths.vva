@@ -1,0 +1,156 @@
+// expect: value 0
+// witness: {}
+// Rust drops the rest of an array in the pieces that the moves anywhere in the function make,
+// wherever a part of it can be gone. All returns share one drop, as do all breaks out of a loop
+// and all its continues. The end of a block has its own.
+use std::cell::Cell;
+struct Note<'a>(u64, &'a Cell<u64>);
+impl Drop for Note<'_> { fn drop(&mut self) { note(self.1, self.0); } }
+fn note(log: &Cell<u64>, digit: u64) { log.set(log.get() * 10 + digit); }
+fn two(log: &Cell<u64>, from: u64) -> [Note<'_>; 2] { [Note(from, log), Note(from + 1, log)] }
+fn three(log: &Cell<u64>) -> [Note<'_>; 3] { [Note(1, log), Note(2, log), Note(3, log)] }
+struct Row<'a> { items: [Note<'a>; 3], last: Note<'a> }
+
+// The refilled array keeps the pieces of the move before.
+fn refilled(log: &Cell<u64>, path: u64) {
+    let mut row = (two(log, 1), Note(3, log));
+    if path == 0 { let [one, _] = row.0; drop(one); row.0 = two(log, 4); note(log, 7); } else { drop(row.0); note(log, 8); }
+    note(log, 9);
+}
+// Another arm moves other elements and returns.
+fn other_elements(log: &Cell<u64>, path: u64) {
+    let row = ([Note(1, log), Note(2, log), Note(3, log), Note(4, log)], Note(5, log));
+    if path == 0 { let [one, two, _, _] = row.0; drop(two); drop(one); note(log, 6); }
+    else if path == 1 { let [one, _, three, four] = row.0; drop(four); drop(one); drop(three); note(log, 8); return; }
+    else { drop(row.0); note(log, 8); return; }
+    note(log, 9);
+}
+// The array is whole or gone at the end, and divided by a path that returns.
+fn whole_or_gone(log: &Cell<u64>, path: u64) {
+    let row = ((three(log), 7u64), Note(5, log));
+    if path == 0 { note(log, 6); } else if path == 1 { let [one, _, three] = row.0.0; drop(one); drop(three); note(log, 8); return; }
+    else { drop(row.0); note(log, 6); }
+    note(log, 9);
+}
+fn named(log: &Cell<u64>, path: u64) {
+    let row = Row { items: three(log), last: Note(5, log) };
+    if path == 0 { drop(row); note(log, 6); } else if path == 1 { let [_, one, _] = row.items; drop(one); note(log, 8); return; }
+    note(log, 9);
+}
+// The same for an array that is a variable itself. One way out leaves it moved.
+fn variable(log: &Cell<u64>, path: u64) {
+    let row = three(log);
+    if path == 0 { drop(row); if log.get() == 1 { return; } note(log, 6); }
+    else if path == 1 { let [_, _, one] = row; drop(one); note(log, 8); return; }
+    else if path == 2 { drop(row); return; }
+    note(log, 9);
+}
+fn returns(log: &Cell<u64>, path: u64) {
+    let row = [two(log, 1), two(log, 5)];
+    if path == 0 { drop(row); note(log, 6); } else if path == 1 { let [[_, one], _] = row; drop(one); note(log, 8); return; }
+    else if path == 2 { note(log, 8); return; }
+    note(log, 9);
+}
+fn last_return(log: &Cell<u64>, path: u64) {
+    let row = three(log);
+    if path == 0 { let [_, one, _] = row; drop(one); return; }
+    note(log, 9);
+    return;
+}
+// Every return finds the array whole; only the end does not.
+fn whole_returns(log: &Cell<u64>, path: u64) {
+    let row = three(log);
+    if path == 1 { note(log, 8); return; }
+    let [_, one, _] = row; drop(one); note(log, 9);
+}
+fn moved_returns(log: &Cell<u64>, path: u64) {
+    let row = three(log);
+    if path == 0 { drop(row); return; }
+    if path == 1 { note(log, 8); return; }
+    let [_, one, _] = row; drop(one); note(log, 9);
+}
+fn breaks(log: &Cell<u64>, path: u64) {
+    loop {
+        let row = three(log);
+        if path == 0 { let [_, one, _] = row; drop(one); break; }
+        if path == 1 { note(log, 8); break; }
+        note(log, 9);
+        if path == 2 { return; }
+        break;
+    }
+}
+fn continues(log: &Cell<u64>, path: u64) {
+    for turn in 0..2u64 {
+        let row = three(log);
+        if path == 0 { let [_, one, _] = row; drop(one); break; }
+        if path == 1 { note(log, 8); continue; }
+        if path == 2 && turn == 0 { let [one, _, _] = row; drop(one); continue; }
+        note(log, 9);
+    }
+}
+fn block(log: &Cell<u64>, path: u64) {
+    'out: {
+        let row = three(log);
+        if path == 0 { let [_, one, _] = row; drop(one); break 'out; }
+        if path == 1 { note(log, 8); break 'out; }
+        note(log, 9);
+    }
+    note(log, 4);
+}
+fn next_turn(log: &Cell<u64>, path: u64) {
+    let mut row = (three(log), 0u64);
+    let mut turn = 0u64;
+    loop {
+        if turn == path { return; }
+        row.0 = three(log);
+        note(log, 7);
+        let [_, one, _] = row.0;
+        drop(one);
+        turn += 2;
+        if turn > path { break; }
+        row.0 = three(log);
+    }
+}
+fn tried(log: &Cell<u64>, path: u64) -> Option<u64> {
+    let row = three(log);
+    if path == 0 { let [_, one, _] = row; drop(one); return None; }
+    let found: Option<u64> = if path == 1 { None } else { Some(4) };
+    note(log, found?);
+    Some(1)
+}
+fn question(log: &Cell<u64>, path: u64) { tried(log, path); }
+fn closure(log: &Cell<u64>, path: u64) {
+    let run = |row: ([Note<'_>; 3], u64)| {
+        if path == 0 { drop(row.0); } else if path == 1 { let [_, one, _] = row.0; drop(one); return; }
+        note(log, 9);
+    };
+    run((three(log), 1));
+}
+fn check<F: Fn(&Cell<u64>, u64)>(run: F, expected: [u64; 3]) -> u64 {
+    let mut wrong = 0u64;
+    for path in 0..3u64 {
+        let log = Cell::new(0u64);
+        run(&log, path);
+        if log.get() != expected[path as usize] { wrong += 1; }
+    }
+    wrong
+}
+pub fn probe() -> u64 {
+    let mut wrong = 0u64;
+    wrong += check(refilled, [1279543, 12893, 12893]);
+    wrong += check(other_elements, [2169435, 413825, 123485]);
+    wrong += check(whole_or_gone, [693215, 13825, 123695]);
+    wrong += check(named, [123569, 28315, 93215]);
+    wrong += check(variable, [12369, 3812, 123]);
+    wrong += check(returns, [125669, 28561, 85621]);
+    wrong += check(last_return, [231, 9321, 9321]);
+    wrong += check(whole_returns, [2931, 8123, 2931]);
+    wrong += check(moved_returns, [123, 8321, 2931]);
+    wrong += check(breaks, [231, 8321, 9123]);
+    wrong += check(continues, [231, 83218321, 1329123]);
+    wrong += check(block, [2314, 83214, 91234]);
+    wrong += check(next_turn, [123, 1237231, 1237231123]);
+    wrong += check(question, [231, 321, 4123]);
+    wrong += check(closure, [1239, 231, 9321]);
+    wrong
+}

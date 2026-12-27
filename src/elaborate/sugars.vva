@@ -174,8 +174,10 @@ impl Builder<'_, '_> {
             },
             span.line,
         );
+        let exit = self.source_exit(0, false);
         self.cleanup(0, Some(output), span.line);
         self.emit(ir::Op::Return { src: output }, span.line);
+        self.end_exit(exit);
         self.emit(ir::Op::Else, span.line);
         self.emit(
             ir::Op::Trap {
