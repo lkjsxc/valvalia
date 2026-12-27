@@ -64,7 +64,7 @@ fn schema(line: &str, at: usize) -> Result<Table, Error> {
     Ok(Table { missing: crate::value::null(), name: String::from(name), columns, rows: Vec::new() })
 }
 
-pub fn dataset(root: &mut ReadDirectory, name: &str) -> Result<Vec<Table>, Error> {
+pub fn dataset(root: &mut ReadDirectory, name: &str, large: bool) -> Result<Vec<Table>, Error> {
     if !identifier(name) { return Err(fail("dataset", 0)); }
     let source = read(root, &format!("{}/schema", name), 4096)?;
     let mut tables: Vec<Table> = Vec::new();
@@ -77,8 +77,25 @@ pub fn dataset(root: &mut ReadDirectory, name: &str) -> Result<Vec<Table>, Error
             }
         }
         let path = format!("{}/{}.csv", name, table.name);
-        let data = read(root, &path, 65536)?;
-        table.rows = csv::rows(&data, &table.columns)?;
+        let mut file = match root.open(&path) {
+            Ok(f) => f,
+            Err(_) => return Err(fail("open", at)),
+        };
+        let limit = if large { 131072usize } else { 65536usize };
+        let mut reader = csv::reader(if large { 512 } else { 128 });
+        let mut size = 0usize;
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = match file.read(&mut chunk) {
+                Ok(n) => n,
+                Err(_) => return Err(fail("read", size)),
+            };
+            if n == 0 { break; }
+            size += n;
+            if size > limit { return Err(fail("bytes", limit)); }
+            reader.feed(&chunk[..n], &table.columns)?;
+        }
+        table.rows = reader.finish(&table.columns)?;
         tables.push(table);
     }
     if tables.is_empty() { return Err(fail("schema", 0)); }

@@ -1,5 +1,6 @@
 """Independent typed fixture generator, SQLite oracle and local rejection tests."""
 import argparse
+import more
 from collections import Counter
 from dataclasses import dataclass
 import os
@@ -18,7 +19,7 @@ def command(*args, stdin="", reject=False):
     with subprocess.Popen([COMPILER, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True) as result:
         try:
-            stdout, stderr = result.communicate(stdin.encode(), timeout=300)
+            stdout, stderr = result.communicate(stdin.encode(), timeout=600)
         except subprocess.TimeoutExpired:
             os.killpg(result.pid, signal.SIGKILL)
             result.communicate()
@@ -68,6 +69,7 @@ class Case:
     ordered: bool
     error: str = ""
     explanation: dict | None = None
+    offset: int | None = None
 
 
 class Suite:
@@ -105,6 +107,8 @@ class Suite:
 def check_frame(case, lines):
     first = next(lines).split("\t")
     if case.error:
+        if case.offset is not None:
+            assert first[2] == str(case.offset), (case, first)
         if case.error == "intermediate":
             assert first == ["!", "intermediate", "4096"], first
         assert first[:2] == ["!", case.error] and len(first) == 3 and first[2].isdigit(), (case, first)
@@ -123,7 +127,7 @@ def check_frame(case, lines):
     assert rows == expected, (case.line, rows, expected)
     counters = dict(field.split("=", 1) for field in record[1:])
     assert len(counters) == 14 and int(counters["emitted"]) == len(case.rows), counters
-    mode = case.line.split("\t")[1]
+    mode = case.line.split("\t")[1].removeprefix("large-")
     assert counters["scan"] == ("split" if mode.startswith("split-") else "serial")
     join = mode.removeprefix("split-")
     if join == "scan":
@@ -413,7 +417,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 6), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -429,15 +433,21 @@ def main(progress):
             small = prepared(suite)
             boundaries(suite)
             budget(suite)
+        if opt.through >= 5:
+            more.stream(suite)
+            more.splits(command, opt.engine)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}", flush=True)
         authority(root, opt.engine)
         ir = emit(HERE / "main.vva", root / "main.vvair")
+        before = more.snapshot(root)
         run(ir, opt.engine, root, suite.cases, progress=progress)
         if small:
             run(ir, opt.engine, root, small, threads=2, progress=progress)
+        assert before == more.snapshot(root)
+        if small:
             views(root, opt.engine)
         if opt.through >= 2:
             wrong_version(root, opt.engine, witness)

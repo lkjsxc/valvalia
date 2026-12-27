@@ -1,0 +1,27 @@
+//! Every two-chunk partition through the same decoder as the file loader.
+mod error;
+mod value;
+mod source;
+mod table;
+mod csv;
+
+pub fn main() -> usize {
+    let data = "1,\"旅\n\"\"x\"\r\n2,\\N\n3,\"\"\n4,\"\\N\"".as_bytes();
+    let cols = vec![
+        table::Column { name: String::from("id"), kind: value::INT },
+        table::Column { name: String::from("v"), kind: value::TEXT },
+    ];
+    for cut in 0..data.len() + 1 {
+        let mut reader = csv::reader(128);
+        reader.feed(&data[..cut], &cols).ok().unwrap();
+        reader.feed(&data[cut..], &cols).ok().unwrap();
+        let rows = reader.finish(&cols).ok().unwrap();
+        assert!(rows.len() == 4);
+        for i in 0..4 { assert!(rows[i][0].number == i as i64 + 1); }
+        assert!(rows[0][1].text == "旅\n\"x");
+        assert!(rows[1][1].kind == value::NULL);
+        assert!(rows[2][1].kind == value::TEXT && rows[2][1].text.is_empty());
+        assert!(rows[3][1].text == "\\N");
+    }
+    data.len() + 1
+}

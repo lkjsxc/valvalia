@@ -34,7 +34,8 @@ fn request(root: &mut ReadDirectory, line: &str, cache: &mut Option<prepare::Pre
         let value = parameter::decode(field, params.len())?;
         params.push(value);
     }
-    let tables = load::dataset(root, dataset)?;
+    let tables = load::dataset(root, dataset, mode.starts_with("large-"))?;
+    let mode = mode.strip_prefix("large-").unwrap_or(mode);
     let reused = sql == "=";
     if !reused {
         let fresh = prepare::prepare(sql, mode, &tables, &params)?;

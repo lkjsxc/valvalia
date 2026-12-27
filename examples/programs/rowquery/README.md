@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 5
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -129,13 +129,13 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–4. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–5. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
 and checks a temporary hash-join mutation for the exact spurious NULL
 match. Each run uses a private directory under `target/` and freshly
-emitted IR. Each checker subprocess has a 300-second deadline.
+emitted IR. Each checker subprocess has a 600-second deadline.
 
 [authority.vva](authority.vva) and a temporary write-enabled twin check
 the generic authority ceiling. [views.vva](views.vva) uses the real
@@ -145,3 +145,13 @@ and owned sums from serial and split scans. Parallel arms run concrete
 scanners. Captured comparisons run after merging. The language checks
 cover authority and borrow origins. SQLite independently checks query
 semantics.
+
+## Larger exports
+
+Prefix a mode with `large-` (before `split-`) to allow 512 rows and
+131,072 bytes per CSV. Both budgets use the same [reader](csv.vva).
+Each 4,096-byte read feeds a pending record. A record can occupy the
+whole file allowance. Completed typed rows stay resident. File byte
+offsets include delimiters and quote escapes. The intermediate limit
+remains 4,096 per join. Stage 5 checks the small and large boundaries
+and [every split](splits.vva) of one UTF-8 example.

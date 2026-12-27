@@ -75,7 +75,7 @@ fn sample<'a>(tables: &'a [Table], mode: &str) -> Vec<Retained<'a, 'a>> {
 }
 
 pub fn main(mut tables: ReadDirectory, mut out: Stdout, threads: Threads) {
-    let data = load::dataset(&mut tables, "demo").ok().unwrap();
+    let data = load::dataset(&mut tables, "demo", false).ok().unwrap();
     let serial = sample(&data, "hash");
     let split = sample(&data, "split-hash");
     for i in 0..serial.len() {
