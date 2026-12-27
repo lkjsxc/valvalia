@@ -164,6 +164,14 @@ impl<T: Hash> Hash for crate::Option<T> {
         }
     }
 }
+impl<T: Hash, E: Hash> Hash for crate::Result<T, E> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            crate::Result::Ok(value) => { state.write_isize(0); value.hash(&mut *state); }
+            crate::Result::Err(error) => { state.write_isize(1); error.hash(&mut *state); }
+        }
+    }
+}
 impl Hash for () { fn hash<H: Hasher>(&self, state: &mut H) {} }
 impl Hash for u8 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u8(*self); } }
 impl Hash for u16 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u16(*self); } }
