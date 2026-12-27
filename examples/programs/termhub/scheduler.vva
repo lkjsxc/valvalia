@@ -13,7 +13,7 @@ pub struct Scheduler {
     received: [usize; 8],
     read_until: [usize; 8],
     write_until: [usize; 8],
-    idle_ns: usize,
+    pub idle_ns: usize,
 }
 
 pub fn scheduler() -> Scheduler {

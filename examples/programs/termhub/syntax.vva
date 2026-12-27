@@ -188,7 +188,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         || v == "history" || v == "last" || v == "close" || v == "detach" {
         arity(c, 1, 1)?;
         name(c, 0)?;
-    } else if v == "mill" || v == "epoch" || v == "poll" || v == "back" || v == "flush" || v == "hits"
+    } else if v == "flows" || v == "mill" || v == "epoch" || v == "poll" || v == "back" || v == "flush" || v == "hits"
         || v == "next" || v == "prev" || v == "pending" {
         arity(c, 0, 0)?;
     } else {

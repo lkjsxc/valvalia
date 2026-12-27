@@ -28,11 +28,16 @@ pub struct Sink {
     pending: Vec<u8>,
     offset: usize,
     pub sent: usize,
+    turns: usize,
+    unsent: usize,
+    refused: usize,
+    until: usize,
 }
 
 pub fn sink(mut file: File, token: usize) -> Sink {
     file.set_nonblocking(true).unwrap();
-    Sink { file: Some(file), token, watching: false, pending: Vec::new(), offset: 0, sent: 0 }
+    Sink { file: Some(file), token, watching: false, pending: Vec::new(), offset: 0, sent: 0,
+        turns: 0, unsent: 0, refused: 0, until: 0 }
 }
 
 impl Sink {
@@ -44,6 +49,8 @@ impl Sink {
         if let Some(mut file) = self.file.take() {
             if self.watching { let _ = ready.unwatch_file(&mut file); }
         }
+        if self.queued() { self.unsent = self.pending.len() - self.offset; }
+        self.until = 0;
         self.pending = Vec::new();
         self.offset = 0;
         self.watching = false;
@@ -55,6 +62,7 @@ impl Sink {
         if bytes.is_empty() || !self.active() { return; }
         let n = self.pending.len() - self.offset;
         if bytes.len() + 4 > LIMIT - n {
+            self.refused = bytes.len() + 4;
             self.close(ready);
             return;
         }
@@ -76,11 +84,13 @@ impl Sink {
 
     pub fn turn(&mut self, ready: &mut Readiness) {
         if !self.queued() { return; }
+        self.turns += 1;
         let end = (self.offset + QUANTUM).min(self.pending.len());
         let file = self.file.as_mut().unwrap();
         match file.write(&self.pending[self.offset..end]) {
             Ok(0) => self.close(ready),
             Ok(n) => {
+                self.until = 0;
                 self.sent += n;
                 self.offset += n;
                 if self.offset == self.pending.len() {
@@ -133,6 +143,25 @@ impl Delivery {
             }
         }
         self.first = 1 - self.first;
+    }
+
+    pub fn deadline(&mut self, now: usize, budget: usize, ready: &mut Readiness) -> usize {
+        let mut next = usize::MAX;
+        for sink in &mut self.sinks {
+            if !sink.queued() { continue; }
+            if sink.until == 0 { sink.until = now.saturating_add(budget); }
+            if now >= sink.until { sink.close(ready); }
+            else { next = next.min(sink.until); }
+        }
+        next
+    }
+
+    pub fn report(&self, out: &mut Records) {
+        for sink in &self.sinks {
+            let bytes = if sink.active() { sink.pending.len() - sink.offset } else { sink.unsent };
+            out.write(format!("flow {} {} {} {} {} {}\n", sink.token, sink.active(),
+                sink.turns, sink.sent, bytes, sink.refused).as_bytes());
+        }
     }
 
     pub fn finish(&mut self, ready: &mut Readiness, clock: &mut Clock) {

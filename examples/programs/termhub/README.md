@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 20.
+[The check](check.py) accepts a cumulative stage from 1 to 21.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -105,6 +105,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
 
 20. Interrupt four publication steps. Compare fresh-process recovery
     with an independent projection that drops unsynced changes.
+
+21. Stall an observer beside 16 readers. Check the exact prefix, turn
+    count and unsent bytes at eviction and time out a split confirmation.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -389,3 +392,14 @@ before directory sync either old or new primary can survive. A committed
 standby covers a missing primary. These are model and process tests.
 Physical power loss, failed storage and noncooperating writers are outside
 the guarantees.
+
+`budget MS` also sets the future progress allowance for partial control
+records (including confirmations) and each queued sink. Receiving bytes
+renews the control deadline. Only a positive write renews a sink deadline.
+A stalled partial command ends the connection before dispatch. A stalled
+output closes independently. On the paired entries `flows` reports
+`flow TOKEN ACTIVE TURNS SENT QUEUED REFUSED` for reply 1 and observer 2.
+TURNS counts writable batches with work. QUEUED includes framing and
+freezes immediately before closure. REFUSED gives the size of the first
+whole turn excluded by overflow, zero otherwise. The 16 logical filters
+share these two physical output streams.
