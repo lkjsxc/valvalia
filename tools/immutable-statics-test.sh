@@ -17,7 +17,7 @@ causes=(
     '1:15: E_UNSUPPORTED static type has interior mutability'
     '1:15: E_UNSUPPORTED static type has interior mutability'
     '1:1: E_UNSUPPORTED_MACRO thread-local storage requires an explicit context'
-    '2:21: E_UNSUPPORTED static initializer requires a closed const data expression'
+    '2:21: E_UNSUPPORTED const fn cannot call a non-const function, trait method or dynamic callable'
     '2:16: E_UNSUPPORTED static reference type requires a checked relocation'
     '1:20: E_CONST invalid or overflowing static initializer operation'
 )
