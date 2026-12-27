@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A new name for an exclusive reference leaves the regions behind it as they are.
+struct Row<'r> { label: &'r str }
+fn add<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) {
+    let next = rows; next.push(row);
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let first = Row { label: &old };
+    let mut rows = vec![&first];
+    add(&mut rows, &first);
+    rows.len()
+}

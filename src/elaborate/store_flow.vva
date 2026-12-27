@@ -336,7 +336,7 @@ impl Compiler<'_> {
 
     /// Whether a parameter reaches storage with views in it that a body may
     /// write: an exclusive reference, or a closure passed by value that holds one.
-    fn lends_storage(&self, ty: usize) -> bool {
+    pub(super) fn lends_storage(&self, ty: usize) -> bool {
         match self.types[ty].kind {
             ir::TypeKind::Ref { inner, mutable } => mutable && self.has_view(inner),
             _ => self.has_view(ty) && crate::check::reference_paths(&self.types, ty).iter().any(|(_, mutable)| *mutable),
