@@ -90,6 +90,9 @@ pub mod collections {
     }
     pub use crate::vec_deque::VecDeque;
     pub use crate::binary_heap::BinaryHeap;
+    pub mod binary_heap {
+        pub use crate::binary_heap::{BinaryHeap, PeekMut};
+    }
     pub use crate::linked_list::LinkedList;
     pub mod linked_list {
         pub use crate::linked_list::{IntoIter, Iter, IterMut, LinkedList};

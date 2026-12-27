@@ -211,6 +211,13 @@ impl<T> VecDeque<T> {
         }
         self.truncate(kept);
     }
+    /// Moves the elements from `at` on into a new deque.
+    pub fn split_off(&mut self, at: usize) -> Self {
+        if at > self.length { panic!("`at` out of bounds"); }
+        let mut tail = Self::with_capacity(self.length - at);
+        while self.length > at { tail.push_front(self.pop_back().unwrap()); }
+        tail
+    }
     pub fn append(&mut self, other: &mut Self) {
         self.reserve(other.len());
         while let Some(value) = other.pop_front() { self.push_back(value); }
