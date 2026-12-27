@@ -1266,6 +1266,15 @@ impl<'a> Inspector<'a> {
             _ => false,
         }
     }
+    /// The header writes the type itself, so no implementation for a reference
+    /// overlaps it. An alias may stand for a reference and proves nothing here.
+    fn names_nominal(&self, target: usize, item: a::Item) -> bool {
+        let node = &self.program.types[target];
+        let a::Type::Path(path) = &node.kind else { return false; };
+        plain_path(path) && !self.resolver.generic(node.span, &path.name)
+            && matches!(item, a::Item::Struct(_) | a::Item::Enum(_))
+            && matches!(self.lookup(node.scope, path, node.span, Namespace::Type), Ok((_, Some(found))) if found == item)
+    }
     fn nominal_targets_disjoint(&self, left: usize, right: usize, item: a::Item) -> bool {
         // Aliases can discard or reorder arguments. Only direct source heads
         // with closed scalar arguments prove disjoint receiver applications.
@@ -1430,8 +1439,10 @@ impl<'a> Inspector<'a> {
                 self.binding(node.scope, path, node.span, Namespace::Type, plan)?;
             } else {
                 let application = self.trait_input(trait_ty, plan)?;
+                let direct = self.names_nominal(implementation.target, item);
                 for (other, candidate) in self.program.impls.iter().enumerate() {
                     if other == owner || self.nominal_disjoint(candidate.target, item) { continue; }
+                    if direct && matches!(self.program.types[candidate.target].kind, a::Type::Ref { .. }) { continue; }
                     let Some(other_trait) = candidate.trait_ty else { continue; };
                     let Some(identity) = self.trait_head(other_trait) else {
                         return Err(self.boundary("nominal trait implementation has an unproved competing identity"));
