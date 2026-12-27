@@ -520,3 +520,13 @@ discards b and runs both again. A decrease rejects the request with the
 zero-based turn index. Dispatch seals the revision and selected index.
 The replies module can check a ticket but cannot rewrite its revision.
 The issuer trusts the planner to compute the eligible mask.
+
+### Draining a grant (36)
+
+Each turn counts issued tickets and settled replies, including discards.
+Before advancing, credit.vva checks that settled never exceeds issued and
+returns exactly the outstanding count. Stage 36 tests one extra completion
+as a constant and as input length, then removes the subtraction in scratch.
+The bad constant fails at the call (E_CONTRACT). The dynamic cases fail
+at the requires and ensures clauses (R0009 and R0010 respectively).
+A bad decimal mask is an ordinary input error.

@@ -1050,6 +1050,36 @@ class Suite:
         self.diagnostic(entry, "replies.vva:4:5: E_SEAL", "declared member of permit::Dispatch in replies::complete")
         self.passed()
 
+    def contracts(self):
+        program = emit(HERE / "turns.vva", self.root)
+        for masks, want in [(b"3/2 3 3", b"0 stale stale\n0 a b\n0\n"), (b"256", b"error mask 0\n")]:
+            actual = command("run", program, "--engine", self.engine, "--grant", "input",
+                             "--grant", "out", data=masks + b"\nbuild *\na a copy - src\nb b copy - src\n")
+            assert actual == want, actual
+            self.passed()
+
+        dest = self.root / "contract"
+        dest.mkdir()
+        credit = dest / "credit.vva"
+        shutil.copy(HERE / credit.name, credit)
+        literal = dest / "literal.vva"
+        count = dest / "count.vva"
+        for entry in (literal, count):
+            shutil.copy(HERE / "fixtures" / entry.name, entry)
+        command("run", emit(literal, dest), "--engine", self.engine)
+        self.passed()
+        literal.write_text(literal.read_text().replace("outstanding(1, 1)", "outstanding(1, 2)"))
+        self.diagnostic(literal, "literal.vva:3:21: E_CONTRACT",
+                        "cannot prove precondition of `credit::outstanding`: arg1 <= arg0")
+        self.passed()
+        command("run", emit(count, dest), "--engine", self.engine, "--grant", "input", data=b"x")
+        self.passed()
+        self.diagnostic(count, "credit.vva:1: R0009", "precondition failed", "--grant", "input", data=b"xx")
+        self.passed()
+        credit.write_text(credit.read_text().replace("\n    issued - settled", "\n    issued"))
+        self.diagnostic(count, "credit.vva:2: R0010", "postcondition failed", "--grant", "input", data=b"x")
+        self.passed()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1917,6 +1947,7 @@ LEGACY = {
     33: dict(errors=5),
     34: dict(shared=9),
     35: dict(seal=5),
+    36: dict(contracts=7),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

@@ -5,6 +5,7 @@ mod graph;
 mod ready;
 mod permit;
 mod replies;
+mod credit;
 
 use error::{Fault, fault};
 
@@ -47,6 +48,8 @@ fn schedule(input: &mut Stdin) -> Result<String, Fault> {
         let (tickets, skipped) = jobs.grant(mask, 2);
         result.push_str(format!("{}", skipped).as_str());
         if live != revision { done = 0; }
+        let issued = tickets.len();
+        let mut settled = 0usize;
         for id in tickets {
             let ticket = permit::Dispatch::issue(revision, id, mask).ok_or(fault("grant", index))?;
             match replies::complete(&ticket, live) {
@@ -56,7 +59,9 @@ fn schedule(input: &mut Stdin) -> Result<String, Fault> {
                 }
                 None => { result.push_str(" stale"); }
             }
+            settled += 1;
         }
+        if credit::outstanding(issued, settled) != 0 { return Err(fault("pending", index)); }
         revision = live;
         result.push_str("\n");
     }
