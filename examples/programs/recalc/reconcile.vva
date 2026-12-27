@@ -249,14 +249,16 @@ pub fn check(book: &Book, source: &str, totals: &str, out: &mut String) -> Resul
 }
 
 fn report(rows: &[Comparison], out: &mut String) {
-    let mut errors = 0usize;
+    let mut reconciled = 0usize;
     for row in rows {
         if row.category != "EQUAL" {
             mismatch(out, row.category, &row.sku, row.actual, row.declared);
-            errors += 1;
+        } else {
+            reconciled += 1;
         }
     }
-    out.push_str(&format!("RECONCILE,{},{}\n", rows.len() - errors, errors));
+    let errors = crate::counts::unmatched(rows.len(), reconciled);
+    out.push_str(&format!("RECONCILE,{},{}\n", reconciled, errors));
 }
 
 fn detail(book: &Book, first: usize, role: &str, out: &mut String) {
@@ -289,4 +291,30 @@ pub fn trail(book: &Book, source: &str, totals: &str, out: &mut String) -> Resul
     }
     out.push_str(&format!("TRAIL,{},{}\n", book.version, rows.len()));
     Ok(())
+}
+
+impl crate::groups::Grouped for Delivery {
+    type Key = String;
+    fn key(&self) -> String { self.sku.clone() }
+}
+
+pub fn movements(book: &Book, pages: &[String]) -> Result<String, String> {
+    let mut groups: crate::groups::Groups<Delivery> = crate::groups::Groups { rows: Vec::new() };
+    let mut count = 0usize;
+    for page in pages {
+        let rect = rectangle(book, page, 3)?;
+        count += rect.height;
+        if count > 128 { return Err(String::from("SHAPE")); }
+        for y in 0..rect.height {
+            groups.push(delivery(book, rect.member(y * 3))?);
+        }
+    }
+    let mut data = String::new();
+    for rows in &groups.rows {
+        csv::write(&mut data, &rows[0].sku);
+        for row in rows { amount(&mut data, row.qty); }
+        data.push('\n');
+    }
+    data.push_str(&format!("GROUPS,{}\n", groups.rows.len()));
+    Ok(data)
 }

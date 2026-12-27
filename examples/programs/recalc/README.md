@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 28
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 28
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 42
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 42
 ```
 
 ## Records and cells
@@ -495,3 +495,124 @@ printf 'IMPORT,2\nbolt,5\nnut,4\nCOMPAREFILE,deliveries.csv,A1:B2\n' |
 
 The nut count differs by one. The two bolt deliveries match the five
 declared units.
+
+## Focused checks
+
+Replace `--through 42` with `--stage 29` to exercise selection alone.
+Use exactly one option. Each focused run adds first:03 (arithmetic),
+first:11 (53 columns) and first:04 (unfinished sum), numbered from one.
+The full run includes every earlier case and control once. Counts include
+one ID per multi-step control. Record counts include only comparisons
+that return a line count. Checkpoint 29 verifies the sample against the
+original generator and proves that omission of first:04 fails accounting.
+
+## Restart a monthly comparison
+
+Use `ARCHIVE` in place of CLOSE to include a private **whole workbook**
+snapshot named source, including cells outside the selected ranges.
+Keep this directory private and stable. CLOSE still writes only the four
+public files. After restarting, enter
+`RESTORE,202601,jan,1,202602,feb,2,202603,mar,3` and `FEED,202601`.
+Each triple specifies an increasing month, archive and expected revision.
+Recalc rebuilds all three workbooks, regenerates and compares every public
+file, then replaces the feed together. Missing or inconsistent files fail
+without changing the feed. Workbook checksums catch accidental damage.
+They provide no authentication. The reader allows 4 MiB plus 128 bytes per file.
+
+## Carry a balance
+
+Run [the carry demo](fixtures/carry.txt) with the grants above in a fresh
+private directory. `CARRY,jan,1` requires the same live revision and
+canonical workbook as the validated archive. A late edit makes the old
+carry stale. Close again under a new name. Success starts a new workbook
+at revision zero with sorted STOCK keys in A and exact inventory totals
+in B, including blanks. Declaration-only keys contribute no inventory.
+The previous archive remains byte-for-byte unchanged. Duplicate archive
+names still fail. A forced-text key must fit the 1024-byte cell limit.
+
+`VARIANCE,B1:B2,7` returns the absolute distance of a numeric sum
+from 7. Blanks contribute zero. At most 512 cells are accepted.
+An unrepresentable magnitude or intermediate sum fails with OVERFLOW.
+
+## Grouped movements
+
+`MOVEMENTS,A1:C2,A3:C5` partitions up to 128 inventory rows by
+first key appearance, keeping every signed quantity in page order.
+`MOVEMENTS` alone returns zero groups. Run `--stage 33` on either engine
+to export Row Query at `394a50339cc6136dc472e6f3316dfa807c227b21` with
+LICENSE and NOTICE, copy [Groups](groups.vva) unchanged and run the
+[second entry](peer/movements.vva) with input and out. The adapter
+expects the test subset of simple keys and non-null quantities.
+
+`TOLERANCE,jan,3` installs or replaces one of twelve stream-local rules.
+`ASSESS,jan,A1:C3,PLAN!A1:B2` counts blocked differences. Numeric
+differences up to and including the period tolerance pass. Missing,
+unrepresentable or unmatched blank values block.
+
+`CONTRIBUTIONS,A1:C3,PLAN!A1:B1,A` reads delivery quantities,
+then resumes the same borrowed iterator for the declaration.
+Each page shows the cell address and its current numeric value or blank.
+The borrow ends before the next edit.
+
+`BALANCES,deliveries.csv,PLAN!B4:B5` compares an entire imported
+quantity column with a live numeric range. It reports the revision
+and both sums. A ledger error includes the one-based STOCK record
+(zero before parsing), a formula error the failing address.
+Neither operation edits the workbook.
+
+## Running subtotals
+
+`RUNNING,C1,A1:A2,B1:B2` freezes numeric inputs for two independent
+running totals with common opening cell C1. Blanks contribute zero.
+Each rectangle admits 512 entries. Validate both inputs before summing.
+On overflow report the first dependency in argument then row-major order.
+Width one serializes the arms. Width two allows a native worker.
+Checkpoint 37 samples the child task directory on Linux while it processes
+bounded batches after a readiness reply. It requires a second task.
+
+A [sealed balance](carry.vva) binds the archive name and dependency
+revision to the checked comparison. The exporter can consume it only
+through its methods. Changing a formula input requires a new archive,
+even when the selected range itself was untouched.
+
+The reconciliation [count contract](counts.vva) requires at most
+one match per row and checks the remaining count against the entry
+values. Checkpoint 39 also exercises zero rows, a static 4-of-3
+refusal and the return trap for counting a single match twice.
+
+`ALLOCATE,v,-5,A1:C1` writes -2, -2, -1 as one undoable edit.
+It replaces up to 128 cells in row-major order. Division truncates
+toward zero and the first cells receive one signed remainder unit each.
+
+## Restart at selection
+
+Use a private single-writer directory with stable archives. After ARCHIVE,
+`PREPARE,jan,1` writes and syncs a complete opening and its source identity
+in .pending. `SELECT,jan,1` checks that candidate against the current
+workbook and archive, renames it to .opening and syncs the directory.
+Neither command changes the live book. `OPENING` revalidates every byte
+against that archive, reports its identity and replaces the live book
+at revision zero. It ignores pending data. Repeated recovery loads the
+same corrected balances without applying a delta twice.
+
+Checkpoint 41 kills the waiting process after each acknowledged command.
+After PREPARE the prior selection survives. After SELECT the new one
+survives. It also injects a mixed image. Assume atomic same-directory
+rename and working file and directory sync. A sync error after rename
+leaves uncertain durability. The separate session model at checkpoint 24
+drops unsynced bytes and names. Neither test simulates physical power loss.
+
+Inspect a selection with `ORIGIN,jan,1` without replacing a working
+book or its undo history. A callback receives each opening balance,
+including blanks. Each CSV row names the archive, source revision,
+destination quantity cell, key and signed total. A different name or
+revision returns ERR,STALE. Missing selection returns ERR,EMPTY.
+
+To reproduce a stale carry and the fresh close, use the setup above
+and a new private directory. Expect one ERR,STALE after the correction,
+then A with 2 units and B with a blank quantity.
+
+```sh
+carry=$(mktemp -d target/recalc-carry.XXXXXXXX)
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$carry" --grant threads=1 < "$p/fixtures/carry.txt"
+```

@@ -74,12 +74,13 @@ fn escaped(field: &str) -> String {
     raw
 }
 
-fn parse(text: &str) -> Result<Ledger, Failure> {
+fn parse(text: &str, current: &mut usize) -> Result<Ledger, Failure> {
     let mut next = book::new();
     let mut offsets = String::new();
     let mut at = 0usize;
     let mut row = 0usize;
     while at < text.len() {
+        *current = row + 1;
         if row == 160 { return Err(Invalid { offset: at, reason: "HEIGHT" }.into()); }
         let (fields, end) = record(text, at)?;
         for (col, field) in fields.iter().enumerate() {
@@ -107,6 +108,11 @@ fn parse(text: &str) -> Result<Ledger, Failure> {
 fn io(_: i64) -> String { String::from("IO") }
 
 pub fn load(root: &mut Directory, name: &str) -> Result<Ledger, String> {
+    let mut current = 0usize;
+    read(root, name, &mut current)
+}
+
+fn read(root: &mut Directory, name: &str, current: &mut usize) -> Result<Ledger, String> {
     let mut file = root.open_regular(name).map_err(io)?;
     let mut bytes = Vec::new();
     let mut block = [0u8; 4096];
@@ -117,5 +123,18 @@ pub fn load(root: &mut Directory, name: &str) -> Result<Ledger, String> {
         bytes.extend_from_slice(&block[..n]);
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| String::from("UTF8"))?;
-    parse(text).map_err(|error| error.detail)
+    parse(text, current).map_err(|error| error.detail)
+}
+
+pub struct ImportError {
+    pub row: usize,
+    pub reason: String,
+}
+
+pub fn located(root: &mut Directory, name: &str) -> Result<Ledger, ImportError> {
+    let mut row = 0usize;
+    match read(root, name, &mut row) {
+        Ok(file) => Ok(file),
+        Err(reason) => Err(ImportError { row, reason }),
+    }
 }

@@ -46,8 +46,7 @@ pub fn total<S: Source>(source: &S, labels: &[String], rect: Rect) -> Result<Sum
     let mut sum = Sum { count: 0, value: 0 };
     for i in 0..rect.len() {
         let id = rect.member(i);
-        let cell: S::Cell = source.at(id);
-        let qty = cell.quantity().map_err(|_| format!("CELL,{}", address::name(labels, id)))?;
+        let qty = source.at(id).quantity().map_err(|_| format!("CELL,{}", address::name(labels, id)))?;
         if let Some(n) = qty {
             sum.value = sum.value.checked_add(n).ok_or(format!("OVERFLOW,{}", address::name(labels, id)))?;
             sum.count += 1;
@@ -90,4 +89,37 @@ pub fn run(book: &Book, args: &[String], out: &mut String) -> Result<(), String>
     if result.count != 0 { out.push_str(&result.value.to_string()); }
     out.push('\n');
     Ok(())
+}
+
+pub fn variance(book: &Book, args: &[String]) -> Result<i64, String> {
+    let rect = crate::ranges::parse(&book.labels, &args[1]).ok_or(String::from("RECT"))?;
+    if rect.len() > 512 { return Err(String::from("SHAPE")); }
+    let expected = args[2].parse::<i64>().map_err(|_| String::from("NUMBER"))?;
+    let sum = total(book, &book.labels, rect)?;
+    crate::exceptions::distance(sum.value, expected).ok_or(String::from("OVERFLOW"))
+}
+
+pub struct FormulaError {
+    pub address: String,
+    pub reason: String,
+}
+
+pub fn checked(book: &Book, rect: Rect) -> Result<i64, FormulaError> {
+    let mut sum = 0i64;
+    for n in 0..rect.len() {
+        let id = rect.member(n);
+        let value = book.at(id);
+        let address = address::name(&book.labels, id);
+        match value {
+            Value::Empty => {}
+            Value::Number(qty) => {
+                let Some(next) = sum.checked_add(qty) else {
+                    return Err(FormulaError { address, reason: String::from("OVERFLOW") });
+                };
+                sum = next;
+            }
+            _ => return Err(FormulaError { address, reason: if matches!(value, Value::Text) { String::from("TYPE") } else { crate::export::displayed(book, id, value) } }),
+        }
+    }
+    Ok(sum)
 }

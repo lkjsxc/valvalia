@@ -1771,61 +1771,467 @@ def check_file(ir, engine):
         print(f"{engine} external 320-cell ledger, empty file, row 161, overflow at row 129, live undo")
 
 
+def restart_feed(ir, engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        data = (HERE / "fixtures/periods.txt").read_text().replace("CLOSE,", "ARCHIVE,")
+        count = assert_equal("OK,0\nOK,1\nOK,1\nOK,2\nOK,2\nOK,3\nOK,3\n", execute(ir, engine, data, root))
+        with (root/"jan/Inventory.csv").open() as source:
+            assert list(csv.reader(source))[-1] == ["cap", r"\N", "unweighed"]
+        request = "RESTORE,202601,jan,1,202602,feb,2,202603,mar,3\n"
+        feed = ("STEP,202601,1,202602,2\nITEM,bolt,EQUAL,5,5,MISMATCH,4,5\n"
+                "STEP,202602,2,202603,3\nITEM,bolt,MISMATCH,4,5,EQUAL,4,4\n"
+                "ITEM,nut,MISMATCH,4,5,EQUAL,5,5\nFEED,202603,3\n")
+        data = request + request.replace("feb,2", "feb,3") + "FEED,202601\n"
+        count += assert_equal("OK,0\nERR,ARCHIVE\n" + feed, execute(ir, engine, data, root))
+        for path in ["feb/Differences.csv", "mar/schema"]:
+            original = (root/path).read_bytes()
+            if path.endswith("csv"):
+                (root/path).write_bytes((root/"jan/Differences.csv").read_bytes())
+            else:
+                (root/path).unlink()
+            count += assert_equal("ERR,ARCHIVE\n", execute(ir, engine, request, root))
+            (root/path).write_bytes(original)
+        return count
+
+
+def files_at(folder):
+    return {file.name: file.read_bytes() for file in folder.iterdir()}
+
+
+def opening(ir, engine):
+    mutant = scratch("by-label")
+    path = mutant / "carry.vva"
+    test = "live.version == closed.version && a == b"
+    assert path.read_text().count(test) == 1
+    path.write_text(path.read_text().replace(test, "true"))
+    wrong = emit(mutant, "by-label")
+    initial, late = (HERE/"fixtures/carry.txt").read_text().split("SET,1,B3,-3\n")
+    count = 0
+    for candidate in (ir, wrong):
+        with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+            root = Path(folder)
+            count += assert_equal("OK,0\nOK,1\nOK,1\nOK,0\nA,3\nB,\n",
+                                  execute(candidate, engine, initial+"CARRY,jan,1\nCSV,A1:B2\n", root))
+            old = files_at(root/"jan")
+            data = initial.split("ARCHIVE,")[0] + "SET,1,B3,-3\n"
+            expected = "OK,0\nOK,1\nOK,2\nERR,STALE\nA,5\nB,\nA,-3\n"
+            observed = execute(candidate, engine, data + late.split("ARCHIVE,")[0], root)
+            if candidate == wrong:
+                assert observed == "OK,0\nOK,1\nOK,2\nOK,0\nA,3\nB,\n,\n", observed
+                assert observed != expected
+                print("period-only mutant accepted stale carry, unchanged source passed")
+            else:
+                count += assert_equal(expected, observed)
+                count += assert_equal("OK,0\nOK,1\nOK,2\nOK,2\nOK,0\nA,2\nB,\n",
+                                      execute(ir, engine, data+"ARCHIVE,"+late.split("ARCHIVE,")[1], root))
+                with (root/"late/Inventory.csv").open() as source:
+                    amounts = [int(n) for sku, n, _ in csv.reader(source) if sku == "A"]
+                    assert sum(amounts) == 2
+            assert files_at(root/"jan") == old
+    return count
+
+
+def range_delta(ir, engine):
+    data = (f"IMPORT,2\nA,{MIN}\nB,0\nNAME,0,*,QTY,B1:B2\nROWS,PLAN,QTY\n"
+            f"VARIANCE,B1:B2,{MIN}\nVARIANCE,B1:B2,0\nVARIANCE,B2,-3\nPREVIEW,0,,5\n")
+    return compare(ir, engine, [(data, f"OK,0\nOK,1\nSTOCK,{MIN}\nSTOCK,0\n"
+                                       "VARIANCE,0\nERR,OVERFLOW\nVARIANCE,3\nSUM,2,5\n")])
+
+GROUP_PEER = "394a50339cc6136dc472e6f3316dfa807c227b21"
+
+
+def shared_groups(ir, engine):
+    import sqlite3
+    path = "examples/programs/rowquery"
+    archive = subprocess.check_output(["git", "archive", GROUP_PEER, path, "LICENSE", "NOTICE"], timeout=30)
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True, timeout=30)
+        peer = Path(folder)/path
+        shutil.copyfile(HERE/"groups.vva", peer/"groups.vva")
+        assert (peer/"groups.vva").read_bytes() == (HERE/"groups.vva").read_bytes()
+        shutil.copyfile(HERE/"peer/movements.vva", peer/"movements.vva")
+        entry = peer/"movements.vva"
+        count = 0
+        for rows in [[], [("X", 8), ("B", -1), ("X", -4), ("B", 3), ("X", -2)]]:
+            db = sqlite3.connect(":memory:")
+            db.execute("create table moves(sku, qty)")
+            db.executemany("insert into moves values (?,?)", rows)
+            expected = ""
+            keys = list(db.execute("select sku,sum(qty) from moves group by sku order by min(rowid)"))
+            for key, total in keys:
+                values = [n for k, n in rows if k == key]
+                assert sum(values) == total
+                expected += line(key, *values)
+            db.close()
+            expected += line("GROUPS", len(keys))
+            data = "".join(line(*row) for row in rows)
+            req = line("IMPORT", len(rows)) + data + ("MOVEMENTS,A1:C2,A3:C5\n" if rows else "MOVEMENTS\n")
+            count += compare(ir, engine, [(req, "OK,0\n" + expected)])
+            count += assert_equal(expected, invoke("run", entry, "--engine", engine,
+                                                   "--grant", "input", "--grant", "out", data=data))
+        return count
+
+
+def period_rules(ir, engine):
+    request = ("IMPORT,1\nA,-2,,A,1\nTOLERANCE,jan,2\nTOLERANCE,feb,3\n"
+               "ASSESS,jan,A1:C1,D1:E1\nASSESS,feb,A1:C1,D1:E1\n"
+               "TOLERANCE,jan,-1\nASSESS,jan,A1:C1,D1:E1\n")
+    return compare(ir, engine, [(request, "OK,0\nPERIODS,1\nPERIODS,2\nBLOCKED,1\nBLOCKED,0\n"
+                                          "ERR,TOLERANCE\nBLOCKED,1\n")])
+
+
+def resume_cells(ir, engine):
+    request = "CONTRIBUTIONS,A1:C3,PLAN!A1:B1,A\n"
+    page = "B1,4\nB3,-1\nDECLARATION\nPLAN!B1,3\n"
+    data = ("IMPORT,3\nA,4\nB,3\nA,-1\nBATCH,0,2\nPLAN!A1,A\nPLAN!B1,=STOCK!B1-1\n"
+            + request + "BATCH,1,2\nB1,9\nB1,10\n" + request + "VERIFY\n")
+    return compare(ir, engine, [(data, "OK,0\nOK,1\n" + page + "ERR,BATCH,2,DUP,B1\n" + page + "OK,1\n")])
+
+
+def close_errors(ir, engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        (root/"bad").write_text("A,3,\nB,no,\n")
+        (root/"ok").write_text("A,3,\nB,-1,\n")
+        data = ("IMPORT,1\nA,7\nBATCH,0,2\nPLAN!B4,3\nPLAN!B5,=1/0\n"
+                "BALANCES,bad,PLAN!B4:B5\nBALANCES,ok,PLAN!B4:B5\nCSV,B1\nVERIFY\n"
+                "SET,1,PLAN!B5,-1\nBALANCES,ok,PLAN!B4:B5\n")
+        return assert_equal("OK,0\nOK,1\nERR,STOCK,2,LEDGER,5,NUMBER\nERR,FORMULA,PLAN!B5,#DIV0\n"
+                            "7\nOK,1\nOK,2\nBALANCES,2,2,2\n", execute(ir, engine, data, root))
+
+
+def observe_workers(ir, root, request, answer):
+    import select
+    import time
+    proc = subprocess.Popen([COMPILER, "run", ir, "--engine", "native", "--grant", "input",
+                             "--grant", "out", "--grant", f"root={root}", "--grant", "threads=2"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, start_new_session=True)
+    try:
+        exchange(proc, "IMPORT,2\n1,3,7\n2,4\n", "OK,0\n")
+        parent = Path(f"/proc/{proc.pid}/task")
+        children = (parent/str(proc.pid)/"children").read_text().split()
+        paths = [Path(f"/proc/{pid}/task") for pid in children] or [parent]
+        assert all(len(os.listdir(p)) == 1 for p in paths)
+        seen = None
+        for _ in range(8):
+            count = 100
+            data = request.encode()*count
+            assert proc.stdin.write(data) == len(data)
+            deadline = time.monotonic() + 30
+            buf = b""
+            while len(buf) < len(answer.encode())*count:
+                assert time.monotonic() < deadline
+                for p in paths:
+                    tasks = os.listdir(p)
+                    if len(tasks) > 1:
+                        seen = (str(p), tasks)
+                if select.select([proc.stdout], [], [], 0)[0]:
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    assert chunk
+                    buf += chunk
+            assert_equal(answer*count, buf.decode())
+            if seen:
+                print("native RUNNING worker observed", seen, flush=True)
+                return
+        raise AssertionError("no second native task observed")
+    finally:
+        stop_client(proc)
+
+
+def workers(ir, engine):
+    request = "RUNNING,C1,A1:A2,B1:B2\n"
+    def sequential(opening, columns):
+        output = ""
+        for key, values in zip("AB", columns):
+            output += line("BASE", "C1", opening)
+            for i in range(len(values)):
+                n = opening + sum(values[:i+1])
+                cell = key + str(i+1)
+                if not MIN <= n <= MAX:
+                    return line("ERR", "OVERFLOW", cell)
+                output += line("ADD", cell, n)
+        return output
+    data = expected = ""
+    for opening, a, b in [(7, [1, 2], [3, 4]), (MAX, [0, 1], [1, 2]), (MIN, [4, -4], [0, -1])]:
+        data += "IMPORT,2\n" + line(a[0], b[0], opening) + line(a[1], b[1]) + request
+        expected += "OK,0\n" + sequential(opening, [a, b])
+    count = 0
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        for width in (1, 2):
+            count += assert_equal(expected, execute(ir, engine, data, folder, width))
+        if engine == "native":
+            observe_workers(ir, folder, request, sequential(7, [[1, 2], [3, 4]]))
+    root = scratch("overlap")
+    path = root/"workers.vva"
+    old = path.read_text()
+    path.write_text(old.replace("running(sheet, split, right)", "running(sheet, split, left)"))
+    refuse(root, path, "running(sheet, split, left)", "E_BORROW", "borrow")
+    return count
+
+
+def refuse(root, path, anchor, code, reason):
+    source = path.read_text()
+    assert source.count(anchor) == 1
+    lineno = source[:source.index(anchor)].count("\n") + 1
+    p = subprocess.run([COMPILER, "check", root/"main.vva"], capture_output=True, timeout=240)
+    error = p.stderr.decode()
+    assert p.returncode and any(f"{path}:{lineno}:" in s and code in s and reason in s
+                                for s in error.splitlines()), error
+    print(error.splitlines()[0], flush=True)
+
+
+def seal(ir, engine):
+    data = ("IMPORT,1\nA,=D1*2,,3,A,6\nARCHIVE,apr,A1:C1,E1:F1\n"
+            "SET,0,D1,5\nCARRY,apr,0\nCSV,B1\nARCHIVE,amended,A1:C1,E1:F1\n"
+            "CARRY,amended,1\nCSV,B1\n")
+    count = compare(ir, engine, [(data, "OK,0\nOK,0\nOK,1\nERR,STALE\n10\nOK,1\nOK,0\n10\n")])
+    root = scratch("foreign-balance")
+    path = root/"export.vva"
+    original = path.read_text()
+    for code, anchor in [
+        ('let mut balance = balance; balance.period = period.to_string();', "balance.period ="),
+        ('let balance = crate::carry::Balance { period: period.to_string(), version: 1, rows: Vec::new() };',
+         "let balance = crate::carry::Balance")]:
+        path.write_text(original.replace("    balance.materialize(period, version)", "    "+code+"\n    balance.materialize(period, version)"))
+        refuse(root, path, anchor, "E_SEAL", "Balance")
+    return count
+
+
+def contracts(ir, engine):
+    count = compare(ir, engine, [("IMPORT,1\nA,7,,A,7\nRECONCILE,A1:C1,D1:E1\n"
+                                  "RECONCILE,A1:C1,D1:D1\n", "OK,0\nRECONCILE,1,0\nERR,SHAPE\n")])
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        main = root/"main.vva"
+        module = root/"counts.vva"
+        original = (HERE/"counts.vva").read_text()
+        module.write_text(original)
+        twin = ("mod counts;\npub fn main() {\n    let n = counts::unmatched(3, 3);\n"
+                "    assert!(n == 0);\n    assert!(counts::unmatched(3, 1) == 2);\n"
+                "    assert!(counts::unmatched(0, 0) == 0);\n}\n")
+        main.write_text(twin)
+        assert invoke("run", main, "--engine", engine) == ""
+        main.write_text(twin.replace("unmatched(3, 3)", "unmatched(3, 4)"))
+        refuse(root, main, "unmatched(3, 4)", "E_CONTRACT", "precondition")
+        main.write_text(twin)
+        module.write_text(original.replace("    rows - reconciled\n",
+                                          "    if reconciled == 1 { rows - 2 } else { rows - reconciled }\n"))
+        trap = subprocess.run([COMPILER, "run", main, "--engine", engine],
+                              capture_output=True, timeout=240)
+        assert trap.returncode == 1 and not trap.stdout
+        assert f"{module}:2: R0010 postcondition failed" in trap.stderr.decode().splitlines(), trap.stderr
+        print(trap.stderr.decode().strip())
+    return count
+
+
+def allocations(ir, engine):
+    data = "IMPORT,1\n9,8,7\n"
+    expected = "OK,0\n"
+    prior = [9, 8, 7]
+    for k, total in enumerate([5, -5, -1, 0, MAX, MIN]):
+        v = k*3
+        q, r = divmod(abs(total), 3)
+        shares = [(q + (i < r)) * (-1 if total < 0 else 1) for i in range(3)]
+        assert sum(shares) == total
+        data += line("ALLOCATE", v, total, "A1:C1") + "CSV,A1:C1\n"
+        data += line("UNDO", v+1) + "CSV,A1:C1\n" + line("REDO", v+2) + "CSV,A1:C1\n"
+        expected += line("OK", v+1) + line(*shares) + line("OK", v+2) + line(*prior)
+        expected += line("OK", v+3) + line(*shares)
+        prior = shares
+    data += "CHECKPOINT,18\nRESUME,18\nCSV,A1:C1\n"
+    expected += "OK,18\nOK,18\n" + line(*prior)
+    return compare(ir, engine, [(data, expected)])
+
+
+def interrupt_selection(ir, engine):
+    start = ("IMPORT,2\nA,7\nB,8\nSET,0,PLAN!A1,A\nARCHIVE,jan,A1:C2,PLAN!A1:B1\n"
+             "PREPARE,jan,1\nSELECT,jan,1\n")
+    fix = ("BATCH,1,2\nB1,9\nB2,6\nARCHIVE,late,A1:C2,PLAN!A1:B1\nPREPARE,late,2\n")
+    initial = "OK,0\n" + "OK,1\n"*4
+    count = 0
+    for selected in (False, True):
+        with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+            root = Path(folder)
+            client = interactive(ir, engine, root)
+            try:
+                exchange(client, start + fix, initial + "OK,2\n"*3)
+                old = (root/".opening").read_bytes()
+                new = (root/".pending").read_bytes()
+                if selected:
+                    exchange(client, "SELECT,late,2\n", "OK,2\n")
+            finally:
+                stop_client(client)
+            assert client.returncode < 0
+            expected = new if selected else old
+            assert (root/".opening").read_bytes() == expected
+            for image, tag, values in [(old, "OPENING,jan,1", [7, 8]), (new, "OPENING,late,2", [9, 6])]:
+                header, workbook, *records = image.decode().splitlines()
+                assert header == tag
+                body = "".join(row+"\n" for row in records)
+                assert workbook == f"WORKBOOK,1,4,{zlib.adler32(body.encode())}"
+                assert list(csv.reader(records)) == [["A1", "'A"], ["B1", str(values[0])],
+                                                    ["A2", "'B"], ["B2", str(values[1])]]
+            answer = "OPENING,late,2\nOK,0\nA,9\nB,6\n" if selected else "OPENING,jan,1\nOK,0\nA,7\nB,8\n"
+            script = "OPENING\nCSV,A1:B2\n"
+            count += assert_equal(answer*2, execute(ir, engine, script*2, root))
+            # A separately injected mixed revision must preserve the live workbook.
+            (root/".opening").write_bytes(new.split(b"\n", 1)[0]+b"\n"+old.split(b"\n", 1)[1])
+            count += assert_equal("OK,0\nERR,IMAGE\n99\n", execute(ir, engine, "IMPORT,1\n99\nOPENING\nCSV,A1\n", root))
+    print("two interrupted selections and mixed-revision injection")
+    return count
+
+
+def origins(ir, engine):
+    import sqlite3
+
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        rows = [('z,1', -7), (r"\N", None), ("A", 0), ('z,1', 3)]
+        data = "IMPORT,4\n" + "".join(line(*row) for row in rows)
+        data += ("SET,0,PLAN!A1,extra\nARCHIVE,jan,A1:C4,PLAN!A1:B1\n"
+                 "SELECT,jan,1\nPREPARE,jan,1\nSELECT,jan,1\n")
+        count = assert_equal("OK,0\nOK,1\nOK,1\nERR,STALE\nOK,1\nOK,1\n",
+                             execute(ir, engine, data, root))
+        with (root/"jan/Inventory.csv").open() as source:
+            actual = [(sku, None if n == r"\N" else int(n)) for sku, n, _ in csv.reader(source)]
+        assert actual == rows
+        db = sqlite3.connect(":memory:")
+        try:
+            db.execute("CREATE TABLE stock(sku TEXT, qty INTEGER)")
+            db.executemany("INSERT INTO stock VALUES (?,?)", actual)
+            totals = list(db.execute("SELECT sku, SUM(qty) FROM stock GROUP BY sku ORDER BY sku"))
+        finally:
+            db.close()
+        out = "".join(line("ORIGIN", "jan", 1, f"B{i}", *row) for i, row in enumerate(totals, 1))
+        data = ("IMPORT,1\n99\nSET,0,A1,88\nORIGIN,jan,2\nORIGIN,feb,1\n"
+                "ORIGIN,jan,1\nCSV,A1\nUNDO,1\nCSV,A1\n")
+        expected = "OK,0\nOK,1\nERR,STALE\nERR,STALE\n" + out + "88\nOK,2\n99\n"
+        return count + assert_equal(expected, execute(ir, engine, data, root))
+
+
+# Case IDs are the original generator name and one-based yield number.
+# Freeze the old population independently of the generators' current lengths.
+GENERATORS = [
+    (1, first, 13), (2, second, 3), (3, third, 4), (4, fourth, 18), (4, limits, 2),
+    (5, fifth, 4), (6, sixth, 3), (7, seventh, 2), (8, eighth, 2), (9, ninth, 1),
+    (10, tenth, 1), (11, eleventh, 2), (12, twelfth, 2), (13, thirteenth, 2),
+    (14, fourteenth, 4), (15, fifteenth, 3), (16, stage16, 2), (17, stage17, 2),
+    (18, stage18, 2), (19, stage19, 2), (20, stage20, 6), (21, stage21, 1),
+    (22, stage22, 3), (23, stage23, 1), (24, stage24, 1), (25, stage25, 1),
+    (26, stage26, 2), (27, stage27, 2), (28, stage28, 2),
+]
+SAMPLE = ("first:03", "first:11", "first:04")
+
+
+def sample():
+    return [("IMPORT,1\n=1+2*3-8/4/2,= - -2,=CLAMP(501)\nCSV,A1:C1\n", "OK,0\n6,2,100\n"),
+            (f"IMPORT,1\n{','*52}\n", "ERR,WIDTH\n"),
+            ("IMPORT,1\n=1+\n", "ERR,PARSE,A1,3\n")]
+
+
+def account(expected, completed):
+    assert len(completed) == len(set(completed)), "duplicate ID"
+    assert expected == set(completed), (expected - set(completed), set(completed) - expected)
+
+
+def inventory(stages):
+    cases = {f"{gen.__name__}:{n:02}" for stage, gen, size in GENERATORS
+             if stage in stages for n in range(1, size + 1)}
+    return cases | {fn.__name__ for stage, fn in CONTROLS if stage in stages}
+
+
+def selection(ir, engine):
+    old = inventory(range(1, 29))
+    assert len(old) == 93 + 19
+    expected = ("selection restart_feed opening range_delta shared_groups period_rules "
+                "resume_cells close_errors workers seal contracts allocations interrupt_selection origins").split()
+    assert [(n, fn.__name__) for n, fn in CONTROLS if n >= 29] == list(enumerate(expected, 29))
+    assert inventory(range(1, LAST + 1)) == old | set(expected)
+    before = list(first())
+    assert sample() == [before[i-1] for i in (3, 11, 4)]
+    try:
+        account(set(SAMPLE), SAMPLE[:-1])
+    except AssertionError as exc:
+        assert exc.args[0] == ({"first:04"}, set())
+    else:
+        raise AssertionError("missed omission")
+    for n in range(1, LAST + 1):
+        assert inventory(range(1, n+1)) == inventory(range(1, n)) | inventory([n])
+    print("inventory and deliberate omission checked")
+
+
+CONTROLS = [
+    (1, brand), (2, mutation), (4, history_runs), (6, movement), (8, named_brand),
+    (9, recovery), (10, peer_export), (12, paired_width), (16, adjacency),
+    (17, subtotal_brand), (19, restore_rules), (20, paired_summary), (21, ledgers),
+    (23, competing), (24, power), (25, closed), (26, reverse_control),
+    (27, feed_control), (28, check_file), (29, selection),
+    (30, restart_feed),
+    (31, opening),
+    (32, range_delta),
+    (33, shared_groups),
+    (34, period_rules),
+    (35, resume_cells),
+    (36, close_errors),
+    (37, workers),
+    (38, seal),
+    (39, contracts),
+    (40, allocations),
+    (41, interrupt_selection),
+    (42, origins),
+]
+LAST = 42
+
+
+def batches(stages, focused):
+    if focused and 1 not in stages:
+        yield list(zip(SAMPLE, sample()))
+    for stage, gen, size in GENERATORS:
+        if stage not in stages:
+            continue
+        items = [(f"{gen.__name__}:{i:02}", case) for i, case in enumerate(gen(), 1)]
+        width = 5 if stage <= 3 else size if gen in (
+            fourth, sixth, seventh, eighth, eleventh, twelfth, thirteenth, fourteenth,
+            fifteenth, stage16, stage18, stage20, stage22, stage26) else 1
+        for start in range(0, len(items), width):
+            yield items[start:start+width]
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 29), required=True)
+    mode = cli.add_mutually_exclusive_group(required=True)
+    for flag in ("--stage", "--through"):
+        mode.add_argument(flag, type=int, choices=range(1, LAST + 1))
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
-    cases = []
+    stages = [args.stage] if args.stage else range(1, args.through + 1)
+    scope = f"{args.engine} stage {args.stage}" if args.stage else f"{args.engine} through {args.through}"
+    expected = inventory(stages) | set(SAMPLE)
+    completed = []
     count = 0
-    completed = 0
-    scope = f"{args.engine} through {args.through}"
     try:
-        initial = [first, second, third]
-        for generate in initial[:args.through]:
-            cases.extend(generate())
-        batches = [cases[i:i+5] for i in range(0, len(cases), 5)]
-        if args.through >= 4:
-            extra = list(fourth())
-            cases.extend(extra)
-            batches.append(extra)
-        generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25, stage26, stage27, stage28]
-        for generate in generators[:max(0, args.through - 3)]:
-            # Share one startup for a sequence of small resetting imports.
-            # Keep separate roots for file cases and process-local state.
-            group = list(generate())
-            cases.extend(group)
-            if generate in (sixth, seventh, eighth, eleventh, twelfth, thirteenth,
-                            fourteenth, fifteenth, stage16, stage18, stage20, stage22, stage26):
-                batches.append(group)
-            else:
-                batches.extend([case] for case in group)
         TARGET.mkdir(exist_ok=True, parents=True)
         ir = emit(HERE, "recalc")
-        for batch in batches:
-            count += compare(ir, args.engine, batch)
-            completed += len(batch)
-        if args.through >= 4:
-            count += history_runs(ir, args.engine)
-        if args.through >= 8:
-            named_brand(args.engine)
-        for stage, control in [(2, mutation), (6, movement), (9, recovery),
-                               (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
-                               (20, paired_summary), (21, ledgers), (23, competing),
-                               (24, power), (25, closed), (26, reverse_control), (27, feed_control),
-                               (28, check_file)]:
-            if args.through >= stage:
-                control(ir, args.engine)
-        brand(args.engine)
-        assert completed == len(cases) and count > 0
+        for batch in batches(stages, args.stage):
+            count += compare(ir, args.engine, [pair for _, pair in batch])
+            completed.extend(key for key, _ in batch)
+        for stage, fn in CONTROLS:
+            if stage in stages:
+                if fn in (brand, named_brand):
+                    fn(args.engine)
+                else:
+                    count += fn(ir, args.engine) or 0
+                completed.append(fn.__name__)
+        account(expected, completed)
+        assert count > 0
     except Exception as exc:
-        print(f"FAILED {scope}, {completed}/{len(cases)} cases, {count} records, "
-              f"{type(exc).__name__} {str(exc)[:300]!r}", flush=True)
+        print(f"FAILED {scope}, {len(completed)}/{len(expected)} IDs, {count} records, "
+              f"pending {sorted(expected - set(completed))}, {type(exc).__name__} {str(exc)[:500]!r}", flush=True)
         raise
-    print(f"PASS {scope}, {completed}/{len(cases)} cases, {count} records, all controls, complete")
+    print(f"PASS {scope}, {len(completed)}/{len(expected)} IDs, {count} counted records, complete")
 
 
 if __name__ == "__main__":

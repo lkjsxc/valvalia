@@ -1,0 +1,22 @@
+//! First appearance orders groups. A later page extends existing groups.
+pub trait Grouped {
+    type Key: PartialEq;
+    fn key(&self) -> Self::Key;
+}
+
+pub struct Groups<T> {
+    pub rows: Vec<Vec<T>>,
+}
+
+impl<T: Grouped> Groups<T> {
+    pub fn push(&mut self, row: T) {
+        let key = row.key();
+        for group in &mut self.rows {
+            if group[0].key() == key {
+                group.push(row);
+                return;
+            }
+        }
+        self.rows.push(vec![row]);
+    }
+}

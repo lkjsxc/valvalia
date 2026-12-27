@@ -1,0 +1,37 @@
+//! Import two-column exports with the pinned Row Query CSV reader.
+mod groups;
+mod error;
+mod value;
+mod source;
+mod table;
+mod csv;
+
+struct Row { cells: Vec<value::Cell> }
+
+impl groups::Grouped for Row {
+    type Key = String;
+    fn key(&self) -> String { self.cells[0].text.clone() }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let columns = vec![
+        table::Column { name: String::from("sku"), kind: value::TEXT },
+        table::Column { name: String::from("qty"), kind: value::INT },
+    ];
+    let mut reader = csv::reader(128);
+    let mut block = [0u8; 7];
+    loop {
+        let n = input.read(&mut block).unwrap();
+        if n == 0 { break; }
+        assert!(reader.feed(&block[..n], &columns).is_ok());
+    }
+    let mut groups: groups::Groups<Row> = groups::Groups { rows: Vec::new() };
+    let Ok(rows) = reader.finish(&columns) else { return };
+    for cells in rows { groups.push(Row { cells }); }
+    for group in &groups.rows {
+        out.write(group[0].cells[0].text.as_bytes());
+        for row in group { out.write(format!(",{}", row.cells[1].number).as_bytes()); }
+        out.write(b"\n");
+    }
+    out.write(format!("GROUPS,{}\n", groups.rows.len()).as_bytes());
+}
