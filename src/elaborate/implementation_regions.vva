@@ -54,6 +54,8 @@ struct Scope {
     actual: BTreeMap<String, usize>,
     /// The traits that a parameter's bounds name.
     traits: BTreeMap<String, Vec<usize>>,
+    /// The lifetimes that a bound gives such a trait, as in `A: Read<'a>`.
+    applied: BTreeMap<(String, usize), Vec<String>>,
     /// An omitted lifetime is one of its own, as in a signature.
     open: bool,
 }
@@ -260,6 +262,12 @@ impl Compiler<'_> {
                 let shape = self.actual_shape(&mut regions, actual)?;
                 scope.types.insert("Self".to_string(), shape);
                 scope.traits.insert("Self".to_string(), vec![owner.index]);
+                let mut own: Vec<String> = Vec::new();
+                for parameter in self.source.trait_lifetime_parameters(owner.index) {
+                    scope.lifetimes.insert(parameter.name.clone(), regions.fresh());
+                    own.push(parameter.name.clone());
+                }
+                scope.applied.insert(("Self".to_string(), owner.index), own);
                 if !self.source.traits[owner.index].generics.is_empty() { return None; }
             }
         }
@@ -457,6 +465,9 @@ impl Compiler<'_> {
             if !scope.traits.contains_key(name) { scope.traits.insert(name.clone(), Vec::new()); }
             let known = scope.traits.get_mut(name).unwrap();
             if !known.contains(&index) { known.push(index); }
+            if let Some(written) = self.source.trait_applications.get(bound) {
+                scope.applied.insert((name.clone(), index), written.clone());
+            }
         }
     }
 
@@ -657,7 +668,7 @@ impl Compiler<'_> {
         if !contracts.member_view_owners.contains(&inner) { return None; }
         let mut scope = Scope::default();
         self.plain_traits(&mut scope, &owner, &self.parameter_bounds(index, &owner));
-        let declared = self.declaring_trait(scope.traits.get(&owner)?, member)?;
+        let (declared, _) = self.declaring_trait(&self.applied_traits(&scope, &owner)?, member)?;
         if !self.source.traits[declared].generics.is_empty() { return None; }
         let identity = TraitIdentity::Declared(declared);
         let ty = *contracts.equalities.get(&(inner, identity.clone(), member.to_string()))?;
@@ -697,7 +708,12 @@ impl Compiler<'_> {
         self.header(regions, &mut scope, &implementation.generics, &implementation.predicates)?;
         scope.types.insert("Self".to_string(), shape.clone());
         scope.actual.insert("Self".to_string(), actual);
-        if let Some(index) = identity.declaration() { scope.traits.insert("Self".to_string(), vec![index]); }
+        if let Some(index) = identity.declaration() {
+            scope.traits.insert("Self".to_string(), vec![index]);
+            if let Some(own) = self.source.trait_applications.get(&implementation.trait_ty?) {
+                scope.applied.insert(("Self".to_string(), index), own.clone());
+            }
+        }
         Some((witness.implementation, scope))
     }
 
@@ -717,44 +733,73 @@ impl Compiler<'_> {
     fn named_shape(&self, regions: &mut Regions, scope: &Scope, name: &str) -> Option<Shape> {
         let mut end = name.find("::")?;
         let mut shape = scope.types.get(&name[..end].to_string())?.clone();
-        let mut traits: Vec<usize> = match scope.traits.get(&name[..end].to_string()) {
-            Some(traits) => traits.clone(),
-            None => return None,
-        };
+        let mut traits = self.applied_traits(scope, &name[..end].to_string())?;
         loop {
             let start = end + 2usize;
             let stop = match name[start..].find("::") { Some(length) => start + length, None => name.len() };
             let member = &name[start..stop];
-            let declared = self.declaring_trait(&traits, member)?;
+            let (declared, lent) = self.declaring_trait(&traits, member)?;
             let actual = *scope.actual.get(&name[..end].to_string())?;
-            shape = self.member(regions, &shape, actual, declared, &[0usize; 0], member)?;
+            shape = self.member(regions, &shape, actual, declared, &lent, member)?;
             if stop == name.len() { return Some(shape); }
             traits = Vec::new();
             for item in &self.source.traits[declared].associated {
                 if item.name != member { continue; }
                 for bound in &item.bounds {
-                    let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
-                    if let Some(index) = crate::generics::bound_identity(self.source, path).declaration() { traits.push(index); }
+                    if let Some(found) = self.inner_application(declared, &lent, *bound) { traits.push(found); }
                 }
             }
             end = stop;
         }
     }
 
+    /// The traits that bounds give a name, each with the regions of its lifetimes,
+    /// or with none where a bound omits one.
+    fn applied_traits(&self, scope: &Scope, name: &String) -> Option<Vec<(usize, Vec<usize>)>> {
+        let mut found: Vec<(usize, Vec<usize>)> = Vec::new();
+        for index in scope.traits.get(name)? {
+            let mut lent: Vec<usize> = Vec::new();
+            if let Some(written) = scope.applied.get(&(name.clone(), *index)) {
+                for lifetime in written {
+                    if let Some(region) = region_named(scope, lifetime.as_str()) { lent.push(region); }
+                }
+                if lent.len() != written.len() { lent = Vec::new(); }
+            }
+            found.push((*index, lent));
+        }
+        Some(found)
+    }
+
+    /// A trait that a declared trait names in a bound, with the regions that the
+    /// lifetimes of the outer one stand for.
+    fn inner_application(&self, outer: usize, lent: &[usize], bound: a::TypeId) -> Option<(usize, Vec<usize>)> {
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return None; };
+        let index = crate::generics::bound_identity(self.source, path).declaration()?;
+        let mut regions: Vec<usize> = Vec::new();
+        let Some(written) = self.source.trait_applications.get(&bound) else { return Some((index, regions)); };
+        for name in written {
+            if name.as_str() == "'static" { regions.push(STATIC); continue; }
+            for (parameter, region) in self.source.trait_lifetime_parameters(outer).iter().zip(lent) {
+                if parameter.name == *name { regions.push(*region); }
+            }
+        }
+        if regions.len() != written.len() { regions = Vec::new(); }
+        Some((index, regions))
+    }
+
     /// The one trait among these and their supertraits that declares a member.
-    fn declaring_trait(&self, traits: &[usize], member: &str) -> Option<usize> {
-        let mut found: Option<usize> = None;
+    fn declaring_trait(&self, traits: &[(usize, Vec<usize>)], member: &str) -> Option<(usize, Vec<usize>)> {
+        let mut found: Option<(usize, Vec<usize>)> = None;
         let mut pending = traits.to_vec();
         let mut seen: BTreeSet<usize> = BTreeSet::new();
-        while let Some(index) = pending.pop() {
+        while let Some((index, lent)) = pending.pop() {
             if !seen.insert(index) { continue; }
+            for bound in &self.source.traits[index].bounds {
+                if let Some(next) = self.inner_application(index, &lent, *bound) { pending.push(next); }
+            }
             if self.source.traits[index].associated.iter().any(|item| item.name == member) {
                 if found.is_some() { return None; }
-                found = Some(index);
-            }
-            for bound in &self.source.traits[index].bounds {
-                let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
-                if let Some(next) = crate::generics::bound_identity(self.source, path).declaration() { pending.push(next); }
+                found = Some((index, lent));
             }
         }
         found
@@ -799,9 +844,13 @@ impl Compiler<'_> {
                     let a::Type::Path(bound) = &self.source.types[qualification.trait_ty?].kind else { return None; };
                     if !bound.args.is_empty() { return None; }
                     let declared = crate::generics::bound_identity(self.source, bound).declaration()?;
+                    let mut lent: Vec<usize> = Vec::new();
+                    if let Some(written) = self.source.trait_applications.get(&qualification.trait_ty?) {
+                        for name in written { lent.push(self.written_region(regions, scope, name.as_str())?); }
+                    }
                     let receiver = self.written_shape(regions, scope, qualification.receiver)?;
                     let actual = self.written_actual(scope, qualification.receiver)?;
-                    return self.member(regions, &receiver, actual, declared, &[0usize; 0], &path.name);
+                    return self.member(regions, &receiver, actual, declared, &lent, &path.name);
                 }
                 if let Some(declaration) = path.declaration {
                     if let a::Item::Alias(index) = self.source.declarations[declaration].item {

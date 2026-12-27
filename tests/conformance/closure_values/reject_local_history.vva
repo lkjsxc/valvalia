@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A local has one lifetime for all that it ever holds, so the result keeps w lent.
+pub fn probe() -> usize {
+    let v = vec![1usize];
+    let kept: &usize;
+    {
+        let w = 7usize;
+        let pick = |x| { let mut r = &w; r = x; r };
+        kept = pick(&v[0]);
+    }
+    *kept
+}

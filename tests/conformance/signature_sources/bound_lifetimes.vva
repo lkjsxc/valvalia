@@ -1,0 +1,29 @@
+// expect: value 32443
+// witness: {}
+// A lifetime that the bound does not tie to the result can end first. A parameter
+// that a bound names as the item of another one can come from either.
+trait Pick<'x> { type Out; fn pick(&self, text: &'x str) -> Self::Out; }
+trait Sized2<'y>: Pick<'y> { fn size(&self) -> usize; }
+struct Whole;
+impl<'x> Pick<'x> for Whole { type Out = &'x str; fn pick(&self, text: &'x str) -> &'x str { text } }
+impl<'y> Sized2<'y> for Whole { fn size(&self) -> usize { 4 } }
+fn first<'a, 'b, A: Pick<'a>>(by: &A, text: &'a str, other: &'b str) -> A::Out { by.pick(text) }
+fn inherited<'a, A: Sized2<'a>>(by: &A, text: &'a str, other: &str) -> A::Out { by.pick(text) }
+fn last<I: IntoIterator<Item = T>, T>(items: I, other: T) -> T { let mut found = other; for item in items { found = item; } found }
+fn key<I: Iterator<Item = (K, V)>, K, V>(items: I, other: K) -> K { let mut found = other; for (k, _) in items { found = k; } found }
+pub fn probe() -> usize {
+    let a = String::from("abc");
+    let kept: &str;
+    let second: &str;
+    let third: &str;
+    {
+        let b = String::from("de");
+        let n = 5usize;
+        kept = first(&Whole, a.as_str(), b.as_str());
+        second = inherited(&Whole, a.as_str(), b.as_str());
+        third = key(vec![(a.as_str(), &n)].into_iter(), "z");
+    }
+    let owned = last(vec![String::from("abcd")], String::new());
+    kept.len() + 10 * last(vec![a.as_str(), "word"], "q").len() + 100 * owned.len()
+        + 1000 * (second.len() - 1) + 10000 * third.len()
+}

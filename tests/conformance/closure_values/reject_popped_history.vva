@@ -1,0 +1,20 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A node can show another one through a reference with a lifetime of its own. What
+// `pop` returns still comes from the element, which once held `near`.
+struct Node<'a, 'b> { value: &'a usize, seen: Seen<'b> }
+enum Seen<'b> { Nothing, More(&'b Option<Node<'b, 'b>>) }
+pub fn probe() -> usize {
+    let far = 3usize;
+    let result: &usize;
+    {
+        let near = 2usize;
+        let pick = |x| {
+            let mut all = vec![Node { value: &near, seen: Seen::Nothing }];
+            all = vec![Node { value: x, seen: Seen::Nothing }];
+            all.pop().unwrap().value
+        };
+        result = pick(&far);
+    }
+    *result
+}

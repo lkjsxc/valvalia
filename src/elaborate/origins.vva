@@ -1611,6 +1611,34 @@ impl Compiler<'_> {
         produced
     }
 
+    /// The type parameters that a bound of another one names as its member, or as a
+    /// part of it.
+    fn bound_members(&self, source_index: usize) -> BTreeSet<String> {
+        let mut pending: Vec<a::TypeId> = Vec::new();
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for parameter in self.scoped_parameters(source_index) {
+            if parameter.lifetime || parameter.constant { continue; }
+            names.insert(parameter.name.clone());
+            for bound in &self.parameter_bounds(source_index, &parameter.name) {
+                let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
+                for binding in &path.bindings { pending.push(binding.value); }
+            }
+        }
+        let mut found: BTreeSet<String> = BTreeSet::new();
+        while let Some(syntax) = pending.pop() {
+            match &self.source.types[syntax].kind {
+                a::Type::Ref { inner, .. } | a::Type::Slice(inner) | a::Type::Array { inner, .. } => pending.push(*inner),
+                a::Type::Tuple(items) => pending.extend_from_slice(items),
+                a::Type::Path(path) => {
+                    if path.declaration.is_none() && names.contains(&path.name) { found.insert(path.name.clone()); }
+                    pending.extend_from_slice(&path.args);
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
     /// A produced type/associated family has no positional relationship to an
     /// unrelated input family. Enumerate admissible concrete input leaves as an
     /// upper bound; ordinary body checking will establish the actual selectors.
@@ -1660,6 +1688,13 @@ impl Compiler<'_> {
             }
         }
         let mut produced = self.callable_produced_labels(source_index, source, substitutions);
+        // `I: Give<Out = J>` gives J the regions of the member of I.
+        let fixed = self.bound_members(source_index);
+        for leaf in &outputs {
+            if let Label::Parameter(name, _) = &leaf.label {
+                if !leaf.mutable && fixed.contains(name) { produced.insert(leaf.label.clone()); }
+            }
+        }
         // A trait applied to a lifetime can produce its Self from that borrow.
         let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
         for leaf in &outputs {

@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The bound makes A::T the view of 'a and of 'b, so the result keeps both lent.
+trait Pick<'x> { type Out; fn pick(&self, text: &'x str) -> Self::Out; }
+struct Whole;
+impl<'x> Pick<'x> for Whole { type Out = &'x str; fn pick(&self, text: &'x str) -> &'x str { text } }
+fn first<'a, 'b, A: Pick<'a, Out = &'b str>>(by: &A, text: &'a str, other: &'b str) -> A::Out { by.pick(text) }
+pub fn probe() -> usize {
+    let a = String::from("abc");
+    let kept: &str;
+    { let b = String::from("de"); kept = first(&Whole, a.as_str(), b.as_str()); }
+    kept.len()
+}

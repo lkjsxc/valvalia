@@ -14,7 +14,57 @@ fn join(path: &[ir::Projection], rest: &[ir::Projection]) -> Vec<ir::Projection>
     joined
 }
 
+/// Where an operation that puts a value into a container, or takes it out, has the
+/// value: in this local, and in the argument that gives it.
+fn moved_place(name: ir::IntrinsicOp, args: &[usize], local: usize) -> Option<(Vec<ir::Projection>, Vec<ir::Projection>)> {
+    let elements = vec![ir::Projection::Deref, ir::Projection::Each];
+    let into = args.contains(&local);
+    match name {
+        ir::IntrinsicOp::VecPop if !into => Some((vec![ir::Projection::VariantField(1, 0)], elements)),
+        ir::IntrinsicOp::VecPush | ir::IntrinsicOp::VecFill if into => Some((elements, Vec::new())),
+        ir::IntrinsicOp::BoxNew | ir::IntrinsicOp::RcNew if !into => Some((vec![ir::Projection::Deref], Vec::new())),
+        ir::IntrinsicOp::ArrayRepeat if !into => Some((vec![ir::Projection::Each], Vec::new())),
+        _ => None,
+    }
+}
+
 impl Compiler<'_> {
+    /// Keep what a local of a closure ever held tied to the closure's result, as
+    /// in `|x| { let mut r = &w; r = x; r }`. A body with a step that is not read
+    /// keeps the contract that its paths prove, and so does one that calls another
+    /// closure, whose own contract has the tie.
+    pub(super) fn tie_closure_results(&mut self) {
+        let mut found: BTreeMap<usize, Vec<ir::ReturnLeaf>> = BTreeMap::new();
+        for index in &self.closures.checked_functions {
+            if self.return_named.contains_key(index) || self.calls_open(*index) { continue; }
+            let Some(ir::ReturnSource::Leaves(leaves)) = &self.functions[*index].return_source else { continue; };
+            let mut named: Vec<ir::ReturnLeaf> = Vec::new();
+            for leaf in leaves {
+                if leaf.store.is_some() || leaf.separated { continue; }
+                let ir::LeafOrigin::Inputs { inputs: admitted, .. } = &leaf.origin else { continue; };
+                let Some(origins) = self.view_origins(*index, None, &leaf.projections) else { continue; };
+                let mut inputs: Vec<ir::InputLeaf> = Vec::new();
+                for input in admitted { if origins.contains(input) { inputs.push(input.clone()); } }
+                if inputs.is_empty() { continue; }
+                named.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.projections.clone(),
+                    origin: ir::LeafOrigin::Inputs { inputs, exact: false } });
+            }
+            if !named.is_empty() { found.insert(*index, named); }
+        }
+        for (index, named) in found { self.return_named.insert(index, named); }
+    }
+
+    /// Whether a body calls a function whose contract still names every input that
+    /// its result could come from. That contract ties nothing.
+    fn calls_open(&self, function: usize) -> bool {
+        for instruction in &self.functions[function].body {
+            let ir::Op::Call { function: called, .. } = instruction.op else { continue; };
+            if self.has_view(self.functions[called].result)
+                && (self.return_inference.contains(&called) || self.closures.checked_functions.contains(&called)) { return true; }
+        }
+        false
+    }
+
     /// The parameters' views that can be this view of the result, or this view
     /// behind an exclusive parameter. None where the body has a step that this
     /// does not read.
@@ -117,9 +167,12 @@ impl Compiler<'_> {
                 let behind = path.contains(&ir::Projection::Deref) && args.contains(&local)
                     && (args[0usize] == local || *name == ir::IntrinsicOp::Swap);
                 if *dst != local && !behind { return Some(()); }
-                let wanted = crate::check::projected_type(&self.types, function.locals[local].ty, path)?;
                 for argument in args {
-                    if *argument != local { self.views_of_type(function, *argument, wanted, next)?; }
+                    if *argument == local { continue; }
+                    if let Some((to, from)) = moved_place(*name, args, local) {
+                        if path.starts_with(&to) { next.push((*argument, join(&from, &path[to.len()..]))); continue; }
+                    }
+                    self.moved_views(function, *argument, local, path, next)?;
                 }
             }
             _ => {}
@@ -221,12 +274,12 @@ impl Compiler<'_> {
         local: usize, path: &[ir::Projection], next: &mut Vec<View>) -> Option<()> {
         for leaf in leaves {
             let holds = match leaf.store {
-                Some(index) => args[index] == local && path.contains(&ir::Projection::Deref),
+                Some(index) => args[index] == local && path.starts_with(&leaf.projections),
                 None => dst == local && path.starts_with(&leaf.projections),
             };
             if !holds { continue; }
-            // What lies behind a returned view has no leaf of its own.
-            let behind = leaf.store.is_none() && path.len() > leaf.projections.len();
+            // What lies behind a returned or stored view has no leaf of its own.
+            let behind = path.len() > leaf.projections.len();
             match &leaf.origin {
                 ir::LeafOrigin::Static => {}
                 ir::LeafOrigin::Taken(input) => next.push((args[input.index], input.projections.clone())),
@@ -243,20 +296,53 @@ impl Compiler<'_> {
         Some(())
     }
 
+    /// The views of an argument that an intrinsic can move to this place. It moves
+    /// a value whole, so a view keeps its place in the largest value of one type
+    /// around it: `replace` on a pair gives its first part from first parts only.
+    fn moved_views(&self, function: &ir::Function, argument: usize, local: usize, path: &[ir::Projection], next: &mut Vec<View>)
+        -> Option<()> {
+        let to = function.locals[local].ty;
+        let from = function.locals[argument].ty;
+        let mut views: Vec<View> = Vec::new();
+        self.views_of_type(function, argument, crate::check::projected_type(&self.types, to, path)?, &mut views)?;
+        let mut kept: Vec<View> = Vec::new();
+        let mut longest = 0usize;
+        for (_, found) in &views {
+            let whole = crate::check::class_path(&self.types, from, found)?;
+            let mut shared = 0usize;
+            while shared < path.len() && shared < whole.len() {
+                let end = path.len() - shared - 1usize;
+                let other = whole.len() - shared - 1usize;
+                if path[end] != whole[other] || crate::check::projected_type(&self.types, to, &path[..end])
+                    != crate::check::projected_type(&self.types, from, &whole[..other]) { break; }
+                shared += 1usize;
+            }
+            if shared > longest { longest = shared; kept = Vec::new(); }
+            if shared == longest { kept.push((argument, whole)); }
+        }
+        next.extend_from_slice(&kept);
+        Some(())
+    }
+
     /// Every view of one type in a value, also behind its references.
     fn views_of_type(&self, function: &ir::Function, local: usize, wanted: usize, next: &mut Vec<View>) -> Option<()> {
         let root = function.locals[local].ty;
-        let mut pending: Vec<(usize, Vec<ir::Projection>)> = vec![(root, Vec::new())];
-        let mut visited: BTreeSet<usize> = BTreeSet::new();
-        while let Some((ty, start)) = pending.pop() {
+        // With each place, the types behind the references that lead to it.
+        let mut pending: Vec<(usize, Vec<ir::Projection>, Vec<usize>)> = vec![(root, Vec::new(), Vec::new())];
+        let mut steps = 0usize;
+        while let Some((ty, start, passed)) = pending.pop() {
+            steps += 1usize;
+            if steps > 400usize { return None; }
             for (leaf, _) in crate::check::reference_paths(&self.types, ty) {
                 let mut whole = join(&start, &leaf);
                 let view = crate::check::projected_type(&self.types, root, &whole)?;
                 if view == wanted { next.push((local, whole.clone())); }
                 let ir::TypeKind::Ref { inner, .. } = self.types[view].kind else { return None; };
-                if !self.has_view(inner) || !visited.insert(inner) { continue; }
+                if !self.has_view(inner) || passed.contains(&inner) { continue; }
                 whole.push(ir::Projection::Deref);
-                pending.push((inner, whole));
+                let mut deeper = passed.clone();
+                deeper.push(inner);
+                pending.push((inner, whole, deeper));
             }
         }
         Some(())

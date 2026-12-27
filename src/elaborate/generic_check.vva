@@ -488,6 +488,7 @@ fn verify_batch(
         }
     }
     compiler.propagate_stores();
+    compiler.tie_closure_results();
     let promises = compiler.static_promises();
     problems.extend_from_slice(&compiler.exchanged_moves());
     problems.extend_from_slice(&compiler.hidden_moves());

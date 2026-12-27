@@ -1,0 +1,41 @@
+// expect: value 21
+// witness: {}
+// A pair keeps its two views apart in a vector, a box or a swap, and a method that
+// writes one field says nothing about the other. Only `far` leaves the block.
+struct Query<'t, 'c> { table: &'t str, filter: &'c str }
+
+impl<'t, 'c> Query<'t, 'c> {
+    fn filter(&mut self, text: &'c str) -> &mut Self { self.filter = text; self }
+}
+
+fn relabel<'b>(pair: &mut (&usize, &'b usize), label: &'b usize) { pair.1 = label; }
+
+pub fn probe() -> usize {
+    let far = 3usize;
+    let name = String::from("abc");
+    let popped;
+    let boxed;
+    let swapped;
+    let written;
+    let table;
+    {
+        let near = 2usize;
+        let text = String::from("w");
+        let pop = |x| { let mut all = vec![(x, &near)]; all.push((x, &near)); all.pop().unwrap().0 };
+        let hold = |x| { let held = Box::new((x, &near)); held.0 };
+        let swap = |x| {
+            let mut a = (x, &near);
+            let mut b = (x, &near);
+            std::mem::swap(&mut a, &mut b);
+            a.0
+        };
+        let write = |x| { let mut pair = (x, &near); relabel(&mut pair, &near); pair.0 };
+        let build = |t| { let mut q = Query { table: t, filter: "" }; q.filter(text.as_str()); q.table };
+        popped = pop(&far);
+        boxed = hold(&far);
+        swapped = swap(&far);
+        written = write(&far);
+        table = build(name.as_str());
+    }
+    *popped + *boxed + *swapped + *written + table.len() * 3
+}

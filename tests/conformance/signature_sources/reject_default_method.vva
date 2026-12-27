@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// Both texts have the lifetime of the trait, which Out shows.
+trait Pick<'x> {
+    type Out;
+    fn pick(&self, text: &'x str) -> Self::Out;
+    fn first(&self, text: &'x str, other: &'x str) -> Self::Out { self.pick(text) }
+}
+struct Whole;
+impl<'x> Pick<'x> for Whole { type Out = &'x str; fn pick(&self, text: &'x str) -> &'x str { text } }
+pub fn probe() -> usize {
+    let a = String::from("abc");
+    let kept: &str;
+    { let b = String::from("de"); kept = Whole.first(a.as_str(), b.as_str()); }
+    kept.len()
+}
