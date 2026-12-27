@@ -14,10 +14,21 @@ pub struct Values {
 
 use crate::explain::Counts;
 
+use crate::frame::{Frame, Ordered};
+
+struct Position { partition: usize, id: usize }
+
+impl Ordered for Position {
+    type Key = usize;
+    fn key(&self) -> usize { self.partition }
+    fn belongs(&self, key: usize) -> bool { self.partition == key }
+}
+
 pub struct Stream {
+    first: usize,
     pub values: Values,
     sums: Vec<Option<i64>>,
-    frame: Vec<usize>,
+    frame: Frame<Position>,
     number: usize,
     rank: usize,
     prev: usize,
@@ -29,7 +40,7 @@ pub fn start(plan: &Plan, rows: &Rows) -> Stream {
     Stream {
         values: Values { cells, selected: vec![true; rows.len()] },
         sums: vec![None; plan.reduction.measures.len()],
-        frame: Vec::new(), number: 0, rank: 0, prev: 0,
+        first: 0, frame: Frame { items: Vec::new() }, number: 0, rank: 0, prev: 0,
     }
 }
 
@@ -39,14 +50,13 @@ impl Stream {
         let row = &rows[id];
         if self.number == 0 || value::compare(row[partition], rows[self.prev][partition]) != 0 {
             self.number = 0;
-            self.frame.clear();
+            self.first = id;
             for slot in &mut self.sums { *slot = None; }
         }
         if let Some(width) = plan.preceding {
             // Never reset this tail at a run or page cut.
-            if self.frame.len() > width { self.frame.remove(0); }
-            self.frame.push(id);
-            counts.frame_peak = counts.frame_peak.max(self.frame.len());
+            self.frame.push(Position { partition: self.first, id }, width);
+            counts.frame_peak = counts.frame_peak.max(self.frame.items.len());
         }
         self.number += 1;
         if plan.top != 0 {
@@ -64,8 +74,8 @@ impl Stream {
                 if plan.preceding.is_some() {
                     // Replay in SQL order so intermediate overflow is checked.
                     let mut total = None;
-                    for pos in &self.frame {
-                        total = apply(&mut sum, total, rows[*pos][m.column])?;
+                    for pos in &self.frame.items {
+                        total = apply(&mut sum, total, rows[pos.id][m.column])?;
                     }
                     self.sums[i] = total;
                 } else {

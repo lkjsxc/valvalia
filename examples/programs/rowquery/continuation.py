@@ -24,7 +24,7 @@ def bounded(here, s, engine, command, emit, wire):
     code = path.read_text()
     mark = "// Never reset this tail at a run or page cut."
     assert code.count(mark) == 1
-    path.write_text(code.replace(mark, "if self.number == plan.offset { self.frame.clear(); }"))
+    path.write_text(code.replace(mark, "if self.number == plan.offset { self.frame.items.clear(); }"))
     for wrong, src in [(False, here), (True, scratch)]:
         program = emit(src / "spill.vva", s.root / ("reset.vvair" if wrong else "spill.vvair"))
         actual = frames(invoke(command, program, engine, s.root, batch))
@@ -57,3 +57,36 @@ def compact(here, s, engine, command, emit, wire):
         actual = frames(invoke(command, program, engine, s.root, ["owners\tscan\t"+q for q in sql], size))
         assert [rows for _, rows, _ in actual] == expected
     print("complete 6/6 projected and grouped distinct keys with equal text across owners")
+
+
+def common(here, s, engine, command, emit, wire):
+    import subprocess
+    pin = "15a15e41f2829a5024db428431e69d962dea0696"
+    root = s.root / "shared"
+    root.mkdir()
+    archive = subprocess.check_output(["git", "archive", pin, "examples/programs/recalc",
+                                       "LICENSE", "NOTICE"], timeout=30)
+    subprocess.run(["tar", "-xf", "-", "-C", root], input=archive, check=True, timeout=30)
+    peer = root / "examples/programs/recalc"
+    for name in ("frame.vva", "contributions.vva"):
+        assert not (peer / name).exists()
+        shutil.copy(here / name, peer)
+    assert (peer / "frame.vva").read_bytes() == (here / "frame.vva").read_bytes()
+    data = [(0, 0, 2), (1, 0, 3), (2, 0, -6), (3, 1, 5), (4, 1, 7), (5, 1, 11)]
+    with (peer / "contributions.csv").open("w", newline="") as f:
+        csv.writer(f).writerows([(("" if k == 0 else "PLAN!") + f"D{i+1}", "N", v) for i, k, v in data])
+    totals = [sum(x for _, group, x in data[max(0, i-1):i+1] if group == k) for i, k, v in data]
+    assert totals == [2, 5, -3, 5, 12, 18]
+    actual = command("run", peer / "contributions.vva", "--engine", engine, "--grant", "out")
+    assert actual == "".join(f"{v}\n" for v in totals), actual
+    s.dataset("costs", T=("id:i64 k:i64 v:i64", data))
+    sql = ("select id,sum(v) over w as total from T window w as "
+           "(partition by k order by id rows between 1 preceding and current row) order by id")
+    expected = [tuple(map(wire, row)) for row in s.db["costs"].execute(sql)]
+    assert expected == [(wire(i), wire(n)) for i, n in enumerate(totals)]
+    result = command(
+        "run", s.root / "main.vvair", "--engine", engine, "--grant", f"tables={s.root}",
+        "--grant", "input", "--grant", "out", "--grant", "threads=1", stdin="costs\tscan\t"+sql+"\n")
+    [(names, rows, meta)] = frames(result)
+    assert rows == expected and meta["frame_peak"] == "2"
+    print("complete 6/6 SQL and 6/6 Recalc contributions, identical frame bytes")

@@ -471,3 +471,11 @@ DISTINCT stores borrowed keys in a local set and moves winning rows
 directly into a stable prefix. The loop avoids capturing a mutable set
 of borrowed fields in a retain closure. Checkpoint 28 compares equal
 text from distinct CSV rows and reversed projection order.
+
+Checkpoint 29 exports Recalc at
+`15a15e41f2829a5024db428431e69d962dea0696` with LICENSE and NOTICE via
+git archive. The [adapter](contributions.vva) runs only there. It reads
+the generated numeric DUMP fixture through Recalc CSV and address code.
+SQL positions and workbook contributions both use [Frame](frame.vva)
+with an associated partition key. Run `--stage 29` with that commit
+locally available to reproduce both consumers and the byte comparison.

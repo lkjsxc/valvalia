@@ -23,6 +23,7 @@ mod parameter;
 mod prepare;
 mod explain;
 
+mod frame;
 mod window;
 mod journal;
 use error::{Error, fail};
