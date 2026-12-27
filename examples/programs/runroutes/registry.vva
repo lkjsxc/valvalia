@@ -8,6 +8,14 @@ pub enum Action {
     Artifact,
     Compare,
     Batch,
+    Prepare,
+    Commit,
+    Refresh,
+    Generation,
+    Events,
+    Changes,
+    Triple,
+    Cache,
 }
 
 fn reads(table: &mut Table<Action>, path: &str, action: Action) -> Result<(), String> {
@@ -24,5 +32,13 @@ pub fn build() -> Result<Table<Action>, String> {
     reads(&mut table, "/runs/{id}/artifacts/{name}", Action::Artifact)?;
     add(&mut table, "POST", "/compare", Action::Compare)?;
     add(&mut table, "POST", "/batch", Action::Batch)?;
+    add(&mut table, "POST", "/prepare", Action::Prepare)?;
+    add(&mut table, "POST", "/commit", Action::Commit)?;
+    add(&mut table, "POST", "/refresh", Action::Refresh)?;
+    reads(&mut table, "/generation", Action::Generation)?;
+    add(&mut table, "GET", "/events", Action::Events)?;
+    reads(&mut table, "/cache", Action::Cache)?;
+    reads(&mut table, "/changes", Action::Changes)?;
+    add(&mut table, "POST", "/triple", Action::Triple)?;
     Ok(table)
 }

@@ -4,8 +4,9 @@ use crate::catalog::{Run, find};
 use crate::capture;
 use crate::parameters::{RunId, Basename};
 use crate::registry::Action;
-use crate::routes::Table;
+use crate::routes::Hit;
 use crate::{admission, batch};
+use crate::generations::Store;
 use crate::serialize;
 
 fn latest(runs: &[Run]) -> Answer {
@@ -49,14 +50,21 @@ fn artifact(runs: &[Run], parts: &[&str]) -> Answer {
 }
 
 #[authority()]
-pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request, body: &[u8]) -> Answer {
-    let hit = match admission::select(table, request) {
-        Ok(hit) => hit,
-        Err(answer) => return answer,
-    };
+pub fn respond(hit: &Hit<Action>, store: &Store, request: &Request, body: &[u8]) -> Answer {
+    if matches!(hit.route.id, Action::Changes) {
+        return crate::changes::export(store, &request.query);
+    }
+    if matches!(hit.route.id, Action::List) {
+        return list(store, &request.query);
+    }
+    let id = admission::pin(&request.query).unwrap_or(store.current.number);
+    let Some(view) = store.get(id) else { return Answer::Error(404u16); };
+    let runs = &view.runs;
     match hit.route.id {
+        Action::Cache | Action::Events | Action::Prepare | Action::Commit | Action::Refresh | Action::Generation => Answer::Error(400u16),
         Action::Batch => lookup(runs, body),
-        Action::List => list(runs, &request.query),
+        Action::Changes | Action::List => Answer::Error(400u16),
+        Action::Triple => crate::triple::respond(runs, body),
         Action::Compare => compare(runs, body),
         Action::Latest => latest(runs),
         Action::Detail => detail(runs, &hit.captures),
@@ -66,13 +74,18 @@ pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request, body: &[u
 
 use crate::{pagination, query, comparison, compare_body};
 
-fn list(runs: &[Run], text: &str) -> Answer {
-    let query = match query::parse(text) {
+fn list(store: &Store, text: &str) -> Answer {
+    let query = match query::parse(text, store.current.number) {
         Ok(query) => query,
         Err(_) => return Answer::Error(400u16),
     };
-    match pagination::select(runs, &query) {
-        Some(page) => Answer::Json(serialize::list(&page)),
+    let Some(view) = store.get(query.generation) else { return Answer::Error(404u16); };
+    let generation = query.generation;
+    let signature = query.filter.signature.clone();
+    let result = pagination::select(&view.runs, &query);
+    drop(query);
+    match result {
+        Some(page) => Answer::Json(serialize::list(&page, generation, &signature)),
         None => Answer::Error(400u16),
     }
 }

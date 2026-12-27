@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import email.utils
 import hashlib
+import http.client
 import itertools
 import json
 import os
@@ -14,6 +15,7 @@ import signal
 import socket
 import subprocess
 import tempfile
+import sys
 import time
 import urllib.parse
 
@@ -54,8 +56,8 @@ def contents(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-def record(key):
-    project, seq, result, files = RUNS[key]
+def record(key, runs=RUNS):
+    project, seq, result, files = runs[key]
     return dict(id=key, project=project, sequence=seq, result=result,
                 artifacts=[dict(name=name, size=len(data)) for name, data in sorted(files.items())])
 
@@ -64,12 +66,16 @@ def listing(keys=ORDER, cursor=None):
     return dict(runs=[record(key) for key in keys], next=cursor)
 
 
-def emit(folder, entry="main.vva"):
+def emit(folder, entry="main.vva", function="main"):
     h = hashlib.sha256(COMPILER.read_bytes())
     h.update(entry.encode())
+    if function != "main":
+        h.update(b"\0" + function.encode())
     sources = sorted(folder.glob("*.vva"))
-    if entry == "authority_probe.vva":
+    if entry in ("authority_probe.vva", "matcher_probe.vva"):
         sources = [folder / entry]
+    elif entry == "client_probe.vva":
+        sources = [folder / entry, folder / "resp.vva"]
     elif entry == "route_probe.vva":
         sources = [folder / file for file in (entry, "routes.vva", "segments.vva", "names.vva")]
     for source in sources:
@@ -78,8 +84,9 @@ def emit(folder, entry="main.vva"):
     if not ir.exists():
         with tempfile.TemporaryDirectory(dir=WORK) as tmp:
             output = Path(tmp) / "checked.vvair"
-            subprocess.run([COMPILER, "ir", folder / entry, "--no-store", "-o", output],
-                           check=True, timeout=55)
+            extra = ["--entry", function] if function != "main" else []
+            subprocess.run([COMPILER, "ir", folder / entry, "--no-store", "-o", output, *extra],
+                           check=True, timeout=120)
             output.replace(ir)
     return ir
 
@@ -106,9 +113,12 @@ def startup(proc):
 
 
 @contextlib.contextmanager
-def server(ir, engine, root):
+def server(ir, engine, root, *, publishing=False, peer=None, width=1):
     before = contents(root)
-    with subprocess.Popen(command(ir, engine, root), stdout=subprocess.PIPE,
+    args = command(ir, engine, root) + ["--grant", f"threads={width}"]
+    if peer is not None:
+        args.extend(["--entry", "cached", "--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
+    with subprocess.Popen(args, stdout=subprocess.PIPE,
                           start_new_session=True) as proc:
         try:
             port, target = startup(proc)
@@ -123,7 +133,8 @@ def server(ir, engine, root):
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait(timeout=TIMEOUT)
-    assert contents(root) == before
+    if not publishing:
+        assert contents(root) == before
 
 
 def connect(port):
@@ -602,15 +613,365 @@ def limits(ir, engine):
                                   ("GET", "/runs?offset=32", listing([])),
                                   ("GET", "/runs/s0/artifacts/item15", b"")])
         manifest = root / "catalog.tsv"
+        for n in (33, 64):
+            manifest.write_bytes(manifest.read_bytes() + b"".join(
+                f"s{i}\ttests\t{i}\tfailure\n".encode() for i in range(len(runs), n)))
+            runs.update({f"s{i}": ("tests", i, "failure", {}) for i in range(len(runs), n)})
+            with server(ir, engine, root) as port:
+                one_connection(port, [("GET", f"/runs/s{n-1}", dict(id=f"s{n-1}", project="tests",
+                                       sequence=n-1, result="failure", artifacts=[]))])
         original = manifest.read_bytes()
         for data, row, op in [
-            (original + b"s32\ttests\t32\tfailure\n", 33, "run-count"),
+            (original + b"s64\ttests\t64\tfailure\n", 65, "run-count"),
             (original.replace(b"item15:0", b"item15:0\tmore:0"), 1, "file-count"),
             (original.replace(b"item15:0", b"folder:0"), 1, "open"),
         ]:
             (root / "s0" / "folder").mkdir(exist_ok=True)
             manifest.write_bytes(data)
             rejected(ir, engine, root, row, op)
+
+
+def publish(root, number):
+    temp = root / "next"
+    temp.write_bytes(f"{number}\n".encode())
+    temp.replace(root / "CURRENT")
+
+
+def generation(root, number, runs):
+    folder = root / f"g{number}"
+    folder.mkdir()
+    (folder / "generation").write_bytes(f"{number}\n".encode())
+    fixture(folder, runs)
+    return folder
+
+
+def fetch(port, path, answer, method="GET", body=b""):
+    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)) as client:
+        client.request(method, path, body)
+        reply = client.getresponse()
+        status, headers, data = expected(answer, method == "HEAD")
+        verify((reply.status, reply.getheader("Content-Length"), reply.getheader("Allow"), reply.read()),
+               (int(status.split()[1]), headers["Content-Length"], headers.get("Allow"), data))
+
+
+def reloads(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        for n in range(1, 7):
+            runs = {f"r{i}": ("core", n, "success", {"log": f"{n}/{i}".encode()}) for i in range(33)}
+            generation(root, n, runs)
+        (root / "g2/r32/log").unlink()
+        (root / "g3/r32/log").write_bytes(b"3")
+        (root / "g4/generation").write_bytes(b"5\n")
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            fetch(port, "/generation", {"generation": 1})
+            for bad in [2, 3, 4, 7, "01", "../g5"]:
+                publish(root, bad)
+                fetch(port, "/refresh", 400, "POST")
+                fetch(port, "/runs/r32/artifacts/log", b"1/32")
+            publish(root, 5)
+            fetch(port, "/prepare", {"generation": 5}, "POST")
+            publish(root, 6)
+            fetch(port, "/runs/r7/artifacts/log", b"1/7")
+            fetch(port, "/commit", 400, "POST")
+            fetch(port, "/generation", {"generation": 1})
+            fetch(port, "/refresh", {"generation": 6}, "POST")
+            for i in range(33):
+                fetch(port, f"/runs/r{i}/artifacts/log", f"6/{i}".encode())
+            publish(root, 5)
+            fetch(port, "/refresh", 400, "POST")
+            fetch(port, "/generation", {"generation": 6})
+            fetch(port, "/refresh", ("POST",))
+            preflight(port, "/refresh", 1)
+
+
+def matcher_control(engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        # Keep the Unix socket path within the host limit.
+        path = Path(tmp) / "s"
+        ir = emit(HERE, "matcher_probe.vva")
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.bind(str(path))
+            peer.listen(1)
+            peer.settimeout(TIMEOUT)
+            result = subprocess.run([COMPILER, "run", ir, "--engine", engine, "--grant",
+                                     f"cache=unix:{path}"], timeout=TIMEOUT, check=True)
+            with peer.accept()[0] as conn:
+                conn.settimeout(TIMEOUT)
+                verify(conn.recv(1), b"")
+        probe = Path(tmp) / "write.vva"
+        source = (HERE / "matcher_probe.vva").read_text()
+        probe.write_text(source.replace("let _ = cache;", 'let _ = cache.write(b"SET");'))
+        result = subprocess.run([COMPILER, "check", probe, "--no-store"],
+                                capture_output=True, timeout=TIMEOUT)
+        diagnostic = result.stderr.decode()
+        assert result.returncode and "E_AUTHORITY" in diagnostic, diagnostic
+        assert ":4:5: E_AUTHORITY" in diagnostic and "accepts" in diagnostic, diagnostic
+        assert " -> fill -> " in diagnostic and " -> file_write" in diagnostic, diagnostic
+        print(diagnostic.splitlines()[0], flush=True)
+        verify(diagnostic.count("E_AUTHORITY"), 2)
+
+
+def retained(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        old = dict(RUNS)
+        old["r6"] = ("core", 7, "success", {"log": b"older"})
+        old["r9"] = ("core", 9, "success", {"log": b"z" * 65536})
+        new = dict(old, a=("core", 1, "success", {}),
+                   r7=("core", 7, "success", {"log": b"new"}),
+                   r9=("core", 9, "success", {"log": b"!"}))
+        for n, data in enumerate([old, new, RUNS], 1):
+            generation(root, n, data)
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            query = "/runs?project=core&result=success&limit=1"
+            keys = sorted((k for k in old if old[k][0] == "core" and old[k][2] == "success"),
+                          key=lambda k: (old[k][1], k))
+            chain = []
+            for i, key in enumerate(keys):
+                cursor = f"1.core.success.{old[key][1]}.{key}" if i+1 < len(keys) else None
+                chain.append(dict(runs=[record(key, old)], next=cursor))
+            fetch(port, query, chain[0])
+            with connect(port) as slow, slow.makefile("rb") as stream:
+                slow.sendall(request("/runs/r9/artifacts/log"))
+                assert stream.peek(1).startswith(b"H")
+                publish(root, 2)
+                fetch(port, "/refresh", {"generation": 2}, "POST")
+                fetch(port, query, dict(runs=[record("a", new)], next="2.core.success.1.a"))
+                for previous, answer in zip(chain, chain[1:]):
+                    fetch(port, query + "&after=" + previous["next"], answer)
+                first = chain[0]["next"]
+                for bad in ["", "project=core&", "result=success&", "project=tools&result=success&"]:
+                    fetch(port, f"/runs?{bad}after={first}", 400)
+                fetch(port, "/compare?generation=1", comparison("r7", "r8"),
+                      "POST", b"left=r7&right=r8")
+                fetch(port, "/batch?generation=1", batch(["r7", "r8"]), "POST", b"ids=r7,r8")
+                fetch(port, "/runs/r7/artifacts/log?generation=1", b"abcY!")
+                fetch(port, "/runs/r7/artifacts/log", b"new")
+                publish(root, 3)
+                fetch(port, "/refresh", {"generation": 3}, "POST")
+                fetch(port, query + "&after=" + first, 404)
+                fetch(port, "/compare?generation=1", 404, "POST", b"left=r7&right=r8")
+                fetch(port, "/runs/r7/artifacts/log?generation=2", b"new")
+                verify(response(stream), expected(old["r9"][3]["log"]))
+
+
+def event_frame(n, count, kind="build"):
+    return (f'id: {n}\nevent: {kind}\ndata: {{"generation":{n},"runs":{count}}}\n\n').encode()
+
+
+def read_event(stream, expected_frame):
+    # Bound every read independently of transport segmentation.
+    data = bytearray()
+    while not data.endswith(b"\n\n"):
+        part = stream.read(1)
+        assert part and len(data) < 256, data
+        data.extend(part)
+    verify(bytes(data), expected_frame)
+
+
+def subscribe(stack, port, since=None):
+    client = stack.enter_context(connect(port))
+    stream = stack.enter_context(client.makefile("rb"))
+    header = "" if since is None else f"Last-Event-ID: {since}\r\n"
+    wire = f"GET /events HTTP/1.1\r\nHost: localhost\r\n{header}\r\n".encode()
+    for start in range(0, len(wire), 5):
+        client.sendall(wire[start:start+5])
+    verify(stream.readline(128), b"HTTP/1.1 200 OK\r\n")
+    headers = {}
+    for _ in range(10):
+        line = stream.readline(256)
+        if line == b"\r\n":
+            break
+        name, value = line.rstrip().split(b": ", 1)
+        headers[name.lower()] = value
+    verify((headers[b"content-type"], headers[b"connection"], b"content-length" in headers),
+           (b"text/event-stream", b"close", False))
+    return stream
+
+
+def events(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp, contextlib.ExitStack() as stack:
+        root = Path(tmp)
+        for n in [1, 2, 3, 4, 12]:
+            generation(root, n, {f"r{i}": ("core", i, "success", {}) for i in range(n)})
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            with contextlib.ExitStack() as first:
+                live = subscribe(first, port)
+                read_event(live, event_frame(1, 1))
+                publish(root, 2)
+                publish(root, 3)
+                fetch(port, "/refresh", {"generation": 3}, "POST")
+                read_event(live, event_frame(2, 2))
+            replay = subscribe(stack, port, 2)
+            read_event(replay, event_frame(3, 3))
+            current = subscribe(stack, port, 3)
+            read_event(current, b": current\n\n")
+            one_connection(port, [("HEAD", "/generation", {"generation": 3}),
+                                  ("GET", "/generation", {"generation": 3}),
+                                  ("HEAD", "/events", ("GET",))])
+            publish(root, 4)
+            fetch(port, "/prepare", {"generation": 4}, "POST")
+            fetch(port, "/commit", {"generation": 4}, "POST")
+            for stream in [replay, current]:
+                read_event(stream, event_frame(4, 4))
+            publish(root, 12)
+            fetch(port, "/refresh", {"generation": 12}, "POST")
+            stale = subscribe(stack, port, 1)
+            for stream in [replay, current, stale]:
+                read_event(stream, event_frame(12, 12, "reset"))
+        for stream in [replay, current, stale]:
+            verify(stream.read(1), b"")
+
+
+def delta(before, after, filters):
+    def selected(rows):
+        return {k: v for k, v in rows.items()
+                if ("project" not in filters or v[0] == filters["project"])
+                and ("result" not in filters or v[2] == filters["result"])}
+    a, b = selected(before), selected(after)
+    rows = []
+    for key in sorted(a.keys() | b.keys()):
+        if a.get(key) != b.get(key):
+            kind = "added" if key not in a else "removed" if key not in b else "modified"
+            rows.append(dict(id=key, change=kind))
+    return rows
+
+
+def exports(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        old = dict(RUNS)
+        new = dict(old, a=("core", 5, "success", {}), z=("tools", 8, "failure", {}),
+                   r7=("core", 7, "success", dict(old["r7"][3], log=b"abcX!")),
+                   r6=("tools", 7, "failure", old["r6"][3]))
+        del new["r1"]
+        generation(root, 1, old)
+        generation(root, 2, new)
+        long_project = "x"*32
+        third = dict(old, b=(long_project, 1, "success", {}), c=(long_project, 1, "success", {}))
+        generation(root, 3, third)
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            publish(root, 2)
+            fetch(port, "/refresh", {"generation": 2}, "POST")
+            base = "/changes?from=1&to=2"
+            for filters in [{}, {"project": "tools"}, {"result": "success"}, {"project": "none"}]:
+                rows = delta(old, new, filters)
+                prefix = "1.2.{}.{}.".format(filters.get("project", ""), filters.get("result", ""))
+                url = base + "".join(f"&{k}={v}" for k, v in filters.items())
+                cursor = ""
+                remaining = rows[:]
+                while True:
+                    path = url + ("&after="+cursor if cursor else "")
+                    size = 76
+                    fits = []
+                    for n in range(1, len(remaining)+1):
+                        next_id = prefix+remaining[n-1]["id"] if n < len(remaining) else None
+                        value = dict(changes=remaining[:n], next=next_id)
+                        if len(expected(value)[2]) <= size:
+                            fits.append(value)
+                    answer = fits[-1] if remaining else dict(changes=[], next=None)
+                    fetch(port, f"{path}&budget={size}", answer)
+                    remaining = remaining[len(answer["changes"]):]
+                    cursor = answer["next"]
+                    if not cursor:
+                        assert not remaining
+                        break
+            rows = delta(old, new, {})
+            first = dict(changes=rows[:1], next="1.2...a")
+            limit = len(expected(first)[2])
+            fetch(port, f"{base}&budget={limit}", first)
+            fetch(port, f"{base}&budget={limit-1}", 400)
+            fetch(port, base+"&budget=4096", dict(changes=rows, next=None), "HEAD")
+            for suffix in ["", "&budget=0", "&budget=4097", "&budget=80&after=2.1...a",
+                           "&budget=80&project=core&after=1.2...a", "&budget=80&after=1.2...r8"]:
+                fetch(port, base+suffix, 400)
+            fetch(port, base+"&budget=1", 400)
+            fetch(port, "/changes?from=2&to=1&budget=4096",
+                  dict(changes=delta(new, old, {}), next=None))
+            fetch(port, base+"&budget=4096&after=1.2...a", dict(changes=rows[1:], next=None))
+            publish(root, 3)
+            fetch(port, "/refresh", {"generation": 3}, "POST")
+            fetch(port, base+"&budget=76&after=1.2...a", 404)
+            # The final page fits even when a single change plus its cursor does not.
+            filters = {"project": long_project, "result": "success"}
+            both = dict(changes=delta(new, third, filters), next=None)
+            limit = len(expected(both)[2])
+            one = dict(changes=both["changes"][:1], next=f"2.3.{long_project}.success.b")
+            assert len(expected(one)[2]) > limit
+            url = f"/changes?from=2&to=3&project={long_project}&result=success"
+            fetch(port, f"{url}&budget={limit}", both)
+            fetch(port, f"{url}&budget={limit-1}", 400)
+
+
+def three_builds(runs, base, left, right):
+    stores = [runs[k][3] for k in (base, left, right)]
+    items = []
+    for name in sorted(set().union(*stores)):
+        a, b, d = [s.get(name) for s in stores]
+        if a == b == d:
+            change = "unchanged"
+        elif b == d:
+            change = "both"
+        elif a == b:
+            change = "right"
+        elif a == d:
+            change = "left"
+        else:
+            change = "conflict"
+        sizes = [len(x) if x is not None else None for x in (a, b, d)]
+        items.append(dict(name=name, change=change, base=sizes[0], left=sizes[1], right=sizes[2]))
+    return dict(base=base, left=left, right=right, artifacts=items)
+
+
+def triples(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        sets = [
+            {"same": b"\x00", "gone": b"", "prefix": b"a", "line": b"a\r\n",
+             "equal_size": b"a", "empty": b""},
+            {"same": b"\x00", "prefix": b"ab", "line": b"a\r\n",
+             "equal_size": b"b", "added": b"", "empty": b""},
+            {"same": b"\x00", "prefix": b"ab", "line": b"a\n",
+             "equal_size": b"c", "added": b""},
+        ]
+        runs = {key: ("core", n, "success", files) for n, (key, files)
+                in enumerate(zip(["base", "left", "right"], sets))}
+        for i in range(3):
+            runs[f"full{i}"] = ("core", i, "success", {f"a{i}_{j}": b"" for j in range(16)})
+        boundary = ("a"*32, "b"*32, "d"*32)
+        for key in boundary:
+            runs[key] = ("core", 1, "success", {})
+        generation(root, 1, runs)
+        newer = dict(runs, right=("core", 2, "success", sets[1]))
+        generation(root, 2, newer)
+        for width in [1, 2]:
+            publish(root, 1)
+            with server(ir, engine, root, publishing=True, width=width) as port:
+                cases = list(itertools.permutations(["base", "left", "right"]))
+                cases.extend([("base", "base", "base"), ("full0", "full1", "full2")])
+                for a, b, d in cases:
+                    body = f"base={a}&left={b}&right={d}".encode()
+                    fetch(port, "/triple?generation=1", three_builds(runs, a, b, d), "POST", body)
+                body = b"base="+b"a"*32+b"&left="+b"b"*32+b"&right="+b"d"*32
+                assert len(body) == 114
+                fetch(port, "/triple", three_builds(runs, *boundary), "POST", body)
+                fetch(port, "/triple", 404, "POST", b"base=x&left=base&right=left")
+                preflight(port, "/triple", 115)
+                for bad in [b"base=base&right=right", b"base=base&left=left&right=left&right=right",
+                            b"base=latest&right=right&left=left", b"base=a&right=a&left=\xff"]:
+                    fetch(port, "/triple", 400, "POST", bad)
+                fetch(port, "/triple", ("POST",), "HEAD")
+                publish(root, 2)
+                fetch(port, "/refresh", {"generation": 2}, "POST")
+                body = b"base=base&left=left&right=right"
+                ids = ("base", "left", "right")
+                fetch(port, "/triple?generation=1", three_builds(runs, *ids), "POST", body)
+                fetch(port, "/triple", three_builds(newer, *ids), "POST", body)
 
 
 def run(engine, stage):
@@ -642,12 +1003,34 @@ def run(engine, stage):
             idle_stop(ir, engine, root)
             limits(ir, engine)
             byte_limit(ir, engine)
+    if stage >= 5:
+        reloads(ir, engine)
+    if stage >= 6:
+        matcher_control(engine)
+        retained(ir, engine)
+    if stage >= 7:
+        events(ir, engine)
+    if stage >= 8:
+        import check_client
+        check_client.check(sys.modules[__name__], engine)
+    if stage >= 9:
+        import check_cache
+        c = sys.modules[__name__]
+        archive = emit(HERE, function="cached")
+        peer = check_cache.writer_ir(c)
+        check_cache.check(c, engine, archive, peer)
+    if stage >= 10:
+        check_cache.resilience(c, engine, archive, peer)
+    if stage >= 11:
+        exports(ir, engine)
+    if stage >= 12:
+        triples(ir, engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

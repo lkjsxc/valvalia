@@ -1,8 +1,9 @@
 # Run Routes
 
 From the repository root, select a built valvalia compiler. The demo starts
-a private instance, prints three JSON responses and stops it. It needs
-Python 3 and a Linux loopback interface.
+a private archive and Cache Log, prints two build records with hit counts
+and stops both. It needs Python 3, Git with the pinned writer commit,
+tar and Linux loopback.
 
 ```sh
 export VALVALIA_COMPILER="$PWD/target/valvalia"
@@ -15,19 +16,20 @@ To keep the service available to local clients, use the same variables.
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
   --grant output --grant root="$D/fixture" --grant listener=127.0.0.1:0 \
-  --grant clock --grant ready --grant stop --grant scratch
+  --grant clock --grant ready --grant stop --grant scratch --grant threads=2
 ```
 
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 4 to run through snapshots, routing, comparison or
-sustained use. The runner uses a 20-second I/O timeout and a 55-second IR
-emission timeout. These are local test limits.
+stage number from 1 to 12 for snapshots, routing, comparison, publication,
+events, cache checks, change exports and three-way comparison. The runner
+uses a 20-second I/O timeout and a 120-second IR emission timeout. These
+are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 12
 ```
 
 ## Snapshot
@@ -42,10 +44,10 @@ permit dots and non-ASCII characters and are 1–96 UTF-8 bytes, excluding . and
 as whole names. IDs are unique and each run's basenames are unique.
 
 The file for each name is `ID/basename` under the grant. The manifest and declared
-files together can occupy at most 256 KiB across up to 32 runs. The loader reads one
+files together can occupy at most 256 KiB across up to 64 runs. The loader reads one
 regular descriptor per file, verifies exact artifact lengths and checks each mtime
 before and after reading. This assumes stable input and cannot detect a concurrent
-writer restoring mtime. No file is reopened during request handling. Catalog errors
+writer restoring mtime. Ordinary requests read the owned snapshot. Catalog errors
 print a row and operation instead of publishing a port. The runtime acquires the
 listener grant at entry, before application validation.
 
@@ -91,7 +93,7 @@ alongside a correct detail reply. Intermediate IR is reused under
 
 `GET /runs?project=core&result=success&limit=1` combines exact project
 and result matches. `limit` defaults to 32 and accepts 1 through 32.
-Pass the returned `next` as `after=sequence.id` with the same filters.
+Pass the returned `next` as `after` with the same filters.
 The key must exist in the filtered snapshot. The next page starts after
 that record, including any remaining ties. A null next means no rows
 remain. Alternatively `offset` skips zero through the number of matching
@@ -106,9 +108,10 @@ differs at its length. A valid unknown ID returns 404.
 Queries (512 bytes maximum) and POST bodies consist of key=value
 pairs separated by ampersands. Split before percent decoding, with no plus
 substitution. Duplicate or unknown keys, malformed escapes, invalid IDs
-and invalid numbers return 400. Only the listing accepts a query. Only
-comparison and batch accept bodies. Preflight rejects oversized declared
-lengths before waiting for bytes and closes the connection.
+and invalid numbers return 400. See consistent reading for generation
+queries. Only `/compare`, `/triple` and `/batch` accept bodies. Preflight
+rejects oversized declared lengths before waiting for bytes and closes
+the connection.
 
 ## Batch and method handling
 
@@ -145,3 +148,152 @@ global method list. There is no public listener in the demo or tests.
   ceiling. The [HTTP adapter](service.vva) handles effectful binary
   conversion. [The authority control](authority_probe.vva) checks that
   the ceiling follows a trait call to its helper.
+
+## Publication
+
+A flat root starts at generation zero. For live builds atomically replace
+`CURRENT` with a positive canonical decimal usize and LF. It names the
+immutable directory `gN` under the same read grant. Its `generation` file
+must contain those exact bytes. It also contains the catalog and run trees
+above. Never reuse a number for other content, even after restarting.
+Read the active number with GET or HEAD `/generation`.
+
+Send an empty POST to `/refresh` to load and publish a strictly newer build.
+Alternatively POST `/prepare`, then POST `/commit`. Preparation replaces
+any pending candidate. Commit consumes it and checks CURRENT again before
+publication. Each returns JSON with the generation number or 400 on failure.
+Old bytes stay available on failure. The second selector read is the decision
+point. A later replacement needs another refresh. Loading is synchronous.
+Use trusted local publishers and clients only. There is no authentication.
+
+## Consistent reading
+
+The current view and its predecessor each have a 256 KiB input budget
+(512 KiB published, plus up to two 256 KiB candidates, excluding allocation overhead
+and owned replies). The next publication evicts the older one. On live
+roots the `after` value is `generation.project.result.sequence.id` with
+an empty component for each absent filter. Repeat both filter selections
+exactly. The service checks the parsed values and requires that the key
+occur in that filtered view. Tokens are public positions, without signatures.
+An invalid position or filter mismatch gives 400. An expired view gives 404.
+The original flat root uses `sequence.id`.
+
+Pin POST `/compare`, POST `/batch`, a run or an artifact with the single
+query parameter `generation=N`. Unpinned requests choose the current view
+when their complete body arrives. A response owns its bytes through delivery.
+
+## Build feed
+
+GET `/events` sends a close-delimited event stream. Without a cursor it
+reports the current build. Send `Last-Event-ID: N` to replay later builds.
+Each event has the generation as ID and JSON fields `generation` and
+`runs` (the count). A current cursor gets a comment. The server retains
+eight consecutive build summaries and sends a `reset` event with the latest
+summary if it cannot resume. On reset, read the archive again.
+
+A refresh spanning exactly two generation numbers also validates the
+intermediate directory and publishes both in order if complete. Publishers
+must reserve intervening directories for committed immutable builds.
+Missing or invalid intermediates and larger jumps break history. A single
+refresh can thus evict the old view. Summaries can outlive view data.
+Notification checks run every 25 ms. They do no filesystem polling.
+
+## Cache protocol
+
+The ordinary entry still takes only its archive grants. Stage 8 runs
+`client_probe.vva` with `--grant peer=127.0.0.1:PORT --grant clock
+--grant ready --grant output` against a scripted peer supplied by
+[check_client.py](check_client.py). The destination comes solely from
+the Connector grant.
+
+[resp.vva](resp.vva) sends one GET or SET per connection, with UTF-8
+keys of 1–64 bytes and binary values of 0–4096 bytes. It accepts a null
+bulk, a canonical decimal bulk with exact CRLF terminators or SET's
+`+OK`. It rejects malformed or oversized frames. Each step attempts
+one connect, one write or one read of at most 512 bytes. The runtime's
+nonblocking connect may wait up to 100 ms within the fixed overall
+monotonic deadline (one second in the probe). No read or write extends
+that deadline. The probe waits for readiness between steps.
+
+## Optional Cache Log
+
+Use a private, empty store and a separate local Cache Log writer per archive.
+The integration test uses Git to export only the writer source, LICENSE and
+NOTICE at `d11c4e245c7a12caa549cf6f5074abf4c3cdbfc5` under its own
+temporary directory. The writer runs with `--grant listener=127.0.0.1:0
+--grant clock --grant ready --grant out --grant store=PATH`. Supply its
+printed port at startup. Keep the endpoint and files private.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry cached --engine native \
+  --grant output --grant root="$ROOT" --grant listener=127.0.0.1:0 \
+  --grant clock --grant ready --grant stop --grant scratch --grant threads=2 \
+  --grant timer --grant peer="127.0.0.1:$PORT"
+```
+
+Set ROOT to the live archive and PORT to the writer port. Artifact GETs
+use keys `N/ID/basename` with canonical decimal generation N. Neither
+name may contain a slash. Skip generation zero, previous views, HEAD,
+keys over 64 UTF-8 bytes and objects over 4096 bytes. Cache Log holds
+32 keys. A full table, bad response or unreachable writer leaves the owned
+snapshot available.
+
+A request schedules an asynchronous GET. A miss causes SET followed by
+a verifying GET. The three operations share an eight-second deadline.
+A single verified response can serve the next matching request. Check
+both its identity and every byte against the selected object. Discard
+mismatches without overwriting the remote value. A refresh cancels old
+jobs and discards verified bytes. A SET already sent can still complete
+under its old immutable key.
+
+GET `/cache` reports pending operations, verified remote hits, misses,
+acknowledged fills, responses served from verified bytes, conflicts,
+failures, bypasses and cancellations. The ordinary entry returns 404.
+The [cache integration test](check_cache.py) forwards raw frames, inspects both writer
+keys independently and repeats with generation omitted in a scratch copy.
+
+### Failure and recovery
+
+Keep up to three pending jobs. A duplicate key shares its existing work.
+Other requests at capacity immediately use their snapshots. One job takes
+one step per 25 ms event tick in round-robin order. Waiting for a peer to read or
+write never blocks an HTTP request. Establishing a connection may delay
+one turn by up to the connect allowance. A disconnected HTTP client leaves
+at most the bounded cache work for a later request. Refresh and Stop close
+outstanding cache sockets. Restart the writer on the granted port with
+its original store to replay the journal. No service restart is required.
+
+Stage 10 holds replies behind a transparent loopback relay during a
+publication, closes the writer and starts another writer on its journal.
+The unchanged Connector points to the relay throughout. Checks cover
+the pending cap, bypasses, old replies, readiness of another HTTP
+connection, preflight, HEAD followed by GET, binary data, exact key and
+value limits, and shutdown with an outstanding read.
+
+## Change exports
+
+Use GET or HEAD on `/changes?from=1&to=2&budget=256`. The [export](changes.vva)
+compares two retained views in ascending ID order. Optional project and
+result filters apply independently to each side. Removing or adding a
+match yields `removed` or `added`.
+A change in sequence, result, project, file set or any file byte yields
+`modified`. Each page includes the longest prefix that fits the required
+1–4096 byte JSON budget including its continuation or a final null.
+A budget too small for progress gives 400. Repeat the request with
+`&after=FROM.TO.PROJECT.RESULT.ID` from `next`. The budget may change.
+The named ID must be a changed row and both views must still be retained.
+
+## Three-way comparison
+
+For a [three-way comparison](triple.vva), POST `/triple` with
+`base=r6&left=r7&right=r8` (114 bytes maximum).
+Use `?generation=N` for a retained view. The sorted union contains at
+most 48 artifacts. Each item contains three byte lengths with null for
+absence. Compared with the base, changes are `unchanged`, `left`, `right`,
+`both` for identical edits on both sides, and `conflict` for different
+edits. Equality compares all bytes and distinguishes empty from absent.
+
+The two base comparisons run in concrete, host-free `par` arms. Tests
+give Threads widths 1 and 2 and compare both answers with a direct
+three-value Python model. The width grants scheduling permission.
+These checks do not measure concurrent execution.

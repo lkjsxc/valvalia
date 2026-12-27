@@ -13,13 +13,14 @@ pub enum Start {
 }
 
 pub struct Query {
+    pub generation: usize,
     pub filter: Filter,
     pub limit: usize,
     pub start: Start,
 }
 
-fn cursor(field: &Field) -> Result<Cursor, Invalid> {
-    let (number, id) = field.text.split_once('.').ok_or(invalid("cursor", field.offset))?;
+fn cursor(text: &str, field: &Field) -> Result<Cursor, Invalid> {
+    let (number, id) = text.split_once('.').ok_or(invalid("cursor", field.offset))?;
     let sequence = names::number(number).ok_or(invalid("cursor-sequence", field.offset))?;
     if !names::id(id) {
         return Err(invalid("cursor-id", field.offset));
@@ -31,7 +32,7 @@ fn number(field: &Field, operation: &str) -> Result<usize, Invalid> {
     names::number(&field.text).ok_or(invalid(operation, field.offset))
 }
 
-pub fn parse(text: &str) -> Result<Query, Invalid> {
+pub fn parse(text: &str, current: usize) -> Result<Query, Invalid> {
     let mut fields = fields::parse(text)?;
     let filter = predicates::take(&mut fields)?;
     let mut limit = 32usize;
@@ -41,16 +42,24 @@ pub fn parse(text: &str) -> Result<Query, Invalid> {
             return Err(invalid("limit", field.offset));
         }
     }
+    let mut generation = current;
     let start = if let Some(field) = fields.take("after") {
         if fields.take("offset").is_some() {
             return Err(invalid("conflicting-start", field.offset));
         }
-        Start::After(cursor(&field)?)
+        let mut key = field.text.as_str();
+        if current != 0usize {
+            let (id, rest) = key.split_once('.').ok_or(invalid("generation", field.offset))?;
+            generation = names::number(id).ok_or(invalid("generation", field.offset))?;
+            let prefix = format!("{}.", filter.signature);
+            key = rest.strip_prefix(&prefix).ok_or(invalid("filters", field.offset))?;
+        }
+        Start::After(cursor(key, &field)?)
     } else if let Some(field) = fields.take("offset") {
         Start::Offset(number(&field, "offset")?)
     } else {
         Start::Offset(0usize)
     };
     fields.finish()?;
-    Ok(Query { filter, limit, start })
+    Ok(Query { generation, filter, limit, start })
 }

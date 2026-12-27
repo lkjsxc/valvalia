@@ -17,7 +17,7 @@ pub fn record(run: &Run) -> String {
 use crate::pagination::Page;
 use crate::comparison::{Comparison, Change, Difference};
 
-pub fn list(page: &Page) -> String {
+pub fn list(page: &Page, generation: usize, filters: &str) -> String {
     let mut out = String::from("{\"runs\":[");
     let mut comma = "";
     for run in &page.rows {
@@ -26,8 +26,9 @@ pub fn list(page: &Page) -> String {
         comma = ",";
     }
     out.push_str("],\"next\":");
+    let prefix = if generation == 0usize { String::new() } else { format!("{generation}.{filters}.") };
     match &page.next {
-        Some(cursor) => out.push_str(&format!("\"{}.{}\"", cursor.sequence, cursor.id)),
+        Some(cursor) => out.push_str(&format!("\"{prefix}{}.{}\"", cursor.sequence, cursor.id)),
         None => out.push_str("null"),
     }
     out.push('}');
