@@ -705,10 +705,38 @@ def peer_check(ir, bad, peer, engine, case):
                 apply_editor(peer, engine, work, wrong, log, result, changed)
 
 
+def filter_header(include, exclude, mode=b"filter"):
+    def fields(items):
+        return b"%d\n" % len(items) + b"".join(item + b"\n" for item in items)
+    return mode + b"\n" + fields(include) + fields(exclude)
+
+
+def filter_cases():
+    files = {"a/one.log": b"ab", "a/old.log": b"b", "b/one.log": b"ac\n",
+             "a/x.vva": b"ab\n", "a/b/x.log": b"ab", "q?": b"ab"}
+    fixtures = [
+        ([], [], list(files)),
+        ([b"*.log", b"a/*"], [b"*old*", b"b/*"], ["a/one.log", "a/x.vva", "a/b/x.log"]),
+        ([b"a/???.log"], [b"a/one.log"], ["a/old.log", "a/b/x.log"]),
+        ([rb"q\?"], [], ["q?"]),
+        ([], [b"*"], []),
+        ([b"*"] * 16, [b"*.log"], ["q?", "a/x.vva"]),
+    ]
+    for include, exclude, names in fixtures:
+        data = filter_header(include, exclude) + pattern_file(TIE).split(b"\n", 1)[1]
+        selected = {name: files[name] for name in names}
+        yield files, data, 2, set_answer(selected, TIE)
+    data = filter_header([], [b"skip"]) + pattern_file(TIE).split(b"\n", 1)[1]
+    yield {"skip": b"\xff" * 262145}, data, 1, set_answer({}, TIE)
+    yield {"skip": None}, data, 1, b"E:entry:1\n"
+    yield files, b"filter\n17\n", 1, b"E:globs:17\n"
+    yield files, filter_header([b"a\\"], []), 1, b"E:glob:1\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -727,6 +755,8 @@ def main():
     sets = list(rule_cases()) if args.through >= 7 else []
     if args.through >= 9:
         sets.extend(capture_cases())
+    if args.through >= 11:
+        sets.extend(filter_cases())
     if sets:
         total += len(sets) + 6
     trees = list(directories()) if args.through >= 5 else []

@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 10
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 11
 done
 ```
 
@@ -302,3 +302,18 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/examples/programs/piecete
     --grant input --grant out <"$work/script"
 cat "$work/dest/edited"
 ```
+
+## File filters
+
+The filter operation reads an include list, then an exclude list, then
+the same cache, chunk, count and declaration fields as capture. Each list
+starts with its decimal count (0–16), followed by that many LF-terminated
+byte globs (up to 256 bytes each). Match the full relative path. A star
+matches any number of bytes and a question mark matches one, including
+slashes. Backslash quotes the next byte. Case is significant.
+
+Any exclude wins. With no includes, accept all remaining files. Otherwise
+require at least one include. Walk all directories and check entry kinds
+before filtering. Only accepted regular files consume the read budget.
+Stage 11 checks order, overlap, escaped wildcards, refusal of an excluded
+link and skipping an oversized excluded file.

@@ -1,5 +1,6 @@
 // A held tree owns the exact bytes read through each regular descriptor.
 // list() already owns all the names in one directory before we can count them.
+use crate::paths::Filter;
 use crate::diagnostics::{Fault, fault};
 
 pub const PATH: usize = 256;
@@ -57,7 +58,7 @@ fn order(names: &mut Vec<Vec<u8>>) {
 }
 
 impl Snapshot {
-    fn visit(&mut self, dir: &mut ReadDirectory, prefix: &[u8], depth: usize) -> Result<(), Fault> {
+    fn visit(&mut self, dir: &mut ReadDirectory, prefix: &[u8], depth: usize, filter: &Filter) -> Result<(), Fault> {
         let mut names = match dir.list() {
             Ok(items) => items,
             Err(_) => return Err(fault("list", self.entries)),
@@ -85,12 +86,15 @@ impl Snapshot {
                     return Err(fault("depth", DEPTH));
                 }
                 path.push(b'/');
-                self.visit(&mut child, &path, depth + 1)?;
+                self.visit(&mut child, &path, depth + 1, filter)?;
             } else {
                 let mut file = match dir.open(local) {
                     Ok(file) => file,
                     Err(_) => return Err(fault("entry", self.entries)),
                 };
+                if !filter.accepts(&path) {
+                    continue;
+                }
                 let bytes = read(&mut file, TOTAL - self.bytes)?;
                 self.bytes += bytes.len();
                 self.files.push(Source { name: path, bytes });
@@ -100,9 +104,9 @@ impl Snapshot {
     }
 }
 
-pub fn hold(root: &mut ReadDirectory) -> Result<Snapshot, Fault> {
+pub fn hold(root: &mut ReadDirectory, filter: &Filter) -> Result<Snapshot, Fault> {
     let mut tree = Snapshot { files: Vec::new(), entries: 0, bytes: 0 };
-    tree.visit(root, b"", 0)?;
+    tree.visit(root, b"", 0, filter)?;
     // A sibling "a-" precedes "a/file", even though "a" precedes "a-".
     for i in 1..tree.files.len() {
         let mut j = i;

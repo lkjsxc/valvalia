@@ -8,6 +8,7 @@ mod rules;
 mod history;
 mod expand;
 mod piece;
+mod paths;
 mod many;
 mod winners;
 mod diagnostics;
@@ -60,10 +61,12 @@ fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(
     if &mode[..] == b"piece" {
         return piece::send(root, src, out);
     }
-    let capture = &mode[..] == b"capture";
+    let filtered = &mode[..] == b"filter";
+    let filter = if filtered { paths::read(src)? } else { paths::all() };
+    let capture = filtered || &mode[..] == b"capture";
     if capture || &mode[..] == b"set" {
         let plan = rules::read(src, capture)?;
-        let held = snapshot::hold(root)?;
+        let held = snapshot::hold(root, &filter)?;
         rules::names(out, &plan);
         for file in &held.files {
             header(out, file);
@@ -75,7 +78,7 @@ fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(
         return Err(fault("mode", 0));
     }
     let machine = graph::compile(&cursor::pattern(src)?)?;
-    let held = snapshot::hold(root)?;
+    let held = snapshot::hold(root, &filter)?;
     for file in &held.files {
         header(out, file);
         search(out, file, &machine)?;
