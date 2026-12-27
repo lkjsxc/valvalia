@@ -1,0 +1,64 @@
+// expect: value 0
+// witness: {}
+// `last`, `count` and `nth` of a Peekable drop the item already looked at after those
+// behind it. An adapter in between passes the call on only where Rust's does.
+use std::cell::Cell;
+struct Mark<'a>(usize, &'a Cell<usize>);
+impl<'a> Drop for Mark<'a> { fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); } }
+fn marks<'a>(log: &'a Cell<usize>) -> [Mark<'a>; 4] { [Mark(1, log), Mark(2, log), Mark(3, log), Mark(4, log)] }
+fn peeked<'a>(log: &'a Cell<usize>) -> impl Iterator<Item = Mark<'a>> + 'a {
+    let mut items = marks(log).into_iter().peekable();
+    let _ = items.peek();
+    items
+}
+// The zero stands for the return: the item given back is dropped after it.
+fn last<I: Iterator>(log: &Cell<usize>, items: I) -> usize {
+    log.set(0);
+    let found = items.last();
+    log.set(log.get() * 10);
+    drop(found);
+    log.get()
+}
+fn count<I: Iterator>(log: &Cell<usize>, items: I) -> usize {
+    log.set(0);
+    let count = items.count();
+    log.get() * 10 + count
+}
+fn nth<I: Iterator>(log: &Cell<usize>, items: I, index: usize) -> usize {
+    let mut items = items;
+    log.set(0);
+    let found = items.nth(index);
+    log.set(log.get() * 10);
+    drop(found);
+    log.get()
+}
+
+pub fn probe() -> usize {
+    let cell = Cell::new(0usize);
+    let log = &cell;
+    if last(log, peeked(log)) != 23104 { return 1; }
+    if count(log, peeked(log)) != 23414 { return 2; }
+    if nth(log, peeked(log), 0) != 1 { return 3; }
+    if nth(log, peeked(log), 2) != 2103 { return 4; }
+    if nth(log, peeked(log), 9) != 23410 { return 5; }
+    if last(log, peeked(log).take(1)) != 23401 { return 6; }
+    if count(log, peeked(log).enumerate()) != 23414 { return 7; }
+    if last(log, peeked(log).enumerate()) != 12304 { return 8; }
+    if nth(log, peeked(log).enumerate(), 2) != 2103 { return 9; }
+    if count(log, peeked(log).skip(2)) != 12342 { return 10; }
+    if nth(log, peeked(log).skip(2), 0) != 2103 { return 11; }
+    if last(log, peeked(log).skip(3)) != 21304 { return 12; }
+    if count(log, peeked(log).take(3)) != 12343 { return 13; }
+    if nth(log, peeked(log).take(3), 9) != 2130 { return 14; }
+    if last(log, peeked(log).fuse()) != 23104 { return 15; }
+    if count(log, peeked(log).map(|mark| mark)) != 12344 { return 16; }
+    // `chain` keeps the last item of its left side until the right side has ended.
+    if last(log, marks(log).into_iter().chain(marks(log))) != 123123404 { return 17; }
+    let mut right = marks(log).into_iter().peekable();
+    let _ = right.peek();
+    if count(log, peeked(log).chain(right)) != 234123418 { return 18; }
+    let mut right = marks(log).into_iter().peekable();
+    let _ = right.peek();
+    if nth(log, marks(log).into_iter().chain(right), 6) != 12342103 { return 19; }
+    0
+}
