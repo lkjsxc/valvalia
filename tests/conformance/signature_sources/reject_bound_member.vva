@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The bound makes T the item of I, so the result keeps the items lent.
+fn last<I: IntoIterator<Item = T>, T>(items: I, other: T) -> T { other }
+pub fn probe() -> usize {
+    let a = String::from("abc");
+    let kept: &str;
+    { let b = String::from("de"); kept = last(vec![b.as_str()], a.as_str()); }
+    kept.len()
+}

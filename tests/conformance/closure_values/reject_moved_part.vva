@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The second pair has the views in the other order, so the first part of a popped pair
+// can be `near`.
+pub fn probe() -> usize {
+    let far = 3usize;
+    let result;
+    {
+        let near = 2usize;
+        let pop = |x| { let mut all = vec![(x, &near)]; all.push((&near, x)); all.pop().unwrap().0 };
+        result = pop(&far);
+    }
+    *result
+}

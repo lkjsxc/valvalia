@@ -1,0 +1,15 @@
+// expect: value 21
+// witness: {}
+// What the closure reads beside its result does not stay lent.
+pub fn probe() -> usize {
+    let v = vec![1usize, 2];
+    let kept: &usize;
+    let most: &usize;
+    {
+        let w = 7usize;
+        let pick = |x| { let r = &w; let n = *r; let y = x; if n > 3 { y } else { y } };
+        kept = pick(&v[0]);
+        most = v.iter().fold(&v[0], |a, x| { let mut m = a; if *x > *m && *x < w { m = x; } m });
+    }
+    *kept + 10 * *most
+}

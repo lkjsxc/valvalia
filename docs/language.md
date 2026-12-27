@@ -2447,6 +2447,10 @@ A generic result borrows from every argument whose region it shares, whatever th
 [keeps `w` borrowed too](../tests/conformance/signature_sources/reject_iterator.vva), so an edit inside the body cannot break a
 caller. An argument [with a region of its own](../tests/conformance/signature_sources/values.vva) can end first. For a member such as
 `G::Out` the implementation [decides which regions are shared](../tests/conformance/signature_sources/reject_member.vva).
+A bound with a lifetime counts too: `A: Pick<'a, Out = &'b str>` makes `A::Out`
+[borrow from the inputs of both](../tests/conformance/signature_sources/reject_bound_lifetime.vva), and `I: IntoIterator<Item = T>` ties
+[a result of type `T` to `I`](../tests/conformance/signature_sources/reject_bound_member.vva), from which
+[it can come as well](../tests/conformance/signature_sources/bound_lifetimes.vva).
 A record that the call [moves whole](../tests/conformance/member_regions/whole.vva) keeps each of its views in its place, so
 one view of it does not hold the owner of another, also where Rust
 [refuses that](../tests/conformance/member_regions/field_order.vva). A record that the implementation
@@ -2465,7 +2469,8 @@ A [different lifetime](../tests/conformance/signature_sources/reject_member_life
 still needs its own source.
 This does not reach every signature yet. An exclusive result does not keep a shared argument of its region borrowed, and a
 member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from what
-the body returns. Rust refuses more callers there.
+the body returns. An exclusive reference borrowed for its own lifetime, as in `fn f<'x>(b: &'x mut &'x mut i64)`, can be used
+again after the call. Rust refuses more callers there.
 
 A recursive type can give the next node its lifetimes [in the other order](../tests/conformance/exchanged_regions/values.vva).
 The checker does not tell its nodes apart. A function that keeps the two lifetimes separate can read
@@ -2474,6 +2479,9 @@ such a value, but it cannot [store](../tests/conformance/exchanged_regions/rejec
 [move](../tests/conformance/exchanged_regions/reject_closure.vva) a view under either of them, even where Rust accepts it.
 A generic function can return the [whole value](../tests/conformance/result_regions/exchanged.vva), but
 [not one of its nodes](../tests/conformance/result_regions/reject_exchanged.vva).
+
+A local of a closure has one lifetime for every view that it ever holds. A result that comes from
+it [keeps all of them borrowed](../tests/conformance/closure_values/reject_local_history.vva), as in Rust.
 
 A fixed closure input cannot satisfy a fresh higher-ranked input.
 On a function type parameter, `F: for<'a> Fn(&'a T) -> U` accepts one named

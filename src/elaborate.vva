@@ -958,6 +958,7 @@ fn elaborate_definitions(
     *structural = semantic::finish(&mut c);
     let inherited = spec_discharge::inherited_returns(&c);
     c.propagate_stores();
+    c.tie_closure_results();
     let promises = c.static_promises();
     problems.extend_from_slice(&c.exchanged_moves());
     problems.extend_from_slice(&c.hidden_moves());
