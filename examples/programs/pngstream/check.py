@@ -2480,6 +2480,67 @@ def seam_controls(run):
     yield "overlap"
 
 
+def measure_child(cmd, data=b""):
+    import signal
+    import time
+    with tempfile.TemporaryFile(dir=BUILD) as src, tempfile.TemporaryFile(dir=BUILD) as dest:
+        src.write(data)
+        src.seek(0)
+        def expired(*_):
+            raise TimeoutError(cmd)
+        before = time.perf_counter_ns()
+        with subprocess.Popen(cmd, stdin=src, stdout=dest) as child:
+            handler = signal.signal(signal.SIGALRM, expired)
+            try:
+                signal.alarm(120)
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                seconds = (time.perf_counter_ns()-before)/1e9
+                assert child.returncode == 0, cmd
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, handler)
+                if child.returncode is None:
+                    child.kill()
+                    child.wait()
+        dest.seek(0)
+        return dest.read(), seconds, usage.ru_maxrss
+
+
+def scale(run):
+    import random
+    rng = random.Random(29)
+    grants = [x for g in GRANTS for x in ("--grant", g)]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        ir = Path(tmp)/"live.vvair"
+        _, seconds, peak = measure_child([run.compiler, "ir", HERE/"stream.vva", "-o", ir])
+        print("stream IR", seconds, peak)
+        cmd = [run.compiler, "run", ir, "--engine", run.engine, *grants, "--"]
+        if run.engine == "native":
+            exe = Path(tmp)/"live"
+            _, seconds, peak = measure_child([run.compiler, "build", ir, "--no-store", "-o", exe, *grants])
+            print("stream ELF", seconds, peak)
+            cmd = [exe]
+        tile = bytes(rng.randrange(3) for _ in range(13*4))
+        before = chunk(b"PLTE", RGB)+chunk(b"tRNS", ALPHA)
+        palette = [RGB[3*i:3*i+3]+bytes([a]) for i, a in enumerate(ALPHA+b"\xff")]
+        for multiple in (1, 10):
+            indices = tile*multiple
+            h = multiple*4
+            samples = b"".join(pack_row(indices[x:x+13], 2) for x in range(0, len(indices), 13))
+            rows = force(samples, 4, 1, [0, 1, 2, 4]*multiple)
+            png = source(13, h, 3, 2, rows, before)
+            expected = b"".join(palette[i] for i in indices)
+            with Image.open(io.BytesIO(png)) as src:
+                assert src.tobytes() == indices and src.convert("RGBA").tobytes() == expected
+            print("scale", h, len(indices), len(png), len(rows), len(expected), expected.hex())
+            for trial in range(4):
+                actual, seconds, peak = measure_child(cmd, png)
+                assert actual == expected
+                print("run", h, trial, seconds, peak)
+            yield str(h)
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2536,7 +2597,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (row_loans, 4),
           (scheduled, 1),
           (batches, 2),
-          (seams, 2)]
+          (seams, 2),
+          (scale, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

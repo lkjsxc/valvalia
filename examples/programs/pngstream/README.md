@@ -544,3 +544,10 @@ the output. Width two also runs a repeated native child for task sampling.
 The mutation omits the preceding row only when writing an Up residual at
 the split. Pillow must reconstruct 181,5,161,7,141 there instead of
 91,3,81,4,71. The tied all-zero row still selects None and decodes exactly.
+
+Stage 50 repeats a seed-29 tile of four 13-pixel rows ten times. The
+2-bit indices, PLTE, partial tRNS, padding and filter cycle stay fixed.
+The driver records the complete RGBA answer, sizes, elapsed seconds and
+Linux wait4 peak KiB. Trial zero warms each size. The interpreter reads
+IR, the native route runs a fresh executable. Both include process
+startup and file I/O. IR and native builds have separate records.

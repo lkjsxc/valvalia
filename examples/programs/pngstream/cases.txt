@@ -433,3 +433,5 @@ seams 1
 seams 2
 seam_controls up
 seam_controls overlap
+scale 4
+scale 40
