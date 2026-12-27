@@ -1589,6 +1589,34 @@ def bundles(run):
         yield "short final member"
 
 
+def compressed_text(run):
+    body = [zlib.compress(b"\0abc")]
+    def picture(payload):
+        return fixture(1, 1, 2, body, chunk(b"zTXt", payload))
+
+    for value in (b"", b"caf\xe9", b"a"*1024):
+        stream = zlib.compress(value)
+        png = picture(b"Title\0\0"+stream)
+        assert run(png, "metadata") == records([(b"tEXt", b"Title\0"+inflate_exact(stream))])
+        with Image.open(io.BytesIO(png)) as im:
+            im.load()
+            assert im.text["Title"].encode("latin1") == value
+        yield f"bounded zTXt {len(value)}"
+    good = zlib.compress(b"message")
+    for payload, error in [(b"k\0", "text.method 33"), (b"k\0\1"+good, "text.method 33"),
+                           (b"k\0\0"+zlib.compress(b"x"*1025), "text.excess 1024"),
+                           (b"k\0\0"+zlib.compress(b"x\0x"), "text.value 33"),
+                           (b"k\0\0"+bytes(2049), "text.compressed 33"),
+                           (b"k\0\0"+good[:-1]+bytes([good[-1]^1]), f"zlib.adler {len(good)-4}"),
+                           (b"k\0\0"+good+b"!", f"deflate.trailing {len(good)-4}")]:
+        run(picture(payload), "metadata", error=error)
+        yield error
+    head = chunk(b"tEXt", b"k\0other")
+    png = fixture(1, 1, 2, body, head+chunk(b"zTXt", b"k\0\0"+good))
+    run(png, "metadata", error=f"text.duplicate {33+len(head)}")
+    yield "duplicate keyword across text encodings"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1601,7 +1629,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (metadata, 16),
           (spool, 8),
           (atomic, 10),
-          (bundles, 6)]
+          (bundles, 6),
+          (compressed_text, 11)]
 
 
 def main():

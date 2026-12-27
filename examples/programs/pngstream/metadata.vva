@@ -24,6 +24,27 @@ fn keyword(name: &[u8]) -> bool {
 }
 
 impl Text {
+    fn compressed(&mut self, payload: &[u8], at: usize, out: &mut Vec<u8>) -> Result<(), Error> {
+        let mut end = 0;
+        while end < payload.len() && payload[end] != 0 {
+            end += 1;
+        }
+        if end == payload.len() || !keyword(&payload[..end]) {
+            return Err(fail("text.keyword", at));
+        }
+        if end + 1 == payload.len() || payload[end+1] != 0 {
+            return Err(fail("text.method", at));
+        }
+        let stream = &payload[end+2..];
+        if stream.len() > 2048 {
+            return Err(fail("text.compressed", at));
+        }
+        let value = crate::zlib::limited(stream, MAX_VALUE)?;
+        let mut plain = payload[..end+1].to_vec();
+        plain.extend_from_slice(&value);
+        self.add(&plain, at, out)
+    }
+
     fn add(&mut self, payload: &[u8], at: usize, out: &mut Vec<u8>) -> Result<(), Error> {
         let mut end = 0;
         while end < payload.len() && payload[end] != 0 {
@@ -72,7 +93,9 @@ pub fn read(input: &[u8]) -> Result<Vec<u8>, Error> {
             text.add(payload, span.offset, &mut out)?;
         } else if name == b"pHYs" {
             record(&mut out, name, payload);
-        } else if name == b"iTXt" || name == b"zTXt" {
+        } else if name == b"zTXt" {
+            text.compressed(payload, span.offset, &mut out)?;
+        } else if name == b"iTXt" {
             return Err(fail("text.encoding", span.offset));
         }
     }

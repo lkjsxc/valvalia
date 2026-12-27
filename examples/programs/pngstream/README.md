@@ -265,8 +265,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 22 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 22 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 23 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 23 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -307,7 +307,10 @@ big-endian u32 densities and unit 0 (unspecified) or 1 (metres). tEXt can
 precede or follow IDAT. At most 16 distinct, case-sensitive keywords use
 1..79 printable Latin-1 bytes without leading, trailing or repeated spaces.
 A NUL separates each keyword from up to 1,024 non-NUL Latin-1 bytes.
-Repeated keywords, iTXt and zTXt fail this command. The live entry
+Repeated keywords and iTXt fail this command. Stage 23 accepts zTXt
+method zero with at most 2,048 zlib bytes and a separate 1,024-byte
+inflation limit. It emits the equivalent tEXt record. Compressed errors
+use offsets within the zlib stream. The live entry
 still refuses pHYs. Repacking drops metadata.
 
 ## Private staging
