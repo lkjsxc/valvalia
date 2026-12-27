@@ -6,7 +6,14 @@ use crate::linker::Action;
 use crate::states::Frontier;
 
 // One bit per (input boundary, instruction), including the EOF boundary.
-// 4097 rows of at most 32 u64 words each. Each cell can enter a queue once.
+// Each cell can enter a queue once. The reverse edges and the two work
+// queues are separately bounded by the machine's 2048-state ceiling.
+pub const NORMAL: usize = 1048576;
+
+pub fn required(states: usize, length: usize) -> usize {
+    (length + 1) * ((states + 63) / 64) * 8
+}
+
 pub struct Future {
     words: Vec<u64>,
     stride: usize,
@@ -96,7 +103,7 @@ impl Pass {
                     self.future.enqueue(at, source, &mut self.here);
                 }
             }
-            Action::Jump | Action::Fork => self.future.enqueue(at, source, &mut self.here),
+            Action::Jump | Action::Open(_) | Action::Close(_) | Action::Fork => self.future.enqueue(at, source, &mut self.here),
             Action::Accept => unreachable!(),
         }
     }

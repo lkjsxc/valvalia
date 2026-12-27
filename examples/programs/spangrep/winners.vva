@@ -1,0 +1,64 @@
+use crate::collector::{Record, Sink};
+
+#[derive(Clone, Copy)]
+pub struct Range {
+    pub id: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub struct Memory {
+    pub spans: Vec<Range>,
+}
+
+impl Sink<usize> for Memory {
+    fn push(&mut self, item: &Record) -> usize {
+        self.spans.push(Range {
+            id: item.id, start: item.start, end: item.start + item.bytes.len(),
+        });
+        item.bytes.len()
+    }
+}
+
+fn precedes(a: Range, b: Range) -> bool {
+    if a.start != b.start {
+        return a.start < b.start;
+    }
+    if a.end != b.end {
+        return a.end > b.end;
+    }
+    a.id < b.id
+}
+
+// The heads of the per-pattern grep streams are the only candidates.
+// Discard overlaps lazily, advancing each cursor at most once per span.
+pub fn choose(lists: &[Memory]) -> Vec<Range> {
+    let mut heads = vec![0usize; lists.len()];
+    let mut chosen = Vec::new();
+    let mut cursor = 0;
+    loop {
+        let mut best: Option<Range> = None;
+        for i in 0..lists.len() {
+            let spans = &lists[i].spans;
+            while heads[i] < spans.len() && spans[heads[i]].start < cursor {
+                heads[i] += 1;
+            }
+            if heads[i] < spans.len() {
+                let candidate = spans[heads[i]];
+                if let Some(old) = best {
+                    if !precedes(candidate, old) {
+                        continue;
+                    }
+                }
+                best = Some(candidate);
+            }
+        }
+        match best {
+            Some(hit) => {
+                chosen.push(hit);
+                cursor = hit.end;
+            }
+            None => return chosen,
+        }
+    }
+}

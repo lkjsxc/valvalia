@@ -4,9 +4,9 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 
 ```sh
 p=examples/programs/spangrep
-{ printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
+{ printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 4
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 13
 done
 ```
 
@@ -19,7 +19,7 @@ at 1 and half-open byte offsets start at 0 in the log, including earlier LF.
 
 The pattern accepts concatenated literal bytes, escaped metacharacters, dot,
 positive and negated brackets and ascending ranges. Limit patterns to 256 bytes
-and lines to 4096 bytes before LF. For multiple searches send `cases` LF,
+and lines to 16384 bytes before LF. For multiple searches send `cases` LF,
 then for each search the decimal byte length of the log and the pattern as
 two LF-terminated lines followed by exactly that many log bytes. End with an
 empty length line.
@@ -28,18 +28,19 @@ empty length line.
 
 A branch is a sequence of atoms. Separate branches by `|`, and group
 branches with parentheses. Empty branches are allowed. Quantify one atom
-or group with `?`, `*`, `+` or `{m,n}`, with both decimal bounds present
-and 0 ≤ m ≤ n ≤ 16. Only an outer branch can start with `^` or end with
+or group with `?`, `*`, `+` or `{m}`, `{m,}`, `{m,n}` with decimal bounds
+from 0 through 16 and m ≤ n when both are given. Only an outer branch
+can start with `^` or end with
 `$`. For example, `^a|b$` anchors each branch separately. Use
 `^(a|b)$` to anchor both ends. A zero-width match selects a line and emits
 no span. At each earliest start keep the greatest accepting end across
 all alternatives, then resume there after a nonempty match.
 
-Escape one of `.^$*+?()[]{}|\` with a backslash for a literal.
+Escape a backslash or one of `.^$*+?()[]{}|` with a backslash for a literal.
 In brackets a leading caret negates, an initial closing bracket represents
 itself and a hyphen is literal at either edge. Brackets exclude backslashes,
-nested opening brackets and hyphen range endpoints. There are no captures,
-backreferences, locale classes or multiline expressions.
+ordinary nested opening brackets and hyphen range endpoints.
+Patterns have no backreferences or multiline expressions.
 
 Nesting stops at 16 groups and the expanded graph at 2048 states including
 accept. The postorder syntax tree gives a capped expansion count and minimum
@@ -58,14 +59,14 @@ backslash. Other escapes fail. Both write just the rewritten log with its
 original LF bytes. Earlier output may already have been written on error.
 
 ```sh
-printf 'template\na|aa\n<&>\naaa\n\naa' | "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine interpreter --grant input --grant out --grant threads=1
+printf 'template\na|aa\n<&>\naaa\n\naa' | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine interpreter --grant input --grant out --grant threads=1
 ```
 
 For deterministic split checks the `frames` driver takes an LF-terminated
 length and a decimal split offset on the next line, then an ordinary request
 including mode and exactly that many log bytes. It passes two borrowed
 pieces to the same line reader. End the sequence with an empty length line.
-This driver limits each log to 8192 bytes. Responses concatenate in request
+This driver limits each log to 32768 bytes. Responses concatenate in request
 order without separators. Ordinary streams have no overall log size field.
 
 ## Reuse and batch execution
@@ -79,9 +80,10 @@ it is the last byte of this line. A hash collision requires full equality.
 Acceptance before the byte is handled separately.
 
 After more than two line lengths of forward steps, the next attempted
-start builds a temporary reverse index. One bit per state at each byte
-boundary records whether any path from there reaches an accept. The
-reverse walk honors both anchors and uses the same class predicates.
+start builds a temporary reverse index when the budget allows.
+One bit per state at each byte boundary records whether a path leads to
+acceptance. The reverse walk honors both anchors and uses the same class
+predicates.
 It can rule out attempts and continuations. Forward search still decides
 the longest accepting end.
 
@@ -96,7 +98,7 @@ The `batch` header has five LF-terminated fields in order.
 Then send the log to EOF. For example, from the repository root run
 
 ```sh
-{ printf 'batch\na|aa\n[a-z]+$\n32\n[&]\n'; cat examples/programs/spangrep/demo.log; } | "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine native --grant input --grant out --grant threads=2
+{ printf 'batch\na|aa\n[a-z]+$\n32\n[&]\n'; cat examples/programs/spangrep/demo.log; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine native --grant input --grant out --grant threads=2
 ```
 
 Blocks hold up to eight lines. Each line produces records for pattern 1
@@ -117,7 +119,7 @@ log allows the next frame to run.
 
 ## Implementation and checks
 
-The only grants are stdin (`input`), stdout (`out`) and `threads` with a
+The stream entry uses stdin (`input`), stdout (`out`) and `threads` with a
 positive width. [Paired calls](../../../docs/language.md#paired-calls) use
 two concrete scans of the same frozen block. Each scan owns its cache and
 returns a vector of per-line results with nested vectors of borrowed byte
@@ -139,6 +141,15 @@ zero through four over a and b. Each stage includes the previous stages.
 | 2 | Expressions, limits, first-end mutant and arena controls |
 | 3 | Fragment boundaries, extraction, counting and replacement |
 | 4 | Cache counters, reverse pass, line and frame limits, ordered paired output at widths 1 and 2 |
+| 5 | Sorted directories, binary framing, quotas and refusal of links |
+| 6 | Long lines, split inputs and reverse index fallback |
+| 7 | Pattern sets, overlapping edits, tie mutant and authority control |
+| 8 | ASCII bracket classes, exact counts and unbounded repetition |
+| 9 | Numbered capture histories and replacement references |
+| 10 | Piece Text scripts, saved bytes, tie mutant and undo |
+| 11 | Include and exclude precedence |
+| 12 | Held pages and replay at widths 1 and 2 |
+| 13 | Directory export, sibling names and late refusal |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -146,3 +157,221 @@ oracle requires [0,2) with the same selected line. The
 [arena twin](brand.vva) runs the product linker, then a one-argument change
 in scratch must get `E_BRAND` for a foreign destination. The compiler checks
 arena provenance. Selecting the longest end remains a matching rule.
+
+## Directory search
+
+The separate [directory entry](forest.vva) adds the read-only grant
+`root`. Give it a stable tree of regular ASCII files with UTF-8 names.
+
+```sh
+p=examples/programs/spangrep
+printf 'tree\na.\n' | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native --grant root="$p/sample" --grant input --grant out --grant threads=1
+```
+
+The two input lines are the operation and expression. Files come in unsigned
+byte order of full relative paths. Each starts with `F:length:path` and LF.
+Read the exact byte length, even across LF. Each file restarts line numbers
+at 1 and offsets at 0, with the usual S and C records. Match records use
+`M:line:start:end:length:bytes` and LF, counting bytes from the final colon.
+The walker checks at most 128 entries (including directories), 8 nested
+directories, 256 path bytes and 262144 retained file bytes. Each list call
+allocates the names of one directory before the entry check. Reading probes
+one extra byte at the quota. An inaccessible or nonregular entry including
+a link stops the walk with its one-based sorted depth-first entry number.
+All file reads finish before scanning. Content errors may follow prior output.
+Stage 5 checks sibling order, framing, quotas, refusals and GNU grep per file.
+
+## Chunk and reverse budgets
+
+Stage 6 reads each record into a chain of 1024-byte chunks, freezing once
+at LF or EOF for contiguous borrowed slices. During this copy both stores
+can be live. The line limit is independent of the chunk width. A reverse
+index uses 8 × (length + 1) × ceil(states / 64) payload bytes. The default
+budget per search is 1048576. The incoming edges and work queues are
+bounded separately by the graph limit. An oversized table is skipped
+before allocation. Forward search alone can take quadratic time.
+
+The stdin operation "tune" takes the same fields as stats, followed by two
+decimal lines for chunk width (1 through 16384) and reverse byte budget
+(0 through 9999999999). Zero disables indexing. Its output follows stats.
+
+## Ordered pattern files
+
+Run the [sample declarations](rules.txt) over the example tree.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native --grant root="$p/sample" --grant input --grant out --grant threads=2 <"$p/rules.txt"
+```
+
+Use an LF-terminated field for each item. Send `set`, cache size per
+expression (0–128), chunk width, expression count (1–16), then triples
+of unique name (1–32 bytes), pattern and literal replacement (0–256 bytes).
+All declarations compile before any search output. A repeated pattern with another
+name has its own cache. IDs start at 1 in declaration order.
+
+- `N:id:length:name` precedes the files. Each F record starts a file.
+- In line then ID order, `S:id:line` signals selection. Every nonempty hit
+  follows as `M:id:line:start:end:length:bytes`.
+- Each line ends with zero or more `W:id:start:end:length:replacement`
+  records in snapshot order. Merge the independent nonoverlapping grep
+  streams by earliest start, greatest end, then lowest ID. Discard hits
+  overlapping a winner. No zero-width edit is produced.
+- `T:id:selected-lines:matches:matched-bytes` ends each file for each ID.
+
+Two concrete calls divide the expressions over a frozen eight-line block.
+The generic [collector](collector.vva) sends borrowed records to an
+in-memory sink after the join. Stage 7 also checks the [writer twin](authority.vva)
+and reverses only the ID tie in scratch. Widths 1 and 2 test deterministic
+results. A Threads grant permits scheduling and gives no evidence of overlap.
+
+## C-locale expressions
+
+Stage 8 supports the twelve ASCII classes inside brackets, for example
+[[:digit:]] and [^[:alnum:]_]. The names are alnum, alpha, blank, cntrl,
+digit, graph, lower, print, punct, space, upper and xdigit. They may mix
+with literal bytes and ranges but cannot serve as range endpoints. An
+unknown name reports class-name at its first byte. A missing inner
+terminator reports class-end at the nested opening bracket.
+
+An exact count repeats its operand that many times. Omitting the upper
+bound after a comma allows more repetitions. A zero exact count compiles
+to a jump. For an unbounded positive count, only the last required copy
+loops. Expansion accounting precedes graph allocation. Nullable bodies
+can loop without consuming input, so closure visits each state once per
+boundary. Escape both braces to match a literal count.
+
+## Captures
+
+Change the set operation to `capture`. Each opening parenthesis
+numbers a group from 1 to 9 in source order. Open and close instructions
+each cost one extra state per expanded group. In a replacement, `\0` inserts
+the whole hit. Use `\1` through `\9` for a group and `\\` for a backslash.
+All other escapes and undeclared numbers fail at the backslash before
+the first file, even for rules that never win. Ampersands are literal.
+
+Every M record is followed by one G record per group, in number order.
+The fields are G, rule ID, whole start, group number and either a hyphen
+for absence or start, end, byte length and exact bytes, separated by
+colons. Matched empty groups have equal endpoints. Both absence and an
+empty group expand to zero bytes.
+
+The engine replays the exact chosen span independently of its transition
+cache. In source order try left alternatives first and repetition before
+exit. The first history to reach a state at a boundary wins. Tags never
+affect suffix feasibility. Skip a cycle returning to that same state and
+boundary, even if it writes tags. A repeated group retains its last
+completed participation. Stage 9 compares unambiguous edits with GNU sed
+-E and exhausts small competing decompositions of runs of a's.
+
+## Piece Text transaction
+
+Use the [editor request](piece.txt) with the directory entry. Give the
+operation `piece`, a UTF-8 basename (1–256 bytes without CR, LF, NUL or
+slash, excluding dot and dot-dot), then the cache, chunk, count and
+declaration fields from capture. In this mode each file uses a separate request.
+The source must remain unchanged through the editor's read. Reserve
+the `E:` prefix for diagnostics when automating single-file requests.
+A filename alone can look like an error if its name starts with `E:`.
+
+After validation, stdout contains the filename line, then a batch line
+with a space-separated list of start, end and x-prefixed hex triples.
+All coordinates refer to the same file snapshot. With no edits only
+the filename is written. A refusal writes only an E record. Check for
+success before forwarding output. Only ASCII text and substitutions
+are supported. No endpoint may split CRLF. Allow 65536 bytes before
+and after, 131072 inserted bytes, 1048576 script bytes including LF,
+and the normal per-line limit. Reserve room for any appended commands.
+
+Stage 10 exports Piece Text revision
+f80a831ffd84ffffd2f04de14cd9644b58bacb57 with git archive including
+LICENSE and NOTICE under target. The check needs that local Git object,
+tar, GNU sed and GNU grep. The peer receives read-only source, a separate
+writable dest, input and out. The check appends export, save to a fresh
+name, then undo and export for a changed file. It verifies every reply,
+saved bytes and the original file, including both tie-break versions.
+
+To export, apply, save and undo the sample with the pinned peer, run
+the following from the repository root. The source and destination
+directories stay separate. The last export shows the restored bytes.
+
+```sh
+set -eu
+p=examples/programs/spangrep
+mkdir -p target
+work=$(mktemp -d target/spangrep-demo.XXXXXX)
+mkdir "$work/dest"
+peer=f80a831ffd84ffffd2f04de14cd9644b58bacb57
+git archive "$peer" examples/programs/piecetext LICENSE NOTICE > "$work/peer.tar"
+tar -xf "$work/peer.tar" -C "$work"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native \
+    --grant root="$p/sample" --grant input --grant out --grant threads=2 \
+    <"$p/piece.txt" >"$work/script"
+test "$(head -n 1 "$work/script")" = example.log
+printf 'export\nsave edited\nundo\nexport\n' >>"$work/script"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/examples/programs/piecetext/main.vva" \
+    --engine native --grant source="$p/sample" --grant dest="$work/dest" \
+    --grant input --grant out <"$work/script"
+cat "$work/dest/edited"
+```
+
+## File filters
+
+The `filter` operation reads an include list, then an exclude list, then
+the same cache, chunk, count and declaration fields as capture. Each list
+starts with its decimal count (0–16), followed by that many LF-terminated
+byte globs (up to 256 bytes each). Match the full relative path. A star
+matches any number of bytes and a question mark matches one, including
+slashes. Backslash quotes the next byte. Case is significant.
+
+Any exclude wins. With no includes, accept all remaining files. Otherwise
+require at least one include. Walk all directories and check entry kinds
+before filtering. Only accepted regular files consume the read budget.
+Stage 11 checks order, overlap, escaped wildcards, refusal of an excluded
+link and skipping an oversized excluded file.
+
+## Resuming within a held search
+
+Use `pages` instead of `filter` with the same filters and capture rules. The
+engine reads the file set once, reports the N records then H:total and
+accepts pairs of decimal lines, a zero-based file index and a page size
+(1–128 files). An empty index line ends the session. For each request it
+returns the complete F through T results for each file, then P:start:next:total.
+Use next for the following request. An index equal to total returns no
+files. Repeating a position replays the same bytes, including after a
+directory entry changes. A failed request ends the session without a P
+record. Positions are valid only in this invocation.
+
+Stage 12 replaces entries between requests on a private tree, retries a
+page, seeks back to zero and compares each result against the original
+input copies at both worker widths. The input tree must remain stable
+until the held set is complete. Enumeration is not an atomic filesystem
+snapshot.
+
+## Directory transactions
+
+Use `bundle` with the fields of filter. The [example](bundle.txt)
+searches the sample tree for log files and uses a capture in a rewrite.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native \
+    --grant root="$p/sample" --grant input --grant out --grant threads=2 <"$p/bundle.txt"
+```
+
+The first line is `L:file-count:script-bytes`. Then each file produces
+`B:path-length:script-length:` followed immediately by the exact path
+bytes and script bytes. The final LF belongs to the script. A script
+starts with the basename. For each packet grant the editor that file's
+parent directory as source and a fresh output directory as dest.
+Preserve the input tree until all peers have read their files.
+
+Each file uses the Piece Text limits above. Exclude names with
+CR or LF in their basename. All scripts together can occupy 2097152 bytes.
+A script error stops publication with a single
+`E:file:index:path-length:path:operation:offset` record. The index starts
+at 1 in filtered path order. A basename error uses the byte offset in the
+relative path. Validation covers the entire bundle. Applying the scripts
+still creates an independent transaction per file. Stage 13 feeds the
+framed scripts to the editor after searching at both worker widths and
+checks that a bad last file leaks no earlier script.

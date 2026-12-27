@@ -22,7 +22,7 @@ pub fn literal(b: u8) -> Class {
 }
 
 impl Class {
-    fn insert(&mut self, b: u8) {
+    pub fn insert(&mut self, b: u8) {
         if b < 64 {
             self.low |= 1u64 << b;
         } else {
@@ -54,6 +54,10 @@ pub fn bracket(p: &[u8], start: usize) -> Result<(Class, usize), PatternError> {
                 set.high = !set.high;
             }
             return Ok((set, i + 1));
+        }
+        if lo == b'[' && i + 1 < p.len() && p[i + 1] == b':' {
+            i = crate::named::include(&mut set, p, i)?;
+            continue;
         }
         if lo == b'[' || lo == b'\\' || (lo == b'-' && i > first
             && i + 1 < p.len() && p[i + 1] != b']') {

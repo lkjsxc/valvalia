@@ -1,0 +1,50 @@
+// A continuation refers only to this held set and its compiled rules.
+// Search whole files so even a replayed page always starts with fresh
+// line offsets, transition caches and totals.
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::many;
+use crate::rules::Plan;
+use crate::snapshot::Snapshot;
+
+fn page(
+    held: &Snapshot,
+    plan: &Plan,
+    out: &mut Stdout,
+    start: usize,
+    count: usize,
+) -> Result<(), Fault> {
+    let total = held.files.len();
+    if start > total {
+        return Err(fault("position", start));
+    }
+    if count == 0 || count > 128 {
+        return Err(fault("page", count));
+    }
+    let next = (start + count).min(total);
+    for i in start..next {
+        let file = &held.files[i];
+        crate::header(out, file);
+        many::search(many::Delivery::Report(out), plan, file)?;
+    }
+    out.write(format!("P:{}:{}:{}\n", start, next, total).as_bytes());
+    Ok(())
+}
+
+pub fn session<C: Cursor<u8>>(
+    held: &Snapshot,
+    plan: &Plan,
+    src: &mut C,
+    out: &mut Stdout,
+) -> Result<(), Fault> {
+    out.write(format!("H:{}\n", held.files.len()).as_bytes());
+    loop {
+        let field = cursor::field(src, 10)?;
+        if field.is_empty() {
+            return Ok(());
+        }
+        let start = cursor::decimal(&field)?;
+        let count = cursor::decimal(&cursor::field(src, 10)?)?;
+        page(held, plan, out, start, count)?;
+    }
+}

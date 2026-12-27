@@ -1,0 +1,110 @@
+// Resolve tags only after the ordinary engine fixes the winning interval.
+// Keep the first path to each instruction at a boundary. A later path
+// cannot make a different suffix viable: no instruction reads a tag.
+use crate::graph::Machine;
+use crate::linker::Action;
+use crate::lines::Line;
+use crate::collector::Record;
+use crate::winners::Range;
+
+const ABSENT: usize = 16385;
+
+#[derive(Clone, Copy)]
+struct Thread {
+    pc: usize,
+    open: [usize; 10],
+    close: [usize; 10],
+}
+
+struct Replay {
+    work: Vec<Thread>,
+    next: Vec<Thread>,
+    seen: Vec<bool>,
+    touched: Vec<usize>,
+}
+
+impl Replay {
+    fn step(&mut self, machine: &Machine, text: &[u8], at: usize, end: usize) -> Option<Thread> {
+        while let Some(mut path) = self.work.pop() {
+            let pc = path.pc;
+            if self.seen[pc] {
+                continue;
+            }
+            self.seen[pc] = true;
+            self.touched.push(pc);
+            path.pc = machine.first[pc] as usize;
+            match machine.actions[pc] {
+                Action::Accept => {
+                    if at == end {
+                        return Some(path);
+                    }
+                    continue;
+                }
+                Action::Consume(class) => {
+                    if at < end && machine.classes[class].accepts(text[at]) {
+                        self.next.push(path);
+                    }
+                    continue;
+                }
+                Action::Fork => {
+                    let mut right = path;
+                    right.pc = machine.second[pc] as usize;
+                    self.work.push(right);
+                }
+                Action::Begin => {
+                    if at != 0 {
+                        continue;
+                    }
+                }
+                Action::End => {
+                    if at != text.len() {
+                        continue;
+                    }
+                }
+                Action::Open(id) => path.open[id] = at,
+                Action::Close(id) => path.close[id] = at,
+                Action::Jump => {}
+            }
+            self.work.push(path);
+        }
+        for pc in &self.touched {
+            self.seen[*pc] = false;
+        }
+        self.touched.clear();
+        // Earlier threads have higher priority, including their entire
+        // epsilon closure. Reverse this queue back into the LIFO worklist.
+        while let Some(path) = self.next.pop() {
+            self.work.push(path);
+        }
+        None
+    }
+}
+
+pub fn captures<'a>(machine: &Machine, line: &'a Line, hit: Range) -> Vec<Record<'a>> {
+    let mut result = Vec::new();
+    if machine.groups == 0 {
+        return result;
+    }
+    let start = hit.start - line.base;
+    let end = hit.end - line.base;
+    let mut replay = Replay {
+        work: Vec::new(),
+        next: Vec::new(),
+        seen: vec![false; machine.facts.states],
+        touched: Vec::new(),
+    };
+    replay.work.push(Thread { pc: machine.start, open: [ABSENT; 10], close: [ABSENT; 10] });
+    for at in start..end + 1 {
+        if let Some(path) = replay.step(machine, &line.text, at, end) {
+            for id in 1..machine.groups + 1 {
+                let a = path.open[id];
+                let b = path.close[id];
+                if b != ABSENT {
+                    result.push(Record { id, start: line.base + a, bytes: &line.text[a..b] });
+                }
+            }
+            return result;
+        }
+    }
+    unreachable!()
+}

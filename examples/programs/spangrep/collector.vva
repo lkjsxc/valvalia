@@ -1,0 +1,21 @@
+// The sink sees the bytes only for the duration of this call. It can
+// retain byte coordinates without extending the lifetime of a block.
+pub struct Record<'a> {
+    pub id: usize,
+    pub start: usize,
+    pub bytes: &'a [u8],
+}
+
+pub trait Sink<T> {
+    #[authority()]
+    fn push(&mut self, item: &Record) -> T;
+}
+
+#[authority()]
+pub fn collect<'a, S: Sink<usize>>(records: &[Record<'a>], sink: &mut S) -> usize {
+    let mut total = 0;
+    for item in records.iter() {
+        total += sink.push(item);
+    }
+    total
+}
