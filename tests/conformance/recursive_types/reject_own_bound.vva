@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// N holds a Vec, so it is not Copy, also where its own field asks.
+struct W<T: Copy> { v: T }
+struct N { v: Vec<usize>, w: Option<Box<W<N>>> }
+pub fn main() -> usize { let n = N { v: Vec::new(), w: None }; n.v.len() }

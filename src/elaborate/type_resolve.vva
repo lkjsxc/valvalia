@@ -86,6 +86,16 @@ enum Work {
     },
 }
 
+/// The bounds and predicates of one named type with its arguments.
+#[derive(Clone)]
+pub(super) struct Application {
+    parameters: Vec<a::GenericParam>,
+    predicates: Vec<a::WherePredicate>,
+    bindings: BTreeMap<String, usize>,
+    span: a::Span,
+    alias: bool,
+}
+
 struct Resolution {
     pending: Vec<Work>,
     values: Vec<usize>,
@@ -200,20 +210,60 @@ impl Compiler<'_> {
 
     fn resolve_work(&mut self, start: Work, sub: &BTreeMap<String, usize>,
         holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
+        if self.associated_queries.resolution_depth == 0 { self.associated_queries.complete = self.types.len(); }
         self.associated_queries.resolution_depth += 1;
+        let unsettled = self.associated_queries.unsettled.len();
         let mut work = Resolution::new(start, sub);
         let result = self.resolve_frames(&mut work, holes);
         if result.is_err() {
             for id in &work.reserved {
                 if matches!(self.types[*id].kind, ir::TypeKind::Unit) { self.applications.remove(id); }
             }
+            self.associated_queries.unsettled.truncate(unsettled);
         }
         self.associated_queries.resolution_depth -= 1;
         if self.associated_queries.resolution_depth == 0 && self.associated_queries.refresh_copy {
             if result.is_ok() { self.settle_copy(); }
             self.associated_queries.refresh_copy = false;
         }
+        if self.associated_queries.resolution_depth == 0 && !self.associated_queries.unsettled.is_empty() {
+            let first = self.associated_queries.complete;
+            for application in std::mem::take(&mut self.associated_queries.unsettled) {
+                if let Err(problem) = self.check_application(&application) {
+                    // No later use may find a type whose arguments its bounds refuse.
+                    self.forget_types_from(first);
+                    return Err(problem);
+                }
+            }
+        }
         result
+    }
+
+    /// Whether a type holds one whose fields are still being resolved. Until they
+    /// are, that type is an empty placeholder and answers no bound.
+    fn unfinished(&self, arguments: &[usize]) -> bool {
+        let mut pending = arguments.to_vec();
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty < self.associated_queries.complete || ty == ir::UNIT || !seen.insert(ty) { continue; }
+            if matches!(self.types[ty].kind, ir::TypeKind::Unit) { return true; }
+            pending.extend_from_slice(&self.parts(ty));
+            if let Some((_, inner)) = self.applications.get(&ty) { pending.extend_from_slice(inner); }
+        }
+        false
+    }
+
+    fn check_application(&mut self, application: &Application) -> Result<()> {
+        let Application { parameters, predicates, bindings, span, alias } = application;
+        self.bounds(parameters, bindings).map_err(|problem| {
+            if *alias && parameters.iter().any(|parameter| parameter.default.is_some())
+                && crate::generics::defaults::deferred_obligation(&problem) {
+                err(*span, "E_UNSUPPORTED", &format!(
+                    "type alias default application requires deferred well-formedness: {}", problem.message))
+            } else { super::at_use_site(problem, *span) }
+        })?;
+        self.check_where_predicates(predicates, bindings)
+            .map_err(|problem| super::at_use_site(problem, *span))
     }
 
     fn resolve_frames(&mut self, work: &mut Resolution,
@@ -890,14 +940,6 @@ impl Compiler<'_> {
                 return Err(err(span, "E_OBLIGATION", "an abstract sealed family argument must retain its ?Drop bound"));
             }
         }
-        self.bounds(&parameters, &bindings).map_err(|problem| {
-            if matches!(item, Some(a::Item::Alias(_)))
-                && parameters.iter().any(|parameter| parameter.default.is_some())
-                && crate::generics::defaults::deferred_obligation(&problem) {
-                err(span, "E_UNSUPPORTED", &format!(
-                    "type alias default application requires deferred well-formedness: {}", problem.message))
-            } else { super::at_use_site(problem, span) }
-        })?;
         let predicates = match item {
             Some(a::Item::Struct(index)) => self.source.structs[index].predicates.clone(),
             Some(a::Item::Enum(index)) => self.source.enums[index].predicates.clone(),
@@ -906,14 +948,18 @@ impl Compiler<'_> {
         };
         // `struct B<T> where B<T>: Sized` names the type that is being applied, itself
         // or through another type. Such a predicate waits until the type is complete.
+        // The bounds on an argument that is not complete wait for the whole resolution.
+        let alias = matches!(item, Some(a::Item::Alias(_)));
+        let unfinished = (!predicates.is_empty() || parameters.iter().any(|parameter| !parameter.bounds.is_empty()))
+            && self.unfinished(&args);
         let mut immediate: Vec<a::WherePredicate> = Vec::new();
         let mut waiting: Vec<a::WherePredicate> = Vec::new();
         for predicate in predicates {
-            if !matches!(item, Some(a::Item::Alias(_))) && self.names_declared_type(&predicate) { waiting.push(predicate); }
+            if !unfinished && !alias && self.names_declared_type(&predicate) { waiting.push(predicate); }
             else { immediate.push(predicate); }
         }
-        self.check_where_predicates(&immediate, &bindings)
-            .map_err(|problem| super::at_use_site(problem, span))?;
+        let application = Application { parameters: parameters.clone(), predicates: immediate, bindings: bindings.clone(), span, alias };
+        if unfinished { self.associated_queries.unsettled.push(application); } else { self.check_application(&application)?; }
         if self.has_type_families() {
             self.prepare_parameter_associated(&parameters, &mut bindings)?;
         }

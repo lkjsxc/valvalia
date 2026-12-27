@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// Two structs hold each other: N is not Copy where M asks for it.
+struct W<T: Copy> { v: T }
+struct M { n: Option<Box<N>>, w: Option<Box<W<N>>> }
+struct N { v: Vec<usize>, m: Option<Box<M>> }
+pub fn main() -> usize { let n = N { v: Vec::new(), m: None }; n.v.len() }

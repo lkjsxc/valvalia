@@ -19,6 +19,10 @@ pub(super) struct Queries {
     active: Vec<Active>,
     pub(super) resolution_depth: usize,
     pub(super) refresh_copy: bool,
+    /// The number of types before the outermost resolution. All of those are complete.
+    pub(super) complete: usize,
+    /// Bounds on a type whose fields that resolution still reads.
+    pub(super) unsettled: Vec<super::type_resolve::Application>,
 }
 
 impl Compiler<'_> {

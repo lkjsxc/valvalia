@@ -607,7 +607,7 @@ impl Compiler<'_> {
     }
 
     /// Types stored in a value of this type, including behind owners.
-    fn parts(&self, ty: usize) -> Vec<usize> {
+    pub(super) fn parts(&self, ty: usize) -> Vec<usize> {
         let mut parts = Vec::new();
         match &self.types[ty].kind {
             ir::TypeKind::Struct { fields, .. } => for field in fields { parts.push(field.ty); },
