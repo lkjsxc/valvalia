@@ -5,12 +5,12 @@ use crate::plan::Plan;
 use crate::scan::Rows;
 use crate::explain::Counts;
 use crate::error::{Error, fail};
-use crate::{group, order, join, output, expr, explain};
+use crate::{group, order, output, expr, explain};
 
 const UNION_LIMIT: usize = 256;
 
-fn scan<'a>(plan: &Plan, split: bool, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
-    let source = join::execute(plan, tables, split, counts)?;
+fn scan<'a, S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
+    let source = sorter.input(plan, tables, split, counts)?;
     counts.joined = source.len();
     let rows: Rows = source.into_iter()
         .filter(|row| expr::keep(&plan.filter, row, params))
@@ -20,7 +20,7 @@ fn scan<'a>(plan: &Plan, split: bool, tables: &'a [Table], params: &[Cell], coun
 }
 
 pub fn filtered<'a>(query: &Prepared, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
-    scan(&query.plan, query.split, tables, params, counts)
+    scan(&mut order::Memory {}, &query.plan, query.split, tables, params, counts)
 }
 
 fn finish<S: order::Sorter>(sorter: &mut S, plan: &Plan, params: &[Cell], rows: &mut Rows, counts: &mut Counts, body: &mut String, remaining: usize) -> Result<(), Error> {
@@ -42,7 +42,7 @@ fn finish<S: order::Sorter>(sorter: &mut S, plan: &Plan, params: &[Cell], rows: 
 }
 
 fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Table], params: &[Cell], counts: &mut Counts, body: &mut String, remaining: usize) -> Result<(), Error> {
-    let mut rows = scan(plan, split, tables, params, counts)?;
+    let mut rows = scan(sorter, plan, split, tables, params, counts)?;
     let r = &plan.reduction;
     if r.active() {
         let missing = &tables[plan.table].missing;
@@ -59,11 +59,13 @@ pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Tab
     counts.resume = resume;
     let mut result = String::new();
     let cut = query.plan.params.len();
-    let budget = if query.union.is_some() { UNION_LIMIT } else { 4096 };
+    let budget = if query.union.is_some() { UNION_LIMIT } else { 8192 };
     arm(sorter, &query.plan, query.split, tables, &params[..cut], &mut counts, &mut result, budget)?;
     if let Some(other) = &query.union {
         let mut second = Counts::default();
         arm(sorter, other, query.split, tables, &params[cut..], &mut second, &mut result, budget - counts.visible)?;
+        counts.join_bytes += second.join_bytes;
+        counts.partitions += second.partitions;
         counts.merge_bytes += second.merge_bytes;
         counts.group_runs += second.group_runs;
         counts.group_bytes += second.group_bytes;

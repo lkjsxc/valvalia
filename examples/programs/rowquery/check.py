@@ -440,7 +440,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 18), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 19), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -517,6 +517,8 @@ def main(progress):
             advanced.check_borrowed(root, opt.engine, command, check_frame, borrowed)
         if opt.through >= 17:
             advanced.pairwise(suite, opt.engine, command)
+        if opt.through >= 18:
+            advanced.partitioned(suite, opt.engine, command, wire)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

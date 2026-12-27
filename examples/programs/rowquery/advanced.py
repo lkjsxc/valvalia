@@ -210,3 +210,30 @@ def pairwise(s, engine, command):
                     passes = (runs - 1).bit_length() - 1
                     assert int(meta["merge_bytes"]) == passes * 24
     print("complete 20/20 paired sorts, serial and split, widths 1/2, five run sizes")
+
+
+def partitioned(s, engine, command, wire):
+    left = [(i, 0) for i in range(64)] + [(64, None), (65, -1), (66, 1)]
+    right = [(i, 0) for i in range(64)] + [(65, 1), (66, 1), (67, None)]
+    s.dataset("skew", A=("id:i64 k:i64", left), B=("id:i64 k:i64", right))
+    sql = "select A.id,B.id from A left join B on A.k=B.k"
+    truth = s.db["skew"].execute(sql + " order by A.rowid,B.rowid").fetchall()
+    assert len(truth) == 4100 and truth[-4:] == [(64, None), (65, None), (66, 65), (66, 66)]
+
+    def run(pairs, budget, suffix):
+        return command("run", s.root / "spill.vvair", "--engine", engine, "--grant", f"tables={s.root}",
+                       "--grant", "input", "--grant", "out", "--grant", "threads=2",
+                       "--grant", "scratch", "--grant", "options", "--", "3", str(pairs), str(budget),
+                       stdin="skew\tsplit-hash\t" + sql + suffix + "\n")
+
+    [(cols, rows, meta)] = frames(run(4100, 8200, " limit 7 offset 4093"))
+    assert cols == ["id", "id"] and rows == [tuple(map(wire, row)) for row in truth[4093:]]
+    assert {k: int(meta[k]) for k in ("joined", "unmatched", "extra", "partitions", "join_bytes")} == dict(
+        joined=4100, unmatched=2, extra=4033, partitions=8, join_bytes=8200)
+    for pairs, budget, reason in [(4099, 8200, "join_rows\t4099"), (4100, 8199, "join_bytes\t8199"),
+                                  (8193, 16384, "join_budget\t0"), (8192, 16385, "join_budget\t0")]:
+        assert run(pairs, budget, " where A.id<0 limit 0") == f"!\t{reason}\n"
+    [(cols, rows, meta)] = frames(run(8192, 16384, " where A.id>=63"))
+    assert rows == [tuple(map(wire, row)) for row in truth if row[0] >= 63]
+    assert int(meta["kept"]) == 68
+    print("complete 6/6 partitioned joins, 4100 pairs, two unmatched, exact and one-short budgets")

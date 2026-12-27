@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–17. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–18. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -311,3 +311,19 @@ buffer of run size are needed during a pass. The final merge streams
 into grouping or paging. `bytes` and `group_bytes` count initial writes.
 `merge_bytes` adds the bytes rewritten in all intermediate passes.
 Thread grants allow scheduling and do not establish physical overlap.
+
+## Partitioned hash join
+
+Give the spill entry two additional arguments after run size to select
+one hash join per SELECT. They bound intermediate rows (1–8192) and
+join spill bytes (1–16384) per arm. For example, `-- 3 4100 8200` allows
+4,100 pairs before filtering. Invalid limits give `join_budget`. Exceeding
+either gives `join_rows` or `join_bytes` even under LIMIT 0. Omitting
+both keeps the ordinary 4,096-row guard. Page size remains at most 4,096.
+
+The [join](partition.vva) builds one of eight right-side indexes at a
+time, writes two bytes per pair including misses to one anonymous file,
+and restores left order from segment offsets. The largest partition may
+hold every right row. One segment holds at most 512 right ordinals.
+The file closes before grouping and sorting. Inputs, offsets and restored
+pairs remain in memory. Sort budgets are independent of the join file.

@@ -26,6 +26,10 @@ use crate::group::{self, Group};
 use crate::plan::Reduction;
 
 pub trait Sorter {
+    fn input<'a>(&mut self, plan: &Plan, tables: &'a [crate::table::Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
+        crate::join::execute(plan, tables, split, counts)
+    }
+
     fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
         group::summarize(r, rows, missing, split)
     }

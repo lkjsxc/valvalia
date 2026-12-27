@@ -9,6 +9,8 @@ use crate::explain::Counts;
 pub struct External {
     pub scratch: TemporaryFiles,
     pub size: usize,
+    pub pairs: usize,
+    pub bytes: usize,
 }
 
 struct Cursor {
@@ -187,6 +189,12 @@ fn fold<'a>(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows<'a>, keys: &
 }
 
 impl Sorter for External {
+    fn input<'a>(&mut self, plan: &Plan, tables: &'a [crate::table::Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
+        if self.pairs == 0 { return crate::join::execute(plan, tables, split, counts); }
+        let mut file = self.temporary()?;
+        crate::partition::join(&mut file, plan, tables, split, counts, self.pairs, self.bytes)
+    }
+
     fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
         let mut external = !r.groups.is_empty() && rows.len() > self.size;
         for m in &r.measures {
