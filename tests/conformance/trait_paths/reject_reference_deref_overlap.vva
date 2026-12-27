@@ -1,5 +1,6 @@
-// expect: value 42
-// Previously accepted valvalia reference implementation; Rust overlaps its own blanket.
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+// The library implements Deref for every reference.
 use std::ops::Deref;
 struct Number { value: i64 }
 impl<'a> Deref for &'a Number {

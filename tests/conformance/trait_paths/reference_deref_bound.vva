@@ -1,0 +1,35 @@
+// expect: value 0
+// witness: {}
+// A reference is a pointer for `P: Deref` as Box, Rc and a type of the program are.
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
+struct Meters(i64);
+impl Deref for Meters { type Target = i64; fn deref(&self) -> &i64 { &self.0 } }
+fn next<P: Deref<Target = i64>>(value: P) -> i64 { *value + 1 }
+fn length<P: Deref<Target = str>>(text: P) -> usize { text.len() }
+fn total<P>(items: P) -> i64 where P: Deref<Target = [i64]> {
+    let mut sum = 0i64;
+    for item in items.iter() { sum += *item; }
+    sum
+}
+fn copied<P: Deref>(value: P) -> P::Target where P::Target: Copy { *value }
+fn raise<P: DerefMut<Target = i64>>(mut value: P) { *value += 10; }
+
+pub fn probe() -> i32 {
+    let mut x = 41i64;
+    if next(&x) != 42 || next(&41) != 42 { return 1; }
+    if next(Meters(1)) != 2 || next(&*Meters(2)) != 3 || next(Rc::new(3i64)) != 4 { return 2; }
+    if next(&mut x) != 42 { return 3; }
+    raise(&mut x);
+    raise(Box::new(1i64));
+    if x != 51 { return 4; }
+    if length("four") != 4 || length(String::from("abc")) != 3 { return 5; }
+    if total(&[1i64, 2, 3][..]) != 6 || total(vec![4i64, 5]) != 9 { return 6; }
+    if copied(&7u8) != 7 || copied(&&'c') != &'c' { return 7; }
+    // The method of the value itself comes before that of a reference to it.
+    let shared = Rc::new(5i64);
+    let view = &shared;
+    let inner: &i64 = view.deref();
+    if *inner != 5 { return 8; }
+    0
+}

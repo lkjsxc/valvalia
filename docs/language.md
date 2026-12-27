@@ -3032,7 +3032,8 @@ target is declared: `&cow` serves as `&str`, through as many `deref` calls as
 the targets need. [Coercion cases](../tests/conformance/deref_coercion/).
 The operand of a constructor coerces to what the context asks for: `Some(&text)` is an
 `Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva).
-Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
+Vec, Box, String, Cow and
+[references](../tests/conformance/trait_paths/reference_deref_bound.vva) implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
 Vec and Box; String has no exclusive form because `&mut str` has no representation.
 A dot call [follows the chain](../tests/conformance/deref_methods), so a `Cow<str>` has the
 [`str` methods](../tests/conformance/std_cow/text_methods.vva) and a `Cow<[T]>` those of a slice.
