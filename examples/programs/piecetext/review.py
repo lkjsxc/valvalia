@@ -732,3 +732,56 @@ def workspace_edits(suite, tree):
             f.docs[i].travel()
             f.update(i)
         suite.run(src, out, script(f.commands), f.expected)
+
+
+def offer(suite, tree):
+    import json
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        src, out = Path(folder) / "source", Path(folder) / "dest"
+        src.mkdir()
+        out.mkdir()
+        before = ["A\r\nB\n😀", "hi!\n"]
+        first = '"\\\0\nX\n'
+        after = [first + "B\nY", ""]
+        prefix, answers = ["workspace/1"], []
+        for i, name in enumerate("ab", 1):
+            old = before[i-1].encode()
+            new = after[i-1].encode()
+            (src / name).write_bytes(old)
+            prefix += [f"open {name}", f"do {i} 0 edit 0 {len(old)} {encoded(new)}", f"do {i} 1 undo"]
+            answers += [f"ok {i}", f"ok {len(new)}", "ok 0"]
+        suite.run(src, out, script(prefix + ["offer fail 1 2 1 2 0 1", "offer same 1 2 0",
+                  "offer twice 1 2 1 1 2 1", "offer edit.json 2 2 1 1 2 1"]),
+                  answers + ["err offer version 0", "err offer count 0", "err offer duplicate 1", "ok 2"])
+        assert [p.name for p in out.iterdir()] == ["edit.json"]
+        wire = (out / "edit.json").read_bytes()
+        decoded = json.loads(wire)
+        assert list(decoded) == ["documentChanges"]
+        rows = decoded["documentChanges"]
+        assert [row["textDocument"] for row in rows] == [
+            {"uri": "file:///b", "version": 2}, {"uri": "file:///a", "version": 2}]
+
+        def values(row):
+            return [(r["range"]["start"]["line"], r["range"]["start"]["character"],
+                     r["range"]["end"]["line"], r["range"]["end"]["character"], r["newText"])
+                    for r in row["edits"]]
+
+        assert values(rows[0]) == [(0, 0, 1, 0, "")]
+        assert values(rows[1]) == [(0, 0, 1, 0, first), (2, 0, 2, 2, "Y")]
+        (src / "edit.json").write_bytes(wire)
+        suite.run(src, out, script(prefix + ["lsp edit.json", "lsp edit.json", "do 1 3 export",
+                  "do 2 3 export", "do 1 3 undo", "do 2 3 undo", "do 1 4 export", "do 2 4 export"]),
+                  answers + [f"ok {len(after[0].encode())}", "err lsp version 2",
+                  "ok " + encoded(after[0].encode()), "ok x", "ok 0", "ok 0",
+                  "ok " + encoded(before[0].encode()), "ok " + encoded(before[1].encode())])
+        for count in (64, 65):
+            base = b"A\nB\n" * count
+            (src / "many").write_bytes(base)
+            name = f"boundary{count}"
+            suite.run(src, out, script(["workspace/1", "open many",
+                      f"do 1 0 edit 0 {len(base)} {encoded(base.replace(b'A', b'Y'))}",
+                      "do 1 1 undo", f"offer {name} 1 2 1"]),
+                      ["ok 1", f"ok {len(base)}", "ok 0", "ok 1" if count == 64 else "err offer count 65"])
+            assert (out / name).exists() == (count == 64)
+            if count == 64:
+                assert len(json.loads((out / name).read_bytes())["documentChanges"][0]["edits"]) == 64

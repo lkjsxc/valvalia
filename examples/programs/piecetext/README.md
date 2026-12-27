@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -415,8 +415,8 @@ Use `recover` in a fresh session to open the highest complete generation.
 The previous slot survives replacement of the other. A corrupt newest
 slot falls back to its predecessor. With no complete slot recovery fails.
 Reserve `.pt-odd`, `.pt-even`, `.pt-staging` and `.pt-lock`.
-A leftover staging file is ignored by recovery. Inspect it before removal
-when all writers have stopped.
+A leftover staging file is ignored by recovery. The next eligible writer
+removes it under the writer lock.
 
 The binary envelope has magic PTG1, generation (1 through 2147483647),
 payload length, complete PTW1 or PTB1 bytes, then Adler-32 of everything
@@ -432,7 +432,7 @@ sync persisting names. After rename and before successful directory sync
 either old or new may survive power loss. A failed directory sync reports
 `uncertain`. Reopen before retrying. No physical power loss was tested.
 
-### 21. Concurrent generation writers
+## Concurrent generation writers
 
 For incremental operation use the same grants with `run ... --entry live`.
 Send LF-terminated workspace commands directly, omitting the `workspace/1`
@@ -455,7 +455,7 @@ deletions shift the destination. Success adopts the newest tree and makes
 one undoable edit on it, returning that generation number. Checkpoint again
 to publish. Another intervening writer can still make that save stale.
 
-### 22. Two-file search transaction
+## Two-file search transaction
 
 Create each request with `find` and run the pinned Span Grep as above.
 Put the original requests and corresponding peer responses under the
@@ -468,7 +468,7 @@ cap and the inherited ASCII and line limits apply. Supply trusted request
 and response pairs. Match validation checks the bytes at each returned
 span and relies on the peer for pattern semantics and completeness.
 
-### 23. Resumable review
+## Resumable review
 
 `pause KEY HEAD NAME [INDEX ...]` saves the ordered selection under NAME
 and returns its count. Keep the version and both roots alive, for example
@@ -483,7 +483,7 @@ name, base bytes and head bytes. A final little-endian Adler-32 covers all
 preceding bytes. Retaining both texts lets the reader check exact content
 after storage remapping. Review files contain private document content.
 
-### 24. Versioned LSP workspace edits
+## Versioned LSP workspace edits
 
 `lsp NAME` reads a raw UTF-8 WorkspaceEdit object from the source grant
 (up to 131072 bytes). Use the following field order. The bounded subset
@@ -500,3 +500,19 @@ duplicate destinations, null versions and resource operations refuse the
 whole request. One success returns total live bytes and advances each
 affected version once. Undo each document separately. This command has
 no JSON-RPC or Content-Length envelope.
+
+## Export reviewed heads
+
+`offer NAME KEY HEAD [KEY HEAD ...]` writes one versioned WorkspaceEdit
+to a new file in the destination. Each head is a retained revision of
+that document. Its differences from the live key become one TextEdit
+per hunk, in base order, with exact break bytes in each replacement.
+The reply counts documents. Equal texts, duplicate documents, more than
+64 changes per file or JSON above 131072 bytes refuse publication.
+An offer leaves versions and history unchanged. Applying the result
+still requires a current key and sufficient storage and live budgets.
+
+For example, after [review.txt](review.txt), send `do 1 1 undo` then
+`offer review.json 1 2 1`. Supply the saved bytes as `review.json` under
+the read grant to a session at that same base and version. Run
+`lsp review.json` to apply both changes. A second attempt is stale.

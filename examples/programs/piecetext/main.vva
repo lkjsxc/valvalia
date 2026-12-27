@@ -9,6 +9,7 @@ mod generation;
 mod rebase;
 mod ticket;
 mod lsp;
+mod offer;
 mod hunks;
 mod line_diff;
 mod multi;
