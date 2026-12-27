@@ -92,5 +92,5 @@ def overlap(suite):
             same(run(*suite.command(ir), *grants), expected)
     suite.passed("35.workers", "both widths match sequential overlap, first divergence, versions and pending")
     reason = reject(suite, "audit.vva", "audit.vva", "compare(reference, b, right)",
-                    "compare(reference, b, left)", "E_BORROW")
+                    "compare(reference, b, left)", "E_BORROW left.* conflicts with exclusive borrow")
     suite.passed("35.alias", reason)

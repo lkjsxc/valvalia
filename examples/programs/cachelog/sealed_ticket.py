@@ -31,5 +31,5 @@ def sealed_ticket(suite):
     error = reject(suite, "confirm.vva", "network.vva",
                    "crate::durable::Durable::reopen(root, &observed.client)",
                    "Ok(crate::durable::Durable { cursor: observed.number, packet: observed.encode() })",
-                   "E_SEAL")
+                   "E_SEAL only the defining unit may access a sealed representation through a declared member of durable::Durable in network::confirm")
     suite.passed("36.seal", error)

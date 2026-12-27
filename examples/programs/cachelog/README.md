@@ -646,3 +646,8 @@ possibly older than the observation. Absence, contention and corruption
 fail. Use a trusted root with a stable lock and stream, local Linux sync
 semantics and cooperating writers. Checksums detect accidents. They do
 not authenticate a hostile file. Use RECEIPT for live readers.
+
+[Backlog](backlog.vva) uses usize positions on the supported 64-bit
+host. Checkpoint 37 rejects a direct 5-of-4 call, traps a counted replay
+on the result clause, and checks zero and one pending. An ahead file
+gets a normal input error before either arm starts.

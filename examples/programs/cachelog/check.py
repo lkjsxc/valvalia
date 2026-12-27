@@ -922,6 +922,11 @@ def sealed_ticket(suite):
     exercise(suite)
 
 
+def contracts(suite):
+    from contracts import contracts as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -960,6 +965,7 @@ CASES = [
     "errors",  # 34
     "workers alias",  # 35
     "reopen seal",  # 36
+    "pre post",  # 37
 ]
 
 
@@ -1021,6 +1027,7 @@ STAGES = [
     preflight,
     overlap,
     sealed_ticket,
+    contracts,
 ]
 
 

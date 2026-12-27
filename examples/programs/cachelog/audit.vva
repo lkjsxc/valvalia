@@ -18,6 +18,7 @@ mod sequence;
 mod source;
 mod storage;
 mod offline;
+mod backlog;
 mod replica;
 use replica::Replica;
 use failure::{Failure, invalid};
@@ -44,7 +45,8 @@ fn compare(reference: &Replica, follower: &Replica, slot: &mut [Vec<u8>]) {
     let mut result = overlap.to_be_bytes().to_vec();
     result.extend_from_slice(&first.to_be_bytes());
     result.extend_from_slice(&follower.cursor.to_be_bytes());
-    result.extend_from_slice(&(reference.cursor - follower.cursor).to_be_bytes());
+    let pending = backlog::pending(follower.cursor as usize, reference.cursor as usize);
+    result.extend_from_slice(&(pending as u64).to_be_bytes());
     follower.table.write_versions(&mut result);
     slot[0] = result;
 }
