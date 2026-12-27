@@ -1974,6 +1974,22 @@ def refuse(root, path, anchor, code, reason):
                                 for s in error.splitlines()), error
     print(error.splitlines()[0], flush=True)
 
+def seal(ir, engine):
+    data = ("IMPORT,1\nA,=D1*2,,3,A,6\nARCHIVE,apr,A1:C1,E1:F1\n"
+            "SET,0,D1,5\nCARRY,apr,0\nCSV,B1\nARCHIVE,amended,A1:C1,E1:F1\n"
+            "CARRY,amended,1\nCSV,B1\n")
+    count = compare(ir, engine, [(data, "OK,0\nOK,0\nOK,1\nERR,STALE\n10\nOK,1\nOK,0\n10\n")])
+    root = scratch("foreign-balance")
+    path = root/"export.vva"
+    original = path.read_text()
+    for code, anchor in [
+        ('let mut balance = balance; balance.period = period.to_string();', "balance.period ="),
+        ('let balance = crate::carry::Balance { period: period.to_string(), version: 1, rows: Vec::new() };',
+         "let balance = crate::carry::Balance")]:
+        path.write_text(original.replace("    balance.materialize(period, version)", "    "+code+"\n    balance.materialize(period, version)"))
+        refuse(root, path, anchor, "E_SEAL", "Balance")
+    return count
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -2036,8 +2052,9 @@ CONTROLS = [
     (35, resume_cells),
     (36, close_errors),
     (37, workers),
+    (38, seal),
 ]
-LAST = 37
+LAST = 38
 
 
 def batches(stages, focused):

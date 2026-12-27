@@ -10,22 +10,42 @@ fn same_source(live: &Book, closed: &Book) -> bool {
     live.version == closed.version && a == b
 }
 
-pub fn open(root: &mut Directory, live: &Book, name: &str, revision: &str) -> Result<Book, String> {
-    let (closed, args) = period::reopen(root, name, revision)?;
-    if !same_source(live, &closed) { return Err(String::from("STALE")); }
-    let rows = reconcile::compare(&closed, &args[2], &args[3])?;
-    let mut next = book::new();
-    let mut slot = 0usize;
-    for row in rows {
-        if row.category == "EXTRA" { continue; }
-        let key = transactions::prepare(&next, slot, format!("'{}", row.sku))?;
-        next.insert(slot, key.raw, key.expr);
-        if let Some(n) = row.actual {
-            let qty = transactions::prepare(&next, slot+1, n.to_string())?;
-            next.insert(slot+1, qty.raw, qty.expr);
+pub sealed struct Balance {
+    pub period: String,
+    pub version: usize,
+    pub rows: Vec<(String, Option<i64>)>,
+}
+
+impl Balance {
+    pub fn issue(root: &mut Directory, live: &Book, name: &str, revision: &str) -> Result<Balance, String> {
+        let (closed, args) = period::reopen(root, name, revision)?;
+        if !same_source(live, &closed) { return Err(String::from("STALE")); }
+        let mut rows = Vec::new();
+        for row in reconcile::compare(&closed, &args[2], &args[3])? {
+            if row.category != "EXTRA" { rows.push((row.sku, row.actual)); }
         }
-        slot += crate::address::WIDTH;
+        Ok(Balance { period: name.to_string(), version: closed.version, rows })
     }
-    next.calculate();
-    Ok(next)
+
+    pub fn materialize(self, period: &str, revision: &str) -> Result<Book, String> {
+        if self.period != period || self.version.to_string() != revision { return Err(String::from("STALE")); }
+        let mut next = book::new();
+        let mut slot = 0usize;
+        for (sku, amount) in self.rows {
+            let key = transactions::prepare(&next, slot, format!("'{}", sku))?;
+            next.insert(slot, key.raw, key.expr);
+            if let Some(n) = amount {
+                let qty = transactions::prepare(&next, slot+1, n.to_string())?;
+                next.insert(slot+1, qty.raw, qty.expr);
+            }
+            slot += crate::address::WIDTH;
+        }
+        next.calculate();
+        Ok(next)
+    }
+}
+
+pub fn open(root: &mut Directory, live: &Book, name: &str, revision: &str) -> Result<Book, String> {
+    let balance = Balance::issue(root, live, name, revision)?;
+    crate::export::opening(balance, name, revision)
 }

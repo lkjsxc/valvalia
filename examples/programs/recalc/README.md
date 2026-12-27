@@ -569,3 +569,8 @@ On overflow report the first dependency in argument then row-major order.
 Width one serializes the arms. Width two allows a native worker.
 Checkpoint 37 samples the child task directory on Linux while it processes
 bounded batches after a readiness reply. It requires a second task.
+
+A [sealed balance](carry.vva) binds the archive name and dependency
+revision to the checked comparison. The exporter can consume it only
+through its methods. Changing a formula input requires a new archive,
+even when the selected range itself was untouched.
