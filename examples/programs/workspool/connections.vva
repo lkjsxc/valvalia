@@ -1,0 +1,173 @@
+use crate::events::{code, Outbox, Sink};
+use crate::spool::{Next, Spool};
+use crate::wire::{Input, Progress};
+
+const CLIENTS: usize = 4;
+const READ: u8 = 1;
+const WRITE: u8 = 2;
+const CLOSED: u8 = 4;
+const ERROR: u8 = 8;
+const WOULD_BLOCK: i64 = 11;
+const ABORTED: i64 = 103;
+
+struct Client {
+    stream: File,
+    input: Input,
+    output: Outbox,
+    closing: bool,
+}
+
+impl Client {
+    fn interest(&self) -> u8 {
+        let mut mask = 0u8;
+        if !self.closing && !self.output.full() {
+            mask |= READ;
+        }
+        if self.output.pending() {
+            mask |= WRITE;
+        }
+        mask
+    }
+
+    // Stop taking work as soon as EOF or a framing error is observed.
+    // Draining a reply and later retiring this slot cannot return a job twice.
+    fn close_input(&mut self, slot: usize, spool: &mut Spool) {
+        if !self.closing {
+            self.closing = true;
+            spool.disconnect(slot);
+        }
+    }
+
+    fn read(&mut self, slot: usize, spool: &mut Spool) -> Result<Next, ()> {
+        let count = match self.stream.read(self.input.space()) {
+            Ok(0) => return Ok(Next::Close),
+            Ok(count) => count,
+            Err(WOULD_BLOCK) => return Ok(Next::Continue),
+            Err(_) => return Err(()),
+        };
+        match self.input.received(count) {
+            Progress::More => Ok(Next::Continue),
+            Progress::BadLength => {
+                self.output.emit(code(b'M'));
+                Ok(Next::Close)
+            }
+            Progress::Complete => {
+                let action = spool.dispatch(slot, self.input.payload(), &mut self.output);
+                self.input.reset();
+                Ok(action)
+            }
+        }
+    }
+
+    fn write(&mut self) -> Result<(), ()> {
+        match self.stream.write(self.output.chunk()) {
+            Ok(0) => return Err(()),
+            Ok(count) => self.output.written(count),
+            Err(WOULD_BLOCK) => {}
+            Err(_) => return Err(()),
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, slot: usize, flags: u8, spool: &mut Spool) -> Result<bool, ()> {
+        if flags & ERROR != 0 {
+            return Err(());
+        }
+        if flags & WRITE != 0 && self.output.pending() {
+            self.write()?;
+        }
+        if flags & (READ | CLOSED) != 0 && !self.closing && !self.output.full() {
+            match self.read(slot, spool)? {
+                Next::Close => self.close_input(slot, spool),
+                Next::Finish => return Ok(true),
+                Next::Continue => {}
+            }
+        }
+        Ok(false)
+    }
+}
+
+pub struct Table {
+    clients: Vec<Option<Client>>,
+    count: usize,
+}
+
+impl Table {
+    pub fn new() -> Table {
+        let mut clients = Vec::new();
+        for _slot in 0..CLIENTS {
+            clients.push(None);
+        }
+        Table { clients, count: 0 }
+    }
+
+    pub fn full(&self) -> bool {
+        self.count == CLIENTS
+    }
+
+    pub fn empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn accept(&mut self, listener: &mut Listener, ready: &mut Readiness) -> Result<(), i64> {
+        for slot in 0..CLIENTS {
+            if self.clients[slot].is_some() {
+                continue;
+            }
+            let mut stream = match listener.accept_nodelay() {
+                Ok(stream) => stream,
+                Err(WOULD_BLOCK) | Err(ABORTED) => break,
+                Err(error) => return Err(error),
+            };
+            stream.set_nonblocking(true)?;
+            ready.watch_file(&mut stream, slot + 1, READ)?;
+            self.clients[slot] = Some(Client {
+                stream,
+                input: Input::new(),
+                output: Outbox::new(),
+                closing: false,
+            });
+            self.count += 1;
+        }
+        Ok(())
+    }
+
+    fn retire(&mut self, mut client: Client, slot: usize, ready: &mut Readiness, spool: &mut Spool) {
+        let _ = ready.unwatch_file(&mut client.stream);
+        client.close_input(slot, spool);
+        self.count -= 1;
+    }
+
+    // One read and one write at most per returned event. A peer that
+    // goes away cannot turn a socket failure into a server failure.
+    pub fn service(&mut self, slot: usize, flags: u8, spool: &mut Spool,
+                   ready: &mut Readiness) -> bool {
+        let mut client = match std::mem::replace(&mut self.clients[slot], None) {
+            Some(client) => client,
+            None => return false,
+        };
+        let result = client.step(slot, flags, spool);
+        let interest = client.interest();
+        if result.is_err() || interest == 0 ||
+            ready.watch_file(&mut client.stream, slot + 1, interest).is_err() {
+            self.retire(client, slot, ready, spool);
+        } else {
+            self.clients[slot] = Some(client);
+        }
+        result.unwrap_or(false)
+    }
+
+    pub fn drain(&mut self, ready: &mut Readiness, spool: &mut Spool) {
+        for slot in 0..CLIENTS {
+            if let Some(mut client) = std::mem::replace(&mut self.clients[slot], None) {
+                client.close_input(slot, spool);
+                if client.output.pending() &&
+                    ready.watch_file(&mut client.stream, slot + 1, WRITE).is_ok() {
+                    self.clients[slot] = Some(client);
+                } else {
+                    self.retire(client, slot, ready, spool);
+                }
+            }
+        }
+    }
+}
