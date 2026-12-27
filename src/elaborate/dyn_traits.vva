@@ -86,6 +86,15 @@ impl Compiler<'_> {
         Ok(interface)
     }
 
+    /// Whether this is a trait object, and then whether the library declares its trait.
+    pub(super) fn library_object(&self, ty: usize) -> Option<bool> {
+        if !matches!(self.types[ty].kind, ir::TypeKind::Dyn { .. }) { return None; }
+        match self.dyns.owners.get(&ty) {
+            Some(owner) => Some(super::library_file(self.source, self.source.traits[*owner].span.file)),
+            None => Some(false),
+        }
+    }
+
     /// The witness of an erased closure; its single method is the closure's own entry.
     fn closure_witness(&mut self, interface: usize, payload: usize, closure: usize, owned: bool, span: a::Span) -> Result<usize> {
         let method = self.object_method(interface, payload, closure, owned, span)?;

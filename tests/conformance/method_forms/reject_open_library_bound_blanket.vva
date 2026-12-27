@@ -1,0 +1,14 @@
+// expect: reject E_TRAIT 13
+// witness: {"rustAccept":true}
+// The same for an implementation that covers every type with the bound. Rust
+// takes its method, which takes self, and gives 1.
+use std::hash::Hash;
+use std::ops::RangeInclusive;
+trait Go { fn go(self) -> i32; }
+impl<W: Hash> Go for W { fn go(self) -> i32 { 1 } }
+trait Other { fn go(&self) -> i32; }
+impl Other for RangeInclusive<i32> { fn go(&self) -> i32 { 2 } }
+pub fn probe() -> i32 {
+    let ends = 0i32..=3;
+    ends.go()
+}

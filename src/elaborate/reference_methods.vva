@@ -42,6 +42,10 @@ pub(super) fn ambiguous_clone(span: a::Span) -> a::Diagnostic {
     err(span, "E_TRAIT", "method clone is ambiguous between Clone and another trait of the receiver or its reference")
 }
 
+fn ambiguous_forms(name: &str, span: a::Span) -> a::Diagnostic {
+    err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))
+}
+
 pub(super) fn authored(source: &a::Program, implementation: usize) -> bool {
     crate::generics::authored_reference(source, &source.impls[implementation])
 }
@@ -200,13 +204,13 @@ impl Builder<'_, '_> {
                     if own.is_none_or(|earlier| rank < earlier) { own = Some(rank); }
                 }
             }
-            if let Some((rank, ambiguous, selection)) =
+            if let Some((rank, problem, selection)) =
                 self.earliest_method(&owners, &references, true, false, false, name, expression, span)? {
                 if own.is_none_or(|own| rank <= own) {
                     // The type's own method wins within one form.
                     if self.referent_rank(base, &references, name, expression, span)?
                         .is_some_and(|(earlier, inherent)| inherent && earlier <= rank) { return Ok(None); }
-                    if ambiguous || own == Some(rank) {
+                    if problem.is_some() || own == Some(rank) {
                         return Err(ambiguous_clone(span));
                     }
                     // A bound of a type parameter or a trait object names the method itself.
@@ -293,9 +297,11 @@ impl Builder<'_, '_> {
             // As in Rust, a private method of another module does not hide a later one.
             if implementation.trait_ty.is_none() && self.compiler.method_access(method, self.scope, span).is_err() { continue; }
             let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
+            // One whose bounds only the library fails competes: if it wins, the call is an error.
             if !self.told(expression, base, index) && (!self.form_application(expression, index, method, &mut substitutions)
                 || self.compiler.implementation_bounds(index, &substitutions).is_err()
-                    && !methods::keeps_name(self.compiler.source, index, name)) { continue; }
+                    && !methods::keeps_name(self.compiler.source, index, name)
+                    && !self.compiler.open_library_bounds(index, &substitutions)) { continue; }
             let own = methods::own_member(self.compiler.source, index, name)
                 || named && crate::generics::dyn_traits::own_implementation(self.compiler.source, &implementation);
             found.push(Applicable { form, inherent: own,
@@ -411,10 +417,10 @@ impl Builder<'_, '_> {
             // before the comparison that borrows it.
             if comparison(name) && references.first() == Some(&true)
                 && (blanket || self.compiler.implementations.reference_method(name)) {
-                if let Some((rank, ambiguous, selection)) =
+                if let Some((rank, problem, selection)) =
                     self.earliest_method(&owners, &references, false, blanket, false, name, expression, span)? {
                     if rank == 0usize {
-                        if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
+                        if let Some(problem) = problem { return Err(problem); }
                         return Ok(Some(selection));
                     }
                 }
@@ -424,10 +430,10 @@ impl Builder<'_, '_> {
         if let Some(missing) = self.missing_member(base, name, span) {
             if let Some(own) = missing.rank(&references) {
                 // Only a trait's method in an earlier form comes before the one that is missing.
-                if let Some((rank, ambiguous, selection)) =
+                if let Some((rank, problem, selection)) =
                     self.earliest_method(&owners, &references, true, blanket, false, name, expression, span)? {
                     if rank < own {
-                        if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
+                        if let Some(problem) = problem { return Err(problem); }
                         return Ok(Some(selection));
                     }
                 }
@@ -440,7 +446,7 @@ impl Builder<'_, '_> {
         let selected = if selected.is_none() && own.is_some() {
             self.earliest_method(&owners, &references, true, blanket, true, name, expression, span)?
         } else { selected };
-        let Some((rank, mut ambiguous, selection)) = selected else { return Ok(None); };
+        let Some((rank, mut problem, selection)) = selected else { return Ok(None); };
         if let (Some(mutable), ir::TypeKind::Box { .. }) = (box_methods::view(name), &self.compiler.types[base].kind) {
             match adapted_rank(&references, references.len(), None, box_methods::form(mutable)) {
                 Some(earlier) if earlier < rank => return Ok(None),
@@ -452,17 +458,17 @@ impl Builder<'_, '_> {
             // The type's own method wins within one form, unless it stands for a trait's.
             let string = self.library_string(base, span);
             let trait_too = methods::stands_for_trait(string, builtin != Supplied::Never, name);
-            if own < rank || own == rank && !(ambiguous && trait_too) { return Ok(None); }
+            if own < rank || own == rank && !(problem.is_some() && trait_too) { return Ok(None); }
         } else {
             if let Supplied::Inherent(form) = builtin {
                 if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }
             }
             if let Some((earlier, inherent)) = self.referent_rank(base, &references, name, expression, span)? {
                 if earlier < rank || earlier == rank && inherent { return Ok(None); }
-                ambiguous = ambiguous || earlier == rank;
+                if earlier == rank && problem.is_none() { problem = Some(ambiguous_forms(name, span)); }
             }
         }
-        if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
+        if let Some(problem) = problem { return Err(problem); }
         if name == "into_iter" { self.exclusive_map_conversion(base, &references, rank, span)?; }
         Ok(Some(selection))
     }
@@ -583,12 +589,13 @@ impl Builder<'_, '_> {
         lacking
     }
 
-    /// The trait method of the earliest receiver form, its rank, and whether
-    /// another one shares that form. Unless the referent's own methods compete,
-    /// only implementations that the program writes for references count, blanket
-    /// ones that cover them, and a blanket method that takes the reference by value.
+    /// The trait method of the earliest receiver form, its rank, and why it cannot be
+    /// taken: another one shares that form, or only the library fails its bounds.
+    /// Unless the referent's own methods compete, only implementations that the program
+    /// writes for references count, blanket ones that cover them, and a blanket method
+    /// that takes the reference by value.
     fn earliest_method(&mut self, owners: &[usize], references: &[bool], contested: bool, blanket: bool, fallback: bool, name: &str,
-        expression: a::ExprId, span: a::Span) -> Result<Option<(usize, bool, MethodSelection)>> {
+        expression: a::ExprId, span: a::Span) -> Result<Option<(usize, Option<a::Diagnostic>, MethodSelection)>> {
         let mut variants: Vec<(usize, usize, Option<bool>)> = Vec::new();
         for depth in 0..owners.len() {
             if depth < references.len() || contested { variants.push((owners[depth], depth, None)); }
@@ -606,6 +613,8 @@ impl Builder<'_, '_> {
         let mut ambiguous = false;
         // The earliest form of an implementation whose arguments nothing tells.
         let mut open: Option<usize> = None;
+        // Why the selected method cannot be taken.
+        let mut refused: Option<a::Diagnostic> = None;
         for (owner, depth, autoref) in variants {
             let by_value = blanket && autoref.is_none() && depth < references.len();
             let implementations = if depth == references.len() && autoref.is_none() {
@@ -631,15 +640,23 @@ impl Builder<'_, '_> {
                 let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
                 let Some(form) = self.receiver_form(method, owner, &substitutions) else { continue; };
                 let Some(rank) = adapted_rank(references, depth, autoref, form) else { continue; };
-                if !self.told(expression, owner, index) && (!self.form_application(expression, index, method, &mut substitutions)
-                    || !universal && self.compiler.implementation_bounds(index, &substitutions).is_err()
-                        && !self.lacks_only_operators(index, owner, &substitutions)) {
-                    if self.open_application(expression, index, &substitutions) && open.is_none_or(|first| rank < first) { open = Some(rank); }
-                    continue;
+                let mut unmet: Option<a::Diagnostic> = None;
+                if !self.told(expression, owner, index) {
+                    let mut applies = self.form_application(expression, index, method, &mut substitutions);
+                    if applies && !universal {
+                        if let Err(problem) = self.compiler.implementation_bounds(index, &substitutions) {
+                            unmet = self.compiler.open_library_problem(index, &substitutions, &problem, name, span);
+                            applies = unmet.is_some() || self.lacks_only_operators(index, owner, &substitutions);
+                        }
+                    }
+                    if !applies {
+                        if self.open_application(expression, index, &substitutions) && open.is_none_or(|first| rank < first) { open = Some(rank); }
+                        continue;
+                    }
                 }
                 // No bound of a universal implementation is on the receiver. One that
                 // fails refuses the call, and does not lead on to the referent.
-                let target = if matches!(self.compiler.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
+                let target = if unmet.is_none() && matches!(self.compiler.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
                     let bound = implementation.trait_ty.unwrap();
                     let a::Type::Path(path) = self.compiler.source.types[bound].kind.clone() else { unreachable!() };
                     let identity = self.compiler.trait_identity(owner, &path, &substitutions, span)?;
@@ -661,6 +678,7 @@ impl Builder<'_, '_> {
                         selected = Some(if reborrowed { (rank, depth + 1usize, Some(true), target) }
                             else { (rank, depth, autoref, target) });
                         ambiguous = false;
+                        refused = unmet;
                     }
                 }
             }
@@ -669,11 +687,15 @@ impl Builder<'_, '_> {
         if shared && !ambiguous {
             let (provider, owner) = provider.unwrap();
             match self.shared_identity(expression, owner, &provider) {
-                Some(identity) => target = self.compiler.bound_method_target(&identity, &self.sub, span)?,
+                Some(identity) => {
+                    target = self.compiler.bound_method_target(&identity, &self.sub, span)?;
+                    refused = None;
+                }
                 None => ambiguous = true,
             }
         }
         ambiguous = ambiguous || open.is_some_and(|open| open <= rank);
-        Ok(Some((rank, ambiguous, MethodSelection { autoref, dereferences: depth, target })))
+        if ambiguous { refused = Some(ambiguous_forms(name, span)); }
+        Ok(Some((rank, refused, MethodSelection { autoref, dereferences: depth, target })))
     }
 }

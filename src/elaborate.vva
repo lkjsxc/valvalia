@@ -6280,6 +6280,7 @@ impl Builder<'_, '_> {
                 let mut iterator_problem = None;
                 let mut providers = vec![reference_methods::NO_TRAIT; 3usize];
                 let mut open = vec![false; 3usize];
+                let mut open_problem: Option<a::Diagnostic> = None;
                 let impls = self.compiler.implementations.receiver_method_candidates(
                     self.compiler.source,
                     &self.compiler.types,
@@ -6338,6 +6339,7 @@ impl Builder<'_, '_> {
                                 self.complete_method_application(expression, index, method, &mut application);
                                 if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                     if self.open_application(expression, index, &application) { open[tier] = true; }
+                                    if open_problem.is_none() { open_problem = self.compiler.open_library_problem(index, &application, &problem, name, span); }
                                     prerequisite_problem.get_or_insert(problem);
                                     continue;
                                 }
@@ -6353,6 +6355,7 @@ impl Builder<'_, '_> {
                                     let fallback = methods::library_fallback(self.compiler.source, index, name);
                                     if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                         if self.open_application(expression, index, &application) { open[tier] = true; }
+                                        if open_problem.is_none() { open_problem = self.compiler.open_library_problem(index, &application, &problem, name, span); }
                                         let problem = if fallback && name == "cmp" && problem.code == "E_TRAIT" {
                                             err(span, "E_TRAIT", &format!("cannot call cmp: {}", problem.message))
                                         } else { problem };
@@ -6388,6 +6391,9 @@ impl Builder<'_, '_> {
                 if contested {
                     return Err(err(span, "E_TRAIT", &format!("method {name} on {} has several implementations that can apply; help: name the trait and its arguments, as in <Type as Trait<Argument>>::{name}(..)",
                         self.compiler.display_type(base))));
+                }
+                if inherent_candidates.is_empty() {
+                    if let Some(problem) = open_problem { return Err(problem); }
                 }
                 if !inherent_candidates.is_empty() {
                     candidates = inherent_candidates;

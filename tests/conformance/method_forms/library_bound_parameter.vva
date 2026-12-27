@@ -1,0 +1,21 @@
+// expect: value 0
+// A type parameter has only the traits that its bounds give it. That the library
+// may lack one for some type says nothing here, so the method behind Deref is taken.
+#[derive(Debug)]
+struct Card;
+impl Card {
+    fn mark(&self) -> i32 { 2 }
+    fn note(&self) -> i32 { 20 }
+}
+trait Mark { fn mark(&self) -> i32; }
+impl<X: std::fmt::Debug> Mark for X { fn mark(&self) -> i32 { 1 } }
+trait Note { fn note(&self) -> i32; }
+impl<X: Default> Note for X { fn note(&self) -> i32 { 10 } }
+fn call<T: std::ops::Deref<Target = Card>>(held: &T) -> i32 { held.mark() + held.note() }
+fn told<T: std::ops::Deref<Target = Card> + std::fmt::Debug>(held: &T) -> i32 { held.mark() + held.note() }
+
+pub fn probe() -> i32 {
+    if call(&Box::new(Card)) != 22 { return 1; }
+    if told(&Box::new(Card)) != 21 { return 2; }
+    0
+}

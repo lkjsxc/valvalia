@@ -1751,6 +1751,12 @@ after bootstrap.
 
 ## Inference, generics and traits
 
+**Where a type comes from.** The type of a local or a closure parameter can come from any place in the
+body, also from one after its first use. Rust wants it known before a method, field or index needs it, and refuses
+[a closure that only its call gives a type](../tests/conformance/closure_values/typed_by_later_call.vva) or
+[a loop over a vector whose first `push` follows](../tests/conformance/pass/element_typed_by_later_push.vva).
+A type that no place fixes is an error here as well.
+
 **Default type arguments.** Named structs, enums, type aliases, and traits may give
 trailing type parameters defaults, including earlier parameter references:
 `struct Pair<T = i64, U = T> { left: T, right: U }`. Omitted arguments expand in
@@ -2181,8 +2187,15 @@ implementations that match a receiver, [the bounds on its parts](../tests/confor
 can leave one. An implementation with an argument that nothing tells
 [still counts](../tests/conformance/method_forms/reject_open_argument.vva), also
 [beside another trait's](../tests/conformance/method_forms/reject_open_other_trait.vva): the call is refused. The library
-has [many of the implementations](../tests/conformance/method_forms/library_bounds_met.vva) that Rust gives its types. A
-bound that only this library fails to meet still leaves the call to another trait's method. A trait's method
+has [many of the implementations](../tests/conformance/method_forms/library_bounds_met.vva) that Rust gives its types.
+An implementation of the program whose bound names a library trait gives way only where
+[Rust surely has no such implementation](../tests/conformance/method_forms/library_bound_known.vva), as for a bound that
+[names a type of the program](../tests/conformance/method_forms/library_bound_program_type.vva) or is
+[on `Borrow`](../tests/conformance/method_forms/library_bound_borrow.vva), which the library declares in full.
+Where only this library [lacks it](../tests/conformance/method_forms/reject_open_library_bound.vva), the call is an error, for
+[a blanket implementation](../tests/conformance/method_forms/reject_open_library_bound_blanket.vva) and
+[through a trait of the program](../tests/conformance/method_forms/reject_open_library_bound_nested.vva) alike, unless
+[another method comes first](../tests/conformance/method_forms/library_bound_outranked.vva). A trait's method
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds

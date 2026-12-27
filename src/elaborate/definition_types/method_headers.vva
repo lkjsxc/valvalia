@@ -239,11 +239,81 @@ impl Infer<'_, '_, '_> {
             let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
             if self.bounds_excluded(index, parameter.name.as_str(), argument)? { return Ok(true); }
             for bound in &bounds {
+                if self.library_gap(index, *bound, argument) { continue; }
                 if self.application_excluded(*bound, argument, environment)?
                     || self.binding_excluded(*bound, argument, environment)? { return Ok(true); }
             }
         }
         Ok(false)
+    }
+
+    /// Whether Rust may give this type the trait of a bound although no declaration
+    /// here does. The library declares less than Rust: that it has no `Hash` for a
+    /// range or no `Shl<u8>` for i32 says nothing about an implementation that the
+    /// program writes. Numbers, bool, char, text, vectors and arrays have every trait
+    /// without arguments that Rust gives them, and a library type without any
+    /// implementation of Iterator has none in Rust either; `Range<char>` has.
+    fn library_gap(&self, index: usize, bound: a::TypeId, argument: Variable) -> bool {
+        if self.source.impls[index].module.starts_with("$std") { return false; }
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return false; };
+        let Some(declaration) = path.declaration else { return false; };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        let definition = &self.source.traits[owner];
+        if !super::super::library_file(self.source, definition.span.file) { return false; }
+        let name = self.source.declarations[declaration].name.as_str();
+        if !definition.generics.is_empty() {
+            return !super::super::where_predicates::complete_trait(name) && !self.names_program_type(bound, argument, name);
+        }
+        self.undeclared(argument, name)
+    }
+
+    /// The same as the selector's test of this name, on what is known so far.
+    fn undeclared(&self, argument: Variable, name: &str) -> bool {
+        let iterator = super::super::where_predicates::iterator_trait(name);
+        match self.shape(argument) {
+            None => true,
+            Some(Shape::Nominal(ty, _)) => {
+                let head = self.source.declarations[ty].name.as_str();
+                head.starts_with("$std") && (!iterator || super::super::where_predicates::iterates(self.source, head))
+            }
+            Some(Shape::Ref(mutable, inner)) => {
+                if iterator { return mutable && self.undeclared(inner, name); }
+                name != "$std::prelude::Default" || !matches!(self.shape(inner), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Array(_, _)))
+            }
+            Some(Shape::Box(inner)) => !iterator || self.undeclared(inner, name),
+            Some(Shape::Tuple(_)) => super::super::where_predicates::tuple_trait(name),
+            _ => false,
+        }
+    }
+
+    /// Whether the type or an argument of the trait is one of the program, for which
+    /// Rust's library cannot have an implementation: `Mul<P>` for `&i32` as little as
+    /// `Mul<i32>` for `&P`. TryFrom and TryInto hold for every type, and a trait outside
+    /// of std::ops can reach a reference through its referent, as AsRef does.
+    fn names_program_type(&self, bound: a::TypeId, argument: Variable, name: &str) -> bool {
+        if matches!(name, "$std::convert::TryFrom" | "$std::convert::TryInto") { return false; }
+        let mut target = argument;
+        while let Some(Shape::Ref(_, referent)) = self.shape(target) {
+            if !name.starts_with("$std::ops::") { return false; }
+            target = referent;
+        }
+        if let Some(Shape::Nominal(ty, _)) = self.shape(target) {
+            if !super::super::library_file(self.source, self.source.declarations[ty].span.file) { return true; }
+        }
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return false; };
+        path.args.iter().any(|written| self.program_type(*written))
+    }
+
+    fn program_type(&self, written: a::TypeId) -> bool {
+        match &self.source.types[written].kind {
+            a::Type::Ref { inner, .. } => self.program_type(*inner),
+            a::Type::Path(path) => match path.declaration {
+                Some(ty) => matches!(self.source.declarations[ty].item, a::Item::Struct(_) | a::Item::Enum(_))
+                    && !super::super::library_file(self.source, self.source.declarations[ty].span.file),
+                None => false,
+            },
+            _ => false,
+        }
     }
 
     /// The bounds of a parameter, inline and in the where clause.
@@ -403,7 +473,7 @@ impl Infer<'_, '_, '_> {
                 possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No)
                     && !self.boxed_excluded(candidate, receiver)?;
             }
-            if !possible { return Ok(true); }
+            if !possible && !self.library_gap(index, *bound, receiver) { return Ok(true); }
         }
         Ok(false)
     }

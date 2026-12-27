@@ -1,0 +1,10 @@
+// expect: value 42
+// Rust refuses this: the element type is not known yet where the loop uses it (E0282).
+pub fn probe() -> usize {
+    let mut items = Vec::new();
+    let mut ones = 0u32;
+    for item in items.iter() { ones += item.count_ones(); }
+    items.push(42usize);
+    assert!(ones == 0);
+    items[0]
+}

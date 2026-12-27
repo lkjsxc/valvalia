@@ -1,0 +1,13 @@
+// expect: value 42
+// Rust refuses this: the type of `x` is not known yet where the body uses it (E0282).
+struct Pair { left: usize, right: usize }
+
+pub fn probe() -> usize {
+    let length = |x| x.len();
+    let sum = |x| x.left + x.right;
+    let capped = |x| if *x > 5usize { 5usize } else { *x };
+    let words = vec![1usize, 2, 3];
+    assert!(length(&words) == 3);
+    assert!(capped(&9usize) == 5);
+    sum(Pair { left: 40, right: 2 })
+}
