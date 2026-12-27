@@ -530,3 +530,15 @@ as a constant and as input length, then removes the subtraction in scratch.
 The bad constant fails at the call (E_CONTRACT). The dynamic cases fail
 at the requires and ensures clauses (R0009 and R0010 respectively).
 A bad decimal mask is an ordinary input error.
+
+### Generated header (37)
+
+[header.vva](header.vva) needs input, out and a writable src. Feed a
+positive decimal version of up to nine digits without a leading zero
+or newline. Invalid digits report version, excess bytes report dep-size.
+A single producer writes and syncs generated.new before renaming it to
+generated.h and syncing the directory. A leftover generated.new blocks
+creation until the owner checks it. With out.d listing root.c then
+generated.h, deleting the header blocks publication. A new version
+rebuilds unit and link and reuses stamp. The stage checks the whole
+output set against [a clean Make build](fixtures/header.mk).

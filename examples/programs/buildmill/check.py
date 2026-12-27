@@ -1080,6 +1080,52 @@ class Suite:
         self.diagnostic(count, "credit.vva:2: R0010", "postcondition failed", "--grant", "input", data=b"x")
         self.passed()
 
+    def regenerate(self):
+        self.reset()
+        self.put("root.c", b"C\n")
+        self.put("out.d", b"object: root.c generated.h\n")
+        header = emit(HERE / "header.vva", self.root)
+        generated = emit(HERE / "generated.vva", self.root)
+        def generate(version):
+            return command("run", header, "--engine", self.engine, "--grant", "input",
+                           "--grant", f"src={self.src}", "--grant", "out", data=version)
+
+        def rebuild(want):
+            actual = command(*self.generated_args(generated))
+            assert actual == want, actual
+
+        assert generate(b"17") == b"generated.h\n"
+        rebuild(b"run stamp cold\nrun unit cold\nrun link cold\ngeneration 1\n")
+        old = snapshot(self.work)
+        assert old["files1/bundle"] == b"C\n#define BUILD 17\n"
+        self.passed()
+        path = self.src / "generated.h"
+        path.unlink()
+        rebuild(b"input open 0 generated.h\n")
+        assert snapshot(self.work) == old
+        self.passed()
+        assert generate(b"09") == b"error version 0\n" and not path.exists()
+        self.passed()
+        assert generate(b"18") == b"generated.h\n"
+        rebuild(b"hit stamp exact\nrun unit inputs\nrun link inputs\ngeneration 2\n")
+        assert snapshot(self.work / "files1")["bundle"] == old["files1/bundle"]
+        self.passed()
+        root = self.root / "make-header"
+        root.mkdir()
+        (root / "root.c").write_bytes(b"C\n")
+        (root / "version").write_bytes(b"18")
+        subprocess.run(["make", "-rR", "-j1", "-f", HERE / "fixtures/header.mk", "all"],
+                       cwd=root, env={"PATH": os.defpath}, timeout=TIMEOUT, check=True, capture_output=True)
+        assert path.read_bytes() == (root / path.name).read_bytes()
+        outputs = {key: (root / key).read_bytes() for key in ("stamp", "object", "bundle")}
+        manifest = ("build *\nstamp stamp copy - root.c\nunit object join - root.c generated.h\n"
+                    "link bundle copy - @unit\n")
+        assert outputs == snapshot(self.active("files")) == clean(manifest, snapshot(self.src))[1]
+        self.passed()
+        rebuild(b"hit stamp exact\nhit unit exact\nhit link exact\ngeneration 2\n")
+        self.passed()
+        self.reset()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1948,6 +1994,7 @@ LEGACY = {
     34: dict(shared=9),
     35: dict(seal=5),
     36: dict(contracts=7),
+    37: dict(regenerate=6),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
