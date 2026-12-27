@@ -805,6 +805,53 @@ class Suite:
         assert answer == b"2,1 3 23\tb\tb c\tx y\n", answer
         self.passed()
 
+    def turns(self):
+        import tarfile
+        rows = ("build *\nb b copy - input\nd d copy - @a\nc c copy - input\n"
+                "a a copy - input\ne e copy - input\n")
+        program = emit(HERE / "turns.vva", self.root)
+        order = clean(rows, {"input": b"x"})[0]
+        slots = "bdcae"
+        for masks in ([0, 23, 31, 31], [31, 31, 31, 0]):
+            done, expected = set(), []
+            for mask in masks:
+                ready = [name for name in order if name not in done and mask & (1 << slots.index(name))
+                         and (name != "d" or "a" in done)]
+                done.update(ready[:2])
+                expected.append(" ".join([str(len(ready[2:])), *ready[:2]]))
+            data = (" ".join(map(str, masks)) + "\n" + rows).encode()
+            actual = command("run", program, "--engine", self.engine, "--grant", "input",
+                             "--grant", "out", data=data)
+            assert actual.decode().splitlines() == expected, (actual, expected)
+            self.passed()
+
+        pin = "f96281fb9a3ae48c25cc6a41999135586e2de93e"
+        peer = "examples/programs/termhub"
+        dest = self.root / "session"
+        dest.mkdir()
+        archive = dest / "hub.tar"
+        subprocess.run(["git", "archive", "-o", archive, pin, peer, "LICENSE", "NOTICE"],
+                       timeout=TIMEOUT, check=True)
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(dest, filter="data")
+        folder = dest / peer
+        shared = HERE / "ready.vva"
+        assert not (folder / shared.name).exists()
+        shutil.copy(shared, folder)
+        shutil.copy(HERE / "fixtures/hub.vva", folder)
+        assert (folder / shared.name).read_bytes() == shared.read_bytes()
+        masks = bytes([0, 23, 31, 31, 128, 255, 254, 255])
+        cursor, expected = 0, []
+        for mask in masks:
+            slots = sorted((i for i in range(8) if mask & (1 << i)), key=lambda i: (i-cursor) % 8)
+            expected.append(" ".join(map(str, [len(slots[2:]), *slots[:2]])))
+            if slots:
+                cursor = (slots[:2][-1]+1) % 8
+        ir = emit(folder / "hub.vva", folder)
+        actual = command("run", ir, "--engine", self.engine, "--grant", "input", "--grant", "out", data=masks)
+        assert actual.decode().splitlines() == expected, (actual, expected)
+        self.passed()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1666,6 +1713,7 @@ LEGACY = {
     21: dict(cuts=20), 22: dict(make=6), 23: dict(rolling=6),
     24: dict(checkpoint=7), 25: dict(audit=4, crossing=2),
     27: dict(interrupted=8), 28: dict(generated=6), 29: dict(streams=4),
+    30: dict(turns=3),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

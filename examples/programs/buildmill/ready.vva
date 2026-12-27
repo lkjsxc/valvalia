@@ -1,0 +1,29 @@
+// Admission is a snapshot. A blocked item keeps its place in tie order.
+pub trait Ready {
+    type Ticket;
+    #[authority()]
+    fn ticket(&self, mask: usize) -> Option<Self::Ticket>;
+}
+
+pub struct ReadyQueue<T> {
+    items: Vec<T>,
+}
+
+pub fn queue<T>() -> ReadyQueue<T> { ReadyQueue { items: Vec::new() } }
+
+impl<T: Ready> ReadyQueue<T> {
+    pub fn push(&mut self, item: T) { self.items.push(item); }
+
+    #[authority()]
+    pub fn grant(&self, mask: usize, width: usize) -> (Vec<T::Ticket>, usize) {
+        let mut accepted = Vec::new();
+        let mut skipped = 0usize;
+        for item in &self.items {
+            if let Some(ticket) = item.ticket(mask) {
+                if accepted.len() < width { accepted.push(ticket); }
+                else { skipped += 1; }
+            }
+        }
+        (accepted, skipped)
+    }
+}

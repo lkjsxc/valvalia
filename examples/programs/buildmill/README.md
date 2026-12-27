@@ -460,3 +460,19 @@ Packet decoding validates all lengths once and retains a borrowed field
 stream. Evaluation and reply verification each advance their own offset
 through the same bytes. Prerequisite queries chain borrowed names directly
 for sizing and again for emission. Neither path needs a vector of views.
+
+## Admission
+
+[turns.vva](turns.vva) takes input and out. Feed at most 32 decimal byte
+masks on the first line and a manifest of at most eight targets after it,
+8192 bytes total. Bits select available declaration slots from zero.
+Each turn grants the first two eligible actions in plan order, marking
+them complete for the next turn. Rows give ready skips followed by grants.
+
+Checkpoint 30 exports Session Hub at
+`f96281fb9a3ae48c25cc6a41999135586e2de93e` using git archive with LICENSE
+and NOTICE, copies [the adapter](fixtures/hub.vva) and [the queue](ready.vva)
+beside rotation.vva, and verifies byte equality. Its input is up to 32
+raw masks. The peer checks the rotating grants and advances its cursor.
+Reproduce with `python3 -B examples/programs/buildmill/check.py native --stage 30`
+or substitute interpreter. The pinned commit must be available locally.
