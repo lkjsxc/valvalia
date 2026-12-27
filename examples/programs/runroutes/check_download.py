@@ -1,0 +1,83 @@
+"""Drive a close-delimited local transfer service using real HTTP clients."""
+import http.client
+from pathlib import Path
+import tempfile
+
+from check_cache import LOG
+from check_feed import sample
+
+
+def get(c, port, path, fields, method="GET", fragment=False):
+    with c.connect(port) as conn:
+        wire = (f"{method} {path} HTTP/1.1\r\nHost: localhost\r\n" +
+                "".join(f"{k}: {v}\r\n" for k, v in fields) + "\r\n").encode()
+        stride = 3 if fragment else len(wire)
+        for i in range(0, len(wire), stride):
+            conn.sendall(wire[i:i+stride])
+        with http.client.HTTPResponse(conn, method=method) as reply:
+            reply.begin()
+            headers = dict(reply.getheaders())
+            assert len(headers) == len(reply.getheaders())
+            data = reply.read()
+            assert conn.recv(1) == b""
+            return reply.status, headers, data
+
+
+def tag(n, name="log"):
+    return f'"{n}/r7/{name.encode().hex()}"'
+
+
+def expected(n, data, code=200, span=None, name="log", head=False):
+    headers = {"Connection": "close"}
+    body = b""
+    if code in (200, 206, 304, 416):
+        headers.update({"ETag": tag(n, name), "Accept-Ranges": "bytes"})
+        if code != 304:
+            headers["Content-Type"] = "application/octet-stream"
+    if code == 206:
+        a, b = span
+        body = data[a:b]
+        headers["Content-Range"] = f"bytes {a}-{b-1}/{len(data)}"
+    elif code == 416:
+        headers["Content-Range"] = f"bytes */{len(data)}"
+    elif code == 200:
+        body = data
+    if code != 304:
+        headers["Content-Length"] = str(len(body))
+    return code, headers, b"" if head else body
+
+
+def ranges(c, engine, ir):
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        runs = sample(1)
+        data = b"a\0b\xff\rc"
+        runs["r7"][3].update(log=data, empty=b"")
+        runs["r7"][3]["café"] = data
+        c.generation(root, 1, runs)
+        c.publish(root, 1)
+        with c.server(ir, engine, root, download=True) as port:
+            for text, code, span in [
+                ("0-0", 206, (0, 1)), ("1-4", 206, (1, 5)), ("5-", 206, (5, 6)),
+                ("-1", 206, (5, 6)), ("-99", 206, (0, 6)), ("1-99", 206, (1, 6)),
+                ("6-", 416, None), ("-0", 416, None), ("4-3", 400, None),
+                ("1-2,3-4", 400, None), ("01-", 400, None), ("-", 400, None),
+                ("18446744073709551616-", 400, None), ("0-18446744073709551615", 206, (0, 6)),
+            ]:
+                fields = [("rAnGe", "bytes="+text)]
+                c.verify(get(c, port, LOG, fields, fragment=True), expected(1, data, code, span))
+            for method in ("HEAD", "GET"):
+                for value in (tag(1), "W/"+tag(1), "*"):
+                    fields = [("If-None-Match", value), ("Range", "bytes=99-")]
+                    c.verify(get(c, port, LOG, fields, method, True), expected(1, data, 304))
+                c.verify(get(c, port, LOG, [("If-None-Match", tag(2))], method),
+                         expected(1, data, head=method=="HEAD"))
+            c.verify(get(c, port, LOG, [("Range", "bytes=1-")], "HEAD"), expected(1, data, head=True))
+            empty = LOG.replace("log", "empty")
+            c.verify(get(c, port, empty, []), expected(1, b"", name="empty"))
+            for value in ("bytes=0-", "bytes=-1"):
+                c.verify(get(c, port, empty, [("Range", value)]), expected(1, b"", 416, name="empty"))
+            for fields in [[("If-None-Match", "unquoted")], [("Range", "bytes=0-")]*2,
+                           [("If-None-Match", tag(1))]*2]:
+                c.verify(get(c, port, LOG, fields), expected(1, b"", 400))
+            c.verify(get(c, port, LOG.replace("log", "caf%C3%A9"), []), expected(1, data, name="café"))

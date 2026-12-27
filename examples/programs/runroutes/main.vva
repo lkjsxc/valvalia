@@ -3,6 +3,8 @@ mod generations;
 mod feed;
 mod replay;
 mod publisher;
+mod ranges;
+mod transfer;
 mod history;
 mod review;
 mod subscription;
@@ -72,4 +74,9 @@ pub fn publish(root: ReadDirectory, mut state: Directory, mut args: Arguments,
         Ok(id) => output.write(format!("published {id}\n").as_bytes()),
         Err(problem) => output.write(problem.message().as_bytes()),
     }
+}
+
+pub fn download(output: Stdout, root: ReadDirectory, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop) {
+    transfer::serve(output, root, listener, clock, ready, stop);
 }

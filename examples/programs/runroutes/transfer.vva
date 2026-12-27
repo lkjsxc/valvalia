@@ -1,0 +1,119 @@
+//! A close-after-response endpoint for immutable transfers. Keep the
+//! original header bytes until conditional selection has finished.
+use std::http_protocol;
+use crate::generations::Store;
+use crate::registry::Action;
+use crate::routes::Table;
+use crate::answer::Answer;
+use crate::{admission, dispatch, generations, ranges, registry};
+
+struct Server {
+    store: Store,
+    table: Table<Action>,
+}
+
+impl Server {
+    fn answer(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let Ok(request) = http_protocol::parse_with_methods(bytes, "GET, HEAD, POST") else {
+            return ranges::error("400 Bad Request");
+        };
+        let Some(conditions) = ranges::headers(bytes) else { return ranges::error("400 Bad Request"); };
+        if request.body != 0usize { return ranges::error("400 Bad Request"); }
+        let Ok(hit) = admission::select(&self.table, &request) else {
+            return ranges::error("400 Bad Request");
+        };
+        let current = self.store.current.number;
+        let answer = match hit.route.id {
+            Action::Refresh => {
+                if self.store.prepare().is_err() || self.store.commit().is_err() {
+                    return ranges::error("400 Bad Request");
+                }
+                Answer::Json(format!("{{\"generation\":{}}}", self.store.current.number))
+            }
+            Action::Generation => Answer::Json(format!("{{\"generation\":{current}}}")),
+            Action::Artifact | Action::List | Action::Detail | Action::History =>
+                dispatch::respond(&hit, &self.store, &request, b""),
+            _ => Answer::Error(404u16),
+        };
+        match answer {
+            Answer::Bytes(data) => {
+                let id = admission::pin(&request.query).unwrap_or(current);
+                ranges::artifact(&conditions, id, hit.captures[0usize], hit.captures[1usize],
+                    &data, request.head)
+            }
+            Answer::Json(text) => ranges::message("200 OK", "Content-Type: application/json\r\n",
+                text.as_bytes(), request.head),
+            Answer::Error(404u16) => ranges::error("404 Not Found"),
+            _ => ranges::error("400 Bad Request"),
+        }
+    }
+}
+
+struct Client {
+    socket: File,
+    request: Vec<u8>,
+    output: Vec<u8>,
+    sent: usize,
+    expires: usize,
+}
+
+impl Client {
+    fn advance(&mut self, server: &mut Server, now: usize) -> Result<bool, i64> {
+        if now >= self.expires { return Ok(false); }
+        if self.output.is_empty() {
+            let mut buffer = [0u8; 1024];
+            let n = self.socket.read(&mut buffer)?;
+            if n == 0usize { return Ok(false); }
+            self.request.extend_from_slice(&buffer[..n]);
+            if self.request.len() > 8192usize {
+                self.output = ranges::error("400 Bad Request");
+            } else if let Some(end) = http_protocol::header_end(&self.request, 0usize) {
+                self.output = server.answer(&self.request[..end]);
+            } else {
+                return Ok(true);
+            }
+            self.expires = now.saturating_add(15_000_000_000usize);
+        }
+        let end = (self.sent + 4096usize).min(self.output.len());
+        let n = self.socket.write(&self.output[self.sent..end])?;
+        self.sent += n;
+        Ok(n != 0usize && self.sent < self.output.len())
+    }
+}
+
+pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
+    mut clock: Clock, mut ready: Readiness, mut stop: Stop) {
+    let Ok(store) = generations::open(root) else { return; };
+    if store.current.number == 0usize { return; }
+    let mut server = Server { store, table: registry::build().unwrap() };
+    listener.set_nonblocking(true).unwrap();
+    ready.watch_listener(&mut listener, 0usize).unwrap();
+    ready.watch_stop(&mut stop, 1usize).unwrap();
+    let port = listener.port().unwrap();
+    let target = stop.target().unwrap();
+    output.write(format!("port {port}\nstop-target {target}\n").as_bytes());
+    let mut clients = Vec::<Client>::new();
+    loop {
+        let now = clock.nanoseconds().unwrap();
+        if stop.requested().unwrap() {
+            output.write(format!("stopping {now}\nstopped\n").as_bytes());
+            return;
+        }
+        if let Ok(mut socket) = listener.accept_nodelay() {
+            if clients.len() < 8usize && socket.set_nonblocking(true).is_ok() {
+                clients.push(Client {
+                    socket, request: Vec::new(), output: Vec::new(), sent: 0usize,
+                    expires: now.saturating_add(15_000_000_000usize),
+                });
+            }
+        }
+        let mut i = 0usize;
+        while i < clients.len() {
+            match clients[i].advance(&mut server, now) {
+                Ok(true) | Err(11i64) => i += 1usize,
+                _ => { clients.remove(i); }
+            }
+        }
+        let _ = ready.wait(&mut clock, now.saturating_add(5_000_000usize)).unwrap();
+    }
+}

@@ -113,9 +113,11 @@ def startup(proc):
 
 
 @contextlib.contextmanager
-def server(ir, engine, root, *, publishing=False, peer=None, width=1):
+def server(ir, engine, root, *, publishing=False, peer=None, width=1, download=False):
     before = contents(root)
     args = command(ir, engine, root) + ["--grant", f"threads={width}"]
+    if download:
+        args = command(ir, engine, root)[:-2] + ["--entry", "download"]
     if peer is not None:
         args.extend(["--entry", "cached", "--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
     with subprocess.Popen(args, stdout=subprocess.PIPE,
@@ -1041,12 +1043,16 @@ def run(engine, stage):
         check_publish.check(c, engine, ir)
     if stage >= 19:
         check_publish.race(c, engine, ir)
+    if stage >= 20:
+        import check_download
+        download = emit(HERE, function="download")
+        check_download.ranges(c, engine, download)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 20))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 21))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

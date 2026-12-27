@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 19 for snapshots, routing, comparison, publication,
+stage number from 1 to 20 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 19
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 20
 ```
 
 ## Snapshot
@@ -379,3 +379,27 @@ A waiting writer rechecks its expected parent under the lock. A mismatch
 reports `op=parent` and leaves both files unchanged. A prepared HTTP
 view remains private until commit, and the prior view stays available
 by number until the following publication.
+
+## Conditional transfers
+
+The common handler sees parsed paths but lacks Range and If-None-Match.
+Use the [download entry](transfer.vva) on a live archive to retain those
+fields alongside the shared framing parser.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry download --engine native \
+  --grant root="$ROOT" --grant listener=127.0.0.1:0 --grant clock --grant ready --grant stop --grant output
+```
+
+It accepts one HTTP/1.1 request per connection, up to 8192 header
+bytes and no body. It supports POST /refresh and GET or HEAD on
+/generation, /history, /runs, run detail and artifacts. Strong artifact
+ETags quote the generation, run ID and lowercase hex UTF-8 basename,
+separated by slashes. Never reuse IDs within the same archive.
+If-None-Match accepts one tag, its weak form or `*`. A match returns
+304 before range selection. HEAD ignores Range. GET accepts a single
+`bytes=A-B`, `bytes=A-` or `bytes=-N` with canonical unsigned decimals.
+A satisfiable range returns 206 with inclusive endpoints. An empty
+intersection returns 416 with total size. Reversed endpoints, duplicate
+fields and multiple ranges return 400. Other conditions are outside
+this local subset. See [wire checks](check_download.py).
