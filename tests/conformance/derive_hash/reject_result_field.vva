@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+#[derive(PartialEq, Eq, Hash)] struct Reply { body: Result<i32, Plain> }
+#[derive(PartialEq, Eq)] struct Plain;
+pub fn probe() -> usize { 1 }
