@@ -3,6 +3,12 @@
 use crate::book::{self, Book};
 use crate::{address, csv, transactions};
 
+pub struct Ledger {
+    pub book: Book,
+    pub offsets: String,
+    pub rows: usize,
+}
+
 struct Invalid {
     offset: usize,
     reason: &'static str,
@@ -68,7 +74,7 @@ fn escaped(field: &str) -> String {
     raw
 }
 
-fn parse(text: &str) -> Result<(Book, String), Failure> {
+fn parse(text: &str) -> Result<Ledger, Failure> {
     let mut next = book::new();
     let mut offsets = String::new();
     let mut at = 0usize;
@@ -95,12 +101,12 @@ fn parse(text: &str) -> Result<(Book, String), Failure> {
         at = end;
     }
     next.calculate();
-    Ok((next, offsets))
+    Ok(Ledger { book: next, offsets, rows: row })
 }
 
 fn io(_: i64) -> String { String::from("IO") }
 
-pub fn load(root: &mut Directory, name: &str) -> Result<(Book, String), String> {
+pub fn load(root: &mut Directory, name: &str) -> Result<Ledger, String> {
     let mut file = root.open_regular(name).map_err(io)?;
     let mut bytes = Vec::new();
     let mut block = [0u8; 4096];

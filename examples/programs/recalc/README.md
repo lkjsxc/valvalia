@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 27
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 27
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 28
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 28
 ```
 
 ## Records and cells
@@ -473,3 +473,25 @@ totals. ABSENT means neither range contained that key. MISSING and EXTRA
 distinguish a blank sum from an absent row. FEED ends with the current
 cursor and the number of ITEM rows. Unknown or expired cursors return
 ERR,CURSOR. A refused capture never evicts a month.
+
+## Comparing a file directly
+
+`COMPAREFILE,deliveries.csv,PLAN!A1:B2` compares a complete ledger
+under the root grant with up to 128 live declarations. The file has
+its own 320-cell budget and may use all 160 rows. An empty file has
+no actual groups. The result uses RECONCILE records. Delivery errors
+name file positions starting at A1. Declaration errors name workbook
+addresses. The operation preserves workbook cells, revision, history
+and checkpoint state. The original SUBTOTAL and RECONCILE limits hold.
+
+To compare a quoted file without importing over the declarations, run
+these commands after the setup above.
+
+```sh
+printf '"bolt",2,"bin, 1"\nnut,5,\nbolt,3,\n' > "$state/deliveries.csv"
+printf 'IMPORT,2\nbolt,5\nnut,4\nCOMPAREFILE,deliveries.csv,A1:B2\n' |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=1
+```
+
+The nut count differs by one. The two bolt deliveries match the five
+declared units.

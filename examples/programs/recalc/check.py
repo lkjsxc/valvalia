@@ -826,14 +826,12 @@ PEER = "f0d4145a9baacc1a90f8d456ef95d53c929040bb"
 
 def peer_ir():
     path = "examples/programs/rowquery"
-    directory = TARGET / "peer"
-    if directory.exists():
-        shutil.rmtree(directory)
-    directory.mkdir(mode=0o700)
-    archive = subprocess.check_output(["git", "archive", PEER, path, "LICENSE", "NOTICE"], timeout=30)
-    subprocess.run(["tar", "-x", "-C", directory], input=archive, timeout=30, check=True)
-    assert all((directory / name).is_file() for name in ("LICENSE", "NOTICE"))
-    return emit(directory / path, "rowquery")
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        directory = Path(folder)
+        archive = subprocess.check_output(["git", "archive", PEER, path, "LICENSE", "NOTICE"], timeout=30)
+        subprocess.run(["tar", "-x", "-C", directory], input=archive, timeout=30, check=True)
+        assert all((directory / name).is_file() for name in ("LICENSE", "NOTICE"))
+        return emit(directory / path, "rowquery")
 
 
 def peer_export(ir, engine):
@@ -1122,7 +1120,10 @@ def stage16():
         source = [("A", last), ("B", 5), ("A", 3)]
         for d, (key, target) in enumerate(declarations.items(), 1):
             rows = [(i, qty) for i, (k, qty) in enumerate(source, 1) if k == key]
-            total = sum(q for _, q in rows)
+            total = 0
+            for _, quantity in rows:
+                total += quantity
+                assert MIN <= total <= MAX
             expected += line("EQUAL" if total == target else "MISMATCH", key, total, target)
             for i, n in rows:
                 expected += line("DELIVERY", f"A{i}", f"B{i}", "N", n)
@@ -1727,10 +1728,53 @@ def feed_control(ir, engine):
     print(f"{engine} monthly cursor window, rejection, eviction, reload")
 
 
+def stage28():
+    # A recovered invalid lookup contributes a value. The same value on
+    # the untaken path must not cause a search to appear in the trace.
+    formula = "=IFERROR(IF(F1,LOOKUP(7,D1:E1,LAST),4),4)"
+    trail = "TRAIL,A1:C1,G1:H1\n"
+    first = "EQUAL,A,4,4\nDELIVERY,A1,B1,N,4\n"
+    last = "DECLARED,G1,H1,N,4\n"
+    yield ("IMPORT,1\n" + line("A", formula, "", "text", 4, 1, "A", 4)
+           + trail + "SET,0,F1,0\n" + trail,
+           "OK,0\n" + first + "SEARCH,7\nFAILED,#TYPE\n" + last + "TRAIL,0,1\nOK,1\n"
+           + first + last + "TRAIL,1,1\n")
+    yield ("IMPORT,1\nA,4\nCOMPAREFILE,none,A1:B1\nCSV,A1:B1\nVERIFY\n",
+           "OK,0\nERR,IO\nA,4\nOK,0\n")
+
+
+def check_file(ir, engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as home:
+        root = Path(home)
+        rows = [("A" if i % 2 == 0 else "B", i-80, "") for i in range(160)]
+        totals = {}
+        for sku, qty, note in rows:
+            totals[sku] = totals.get(sku, 0) + qty
+            assert MIN <= totals[sku] <= MAX
+        source = "".join(line(*row) for row in rows)
+        (root/"full").write_bytes(source.encode())
+        (root/"empty").touch()
+        (root/"bad").write_bytes((source + "A,1,").encode())
+        (root/"overflow").write_bytes((line("A", MAX, "") + "B,,\n"*127 + "A,1,").encode())
+        data = (line("IMPORT", 2) + line("A", totals["A"]) + "B,123\nSET,0,B2,=B1+1\n"
+                "COMPAREFILE,full,A1:B2\nCOMPAREFILE,empty,A1:B2\n"
+                "COMPAREFILE,bad,A1:B2\nCOMPAREFILE,overflow,A1:B2\n"
+                "CSV,A1:B2\nDEPS,B2\nVERIFY\nUNDO,1\nCSV,A1:B2\nVERIFY\n")
+        partial = totals["A"]+1
+        expected = ("OK,0\nOK,1\n" + line("MISMATCH", "B", totals["B"], partial)
+                    + "RECONCILE,1,1\n" + line("EXTRA", "A", None, totals["A"])
+                    + line("EXTRA", "B", None, partial) + "RECONCILE,0,2\n"
+                    + line("ERR", "LEDGER", len(source.encode()), "HEIGHT")
+                    + "ERR,OVERFLOW,B129\n" + line("A", totals["A"]) + line("B", partial)
+                    + "DEPS,B1\nOK,1\nOK,2\n" + line("A", totals["A"]) + "B,123\nOK,2\n")
+        assert_equal(expected, execute(ir, engine, data, root))
+        print(f"{engine} external 320-cell ledger, empty file, row 161, overflow at row 129, live undo")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 28), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 29), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1748,7 +1792,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25, stage26, stage27]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25, stage26, stage27, stage28]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
@@ -1771,7 +1815,8 @@ def main():
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
                                (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
                                (20, paired_summary), (21, ledgers), (23, competing),
-                               (24, power), (25, closed), (26, reverse_control), (27, feed_control)]:
+                               (24, power), (25, closed), (26, reverse_control), (27, feed_control),
+                               (28, check_file)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)

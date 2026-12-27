@@ -105,8 +105,7 @@ fn summarize(rows: Vec<Delivery>) -> Result<Vec<Group>, usize> {
     Ok(groups)
 }
 
-fn grouped(book: &Book, text: &str, paired: bool) -> Result<Vec<Group>, String> {
-    let area = rectangle(book, text, 3)?;
+fn grouped(book: &Book, area: Rect, paired: bool) -> Result<Vec<Group>, String> {
     let mut keys: Vec<String> = Vec::new();
     let mut left = Vec::new();
     let mut right = Vec::new();
@@ -166,7 +165,7 @@ fn amount(out: &mut String, n: Option<i64>) {
 }
 
 pub fn totals(book: &Book, text: &str, paired: bool, out: &mut String) -> Result<(), String> {
-    let groups = grouped(book, text, paired)?;
+    let groups = grouped(book, rectangle(book, text, 3)?, paired)?;
     for group in &groups {
         out.push_str("SUBTOTAL,");
         csv::write(out, &group.sku);
@@ -196,8 +195,11 @@ pub struct Comparison {
 }
 
 pub fn compare(book: &Book, source: &str, totals: &str) -> Result<Vec<Comparison>, String> {
-    let groups = grouped(book, source, false)?;
-    let values = declarations(book, totals)?;
+    let groups = grouped(book, rectangle(book, source, 3)?, false)?;
+    Ok(merge(&groups, &declarations(book, totals)?))
+}
+
+fn merge(groups: &[Group], values: &[Declared]) -> Vec<Comparison> {
     let mut result = Vec::new();
     let mut i = 0usize;
     let mut j = 0usize;
@@ -229,20 +231,32 @@ pub fn compare(book: &Book, source: &str, totals: &str) -> Result<Vec<Comparison
             j += 1;
         }
     }
-    Ok(result)
+    result
+}
+
+/// The ledger has already checked its own row and cell bounds. Only
+/// display values here, since the two address spaces are independent.
+pub fn external(book: &Book, file: &crate::ledger::Ledger, totals: &str, out: &mut String) -> Result<(), String> {
+    let area = Rect { first: 0, width: 3, height: file.rows };
+    let groups = grouped(&file.book, area, false)?;
+    report(&merge(&groups, &declarations(book, totals)?), out);
+    Ok(())
 }
 
 pub fn check(book: &Book, source: &str, totals: &str, out: &mut String) -> Result<(), String> {
-    let rows = compare(book, source, totals)?;
+    report(&compare(book, source, totals)?, out);
+    Ok(())
+}
+
+fn report(rows: &[Comparison], out: &mut String) {
     let mut errors = 0usize;
-    for row in &rows {
+    for row in rows {
         if row.category != "EQUAL" {
             mismatch(out, row.category, &row.sku, row.actual, row.declared);
             errors += 1;
         }
     }
     out.push_str(&format!("RECONCILE,{},{}\n", rows.len() - errors, errors));
-    Ok(())
 }
 
 fn detail(book: &Book, first: usize, role: &str, out: &mut String) {
