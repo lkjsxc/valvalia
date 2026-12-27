@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 15
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 16
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -292,3 +292,14 @@ dot-dot and absolute components, variables, comments, additional rules,
 ambiguous escapes and unfinished continuations fail with dep-syntax at
 the byte count consumed. Oversize input fails with dep-size. No path is
 opened. The checker compares a local cc -MMD fixture when cc is installed.
+
+## Prerequisite queries
+
+Run [depscan.vva](depscan.vva) with input and out. Supply two Make rules
+separated by a line containing %% and repeat for up to four snapshots
+with the same separator. Each pair replaces the preceding pair. Other
+prerequisites are external sources. A row gives the stable build order
+by rule number, count and packet size in bytes (u32 count and one u32
+length per name), then tab-separated names in original order, repeats
+included. A cycle reports the self-edge rule number or zero for a pair.
+A duplicate target, odd group count or invalid rule rejects the batch.

@@ -577,6 +577,29 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def views(self):
+        program = emit(HERE / "depscan.vva", self.root)
+        def query(groups, want):
+            actual = command("run", program, "--engine", self.engine, "--grant", "input",
+                             "--grant", "out", data="\n%%\n".join(groups).encode())
+            assert actual.decode() == want, (actual, want)
+            self.count += 1
+
+        def line(order, names):
+            fields = len(names).to_bytes(4, "little") + b"".join(
+                len(n).to_bytes(4, "little") + n.encode() for n in names)
+            return f"{order} {len(names)} {len(fields)}\t" + "\t".join(names) + "\n"
+
+        pair = ["a: b b x\\ y", "b: z"]
+        want = line("2,1", ["b", "b", "x y", "z"])
+        query(pair + ["a: x", "b: z"], want + line("1,2", ["x", "z"]))
+        query(pair * 4, want * 4)
+        query(pair * 5, "error groups 0\n")
+        query(["a: b", "b: a"], "error cycle 0\n")
+        query(["a: b", "b: b"], "error cycle 2\n")
+        query(["a: b", "a: c"], "error duplicate 2\n")
+        query(["a: b"], "error groups 0\n")
+
     def depfiles(self):
         program = emit(HERE / "imports.vva", self.root)
         def parse(data):
@@ -955,9 +978,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 16))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 17))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -965,6 +988,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 16:
+                suite.views()
             if args.through >= 15:
                 suite.depfiles()
             if args.through >= 14:
