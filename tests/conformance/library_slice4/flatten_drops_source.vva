@@ -1,0 +1,42 @@
+// expect: value 42
+// witness: {}
+// `flatten` and `flat_map` drop their source, and the function with it, at the first
+// None. A FusedIterator stays and is asked again, as `fuse` does it.
+use std::cell::Cell;
+use std::iter::FusedIterator;
+
+struct Blink<'a> { asked: &'a Cell<usize>, gone: &'a Cell<usize> }
+impl<'a> Iterator for Blink<'a> {
+    type Item = Option<usize>;
+    fn next(&mut self) -> Option<Option<usize>> {
+        self.asked.set(self.asked.get() + 1);
+        if self.asked.get() % 2 == 0 { None } else { Some(Some(self.asked.get())) }
+    }
+}
+impl<'a> DoubleEndedIterator for Blink<'a> { fn next_back(&mut self) -> Option<Option<usize>> { self.next() } }
+impl<'a> Drop for Blink<'a> { fn drop(&mut self) { self.gone.set(self.gone.get() + 1); } }
+
+struct Sure<'a>(Blink<'a>);
+impl<'a> Iterator for Sure<'a> { type Item = Option<usize>; fn next(&mut self) -> Option<Option<usize>> { self.0.next() } }
+impl<'a> FusedIterator for Sure<'a> {}
+
+struct Mark<'a>(&'a Cell<usize>);
+impl<'a> Drop for Mark<'a> { fn drop(&mut self) { self.0.set(self.0.get() + 10); } }
+
+pub fn probe() -> usize {
+    let (asked, gone) = (Cell::new(0usize), Cell::new(0usize));
+    let mut flat = Blink { asked: &asked, gone: &gone }.flatten();
+    assert!(flat.next() == Some(1) && gone.get() == 0);
+    assert!(flat.next().is_none() && gone.get() == 1);
+    assert!(flat.next_back().is_none() && asked.get() == 2);
+    asked.set(0);
+    let mark = Mark(&gone);
+    let mut mapped = Blink { asked: &asked, gone: &gone }.flat_map(move |item| { let _kept = &mark; item });
+    assert!(mapped.next_back() == Some(1) && gone.get() == 1);
+    assert!(mapped.next_back().is_none() && gone.get() == 12 && asked.get() == 2);
+    asked.set(0);
+    let mut sure = Sure(Blink { asked: &asked, gone: &gone }).flat_map(|item| item);
+    assert!(sure.next() == Some(1) && sure.next().is_none());
+    assert!(sure.next() == Some(3) && gone.get() == 12);
+    42
+}
