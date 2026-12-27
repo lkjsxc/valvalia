@@ -3,7 +3,7 @@
 use crate::resp::{self, Job, Reply};
 
 const TIMEOUT: usize = 8_000_000_000usize;
-const MAX_PENDING: usize = 1usize;
+const MAX_PENDING: usize = 3usize;
 
 struct Object {
     key: String,

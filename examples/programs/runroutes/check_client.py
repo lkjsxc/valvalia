@@ -1,5 +1,6 @@
 """Scripted RESP responses without depending on the writer or its parser."""
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -51,11 +52,16 @@ def check(c, engine):
                             c.verify(stream.read(len(expected)), expected)
                             if reply is None:
                                 start = time.monotonic()
-                                conn.sendall(b"$5\r\na")
-                                time.sleep(0.45)
-                                conn.sendall(b"b")
+                                conn.sendall(b"$30\r\na")
+                                # A sliding timeout would keep accepting bytes.
+                                for _ in range(12):
+                                    if select.select([conn], [], [], 0.2)[0]:
+                                        break
+                                    conn.sendall(b"b")
+                                else:
+                                    raise AssertionError("drip extended the absolute deadline")
                                 c.verify(stream.read(1), b"")
-                                assert 0.5 < time.monotonic()-start < 2.0
+                                assert 0.5 < time.monotonic()-start < 2.5
                             elif i == 4:
                                 for byte in reply:
                                     conn.sendall(bytes([byte]))

@@ -22,13 +22,13 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 9 for snapshots, routing, comparison, publication,
+stage number from 1 to 10 for snapshots, routing, comparison, publication,
 events and cache checks. The runner uses a 20-second I/O timeout and a 120-second IR
 emission timeout. These are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 9
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 10
 ```
 
 ## Snapshot
@@ -249,3 +249,21 @@ acknowledged fills, responses served from verified bytes, conflicts,
 failures, bypasses and cancellations. The ordinary entry returns 404.
 The [test](check_cache.py) forwards raw frames, inspects both writer
 keys independently and repeats with generation omitted in a scratch copy.
+
+### Failure and recovery
+
+Keep up to three pending jobs. A duplicate key shares its existing work.
+Other requests at capacity immediately use their snapshots. One job takes
+one step every 25 ms in round-robin order. Waiting for a peer to read or
+write never blocks an HTTP request. Establishing a connection may delay
+one turn by up to the connect allowance. A disconnected HTTP client leaves
+at most the bounded cache work for a later request. Refresh and Stop close
+outstanding cache sockets. Restart the writer on the granted port with
+its original store to replay the journal. No service restart is required.
+
+Stage 10 holds replies behind a transparent loopback relay during a
+publication, closes the writer and starts another writer on its journal.
+The unchanged Connector points to the relay throughout. Checks cover
+the pending cap, bypasses, old replies, readiness of another HTTP
+connection, preflight, HEAD followed by GET, binary data, exact key and
+value limits, and shutdown with an outstanding read.

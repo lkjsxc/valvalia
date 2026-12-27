@@ -176,3 +176,68 @@ def check(c, engine, archive, peer):
     c.verify((bad[4]["failed"], bad[4]["conflicts"], bad[4]["fills"]), (0, 1, 1))
     print(engine, "wire GET 2/r7/log miss -> fill new, 1/r7/log=old; mutant GET r7/log=old,"
           " conflict=1, missing second record; repeat hit both", flush=True)
+
+
+def resilience(c, engine, archive, peer):
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp, proxy() as listener:
+        root, store = Path(tmp) / "root", Path(tmp) / "store"
+        root.mkdir()
+        store.mkdir()
+        name = "x"*59
+        for n in [1, 2]:
+            files = {"log": [b"old", b"new"][n-1], "empty": b"", "binary": b"\0\r\n\xff",
+                     "large": b"z"*4097, name: b"z"*4096, name+"y": b"too long"}
+            c.generation(root, n, {"r7": ("core", n, "success", files)})
+        c.publish(root, 1)
+        path = "/runs/r7/artifacts/"
+        with contextlib.ExitStack() as pending:
+            with c.server(archive, engine, root, publishing=True, peer=listener.getsockname()[1]) as port:
+                with writer(c, peer, engine, store) as upstream:
+                    c.fetch(port, LOG, b"old")
+                    wire, snapshot = drain(c, listener, port, upstream)
+                    c.verify(wire, fill(b"1/r7/log", b"old"))
+                    c.verify(snapshot["hits"], 1)
+                    c.fetch(port, LOG, b"old")
+                    slow = pending.enter_context(listener.accept()[0])
+                    slow.settimeout(c.TIMEOUT)
+                    c.verify(read_command(slow), command(b"GET", b"1/r7/log"))
+                    old_reply = raw(c, upstream, command(b"GET", b"1/r7/log"))
+                    c.verify(old_reply, bulk(b"old"))
+                    # Leave the first request open until the view has changed.
+                    c.fetch(port, path+"empty", b"")
+                    c.fetch(port, path+"binary", b"\0\r\n\xff")
+                    c.fetch(port, path+name, b"z"*4096)
+                    c.fetch(port, LOG, b"old")
+                    c.fetch(port, path+"large", b"z"*4097)
+                    c.fetch(port, path+name+"y", b"too long")
+                    counts = stats(c, port)
+                    c.verify((counts["pending"], counts["bypass"]), (3, 3))
+                    for _ in range(2):
+                        stalled = pending.enter_context(listener.accept()[0])
+                        stalled.settimeout(c.TIMEOUT)
+                        assert read_command(stalled).startswith(b"*2\r\n")
+                    c.preflight(port, "/batch", 513)
+                    c.one_connection(port, [("HEAD", LOG, b"old"), ("GET", "/generation", {"generation": 1})])
+                    c.publish(root, 2)
+                    c.fetch(port, "/refresh", {"generation": 2}, "POST")
+                    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                        slow.sendall(old_reply)
+                    c.verify(slow.recv(1), b"")
+                    counts = stats(c, port)
+                    c.verify((counts["pending"], counts["cancelled"], counts["hits"]), (0, 3, 1))
+                c.fetch(port, "/generation", {"generation": 2})
+                with writer(c, peer, engine, store) as upstream:
+                    c.verify(raw(c, upstream, command(b"GET", b"1/r7/log")), bulk(b"old"))
+                    c.one_connection(port, [("HEAD", LOG, b"new"), ("GET", LOG, b"new")])
+                    wire, counts = drain(c, listener, port, upstream)
+                    c.verify(wire, fill(b"2/r7/log", b"new"))
+                    c.verify((counts["hits"], counts["conflicts"], counts["failed"]), (2, 0, 0))
+                    for key in ["empty", "binary", name]:
+                        c.fetch(port, path+key, files[key])
+                        wire, _ = drain(c, listener, port, upstream)
+                        c.verify(wire, fill(f"2/r7/{key}".encode(), files[key]))
+                    c.fetch(port, LOG, b"new")
+                    final = pending.enter_context(listener.accept()[0])
+                    final.settimeout(c.TIMEOUT)
+                    c.verify(read_command(final), command(b"GET", b"2/r7/log"))
+            c.verify(final.recv(1), b"")
