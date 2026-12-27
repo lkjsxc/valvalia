@@ -42,11 +42,16 @@ def splits(command, engine):
     print(f"complete {count}/{count} CSV partitions")
 
 
-def chains(s):
+def chain_data(s):
     a = [(1, 7), (2, 9), (3, None), (4, 2)]
     b = [(7, "x"), (7, "x"), (7, "z"), (2, "u"), (None, "bad")]
     c = [("x", 1), ("x", 2), ("z", 0), (None, 99)]
     s.dataset("chain", A=("id:i64 k:i64", a), B=("k:i64 tag:text", b), C=("tag:text n:i64", c))
+    return a, b, c
+
+
+def chains(s):
+    a, b, c = chain_data(s)
     for first, second in [("inner", "left"), ("left", "left"), ("left", "inner"), ("inner", "inner")]:
         prefix = []
         missing = extra = missing2 = extra2 = joined = kept = 0

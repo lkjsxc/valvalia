@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -437,3 +437,12 @@ They require the tables grant but do not reopen the export. A completed
 run therefore remains readable after retiring the immutable input.
 Stage 24 replaces CURRENT and removes the original child after the first
 20 rows, then resumes through row 161 and checks exhaustion.
+
+## Focused checks
+
+Replace `--through N` with `--stage N` for one checkpoint and three
+fixed single-table cases. IDs 1.1, 1.17 and 1.22 check ordered data,
+LIMIT 0 and an unknown column. Checkpoint 25 verifies the case inventory
+and proves dropping 1.17 fails accounting. An ID counts one checked
+frame, a width-two repeat or one named control batch. The cumulative
+check through 24 includes 362 frame IDs and 23 control batches.

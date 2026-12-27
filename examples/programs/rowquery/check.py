@@ -71,6 +71,7 @@ class Case:
     explanation: dict | None = None
     offset: int | None = None
     meta: dict | None = None
+    cid: str = ""
 
 
 class Suite:
@@ -168,16 +169,20 @@ def run(program, engine, root, cases, threads=1, progress=None):
     for case in cases:
         check_frame(case, lines)
         if progress is not None:
-            progress["frames"] += 1
+            progress["done"].append(case.cid + ("-wide" if threads == 2 else ""))
     assert next(lines, None) is None
 
 
-def singles(s):
+def basic(s):
     decl = "id:i64 label:text score:i64"
     rows = [(1, "", None), (2, "a,b", 0), (3, '航"空', -5), (4, None, 0),
             (5, r"\N", None), (6, "a\nb\tc", 7), (7, "O'Brien", -5), (8, "a,b", 0)]
     s.dataset("one", T=(decl, rows))
     s.dataset("empty", T=(decl, []))
+
+
+def singles(s):
+    decl = "id:i64 label:text score:i64"
     for sql in [
         "select id, label, score from T order by id",
         "select label as k, score, id from T order by score desc, k asc, id limit 6",
@@ -251,10 +256,13 @@ def joins(s):
     return witness
 
 
-def aggregates(s):
+def groups(s):
     s.dataset("groups", X=("k:i64 v:i64 t:text", [
         (None, 5, "aa"), (1, None, None), (2, -8, "旅"), (2, -8, "z"),
         (None, 6, "aa"), (1, None, ""), (2, None, "z")]))
+
+
+def aggregates(s):
     for query in [
         "select count(*), COUNT(v), SUM(v), min(v), MAX(v), min(t), max(t) from X",
         "select k, count(*) as n, count(v), sum(v), min(t), max(t) from X group by k order by n desc, k",
@@ -439,117 +447,211 @@ def emit(source, dest):
     return dest
 
 
-def main(progress):
+# Stable stage-local frame numbers. Control IDs name independently checked
+# batches (including their negative cases), counted separately from frames.
+FRAMES = {1: 41, 2: 50, 3: 31, 4: 56, 5: 11, 6: 22, 7: 27, 8: 18, 9: 14,
+          10: 14, 11: 22, 12: 4, 14: 8, 15: 4, 16: 7, 19: 8}
+WIDE = {4: range(1, 21), 6: [17], 7: range(1, 5)}
+CONTROLS = {
+    1: "authority", 2: "wrong-join", 4: "views", 5: "splits", 6: "ceiling",
+    7: "wrong-counts", 8: "spills", 9: "switch", 10: "workbook",
+    12: "external reconcile", 13: "continuation", 14: "aggregate", 15: "borrowed",
+    17: "pairwise", 18: "partitioned", 19: "windows", 20: "race", 21: "recovery",
+    22: "audit", 23: "ranked", 24: "retired examples", 25: "inventory",
+}
+SAMPLE = {"1.1", "1.17", "1.22"}
+LAST = 25
+
+
+def inventory(stages):
+    ids = set(SAMPLE)
+    for n in stages:
+        ids.update(f"{n}.{i}" for i in range(1, FRAMES.get(n, 0)+1))
+        ids.update(f"{n}.{i}-wide" for i in WIDE.get(n, []))
+        ids.update(CONTROLS.get(n, "").split())
+    return ids
+
+
+def account(expected, done):
+    actual = set(done)
+    assert len(done) == len(actual) and actual == expected, (expected-actual, actual-expected, len(done))
+
+
+def selection_test():
+    old = inventory(range(1, 25))
+    assert sum("." in name for name in old) == 362 and len(old) == 385
+    all_ids = inventory(range(1, LAST+1))
+    assert all_ids == set.union(*(inventory([n]) for n in range(1, LAST+1)))
+    assert inventory([25]) == SAMPLE | {"inventory"}
+    try:
+        account(all_ids, all_ids - {"1.17"})
+    except AssertionError as error:
+        assert error.args[0][0] == {"1.17"}
+    else:
+        raise AssertionError("omitted boundary escaped accounting")
+
+
+def sample(s):
+    s.query("one", "select id, label, score from T order by id", ordered=True)
+    s.query("one", "select id from T where 'from' = 'from' order by id limit 0;", ordered=True)
+    s.refuse("empty", "select nope from T", "column")
+    for case, n in zip(s.cases, (1, 17, 22), strict=True):
+        case.cid = f"1.{n}"
+
+
+def exercise(s, engine, stages, progress):
+    import advanced
+    import recovery
+    root = s.root
+    done = progress["done"]
+
+    def check(name, fn, *args):
+        fn(*args)
+        done.append(name)
+
+    basic(s)
+    if 1 not in stages:
+        sample(s)
+    if 2 not in stages and stages & {3, 7}:
+        s.dataset("j11", L=("id:i64 k:i64", [(1, None), (2, 0), (3, 7), (4, 7), (5, 10)]),
+                  R=("k:i64 v:text", [(None, "ghost"), (7, "b"), (7, "b"), (7, ""), (0, None), (9, "x")]))
+    if 7 in stages and 3 not in stages:
+        groups(s)
+        more.chain_data(s)
+    if 11 in stages and 4 not in stages:
+        s.dataset("full", T=("k:i64", [(i,) for i in range(128)]))
+        s.dataset("many", T=("id:i64 v:text", [(i, None) for i in range(512)]))
+    small = []
+    for n in sorted(stages):
+        start = len(s.cases)
+        if n == 1:
+            singles(s)
+        elif n == 2:
+            witness = joins(s)
+        elif n == 3:
+            groups(s)
+            aggregates(s)
+        elif n == 4:
+            small = prepared(s)
+            boundaries(s)
+            budget(s)
+        elif n == 5:
+            more.stream(s)
+            check("splits", more.splits, command, engine)
+        elif n == 6:
+            more.chains(s)
+            check("ceiling", more.ceiling, command, HERE, root, engine)
+            small.append(s.cases[-6])
+        elif n == 7:
+            counts = more.distinct(s)
+            small.extend(counts)
+        elif n == 8:
+            pages = more.pages(s)
+        elif n == 9:
+            more.generations(s)
+            check("switch", more.switch, HERE, root, engine)
+        elif n == 10:
+            import peer
+            check("workbook", peer.workbook, s, engine, command, more.snapshot)
+        elif n == 11:
+            more.unions(s)
+        elif n == 12:
+            outside, data = more.external(s)
+            reconciliation = more.reconcile(s)
+        elif n == 14:
+            totals = advanced.totals(s)
+        elif n == 15:
+            borrowed = advanced.borrowed(s)
+        elif n == 16:
+            advanced.predicates(s, wire)
+        elif n == 19:
+            windows = advanced.windows(s)
+        for i, case in enumerate(s.cases[start:], 1):
+            case.cid = f"{n}.{i}"
+
+    if 1 in stages:
+        check("authority", authority, root, engine)
+        reference = Suite(root)
+        reference.db = s.db
+        sample(reference)
+        assert [c for c in s.cases if c.cid in SAMPLE] == reference.cases
+    ir = emit(HERE / "main.vva", root / "main.vvair")
+    before = more.snapshot(root)
+    run(ir, engine, root, s.cases, progress=progress)
+    if small:
+        run(ir, engine, root, small, threads=2, progress=progress)
+    assert before == more.snapshot(root)
+    if 4 in stages:
+        check("views", views, root, engine)
+    if 2 in stages:
+        check("wrong-join", wrong_version, root, engine, witness)
+    if 7 in stages:
+        check("wrong-counts", more.wrong_counts, HERE, root, engine, counts, emit, run)
+    if 8 in stages:
+        check("spills", more.spills, HERE, root, engine, pages, emit, command, check_frame)
+    elif stages & {12, 13, 14, 15, 17, 18, 19, 22, 23, 24}:
+        emit(HERE / "spill.vva", root / "spill.vvair")
+    if 12 in stages:
+        check("external", more.external_check, root, engine, outside, data, command, check_frame)
+        check("reconcile", more.reconcile_check, root, engine, reconciliation, command, check_frame)
+    if 13 in stages:
+        check("continuation", advanced.continuation, HERE, root, engine, emit, command)
+    if 14 in stages:
+        check("aggregate", advanced.aggregate, HERE, root, engine, command, check_frame, totals)
+    if 15 in stages:
+        check("borrowed", advanced.check_borrowed, root, engine, command, check_frame, borrowed)
+    if 17 in stages:
+        check("pairwise", advanced.pairwise, s, engine, command)
+    if 18 in stages:
+        check("partitioned", advanced.partitioned, s, engine, command, wire)
+    if 19 in stages:
+        check("windows", advanced.window_check, s, engine, command, check_frame, windows)
+    if 20 in stages:
+        import race
+        check("race", race.compete, HERE, s, engine, command, emit)
+    if 21 in stages:
+        check("recovery", recovery.check, HERE, s, engine, command, emit)
+    if 22 in stages:
+        import audit
+        if 10 not in stages:
+            import peer
+            peer.workbook(s, engine, command, more.snapshot)
+        check("audit", audit.compare, s, engine, command, check_frame, wire)
+    if 23 in stages:
+        check("ranked", advanced.ranked, s, engine, command, wire)
+    if 24 in stages:
+        if 21 not in stages:
+            emit(HERE / "material.vva", root / "material.vvair")
+        check("retired", recovery.retired, s, engine, command, wire)
+        check("examples", advanced.examples, HERE, root, engine, command)
+    if 25 in stages:
+        check("inventory", selection_test)
+
+
+def main():
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 25), required=True)
+    mode = args.add_mutually_exclusive_group(required=True)
+    for flag in ["--through", "--stage"]:
+        mode.add_argument(flag, type=int, choices=range(1, LAST+1))
     opt = args.parse_args()
+    stages = {opt.stage} if opt.stage else set(range(1, opt.through+1))
+    expected = inventory(stages)
+    done = []
+    scope = f"{opt.engine} " + (f"stage {opt.stage}" if opt.stage else f"through {opt.through}")
+    print(scope, "expected", len(expected), "IDs", flush=True)
     Path("target").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
-        root = Path(tmp)
-        suite = Suite(root)
-        singles(suite)
-        if opt.through >= 2:
-            witness = joins(suite)
-        if opt.through >= 3:
-            aggregates(suite)
-        small = []
-        if opt.through >= 4:
-            small = prepared(suite)
-            boundaries(suite)
-            budget(suite)
-        if opt.through >= 5:
-            more.stream(suite)
-            more.splits(command, opt.engine)
-        if opt.through >= 6:
-            more.chains(suite)
-            more.ceiling(command, HERE, root, opt.engine)
-            small.append(suite.cases[-6])
-        if opt.through >= 7:
-            counts = more.distinct(suite)
-            small.extend(counts)
-        if opt.through >= 8:
-            pages = more.pages(suite)
-        if opt.through >= 9:
-            more.generations(suite)
-            more.switch(HERE, root, opt.engine)
-        if opt.through >= 10:
-            import peer
-            peer.workbook(suite, opt.engine, command, more.snapshot)
-        if opt.through >= 11:
-            more.unions(suite)
-        if opt.through >= 12:
-            outside, data = more.external(suite)
-            reconciliation = more.reconcile(suite)
-        if opt.through >= 14:
-            import advanced
-            totals = advanced.totals(suite)
-        if opt.through >= 15:
-            borrowed = advanced.borrowed(suite)
-        if opt.through >= 16:
-            advanced.predicates(suite, wire)
-        if opt.through >= 19:
-            windows = advanced.windows(suite)
-        progress["expected"] = len(suite.cases) + len(small)
-        print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
-              f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
-              f"views={bool(small)}", flush=True)
-        authority(root, opt.engine)
-        ir = emit(HERE / "main.vva", root / "main.vvair")
-        before = more.snapshot(root)
-        run(ir, opt.engine, root, suite.cases, progress=progress)
-        if small:
-            run(ir, opt.engine, root, small, threads=2, progress=progress)
-        assert before == more.snapshot(root)
-        if small:
-            views(root, opt.engine)
-        if opt.through >= 2:
-            wrong_version(root, opt.engine, witness)
-        if opt.through >= 7:
-            more.wrong_counts(HERE, root, opt.engine, counts, emit, run)
-        if opt.through >= 8:
-            more.spills(HERE, root, opt.engine, pages, emit, command, check_frame)
-        if opt.through >= 12:
-            more.external_check(root, opt.engine, outside, data, command, check_frame)
-            more.reconcile_check(root, opt.engine, reconciliation, command, check_frame)
-        if opt.through >= 13:
-            import advanced
-            advanced.continuation(HERE, root, opt.engine, emit, command)
-        if opt.through >= 14:
-            advanced.aggregate(HERE, root, opt.engine, command, check_frame, totals)
-        if opt.through >= 15:
-            advanced.check_borrowed(root, opt.engine, command, check_frame, borrowed)
-        if opt.through >= 17:
-            advanced.pairwise(suite, opt.engine, command)
-        if opt.through >= 18:
-            advanced.partitioned(suite, opt.engine, command, wire)
-        if opt.through >= 19:
-            advanced.window_check(suite, opt.engine, command, check_frame, windows)
-        if opt.through >= 20:
-            import race
-            race.compete(HERE, suite, opt.engine, command, emit)
-        if opt.through >= 21:
-            import recovery
-            recovery.check(HERE, suite, opt.engine, command, emit)
-        if opt.through >= 22:
-            import audit
-            audit.compare(suite, opt.engine, command, check_frame, wire)
-        if opt.through >= 23:
-            advanced.ranked(suite, opt.engine, command, wire)
-        if opt.through >= 24:
-            recovery.retired(suite, opt.engine, command, wire)
-            advanced.examples(HERE, root, opt.engine, command)
-        print(f"complete {progress['frames']}/{progress['expected']} frames, "
-              f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
-              f"views={bool(small)}")
+    try:
+        with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
+            exercise(Suite(Path(tmp)), opt.engine, stages, {"done": done})
+            account(expected, done)
+    except Exception as error:
+        print(scope, f"failed {len(done)}/{len(expected)} results", repr(error)[:400])
+        raise
+    print(scope, f"complete {len(done)}/{len(expected)} results", sum("." in x for x in done), "frames")
 
 
 if __name__ == "__main__":
-    progress = {"frames": 0, "expected": 0}
     if not __debug__:
         raise RuntimeError("checks require Python assertions")
-    try:
-        main(progress)
-    except Exception as error:
-        print(f"failed {progress['frames']}/{progress['expected']} frames", repr(error)[:400])
-        raise
+    main()
