@@ -123,7 +123,7 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
     let mut targets: Vec<Target> = Vec::new();
     for row in rows {
         let line = targets.len() + 1;
-        if line > 64 { return Err(fault("target-limit", line)); }
+        if line > 128 { return Err(fault("target-limit", line)); }
         let target = declaration(row, line)?;
         for prev in &targets {
             if prev.name == target.name { return Err(fault("duplicate", line)); }

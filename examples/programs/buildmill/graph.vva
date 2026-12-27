@@ -9,7 +9,7 @@ pub struct Edge<'a> {
 pub struct Node<'a> {
     pub spec: &'a Target,
     pub inputs: Vec<Edge<'a>>,
-    needs: u64,
+    needs: u128,
 }
 
 pub struct Plan<'a> {
@@ -21,12 +21,12 @@ fn find(m: &Manifest, name: &str) -> Option<usize> {
     m.targets.iter().position(|t| t.name.as_str() == name)
 }
 
-fn bit(id: usize) -> u64 { 1u64 << id }
+fn bit(id: usize) -> u128 { 1u128 << id }
 
 fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
     let mut nodes = Vec::new();
     for spec in &m.targets {
-        let mut needs = 0u64;
+        let mut needs = 0u128;
         let mut inputs = Vec::new();
         for identity in spec.inputs.iter().map(|s| s.as_str()) {
             let dependency = if identity.starts_with("@") {
@@ -48,7 +48,7 @@ fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
 }
 
 // Compute the closure separately so a named build cannot hide invalid graph edges.
-fn closure(nodes: &[Node], roots: u64) -> u64 {
+fn closure(nodes: &[Node], roots: u128) -> u128 {
     let mut seen = roots;
     loop {
         let before = seen;
@@ -83,24 +83,43 @@ fn goals(m: &Manifest) -> Result<Policy, Fault> {
     Ok(Policy { requested: Box::new(move |id| all || roots.contains(&id)) })
 }
 
+#[authority()]
+fn earlier(nodes: &[Node], a: usize, b: usize) -> usize {
+    if b == nodes.len() { return a; }
+    if a == nodes.len() || nodes[b].spec.name.as_str() < nodes[a].spec.name.as_str() {
+        return b;
+    }
+    a
+}
+
+#[authority()]
+fn ready(nodes: &[Node], done: u128, start: usize, end: usize) -> usize {
+    let mut best = nodes.len();
+    for i in start..end {
+        if done & bit(i) == 0 && nodes[i].needs & !done == 0 {
+            best = earlier(nodes, best, i);
+        }
+    }
+    best
+}
+
 pub fn plan(m: &Manifest) -> Result<Plan<'_>, Fault> {
     let nodes = index(m)?;
-    let mut wanted = 0u64;
+    let mut wanted = 0u128;
     let policy = goals(m)?;
     for id in 0..nodes.len() {
         if (policy.requested)(id) { wanted |= bit(id); }
     }
     wanted = closure(&nodes, wanted);
     let mut order = Vec::new();
-    let mut done = 0u64;
+    let mut done = 0u128;
     for _ in 0..nodes.len() {
-        let mut best = nodes.len();
-        for i in 0..nodes.len() {
-            if done & bit(i) != 0 || nodes[i].needs & !done != 0 { continue; }
-            if best == nodes.len() || nodes[i].spec.name.as_str() < nodes[best].spec.name.as_str() {
-                best = i;
-            }
-        }
+        let mid = nodes.len() / 2;
+        let (a, b) = par {
+            ready(&nodes, done, 0, mid),
+            ready(&nodes, done, mid, nodes.len())
+        };
+        let best = earlier(&nodes, a, b);
         if best == nodes.len() { return Err(fault("cycle", 0)); }
         done |= bit(best);
         if wanted & bit(best) != 0 { order.push(best); }

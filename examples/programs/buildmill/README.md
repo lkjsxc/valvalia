@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 17
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 18
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -29,7 +29,7 @@ Among ready targets the smallest name in byte order runs first.
 - `join HEX` inserts a separator of up to 32 bytes in lowercase hex, or - for empty.
 - `archive -` prefixes each item with its two-byte little-endian length.
 
-Limits are 64 targets, 1–64 inputs per recipe, 64 distinct sources of up to
+Limits are 128 targets, 1–64 inputs per recipe, 64 distinct sources of up to
 2 KiB each, 64 KiB total source and 16 KiB per output. Order and repeats matter.
 A dry run computes proposed bytes in memory. Stdout records actions and generation,
 or `error OP POSITION` with one-based declaration number or zero for global errors.
@@ -312,3 +312,13 @@ Their bytes and names stay out of the recipe and cache key. In the
 [policy example](fixtures/policy) a version edit rebuilds tool alone.
 The manifest stores the requested goal set in an owned closure for the
 duration of planning. Repeated roots and order edges schedule a job once.
+
+## Wide plans
+
+[parallel.vva](parallel.vva) adds --grant threads=1 or --grant threads=2
+to the direct builder. Two pure arms scan separate halves of the graph
+for the next ready target before dispatch. Their winners compete by name.
+The 128-bit membership set counts repeated prerequisites once. The tests
+compare a 128-node chain and fan-out mixture against the serial invocation
+and Python ordering, including a cycle crossing the split. Width grants
+permission to schedule. These tests do not measure overlap.

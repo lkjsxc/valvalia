@@ -579,6 +579,26 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def wide(self):
+        self.reset()
+        self.put("s", b"v")
+        fan = ["base root copy - s"] + [f"t{i} o{i} join - @base @base" for i in range(66)]
+        chain = ["c0 b0 copy - s"] + [f"c{i} b{i} copy - @c{i-1}" for i in range(1, 61)]
+        rows = list(reversed(fan + chain))
+        text = "dry *\n" + "\n".join(rows) + "\n"
+        self.run(text + "too extra copy - s\n", error="target-limit 129")
+        direct = self.program
+        expected = self.run(text)
+        self.program = emit(HERE / "parallel.vva", self.root)
+        for width in (1, 2):
+            self.extra = ["--grant", f"threads={width}"]
+            assert self.run(text) == expected
+            self.run(text.replace("c0 b0 copy - s", "c0 b0 copy - @c60"), error="cycle 0")
+        self.extra = []
+        self.program = direct
+        self.run(text.replace("dry", "build", 1))
+        self.reset()
+
     def policies(self):
         text = (HERE / "fixtures/policy").read_text()
         self.reset()
@@ -747,7 +767,8 @@ class Suite:
         self.reset()
         targets = "".join(f"t{i} o{i} copy - letter\n" for i in range(64))
         self.run("build *\n" + targets)
-        self.run("build *\n" + targets + "overflow z copy - letter\n", error="target-limit 65")
+        self.run("dry *\n" + targets + "overflow z copy - letter\n",
+                 reasons={**{f"t{i}": "exact" for i in range(64)}, "overflow": "absent"})
         self.reset()
         self.put("leaf", b"A")
         self.put("root", b"!include leaf\n")
@@ -999,9 +1020,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 18))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 19))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -1009,6 +1030,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 18:
+                suite.wide()
             if args.through >= 17:
                 suite.policies()
             if args.through >= 16:
