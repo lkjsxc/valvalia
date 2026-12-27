@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 28
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 28
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -526,3 +526,10 @@ or expanding any replacement. A repeated valid key reports `duplicate`
 immediately, even if its group is incomplete. At most one plan per open
 document is retained. The common publication check also enforces distinct
 destinations for the paired, search and LSP commands.
+
+## Sparse review
+
+`sparse ID VERSION REVISION` returns the same hunks as the dense comparison
+for up to eight inserted or deleted lines in total. Equal rows match first.
+An old row is dropped first on a tie. Distance 9 means the budget was
+exceeded. The 19-column table refuses more than 262144 cells with `band`.

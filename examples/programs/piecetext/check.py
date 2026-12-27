@@ -682,6 +682,7 @@ CASES = [
     "review.paired", "review.patches", "review.budgets", "review.generations",
     "review.writers", "review.search", "review.resume_review", "review.workspace_edits",
     "review.offer", "review.bounded_plans", "inventory",
+    "continuation.sparse",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 
