@@ -115,7 +115,7 @@ def commands(compiler, directory, tmp):
 
 def batch(command, cases, expected):
     data = b"".join(source + b"\0" for source in cases.values())
-    status, records, err = observe([*command, "--batch"], data)
+    status, records, err = observe(command, data)
     require(status == 0 and not err, ("batch", status, err))
     for name in cases:
         require(records, ("missing", name))
@@ -134,9 +134,10 @@ def compare(compiler, tmp, cases, expected):
                 # Run the long jump-limit case separately to expose progress.
                 large = "limit/loop_too_large.lox"
                 small = {name: data for name, data in cases.items() if name != large}
-                batch([*command, *flags], small, expected)
+                batch_command = [*command, "--batch", *flags]
+                batch(batch_command, small, expected)
                 print(engine, flags, len(small), "matches, checking", large, flush=True)
-                batch([*command, *flags], {large: cases[large]}, expected)
+                batch(batch_command, {large: cases[large]}, expected)
                 singles = (TWIN, "limit/too_many_constants.lox", "limit/stack_overflow.lox")
             else:
                 singles = cases
