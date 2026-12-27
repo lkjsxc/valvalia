@@ -1,0 +1,138 @@
+use std::arena::Arena;
+use std::collections::BTreeSet;
+use crate::model::{Mission, Orders, State};
+use crate::route::{self, Key, Kind, Link};
+use crate::fields::{Problem, arity, bad, number};
+use crate::legal::{First, Second};
+use crate::{moves, objectives, pack, playback, records, rules, tracks};
+
+pub struct Visit {
+    pub state: State,
+    pub via: Option<(Key, Orders)>,
+}
+
+impl Link for Visit {
+    fn predecessor(&self) -> Option<(Key, Orders)> {
+        self.via
+    }
+}
+
+pub struct Request {
+    pub prefix: Vec<Orders>,
+    pub depth: usize,
+    pub frontier: usize,
+    pub visited: usize,
+    pub a: Vec<Option<usize>>,
+    pub b: Vec<Option<usize>>,
+}
+
+fn pattern(row: &[&str], field: usize, depth: usize) -> Result<Vec<Option<usize>>, Problem> {
+    let bytes = row[field].as_bytes();
+    if bytes.len() != depth {
+        return Err(bad("plan", field, "length"));
+    }
+    let mut slots = Vec::new();
+    for byte in bytes {
+        if *byte == b'?' {
+            slots.push(None);
+        } else {
+            slots.push(Some(tracks::order("plan", field, *byte)?));
+        }
+    }
+    Ok(slots)
+}
+
+pub fn parse(row: &[&str]) -> Result<Request, Problem> {
+    arity(row, 9)?;
+    let prefix = tracks::parse(row, 2)?;
+    let depth = number(row, 4, 40)?;
+    if depth == 0 {
+        return Err(bad("plan", 4, "depth"));
+    }
+    Ok(Request {
+        prefix, depth,
+        frontier: number(row, 5, 1024)?,
+        visited: number(row, 6, 4096)?,
+        a: pattern(row, 7, depth)?,
+        b: pattern(row, 8, depth)?,
+    })
+}
+
+fn fits(required: Option<usize>, actual: usize) -> bool {
+    match required {
+        Some(n) => n == actual,
+        None => true,
+    }
+}
+
+pub struct Child {
+    pub pair: Orders,
+    pub state: State,
+}
+
+#[authority()]
+fn expand(m: &Mission, s: &State, req: &Request, depth: usize) -> Vec<Child> {
+    let left = rules::generate::<First>(m, s);
+    let right = rules::generate::<Second>(m, s);
+    let mut children = Vec::new();
+    for a in &left {
+        if fits(req.a[depth], a.order) {
+            for b in &right {
+                if fits(req.b[depth], b.order) {
+                    let pair = Orders { a: a.order, b: b.order };
+                    children.push(Child { pair, state: moves::resolve(m, s, pair).next });
+                }
+            }
+        }
+    }
+    children
+}
+
+pub fn solve(m: &Mission, req: &Request) -> Result<String, Problem> {
+    let initial = playback::replay(m, &req.prefix, "plan", 2)?.state;
+    if initial.status != objectives::LIVE {
+        return Err(bad("plan", 2, "terminal"));
+    }
+    if req.frontier == 0 || req.visited == 0 {
+        return Ok(String::from("cut 0"));
+    }
+    let mut nodes: Arena<Visit, Kind> = Arena::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut queue = Vec::new();
+    seen.insert(records::state(&initial));
+    queue.push(nodes.insert(Visit { state: initial, via: None }));
+    let mut head = 0;
+    while head < queue.len() {
+        let key = queue[head];
+        head += 1;
+        let parent = &nodes.get(&key).unwrap().state;
+        let depth = parent.tick - req.prefix.len();
+        let children = expand(m, parent, req, depth);
+        for child in children {
+            if child.state.status == objectives::WON {
+                let mut path = route::reconstruct(&nodes, key);
+                path.push(child.pair);
+                return Ok(format!("win {} {}", tracks::encode(&path), records::state(&child.state)));
+            }
+            if depth + 1 < req.depth && child.state.status == objectives::LIVE {
+                // One fixed mission and constraint tape per search. Tick determines
+                // the remaining suffix. The canonical S record covers every mutable field.
+                if !seen.insert(records::state(&child.state)) {
+                    continue;
+                }
+                if queue.len() == req.visited || queue.len() - head == req.frontier {
+                    return Ok(format!("cut {}", queue.len()));
+                }
+                let via = Some((key, child.pair));
+                queue.push(nodes.insert(Visit { state: child.state, via }));
+            }
+        }
+    }
+    Ok(format!("none {}", queue.len()))
+}
+
+pub fn command(pack: &pack::Pack, row: &[&str]) -> Result<String, Problem> {
+    let req = parse(row)?;
+    let level = pack::find(pack, number(row, 1, 9999)?)?;
+    solve(&level.mission, &req)
+}

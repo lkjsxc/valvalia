@@ -74,3 +74,6 @@ def season(through, target, run):
         compare(run(root, ["play 16 - -"]), trace(levels()[11][2], [])[1])
         pack.write_text(SOURCE)
         print("pack 7 wins 7 losses", len(expected), "records, 7 refusals, 16 levels/8192 bytes")
+        if through >= 6:
+            from plan_check import plans
+            plans(run, root)

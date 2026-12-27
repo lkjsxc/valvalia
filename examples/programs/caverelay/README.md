@@ -206,3 +206,18 @@ Forward references work. Missing parents and cycles reject the whole pack.
 Objective is the number of loads to deliver and must match all starting ore.
 Budget is `-` or a positive replacement for the M limit up to that limit.
 Run the cumulative check above with `--through 5` to include pack replay.
+
+### Shortest wins
+
+`plan ID prefixA prefixB depth frontier visited patternA patternB` asks
+for a winning continuation of a live recording. For example,
+`plan 66 - - 6 128 512 ?????? 000000` keeps B still. Patterns are exactly
+1–40 orders long matching depth with `?` wildcards. As in H, use only
+individually legal intents. Breadth-first expansion in numeric pair order
+keeps the first path to each S record within this request. Return
+`win suffixA suffixB S ...` at the first victory or `none count` after
+all compatible paths end or reach depth. Only expanded or queued live
+positions count. A pending queue limit (0–1024) or visited limit (0–4096)
+that prevents insertion gives `cut count` without an answer.
+The stage 6 check also substitutes a foreign arena at the generic
+[reconstruction call](route.vva) and expects E_BRAND.

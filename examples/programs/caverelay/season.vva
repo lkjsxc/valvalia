@@ -1,3 +1,5 @@
+mod planner;
+mod route;
 mod constraints;
 mod coordinates;
 mod fields;
@@ -38,6 +40,7 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
 
 fn command(pack: &Pack, row: &[&str]) -> Result<String, Problem> {
     match row[0] {
+        "plan" => planner::command(pack, row),
         "play" => {
             arity(row, 4)?;
             let level = pack::find(pack, number(row, 1, 9999)?)?;

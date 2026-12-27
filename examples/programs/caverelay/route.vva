@@ -1,0 +1,21 @@
+// Node links never leave their issuing arena. Only orders cross its boundary.
+use std::arena::{Arena, Handle};
+use crate::model::Orders;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind { Visit }
+pub type Key = Handle<Kind>;
+
+pub trait Link {
+    fn predecessor(&self) -> Option<(Key, Orders)>;
+}
+
+pub fn reconstruct<T: Link>(nodes: &Arena<T, Kind>, mut key: Key) -> Vec<Orders> {
+    let mut path = Vec::new();
+    while let Some((parent, pair)) = nodes.get(&key).unwrap().predecessor() {
+        path.push(pair);
+        key = parent;
+    }
+    path.reverse();
+    path
+}

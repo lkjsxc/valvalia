@@ -206,10 +206,26 @@ def tactics(ir, engine):
     authority(engine)
 
 
+def brand(engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as scratch:
+        root = Path(scratch)
+        for module in ("route", "model"):
+            shutil.copyfile(HERE / f"{module}.vva", root / f"{module}.vva")
+        source = (HERE / "fixtures" / "brand.vva").read_text()
+        main = root / "main.vva"
+        main.write_text(source)
+        assert compiler("run", emit(root), "--engine", engine, "--grant", "out") == "east\n"
+        main.write_text(source.replace("reconstruct(&left, child)", "reconstruct(&right, child)"))
+        proc = subprocess.run([COMPILER, "check", main], text=True,
+                              capture_output=True, timeout=TIMEOUT)
+        assert proc.returncode == 1 and ":17:" in proc.stderr and "E_BRAND " in proc.stderr, proc
+        print("brand twin east, refused", proc.stderr.splitlines()[0])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
@@ -233,6 +249,8 @@ def main():
                             "--grant", "out", "--grant", f"threads={width}",
                             "--grant", f"levels={root}", data="\n".join(commands) + "\n").splitlines()
 
+        if args.through >= 6:
+            brand(args.engine)
         season(args.through, TARGET, invoke)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
           batch.turns, "ticks including 300 strip cases")
