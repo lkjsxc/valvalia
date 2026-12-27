@@ -1,0 +1,18 @@
+use super::receipt_set::{Cursor, ReceiptSet};
+
+pub struct Conflict { pub pos: u64 }
+pub enum Failure { Changed(u64) }
+impl From<Conflict> for Failure {
+    fn from(e: Conflict) -> Self { Self::Changed(e.pos) }
+}
+
+pub fn add<T: Cursor<Position = u64>>(set: &mut ReceiptSet<T>, row: T) -> Result<bool, Failure> {
+    let pos = row.position();
+    let accepted = set.insert(row).ok_or(Conflict { pos })?;
+    Ok(accepted)
+}
+
+pub fn positions<'a, T: Cursor<Position = u64>>(set: &'a ReceiptSet<T>)
+        -> impl Iterator<Item = u64> + 'a {
+    set.rows().iter().map(|row| row.position())
+}

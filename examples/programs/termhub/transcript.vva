@@ -105,9 +105,15 @@ impl Pin {
     pub fn emit(self, out: &mut Records) { wire::blob(out, &self.header, &self.data); }
 }
 
-pub fn pin(book: &Book, logs: &[History], key: super::membership::Key, offset: usize, limit: usize,
+pub fn pin(book: &Book, logs: &[History], key: super::membership::Key, offset: usize, end: usize, limit: usize,
            out: &mut Records) -> Option<Option<Pin>> {
     let member = book.lookup(key)?;
+    if limit == 0 || limit > 131072 { return None; }
+    if offset == end && end != usize::MAX {
+        let header = format!("bytes {} {} {}", member.name, member.identity, end);
+        return Some(Some(Pin { header, data: Vec::new() }));
+    }
+    let limit = limit.min(end - offset);
     let range = match MemberRange::lookup(book, logs, &member.name, member.identity, offset, limit) {
         Ok(range) => range,
         Err(_) => return None,

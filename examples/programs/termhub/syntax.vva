@@ -187,7 +187,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         || v == "mark" || v == "changes" || v == "advance" || v == "collect" {
         arity(c, 1, 1)?;
         group(c)?;
-    } else if v == "retireif" || v == "show" {
+    } else if v == "freeze" || v == "retireif" || v == "show" {
         arity(c, 2, 2)?;
         name(c, 0)?;
         number(c, 1, usize::MAX)?;

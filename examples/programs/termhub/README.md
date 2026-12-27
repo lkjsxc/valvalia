@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 39
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 39
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 51
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 51
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 39). Both run three fixed cases first,
+`--stage N` for one stage (1 to 51). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -139,6 +139,18 @@ selection, including the refusal of an incomplete result set.
 37. Interrupt retirement and registration at each publication barrier.
 38. Resume independent byte positions across restart and reader reuse.
 39. Issue the last member ID and check exhaustion across restart.
+40. Freeze two independent byte exports while the same member appends.
+41. Restart a frozen transfer after rename and reject the live-end mutant.
+42. Return borrowed frame intervals after dropping the index plan.
+43. Select sealed intervals through stored callables and test representation access.
+44. Exercise early exits and continued reuse of the frame buffer.
+45. Compare page duplicates and conflicts through the pinned Cache Log library.
+46. Pause the joined iterator, convert a late error and reject a wrong position type.
+47. Compute ordered spans on one shared transcript at both thread widths.
+48. Measure fixed width transcript exports at 32 and 320 frames.
+49. Time lookup, clipping, copying and receipt insertion with the clock grant.
+50. Compare linear receipt scans with a monotone stream check.
+51. Retime increasing page starts on both scales and on shorter frames.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -313,7 +325,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB9 and two u32 words for payload
+A [segment](segment.vva) starts with HUBA and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. Three segments of at most 9 MiB each cover the eight slots. A file sync,
@@ -480,7 +492,7 @@ gives `expired NAME ID`. A trimmed prefix gives `bytegap NAME OFFSET BASE`
 with BASE the first available byte. This is raw data, so a split UTF-8
 sequence or NUL can occur inside a reply.
 
-HUB9 adds a high-water mark and unique live member IDs to the name
+HUBA adds a high-water mark and unique live member IDs to the name
 table and byte totals to the histories. Start a fresh private store.
 IDs are scoped to a single journal timeline (one process without store).
 Registration refuses counter exhaustion. Byte access stops at a saturated
@@ -545,3 +557,61 @@ acknowledges two bytes, resumes, then tries the prior ID on another label.
 counter. The number of vacant session slots separately limits registration.
 Issuing the final ID is allowed. After that, retiring a member frees a
 slot but registration still fails, including after restart.
+
+## Fixed byte exports
+
+Run the workspace demo with `python3 -B "$p/demo.py" native --workspace`.
+Use `freeze READER EPOCH` after follow. The reply is
+`frozen READER MEMBER_ID EPOCH CONFIRMED END`. A retry returns the same
+exclusive end and current confirmed position. A stale epoch gives
+`expired receipt`. A missing reader or saturated byte count gives reject.
+Resume and hold stop at END, including an empty reply at completion.
+Ackbytes cannot advance beyond END. Freeze does not retain frames.
+Use unfollow and a new reader epoch for a new export. Unfrozen readers
+continue following live data. HUBA stores member ID and end after each
+byte position as little-endian u64 words. The maximum end denotes live
+mode. Start with a fresh store. Checkpoint 40 uses the stored grants above.
+
+Checkpoint 41 kills the publisher after primary rename during a byte
+acknowledgement. Process restart sees the new position. A separate loss
+model restores the old name before directory sync. Failed pending creation
+leaves the old position. Both positions use the same end. The live-length
+mutation must leak only the new sentinel to the older reader. Eviction
+before completion gives the normal byte gap with the actual retained floor.
+
+## Receipt checks
+
+Checkpoint 45 uses Cache Log at `b3ee8cd78201b627bdcc2246d4b6aebe2f804587`.
+[The checker](specimen_check.py) extracts the peer tree, LICENSE and NOTICE
+with Git and tar into private scratch and compares receipt_set.vva with
+the pinned blob. The [adapter](fixtures/page.vva) scopes each set to one
+member and end. Equal positions require identical bytes. Run with
+`--stage 45` from the repository root with this Git object available.
+
+## Timing the offline checks
+
+Run the two engines sequentially with `--stage 48`. The private
+[workload](fixtures/work.vva) uses input and out. It reads a width byte,
+a reserved zero and at most 320 equal-width frames (2..255 bytes,
+whole input below 8192). The checker uses 32 and 320 frames of width 16
+with seed 17. Every frame begins with NUL. Pages start one byte in and
+cross into the next frame. The last is short. It compares every position
+and byte. Empty, partial and over-count inputs give empty output.
+Times are nanoseconds and peak RSS is KiB from Linux wait4. Run zero
+warms the filesystem, followed by three independent processes. Emit
+and build are separate. Execution includes startup, I/O and output
+encoding. The interpreter also loads and checks IR.
+
+Checkpoint 49 adds clock to the two stream grants. The first four u64
+words are elapsed nanoseconds for locating starts, clipping ends, copying
+pages and inserting receipts. Widths 16 and 4 use 320 frames. The
+[reduction](fixtures/linear.vva) at 50 takes a two-byte little-endian
+count from 1 to 320 and writes elapsed nanoseconds and every u64 position.
+The checker compares a scan with a last-position check for strictly
+increasing inputs only. These are offline fixtures. Keep the full peer
+lookup for duplicate and changed bytes at arbitrary positions.
+
+Checkpoint 51 repeats the phase clocks at both scales and with 320
+short frames. Its local [ordered variant](fixtures/ordered.vva) accepts
+only increasing page starts. It is valid for this traversal. It cannot
+classify replayed requests. No change to the peer or live hub is needed.

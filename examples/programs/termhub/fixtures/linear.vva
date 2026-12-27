@@ -1,0 +1,21 @@
+fn fresh(rows: &[u64], pos: u64) -> bool {
+    for &n in rows { if n == pos { return false; } }
+    true
+}
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut b = [0u8; 2];
+    if input.read(&mut b).unwrap() != 2 { return; }
+    let count = u16::from_le_bytes(b) as usize;
+    if count == 0 || count > 320 { return; }
+    let start = clock.nanoseconds().unwrap();
+    let mut rows: Vec<u64> = Vec::new();
+    for i in 0..count {
+        let pos = (1 + 16*i) as u64;
+        if fresh(&rows, pos) { rows.push(pos); }
+    }
+    let ns = clock.nanoseconds().unwrap() - start;
+    out.write(&(ns as u64).to_le_bytes());
+    let mut bytes = Vec::new();
+    for n in rows { bytes.extend_from_slice(&n.to_le_bytes()); }
+    out.write(&bytes);
+}

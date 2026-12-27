@@ -722,6 +722,18 @@ STAGES = (
     'retirement',  # 37
     'resumed',  # 38
     'exhaustion',  # 39
+    'frozen',  # 40
+    'retry_export',  # 41
+    'project',  # 42
+    'chosen',  # 43
+    'paths',  # 44
+    'join',  # 45
+    'late',  # 46
+    'spans',  # 47
+    'scale',  # 48
+    'phases',  # 49
+    'reduced',  # 50
+    'prediction',  # 51
 )
 
 
@@ -746,6 +758,18 @@ def inventory():
         cursors ranges paging deliveries epochs gaps filters paired contention cuts
         limits recording reattach chunks worst inventory identity slices windows policies
         paused receipts scans sealed obligations compaction retirement resumed exhaustion
+        frozen
+        retry_export
+        project
+        chosen
+        paths
+        join
+        late
+        spans
+        scale
+        phases
+        reduced
+        prediction
     """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
@@ -897,6 +921,42 @@ def run_case(name, engine):
     elif name == 'exhaustion':
         from byte_check import exhaustion
         exhaustion(engine)
+    elif name == 'frozen':
+        from freeze_check import frozen
+        frozen(engine)
+    elif name == 'retry_export':
+        from freeze_check import retry_export
+        retry_export(engine)
+    elif name == 'project':
+        from specimen_check import project
+        project(engine)
+    elif name == 'chosen':
+        from specimen_check import chosen
+        chosen(engine)
+    elif name == 'paths':
+        from specimen_check import paths
+        paths(engine)
+    elif name == 'join':
+        from specimen_check import join
+        join(engine)
+    elif name == 'late':
+        from specimen_check import late
+        late(engine)
+    elif name == 'spans':
+        from specimen_check import spans
+        spans(engine)
+    elif name == 'scale':
+        from specimen_check import scale
+        scale(engine)
+    elif name == 'phases':
+        from specimen_check import phases
+        phases(engine)
+    elif name == 'reduced':
+        from specimen_check import reduced
+        reduced(engine)
+    elif name == 'prediction':
+        from specimen_check import prediction
+        prediction(engine)
     else:
         raise AssertionError(name)
 

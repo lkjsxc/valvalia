@@ -1,0 +1,13 @@
+pub sealed struct Piece<'a> { pub data: &'a [u8] }
+impl<'a> Piece<'a> {
+    pub fn read(&self) -> &[u8] { self.data }
+    pub fn select(data: &'a [u8], first: usize) -> Result<Self, ()> {
+        if first > data.len() { return Err(()); }
+        Ok(Self { data: &data[first..] })
+    }
+}
+
+pub fn pick(data: &[u8], first: usize) -> Result<&[u8], ()> {
+    if first > data.len() { return Err(()); }
+    Ok(&data[first..])
+}

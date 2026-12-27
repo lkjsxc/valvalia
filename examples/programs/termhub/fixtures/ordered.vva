@@ -1,0 +1,15 @@
+// The export traversal visits distinct page starts in strictly increasing order.
+// Reject any other order instead of treating the last row as a general index.
+use super::page::Page;
+pub struct Ordered { pages: Vec<Page> }
+impl Ordered {
+    pub fn empty() -> Self { Self { pages: Vec::new() } }
+    pub fn insert(&mut self, row: Page) -> Option<bool> {
+        if let Some(last) = self.pages.last() {
+            if row.pos <= last.pos { return None; }
+        }
+        self.pages.push(row);
+        Some(true)
+    }
+    pub fn rows(&self) -> &[Page] { &self.pages }
+}

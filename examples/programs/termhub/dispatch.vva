@@ -169,6 +169,10 @@ impl Hub {
             return self.readers.confirm(c.args[0], c.args[1].parse::<usize>().ok()?,
                 c.args[2].parse::<usize>().ok()?, &self.book, &self.logs);
         }
+        if c.verb == "freeze" {
+            return self.readers.freeze(c.args[0], c.args[1].parse::<usize>().ok()?,
+                &self.book, &self.logs, out);
+        }
         if c.verb == "resume" {
             return self.readers.resume(c.args[0], c.args[1].parse::<usize>().ok()?,
                 c.args[2].parse::<usize>().ok()?, &self.book, &self.logs, out);

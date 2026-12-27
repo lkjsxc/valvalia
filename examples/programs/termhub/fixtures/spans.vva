@@ -1,0 +1,43 @@
+// Requests carry start and exclusive end as adjacent bytes.
+// A missing prefix returns the retained floor and zero length.
+fn spans(data: &[u8], floor: usize, requests: &[u8], result: &mut [usize]) {
+    for i in 0..result.len() {
+        let start = requests[2*i] as usize;
+        let end = requests[2*i+1] as usize;
+        let mut check = 0usize;
+        let mut n = 0usize;
+        if start >= floor && start <= end && end <= floor + data.len() {
+            n = end - start;
+            for &byte in &data[start-floor..end-floor] { check += byte as usize; }
+        }
+        result[i] = start.max(floor) + (n << 8) + (check << 16);
+    }
+}
+
+fn pair(data: &[u8], requests: &[u8], split: usize, result: &mut [usize]) {
+    let (left, right) = result.split_at_mut(split);
+    let a = &requests[..2*split];
+    let b = &requests[2*split..];
+    par { spans(data, 7, a, left), spans(data, 7, b, right) };
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).unwrap();
+        if n == 0 { break; }
+        if bytes.len() + n > 131316 { return; }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    if bytes.len() < 244 || bytes.len() % 2 != 0 { return; }
+    let split = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let data = &bytes[4..244];
+    let requests = &bytes[244..];
+    let mut result = vec![0usize; requests.len()/2];
+    if split > result.len() { return; }
+    threads.run(|| pair(data, requests, split, &mut result));
+    let mut output = Vec::new();
+    for n in result { output.extend_from_slice(&(n as u64).to_le_bytes()); }
+    out.write(&output);
+}
