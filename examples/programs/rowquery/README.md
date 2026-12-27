@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–22. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–23. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -410,3 +410,13 @@ arithmetic or equality failure gives `audit` at the DUMP record ordinal.
 The [integration check](audit.py) reuses three named statements over the
 real initial, edited and undone Recalc exports. It checks both grouped
 and windowed joins and a page against three independent SQLite loads.
+
+## Partitioned top-k with ties
+
+Follow WINDOW with `QUALIFY RANK() OVER w <= 2` to keep the first two
+positions of each partition and every row tied at that boundary. Use
+1–4096, otherwise `top_k` is returned. All window sort keys participate
+in ties. Ordinal breaks ties for ROW_NUMBER and running totals only.
+Qualification follows window calculation, before DISTINCT, outer sorting
+and paging. Even a discarded row can overflow SUM. The rank calculation
+uses the previous row and one selection flag per intermediate row.

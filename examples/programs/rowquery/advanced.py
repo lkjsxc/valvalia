@@ -267,3 +267,33 @@ def window_check(s, engine, command, check_frame, cases):
         check_frame(case, lines)
     assert next(lines, None) is None and raw.count("window_runs=3\twindow_bytes=16") == 4
     print("complete 8/8 external ROWS frames with stable ties and late overflow")
+
+
+def ranked(s, engine, command, wire):
+    rows = [(i, key, score) for i, (key, score) in enumerate([
+        ("a", 7), ("b", 9), ("a", 9), ("a", 7), ("a", 7), ("b", 9), ("a", 4), (None, None),
+        ("a", None), (None, None), ("b", -1), ("a", 4)])]
+    s.dataset("ranked", T=("id:i64 k:text score:i64", rows))
+    window = " from T window w as (partition by k order by score desc rows between unbounded preceding and current row)"
+    projection = "select k,id,score,row_number() over w as rn"
+    base = "ranked\tsplit-scan\t" + projection + window + " qualify rank() over w <= "
+    keys = "partition by k collate binary order by score desc nulls last"
+    oracle = ("select k,id,score,rn from (select k,id,score,row_number() over (" + keys +
+              ",id) as rn,rank() over (" + keys + ") as position from T" +
+              ") where position<=? order by k collate binary nulls first,rn")
+    ks = [1, 2, 3, 5, 4096]
+    for size in [1, 3, 5]:
+        raw = invoke(command, s.root / "spill.vvair", engine, s.root,
+                     [base + str(k) + " order by k,rn" for k in ks], size, 2)
+        for k, (names, actual, meta) in zip(ks, frames(raw), strict=True):
+            expected = [tuple(map(wire, row)) for row in s.db["ranked"].execute(oracle, (k,))]
+            assert names == ["k", "id", "score", "rn"] and actual == expected
+            assert int(meta["visible"]) == len(expected) and int(meta["window_runs"]) == (12+size-1)//size
+            if k == 2:
+                assert [row[1] for row in actual if row[0] == "ta"] == ["i2", "i0", "i3", "i4"]
+    for k in ["0", "4097"]:
+        assert invoke(command, s.root / "spill.vvair", engine, s.root, [base+k]).startswith("!\ttop_k\t")
+    s.dataset("late_rank", T=("k:text score:i64", [("a", 2**63-1), ("a", 1)]))
+    late = "late_rank\tscan\tselect k,sum(score) over w as total" + window + " qualify rank() over w <= 1"
+    assert invoke(command, s.root / "spill.vvair", engine, s.root, [late]).startswith("!\toverflow\t")
+    print("complete 15/15 partition ranks with ties, two invalid bounds, late overflow")

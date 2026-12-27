@@ -65,6 +65,7 @@ pub struct Query {
     pub from: Relation,
     pub joins: Vec<Join>,
     pub tests: Vec<Predicate>,
+    pub top: usize,
     pub window: Vec<Sort>,
     pub sorts: Vec<Sort>,
     pub offset: usize,
@@ -304,6 +305,15 @@ fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
         }
     }
     if !window.is_empty() && !used { return Err(fail("window", t.at())); }
+    let mut top = 0usize;
+    if t.eat("qualify") {
+        if window.is_empty() { return Err(fail("window", t.at())); }
+        for word in ["rank", "(", ")", "over", "w", "<="] { t.expect(word)?; }
+        let k = t.take();
+        if k.kind != tokens::NUMBER { return Err(fail("top_k", k.at)); }
+        top = k.text.parse::<usize>().unwrap_or(0);
+        if top == 0 || top > 4096 { return Err(fail("top_k", k.at)); }
+    }
     if compound && (t.peek().text.eq_ignore_ascii_case("order") || t.peek().text.eq_ignore_ascii_case("limit")) {
         return Err(fail("compound_order", t.at()));
     }
@@ -326,7 +336,7 @@ fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
             };
         }
     }
-    Ok(Query { window, distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
+    Ok(Query { top, window, distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
 }
 
 pub fn parse(sql: &str) -> Result<(Query, Option<Query>), Error> {

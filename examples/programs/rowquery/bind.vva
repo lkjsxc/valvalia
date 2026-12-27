@@ -278,5 +278,5 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Res
     for sort in &query.window {
         window.push(SortKey { slot: column(table, &sort.key)?, desc: sort.desc });
     }
-    Ok(Plan { window, distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
+    Ok(Plan { top: query.top, window, distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
 }

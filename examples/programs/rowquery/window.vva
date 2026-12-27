@@ -7,12 +7,19 @@ use crate::plan::Plan;
 use crate::error::Error;
 use crate::parse::NUMBER;
 
-pub fn calculate(plan: &Plan, rows: &Rows, ids: &[usize]) -> Result<Vec<Vec<Cell>>, Error> {
+pub struct Values {
+    cells: Vec<Vec<Cell>>,
+    selected: Vec<bool>,
+}
+
+pub fn calculate(plan: &Plan, rows: &Rows, ids: &[usize]) -> Result<Values, Error> {
     let partition = plan.window[0].slot;
     let measures = &plan.reduction.measures;
     let mut output: Vec<Vec<Cell>> = Vec::with_capacity(rows.len());
     for i in 0..rows.len() { output.push(Vec::new()); }
     let mut state: Vec<Option<i64>> = vec![None; measures.len()];
+    let mut selected = vec![true; rows.len()];
+    let mut rank = 0usize;
     let mut number = 0i64;
     let mut prev = 0usize;
     for id in ids {
@@ -22,6 +29,13 @@ pub fn calculate(plan: &Plan, rows: &Rows, ids: &[usize]) -> Result<Vec<Vec<Cell
             for slot in &mut state { *slot = None; }
         }
         number += 1;
+        // Stability breaks sorting ties but must never split a rank.
+        if plan.top != 0 {
+            if number == 1 || crate::order::compare(row, &rows[prev], &plan.window) != 0 {
+                rank = number as usize;
+            }
+            selected[*id] = rank <= plan.top;
+        }
         for i in 0..measures.len() {
             let m = &measures[i];
             if m.function == NUMBER {
@@ -38,15 +52,16 @@ pub fn calculate(plan: &Plan, rows: &Rows, ids: &[usize]) -> Result<Vec<Vec<Cell
         }
         prev = *id;
     }
-    Ok(output)
+    Ok(Values { cells: output, selected })
 }
 
-pub fn attach<'a>(rows: &Rows<'a>, totals: &'a [Vec<Cell>]) -> Rows<'a> {
+pub fn attach<'a>(rows: &Rows<'a>, totals: &'a Values) -> Rows<'a> {
     let mut result: Rows = Vec::with_capacity(rows.len());
     for i in 0..rows.len() {
+        if !totals.selected[i] { continue; }
         let mut row: Vec<&Cell> = Vec::new();
         for field in &rows[i] { row.push(*field); }
-        for value in &totals[i] { row.push(value); }
+        for value in &totals.cells[i] { row.push(value); }
         result.push(row);
     }
     result
