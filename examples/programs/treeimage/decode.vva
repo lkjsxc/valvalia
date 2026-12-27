@@ -1,15 +1,16 @@
 use crate::fields::Cursor;
 use crate::error::{Error, error};
-use crate::inodes::{Catalog, Entry, Inode, Root, LIMIT, POOL, FILES, ENTRIES, blocks};
-use crate::layout::{HEADER, MAX_METADATA, VERSION, checksum};
+use crate::inodes::{Catalog, Entry, Inode, Root, HOLE, BLOCK, POOL, FILES, ENTRIES, blocks};
+use crate::layout::{HEADER, metadata_limit, checksum};
 
 pub struct Image {
     pub catalog: Catalog,
     pub data: usize,
     pub intact: bool,
+    pub payload: usize,
 }
 
-fn root(c: &mut Cursor) -> Result<Root, Error> {
+fn root(c: &mut Cursor, version: usize) -> Result<Root, Error> {
     let label = c.text()?;
     let generation = c.word()?;
     let names = c.word()?;
@@ -32,27 +33,38 @@ fn root(c: &mut Cursor) -> Result<Root, Error> {
         let length = c.word()?;
         let links = c.word()?;
         let size = c.word()?;
-        if length > LIMIT || size > POOL || size != blocks(length) {
+        if length > crate::inodes::limit(version) || size > POOL || size != blocks(length) {
             return Err(error("length", offset + 4));
         }
-        let map = c.vector(size)?;
+        let raw = c.vector(size * version)?;
+        let mut map = Vec::new();
+        if version == 1 {
+            for b in raw {
+                map.push(if b == 255 { HOLE } else { b as u16 });
+            }
+        } else {
+            for j in 0..size {
+                map.push(u16::from_le_bytes([raw[2*j], raw[2*j+1]]));
+            }
+        }
         files.push(Inode { id, length, links, map, offset });
     }
     Ok(Root { label, generation, files, entries })
 }
 
 #[authority()]
-pub fn parse(bytes: &[u8]) -> Result<Image, Error> {
+pub fn prefix(bytes: &[u8]) -> Result<Image, Error> {
     if bytes.len() < HEADER || &bytes[..4] != b"TREE" {
         return Err(error("magic", 0));
     }
     let mut head = Cursor { bytes, at: 4 };
-    if head.word()? != VERSION {
+    let version = head.word()?;
+    if version != 1 && version != 2 {
         return Err(error("version", 4));
     }
     let generation = head.word()?;
     let length = head.word()?;
-    if length > MAX_METADATA || bytes.len() != HEADER + length + LIMIT {
+    if length > metadata_limit(version) || bytes.len() < HEADER + length {
         return Err(error("size", 12));
     }
     let data = HEADER + length;
@@ -63,21 +75,33 @@ pub fn parse(bytes: &[u8]) -> Result<Image, Error> {
     }
     let digest = head.word()?;
     let payload = head.word()?;
-    if checksum(&bytes[data..]) as usize != payload {
-        return Err(error("payload", 28));
-    }
     let mut copy = bytes[..data].to_vec();
     copy[24..28].fill(0);
     let intact = checksum(&copy) as usize == digest;
     let mut c = Cursor { bytes: &bytes[..data], at: HEADER };
-    let bits = c.vector(16)?;
+    let slots = if version == 1 { 128 } else { c.word()? };
+    if slots == 0 || slots > POOL || slots % 8 != 0 {
+        return Err(error("pool", HEADER));
+    }
+    let bits = c.vector(slots / 8)?;
     let mut roots = Vec::new();
     for _ in 0..count {
-        roots.push(root(&mut c)?);
+        roots.push(root(&mut c, version)?);
     }
     if c.at != data {
         return Err(error("trailing", c.at));
     }
-    let catalog = Catalog { generation, next_id, roots, bits };
-    Ok(Image { catalog, data, intact })
+    let catalog = Catalog { version, generation, next_id, roots, bits };
+    Ok(Image { catalog, data, intact, payload })
+}
+
+pub fn parse(bytes: &[u8]) -> Result<Image, Error> {
+    let image = prefix(bytes)?;
+    if bytes.len() - image.data != image.catalog.slots() * BLOCK {
+        return Err(error("size", 12));
+    }
+    if checksum(&bytes[image.data..]) as usize != image.payload {
+        return Err(error("payload", 28));
+    }
+    Ok(image)
 }

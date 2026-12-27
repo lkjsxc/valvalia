@@ -1,0 +1,15 @@
+trait Source { fn page(&self) -> &[u8]; }
+struct Store<'a> { data: &'a [u8], zero: Vec<u8> }
+impl<'a> Source for Store<'a> { fn page(&self) -> &[u8] { self.data } }
+struct Pages<'a, R> { store: &'a R, done: bool }
+impl<'a, R: Source> Iterator for Pages<'a, R> {
+    type Item = &'a [u8];
+    fn next(&mut self) -> Option<&'a [u8]> {
+        if self.done { return None; } self.done = true;
+        let s = self.store; Some(&s.page()[1..2])
+    }
+}
+fn lookup<'a,R: Source>(s: &'a R) -> Pages<'a,R> { Pages { store:s, done:false } }
+fn run<'a>(s: &'a Store<'a>) -> Vec<&'a [u8]> { let mut it = lookup(s);
+    let mut out = Vec::new(); while let Some(x) = it.next() { out.push(x); } drop(it); out }
+fn main() { let mut s = Store { data:b"ab", zero:Vec::new() }; let v=run(&s); assert_eq!(v[0][0],98u8); drop(v); s.zero.push(0); }

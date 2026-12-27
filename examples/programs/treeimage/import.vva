@@ -1,6 +1,6 @@
 use crate::blocks::Store;
 use crate::error::{Error, error, io};
-use crate::inodes::{BLOCK, LIMIT, DEPTH, ENTRIES, FILES, Catalog, Entry, Inode, valid};
+use crate::inodes::{BLOCK, DEPTH, ENTRIES, FILES, Catalog, Entry, Inode, valid};
 use crate::ownership::Owners;
 
 pub fn read_file(file: &mut ReadFile, limit: usize) -> Result<Vec<u8>, Error> {
@@ -34,7 +34,7 @@ fn append(bytes: &[u8], catalog: &mut Catalog, store: &mut Store,
         let mut padded = vec![0u8; BLOCK];
         padded[..end-start].copy_from_slice(&bytes[start..end]);
         store.stage.replacements[slot] = padded;
-        map.push(slot as u8);
+        map.push(slot as u16);
         start = end;
     }
     let file = Inode { id, length: bytes.len(), links: 1, map, offset: 0 };
@@ -78,7 +78,7 @@ fn walk(source: &mut ReadDirectory, parent: usize, depth: usize,
             }
             Err(_) => {
                 let mut file = io(source.open(&name), "open")?;
-                let bytes = read_file(&mut file, LIMIT)?;
+                let bytes = read_file(&mut file, crate::inodes::limit(catalog.version))?;
                 let inode = append(&bytes, catalog, store, owners)?;
                 let e = Entry { parent, name, inode, offset: 0 };
                 catalog.roots[0].entries.push(e);
@@ -90,7 +90,7 @@ fn walk(source: &mut ReadDirectory, parent: usize, depth: usize,
 
 pub fn pack(source: &mut ReadDirectory, catalog: &mut Catalog,
             store: &mut Store) -> Result<(), Error> {
-    let mut owners = crate::ownership::empty();
+    let mut owners = crate::ownership::empty(catalog.slots());
     walk(source, 0, 1, catalog, store, &mut owners)?;
     catalog.bits = owners.bitmap();
     Ok(())

@@ -1,17 +1,213 @@
-// A length-framed sequence of read-only results keeps raw file contents
-// unambiguous even when they start with the error prefix. The entire
-// response is assembled only after validation of the selected image.
-use crate::blocks::Store;
-use crate::error::{Error, error};
-use crate::inodes::Catalog;
-use crate::export;
+// Read one descriptor from start to EOF. Requests reserve their exact places
+// in a private reply. Never release a prefix while the pool is unchecked.
+use crate::error::{Error, error, io};
+use crate::inodes::{Catalog, Root, BLOCK, HOLE};
+use crate::{decode, export, layout, snapshots, validation};
+use crate::fields::Cursor;
 
-pub fn read(catalog: &Catalog, store: &Store, text: &str) -> Result<Vec<u8>, Error> {
+const BUDGET: usize = 262144;
+
+struct Input {
+    chunk: usize,
+    bytes: usize,
+    peak: usize,
+}
+
+impl Input {
+    fn fill(&mut self, file: &mut ReadFile, buffer: &mut [u8]) -> Result<(), Error> {
+        let mut at = 0usize;
+        while at < buffer.len() {
+            let end = (at + self.chunk).min(buffer.len());
+            let n = io(file.read(&mut buffer[at..end]), "read")?;
+            if n == 0 {
+                return Err(error("short-image", self.bytes));
+            }
+            at += n;
+            self.bytes += n;
+        }
+        Ok(())
+    }
+
+    fn prefix(&mut self, file: &mut ReadFile) -> Result<decode::Image, Error> {
+        let mut header = vec![0u8; layout::HEADER];
+        self.fill(file, &mut header)?;
+        let mut cursor = Cursor { bytes: &header, at: 12 };
+        let length = cursor.word()?;
+        if length > layout::MAX_METADATA {
+            return Err(error("size", 12));
+        }
+        header.resize(layout::HEADER + length, 0u8);
+        self.fill(file, &mut header[layout::HEADER..])?;
+        let image = decode::prefix(&header)?;
+        if !image.intact {
+            return Err(error("metadata", 24));
+        }
+        validation::metadata(&image.catalog)?;
+        Ok(image)
+    }
+}
+
+#[derive(Clone)]
+struct Part {
+    from: usize,
+    length: usize,
+    to: usize,
+}
+
+struct Reply {
+    frames: Vec<u8>,
+    parts: Vec<Vec<Part>>,
+}
+
+impl Reply {
+    fn reserve(&mut self, length: usize) -> Result<usize, Error> {
+        let at = self.frames.len() + 4;
+        if at > BUDGET || length > BUDGET - at {
+            return Err(error("reply-limit", BUDGET));
+        }
+        self.frames.extend_from_slice(&(length as u32).to_le_bytes());
+        self.frames.resize(at + length, 0u8);
+        Ok(at)
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let at = self.reserve(bytes.len())?;
+        self.frames[at..].copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn range(&mut self, root: &Root, words: &[&str], version: usize) -> Result<(), Error> {
+        if words.len() != 2 && words.len() != 4 {
+            return Err(error("syntax", 0));
+        }
+        let inode = &root.files[root.file_index(words[1])?];
+        let mut start = 0usize;
+        let mut count = inode.length;
+        if words.len() == 4 {
+            start = export::number(words[2])?;
+            count = export::number(words[3])?;
+        }
+        if start > inode.length || count > inode.length - start {
+            return Err(error("range", start));
+        }
+        let get = words[0] == "get";
+        let mut to = if get { self.reserve(count)? } else { 0 };
+        let mut text = String::new();
+        let mut at = start;
+        while at < start + count {
+            let from = at % BLOCK;
+            let length = (BLOCK - from).min(start + count - at);
+            let slot = inode.map[at / BLOCK];
+            if get {
+                if slot != HOLE {
+                    self.parts[slot as usize].push(Part { from, length, to });
+                }
+                to += length;
+            } else {
+                let key = if version == 1 && slot == HOLE { 255 } else { slot };
+                text.push_str(&format!("{at} {key} {length}\n"));
+            }
+            at += length;
+        }
+        if !get {
+            self.append(text.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn query(&mut self, catalog: &Catalog, words: &[&str]) -> Result<(), Error> {
+        if words.is_empty() {
+            return Err(error("syntax", 0));
+        }
+        if words[0] == "owners" {
+            return self.append(&crate::report::owners(catalog, words)?);
+        }
+        if words[0] == "roots" && words.len() == 1 {
+            return self.append(&snapshots::list(catalog));
+        }
+        if words[0] == "check" && words.len() == 1 {
+            return self.append(format!("ok {}\n", catalog.generation).as_bytes());
+        }
+        let mut index = 0usize;
+        let mut first = 0usize;
+        if words[0] == "at" && words.len() >= 3 {
+            index = snapshots::find(catalog, words[1])?;
+            first = 2;
+        }
+        let root = &catalog.roots[index];
+        match words[first] {
+            "get" | "extents" => self.range(root, &words[first..], catalog.version),
+            "list" if words.len() == first + 1 => self.append(&export::listing(root)?),
+            _ => Err(error("syntax", 0)),
+        }
+    }
+
+    fn receive(&mut self, slot: usize, page: &[u8]) {
+        for part in &self.parts[slot] {
+            let chunk = &page[part.from..part.from + part.length];
+            self.frames[part.to..part.to + part.length].copy_from_slice(chunk);
+        }
+    }
+}
+
+// Intersect every owner's valid tail, including versions outside the query.
+pub fn tails(catalog: &Catalog) -> Vec<usize> {
+    let mut lengths = vec![0usize; catalog.slots()];
+    for root in &catalog.roots {
+        for file in &root.files {
+            for i in 0..file.map.len() {
+                let slot = file.map[i] as usize;
+                if slot < lengths.len() {
+                    let n = BLOCK.min(file.length - i * BLOCK);
+                    if lengths[slot] == 0 || lengths[slot] > n {
+                        lengths[slot] = n;
+                    }
+                }
+            }
+        }
+    }
+    lengths
+}
+
+fn sweep(file: &mut ReadFile, input: &mut Input, image: &decode::Image,
+         reply: &mut Reply) -> Result<(), Error> {
+    let lengths = tails(&image.catalog);
+    let mut sum = 2166136261u32;
+    let mut page = [0u8; BLOCK];
+    input.peak = input.peak.max(page.len() / BLOCK);
+    for slot in 0..lengths.len() {
+        input.fill(file, &mut page)?;
+        sum = layout::update(sum, &page);
+        let n = lengths[slot];
+        if !validation::all_zero(&page[n..]) {
+            let code = if n == 0 { "orphan-data" } else { "tail" };
+            return Err(error(code, slot));
+        }
+        reply.receive(slot, &page);
+    }
+    if io(file.read(&mut page[..1]), "read")? != 0 {
+        return Err(error("trailing", input.bytes));
+    }
+    if sum as usize != image.payload {
+        return Err(error("payload", 28));
+    }
+    Ok(())
+}
+
+pub fn read(file: &mut ReadFile, text: &str) -> Result<Vec<u8>, Error> {
     let mut lines = text.lines();
-    if lines.next() != Some("batch") {
+    let first: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
+    let stats = first.len() == 3 && first[1] == "stats";
+    if first.len() != 1 && !stats {
         return Err(error("syntax", 1));
     }
-    let mut result = b"DATA".to_vec();
+    let chunk = if stats { export::number(first[2])? } else { 4096 };
+    if chunk == 0 || chunk > 4096 {
+        return Err(error("chunk", chunk));
+    }
+    let mut input = Input { chunk, bytes: 0, peak: 0 };
+    let image = input.prefix(file)?;
+    let mut reply = Reply { frames: b"DATA".to_vec(), parts: vec![Vec::new(); image.catalog.slots()] };
     let mut count = 0usize;
     for line in lines {
         count += 1;
@@ -19,22 +215,17 @@ pub fn read(catalog: &Catalog, store: &Store, text: &str) -> Result<Vec<u8>, Err
             return Err(error("batch", count));
         }
         let words: Vec<&str> = line.split_whitespace().collect();
-        if words.is_empty() {
-            return Err(error("syntax", count + 1));
-        }
-        match export::query(catalog, store, &words) {
-            Ok(bytes) => {
-                result.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-                result.extend_from_slice(&bytes);
-            }
-            Err(mut e) => {
-                e.line = count + 1;
-                return Err(e);
-            }
+        if let Err(mut e) = reply.query(&image.catalog, &words) {
+            e.line = count + 1;
+            return Err(e);
         }
     }
     if count == 0 {
         return Err(error("empty", 1));
     }
-    Ok(result)
+    sweep(file, &mut input, &image, &mut reply)?;
+    if stats {
+        reply.append(format!("read {} peak {}\n", input.bytes, input.peak).as_bytes())?;
+    }
+    Ok(reply.frames)
 }

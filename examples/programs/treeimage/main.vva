@@ -1,3 +1,9 @@
+mod scrub;
+mod change;
+mod revision;
+mod compact;
+mod update;
+mod archive;
 mod batch;
 mod claims;
 mod survey;
@@ -51,14 +57,45 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words.is_empty() {
         return Err(error("syntax", 0));
     }
-    if words[0] == "pack" && words.len() == 1 {
+    if words[0] == "scrub" && words.len() == 2 {
+        return scrub::run(dest, words[1]);
+    }
+    if words[0] == "history" && words.len() == 2 {
+        let count = export::number(words[1])?;
         let mut catalog = inodes::empty();
+        catalog.widen();
+        let mut store = blocks::open(&[]);
+        revision::history(source, &mut catalog, &mut store, count)?;
+        publish::save(dest, &catalog, &store)?;
+        return Ok(format!("ok {count}\n").into_bytes());
+    }
+    if words[0] == "update" {
+        return update::run(dest, text);
+    }
+    if words[0] == "untar" && words.len() == 1 {
+        let mut file = io(source.open("tree.tar"), "open-tar")?;
+        let bytes = import::read_file(&mut file, archive::MAX)?;
+        let mut catalog = inodes::empty();
+        catalog.widen();
+        let mut store = blocks::open(&[]);
+        archive::unpack(&bytes, &mut catalog, &mut store)?;
+        publish::save(dest, &catalog, &store)?;
+        return Ok(b"ok 1\n".to_vec());
+    }
+    if (words[0] == "pack" || words[0] == "pack2") && words.len() == 1 {
+        let mut catalog = inodes::empty();
+        if words[0] == "pack2" {
+            catalog.widen();
+        }
         let mut store = blocks::open(&[]);
         import::pack(source, &mut catalog, &mut store)?;
         publish::save(dest, &catalog, &store)?;
         return Ok(b"ok 1\n".to_vec());
     }
     let mut file = io(source.open(IMAGE), "open-image")?;
+    if words[0] == "batch" {
+        return batch::read(&mut file, text);
+    }
     let bytes = import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
     if words[0] == "scan" {
         if words.len() == 1 {
@@ -79,8 +116,33 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
-    if words[0] == "batch" {
-        return batch::read(&image.catalog, &store, text);
+    if words[0] == "changes" && words.len() == 3 {
+        return change::send(&image.catalog, &store, words[1], words[2]);
+    }
+    if words[0] == "apply" && words.len() == 2 {
+        let mut file = io(source.open("changes"), "open-changes")?;
+        let data = import::read_file(&mut file, change::MAX)?;
+        return change::receive(&image.catalog, &store, words[1], &data);
+    }
+    if words[0] == "tree" && words.len() == 2 {
+        return revision::tree(&image.catalog, &store, words[1]);
+    }
+    if words[0] == "compact" {
+        let bytes = compact::encode(&image.catalog, &store, &words[1..])?;
+        update::verify(&bytes)?;
+        publish::write(dest, &bytes)?;
+        return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
+    }
+    if words[0] == "tar" && words.len() == 2 {
+        return archive::pack(&image.catalog, &store, words[1]);
+    }
+    if words[0] == "upgrade" && words.len() == 1 {
+        if image.catalog.version != 1 {
+            return Err(error("version", 4));
+        }
+        image.catalog.widen();
+        publish::save(dest, &image.catalog, &store)?;
+        return Ok(format!("ok {}\n", image.catalog.generation).into_bytes());
     }
     if words[0] == "edit" {
         transaction::apply(&mut image.catalog, &mut store, text)?;
@@ -95,7 +157,7 @@ fn run(source: &mut ReadDirectory, dest: &mut Directory, input: &mut Stdin) -> R
     execute(source, dest, &text)
 }
 
-pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout) {
+pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout, workers: Threads) {
     match run(&mut source, &mut dest, &mut input) {
         Ok(bytes) => out.write(&bytes),
         Err(e) => out.write(format!("error {} {} {}\n", e.code, e.position, e.line).as_bytes()),

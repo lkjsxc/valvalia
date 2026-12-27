@@ -6,9 +6,10 @@ work=$(mktemp -d target/treeimage-demo.XXXXXXXX)
 mkdir "$work/src" "$work/src/empty" "$work/v1" "$work/out"
 printf abc > "$work/src/a"
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir examples/programs/treeimage/main.vva -o "$work/demo.vvair"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" build "$work/demo.vvair" -o "$work/demo" \
+    --grant source=env:TREE_SOURCE --grant dest=env:TREE_DEST --grant input --grant out --grant workers=2
 treeimage() {
-    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/demo.vvair" \
-        --engine native --grant source="$1" --grant dest="$2" --grant input --grant out
+    TREE_SOURCE="$1" TREE_DEST="$2" nice -n 19 ionice -c 3 "$work/demo"
 }
 echo pack | treeimage "$work/src" "$work/v1"
 echo list | treeimage "$work/v1" "$work/out"
@@ -52,4 +53,31 @@ echo scan | treeimage "$work/fixed" "$work/out"
 test "$(echo owners 0 2 | treeimage "$work/v3" "$work/out")" = "0 1 before:1:0
 1 1 live:1:0"
 test "$(echo scan | treeimage "$work/fixed" "$work/out")" = "scan 1 1 2 1 1 1"
-printf '%s\n' "$work"
+mkdir "$work/wide" "$work/sparse"
+echo upgrade | treeimage "$work/v3" "$work/wide"
+printf 'edit\nwrite a 65280 5a\n' | treeimage "$work/wide" "$work/sparse"
+test "$(echo get d/b 65280 1 | treeimage "$work/sparse" "$work/out")" = Z
+mkdir "$work/exchange" "$work/imported"
+echo tar before | treeimage "$work/sparse" "$work/out" > "$work/exchange/tree.tar"
+echo untar | treeimage "$work/exchange" "$work/imported"
+echo get d/b | treeimage "$work/imported" "$work/out" > "$work/member"
+echo at before get a | treeimage "$work/sparse" "$work/out" > "$work/original"
+cmp "$work/member" "$work/original"
+test "$(printf 'update 1\nwrite a 0 51\n' | treeimage "$work/src" "$work/imported")" = "ok 2"
+test "$(echo get d/b 0 1 | treeimage "$work/imported" "$work/out")" = Q
+test "$(echo update 2 compact 8 | treeimage "$work/src" "$work/imported")" = "ok 3"
+test "$(echo get a 0 1 | treeimage "$work/imported" "$work/out")" = Q
+mkdir "$work/revisions" "$work/history" "$work/packed"
+printf 'tree 1\na 3\nabc' > "$work/revisions/rev0"
+printf 'tree 1\na 3\naXY' > "$work/revisions/rev1"
+test "$(echo history 2 | treeimage "$work/revisions" "$work/history")" = "ok 2"
+test "$(echo compact 8 rev0 | treeimage "$work/history" "$work/packed")" = "ok 3"
+echo tree rev0 | treeimage "$work/packed" "$work/out" > "$work/saved"
+cmp "$work/revisions/rev0" "$work/saved"
+echo changes rev0 live | treeimage "$work/packed" "$work/out" > "$work/delta"
+cp "$work/delta" "$work/packed/changes"
+echo apply rev0 | treeimage "$work/packed" "$work/out" > "$work/result"
+cmp "$work/revisions/rev1" "$work/result"
+test "$(echo scrub 2 | treeimage "$work/src" "$work/packed")" = "partial 3 0 2 8"
+test "$(echo scrub 6 | treeimage "$work/src" "$work/packed")" = "complete 3 2 8 8"
+printf "%s\n" "$work"

@@ -1,0 +1,167 @@
+// Cursor files are private to cooperating writers. The image is read
+// through one descriptor and never modified by a scrub step.
+use crate::error::{error, Error, io};
+use crate::inodes::BLOCK;
+use crate::{batch, decode, fields, layout, update, validation};
+
+const CURSOR: &str = "scrub.pos";
+const NEXT: &str = "scrub.next";
+
+struct Position {
+    generation: usize,
+    prefix: u32,
+    modified: usize,
+    slot: usize,
+    sum: u32,
+}
+
+fn fill(file: &mut File, bytes: &mut [u8]) -> Result<(), Error> {
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let n = io(file.read(&mut bytes[at..]), "read")?;
+        if n == 0 {
+            return Err(error("short-read", at));
+        }
+        at += n;
+    }
+    Ok(())
+}
+
+fn resume(dest: &mut Directory, pos: &mut Position, slots: usize) -> Result<(), Error> {
+    let mut file = match dest.open_regular(CURSOR) {
+        Ok(file) => file,
+        Err(2) => return Ok(()),
+        Err(code) => return Err(error("cursor", code as usize)),
+    };
+    let mut record = [0u8; 32];
+    fill(&mut file, &mut record)?;
+    let mut extra = [0u8; 1];
+    if io(file.read(&mut extra), "read")? != 0 {
+        return Err(error("cursor", 32));
+    }
+    let mut c = fields::Cursor { bytes: &record, at: 0 };
+    if c.word()? != 1 {
+        return Err(error("cursor", 0));
+    }
+    let generation = c.word()?;
+    let prefix = c.word()?;
+    let low = c.word()?;
+    let high = c.word()?;
+    let slot = c.word()?;
+    let sum = c.word()?;
+    let digest = c.word()?;
+    if digest != layout::checksum(&record[..28]) as usize {
+        return Err(error("cursor", 28));
+    }
+    if generation != pos.generation || prefix != pos.prefix as usize ||
+        ((high << 32) | low) != pos.modified {
+        return Err(error("stale-scrub", generation));
+    }
+    if slot == 0 || slot >= slots {
+        return Err(error("cursor", 20));
+    }
+    pos.slot = slot;
+    pos.sum = sum as u32;
+    Ok(())
+}
+
+fn remove(dest: &mut Directory, name: &str) -> Result<(), Error> {
+    match dest.open_regular(name) {
+        Ok(file) => {
+            drop(file);
+            io(dest.remove(name), "remove")
+        }
+        Err(2) => Ok(()),
+        Err(code) => Err(error("cursor", code as usize)),
+    }
+}
+
+fn save(dest: &mut Directory, pos: &Position) -> Result<(), Error> {
+    let mut data = Vec::new();
+    for word in [1u32, pos.generation as u32, pos.prefix, pos.modified as u32,
+                 (pos.modified >> 32) as u32, pos.slot as u32, pos.sum] {
+        data.extend_from_slice(&word.to_le_bytes());
+    }
+    let digest = layout::checksum(&data);
+    data.extend_from_slice(&digest.to_le_bytes());
+    remove(dest, NEXT)?;
+    let mut file = io(dest.create_private(NEXT), "cursor-create")?;
+    io(file.write_all(&data), "cursor-write")?;
+    io(file.sync(), "cursor-sync")?;
+    drop(file);
+    io(dest.rename(NEXT, CURSOR), "cursor-rename")?;
+    io(dest.sync(), "uncertain")
+}
+
+fn step(dest: &mut Directory, pages: usize) -> Result<Vec<u8>, Error> {
+    let mut file = io(dest.open_regular(layout::IMAGE), "open-image")?;
+    let mut header = vec![0u8; layout::HEADER];
+    fill(&mut file, &mut header)?;
+    let mut c = fields::Cursor { bytes: &header, at: 12 };
+    let length = c.word()?;
+    if length > layout::MAX_METADATA {
+        return Err(error("size", 12));
+    }
+    header.resize(layout::HEADER + length, 0u8);
+    fill(&mut file, &mut header[layout::HEADER..])?;
+    let image = decode::prefix(&header)?;
+    if !image.intact {
+        return Err(error("metadata", 24));
+    }
+    validation::metadata(&image.catalog)?;
+    let slots = image.catalog.slots();
+    if io(file.seek(0, 2), "seek")? != header.len() + slots * BLOCK {
+        return Err(error("size", 12));
+    }
+    let mut pos = Position {
+        generation: image.catalog.generation,
+        prefix: layout::checksum(&header),
+        modified: io(file.modified_nanoseconds(), "modified")?,
+        slot: 0,
+        sum: 2166136261u32,
+    };
+    resume(dest, &mut pos, slots)?;
+    let start = pos.slot;
+    let end = (start + pages).min(slots);
+    let offset = header.len() + start * BLOCK;
+    io(file.seek(offset as i64, 0), "seek")?;
+    let lengths = batch::tails(&image.catalog);
+    let mut page = [0u8; BLOCK];
+    while pos.slot < end {
+        fill(&mut file, &mut page)?;
+        if !validation::all_zero(&page[lengths[pos.slot]..]) {
+            return Err(error("padding", pos.slot));
+        }
+        pos.sum = layout::update(pos.sum, &page);
+        pos.slot += 1;
+    }
+    let state = if end == slots {
+        if pos.sum as usize != image.payload {
+            return Err(error("payload", 28));
+        }
+        remove(dest, CURSOR)?;
+        io(dest.sync(), "uncertain")?;
+        "complete"
+    } else {
+        save(dest, &pos)?;
+        "partial"
+    };
+    Ok(format!("{state} {} {start} {end} {slots}\n", pos.generation).into_bytes())
+}
+
+pub fn run(dest: &mut Directory, word: &str) -> Result<Vec<u8>, Error> {
+    let lock = update::acquire(dest)?;
+    if word == "reset" {
+        remove(dest, NEXT)?;
+        remove(dest, CURSOR)?;
+        io(dest.sync(), "uncertain")?;
+        return Ok(b"reset\n".to_vec());
+    }
+    let pages = crate::export::number(word)?;
+    if pages == 0 || pages > crate::inodes::POOL {
+        return Err(error("scrub-limit", pages));
+    }
+    let result = step(dest, pages);
+    drop(lock);
+    result
+}

@@ -1,18 +1,36 @@
 use std::antivalue::{Draft, Hole, Le};
-use crate::inodes::{Catalog, Root, POOL, BLOCK, HOLE};
+use crate::inodes::{Catalog, Root, BLOCK, HOLE};
 use crate::blocks::Store;
 use crate::ownership;
 use crate::error::Error;
 
 pub const HEADER: usize = 32;
-pub const VERSION: usize = 1;
-pub const MAX_METADATA: usize = 65536;
+pub const MAX_METADATA: usize = 131072;
+
+pub fn metadata_limit(version: usize) -> usize {
+    if version == 1 { 65536 } else { MAX_METADATA }
+}
 pub const IMAGE: &str = "tree.img";
 
 pub fn checksum(bytes: &[u8]) -> u32 {
-    let mut sum = 2166136261u32;
-    for &b in bytes {
-        sum = (sum ^ b as u32).wrapping_mul(16777619u32);
+    update(2166136261u32, bytes)
+}
+
+pub fn update(mut sum: u32, bytes: &[u8]) -> u32 {
+    // A run of 256 zero bytes multiplies FNV by prime^256 modulo 2^32.
+    // Check the actual input, including slots marked free.
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let n = BLOCK.min(bytes.len() - at);
+        let part = &bytes[at..at + n];
+        if n == BLOCK && crate::validation::all_zero(part) {
+            sum = sum.wrapping_mul(1356309505u32);
+        } else {
+            for &b in part {
+                sum = (sum ^ b as u32).wrapping_mul(16777619u32);
+            }
+        }
+        at += n;
     }
     sum
 }
@@ -26,7 +44,7 @@ fn name(out: &mut Draft, value: &str) {
     out.write(value.as_bytes());
 }
 
-fn root_record(out: &mut Draft, root: &Root) {
+fn root_record(out: &mut Draft, root: &Root, version: usize) {
     name(out, &root.label);
     word(out, root.generation);
     word(out, root.entries.len());
@@ -41,15 +59,24 @@ fn root_record(out: &mut Draft, root: &Root) {
         word(out, f.length);
         word(out, f.links);
         word(out, f.map.len());
-        out.write(&f.map);
+        for &slot in &f.map {
+            if version == 1 {
+                out.write(&[slot as u8]);
+            } else {
+                out.put(Le(slot));
+            }
+        }
     }
 }
 
 fn metadata(out: &mut Draft, size: Hole<Le<u32>>, catalog: &Catalog) {
     let start = out.len();
+    if catalog.version == 2 {
+        word(out, catalog.slots());
+    }
     out.write(&catalog.bits);
     for root in &catalog.roots {
-        root_record(out, root);
+        root_record(out, root, catalog.version);
     }
     let length = out.len() - start;
     size.fill(out, Le(length as u32));
@@ -60,14 +87,14 @@ fn metadata(out: &mut Draft, size: Hole<Le<u32>>, catalog: &Catalog) {
 #[authority()]
 pub fn encode(catalog: &Catalog, store: &Store) -> Result<Vec<u8>, Error> {
     let owners = ownership::collect(catalog)?;
-    let mut pool = Vec::with_capacity(POOL * BLOCK);
-    for i in 0..POOL {
-        let slot = if owners.counts[i] == 0 { HOLE } else { i as u8 };
+    let mut pool = Vec::with_capacity(catalog.slots() * BLOCK);
+    for i in 0..catalog.slots() {
+        let slot = if owners.counts[i] == 0 { HOLE } else { i as u16 };
         pool.extend_from_slice(store.block(slot));
     }
     let mut out = Draft::new();
     out.write(b"TREE");
-    word(&mut out, VERSION);
+    word(&mut out, catalog.version);
     word(&mut out, catalog.generation);
     let (place, length) = out.later::<Le<u32>>();
     out.place(place);
@@ -77,6 +104,9 @@ pub fn encode(catalog: &Catalog, store: &Store) -> Result<Vec<u8>, Error> {
     out.put(Le(checksum(&pool)));
     metadata(&mut out, length, catalog);
     let mut bytes = out.finish().unwrap();
+    if bytes.len() - HEADER > metadata_limit(catalog.version) {
+        return Err(crate::error::error("size", 12));
+    }
     let digest = checksum(&bytes);
     bytes[24..28].copy_from_slice(&digest.to_le_bytes());
     bytes.extend_from_slice(&pool);

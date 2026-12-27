@@ -1,0 +1,162 @@
+// The private directory is a single store. Readers use one descriptor.
+// Every writer, including cleanup, holds the same never-renamed lock.
+use crate::error::{Error, error, io};
+use crate::layout::{self, IMAGE, HEADER, MAX_METADATA};
+use crate::inodes::LIMIT;
+use crate::{decode, validation, blocks, transaction};
+
+const LOCK: &str = "tree.lock";
+const NEXT: &str = "tree.next";
+
+linear struct Pending {
+    generation: Box<usize>,
+}
+
+impl Pending {
+    fn new(generation: usize) -> Self { Self { generation: Box::new(generation) } }
+    fn number(&self) -> usize { *self.generation }
+
+    fn cancel(self) {
+        let Pending { generation } = self;
+        drop(generation);
+    }
+
+    fn publish(self, dest: &mut Directory) -> Result<Vec<u8>, Error> {
+        let Pending { generation } = self;
+        io(dest.rename(NEXT, IMAGE), "rename")?;
+        io(dest.sync(), "uncertain")?;
+        Ok(format!("ok {}\n", *generation).into_bytes())
+    }
+}
+
+pub fn acquire(dest: &mut Directory) -> Result<File, Error> {
+    let mut lock = match dest.create_private(LOCK) {
+        Ok(file) => file,
+        Err(17) => io(dest.open_regular(LOCK), "lock-file")?,
+        Err(code) => return Err(error("lock-file", code as usize)),
+    };
+    io(lock.lock_wait(), "lock")?;
+    Ok(lock)
+}
+
+fn load(dest: &mut Directory, name: &str) -> Result<Vec<u8>, Error> {
+    let mut file = io(dest.open_regular(name), "open-image")?;
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = io(file.read(&mut buffer), "read")?;
+        if n == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() + n > HEADER + MAX_METADATA + LIMIT {
+            return Err(error("too-large", bytes.len()));
+        }
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+}
+
+pub fn verify(bytes: &[u8]) -> Result<decode::Image, Error> {
+    let image = decode::parse(bytes)?;
+    if !image.intact {
+        return Err(error("metadata", 24));
+    }
+    let store = blocks::open(&bytes[image.data..]);
+    validation::check(&image.catalog, &store)?;
+    validation::free_slots(&image.catalog, &store)?;
+    Ok(image)
+}
+
+fn prepare(dest: &mut Directory, pending: &Pending, edits: &str) -> Result<Vec<u8>, Error> {
+    let bytes = load(dest, IMAGE)?;
+    let mut image = verify(&bytes)?;
+    if image.catalog.generation != pending.number() - 1 {
+        return Err(error("stale", image.catalog.generation));
+    }
+    let mut store = blocks::open(&bytes[image.data..]);
+    if edits.starts_with("compact ") {
+        let args: Vec<&str> = edits.split_whitespace().collect();
+        return crate::compact::encode(&image.catalog, &store, &args[1..]);
+    }
+    transaction::apply(&mut image.catalog, &mut store, edits)?;
+    layout::encode(&image.catalog, &store)
+}
+
+fn stage(dest: &mut Directory, pending: &Pending, bytes: &[u8]) -> Result<(), Error> {
+    // Leftovers are never promoted. Remove only a regular reserved leaf
+    // after verifying the current image, generation and proposed edit.
+    match dest.open_regular(NEXT) {
+        Ok(old) => {
+            drop(old);
+            io(dest.remove(NEXT), "cleanup")?;
+        }
+        Err(2) => {}
+        Err(code) => return Err(error("leftover", code as usize)),
+    }
+    let mut file = io(dest.create_private(NEXT), "create")?;
+    io(file.write_all(bytes), "write")?;
+    let staged = load(dest, NEXT)?;
+    if staged != bytes {
+        return Err(error("staged-bytes", 0));
+    }
+    let image = verify(&staged)?;
+    if image.catalog.generation != pending.number() {
+        return Err(error("staged-generation", 8));
+    }
+    io(file.sync(), "sync")?;
+    drop(file);
+    Ok(())
+}
+
+fn locked(dest: &mut Directory, pending: Pending, edits: &str) -> Result<Vec<u8>, Error> {
+    let bytes = match prepare(dest, &pending, edits) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            pending.cancel();
+            return Err(e);
+        }
+    };
+    if let Err(e) = stage(dest, &pending, &bytes) {
+        pending.cancel();
+        return Err(e);
+    }
+    pending.publish(dest)
+}
+
+pub fn run(dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
+    if header.len() < 2 || header[0] != "update" ||
+        (header.len() > 2 && (header.len() < 4 || header[2] != "compact")) {
+        return Err(error("syntax", 1));
+    }
+    let expected = crate::export::number(header[1])?;
+    if expected >= 4294967295usize {
+        return Err(error("generation", 8));
+    }
+    let mut edits = String::from("edit\n");
+    for line in lines {
+        edits.push_str(line);
+        edits.push('\n');
+    }
+    if header.len() > 2 {
+        if edits != "edit\n" {
+            return Err(error("syntax", 2));
+        }
+        edits = "compact".to_string();
+        for i in 3..header.len() {
+            edits.push(' ');
+            edits.push_str(header[i]);
+        }
+    }
+    let pending = Pending::new(expected + 1);
+    let lock = match acquire(dest) {
+        Ok(lock) => lock,
+        Err(e) => {
+            pending.cancel();
+            return Err(e);
+        }
+    };
+    let result = locked(dest, pending, &edits);
+    drop(lock);
+    result
+}

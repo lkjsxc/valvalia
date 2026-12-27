@@ -1,0 +1,235 @@
+// Canonical, sorted Patch Stack exports. All metadata and bodies belong
+// to the same bounded archive until every member has been checked.
+use crate::error::{error, Error, io};
+use crate::inodes::{Root, Catalog, Inode, BLOCK, FILES, DEPTH, HOLE, valid};
+use crate::blocks::Store;
+use crate::{directory, snapshots, ownership, archive, import, export};
+
+const TOTAL: usize = 65536;
+const MAX: usize = 73728;
+
+pub struct Row<'a> {
+    pub path: &'a str,
+    pub body: &'a [u8],
+}
+
+pub fn number(word: &str) -> Result<usize, Error> {
+    if word.is_empty() || (word.len() > 1 && word.starts_with('0')) {
+        return Err(error("decimal", 0));
+    }
+    for &b in word.as_bytes() {
+        if !b.is_ascii_digit() {
+            return Err(error("decimal", 0));
+        }
+    }
+    export::number(word)
+}
+
+pub fn path_ok(path: &str) -> bool {
+    let mut depth = 0usize;
+    for part in path.split('/') {
+        depth += 1;
+        if depth > DEPTH || !valid(part) || part.len() > 48 {
+            return false;
+        }
+        for &b in part.as_bytes() {
+            if !b.is_ascii_alphanumeric() && b != b'_' && b != b'.' && b != b'-' {
+                return false;
+            }
+        }
+    }
+    depth > 0
+}
+
+pub fn line(bytes: &[u8], start: usize) -> Result<&str, Error> {
+    let mut end = start;
+    while end < bytes.len() && bytes[end] != 10 {
+        end += 1;
+        if end - start > 512 {
+            return Err(error("line", start));
+        }
+    }
+    if end == bytes.len() {
+        return Err(error("short-line", start));
+    }
+    match std::str::from_utf8(&bytes[start..end]) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(error("utf8", start)),
+    }
+}
+
+pub fn parse(bytes: &[u8]) -> Result<Vec<Row<'_>>, Error> {
+    let header = line(bytes, 0)?;
+    let fields: Vec<&str> = header.split(' ').collect();
+    if fields.len() != 2 || fields[0] != "tree" {
+        return Err(error("tree-header", 0));
+    }
+    let count = number(fields[1])?;
+    if count > FILES {
+        return Err(error("files", FILES));
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    let mut at = header.len() + 1;
+    let mut total = 0usize;
+    for index in 0..count {
+        let text = line(bytes, at)?;
+        let words: Vec<&str> = text.split(' ').collect();
+        if words.len() != 2 || !path_ok(words[0]) {
+            return Err(error("tree-path", index));
+        }
+        let path = words[0];
+        if index != 0 && rows[index - 1].path >= path {
+            return Err(error("tree-order", index));
+        }
+        let size = number(words[1])?;
+        if size > TOTAL - total {
+            return Err(error("tree-size", index));
+        }
+        at += text.len() + 1;
+        if size > bytes.len() - at {
+            return Err(error("short-file", index));
+        }
+        rows.push(Row { path, body: &bytes[at..at + size] });
+        at += size;
+        total += size;
+    }
+    if at != bytes.len() {
+        return Err(error("tree-trailing", at));
+    }
+    Ok(rows)
+}
+
+fn parents(root: &mut Root, path: &str) -> Result<(), Error> {
+    for i in 0..path.len() {
+        if path.as_bytes()[i] == b'/' {
+            let prefix = &path[..i];
+            match root.lookup(prefix) {
+                Ok(n) => {
+                    if root.entries[n - 1].inode != 0 {
+                        return Err(error("collision", n));
+                    }
+                }
+                Err(_) => directory::mkdir(root, prefix)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+// A tree archive contains no rename records. Keep identity only across
+// consecutive versions of a path. Look back farther for a matching page
+// of that identity, so reverting a splice can share the original slot.
+fn previous(catalog: &Catalog, path: &str) -> Option<usize> {
+    if catalog.roots.len() > 1 {
+        let prev = &catalog.roots[catalog.roots.len() - 1];
+        if let Ok(i) = prev.file_index(path) {
+            return Some(prev.files[i].id);
+        }
+    }
+    None
+}
+
+fn reuse(catalog: &Catalog, store: &Store, id: usize, page: usize, data: &[u8]) -> Option<u16> {
+    for r in 1..catalog.roots.len() {
+        let root = &catalog.roots[r];
+        if let Ok(index) = root.find(id) {
+            let old = &root.files[index];
+            if page < old.map.len() {
+                let slot = old.map[page];
+                if slot != HOLE && store.block(slot) == data {
+                    return Some(slot);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn install(catalog: &mut Catalog, store: &mut Store, rows: &[Row]) -> Result<(), Error> {
+    let mut owners = ownership::collect(catalog)?;
+    for row in rows {
+        parents(&mut catalog.roots[0], row.path)?;
+        let id = match previous(catalog, row.path) {
+            Some(id) => id,
+            None => {
+                let next = catalog.next_id;
+                catalog.next_id += 1;
+                next
+            }
+        };
+        let mut map = Vec::new();
+        let mut at = 0usize;
+        while at < row.body.len() {
+            let end = (at + BLOCK).min(row.body.len());
+            let mut data = vec![0u8; BLOCK];
+            data[..end-at].copy_from_slice(&row.body[at..end]);
+            let slot = match reuse(catalog, store, id, map.len(), &data) {
+                Some(key) => key,
+                None => {
+                    let index = owners.free()?;
+                    store.stage.replacements[index] = data;
+                    index as u16
+                }
+            };
+            owners.counts[slot as usize] += 1;
+            map.push(slot);
+            at = end;
+        }
+        directory::insert(&mut catalog.roots[0], row.path, id)?;
+        catalog.roots[0].files.push(Inode {
+            id, length: row.body.len(), map, links: 1, offset: 0,
+        });
+    }
+    catalog.bits = owners.bitmap();
+    Ok(())
+}
+
+pub fn history(source: &mut ReadDirectory, catalog: &mut Catalog, store: &mut Store,
+               count: usize) -> Result<(), Error> {
+    if count == 0 || count > 4 {
+        return Err(error("revision-count", count));
+    }
+    for revision in 0..count {
+        let name = format!("rev{revision}");
+        let mut file = io(source.open(&name), "open-revision")?;
+        let bytes = import::read_file(&mut file, MAX)?;
+        let rows = parse(&bytes)?;
+        if revision != 0 {
+            snapshots::save(catalog, &format!("rev{}", revision - 1))?;
+            catalog.generation += 1;
+            let live = &mut catalog.roots[0];
+            live.generation += 1;
+            live.files.clear();
+            live.entries.clear();
+        }
+        install(catalog, store, &rows)?;
+    }
+    Ok(())
+}
+
+pub fn tree(catalog: &Catalog, store: &Store, label: &str) -> Result<Vec<u8>, Error> {
+    let root = snapshots::select(catalog, label)?;
+    let mut names = Vec::new();
+    let mut total = 0usize;
+    for name in archive::paths(root)? {
+        if root.entries[root.lookup(&name)? - 1].inode == 0 {
+            continue;
+        }
+        if !path_ok(&name) || names.len() == FILES {
+            return Err(error("tree-path", names.len()));
+        }
+        let size = root.files[root.file_index(&name)?].length;
+        if size > TOTAL - total {
+            return Err(error("tree-size", names.len()));
+        }
+        total += size;
+        names.push(name);
+    }
+    let mut result = format!("tree {}\n", names.len()).into_bytes();
+    for name in names {
+        let size = root.files[root.file_index(&name)?].length;
+        result.extend_from_slice(format!("{name} {size}\n").as_bytes());
+        archive::contents(root, store, &name, size, &mut result)?;
+    }
+    Ok(result)
+}

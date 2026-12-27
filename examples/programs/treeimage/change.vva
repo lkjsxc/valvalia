@@ -1,0 +1,152 @@
+// A stream for the same regular-file projection as Patch Stack. Decode
+// both checked archives into slices. Equal rows need no wire payload.
+use crate::blocks::Store;
+use crate::error::{error, Error};
+use crate::inodes::Catalog;
+use crate::revision::{self, Row};
+use crate::{layout, snapshots};
+
+pub const MAX: usize = 147456;
+
+fn emit(result: &mut Vec<u8>, kind: &str, path: &str, old: &[u8], new: &[u8]) {
+    let header = format!("{kind} {path} {} {}\n", old.len(), new.len());
+    result.extend_from_slice(header.as_bytes());
+    result.extend_from_slice(old);
+    result.extend_from_slice(new);
+}
+
+fn difference(a: &[Row], b: &[Row]) -> Vec<u8> {
+    let mut result = Vec::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < a.len() || j < b.len() {
+        if i == a.len() || (j < b.len() && b[j].path < a[i].path) {
+            emit(&mut result, "add", b[j].path, &[], b[j].body);
+            j += 1;
+        } else if j == b.len() || a[i].path < b[j].path {
+            emit(&mut result, "remove", a[i].path, a[i].body, &[]);
+            i += 1;
+        } else {
+            if a[i].body != b[j].body {
+                emit(&mut result, "edit", a[i].path, a[i].body, b[j].body);
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    result
+}
+
+pub fn send(catalog: &Catalog, store: &Store, from: &str, to: &str) -> Result<Vec<u8>, Error> {
+    let source = revision::tree(catalog, store, from)?;
+    let target = revision::tree(catalog, store, to)?;
+    let generation = snapshots::select(catalog, from)?.generation;
+    let mut output = format!("changes 1 {generation} {} {}\n",
+                             layout::checksum(&source), layout::checksum(&target)).into_bytes();
+    let a = revision::parse(&source)?;
+    let b = revision::parse(&target)?;
+    output.extend_from_slice(&difference(&a, &b));
+    Ok(output)
+}
+
+struct Change<'a> {
+    kind: &'a str,
+    path: &'a str,
+    old: &'a [u8],
+    new: &'a [u8],
+    end: usize,
+}
+
+fn record(data: &[u8], at: usize) -> Result<Change<'_>, Error> {
+    let line = revision::line(data, at)?;
+    let fields: Vec<&str> = line.split(' ').collect();
+    if fields.len() != 4 || !revision::path_ok(fields[1]) {
+        return Err(error("change-header", at));
+    }
+    let a = revision::number(fields[2])?;
+    let b = revision::number(fields[3])?;
+    let first = at + line.len() + 1;
+    if a > data.len() - first || b > data.len() - first - a {
+        return Err(error("short-change", at));
+    }
+    let end = first + a + b;
+    let old = &data[first..first + a];
+    let new = &data[first + a..end];
+    let kind = fields[0];
+    if !((kind == "add" && a == 0) || (kind == "remove" && b == 0) ||
+         (kind == "edit" && old != new)) {
+        return Err(error("change-kind", at));
+    }
+    Ok(Change { kind, path: fields[1], old, new, end })
+}
+
+fn append(output: &mut Vec<u8>, path: &str, data: &[u8]) {
+    output.extend_from_slice(format!("{path} {}\n", data.len()).as_bytes());
+    output.extend_from_slice(data);
+}
+
+// The source tree and change file are independent owners. Fully validate
+// all old payloads and presences before exposing a single target byte.
+pub fn receive(catalog: &Catalog, store: &Store, from: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
+    let source = revision::tree(catalog, store, from)?;
+    let generation = snapshots::select(catalog, from)?.generation;
+    let head = revision::line(data, 0)?;
+    let fields: Vec<&str> = head.split(' ').collect();
+    if fields.len() != 5 || fields[0] != "changes" || fields[1] != "1" ||
+        revision::number(fields[2])? != generation ||
+        revision::number(fields[3])? != layout::checksum(&source) as usize {
+        return Err(error("change-base", 0));
+    }
+    let digest = revision::number(fields[4])?;
+    let rows = revision::parse(&source)?;
+    let mut body = Vec::new();
+    let mut count = 0usize;
+    let mut at = head.len() + 1;
+    let mut index = 0usize;
+    let mut last = String::new();
+    while at < data.len() {
+        let change = record(data, at)?;
+        if change.path <= last.as_str() {
+            return Err(error("change-order", at));
+        }
+        last = change.path.to_string();
+        while index < rows.len() && rows[index].path < change.path {
+            append(&mut body, rows[index].path, rows[index].body);
+            count += 1;
+            index += 1;
+        }
+        let exists = index < rows.len() && rows[index].path == change.path;
+        if change.kind == "add" {
+            if exists { return Err(error("present", at)); }
+        } else {
+            if !exists || rows[index].body != change.old {
+                return Err(error("preimage", at));
+            }
+            index += 1;
+        }
+        if change.kind != "remove" {
+            append(&mut body, change.path, change.new);
+            count += 1;
+        }
+        at = change.end;
+    }
+    while index < rows.len() {
+        append(&mut body, rows[index].path, rows[index].body);
+        count += 1;
+        index += 1;
+    }
+    let mut output = format!("tree {count}\n").into_bytes();
+    output.extend_from_slice(&body);
+    let final_rows = revision::parse(&output)?;
+    for row in &final_rows {
+        for other in &final_rows {
+            if row.path.starts_with(&format!("{}/", other.path)) {
+                return Err(error("collision", 0));
+            }
+        }
+    }
+    if layout::checksum(&output) as usize != digest {
+        return Err(error("change-target", 0));
+    }
+    Ok(output)
+}
