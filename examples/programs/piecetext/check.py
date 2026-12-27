@@ -133,6 +133,100 @@ class Session:
         self.reject(f"at {len(starts)} 0", "position", len(starts))
 
 
+class Tree(Session):
+    """Full string and independent directed selection table per node."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.marks = {}
+        self.current = 0
+        self.nodes = [(0, text, {})]
+
+    def commit(self):
+        self.nodes.append((self.current, self.text, self.marks.copy()))
+        self.current = len(self.nodes) - 1
+
+    def travel(self, child=None):
+        if child is None:
+            self.current = self.nodes[self.current][0]
+            cmd = "undo"
+        else:
+            assert self.nodes[child][0] == self.current
+            self.current = child
+            cmd = f"redo {child}"
+        _, self.text, marks = self.nodes[self.current]
+        self.marks = marks.copy()
+        self.add(cmd, self.current)
+
+    def mark(self, name, a, side, b, other):
+        self.marks[name] = ((a, side), (b, other))
+        self.commit()
+        self.add(f"mark {name} {a} {side} {b} {other}", self.current)
+
+    def unmark(self, name):
+        del self.marks[name]
+        self.commit()
+        self.add(f"unmark {name}", self.current)
+
+    def batch(self, edits, command=None):
+        if not command:
+            command = "batch " + " ".join(f"{a} {b} {encoded(t.encode())}" for a, b, t in edits)
+        # Apply in reverse byte order to a whole string. Simulate deletion
+        # and insertion separately at each step, snapping CRLF only at end.
+        raw = self.text.encode()
+        for a, b, text in sorted(edits, reverse=True):
+            data = text.encode()
+            raw = raw[:a] + data + raw[b:]
+
+            def adjust(point):
+                i, side = point
+                if i >= b and b > a:
+                    i += len(data) - (b - a)
+                elif i > a and b == a:
+                    i += len(data)
+                elif i >= a:
+                    i = a + (len(data) if side == "R" else 0)
+                return i, side
+
+            self.marks = {k: tuple(map(adjust, pair)) for k, pair in self.marks.items()}
+
+        def snap(point):
+            i, side = point
+            if 0 < i < len(raw) and raw[i-1:i+1] == b"\r\n":
+                i += 1 if side == "R" else -1
+            return i, side
+
+        self.marks = {k: tuple(map(snap, pair)) for k, pair in self.marks.items()}
+        self.text = raw.decode()
+        if edits:
+            self.commit()
+        self.add(command, len(raw))
+
+    def replace(self, pattern, new):
+        raw = self.text.encode()
+        needle = pattern.encode()
+        at = 0
+        changes = []
+        while (start := raw.find(needle, at)) != -1:
+            at = start + len(needle)
+            changes.append((start, at, new))
+        self.batch(changes, f"replace {encoded(needle)} {encoded(new.encode())}")
+
+    def state(self):
+        self.export()
+        parents = ",".join(str(n[0]) for n in self.nodes)
+        self.add("tree", f"{self.current} {parents}")
+        children = [str(i) for i, node in enumerate(self.nodes) if i and node[0] == self.current]
+        self.add("children", ",".join(children) or "-")
+        description = [f"{name}:{a}{s}:{b}{t}" for name, ((a, s), (b, t)) in self.marks.items()]
+        self.add("marks", ",".join(description) or "-")
+        coords = positions(self.text)
+        for name, ((a, _), (b, _)) in self.marks.items():
+            numbers = " ".join(map(str, (*coords[a], *coords[b])))
+            data = self.text.encode()[min(a, b):max(a, b)]
+            self.add("resolve " + name, numbers + " " + encoded(data))
+
+
 class Suite:
     def __init__(self, root, engine):
         self.root = root
@@ -239,6 +333,54 @@ class Suite:
         s.add("stats", "65536 65536 0 1 1")
         self.case(s.text, s)
 
+    def changes(self):
+        initial = "a😀bcde\rZ\n"
+        s = Tree(initial)
+        s.reject("undo", "root", 0)
+        s.mark("caret", 5, "L", 5, "R")
+        s.mark("diagnostic", 8, "R", 6, "L")
+        s.state()
+        s.batch([(7, 9, "π"), (1, 5, "T"), (5, 5, "😀")])
+        s.state()
+        s.travel()
+        s.state()
+        s.mark("caret", 1, "R", 1, "R")
+        s.state()
+        s.travel()
+        s.state()
+        s.reject("redo 1", "child", 1)
+        s.reject("batch 0 1 x41 6 9 x 10 90 x62", "position", 90)
+        s.reject("batch 0 6 x 5 9 x", "overlap", 5)
+        s.reject("batch 0 0 x41 0 0 x42", "overlap", 0)
+        s.reject("batch 0 1 x41 6 8 xgg", "syntax", 6)
+        s.reject("mark bad 0 L 2 R", "position", 2)
+        s.state()
+        s.travel(3)
+        s.state()
+        s.travel()
+        s.travel(4)
+        s.unmark("caret")
+        s.reject("resolve caret", "missing", 1)
+        s.state()
+        self.case(initial, s)
+        initial = "aaaaa\rX\naaaa"
+        s = Tree(initial)
+        s.mark("inside", 1, "L", 1, "R")
+        s.mark("between", 6, "L", 7, "R")
+        s.batch([(6, 7, "")])
+        s.state()
+        s.reject("replace x0a x", "position", 6)
+        s.find("aaa")
+        s.replace("aa", "aaa")
+        s.state()
+        s.replace("missing", "b")
+        s.state()
+        s.travel()
+        s.state()
+        s.travel(4)
+        s.state()
+        self.case(initial, s)
+
     def read(self):
         for text in [(HERE / "fixtures/mixed.txt").read_bytes().decode(), "", "\0𐐀\r\r\n\n界\r"]:
             s = Session(text)
@@ -258,7 +400,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -269,6 +411,8 @@ def main():
         if args.through >= 2:
             suite.pieces()
             suite.correction()
+        if args.through >= 3:
+            suite.changes()
         print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies")
 
 

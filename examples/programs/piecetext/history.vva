@@ -1,0 +1,90 @@
+use crate::anchors::{self, Selection};
+use crate::chunks::Store;
+use crate::edits::{self, Edit};
+use crate::errors::Fault;
+use crate::index::Index;
+
+pub struct Node {
+    pub parent: usize,
+    pub root: usize,
+    pub marks: Vec<Selection>,
+}
+
+// IDs are insertion order. A selection-only revision shares its parent's
+// text root. Undo and redo never move bytes or discard other branches.
+pub struct History {
+    pub roots: Vec<Index>,
+    pub nodes: Vec<Node>,
+    pub current: usize,
+}
+
+pub fn start(index: Index) -> History {
+    let first = Node { parent: 0, root: 0, marks: Vec::new() };
+    History { roots: vec![index], nodes: vec![first], current: 0 }
+}
+
+impl History {
+    pub fn node(&self) -> &Node {
+        &self.nodes[self.current]
+    }
+
+    pub fn text(&self) -> &Index {
+        &self.roots[self.node().root]
+    }
+
+    fn commit(&mut self, root: usize, marks: Vec<Selection>) {
+        let parent = self.current;
+        self.current = self.nodes.len();
+        self.nodes.push(Node { parent, root, marks });
+    }
+
+    pub fn mark(&mut self, store: &Store, words: &[&str]) -> Result<(), Fault> {
+        let next = anchors::change(&self.node().marks, self.text(), store, words)?;
+        let root = self.node().root;
+        self.commit(root, next);
+        Ok(())
+    }
+
+    pub fn transaction(&mut self, store: &mut Store, changes: Vec<Edit>) -> Result<(), Fault> {
+        edits::validate(self.text(), store, &changes)?;
+        if changes.is_empty() { return Ok(()); }
+        let map = anchors::shifts(&changes);
+        let next = edits::apply(self.text(), store, changes);
+        let marks = anchors::moved(&self.node().marks, &map, &next, store);
+        let root = self.roots.len();
+        self.roots.push(next);
+        self.commit(root, marks);
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> Result<(), Fault> {
+        if self.current == 0 { return Err(Fault { reason: "root", at: 0 }); }
+        self.current = self.node().parent;
+        Ok(())
+    }
+
+    pub fn redo(&mut self, child: usize) -> Result<(), Fault> {
+        if child == 0 || child >= self.nodes.len() || self.nodes[child].parent != self.current {
+            return Err(Fault { reason: "child", at: child });
+        }
+        self.current = child;
+        Ok(())
+    }
+
+    pub fn children(&self) -> Vec<usize> {
+        let mut ids = Vec::new();
+        for id in self.current + 1..self.nodes.len() {
+            if self.nodes[id].parent == self.current { ids.push(id); }
+        }
+        ids
+    }
+
+    pub fn tree(&self) -> String {
+        let mut result = format!("{} 0", self.current);
+        for node in &self.nodes[1..] {
+            result.push(',');
+            result.push_str(&node.parent.to_string());
+        }
+        result
+    }
+}

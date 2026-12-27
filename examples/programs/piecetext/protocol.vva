@@ -1,3 +1,5 @@
+use crate::anchors;
+use crate::history::History;
 use crate::chunks::Store;
 use crate::errors::{Fault, syntax};
 use crate::index::Index;
@@ -80,17 +82,58 @@ pub fn query(index: &Index, store: &Store, words: &[&str]) -> Result<String, Fau
     }
 }
 
+fn resolve(history: &History, store: &Store, name: &str) -> Result<String, Fault> {
+    let marks = &history.node().marks;
+    let mark = &marks[anchors::lookup(marks, name)?];
+    let index = history.text();
+    let a = mark.base.offset;
+    let b = mark.tip.offset;
+    let (line1, column1) = positions::locate(index, store, a)?;
+    let (line2, column2) = positions::locate(index, store, b)?;
+    let mut reply = format!("{line1} {column1} {line2} {column2} x");
+    let slices = {
+        let plan = vec![index.spans(a.min(b), a.max(b))];
+        views::select(store, &plan)
+    };
+    for fragment in &slices[0] { hex(&mut reply, *fragment); }
+    Ok(reply)
+}
+
+fn csv(values: &[usize]) -> String {
+    if values.is_empty() { String::from("-") } else { list(values) }
+}
+
 #[authority()]
-pub fn execute(index: &mut Index, store: &mut Store, words: &[&str]) -> Result<String, Fault> {
+pub fn execute(history: &mut History, store: &mut Store, words: &[&str]) -> Result<String, Fault> {
+    let n = words.len();
     match words[0] {
-        "edit" => {
-            let changes = crate::edits::parse(words)?;
-            crate::edits::validate(index, store, &changes)?;
-            let next = crate::edits::apply(index, store, changes);
-            *index = next;
-            Ok(index.total.bytes.to_string())
+        "edit" | "batch" | "replace" => {
+            let changes = if words[0] == "replace" {
+                crate::replace::plan(history.text(), store, words)?
+            } else {
+                crate::edits::parse(words)?
+            };
+            history.transaction(store, changes)?;
+            Ok(history.text().total.bytes.to_string())
         }
+        "mark" | "unmark" => {
+            history.mark(store, words)?;
+            Ok(history.current.to_string())
+        }
+        "marks" if n == 1 => Ok(anchors::describe(&history.node().marks)),
+        "resolve" if n == 2 => resolve(history, store, words[1]),
+        "undo" if n == 1 => {
+            history.undo()?;
+            Ok(history.current.to_string())
+        }
+        "redo" if n == 2 => {
+            history.redo(number(words, 1)?)?;
+            Ok(history.current.to_string())
+        }
+        "tree" if n == 1 => Ok(history.tree()),
+        "children" if n == 1 => Ok(csv(&history.children())),
         "find" if words.len() == 2 || words.len() == 4 => {
+            let index = history.text();
             let pattern = crate::literal::decode(words, 1)?;
             let mut low = 0;
             let mut high = index.total.bytes;
@@ -103,8 +146,8 @@ pub fn execute(index: &mut Index, store: &mut Store, words: &[&str]) -> Result<S
             }
             let filter = crate::search::window(low, high);
             let hits = crate::search::find(index, store, &pattern, &filter)?;
-            if hits.is_empty() { Ok(String::from("-")) } else { Ok(list(&hits)) }
+            Ok(csv(&hits))
         }
-        _ => query(index, store, words),
+        _ => query(history.text(), store, words),
     }
 }

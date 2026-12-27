@@ -8,3 +8,9 @@ edit 1 3 x2b
 find x412bf09f9880
 stats
 export
+mark issue 0 L 6 R
+batch 0 1 x42 2 6 x61
+resolve issue
+undo
+resolve issue
+tree
