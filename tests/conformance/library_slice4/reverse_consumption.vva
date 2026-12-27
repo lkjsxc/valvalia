@@ -1,0 +1,26 @@
+// expect: value 0
+// witness: {}
+pub fn probe() -> i32 {
+    let mut log = 0usize;
+    let mut source = (1usize..4).inspect(|x| log = 10 * log + *x);
+    if source.by_ref().take(0).next_back() != None { return 1; }
+    if source.len() != 3 { return 2; }
+    if source.by_ref().skip(1).take(0).nth_back(usize::MAX) != None { return 3; }
+    if source.len() != 1 { return 4; }
+    drop(source);
+    if log != 32 { return 5; }
+
+    log = 0;
+    let mut prefix = (1usize..6).inspect(|x| log = 10 * log + *x).take(3);
+    if prefix.nth_back(1) != Some(2) || prefix.len() != 1 || prefix.next() != Some(1) { return 6; }
+    drop(prefix);
+    if log != 54321 { return 7; }
+
+    log = 0;
+    let mut steps = (1usize..6).inspect(|x| log = 10 * log + *x).step_by(3);
+    if steps.next_back() != Some(4) || steps.next() != Some(1) { return 8; }
+    if steps.len() != 0 || steps.nth_back(1) != None { return 9; }
+    drop(steps);
+    if log != 54132 { return 10; }
+    0
+}

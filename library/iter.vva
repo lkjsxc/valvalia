@@ -52,6 +52,9 @@ impl<I: Iterator> Iterator for &mut I {
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> {
+        (**self).__valvalia_nth_back(index)
+    }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for &mut I {
     fn len(&self) -> usize { (**self).len() }
@@ -154,6 +157,9 @@ impl<I: Iterator> Iterator for Box<I> {
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for Box<I> {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> {
+        (**self).__valvalia_nth_back(index)
+    }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for Box<I> {
     fn len(&self) -> usize { (**self).len() }
@@ -1550,6 +1556,14 @@ impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
 /// Both ends share the same remaining sequence; consumed positions never repeat.
 pub trait DoubleEndedIterator: Iterator {
     fn next_back(&mut self) -> Option<<Self as Iterator>::Item>;
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<<Self as Iterator>::Item> {
+        let mut rest = index;
+        while rest > 0 {
+            self.next_back()?;
+            rest -= 1;
+        }
+        self.next_back()
+    }
 }
 
 #[derive(Clone)]
@@ -1602,12 +1616,7 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
         None
     }
     fn nth_back(&mut self, index: usize) -> Option<I::Item> {
-        let mut rest = index;
-        while rest > 0 {
-            self.next_back()?;
-            rest -= 1;
-        }
-        self.next_back()
+        self.__valvalia_nth_back(index)
     }
 }
 impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
@@ -1720,9 +1729,18 @@ impl<T, I: DoubleEndedIterator + Iterator<Item = T>, J: DoubleEndedIterator + It
 impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for Take<I> {
     fn next_back(&mut self) -> Option<I::Item> {
         if self.remaining == 0 { return None; }
-        while self.iterator.len() > self.remaining { self.iterator.next_back(); }
-        self.remaining -= 1;
-        self.iterator.next_back()
+        self.__valvalia_nth_back(0)
+    }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> {
+        let length = self.iterator.len();
+        // An out-of-bounds nth_back exhausts the source even for take(0).
+        if index >= self.remaining {
+            if length > 0 { self.iterator.nth_back(length - 1); }
+            return None;
+        }
+        let tail = length.saturating_sub(self.remaining);
+        self.remaining -= index + 1;
+        self.iterator.nth_back(tail + index)
     }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for Take<I> {
@@ -1774,8 +1792,9 @@ impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator 
     fn next_back(&mut self) -> Option<I::Item> {
         let count = self.iterator.len();
         let steps = self.steps(count);
-        if steps == 0 { return None; }
-        let used = if self.started { steps * (self.gap + 1) } else { (steps - 1) * (self.gap + 1) + 1 };
+        // A short final gap still runs the source's callbacks from the back.
+        let used = if steps == 0 { 0 } else if self.started { steps * (self.gap + 1) }
+            else { (steps - 1) * (self.gap + 1) + 1 };
         self.iterator.nth_back(count - used)
     }
 }

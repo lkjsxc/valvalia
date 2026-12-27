@@ -3644,6 +3644,10 @@ the fixed size of arrays and that an Option, a Result or `once` gives at most on
 The set operations do not narrow by how the two sets overlap. `fuse` ends for good at the
 first `None` and drops its source there. `nth_back`, and `next_back` and `len` on
 `peekable`, `step_by` and `fuse`, need the same source traits as in Rust.
+[Reverse consumption](../tests/conformance/library_slice4/reverse_consumption.vva)
+includes the unused tail on an out-of-bounds `take(n).nth_back(i)` and the short
+gap left after the last step of `step_by`. Calling `take(0).next_back()` leaves
+the source untouched.
 `is_sorted`, `is_sorted_by` and `is_sorted_by_key` work on iterators, slices, Vec
 and arrays; a pair without an order, such as NaN, is not sorted.
 [Cases](../tests/conformance/library_slice4/iterator_bounds.vva)
