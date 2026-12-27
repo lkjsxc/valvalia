@@ -582,3 +582,19 @@ then reopens both roles. The tested compiler still needs the lifetime on
 Visitor, an owned follower outcome and associated error, and an explicit
 empty slice in groups. Both forms of static error in the associated
 result were refused.
+
+## Reconcile batches
+
+[reconcile.vva](reconcile.vva) accepts concatenated validated journal
+frames from one trusted stream on stdin. Grant input, out and status.
+The total input must fit MAX_SNAPSHOT and at most 256 unique consecutive
+positions. It writes each original frame once in order, or fails on a
+gap, changed bytes or malformed frame before emitting any frames.
+
+Run `check.py native --stage 31` or substitute interpreter. [shared.py](shared.py)
+exports Run Routes at `3b27145fa6e2cdf5f88cdc4d235726071d56b156` with
+LICENSE and NOTICE. A [second entry](routes_adapter.vva) calls its HTTP
+history handler on an archive with one evicted view and one live view.
+Both entries use identical [ReceiptSet](receipt_set.vva) bytes.
+Pin stream, filter and paging policy for each set. Different page starts
+can end at the same cursor with different bytes, which this set rejects.

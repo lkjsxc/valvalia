@@ -892,6 +892,11 @@ def adapters(suite):
     exercise(suite)
 
 
+def shared(suite):
+    from shared import shared as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -924,6 +929,7 @@ CASES = [
     "restart",  # 28
     "inspect stale",  # 29
     "binary",  # 30
+    "batches pages",  # 31
 ]
 
 
@@ -979,6 +985,7 @@ STAGES = [
     resnapshot,
     stalled,
     adapters,
+    shared,
 ]
 
 
