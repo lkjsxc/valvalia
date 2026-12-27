@@ -1,0 +1,258 @@
+//! `Alias::member` in an expression. An alias that names a complete struct or
+//! enum stays as written: selection reads its target. The other targets have no
+//! declaration to select from, or leave arguments to inference, so the path is
+//! rewritten to name the target itself, as Rust reads it.
+use super::*;
+
+/// The target of an alias with the arguments written at its use. An argument
+/// left out is a `_`. None when the use does not determine one target.
+fn target(program: &mut Program, declarations: &[Declaration], first: DeclarationId, written: &[TypeId], span: Span) -> Option<TypeId> {
+    let mut declaration = first;
+    let mut arguments: Vec<TypeId> = written.to_vec();
+    let mut open = arguments.is_empty();
+    let mut seen: BTreeSet<DeclarationId> = BTreeSet::new();
+    loop {
+        let Item::Alias(index) = declarations[declaration].item else { return None; };
+        if !seen.insert(declaration) { return None; }
+        let alias = program.aliases[index].clone();
+        let mut bindings: BTreeMap<String, TypeId> = BTreeMap::new();
+        let mut position = 0usize;
+        for parameter in &alias.generics {
+            if parameter.lifetime { continue; }
+            // The length of an array type is text, which no node replaces.
+            if parameter.constant { return None; }
+            let argument = if position < arguments.len() { arguments[position] }
+                else if open { hole(program, alias.ty, span) }
+                else if let Some(default) = parameter.default {
+                    // A default can name the parameters before it.
+                    substitute(program, default, &bindings)
+                } else { return None; };
+            // One `_` in two places would lose that both are the same type, and
+            // one in no place can never be inferred.
+            if unwritten(program, argument) && uses(program, alias.ty, parameter.name.as_str()) != 1usize {
+                return None;
+            }
+            bindings.insert(parameter.name.clone(), argument);
+            position += 1usize;
+        }
+        if position < arguments.len() { return None; }
+        let ty = substitute(program, alias.ty, &bindings);
+        let next = match &program.types[ty].kind {
+            Type::Path(path) if path.qualification.is_none() => path.declaration,
+            _ => None,
+        };
+        let Some(next) = next else { return Some(ty); };
+        if !matches!(declarations[next].item, Item::Alias(_)) { return Some(ty); }
+        let Type::Path(path) = &program.types[ty].kind else { return None; };
+        // A written lifetime of an inner alias is a constraint of its own.
+        if path.args.len() != path.non_lifetime_arguments(program).len() { return None; }
+        arguments = path.args.clone();
+        declaration = next;
+        open = false;
+    }
+}
+
+fn hole(program: &mut Program, like: TypeId, span: Span) -> TypeId {
+    let mut node = program.types[like].clone();
+    node.kind = Type::Infer;
+    node.span = span;
+    node.higher_ranked = None;
+    node.lending_input = None;
+    node.trait_region = None;
+    program.types.push(node);
+    program.types.len() - 1usize
+}
+
+fn parts(node: &Type) -> Vec<TypeId> {
+    match node {
+        Type::Path(path) => {
+            let mut found = path.args.clone();
+            if let Some(qualification) = &path.qualification {
+                found.push(qualification.receiver);
+                if let Some(owner) = qualification.trait_ty { found.push(owner); }
+            }
+            for binding in &path.bindings { found.push(binding.value); }
+            found
+        }
+        Type::Ref { inner, .. } | Type::Slice(inner) | Type::Array { inner, .. } => vec![*inner],
+        Type::Tuple(items) | Type::Dyn(items) => items.clone(),
+        Type::Function { params, result, .. } => {
+            let mut found = params.clone();
+            found.push(*result);
+            found
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn parameter(node: &Type) -> Option<&str> {
+    match node {
+        Type::Path(path) if path.qualification.is_none() && path.declaration.is_none() && path.args.is_empty() =>
+            Some(path.name.as_str()),
+        _ => None,
+    }
+}
+
+/// Whether the type leaves a `_` for inference.
+fn unwritten(program: &Program, first: TypeId) -> bool {
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        let kind = &program.types[ty].kind;
+        if matches!(kind, Type::Infer) { return true; }
+        pending.extend_from_slice(&parts(kind));
+    }
+    false
+}
+
+fn uses(program: &Program, first: TypeId, name: &str) -> usize {
+    let mut count = 0usize;
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        let kind = &program.types[ty].kind;
+        if parameter(kind) == Some(name) { count += 1usize; }
+        pending.extend_from_slice(&parts(kind));
+    }
+    count
+}
+
+/// The type with its parameters replaced. A type without parameters keeps its node.
+fn substitute(program: &mut Program, ty: TypeId, bindings: &BTreeMap<String, TypeId>) -> TypeId {
+    let mut node = program.types[ty].clone();
+    if let Some(name) = parameter(&node.kind) {
+        return match bindings.get(&name.to_string()) { Some(argument) => *argument, None => ty };
+    }
+    let mut changed = false;
+    match &mut node.kind {
+        Type::Path(path) => {
+            for argument in path.args.iter_mut() { changed |= replace(program, argument, bindings); }
+            if let Some(qualification) = &mut path.qualification {
+                changed |= replace(program, &mut qualification.receiver, bindings);
+                if let Some(owner) = &mut qualification.trait_ty { changed |= replace(program, owner, bindings); }
+            }
+            for binding in path.bindings.iter_mut() { changed |= replace(program, &mut binding.value, bindings); }
+        }
+        Type::Ref { inner, .. } | Type::Slice(inner) | Type::Array { inner, .. } => changed = replace(program, inner, bindings),
+        Type::Tuple(items) | Type::Dyn(items) => {
+            for item in items.iter_mut() { changed |= replace(program, item, bindings); }
+        }
+        Type::Function { params, result, .. } => {
+            for item in params.iter_mut() { changed |= replace(program, item, bindings); }
+            changed |= replace(program, result, bindings);
+        }
+        _ => {}
+    }
+    if !changed { return ty; }
+    program.types.push(node);
+    program.types.len() - 1usize
+}
+
+fn replace(program: &mut Program, slot: &mut TypeId, bindings: &BTreeMap<String, TypeId>) -> bool {
+    let next = substitute(program, *slot, bindings);
+    let changed = next != *slot;
+    *slot = next;
+    changed
+}
+
+/// Whether a one-word type name means the language's own type at this place.
+fn intrinsic(resolver: &Resolver<'_>, scope: ModuleId, name: &str, span: Span) -> bool {
+    if resolver.generic(span, name) { return false; }
+    match resolver.path(scope, name, Namespace::Type, span, true) {
+        Ok(Some(found)) => found.binding.is_none() && found.name.as_str() == name,
+        _ => false,
+    }
+}
+
+fn rewritten(program: &mut Program, resolver: &Resolver<'_>, scope: ModuleId, path: &Path, span: Span) -> Option<Path> {
+    if path.qualification.is_some() || path.declaration.is_some() || !path.name.contains("::") { return None; }
+    let found = resolver.path(scope, &path.name, Namespace::Value, span, true).ok()??;
+    let declaration = found.binding?.declaration;
+    let entry = &resolver.declarations[declaration];
+    let Item::Alias(index) = entry.item else { return None; };
+    let member = found.name.as_str().strip_prefix(entry.name.as_str())?.strip_prefix("::")?.to_string();
+    if member.contains("::") { return None; }
+    let owned = !path.args.is_empty()
+        && program.value_argument_lists.get(&path.args[0]).is_some_and(|arguments| !arguments.1);
+    let mut written: Vec<TypeId> = Vec::new();
+    if owned {
+        // A written lifetime of the alias is a constraint that the target would lose.
+        written = path.non_lifetime_arguments(program);
+        if written.len() != path.args.len() { return None; }
+    }
+    let types: Vec<TypeId> = if owned { Vec::new() } else { path.args.clone() };
+    let mut complete = owned;
+    if !owned {
+        complete = true;
+        for parameter in &program.aliases[index].generics { complete &= parameter.lifetime; }
+    }
+    let ty = target(program, &resolver.declarations, declaration, &written, span)?;
+    let complete = complete && !unwritten(program, ty);
+    let Type::Path(owner) = program.types[ty].kind.clone() else {
+        if !complete { return None; }
+        return Some(Path { qualification: Some(QualifiedPath { receiver: ty, trait_ty: None, member_span: span }),
+            bindings: Vec::new(), declaration: None, name: member, args: types });
+    };
+    if owner.qualification.is_some() || !owner.bindings.is_empty() { return None; }
+    let mut arguments = owner.args.clone();
+    let mut parameters = arguments.len();
+    if let Some(head) = owner.declaration {
+        if complete { return None; }
+        let generics = match resolver.declarations[head].item {
+            Item::Struct(index) => program.structs[index].generics.clone(),
+            Item::Enum(index) => {
+                // A variant keeps the alias: Rust treats its temporaries otherwise.
+                if program.enums[index].variants.iter().any(|variant| variant.name == member) { return None; }
+                program.enums[index].generics.clone()
+            }
+            _ => return None,
+        };
+        let mut lifetimes: BTreeSet<String> = BTreeSet::new();
+        let mut types: Vec<TypeId> = Vec::new();
+        for argument in &arguments {
+            let name = match &program.types[*argument].kind {
+                Type::Path(path) if path.name.starts_with('\'') => path.name.clone(),
+                _ => { types.push(*argument); continue; }
+            };
+            // 'static, or one lifetime in two places, is a constraint.
+            if name == "'static" || !lifetimes.insert(name) { return None; }
+        }
+        arguments = types;
+        parameters = 0usize;
+        for parameter in &generics { if !parameter.lifetime { parameters += 1usize; } }
+    } else if !intrinsic(resolver, scope, &owner.name, span) { return None; }
+    // `Alias::new` for `type Alias<T> = Holder<T>` is `Holder::new`.
+    let mut free = arguments.len() == parameters;
+    for argument in &arguments { free &= matches!(program.types[*argument].kind, Type::Infer); }
+    if free { arguments = Vec::new(); }
+    let args = if arguments.is_empty() { types } else {
+        // One path holds one list of arguments.
+        if !types.is_empty() { return None; }
+        program.value_argument_lists.insert(arguments[0], (owner.name.clone(), false));
+        arguments
+    };
+    Some(Path { qualification: None, bindings: Vec::new(), declaration: owner.declaration,
+        name: format!("{}::{member}", owner.name), args })
+}
+
+pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) {
+    if program.aliases.is_empty() { return; }
+    for id in 0usize..program.exprs.len() {
+        let node = &program.exprs[id];
+        let scope = node.scope;
+        let span = node.span;
+        let Expr::Path(path) = &node.kind else { continue; };
+        if !path.name.contains("::") { continue; }
+        let path = path.clone();
+        if let Some(next) = rewritten(program, resolver, scope, &path, span) { program.exprs[id].kind = Expr::Path(next); }
+    }
+    // `Byte::MAX` as a pattern.
+    for id in 0usize..program.patterns.len() {
+        let node = &program.patterns[id];
+        let scope = node.scope;
+        let span = node.span;
+        let Pattern::Path(path) = &node.kind else { continue; };
+        if !path.name.contains("::") { continue; }
+        let path = path.clone();
+        let Some(next) = rewritten(program, resolver, scope, &path, span) else { continue; };
+        if next.qualification.is_none() && next.args.is_empty() { program.patterns[id].kind = Pattern::Path(next); }
+    }
+}

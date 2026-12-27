@@ -810,7 +810,8 @@ impl Infer<'_, '_, '_> {
             // those variables, repeat them or wrap them in another type.
             let Some(written) = self.nominal_application(path)? else { return Ok(None); };
             self.unify(target, written, span)?;
-        } else {
+        }
+        if !owner_arguments || path.args.iter().any(|ty| super::super::qualified_paths::written_hole(self.source, *ty)) {
             // Self can be nested in the result, or absent from it. Retain
             // the receiver variable for the ordinary associated selector.
             let mut bindings = BTreeMap::new();
@@ -938,7 +939,7 @@ impl Infer<'_, '_, '_> {
                 return self.builtin_member_header(callee, receiver, method, arguments, span);
             }
         }
-        if !owned {
+        if !owned || path.args.iter().any(|ty| super::super::qualified_paths::written_hole(self.source, *ty)) {
             self.definition.owner_calls.insert(callee, super::OwnerCall { selected: None, receiver, arguments: Vec::new() });
         }
         self.obligation(Obligation::Associated { callee, receiver, name: name.to_string(), types, scope,

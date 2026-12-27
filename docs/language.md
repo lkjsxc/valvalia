@@ -482,8 +482,8 @@ intrinsic calls, allocation, mutable borrowing and mutation through references
 remain located limits. Source queries retain const qualification, and checked
 renames/body edits preserve it; changing a callee to non-const is rejected when
 a const caller depends on it. A module constant or immutable static can call
-const functions to compute an integer, `bool`, `char`, or a tuple or ordinary
-non-generic struct made from these types. The checked interpreter returns the
+const functions to compute an integer, `bool`, `char`, `()`, or a tuple or
+ordinary non-generic struct made from these types. The checked interpreter returns the
 fields in declaration order. The initializer must be allowed to construct
 each record in its own scope. Sealed records, values with destructors and
 calls to ordinary functions are refused.
@@ -938,6 +938,8 @@ from caller parameters. Fixed/reordered/nested alias arguments participate in no
 structural constraints. Type aliases create no tuple constructor in the value
 namespace: use the original constructor or a use alias. Variants are constructors
 or patterns, never types; suffixes cannot reuse an enclosing enum's type identity.
+A path such as `Alias::member` names the member of the alias's target, also for a
+[primitive type, Vec, array or an alias whose arguments are left out](../tests/conformance/trait_paths/alias_heads.vva).
 
 Explicit declarations/imports shadow module/enum globs. Unused glob ambiguity is
 allowed; conflicting use is diagnosed. Public globs preserve private binding

@@ -5365,6 +5365,9 @@ impl Builder<'_, '_> {
                     .is_some_and(|arguments| arguments.1);
             let receiver_arguments = if associated_arguments { Vec::new() } else { path.args.clone() };
             let omitted = receiver_arguments.is_empty();
+            // `Owner::<(_, u8)>::make(value)`: only inference has read what is written.
+            let inferred = omitted || receiver_arguments.iter().any(|ty|
+                qualified_paths::written_hole(self.compiler.source, *ty));
             let written = expected.is_some_and(|t| {
                 self.compiler
                     .applications
@@ -5398,7 +5401,7 @@ impl Builder<'_, '_> {
                     inferred_method = Some(method);
                 }
             }
-            if omitted && target_type.is_none() {
+            if inferred && target_type.is_none() {
                 if let Some(application) = self.inferred.method_applications.get(&expression) {
                     if let Some(receiver) = application.arguments.get(&"Self".to_string()) {
                         if self.compiler.applications.get(receiver).is_some_and(|(name, _)| name == owner) {
@@ -5408,7 +5411,7 @@ impl Builder<'_, '_> {
                     }
                 }
             }
-            if omitted && target_type.is_none() {
+            if inferred && target_type.is_none() {
                 // Inference found the arguments of an owner such as `Vec::from(values)`.
                 target_type = self.inferred.owner_calls.get(&callee).map(|call| call.receiver);
             }
