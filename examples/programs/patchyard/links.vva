@@ -1,0 +1,72 @@
+// A cell is indexed by panel and channel. Socket zero means empty.
+pub type Row = [usize; 4];
+pub type Board = [Row; 4];
+
+pub struct Yard {
+    pub panels: usize,
+    pub width: usize,
+    pub fixed: Board,
+    edges: Vec<Vec<bool>>,
+}
+
+impl Yard {
+    pub fn new(panels: usize, width: usize) -> Yard {
+        let mut fixed = [[0usize; 4]; 4];
+        for c in 0..width {
+            fixed[0][c] = c + 1;
+        }
+        let mut edges = Vec::new();
+        for _ in 0..panels * width {
+            edges.push(vec![false; panels * width]);
+        }
+        Yard { panels, width, fixed, edges }
+    }
+
+    fn index(&self, panel: usize, socket: usize) -> usize {
+        panel * self.width + socket - 1
+    }
+
+    pub fn connect(&mut self, a: usize, x: usize, b: usize, y: usize) {
+        let i = self.index(a, x);
+        let j = self.index(b, y);
+        self.edges[i][j] = true;
+        self.edges[j][i] = true;
+    }
+
+    fn neighbors(&self, panel: usize, socket: usize) -> &[bool] {
+        &self.edges[self.index(panel, socket)]
+    }
+
+    pub fn linked(&self, a: usize, x: usize, b: usize, y: usize) -> bool {
+        self.neighbors(a, x)[self.index(b, y)]
+    }
+
+    // One rule for partial placements and full row pairs.
+    pub fn compatible(&self, a: usize, left: &Row, b: usize, right: &Row) -> bool {
+        for c in 0..self.width {
+            if left[c] != 0 && right[c] != 0 && !self.linked(a, left[c], b, right[c]) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn legal(&self, board: &Board, p: usize, c: usize, socket: usize) -> bool {
+        let mut row = board[p];
+        row[c] = 0;
+        if row.contains(&socket) {
+            return false;
+        }
+        row[c] = socket;
+        for q in 0..self.panels {
+            if p != q && !self.compatible(p, &row, q, &board[q]) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn full(&self, board: &Board) -> bool {
+        (0..self.panels).all(|p| (0..self.width).all(|c| board[p][c] != 0))
+    }
+}

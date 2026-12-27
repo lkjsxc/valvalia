@@ -1,0 +1,56 @@
+use crate::links::{Board, Row, Yard};
+
+fn permutations(yard: &Yard, row: &mut Row, c: usize, options: &mut Vec<Row>) {
+    if c == yard.width {
+        options.push(*row);
+    } else if row[c] != 0 {
+        permutations(yard, row, c + 1, options);
+    } else {
+        for socket in 1..=yard.width {
+            if !row.contains(&socket) {
+                row[c] = socket;
+                permutations(yard, row, c + 1, options);
+                row[c] = 0;
+            }
+        }
+    }
+}
+
+// A row with no partner on even one other panel cannot occur in a solution.
+// Repeat after removals, since one removal may invalidate another row's last partner.
+fn supported(yard: &Yard, rows: &[Vec<Row>], p: usize, row: &Row) -> bool {
+    for q in 0..yard.panels {
+        if p != q && !rows[q].iter().any(|other| yard.compatible(p, row, q, other)) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn propagate(yard: &Yard, board: &Board) -> Vec<Vec<Row>> {
+    let mut rows = Vec::new();
+    for p in 0..yard.panels {
+        let mut options = Vec::new();
+        let mut row = board[p];
+        permutations(yard, &mut row, 0, &mut options);
+        rows.push(options);
+    }
+    loop {
+        let mut changed = false;
+        for p in 0..yard.panels {
+            let mut keep = Vec::new();
+            for row in &rows[p] {
+                if supported(yard, &rows, p, row) {
+                    keep.push(*row);
+                }
+            }
+            if keep.len() < rows[p].len() {
+                changed = true;
+                rows[p] = keep;
+            }
+        }
+        if !changed {
+            return rows;
+        }
+    }
+}

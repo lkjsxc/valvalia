@@ -1,0 +1,37 @@
+use crate::level::{coordinate, panel};
+use crate::links::{Board, Yard};
+use crate::replay::name;
+
+fn locate(yard: &Yard, board: &Board, p: usize, socket: usize) -> Option<usize> {
+    (0..yard.width).find(|c| board[p][*c] == socket)
+}
+
+// Resolve each arrival afresh. Check both the hop and the direct switch
+// from the start, including a return to the original panel.
+pub fn travel(yard: &Yard, board: &Board, from: &str, route: &str) -> Result<String, &'static str> {
+    if !yard.full(board) {
+        return Err("incomplete");
+    }
+    let (start, initial) = coordinate(yard, from).ok_or("route")?;
+    if route.is_empty() || route.len() > 16 {
+        return Err("route");
+    }
+    let channel = locate(yard, board, start, initial).ok_or("channel")?;
+    let mut line = format!("path {from}");
+    let mut p = start;
+    let mut s = initial;
+    for b in route.bytes() {
+        let q = panel(b, yard.panels).ok_or("route")?;
+        let c = locate(yard, board, p, s).ok_or("channel")?;
+        let t = board[q][c];
+        if t != board[q][channel] || (q == start && t != initial)
+            || (q != p && !yard.linked(p, s, q, t))
+            || (q != start && !yard.linked(start, initial, q, t)) {
+            return Err("channel");
+        }
+        line.push_str(&format!(" {}{}", name(q), t));
+        p = q;
+        s = t;
+    }
+    Ok(line)
+}
