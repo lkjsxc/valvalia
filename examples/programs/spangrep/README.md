@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 34
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 35
 done
 ```
 
@@ -673,3 +673,13 @@ introduces each document's M, G and R rows. Limit 64 edits per document,
 1 MiB of rows and 1200000 token bytes. Errors emit only E:reason:rule:offset.
 Pattern IDs start at one. Other faults use rule zero. A stale offset is the
 first differing byte of the token. This protocol assumes trusted callers.
+
+Search mode groups takes capture declarations and a blob of up to 65536
+ASCII bytes split at LF. Each half of the record table gets one million
+transitions. Workers share the input and patterns and update separate
+output slices. The parent merges touching one-line context bands.
+C:first:end gives a zero-based half-open row interval. L:index:base:hits
+precedes the row and LF, then its M, G and R rows with record-local offsets.
+Checkpoint 35 checks grants threads=1 and threads=2 and uses Linux procfs
+to observe a second task in the private width-two native executable.
+The runtime can fall back to serial scheduling. No speedup is assumed.

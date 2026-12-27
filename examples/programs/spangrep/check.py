@@ -1633,6 +1633,71 @@ def review_errors(_, engine):
     compare("bad last document", run(b"verify\n"+fields[:-1]+b"\xff"+blob(token)), b"E:record:0:2\n")
 
 
+def grouped_answer(rules, data):
+    lines = data.split(b"\n")
+    if not lines[-1]:
+        lines.pop()
+    hits = [list(priority(matches(rules, line))) for line in lines]
+    covered = {j for i, group in enumerate(hits) if group
+               for j in range(max(0, i-1), min(len(lines), i+2))}
+    result = b""
+    for _, run in itertools.groupby(enumerate(sorted(covered)), lambda pair: pair[0]-pair[1]):
+        indices = [i for _, i in run]
+        result += b"C:%d:%d\n" % (indices[0], indices[-1]+1)
+        for i in indices:
+            offset = sum(len(line)+1 for line in lines[:i])
+            result += b"L:%d:%d:%d\n" % (i, offset, len(hits[i])) + lines[i]+b"\n"
+            result += b"".join(map(match_row, hits[i]))
+    return result
+
+
+def shared_groups(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = GROUP_TIE + [(b"one", b"(x+)", rb"\1")]
+    header = pattern_file(rules, mode=b"groups")
+    for data in (b"ab\n-\n-\n-\nabx\nxxab\n-\n-\n-\nab", b"", b"ab\n\nx", b"ab"):
+        want = grouped_answer(rules, data)
+        for width in (1, 2):
+            compare(("seam", width), search(ir, engine, header+blob(data), width), want)
+    scratch = BUILD/"overlap"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch/path.name)
+    path = scratch/"groups.vva"
+    good = path.read_text()
+    assert good.count("fill(text, rules, right)") == 1
+    path.write_text(good.replace("fill(text, rules, right)", "fill(text, rules, left)"))
+    refused = invoke([COMPILER, "check", scratch/"search.vva"], codes=(1,)).stderr
+    assert b"groups.vva:27:27: E_BORROW left.* conflicts with exclusive borrow" in refused, refused
+    if engine == "native":
+        binary = BUILD/"observed"
+        invoke([COMPILER, "build", ir, "-o", binary, "--grant", "input", "--grant", "out",
+                "--grant", "threads=2"])
+        data = (b"-"*8000+b"\n")*3+b"ab\nab\n"+(b"-"*8000+b"\n")*3
+        want = grouped_answer(rules, data)
+        with tempfile.TemporaryFile(dir=BUILD) as source, tempfile.TemporaryFile(dir=BUILD) as sink:
+            source.write(header+blob(data))
+            source.seek(0)
+            with subprocess.Popen([binary], stdin=source, stdout=sink) as proc:
+                deadline = time.monotonic()+40
+                peak = 0
+                try:
+                    while proc.poll() is None:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("observing native child")
+                        peak = max(peak, len(os.listdir(f"/proc/{proc.pid}/task")))
+                        time.sleep(0.0005)
+                    assert proc.returncode == 0
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+            sink.seek(0)
+            compare("observed scan", sink.read(), want)
+            print("native child", proc.pid, "peak tasks", peak)
+            assert peak >= 2, "no second task observed"
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1696,8 +1761,9 @@ EXTRA = {
     32: stored_priority,
     33: held_iterators,
     34: review_errors,
+    35: shared_groups,
 }
-STANDALONE = {34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
