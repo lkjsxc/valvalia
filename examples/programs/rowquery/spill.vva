@@ -15,6 +15,7 @@ mod scan;
 mod join;
 mod order;
 mod group;
+mod aggregate;
 mod output;
 mod project;
 mod execute;

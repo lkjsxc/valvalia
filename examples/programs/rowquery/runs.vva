@@ -87,7 +87,7 @@ fn next(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKey
 use crate::group::{self, Group};
 use crate::plan::Reduction;
 use crate::value::Cell;
-use crate::parse::{SUM, MIN, MAX};
+use crate::parse::{MIN, MAX};
 
 // Only the active key needs a distinct set. Final rows retain their
 // aggregates and first ordinal so stable ties follow the input order.
@@ -120,7 +120,7 @@ impl Sorter for External {
     fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
         let mut external = !r.groups.is_empty() && rows.len() > self.size;
         for m in &r.measures {
-            if m.function == SUM || m.function == MIN || m.function == MAX { external = false; }
+            if m.function == MIN || m.function == MAX { external = false; }
         }
         if !external { return group::summarize(r, rows, missing, split); }
         let mut keys: Vec<SortKey> = Vec::new();

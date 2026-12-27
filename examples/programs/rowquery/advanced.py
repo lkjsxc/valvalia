@@ -102,3 +102,38 @@ def continuation(here, root, engine, emit, command):
 
 def enumerate_pairs(teams):
     return [(team, i) for i, team in enumerate(teams)]
+
+
+def totals(s):
+    start = len(s.cases)
+    sql = "select k,count(*) as n,count(v) as c,sum(v) as total from T group by k order by k"
+    for name, values in [("nil", []), ("absent", [(1, None)] * 4),
+                         ("repeat", [(2, 9), (1, 7), (2, -9), (1, 7), (1, None)]),
+                         ("late", [(0, 1), (1, 2**63-1), (1, None), (1, 1)])]:
+        s.dataset(name, T=("k:i64 v:i64", values))
+        for query in [sql, "select count(*) as n,count(v) as c,sum(v) as total from T"]:
+            if name == "late":
+                s.refuse(name, query, "overflow", "split-scan")
+            else:
+                s.query(name, query, "split-scan", True)
+    return s.cases[start:]
+
+
+def aggregate(here, root, engine, command, check_frame, cases):
+    assert command("run", here / "fold.vva", "--engine", engine, "--grant", "out") == "5\n"
+    bad = root / "impure"
+    bad.mkdir()
+    for name in ["aggregate", "error", "value"]:
+        shutil.copyfile(here / f"{name}.vva", bad / f"{name}.vva")
+    source = (here / "fold.vva").read_text()
+    path = bad / "fold.vva"
+    path.write_text(source.replace("Ok(next) // pure", "Ok(trace(&mut self.out, next))"))
+    diagnostic = command("check", path, reject=True)
+    assert "aggregate.vva:16:5: E_AUTHORITY" in diagnostic and " -> trace -> stdout_write" in diagnostic, diagnostic
+    raw = invoke(command, root / "spill.vvair", engine, root, [c.line for c in cases], 2)
+    lines = iter(raw.splitlines())
+    for case in cases:
+        check_frame(case, lines)
+    assert next(lines, None) is None
+    assert "group_runs=3\tgroup_bytes=10" in raw
+    print("complete 8/8 external aggregate frames, fold 5, E_AUTHORITY step -> trace -> stdout_write")

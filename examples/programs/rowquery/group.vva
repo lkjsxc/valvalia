@@ -31,20 +31,18 @@ pub fn start<'a>(r: &Reduction, row: &[&'a Cell]) -> Group<'a> {
 }
 
 fn step(m: &Measure, total: &mut Cell, input: &Cell, bytes: &mut usize) -> Result<(), Error> {
-    if m.function == COUNT_ALL {
-        total.number += 1;
-        return Ok(());
-    }
-    if input.kind == NULL { return Ok(()); }
-    if m.function == COUNT {
-        total.number += 1;
+    use crate::aggregate::{apply, Count, Sum};
+    if m.function == COUNT_ALL || m.function == COUNT {
+        let mut count = Count { all: m.function == COUNT_ALL };
+        total.number = apply(&mut count, total.number, input)?;
     } else if m.function == SUM {
-        let Some(n) = total.number.checked_add(input.number) else {
-            return Err(fail("overflow", m.at));
-        };
-        total.kind = value::INT;
-        total.number = n;
-    } else {
+        let mut sum = Sum { at: m.at };
+        let state = if total.kind == NULL { None } else { Some(total.number) };
+        if let Some(n) = apply(&mut sum, state, input)? {
+            total.kind = value::INT;
+            total.number = n;
+        }
+    } else if input.kind != NULL {
         let cmp = value::compare(input, total);
         if total.kind == NULL || (m.function == MIN && cmp < 0) || (m.function == MAX && cmp > 0) {
             *bytes -= total.text.len();

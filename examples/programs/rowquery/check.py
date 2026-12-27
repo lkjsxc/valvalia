@@ -438,7 +438,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 15), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -477,6 +477,9 @@ def main(progress):
         if opt.through >= 12:
             outside, data = more.external(suite)
             reconciliation = more.reconcile(suite)
+        if opt.through >= 14:
+            import advanced
+            totals = advanced.totals(suite)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
@@ -502,6 +505,8 @@ def main(progress):
         if opt.through >= 13:
             import advanced
             advanced.continuation(HERE, root, opt.engine, emit, command)
+        if opt.through >= 14:
+            advanced.aggregate(HERE, root, opt.engine, command, check_frame, totals)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")
