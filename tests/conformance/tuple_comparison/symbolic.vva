@@ -1,0 +1,8 @@
+// expect: value 7
+fn largest<T: Ord>(a: T, b: T) -> T { if a > b { a } else { b } }
+fn compare<T: Ord>(a: T, b: T) -> T {
+    let x = (0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, a);
+    let y = (0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, b);
+    largest(x, y).12
+}
+pub fn probe() -> u8 { compare(5u8, 7u8) }
