@@ -525,8 +525,8 @@ struct Placer<'a> {
     /// The local and its fields that each index of kind CAPTURES ends.
     captures: &'a BTreeMap<usize, (usize, Vec<usize>)>,
     ends: &'a Ends,
-    /// What each loop body can empty: not certain to be held at its start.
-    emptied: BTreeMap<usize, Vec<usize>>,
+    /// What a turn of each loop can empty: not certain to be held at its start.
+    emptied: BTreeMap<usize, Facts>,
     state: Option<Held>,
     frames: Vec<Frame>,
     body: Vec<ir::Instruction>,
@@ -603,7 +603,7 @@ impl Placer<'_> {
             Op::Loop => {
                 if let Some(held) = &mut self.state {
                     held.some = held.some.union(&self.ends.heads.get(&at).unwrap().needed);
-                    for local in self.emptied.get(&at).unwrap() { held.every.set(*local, false); }
+                    for local in live_indices(self.emptied.get(&at).unwrap(), 0usize) { held.every.set(local, false); }
                 }
                 self.frames.push(Frame { repeats: true, entry: None, exits: None });
             }
@@ -644,31 +644,102 @@ impl Placer<'_> {
     }
 }
 
-fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usize, Vec<usize>> {
-    let mut emptied: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut open: Vec<usize> = Vec::new();
-    for (at, instruction) in body.iter().enumerate() {
-        match instruction.op {
+/// An open `if` or loop, with the locals that may be empty on the paths that wait for it.
+struct Emptied {
+    open: usize,
+    repeats: bool,
+    /// For an `if`, the path to its other arm. For a loop, the path into it.
+    entry: Option<Facts>,
+    /// The paths that go on after the end.
+    exits: Option<Facts>,
+    /// The paths back to the start of a loop.
+    turns: Option<Facts>,
+}
+
+fn either(left: Option<Facts>, right: Option<Facts>) -> Option<Facts> {
+    match (left, right) {
+        (Some(a), Some(b)) => Some(a.union(&b)),
+        (Some(a), None) => Some(a),
+        (None, other) => other,
+    }
+}
+
+/// The locals that a turn of each loop may leave empty when the next one starts.
+/// This walks the paths as the placer does. A path that leaves the loop, and a
+/// local that the same path fills again, do not count.
+fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usize, Facts> {
+    let mut found: BTreeMap<usize, Facts> = BTreeMap::new();
+    let mut frames: Vec<Emptied> = Vec::new();
+    let mut state = Some(Facts::new(kinds.len()));
+    let mut at = 0usize;
+    while at < body.len() {
+        let op = &body[at].op;
+        if let Some(empty) = &mut state {
+            for local in &ends.before[at] { if kinds[*local] == WHOLE { empty.set(*local, true); } }
+        }
+        match op {
             Op::If { .. } | Op::Loop => {
-                open.push(at);
-                emptied.insert(at, Vec::new());
+                let repeats = matches!(op, Op::Loop);
+                frames.push(Emptied { open: at, repeats, entry: state.clone(), exits: None, turns: None });
+                if let Some(known) = found.get(&at) { state = state.map(|empty: Facts| empty.union(known)); }
+            }
+            Op::Else => {
+                let mut frame = frames.pop().unwrap();
+                frame.exits = std::mem::replace(&mut state, frame.entry);
+                frame.entry = None;
+                frames.push(frame);
             }
             Op::End => {
-                // An inner region's list also counts for the one around it.
-                let inner = emptied.get(&open.pop().unwrap()).unwrap().clone();
-                if let Some(outer) = open.last() { emptied.get_mut(outer).unwrap().extend_from_slice(&inner); }
+                let frame = frames.pop().unwrap();
+                let last = std::mem::replace(&mut state, None);
+                if frame.repeats {
+                    let known = found.get(&frame.open).cloned().unwrap_or(Facts::new(kinds.len()));
+                    let all = either(Some(known.clone()), either(last, frame.turns)).unwrap();
+                    let grown = all != known;
+                    found.insert(frame.open, all);
+                    if grown {
+                        // The next turn starts with more empty than this walk assumed.
+                        state = frame.entry;
+                        at = frame.open;
+                        continue;
+                    }
+                    state = frame.exits;
+                } else {
+                    state = either(either(last, frame.exits), frame.entry);
+                }
             }
+            Op::Break | Op::BreakTo { .. } | Op::Continue | Op::ContinueTo { .. } => {
+                let mut skipped = depth(op);
+                let mut index = frames.len() - 1usize;
+                while !frames[index].repeats || skipped != 0usize {
+                    if frames[index].repeats { skipped -= 1usize; }
+                    index -= 1usize;
+                }
+                let here = std::mem::replace(&mut state, None);
+                if matches!(op, Op::Break | Op::BreakTo { .. }) {
+                    let others = std::mem::replace(&mut frames[index].exits, None);
+                    frames[index].exits = either(others, here);
+                } else {
+                    let others = std::mem::replace(&mut frames[index].turns, None);
+                    frames[index].turns = either(others, here);
+                }
+            }
+            Op::Return { .. } | Op::Trap { .. } => state = None,
             _ => {}
         }
-        let Some(region) = open.last() else { continue; };
-        let gone = emptied.get_mut(region).unwrap();
-        consumed(&instruction.op, gone);
-        if let Some(local) = whole_drop(&instruction.op) { gone.push(local); }
-        // A value that also owns others keeps them when its references end.
-        for local in &ends.after[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
-        for local in &ends.before[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
+        if let Some(empty) = &mut state {
+            let mut gone = Vec::new();
+            consumed(op, &mut gone);
+            if let Some(local) = whole_drop(op) { gone.push(local); }
+            for local in &gone { empty.set(*local, true); }
+            if let Op::Assign { place, .. } = op { empty.set(place.local, false); }
+            if let Some(local) = defined(op) { empty.set(local, false); }
+            // A value that also owns others keeps them when its references end.
+            for local in &ends.after[at] { if kinds[*local] == WHOLE { empty.set(*local, true); } }
+        }
+        at += 1usize;
     }
-    emptied
+    found
 }
 
 fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>) -> (Vec<ir::Instruction>, Moved) {
