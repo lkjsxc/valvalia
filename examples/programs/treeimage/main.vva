@@ -1,3 +1,4 @@
+mod compact;
 mod update;
 mod archive;
 mod batch;
@@ -100,6 +101,12 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "compact" {
+        let bytes = compact::encode(&image.catalog, &store, &words[1..])?;
+        update::verify(&bytes)?;
+        publish::write(dest, &bytes)?;
+        return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
+    }
     if words[0] == "tar" && words.len() == 2 {
         return archive::pack(&image.catalog, &store, words[1]);
     }
@@ -124,7 +131,7 @@ fn run(source: &mut ReadDirectory, dest: &mut Directory, input: &mut Stdin) -> R
     execute(source, dest, &text)
 }
 
-pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout) {
+pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout, workers: Threads) {
     match run(&mut source, &mut dest, &mut input) {
         Ok(bytes) => out.write(&bytes),
         Err(e) => out.write(format!("error {} {} {}\n", e.code, e.position, e.line).as_bytes()),

@@ -7,7 +7,7 @@ mkdir "$work/src" "$work/src/empty" "$work/v1" "$work/out"
 printf abc > "$work/src/a"
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir examples/programs/treeimage/main.vva -o "$work/demo.vvair"
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" build "$work/demo.vvair" -o "$work/demo" \
-    --grant source=env:TREE_SOURCE --grant dest=env:TREE_DEST --grant input --grant out
+    --grant source=env:TREE_SOURCE --grant dest=env:TREE_DEST --grant input --grant out --grant workers=2
 treeimage() {
     TREE_SOURCE="$1" TREE_DEST="$2" nice -n 19 ionice -c 3 "$work/demo"
 }
@@ -65,4 +65,6 @@ echo at before get a | treeimage "$work/sparse" "$work/out" > "$work/original"
 cmp "$work/member" "$work/original"
 test "$(printf 'update 1\nwrite a 0 51\n' | treeimage "$work/src" "$work/imported")" = "ok 2"
 test "$(echo get d/b 0 1 | treeimage "$work/imported" "$work/out")" = Q
+test "$(echo update 2 compact 8 | treeimage "$work/src" "$work/imported")" = "ok 3"
+test "$(echo get a 0 1 | treeimage "$work/imported" "$work/out")" = Q
 printf "%s\n" "$work"

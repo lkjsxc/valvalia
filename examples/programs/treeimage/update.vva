@@ -55,7 +55,7 @@ fn load(dest: &mut Directory, name: &str) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn verified(bytes: &[u8]) -> Result<decode::Image, Error> {
+pub fn verify(bytes: &[u8]) -> Result<decode::Image, Error> {
     let image = decode::parse(bytes)?;
     if !image.intact {
         return Err(error("metadata", 24));
@@ -68,11 +68,15 @@ fn verified(bytes: &[u8]) -> Result<decode::Image, Error> {
 
 fn prepare(dest: &mut Directory, pending: &Pending, edits: &str) -> Result<Vec<u8>, Error> {
     let bytes = load(dest, IMAGE)?;
-    let mut image = verified(&bytes)?;
+    let mut image = verify(&bytes)?;
     if image.catalog.generation != pending.number() - 1 {
         return Err(error("stale", image.catalog.generation));
     }
     let mut store = blocks::open(&bytes[image.data..]);
+    if edits.starts_with("compact ") {
+        let args: Vec<&str> = edits.split_whitespace().collect();
+        return crate::compact::encode(&image.catalog, &store, &args[1..]);
+    }
     transaction::apply(&mut image.catalog, &mut store, edits)?;
     layout::encode(&image.catalog, &store)
 }
@@ -94,7 +98,7 @@ fn stage(dest: &mut Directory, pending: &Pending, bytes: &[u8]) -> Result<(), Er
     if staged != bytes {
         return Err(error("staged-bytes", 0));
     }
-    let image = verified(&staged)?;
+    let image = verify(&staged)?;
     if image.catalog.generation != pending.number() {
         return Err(error("staged-generation", 8));
     }
@@ -121,7 +125,8 @@ fn locked(dest: &mut Directory, pending: Pending, edits: &str) -> Result<Vec<u8>
 pub fn run(dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
     let mut lines = text.lines();
     let header: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
-    if header.len() != 2 || header[0] != "update" {
+    if header.len() < 2 || header[0] != "update" ||
+        (header.len() > 2 && (header.len() < 4 || header[2] != "compact")) {
         return Err(error("syntax", 1));
     }
     let expected = crate::export::number(header[1])?;
@@ -132,6 +137,16 @@ pub fn run(dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
     for line in lines {
         edits.push_str(line);
         edits.push('\n');
+    }
+    if header.len() > 2 {
+        if edits != "edit\n" {
+            return Err(error("syntax", 2));
+        }
+        edits = "compact".to_string();
+        for i in 3..header.len() {
+            edits.push(' ');
+            edits.push_str(header[i]);
+        }
     }
     let pending = Pending::new(expected + 1);
     let lock = match acquire(dest) {

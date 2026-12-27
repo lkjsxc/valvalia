@@ -15,7 +15,7 @@ mkdir "$work/src" "$work/src/empty" "$work/v1" "$work/out"
 printf abc > "$work/src/a"
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir examples/programs/treeimage/main.vva -o "$work/demo.vvair"
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" build "$work/demo.vvair" -o "$work/demo" \
-    --grant source=env:TREE_SOURCE --grant dest=env:TREE_DEST --grant input --grant out
+    --grant source=env:TREE_SOURCE --grant dest=env:TREE_DEST --grant input --grant out --grant workers=2
 treeimage() {
     TREE_SOURCE="$1" TREE_DEST="$2" nice -n 19 ionice -c 3 "$work/demo"
 }
@@ -192,11 +192,11 @@ The [driver](check.py) compares decoded records and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests allow 120 seconds. Run one
-engine at a time. Use `--through N` to stop at any checkpoint from 1 to 8.
+engine at a time. Use `--through N` to stop at any checkpoint from 1 to 9.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 8
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 9
 done
 ```
 
@@ -272,3 +272,19 @@ storage are outside the evidence.
 A scratch directory sync returns errno 5 after a real rename. The reply
 must report uncertainty. Reopening must show the new generation and a retry
 with the original expected generation must fail as stale.
+
+
+## Compaction
+
+`compact SLOTS [SAVED ...]` keeps live and the listed saved roots in that
+order. Use `update EXPECTED compact SLOTS [SAVED ...]` for private replacement.
+Both advance live by one generation. Saved generations stay fixed. Request
+a multiple of eight from 8 through 320. A small pool can still hold long
+sparse files. The required size is the number of distinct retained physical
+slots rounded up, with a minimum of eight. Pages move in old slot order.
+Equal content has no effect on the mapping.
+
+All invocations now take an explicit Threads grant, e.g. `--grant workers=2`.
+The two host-free calls enumerate the occupied halves of the old pool.
+Width 1 and 2 checks compare the complete output. The grant permits
+scheduling, without evidence of actual overlap.

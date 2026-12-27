@@ -246,22 +246,24 @@ class Suite:
         self.results = 0
         self.completed = 0
         self.executables = {}
+        self.width = 2
 
     def folder(self):
         return Path(tempfile.mkdtemp(dir=self.work))
 
     def command(self, src, dest):
         if self.engine == "native":
-            if self.ir not in self.executables:
-                executable = self.work / (self.ir.stem + ".elf")
+            key = self.ir, self.width
+            if key not in self.executables:
+                executable = self.work / (self.ir.stem + str(self.width) + ".elf")
                 subprocess.run([COMPILER, "build", self.ir, "-o", executable,
                                 "--grant", "source=env:TREE_SOURCE", "--grant", "dest=env:TREE_DEST",
-                                "--grant", "input", "--grant", "out"], check=True, timeout=90)
-                self.executables[self.ir] = executable
-            argv = [self.executables[self.ir]]
+                                "--grant", "input", "--grant", "out", "--grant", f"workers={self.width}"], check=True, timeout=90)
+                self.executables[key] = executable
+            argv = [self.executables[key]]
         else:
             argv = [COMPILER, "run", self.ir, "--engine", self.engine, "--grant", f"source={src}",
-                    "--grant", f"dest={dest}", "--grant", "input", "--grant", "out"]
+                    "--grant", f"dest={dest}", "--grant", "input", "--grant", "out", "--grant", f"workers={self.width}"]
         return argv
 
     def invoke(self, src, command, expected, publish=False, dest=None):
@@ -892,10 +894,63 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 8
 
 
+    def compact(self, src, model, capacity, labels):
+        target = deepcopy(model)
+        target.version, target.capacity = 2, capacity
+        target.generation += 1
+        target.live.generation = target.generation
+        target.roots = {label: target.roots[label] for label in ["live", *labels]}
+        moved = {p: i for i, p in enumerate(sorted(target.owners()))}
+        for root in target.roots.values():
+            for inode, pages in root.pages.items():
+                root.pages[inode] = [moved[p] if p != HOLE else HOLE for p in pages]
+        command = " ".join(["compact", str(capacity), *labels])
+        dest = self.invoke(src, command, f"ok {target.generation}\n".encode(), True)
+        self.verify_roots(dest, target)
+        return dest, target
+
+    def stage9(self):
+        base, model = self.pack({"a": b"x", "b": b"x", "c": b"c" * 512, "d": b"d"})
+        shared, old = self.edit(base, model, "snapshot omit", "unlink c", "link a alias",
+                                "truncate b 655", "snapshot keep", "write d 0 ff")
+        self.verify_roots(shared, old)
+        self.invoke(shared, "compact 7", b"error capacity 7 0\n")
+        self.invoke(shared, "compact 8 keep keep", b"error duplicate-root 2 0\n")
+        self.invoke(shared, "compact 8 gone", b"error unknown-root 0 0\n")
+        self.width = 1
+        packed, current = self.compact(shared, old, 8, ["keep"])
+        self.width = 2
+        twin, _ = self.compact(shared, old, 8, ["keep"])
+        assert (packed / IMAGE).read_bytes() == (twin / IMAGE).read_bytes()
+        assert current.live.pages[1] != current.live.pages[2]
+        assert current.live.pages[2] == [1, HOLE, HOLE]
+        assert current.owners() == Counter({0: 2, 1: 2, 2: 1, 3: 1})
+        restored, fresh = self.edit(packed, current, "restore keep", "write alias 0 79",
+                                    "create fill", "write fill 0 " + "ff" * 1024)
+        assert len(fresh.owners()) == 8
+        self.verify_roots(restored, fresh)
+        self.invoke(restored, "edit\nwrite b 512 01", b"error space 8 2\n")
+        big, large = self.pack({"a": b"x" * 2049})
+        self.invoke(big, "compact 8", b"error space 8 0\n")
+        live, only = self.compact(big, large, 16, [])
+        assert len(only.owners()) == 9
+        before = self.ir
+        self.ir = self.pause_ir("update", ['io(dest.rename(NEXT, IMAGE)', 'io(dest.sync()'])
+        try:
+            for i in range(2):
+                folder = self.folder()
+                shutil.copyfile(shared / IMAGE, folder / IMAGE)
+                self.interrupt(shared, folder, "update 2 compact 8 keep", i)
+                Wire((folder / IMAGE).read_bytes(), old if i == 0 else current)
+        finally:
+            self.ir = before
+        self.completed = 9
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:
