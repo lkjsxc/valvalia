@@ -18,6 +18,10 @@ pub struct Rule {
     last: Option<Decision>,
 }
 
+pub fn distance(a: i64, b: i64) -> Option<i64> {
+    if a >= b { a.checked_sub(b) } else { b.checked_sub(a) }
+}
+
 fn install(rules: &mut Vec<Rule>, args: &[String]) -> Result<(), String> {
     let mut classes = Vec::new();
     for arg in &args[3..] {
@@ -40,8 +44,7 @@ fn install(rules: &mut Vec<Rule>, args: &[String]) -> Result<(), String> {
             if !classes.iter().any(|name| name.as_str() == row.category) { return Ok(false); }
             if row.category != "MISMATCH" { return Ok(true); }
             let (Some(a), Some(b)) = (row.actual, row.declared) else { return Ok(false) };
-            let distance = if a >= b { a.checked_sub(b) } else { b.checked_sub(a) };
-            let diff = distance.ok_or(String::from("OVERFLOW"))?;
+            let diff = distance(a, b).ok_or(String::from("OVERFLOW"))?;
             Ok(diff <= limit)
         }),
     };

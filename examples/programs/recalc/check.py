@@ -1830,6 +1830,12 @@ def opening(ir, engine):
             assert files_at(root/"jan") == old
     return count
 
+def range_delta(ir, engine):
+    data = (f"IMPORT,2\nA,{MIN}\nB,0\nNAME,0,*,QTY,B1:B2\nROWS,PLAN,QTY\n"
+            f"VARIANCE,B1:B2,{MIN}\nVARIANCE,B1:B2,0\nVARIANCE,B2,-3\nPREVIEW,0,,5\n")
+    return compare(ir, engine, [(data, f"OK,0\nOK,1\nSTOCK,{MIN}\nSTOCK,0\n"
+                                       "VARIANCE,0\nERR,OVERFLOW\nVARIANCE,3\nSUM,2,5\n")])
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1886,8 +1892,9 @@ CONTROLS = [
     (27, feed_control), (28, check_file), (29, selection),
     (30, restart_feed),
     (31, opening),
+    (32, range_delta),
 ]
-LAST = 31
+LAST = 32
 
 
 def batches(stages, focused):

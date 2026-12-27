@@ -244,6 +244,12 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
                     Err(reason) => response(&mut out, book.version, Err(reason)),
                 }
             }
+            "VARIANCE" if args.len() == 3 => {
+                out = match subtotal::variance(&book, &args) {
+                    Ok(n) => format!("VARIANCE,{}\n", n),
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
             "RULE" | "RULES" | "EXCEPTIONS" => {
                 out = match exceptions::run(&book, &mut rules, &args) {
                     Ok(data) => data,

@@ -529,3 +529,7 @@ at revision zero with sorted STOCK keys in A and exact inventory totals
 in B, including blanks. Declaration-only keys contribute no inventory.
 The previous archive remains byte-for-byte unchanged. Duplicate archive
 names still fail. A forced-text key must fit the 1024-byte cell limit.
+
+`VARIANCE,B1:B2,7` returns the absolute distance of a numeric sum
+from 7. Blanks contribute zero. At most 512 cells are accepted.
+An unrepresentable magnitude or intermediate sum fails with OVERFLOW.
