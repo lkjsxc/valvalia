@@ -1,0 +1,5 @@
+mod qr;
+pub fn main() -> usize {
+    let grid = [0u8; 57];
+    qr::Symbol { grid: &grid }.size()
+}

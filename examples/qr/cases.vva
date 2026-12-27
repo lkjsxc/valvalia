@@ -1,0 +1,87 @@
+// Differential cases, including Project Nayuki's doSegmentDemo. See LICENSE.nayuki.
+mod qr;
+use qr::{Options, Segment, Symbol, workspace};
+
+fn emit(out: &mut Stdout, result: Option<Symbol>) {
+    match result {
+        None => out.write(&[0u8]),
+        Some(symbol) => {
+            let n = symbol.size();
+            assert!(!symbol.module(n, 0) && !symbol.module(0, n));
+            let mut record = [0u8; workspace(40)];
+            record[0] = n as u8;
+            for y in 0..n {
+                for x in 0..n {
+                    if symbol.module(x, y) {
+                        let i = y * n + x;
+                        record[1 + i / 8] |= 1u8 << (i % 8);
+                    }
+                }
+            }
+            assert_eq!(symbol.packed(), &record[..1 + (n * n + 7) / 8]);
+            out.write(&record[..1 + (n * n + 7) / 8]);
+        }
+    }
+}
+
+fn binary<const MAX: usize>(out: &mut Stdout, len: usize, level: usize,
+                            min: usize, mask: i32, boost: bool) {
+    let mut data = [0xa5u8; workspace(MAX)];
+    let mut grid = [0x5au8; workspace(MAX)];
+    for i in 0..len { data[i] = (i * 197) as u8; }
+    let options = Options { min, level, mask, boost };
+    let result = qr::encode_binary::<MAX>(&mut data, len, &mut grid, options);
+    emit(out, result);
+}
+
+fn demo(out: &mut Stdout, segments: &[Segment]) {
+    let mut scratch = [0u8; workspace(40)];
+    let mut grid = [0u8; workspace(40)];
+    let options = Options { min: 1, level: 0, mask: -1, boost: true };
+    emit(out, qr::encode_segments(segments, &mut scratch, &mut grid, 40, options));
+}
+
+fn segment_demos(out: &mut Stdout) {
+    let silver = b"THE SQUARE ROOT OF 2 IS 1.41421356237309504880168872420969807856967187537694807317667973799";
+    demo(out, &[qr::text_segment(silver)]);
+    demo(out, &[Segment::Alpha(&silver[..26]), Segment::Numeric(&silver[26..])]);
+
+    let golden = "Golden ratio φ = 1.6180339887498948482045868343656381177203091798057628621354486227052604628189024497072072041893911374......".as_bytes();
+    demo(out, &[qr::text_segment(golden)]);
+    demo(out, &[Segment::Bytes(&golden[..20]), Segment::Numeric(&golden[20..120]),
+                Segment::Alpha(&golden[120..])]);
+
+    let madoka = "「魔法少女まどか☆マギカ」って、　ИАИ　ｄｅｓｕ　κα？".as_bytes();
+    demo(out, &[qr::text_segment(madoka)]);
+    let kanji: [usize; 29] = [
+        0x0035, 0x1002, 0x0fc0, 0x0aed, 0x0ad7,
+        0x015c, 0x0147, 0x0129, 0x0059, 0x01bd,
+        0x018d, 0x018a, 0x0036, 0x0141, 0x0144,
+        0x0001, 0x0000, 0x0249, 0x0240, 0x0249,
+        0x0000, 0x0104, 0x0105, 0x0113, 0x0115,
+        0x0000, 0x0208, 0x01ff, 0x0008,
+    ];
+    demo(out, &[Segment::Kanji(&kanji)]);
+}
+
+fn limits(out: &mut Stdout) {
+    binary::<1>(out, 17, 0, 1, 3, false);
+    binary::<1>(out, 18, 0, 1, 3, false);
+}
+
+pub fn boundary(mut out: Stdout) { limits(&mut out); }
+
+pub fn main(mut out: Stdout) {
+    limits(&mut out);
+    for mask in -1i32..8 {
+        binary::<1>(&mut out, 7, 0, 1, mask, false);
+        binary::<1>(&mut out, 7, 0, 1, mask, true);
+    }
+    binary::<1>(&mut out, 0, 1, 1, 1, false);
+    binary::<2>(&mut out, 18, 0, 1, 5, true);
+    binary::<7>(&mut out, 77, 2, 7, 6, false);
+    binary::<10>(&mut out, 256, 0, 1, 0, false);
+    binary::<40>(&mut out, 2953, 0, 1, 7, false);
+    binary::<40>(&mut out, 2954, 0, 1, 7, false);
+    segment_demos(&mut out);
+}

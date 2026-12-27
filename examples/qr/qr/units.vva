@@ -1,0 +1,74 @@
+// Project Nayuki's testGetNumDataCodewords and testGetNumRawDataModules,
+// followed by testReedSolomonComputeDivisor and payload vectors from
+// qrcodegen-test.c. See LICENSE.nayuki.
+use super::{ecc, layout, payload, Segment};
+
+#[test]
+fn capacity() {
+    let cases: [[usize; 3]; 29] = [
+        [ 3, 1,   44], [ 3, 2,   34], [ 3, 3,   26], [ 6, 0,  136],
+        [ 7, 0,  156], [ 9, 0,  232], [ 9, 1,  182], [12, 3,  158],
+        [15, 0,  523], [16, 2,  325], [19, 3,  341], [21, 0,  932],
+        [22, 0, 1006], [22, 1,  782], [22, 3,  442], [24, 0, 1174],
+        [24, 3,  514], [28, 0, 1531], [30, 3,  745], [32, 3,  845],
+        [33, 0, 2071], [33, 3,  901], [35, 0, 2306], [35, 1, 1812],
+        [35, 2, 1286], [36, 3, 1054], [37, 3, 1096], [39, 1, 2216],
+        [40, 1, 2334],
+    ];
+    for row in cases { assert_eq!(ecc::capacity(row[0], row[1]), row[2]); }
+    let cases: [[usize; 2]; 13] = [
+        [ 1,   208], [ 2,   359], [ 3,   567], [ 6,  1383],
+        [ 7,  1568], [12,  3728], [15,  5243], [18,  7211],
+        [22, 10068], [26, 13652], [32, 19723], [37, 25568],
+        [40, 29648],
+    ];
+    for row in cases { assert_eq!(ecc::raw_modules(row[0]), row[1]); }
+}
+
+#[test]
+fn generators() {
+    let mut poly = [0u8; 30];
+    ecc::divisor(&mut poly[..1]);
+    assert_eq!(poly[0], 1);
+    ecc::divisor(&mut poly[..2]);
+    assert_eq!(poly[0], 3);
+    assert_eq!(poly[1], 2);
+    ecc::divisor(&mut poly[..5]);
+    assert_eq!(&poly[..5], &[0x1fu8, 0xc6, 0x3f, 0x93, 0x74][..]);
+    ecc::divisor(&mut poly);
+    assert_eq!(poly[0], 0xd4);
+    assert_eq!(poly[1], 0xf6);
+    assert_eq!(poly[5], 0xc0);
+    assert_eq!(poly[12], 0x16);
+    assert_eq!(poly[13], 0xd9);
+    assert_eq!(poly[20], 0x12);
+    assert_eq!(poly[27], 0x6a);
+    assert_eq!(poly[29], 0x96);
+}
+
+fn check(segment: Segment, count: usize, bits: usize, expected: &[u8]) {
+    let mut bytes = [0u8; 5];
+    let mut at = 0usize;
+    let (_, n, len) = layout(&segment);
+    assert_eq!(n, count);
+    assert_eq!(len, bits);
+    assert!(payload(&mut bytes, &mut at, &segment, b""));
+    assert_eq!(at, bits);
+    assert_eq!(&bytes[..expected.len()], expected);
+}
+
+#[test]
+fn segments() {
+    check(Segment::Numeric(b""), 0, 0, b"");
+    check(Segment::Numeric(b"9"), 1, 4, &[0x90]);
+    check(Segment::Numeric(b"81"), 2, 7, &[0xa2]);
+    check(Segment::Numeric(b"673"), 3, 10, &[0xa8, 0x40]);
+    check(Segment::Numeric(b"3141592653"), 10, 34, &[0x4e, 0x89, 0xf4, 0x24, 0xc0]);
+    check(Segment::Alpha(b""), 0, 0, b"");
+    check(Segment::Alpha(b"A"), 1, 6, &[0x28]);
+    check(Segment::Alpha(b"%:"), 2, 11, &[0xdb, 0x40]);
+    check(Segment::Alpha(b"Q R"), 3, 17, &[0x96, 0xcd, 0x80]);
+    check(Segment::Eci(127), 0, 8, &[0x7f]);
+    check(Segment::Eci(10345), 0, 16, &[0xa8, 0x69]);
+    check(Segment::Eci(999999), 0, 24, &[0xcf, 0x42, 0x3f]);
+}
