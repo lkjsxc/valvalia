@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+use std::ops::{Deref, DerefMut};
+struct Core(u64);
+struct Wrap(Core);
+impl Deref for Wrap { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+impl DerefMut for Wrap { fn deref_mut(&mut self) -> &mut Core { &mut self.0 } }
+fn part(wrap: &mut Wrap) -> &mut Core { wrap }
+pub fn probe() -> u64 {
+    let mut wrap = Wrap(Core(3));
+    let seen: &Core = &wrap;
+    part(&mut wrap).0 += 2;
+    seen.0
+}

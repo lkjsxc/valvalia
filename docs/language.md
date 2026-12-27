@@ -3153,9 +3153,19 @@ Box keep their existing behavior. `&*cow` and explicit `deref()` borrow the
 referent. Mutating through this shared view refuses; use `to_mut` first.
 A shared reference to an implementer also coerces where a reference to its
 target is declared: `&cow` serves as `&str`, through as many `deref` calls as
-the targets need. [Coercion cases](../tests/conformance/deref_coercion/).
+the targets need. An exclusive reference does the same through `deref_mut`:
+`&mut w` serves as `&mut Target` for an argument, a typed local and a result.
+A generic definition decides how many steps lead to the declared type, and every instance
+[takes as many](../tests/conformance/deref_coercion/generic_steps.vva), also where it
+is its own target. A later use never decides what a named value was made as: after
+`let x = id(&w); read(x)` the value is still `&W`, and [each use](../tests/conformance/deref_coercion/later_use.vva)
+makes [its own calls](../tests/conformance/deref_coercion/later_calls.vva). The same holds for
+[each part](../tests/conformance/deref_coercion/named_parts.vva) of a named value: after `let x = Some(&text)`
+an `Option<&str>` [is refused](../tests/conformance/deref_coercion/reject_named_holder.vva). [Coercion cases](../tests/conformance/deref_coercion/).
 The operand of a constructor coerces to what the context asks for: `Some(&text)` is an
-`Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva).
+`Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva), and a field
+of a tuple likewise. It converts [as any reference does](../tests/conformance/deref_coercion/constructor_targets.vva):
+through a type's own `Deref`, exclusively through `DerefMut`, or to a trait object.
 Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
 Vec and Box; String has no exclusive form because `&mut str` has no representation.
 A dot call [follows the chain](../tests/conformance/deref_methods), so a `Cow<str>` has the

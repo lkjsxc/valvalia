@@ -1,0 +1,29 @@
+// expect: value 42
+// Each part of a tuple expression coerces to the part that its place declares.
+trait Weight { fn weight(&self) -> usize; }
+struct Stone;
+struct Leaf(usize);
+impl Weight for Stone { fn weight(&self) -> usize { 9 } }
+impl Weight for Leaf { fn weight(&self) -> usize { self.0 } }
+struct Item<'a> { parts: (&'a str, Option<&'a str>) }
+struct Card { name: String, picture: String }
+fn first(text: &String) -> (&str, usize) { (text, 1) }
+fn shown(card: Option<&Card>) -> Option<(&str, &str)> { let card = card?; Some((&card.name, &card.picture)) }
+fn read(card: &Card) -> Result<(&str, (usize, &[u8])), String> { Ok((&card.name, (2, &[1, 2]))) }
+fn total(rows: &[(&dyn Weight, usize)]) -> usize { rows.iter().map(|(item, count)| item.weight() * count).sum() }
+pub fn probe() -> usize {
+    let list = [1u8, 2];
+    let pair: (&[u8], usize) = (&list, 1);
+    let (one, two) = (String::from("ab"), String::from("c"));
+    let item = Item { parts: (&one, Some(&two)) };
+    if pair.0.len() != 2 || first(&one) != ("ab", 1) || item.parts != ("ab", Some("c")) { return 1; }
+    let card = Card { name: one, picture: two };
+    if shown(Some(&card)) != Some(("ab", "c")) || shown(None).is_some() { return 2; }
+    if read(&card) != Ok(("ab", (2, &[1u8, 2][..]))) { return 3; }
+    let (stone, leaf) = (Stone, Leaf(2));
+    let rows: Vec<(&dyn Weight, usize)> = vec![(&stone, 4), (&leaf, 2)];
+    // Without a declared type the parts keep their own types.
+    let plain = Some((&card.name, 1));
+    let named: Vec<(&String, usize)> = vec![(&card.name, 0)];
+    total(&rows) + total(&[(&leaf, 1)]) + plain.map(|(name, n)| name.len() - 1 - n).unwrap() + named[0].1
+}

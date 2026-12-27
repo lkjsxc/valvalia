@@ -1,0 +1,51 @@
+// expect: value 111111111
+// witness: {}
+// The operand of a constructor or a tuple converts wherever a reference would:
+// through a type's own Deref, exclusively too, and to a trait object.
+use std::ops::{Deref, DerefMut};
+
+struct Label(String);
+impl Deref for Label { type Target = str; fn deref(&self) -> &str { self.0.as_str() } }
+struct Core(u64);
+struct Wrap(Core);
+impl Deref for Wrap { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+impl DerefMut for Wrap { fn deref_mut(&mut self) -> &mut Core { &mut self.0 } }
+struct Units(Vec<u16>);
+impl Deref for Units { type Target = [u16]; fn deref(&self) -> &[u16] { &self.0 } }
+trait Size { fn size(&self) -> usize; }
+impl Size for Core { fn size(&self) -> usize { self.0 as usize } }
+struct Pair<T> { item: T }
+struct Only<T>(T);
+enum Entry<T> { One(T), Empty }
+
+fn some(label: &Label) -> Option<&str> { Some(label) }
+fn failed(label: &Label) -> Result<usize, &str> { Err(label) }
+fn units(units: &Units) -> Option<&[u16]> { Some(units) }
+fn generic<T: Deref<Target = Core>>(value: &T) -> Option<&Core> { Some(value) }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let label = Label(String::from("abc"));
+    let named = &label;
+    if some(named).unwrap().len() == 3 && failed(named).unwrap_err().len() == 3 { score += 1; }
+    if Some::<&str>(named).unwrap().len() == 3 { score += 10; }
+    let pair: Pair<&str> = Pair { item: named };
+    let only: Only<&str> = Only(named);
+    if pair.item.len() + only.0.len() == 6 { score += 100; }
+    let entry: Entry<&str> = Entry::One(named);
+    if match entry { Entry::One(text) => text.len(), Entry::Empty => 0 } == 3 { score += 1000; }
+    if units(&Units(vec![1u16, 2])).unwrap().len() == 2 { score += 10000; }
+    let mut wrap = Wrap(Core(3));
+    let held = &mut wrap;
+    let exclusive: Option<&mut Core> = Some(held);
+    exclusive.unwrap().0 += 4;
+    if wrap.0.0 == 7 { score += 100000; }
+    if generic(&wrap).unwrap().0 == 7 { score += 1000000; }
+    let core = &wrap.0;
+    let object: Option<&dyn Size> = Some(core);
+    if object.unwrap().size() == 7 { score += 10000000; }
+    let shared = &wrap;
+    let both: (&Core, &str) = (shared, named);
+    if both.0.0 == 7 && both.1.len() == 3 { score += 100000000; }
+    score
+}
