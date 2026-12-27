@@ -1577,6 +1577,17 @@ def shared_selection(_, engine):
     compare("editor winners and bytes", actual, expected+xhex(result))
 
 
+def stored_priority(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    data = b"abab"
+    req = pattern_file(GROUP_TIE, mode=b"rank") + blob(data)
+    req += b"1\n*.log\n0\n0\n1\nold*\n5\na.log\nold.log\nx\nold\na.log\n"
+    low = b"L:1:0:2\nL:1:2:4\n"
+    high = b"H:2:0:2\nH:2:2:4\n"
+    want = b"".join(x+b"D\n" for x in (low+high, low, high, b"", low+high))
+    compare("interleaved owned priorities", search(ir, engine, req), want)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1637,8 +1648,9 @@ EXTRA = {
     29: winning_pages,
     30: direct_records,
     31: shared_selection,
+    32: stored_priority,
 }
-STANDALONE = {31, 30, 29, 28, 22, 27}
+STANDALONE = {32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

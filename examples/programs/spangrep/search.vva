@@ -14,6 +14,7 @@ mod lines;
 mod linker;
 mod named;
 mod paths;
+mod rank;
 mod rules;
 mod selection;
 mod snapshot;
@@ -97,6 +98,7 @@ fn run(src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let plan = rules::read(src, true)?;
     let line = record(src)?;
     let all = candidates(&plan, &line)?;
+    if &mode[..] == b"rank" { return rank::run(&all, src, out); }
     let selection = selection::select(all);
     if &mode[..] == b"select" {
         show(out, "W", &selection.winners);

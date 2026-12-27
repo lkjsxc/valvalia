@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 31
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 32
 done
 ```
 
@@ -649,3 +649,9 @@ It reads a record then ID-prefixed edit commands on stdin, applies the
 selected edits with Piece Text and writes decisions and exported hex to
 stdout. This test entry assumes well-formed ordered fixtures. The older
 Piece Text pin remains in use for the original script checks.
+
+The rank operation replaces the page requests with two filters as for
+filter, then a path count (0–128) and LF-terminated paths up to 256 bytes.
+It tests the same record at each path. L rows prefer lower IDs and H rows
+prefer higher IDs on equal spans. D ends a path. The stored closures own
+the parsed file rules and the tie direction. No file grant is needed.
