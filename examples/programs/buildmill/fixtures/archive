@@ -1,0 +1,12 @@
+build *
+binary blob join - prefix old
+empty zero copy - empty
+gone removed copy - old
+%%
+build *
+binary blob join - prefix new
+empty zero copy - empty
+extra added copy - new
+%%
+build *
+missing none copy - absent

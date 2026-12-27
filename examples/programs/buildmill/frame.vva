@@ -41,3 +41,18 @@ pub fn decode(bytes: &[u8], expected: usize) -> Result<Frame<'_>, Fault> {
     if cursor.offset != bytes.len() { return Err(fault("frame-length", expected)); }
     Ok(Frame { tag, job, payload })
 }
+
+// Every response echoes the attempt and the target's unique output.
+// Sequence numbers remain local to one channel.
+pub fn bind(identity: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    field(&mut bytes, identity);
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+pub fn unpack(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut cursor = Cursor { offset: 0 };
+    let identity = cursor.field(bytes)?;
+    Some((identity, &bytes[cursor.offset..]))
+}

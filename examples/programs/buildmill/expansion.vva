@@ -28,12 +28,14 @@ fn classify(raw: &[u8], line: usize) -> Result<Line<'_>, Fault> {
 pub struct Expanded {
     pub bytes: Vec<u8>,
     pub dependencies: Vec<u8>,
+    pub paths: Vec<String>,
 }
 
 struct Walk {
     active: Vec<String>,
     seen: Vec<String>,
     visits: usize,
+    explain: bool,
     line: usize,
     result: Expanded,
 }
@@ -55,6 +57,14 @@ impl Walk {
     fn remember(&mut self, path: &str, bytes: &[u8]) {
         if self.seen.iter().any(|p| p.as_str() == path) { return; }
         self.seen.push(path.to_string());
+        if self.explain {
+            let mut chain = String::new();
+            for name in &self.active {
+                if !chain.is_empty() { chain.push_str(" -> "); }
+                chain.push_str(name.as_str());
+            }
+            self.result.paths.push(chain);
+        }
         field(&mut self.result.dependencies, path.as_bytes());
         field(&mut self.result.dependencies, bytes);
     }
@@ -89,13 +99,14 @@ impl Walk {
 }
 
 pub fn expand(src: &mut ReadDirectory, sources: &mut Snapshot, path: &str,
-              line: usize) -> Result<Expanded, Fault> {
+              line: usize, explain: bool) -> Result<Expanded, Fault> {
     let mut walk = Walk {
         active: Vec::new(),
         seen: Vec::new(),
         visits: 0,
+        explain,
         line,
-        result: Expanded { bytes: Vec::new(), dependencies: Vec::new() },
+        result: Expanded { bytes: Vec::new(), dependencies: Vec::new(), paths: Vec::new() },
     };
     walk.visit(src, sources, path)?;
     Ok(walk.result)

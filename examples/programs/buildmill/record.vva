@@ -101,3 +101,26 @@ pub fn compare<'a>(key: &Key, data: &'a [u8]) -> Result<&'a [u8], &'static str> 
     if entry.ordered != key.ordered.as_slice() { return Err("inputs"); }
     Ok(entry.result)
 }
+
+// Find the first ordered identity/content pair which changed. The
+// dependencies projection has no count. The ordinary input projection has
+// a count, but removing an item must still report its position in the list.
+pub fn difference(key: &Key, data: &[u8], expanded: bool) -> Option<usize> {
+    let entry = parse(data)?;
+    let (old, new) = if expanded {
+        (entry.dependencies, key.dependencies.as_slice())
+    } else {
+        (entry.ordered, key.ordered.as_slice())
+    };
+    let start = if expanded { 0usize } else { 4usize };
+    let mut before = Cursor { offset: start };
+    let mut now = Cursor { offset: start };
+    let mut index = 0usize;
+    while before.offset < old.len() && now.offset < new.len() {
+        if before.field(old)? != now.field(new)? { return Some(index); }
+        if before.field(old)? != now.field(new)? { return Some(index); }
+        index += 1;
+    }
+    if before.offset != old.len() || now.offset != new.len() { return Some(index); }
+    None
+}

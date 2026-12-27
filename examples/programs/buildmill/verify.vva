@@ -1,0 +1,48 @@
+use crate::error::{Fault, fault};
+use crate::recipe::{Inputs, LIMIT};
+use crate::packet::Packet;
+
+struct Cursor<'a> {
+    answer: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Cursor<'a> {
+    #[authority()]
+    fn consume(&mut self, expected: &[u8]) -> Result<(), Fault> {
+        for &byte in expected {
+            if self.offset == self.answer.len() { return Err(fault("result-length", self.offset)); }
+            if self.answer[self.offset] != byte { return Err(fault("mismatch", self.offset)); }
+            self.offset += 1;
+        }
+        Ok(())
+    }
+}
+
+// Compare in output order without calling the worker evaluator or
+// allocating an expected output. Expanded inputs were frozen by the parent.
+#[authority()]
+pub fn check<'a, T: Inputs<'a>>(job: &T, answer: &[u8]) -> Result<(), Fault> {
+    if answer.len() > LIMIT { return Err(fault("result-length", LIMIT)); }
+    let mut cursor = Cursor { answer, offset: 0 };
+    for i in 0..job.count() {
+        let part = job.part(i);
+        if job.kind() == 3 {
+            let size = (part.len() as u16).to_le_bytes();
+            cursor.consume(&size)?;
+        }
+        if i != 0 && job.kind() == 2 { cursor.consume(job.separator())?; }
+        cursor.consume(part)?;
+    }
+    if cursor.offset != answer.len() { return Err(fault("result-length", cursor.offset)); }
+    Ok(())
+}
+
+// Keep the erased sizing policy out of par. Each arm owns the decision
+// for one response and only borrows the nested packet views.
+#[authority()]
+pub fn inspect(job: &Packet, answer: &[u8], accepted: &mut usize) -> Result<(), Fault> {
+    check(job, answer)?;
+    *accepted = answer.len();
+    Ok(())
+}

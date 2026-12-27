@@ -9,7 +9,7 @@ pub struct Edge<'a> {
 pub struct Node<'a> {
     pub spec: &'a Target,
     pub inputs: Vec<Edge<'a>>,
-    needs: u32,
+    needs: u64,
 }
 
 pub struct Plan<'a> {
@@ -21,12 +21,12 @@ fn find(m: &Manifest, name: &str) -> Option<usize> {
     m.targets.iter().position(|t| t.name.as_str() == name)
 }
 
-fn bit(id: usize) -> u32 { 1u32 << id }
+fn bit(id: usize) -> u64 { 1u64 << id }
 
 fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
     let mut nodes = Vec::new();
     for spec in &m.targets {
-        let mut needs = 0u32;
+        let mut needs = 0u64;
         let mut inputs = Vec::new();
         for identity in spec.inputs.iter().map(|s| s.as_str()) {
             let dependency = if identity.starts_with("@") {
@@ -44,7 +44,7 @@ fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
 }
 
 // Compute the closure separately so a named build cannot hide invalid graph edges.
-fn closure(nodes: &[Node], root: usize) -> u32 {
+fn closure(nodes: &[Node], root: usize) -> u64 {
     let mut seen = bit(root);
     loop {
         let before = seen;
@@ -57,14 +57,17 @@ fn closure(nodes: &[Node], root: usize) -> u32 {
 
 pub fn plan(m: &Manifest) -> Result<Plan<'_>, Fault> {
     let nodes = index(m)?;
-    let wanted = if m.goal.as_str() == "*" {
-        !0u32
-    } else {
-        let root = find(m, m.goal.as_str()).ok_or(fault("goal", 0))?;
-        closure(&nodes, root)
-    };
+    let mut wanted = 0u64;
+    for goal in m.goal.split(',') {
+        if goal == "*" {
+            wanted = !0u64;
+        } else {
+            let root = find(m, goal).ok_or(fault("goal", 0))?;
+            wanted |= closure(&nodes, root);
+        }
+    }
     let mut order = Vec::new();
-    let mut done = 0u32;
+    let mut done = 0u64;
     for _ in 0..nodes.len() {
         let mut best = nodes.len();
         for i in 0..nodes.len() {
