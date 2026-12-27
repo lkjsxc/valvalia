@@ -633,3 +633,12 @@ The check reconstructs all selected records, including ordered names,
 bytes and checksums. A separate copy drops the unsynced pending directory
 entry, and another injects an invalid claim. The local filesystem and
 sync assumptions above apply. Only a process is killed.
+
+### Borrowing prerequisite names (42)
+
+[Offsets](fixtures/offsets.vva) uses two fixed ASCII rules, including a
+repeated prerequisite. Only the byte owner survives the selection block.
+The outer loop collects each row with an inferred region. Stage 42 also
+tries nested map, an explicitly named collect and dropping the byte owner
+before reading. The fixture needs only out. Reproduce focused checks with
+the commands above, replacing --through 39 with --stage 42.

@@ -2325,6 +2325,38 @@ fn barrier(work: &mut Directory, point: u8) {
         self.reset()
 
 
+    def expression(self, entry, want, site="", reason="", refused=False):
+        result = subprocess.run([COMPILER, "run", entry, "--engine", self.engine, "--no-store", "--grant", "out"],
+                                capture_output=True, timeout=TIMEOUT)
+        if result.returncode:
+            message = result.stderr.decode()
+            print(message.splitlines()[:2], flush=True)
+            assert site and site in message and reason in message and not result.stdout, message
+        else:
+            assert not refused and not result.stderr and result.stdout == want, (entry, result)
+            print(entry.name, "accepted", flush=True)
+        self.passed()
+
+    def offsets(self):
+        entry = HERE / "fixtures/offsets.vva"
+        want = b"root.c\nshared.h\nshared.h\n--\nother.c\nshared.h\n--\n"
+        self.expression(entry, want)
+        text = entry.read_text()
+        nested = text[:text.index("    let mut result")] + """    plan.iter().map(|row| {
+        row.iter().map(|i| &data[i.0..i.1]).collect::<Vec<&[u8]>>()
+    }).collect()
+""" + text[text.index("}\n\npub fn main"):]
+        named = text.replace(".collect();", ".collect::<Vec<&'a [u8]>>();")
+        escape = text.replace("    for row in rows", "    drop(data);\n    for row in rows")
+        for name, source, code, reason in [
+                ("nested", nested, "E_BORROW", "returned view differs"),
+                ("named", named, "E_UNSUPPORTED", "explicit named-region"),
+                ("escape", escape, "E_BORROW", "data")]:
+            variant = self.root / f"{name}.vva"
+            variant.write_text(source)
+            self.expression(variant, want, code, reason, name == "escape")
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2349,6 +2381,7 @@ LEGACY = {
     39: dict(obligations=3),
     40: dict(paired=6),
     41: dict(pair_recovery=7),
+    42: dict(offsets=4),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
