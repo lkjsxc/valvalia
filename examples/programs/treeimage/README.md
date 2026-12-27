@@ -191,12 +191,12 @@ and map byte 114 selects slot 0. Pool byte 115 is the first byte of abc.
 The [driver](check.py) compares decoded records and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
-Each compiler or engine invocation has a 90-second test deadline. Run one
-engine at a time. Use `--through N` to stop at any checkpoint from 1 to 7.
+Ordinary commands have a 90-second test deadline. Writer and peer tests allow 120 seconds. Run one
+engine at a time. Use `--through N` to stop at any checkpoint from 1 to 8.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 7
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 8
 done
 ```
 
@@ -245,3 +245,30 @@ after the name, no prefix or extension data, and two or more complete
 zero records at EOF. The sum treats its field as spaces. Ownership, modes
 and timestamps are ignored. Export uses mode 0755 for directories, 0644
 for files, uid, gid and timestamp zero. No paths are extracted on the host.
+
+
+## Private generation updates
+
+`update EXPECTED` followed by the same operations as `edit` works entirely
+in dest. Start with a published image. Reserve `tree.lock` and `tree.next`
+in this private directory. All writers must use this protocol and preserve
+the lock inode. Readers open the image once under a source grant. Use a
+filesystem that supports advisory flock, same-directory atomic replacement,
+file sync and directory sync. The lock waits for earlier writers.
+
+The writer locks before checking the current image and expected generation.
+Stale or invalid operations leave leftovers alone. A successful preparation
+discards only a regular reserved temporary file. It writes a new one,
+compares its disk bytes, reopens the format, syncs the file, replaces the
+image and syncs the directory before success. An error `uncertain ERRNO`
+after rename or a lost reply requires reopening before deciding to retry.
+A linear generation must be published or cancelled on normal exits.
+
+The checks insert lock waits in a scratch build to kill processes at seven
+boundaries, verify the visible image with both readers, then race ordinary
+writers. This tests interruption under a live kernel. Power loss and lying
+storage are outside the evidence.
+
+A scratch directory sync returns errno 5 after a real rename. The reply
+must report uncertainty. Reopening must show the new generation and a retry
+with the original expected generation must fail as stale.

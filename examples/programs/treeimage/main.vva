@@ -1,3 +1,4 @@
+mod update;
 mod archive;
 mod batch;
 mod claims;
@@ -51,6 +52,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.is_empty() {
         return Err(error("syntax", 0));
+    }
+    if words[0] == "update" {
+        return update::run(dest, text);
     }
     if words[0] == "untar" && words.len() == 1 {
         let mut file = io(source.open("tree.tar"), "open-tar")?;

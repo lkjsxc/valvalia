@@ -1,6 +1,7 @@
 """Independent Tree Image model, wire reader and two-engine checks."""
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 import hashlib
@@ -249,10 +250,7 @@ class Suite:
     def folder(self):
         return Path(tempfile.mkdtemp(dir=self.work))
 
-    def invoke(self, src, command, expected, publish=False, dest=None):
-        dest = dest or self.folder()
-        before = {p: p.read_bytes() for p in src.rglob("*") if p.is_file()}
-        prior = {p: p.read_bytes() for p in dest.iterdir()}
+    def command(self, src, dest):
         if self.engine == "native":
             if self.ir not in self.executables:
                 executable = self.work / (self.ir.stem + ".elf")
@@ -264,6 +262,13 @@ class Suite:
         else:
             argv = [COMPILER, "run", self.ir, "--engine", self.engine, "--grant", f"source={src}",
                     "--grant", f"dest={dest}", "--grant", "input", "--grant", "out"]
+        return argv
+
+    def invoke(self, src, command, expected, publish=False, dest=None):
+        dest = dest or self.folder()
+        before = {p: p.read_bytes() for p in src.rglob("*") if p.is_file()}
+        prior = {p: p.read_bytes() for p in dest.iterdir()}
+        argv = self.command(src, dest)
         result = subprocess.run(
             argv, env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
             input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=90)
@@ -719,10 +724,178 @@ class Suite:
         self.completed = 7
 
 
+    def process(self, src, dest):
+        argv = self.command(src, dest)
+        return subprocess.Popen(argv, env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+
+    @contextmanager
+    def writer(self, src, dest):
+        with self.process(src, dest) as p:
+            try:
+                yield p
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=10)
+
+    def pause_ir(self, module, boundaries):
+        scratch = self.folder()
+        for path in HERE.glob("*.vva"):
+            shutil.copyfile(path, scratch / path.name)
+        target = scratch / (module + ".vva")
+        source = target.read_text()
+        for index, statement in enumerate(boundaries):
+            assert source.count(statement) == 1
+            # A private gate file tells the fixture which boundary to hold.
+            source = source.replace(statement, f'pause(dest, "gate{index}");\n    ' + statement)
+        # Inject one directory sync error after the real rename. Keep
+        # the production conversion from errno and the published image.
+        if module == "update":
+            assert source.count('io(dest.sync(), "uncertain")') == 1
+            source = source.replace('io(dest.sync(), "uncertain")', 'io(maybe_sync(dest), "uncertain")')
+            source += """
+fn maybe_sync(dest: &mut Directory) -> Result<(), i64> {
+    if let Ok(_) = dest.open_regular("fail-sync") {
+        return Err(5);
+    }
+    dest.sync()
+}
+"""
+        target.write_text(source + """
+fn pause(dest: &mut Directory, name: &str) {
+    if let Ok(mut gate) = dest.open_regular(name) {
+        let mark = dest.create_private("reached").unwrap();
+        drop(mark);
+        gate.lock_wait().unwrap();
+    }
+}
+""")
+        return checked_ir(scratch / "main.vva")
+
+    def interrupt(self, src, dest, op, index):
+        import fcntl
+        import signal
+        import time
+        gate = dest / f"gate{index}"
+        marker = dest / "reached"
+        with gate.open("wb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = self.process(src, dest)
+            try:
+                p.stdin.write((op + "\n").encode())
+                p.stdin.close()
+                deadline = time.monotonic() + 120
+                while not marker.exists():
+                    assert time.monotonic() < deadline, ("missing boundary", index)
+                    if p.poll() is not None:
+                        raise AssertionError((index, p.returncode, p.stdout.read()))
+                    time.sleep(.02)
+            finally:
+                if p.poll() is None:
+                    os.killpg(p.pid, signal.SIGKILL)
+                p.wait(timeout=10)
+            assert p.returncode == -signal.SIGKILL and p.stdout.read() == b""
+            p.stdout.close()
+        marker.unlink()
+        gate.unlink()
+        self.results += 1
+
+    def decision(self):
+        source = HERE / "fixtures/decision.vva"
+        assert checked_ir(source) != checked_ir(HERE / "fixtures/borrow.vva")
+        subprocess.run([COMPILER, "run", checked_ir(source), "--engine", self.engine],
+                       check=True, timeout=90)
+        self.results += 1
+        wrong = self.work / "abandon.vva"
+        wrong.write_text(source.read_text().replace("        p.cancel();", "        // abandoned"))
+        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=90)
+        report = result.stderr + result.stdout
+        assert result.returncode and b":10:9: E_OBLIGATION cannot drop p" in report, report
+        print(self.engine, report.splitlines()[0].decode(), flush=True)
+        self.results += 1
+
+    def stage8(self):
+        self.decision()
+        src, old = self.pack({"a": b"x"})
+        op = "update 1\nwrite a 0 41"
+        new = deepcopy(old)
+        new.edit(["write a 0 41"])
+
+        def clone():
+            folder = self.folder()
+            shutil.copyfile(src / IMAGE, folder / IMAGE)
+            return folder
+
+        def update(folder, request, expected):
+            with self.writer(src, folder) as p:
+                actual, _ = p.communicate((request + "\n").encode(), timeout=120)
+                assert p.returncode == 0 and actual == expected, actual
+                self.results += 1
+
+        folder = clone()
+        update(folder, op, b"ok 2\n")
+        self.verify_roots(folder, new)
+        lock_id = (folder / "tree.lock").stat().st_ino
+        update(folder, op, b"error stale 2 0\n")
+        assert (folder / "tree.lock").stat().st_ino == lock_id
+        (folder / "tree.next").write_bytes(b"interrupted")
+        update(folder, "update 2\nunlink absent", b"error missing 1 2\n")
+        assert (folder / "tree.next").read_bytes() == b"interrupted"
+        update(folder, "update 2\nwrite a 0 42", b"ok 3\n")
+        assert not (folder / "tree.next").exists()
+
+        boundaries = ['let mut file = io(dest.create_private(NEXT)',
+                      'io(file.write_all(bytes)', 'let staged = load(dest, NEXT)',
+                      'io(file.sync()', 'io(dest.rename(NEXT, IMAGE)', 'io(dest.sync()',
+                      'Ok(format!("ok {}']
+        original = self.ir
+        instrumented = self.pause_ir("update", boundaries)
+        for i in range(len(boundaries)):
+            folder = clone()
+            self.ir = instrumented
+            try:
+                self.interrupt(src, folder, op, i)
+            finally:
+                self.ir = original
+            model = old if i < 5 else new
+            Wire((folder / IMAGE).read_bytes(), model)
+            self.invoke(folder, "check", f"ok {model.generation}\n".encode())
+            assert (folder / "tree.next").exists() == (1 <= i < 5)
+            if i < 5:
+                update(folder, op, b"ok 2\n")
+                Wire((folder / IMAGE).read_bytes(), new)
+
+        folder = clone()
+        (folder / "fail-sync").touch()
+        self.ir = instrumented
+        try:
+            update(folder, op, b"error uncertain 5 0\n")
+        finally:
+            self.ir = original
+        Wire((folder / IMAGE).read_bytes(), new)
+        update(folder, op, b"error stale 2 0\n")
+
+        folder = clone()
+        with self.writer(src, folder) as a, self.writer(src, folder) as b:
+            for proc, byte in [(a, "41"), (b, "42")]:
+                proc.stdin.write(f"update 1\nwrite a 0 {byte}\n".encode())
+                proc.stdin.close()
+            for proc in (a, b):
+                assert proc.wait(timeout=120) == 0
+            replies = [a.stdout.read(), b.stdout.read()]
+            assert sorted(replies) == [b"error stale 2 0\n", b"ok 2\n"]
+        winner = replies.index(b"ok 2\n")
+        new.live.data[1] = [b"A", b"B"][winner]
+        self.verify_roots(folder, new)
+        self.results += 2
+        self.completed = 8
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

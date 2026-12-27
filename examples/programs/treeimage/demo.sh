@@ -63,4 +63,6 @@ echo untar | treeimage "$work/exchange" "$work/imported"
 echo get d/b | treeimage "$work/imported" "$work/out" > "$work/member"
 echo at before get a | treeimage "$work/sparse" "$work/out" > "$work/original"
 cmp "$work/member" "$work/original"
-printf '%s\n' "$work"
+test "$(printf 'update 1\nwrite a 0 51\n' | treeimage "$work/src" "$work/imported")" = "ok 2"
+test "$(echo get d/b 0 1 | treeimage "$work/imported" "$work/out")" = Q
+printf "%s\n" "$work"
