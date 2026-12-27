@@ -385,3 +385,8 @@ sparse_indices horizontal
 sparse_indices tiny
 sparse_indices short
 sparse_indices color
+race_recovery killed
+race_recovery blocked
+race_recovery cleanup
+race_recovery retry
+race_recovery foreign

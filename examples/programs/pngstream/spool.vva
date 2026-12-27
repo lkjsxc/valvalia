@@ -79,3 +79,17 @@ pub fn export(root: &mut Directory, name: &str, data: &[u8]) -> Result<(), Error
     }
     Ok(())
 }
+
+/// Only the owner of an idle slot may discard it. Sync even when a
+/// previous cleanup removed the name but its sync result was lost.
+pub fn cleanup(root: &mut Directory, name: &str) -> Result<(), Error> {
+    if let Err(errno) = root.remove(name) {
+        if errno != 2 {
+            return Err(fail("cleanup.remove", errno as usize));
+        }
+    }
+    if root.sync().is_err() {
+        return Err(fail("cleanup.sync", 0));
+    }
+    Ok(())
+}

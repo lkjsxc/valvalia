@@ -1430,7 +1430,7 @@ def spool(run):
         yield "stdout failure after publication begins"
 
 
-def export_barrier(cmd, work, jobs, interrupt):
+def export_barrier(cmd, work, jobs, interrupt, selection=()):
     import fcntl
     import signal
     import time
@@ -1439,7 +1439,7 @@ def export_barrier(cmd, work, jobs, interrupt):
         fcntl.flock(gate, fcntl.LOCK_EX)
         try:
             for slot, png in jobs:
-                child = subprocess.Popen([*cmd, "export", slot, "131", "270336", "270336"],
+                child = subprocess.Popen([*cmd, "export", slot, "131", "270336", "270336", *selection],
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, start_new_session=True)
                 children.append(child)
@@ -1456,11 +1456,11 @@ def export_barrier(cmd, work, jobs, interrupt):
                         raise TimeoutError(marker)
                     time.sleep(.025)
                 marker.unlink()
-            if interrupt:
-                for child in children:
+            for (slot, _), child in zip(jobs, children):
+                if interrupt is True or interrupt == slot:
                     os.killpg(child.pid, signal.SIGKILL)
-                for child in children:
                     assert child.wait(timeout=10) == -signal.SIGKILL
+            if interrupt is True:
                 return []
             assert not (work/"image.png").exists()
             fcntl.flock(gate, fcntl.LOCK_UN)
@@ -2115,6 +2115,41 @@ def sparse_indices(run):
         yield "color"
 
 
+def race_recovery(run):
+    import signal
+    anchor = 'if let Err(errno) = root.rename_new(name, "image.png")'
+    barrier = '''root.create_private(&format!("{}.ready", name)).unwrap();
+    root.open_regular("gate").unwrap().lock_wait().unwrap();
+    '''
+    selection = ["crop", "1", "0", "2", "1"]
+    images, answers = [], []
+    for raw in [b"abcd", b"wxyz"]:
+        images.append(source(4, 1, 0, 8, b"\0"+raw))
+        answers.append(SIGNATURE + header(2, 1, 0) + chunk(b"IDAT", stored(b"\0"+raw[1:3])) + chunk(b"IEND"))
+    with stage_fixture(run, ("spool.vva", anchor, barrier+anchor)) as (cmd, work):
+        results = export_barrier(cmd, work, list(zip("ab", images)), "a", selection)
+        assert results == [(-signal.SIGKILL, b"", b""), (0, b"", b"")], results
+        dest, part = work/"image.png", work/"a.part"
+        assert dest.read_bytes() == answers[1] and part.read_bytes() == answers[0]
+        assert not (work/"b.part").exists()
+        yield "killed"
+        clean = stage_command(run, work)
+        args = ["export", "a", 4, 80, 80, *selection]
+        staged(clean, args, images[0], "stage.create 0")
+        assert part.read_bytes() == answers[0] and dest.read_bytes() == answers[1]
+        yield "blocked"
+        for _ in range(2):
+            assert staged(clean, ["cleanup", "a"], b"") == b""
+            assert not part.exists() and dest.read_bytes() == answers[1]
+        yield "cleanup"
+        staged(clean, args, images[0], "export.rename 17")
+        assert not part.exists() and dest.read_bytes() == answers[1]
+        yield "retry"
+        staged(clean, ["cleanup", "image.png"], b"", "export.slot 1")
+        assert dest.read_bytes() == answers[1]
+        yield "foreign"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2159,7 +2194,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (shared_rows, 2),
           (sealed_crop, 3),
           (sample_end, 2),
-          (sparse_indices, 5)]
+          (sparse_indices, 5),
+          (race_recovery, 5)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

@@ -449,3 +449,11 @@ exact optional tRNS payload, and emits Adam7 with zero row padding.
 Empty passes have no filter byte. Other colors report indices.color.
 Both byte budgets include palette framing. The result can be reopened
 as indexed data without assigning new indices to duplicate colors.
+
+Stage 38 adds cleanup a (or b) to stage.vva with the usual grants.
+Use it only with exclusive control of that idle slot, after its writer
+has exited. It removes just the private name and syncs the directory
+even on a repeated request. Retry cleanup.sync after regaining exclusive
+control. An existing image.png always remains in place. The test kills
+one ready crop writer while both wait before rename, checks both files,
+then exercises cleanup and no-replace retry in fresh processes.

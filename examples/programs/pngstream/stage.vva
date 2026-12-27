@@ -169,16 +169,19 @@ fn render(checked: validation::Validated, shape: raw::Layout, format: encode::Pl
     encode::file(shape, &rows, format)
 }
 
+fn slot(value: &[u8]) -> Result<&'static str, Error> {
+    if value == b"a" { return Ok("a.part"); }
+    if value == b"b" { return Ok("b.part"); }
+    Err(fail("export.slot", 1))
+}
+
 fn run(args: &[Vec<u8>], input: &mut Stdin, root: &mut Directory,
        out: &mut Stdout) -> Result<(), Error> {
+    if args.len() == 2 && args[0].as_slice() == b"cleanup" {
+        return spool::cleanup(root, slot(&args[1])?);
+    }
     if (args.len() == 5 || args.len() == 10 || args.len() == 14) && args[0].as_slice() == b"export" {
-        let name = if args[1].as_slice() == b"a" {
-            "a.part"
-        } else if args[1].as_slice() == b"b" {
-            "b.part"
-        } else {
-            return Err(fail("export.slot", 1));
-        };
+        let name = slot(&args[1])?;
         let data = prepare(&args[2..], input)?;
         return spool::export(root, name, &data);
     }
