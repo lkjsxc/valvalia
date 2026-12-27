@@ -41,7 +41,7 @@ def compare(got, want):
     assert len(got) == len(want), (len(got), len(want), got[-3:])
 
 
-def season(through, target, run):
+def season(through, target, run, compiler, emit, engine):
     with TemporaryDirectory(dir=target) as temp:
         root = Path(temp)
         pack = root / "pack"
@@ -83,3 +83,6 @@ def season(through, target, run):
         if through >= 9:
             from history_check import history
             history(run, root)
+        if through >= 10:
+            from audit_check import audit
+            audit(run, root, target, compiler, emit, engine)

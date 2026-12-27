@@ -1,4 +1,5 @@
 mod history;
+mod standings;
 mod storage;
 mod checkpoint;
 mod planner;
@@ -43,6 +44,7 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
 
 fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
     match row[0] {
+        "export" => standings::export(pack, store, row),
         "begin" | "record" | "show" | "audit" => history::command(pack, store, row),
         "plan" | "pause" | "resume" => planner::command(pack, store, row),
         "play" => {

@@ -225,8 +225,9 @@ def brand(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
+    print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
     batch = Batch()
@@ -251,13 +252,17 @@ def main():
 
         if args.through >= 6:
             brand(args.engine)
-        season(args.through, TARGET, invoke)
+        season(args.through, TARGET, invoke, compiler, emit, args.engine)
     if args.through >= 8:
         from duo_check import partners
         partners(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
-          batch.turns, "ticks including 300 strip cases")
+          batch.turns, "ticks including 300 strip cases, complete")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        print("FAILED partial cumulative run", type(error).__name__, str(error)[:500])
+        raise

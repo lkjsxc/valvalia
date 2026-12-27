@@ -63,7 +63,6 @@ def history(run, root):
     compare(run(root, ["record 32 11 - -", "record 33 11 - -"]),
             last.splitlines()[-2:] + ["E record 1 number"])
     assert file.read_bytes() == last.encode()
-    file.write_text(content)
     file.unlink()
     demo = (FIX / "history.txt").read_text().splitlines()
     cases = RUNS[:4] + [RUNS[6], RUNS[7], (44, "7700", "5226")]

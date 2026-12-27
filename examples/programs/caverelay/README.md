@@ -301,3 +301,25 @@ and syncs the directory. An abandoned pending file is ignored and
 replaced on the next write. A final sync failure means the new name may
 already be visible. Stage 9 checks restoration, staging failures, alternate
 runs, terminal priority, score and pack substitution and the history limit.
+
+### Standings
+
+`export data1` rechecks the campaign and creates a new directory
+`data1` under the store. Choose an unused ASCII alphanumeric name starting
+with `data`, up to 24 bytes. Read only completed exports. On failure
+discard the incomplete dataset. The headerless `missions.csv` contains
+ID, name, prerequisite, objective and budget. `attempts.csv` contains
+attempt ID, mission, status, deliveries, ticks and energy. Only name is
+text. The last published file is Row Query's typed `schema`.
+
+The stage 10 [integration check](audit_check.py) needs local Git object
+`f0d4145a9baacc1a90f8d456ef95d53c929040bb` and tar. It extracts Row
+Query and its notices under target, runs that revision on the selected
+engine with `--grant tables="$store" --grant input --grant out --grant
+threads=2` and compares ordered results with in-memory SQLite. To
+inspect the count of attempts including unplayed missions, send this
+tab-separated line to Row Query after export.
+
+```text
+data1	split-hash	SELECT m.id AS mid, COUNT(a.id) AS plays FROM missions m LEFT JOIN attempts a ON m.id=a.mission GROUP BY m.id ORDER BY mid
+```
