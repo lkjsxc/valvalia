@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0606"}
+enum Plain { First, Second }
+pub fn probe() -> usize { let plain = Plain::Second; let view = &plain; view as usize }
