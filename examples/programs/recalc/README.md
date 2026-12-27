@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
 ```
 
 ## Records and cells
@@ -368,3 +368,19 @@ delivery order. Merge by key. For both paths validate key, amount and
 note before each addition. Report the first bad row, including an earlier
 overflow in either arm. Threads widths 1 and 2 authorize the tested
 schedules. No overlap measurement or worker messages are required.
+
+## Ledger files
+
+`LEDGER,deliveries.csv` opens a regular file by basename under root.
+The [reader](ledger.vva) accepts up to 65,536 UTF-8 bytes and 160
+headerless rows of SKU, nullable signed i64 quantity and optional note.
+Use LF or CRLF, optional final terminator, doubled quotes and whole-field
+quoting for embedded commas, quotes and newlines. Empty notes and amounts
+are blank. SKUs are always text. In the one-line workbook projection
+double each backslash and encode CR and LF as literal `\r` and `\n`.
+The 1,024-byte field bound includes the leading text marker and escapes.
+The 320-cell workbook limit and the 128-row audit and grouping limits
+still apply. On success each OFFSET gives the one-based row and half-open
+byte range including its terminator, followed by OK,0. A malformed record
+returns its byte position or record start without publishing any rows,
+offsets or history changes.

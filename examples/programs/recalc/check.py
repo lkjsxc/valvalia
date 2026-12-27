@@ -1322,10 +1322,55 @@ def paired_summary(ir, engine):
     print(f"{engine} SKU partitions at width 2 agree with serial")
 
 
+def stage21():
+    yield "IMPORT,1\n7\nLEDGER,absent.csv\nCSV,A1\nVERIFY\n", "OK,0\nERR,IO\n7\nOK,0\n"
+
+
+def ledgers(ir, engine):
+    def escape(text):
+        return text.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
+
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        rows = [("猫,2", 3, 'a"b\r\nc'), ("A", -2, r"\n"), ("A", None, "")]
+        rows += [(f"sku{i}", i, "") for i in range(126)]
+        payload = b""
+        offsets = ""
+        for i, row in enumerate(rows, 1):
+            before = len(payload)
+            payload += (line(*row)[:-1] + ("\r\n" if i % 2 else "\n")).encode()
+            offsets += line("OFFSET", i, before, len(payload))
+        (root / "data.csv").write_bytes(payload)
+        (root / "bad.csv").write_bytes(payload + b'last,3,"x')
+        script = ("IMPORT,1\n7\nSET,0,PLAN!A1,=STOCK!A1\nLEDGER,bad.csv\nCSV,PLAN!A1\n"
+                  "VERIFY\nLEDGER,data.csv\nDUMP,A1:C129\nCSV,PLAN!A1\nUNDO,0\nVERIFY\n")
+        answer = "OK,0\nOK,1\n" + line("ERR", "LEDGER", len(payload)+9, "QUOTE") + "7\nOK,1\n"
+        answer += offsets + "OK,0\n"
+        for i, (k, n, note) in enumerate(csv.reader(io.StringIO(payload.decode(), newline="")), 1):
+            answer += line(f"A{i}", "T", escape(k)) + line(f"B{i}", "N" if n else "B", n)
+            answer += line(f"C{i}", "T" if note else "B", escape(note))
+        answer += '""\nERR,NO_UNDO\nOK,0\n'
+        assert_equal(answer, execute(ir, engine, script, root))
+        good = b"x,,\n"*160
+        (root / "max.csv").write_bytes(good)
+        data = "LEDGER,max.csv\n"
+        expected = "".join(line("OFFSET", i+1, 4*i, 4*i+4) for i in range(160)) + "OK,0\n"
+        for i, (bad, code) in enumerate([(good+b"x,,", "LEDGER,640,HEIGHT"),
+                                         (b'""z,,', "LEDGER,2,SEPARATOR"),
+                                         (b"a,1,\nb,no,", "LEDGER,5,NUMBER"),
+                                         (b"a,1,x,2", "LEDGER,6,WIDTH"),
+                                         (b"x"*65537, "LEDGER_SIZE"), (b"\xff", "UTF8")]):
+            (root / str(i)).write_bytes(bad)
+            data += line("LEDGER", i) + "CSV,A160\n"
+            expected += "ERR," + code + "\nx\n"
+        assert_equal(expected, execute(ir, engine, data, root))
+        print(f"{engine} 129 multiline ledger rows, 160/161 boundary, seven atomic refusals")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 21), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 22), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1343,7 +1388,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
@@ -1365,7 +1410,7 @@ def main():
             named_brand(args.engine)
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
                                (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
-                               (20, paired_summary)]:
+                               (20, paired_summary), (21, ledgers)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)
