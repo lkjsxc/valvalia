@@ -131,7 +131,7 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
         if index < graph.order.len() {
             let next = graph.order[index];
             let other = &graph.nodes[next];
-            if !other.inputs.iter().any(|edge| edge.dependency == Some(id)) {
+            if !other.depends(id) {
                 let right = prepare(next, other, src, &mut sources, work, current, &staged, &mut trace)?;
                 let second = Local { spec: other.spec, parts: &right.parts };
                 let (a, b) = if left.cached.is_none() && right.cached.is_none() {

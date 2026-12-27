@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 16
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 17
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -303,3 +303,12 @@ by rule number, count and packet size in bytes (u32 count and one u32
 length per name), then tab-separated names in original order, repeats
 included. A cycle reports the self-edge rule number or zero for a pair.
 A duplicate target, odd group count or invalid rule rejects the batch.
+
+## Order-only prerequisites
+
+After the content inputs, an optional vertical bar introduces 1–64 target
+references. They enter the goal closure, cycle check and dispatch order.
+Their bytes and names stay out of the recipe and cache key. In the
+[policy example](fixtures/policy) a version edit rebuilds tool alone.
+The manifest stores the requested goal set in an owned closure for the
+duration of planning. Repeated roots and order edges schedule a job once.

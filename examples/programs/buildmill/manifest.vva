@@ -7,6 +7,7 @@ pub struct Target {
     pub kind: u8,
     pub separator: Vec<u8>,
     pub inputs: Vec<String>,
+    pub prerequisites: Vec<String>,
 }
 
 pub struct Manifest {
@@ -72,7 +73,20 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
     if kind != 2 && raw != "-" { return Err(syntax("option", line)); }
     let separator = decode(raw, line)?;
     let mut inputs = Vec::new();
+    let mut prerequisites = Vec::new();
+    let mut ordering = false;
     for word in words {
+        if word == "|" && !ordering {
+            ordering = true;
+            continue;
+        }
+        if ordering {
+            if !word.starts_with("@") || !component(&word[1..]) || prerequisites.len() == 64 {
+                return Err(syntax("order-only", line));
+            }
+            prerequisites.push(word[1..].to_string());
+            continue;
+        }
         if inputs.len() == 64 { return Err(syntax("arity", line)); }
         if word.starts_with("@") {
             if kind == 4 { return Err(syntax("fragment", line)); }
@@ -82,12 +96,13 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
         }
         inputs.push(word.to_string());
     }
+    if ordering && prerequisites.is_empty() { return Err(syntax("order-only", line)); }
     if inputs.is_empty() || ((kind == 1 || kind == 4) && inputs.len() != 1) {
         return Err(syntax("arity", line));
     }
     Ok(Target {
         line, name: name.to_string(), output: output.to_string(),
-        kind, separator, inputs,
+        kind, separator, inputs, prerequisites,
     })
 }
 

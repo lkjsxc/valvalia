@@ -81,6 +81,8 @@ def clean(manifest, files):
         name = min(ready)
         needed.remove(name)
         file, kind, option, inputs = targets[name]
+        if "|" in inputs:
+            inputs = inputs[:inputs.index("|")]
         parts = [results[x[1:]] if x.startswith("@") else files[x] for x in inputs]
         if kind == "archive":
             data = b"".join(len(x).to_bytes(2, "little") + x for x in parts)
@@ -577,6 +579,25 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def policies(self):
+        text = (HERE / "fixtures/policy").read_text()
+        self.reset()
+        self.put("document", b"A")
+        self.put("version", b"1")
+        self.run(text)
+        self.put("version", b"2")
+        self.run(text, reasons=dict(content="exact", end="exact", tool="inputs"))
+        self.put("document", b"B")
+        self.run(text, reasons=dict(content="inputs", end="inputs", tool="exact"))
+        only = text.replace("end,end,tool", "end")
+        self.run(only, reasons=dict.fromkeys(["content", "end", "tool"], "exact"), publish=False)
+        self.run(only.replace("version", "version | @end"), error="cycle 0")
+        self.run(only.replace("| @tool @tool", "|"), error="order-only 1")
+        self.run(only.replace("| @tool @tool", "| version"), error="order-only 1")
+        self.run(only.replace("| @tool @tool", "| @other"), error="unknown 1")
+        self.run(only.replace("| @tool @tool", ""), reasons=dict(content="exact", end="exact"))
+        self.reset()
+
     def views(self):
         program = emit(HERE / "depscan.vva", self.root)
         def query(groups, want):
@@ -978,9 +999,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 17))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 18))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -988,6 +1009,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 17:
+                suite.policies()
             if args.through >= 16:
                 suite.views()
             if args.through >= 15:
