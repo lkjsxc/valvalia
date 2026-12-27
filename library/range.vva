@@ -1,7 +1,7 @@
 //! Ordinary range values. Integer iteration uses checked arithmetic.
 use crate::iter::{DoubleEndedIterator, Iterator};
 use crate::Option;
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Bound<T> { Included(T), Excluded(T), Unbounded }
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Range<T> { pub start: T, pub end: T }

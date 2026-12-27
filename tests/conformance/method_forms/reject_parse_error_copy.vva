@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// Rust's ParseIntError is Clone and no Copy.
+use std::num::ParseIntError;
+fn twice<T: Copy>(value: T) -> (T, T) { (value, value) }
+fn both(error: ParseIntError) -> (ParseIntError, ParseIntError) { twice(error) }
+pub fn probe() -> bool { let (a, b) = both("x".parse::<i32>().unwrap_err()); a == b }

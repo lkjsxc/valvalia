@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 5
+// Rust orders no Bound. An implementation of its own would choose another method than Rust.
+use std::ops::Bound;
+fn ordered<T: PartialOrd>(_value: T) -> i32 { 1 }
+pub fn probe() -> i32 { ordered(Bound::Included(1i32)) }
