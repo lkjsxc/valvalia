@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -467,3 +467,18 @@ response together. Peer responses still use the default 131072-byte input
 cap and the inherited ASCII and line limits apply. Supply trusted request
 and response pairs. Match validation checks the bytes at each returned
 span and relies on the peer for pattern semantics and completeness.
+
+### 23. Resumable review
+
+`pause KEY HEAD NAME [INDEX ...]` saves the ordered selection under NAME
+and returns its count. Keep the version and both roots alive, for example
+with `persist` and `resume`. Storage-only `compact` and `gc` are safe.
+`continue KEY NAME` validates the saved review against both current trees
+and applies the selection in one transaction. Version changes, including
+undo, invalidate the review. No pin is implied.
+
+PTR1 contains little-endian u32 document ID, version, base revision, head
+revision and index count, followed by those u32 indices and length-prefixed
+name, base bytes and head bytes. A final little-endian Adler-32 covers all
+preceding bytes. Retaining both texts lets the reader check exact content
+after storage remapping. Review files contain private document content.

@@ -105,7 +105,7 @@ pub fn save(
     publish(dest, words[1], &crate::views::flatten(&rows))
 }
 
-pub fn reopen(dest: &mut Directory, name: &str) -> Result<crate::workspace::Space, Fault> {
+pub fn read_saved(dest: &mut Directory, name: &str) -> Result<Vec<u8>, Fault> {
     if !basename(name) || name == ".piece-pending" { return Err(Fault { reason: "name", at: 1 }); }
     let mut file = match dest.open_regular(name) {
         Ok(file) => file,
@@ -124,5 +124,9 @@ pub fn reopen(dest: &mut Directory, name: &str) -> Result<crate::workspace::Spac
         }
         data.extend_from_slice(&buffer[..n]);
     }
-    crate::archive::decode(&data)
+    Ok(data)
+}
+
+pub fn reopen(dest: &mut Directory, name: &str) -> Result<crate::workspace::Space, Fault> {
+    crate::archive::decode(&read_saved(dest, name)?)
 }

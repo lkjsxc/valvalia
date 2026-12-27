@@ -17,12 +17,12 @@ fn slot(id: usize) -> &'static str { if id % 2 == 1 { FIRST } else { SECOND } }
 
 fn corrupt(at: usize) -> Fault { Fault { reason: "generation", at } }
 
-fn field(data: &[u8], i: usize) -> usize {
+pub fn field(data: &[u8], i: usize) -> usize {
     u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize
 }
 
 // Adler-32 detects accidental damage. The directory is private and trusted.
-fn checksum(bytes: &[u8]) -> u32 {
+pub fn checksum(bytes: &[u8]) -> u32 {
     let mut a = 1u32;
     let mut b = 0u32;
     for byte in bytes {

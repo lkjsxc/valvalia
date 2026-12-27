@@ -634,3 +634,35 @@ def search(suite, tree):
         for i in (1, 2):
             assert (out / f"file{i}").read_bytes() == after[i]
         print(suite.engine, REV, "two files, three peer calls, stale second input, atomic refresh and undo")
+
+
+def resume_review(suite, tree):
+    import struct
+    import zlib
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        src, dest = Path(folder) / "src", Path(folder) / "dest"
+        src.mkdir()
+        dest.mkdir()
+        before, after = b"A\nB\nC", b"X\nB\nY"
+        (src / "a").write_bytes(b"A\nB\n!")
+        prefix = ["workspace/1", "open a", "do 1 0 edit 4 5 x43", "do 1 1 edit 0 1 x51", "do 1 2 undo",
+                  "do 1 3 prune 2", "do 1 4 edit 0 5 " + encoded(after), "do 1 5 undo"]
+        replies = ["ok 1", "ok 5", "ok 5", "ok 1", "ok 1", "ok 5", "ok 1"]
+        suite.run(src, dest, script(prefix + ["pause 1 6 3 refused 1 0", "pause 1 6 3 review 1",
+                  "do 1 6 compact", "do 1 6 gc", "persist work"]),
+                  replies + ["err pause hunk 0", "ok 1", "ok 1", "ok 2 5 3", "ok 1"])
+        assert not (dest / "refused").exists()
+        wire = (dest / "review").read_bytes()
+        data = b"PTR1" + struct.pack("<6I", 1, 6, 1, 3, 1, 1)
+        for part in (b"a", before, after):
+            data += struct.pack("<I", len(part)) + part
+        assert wire == data + struct.pack("<I", zlib.adler32(data))
+        changed = data.replace(after, b"Z\nB\nY")
+        (dest / "bad").write_bytes(changed + wire[-4:])
+        (dest / "foreign").write_bytes(changed + struct.pack("<I", zlib.adler32(changed)))
+        suite.run(src, dest, script(["workspace/1", "resume work", "continue 1 6 bad", "continue 1 6 foreign",
+                  "continue 1 6 review", "do 1 7 export", "do 1 7 undo", "continue 1 8 review",
+                  "do 1 8 export", "do 1 8 redo 3", "do 1 9 export"]),
+                  ["ok 1", "err continue ticket 0", "err continue ticket 24", "ok 5",
+                   "ok " + encoded(b"A\nB\nY"), "ok 1", "err continue ticket 4",
+                   "ok " + encoded(before), "ok 3", "ok " + encoded(after)])
