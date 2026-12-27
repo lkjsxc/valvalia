@@ -104,6 +104,12 @@ The test compares the linked unit executable, whole native executable and
 whole interpreter against a hand-checked expected report, then verifies an
 observable core-only edit, its certificate, and rejection of widened authority.
 
+## micrograd
+
+[Differentiate a shared expression and update a small neural network](micrograd/README.md).
+The check shows which lost gradients a linear value catches and which need
+a numerical comparison.
+
 ## Llama-2 inference
 
 [`llama`](llama/units.vva) runs llama2.c version-0 checkpoints and their

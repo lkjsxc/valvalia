@@ -1,0 +1,129 @@
+//! The two upstream tests, shared operands and one training step. See LICENSE.
+mod engine;
+mod nn;
+use engine::Tape;
+use nn::Mlp;
+
+fn sanity(out: &mut Stdout) {
+    let mut t = Tape::new();
+    let x = t.value(-4.0);
+    let two = t.value(2.0);
+    let twice = t.mul(two, x);
+    let sum = t.add(twice, two);
+    let z = t.add(sum, x);
+    let r = t.relu(z);
+    let zx = t.mul(z, x);
+    let q = t.add(r, zx);
+    let square = t.mul(z, z);
+    let h = t.relu(square);
+    let hq = t.add(h, q);
+    let qx = t.mul(q, x);
+    let y = t.add(hq, qx);
+    t.backward(y);
+    out.write(format!("sanity {} {}\n", t.data(y), t.grad(x)).as_bytes());
+}
+
+fn more(out: &mut Stdout) {
+    let mut t = Tape::new();
+    let a = t.value(-4.0);
+    let b = t.value(2.0);
+    let one = t.value(1.0);
+    let two = t.value(2.0);
+    let three = t.value(3.0);
+    let ten = t.value(10.0);
+    let mut c = t.add(a, b);
+    let ab = t.mul(a, b);
+    let cube = t.pow(b, 3.0);
+    let mut d = t.add(ab, cube);
+
+    let plus_one = t.add(c, one);
+    c = t.add(c, plus_one);
+    let sum = t.add(one, c);
+    let term = t.sub(sum, a);
+    c = t.add(c, term);
+
+    let twice = t.mul(d, two);
+    let sum = t.add(b, a);
+    let r = t.relu(sum);
+    let term = t.add(twice, r);
+    d = t.add(d, term);
+    let triple = t.mul(three, d);
+    let diff = t.sub(b, a);
+    let r = t.relu(diff);
+    let term = t.add(triple, r);
+    d = t.add(d, term);
+
+    let e = t.sub(c, d);
+    let f = t.pow(e, 2.0);
+    let half = t.div(f, two);
+    let ratio = t.div(ten, f);
+    let g = t.add(half, ratio);
+    t.backward(g);
+    out.write(format!("more {} {} {}\n", t.data(g), t.grad(a), t.grad(b)).as_bytes());
+}
+
+fn shared(out: &mut Stdout) {
+    let mut t = Tape::new();
+    let x = t.value(3.0);
+    let square = t.mul(x, x);
+    let y = t.add(square, x);
+    t.backward(y);
+    out.write(format!("shared {} {}\n", t.data(y), t.grad(x)).as_bytes());
+    t.zero_grad(x);
+    let next = t.add(x, x);
+    t.backward(next);
+    out.write(format!("reuse {} {}\n", t.data(next), t.grad(x)).as_bytes());
+}
+
+fn diamond(out: &mut Stdout) {
+    let mut t = Tape::new();
+    let x = t.value(2.0);
+    let z = t.mul(x, x);
+    let three = t.value(3.0);
+    let left = t.mul(z, three);
+    let right = t.pow(z, 2.0);
+    let y = t.add(left, right);
+    t.backward(y);
+    out.write(format!("diamond {} {} {}\n", t.data(y), t.grad(z), t.grad(x)).as_bytes());
+}
+
+fn show(out: &mut Stdout, label: &str, net: &Mlp, t: &Tape, gradients: bool) {
+    out.write(label.as_bytes());
+    for &p in net.parameters() {
+        let value = if gradients { t.grad(p) } else { t.data(p) };
+        out.write(format!(" {value}").as_bytes());
+    }
+    out.write(b"\n");
+}
+
+fn train(out: &mut Stdout) {
+    let mut t = Tape::new();
+    let init = [0.5, -0.25, 0.25, -0.5, 0.25, 0.0, -0.75, 0.5, 0.125];
+    let net = Mlp::new(&mut t, 2usize, &[2usize, 1usize], &init);
+    let x = t.value(2.0);
+    let z = t.value(-1.0);
+    let y = net.forward(&mut t, vec![x, z])[0usize];
+    let target = t.value(0.5);
+    let error = t.sub(y, target);
+    let loss = t.pow(error, 2.0);
+    t.backward(loss);
+    out.write(format!("forward {} {}\n", t.data(y), t.data(loss)).as_bytes());
+    show(out, "grad", &net, &t, true);
+    for &p in net.parameters() {
+        let updated = t.data(p) - 0.125 * t.grad(p);
+        t.set_data(p, updated);
+    }
+    show(out, "updated", &net, &t, false);
+    net.zero_grad(&mut t);
+    show(out, "zero", &net, &t, true);
+    let next = net.forward(&mut t, vec![x, z])[0usize];
+    out.write(format!("next {}\n", t.data(next)).as_bytes());
+}
+
+pub fn main(mut out: Stdout) {
+    sanity(&mut out);
+    more(&mut out);
+    shared(&mut out);
+    diamond(&mut out);
+    train(&mut out);
+}

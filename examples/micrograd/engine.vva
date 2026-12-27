@@ -1,0 +1,137 @@
+//! Translation of micrograd/engine.py. See LICENSE.
+use std::arena::{Arena, Handle};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Kind;
+pub type Value = Handle<Kind>;
+
+#[derive(Clone, Copy)]
+enum Op {
+    Leaf,
+    Add(Value, Value),
+    Mul(Value, Value),
+    Pow(Value, f64),
+    Relu(Value),
+}
+
+struct Node {
+    op: Op,
+    data: f64,
+    grad: f64,
+    active: bool,
+}
+
+pub struct Tape {
+    nodes: Arena<Node, Kind>,
+    order: Vec<Value>,
+}
+
+struct Change(Value, f64);
+linear struct Pending { change: Change }
+
+impl Pending {
+    fn new(id: Value, delta: f64) -> Pending {
+        Pending { change: Change(id, delta) }
+    }
+    fn accumulate(self, tape: &mut Tape) {
+        let Change(id, delta) = self.change;
+        let node = tape.nodes.get_mut(&id).unwrap();
+        node.grad += delta;
+        node.active = true;
+    }
+}
+
+impl Tape {
+    pub fn new() -> Tape {
+        Tape { nodes: Arena::new(), order: Vec::new() }
+    }
+
+    fn record(&mut self, op: Op, data: f64) -> Value {
+        let id = self.nodes.insert(Node { op, data, grad: 0.0, active: false });
+        self.order.push(id);
+        id
+    }
+
+    pub fn value(&mut self, data: f64) -> Value { self.record(Op::Leaf, data) }
+    pub fn data(&self, id: Value) -> f64 { self.nodes.get(&id).unwrap().data }
+    pub fn grad(&self, id: Value) -> f64 { self.nodes.get(&id).unwrap().grad }
+    pub fn set_data(&mut self, id: Value, data: f64) {
+        self.nodes.get_mut(&id).unwrap().data = data;
+    }
+    pub fn zero_grad(&mut self, id: Value) {
+        self.nodes.get_mut(&id).unwrap().grad = 0.0;
+    }
+
+    pub fn add(&mut self, a: Value, b: Value) -> Value {
+        let data = self.data(a) + self.data(b);
+        self.record(Op::Add(a, b), data)
+    }
+    pub fn mul(&mut self, a: Value, b: Value) -> Value {
+        let data = self.data(a) * self.data(b);
+        self.record(Op::Mul(a, b), data)
+    }
+    pub fn pow(&mut self, a: Value, exponent: f64) -> Value {
+        let data = self.data(a).powf(exponent);
+        self.record(Op::Pow(a, exponent), data)
+    }
+    pub fn relu(&mut self, a: Value) -> Value {
+        let x = self.data(a);
+        self.record(Op::Relu(a), if x < 0.0 { 0.0 } else { x })
+    }
+    pub fn neg(&mut self, a: Value) -> Value {
+        let minus_one = self.value(-1.0);
+        self.mul(a, minus_one)
+    }
+    pub fn sub(&mut self, a: Value, b: Value) -> Value {
+        let negative = self.neg(b);
+        self.add(a, negative)
+    }
+    pub fn div(&mut self, a: Value, b: Value) -> Value {
+        let inverse = self.pow(b, -1.0);
+        self.mul(a, inverse)
+    }
+
+    fn binary(&mut self, a: Value, da: f64, b: Value, db: f64) {
+        let left = Pending::new(a, da);
+        let right = Pending::new(b, db);
+        left.accumulate(self);
+        right.accumulate(self);
+    }
+
+    fn pullback(&mut self, op: Op, data: f64, grad: f64) {
+        match op {
+            Op::Leaf => {}
+            Op::Add(a, b) => self.binary(a, grad, b, grad),
+            Op::Mul(a, b) => {
+                let da = self.data(b) * grad;
+                let db = self.data(a) * grad;
+                self.binary(a, da, b, db);
+            }
+            Op::Pow(a, exponent) => {
+                let da = exponent * self.data(a).powf(exponent - 1.0) * grad;
+                Pending::new(a, da).accumulate(self);
+            }
+            Op::Relu(a) => {
+                let da = if data > 0.0 { grad } else { 0.0 };
+                Pending::new(a, da).accumulate(self);
+            }
+        }
+    }
+
+    pub fn backward(&mut self, root: Value) {
+        let start = self.nodes.get_mut(&root).unwrap();
+        start.grad = 1.0;
+        start.active = true;
+        // Every operand precedes its users. Visit only the root's ancestors,
+        // even if an earlier backward pass left gradients on other nodes.
+        for i in (0usize..self.order.len()).rev() {
+            let id = self.order[i];
+            let node = self.nodes.get_mut(&id).unwrap();
+            if node.active {
+                node.active = false;
+                let (op, data, grad) = (node.op, node.data, node.grad);
+                self.pullback(op, data, grad);
+            }
+        }
+    }
+}
