@@ -1154,7 +1154,10 @@ guard or a borrow longer than its text suggests. Traps bypass all cleanup.
 A jump leaves the scopes from the inside out: first the temporaries of the statement, then
 those that a `let` extends, then the locals of the block. A reference inside a tuple ends
 with its last use, also where another field of the tuple is dropped later. If that other
-field holds a view too, what it points into stays borrowed until the drop.
+field holds a view too, what it points into stays borrowed until the drop. This follows what
+each field can point into, not a type written for the local: after `let p: P = (guard, &n)` with
+`type P<'a> = (Guard<'a>, &'a u64)`, `n` may change once `p.1` is no longer used, where Rust
+refuses (E0506). The result of a call follows the lifetimes in the signature.
 [Cases](../tests/conformance/temporary_scopes/).
 
 Two orders still differ from Rust's. When a jump leaves an unfinished tuple, array or call,

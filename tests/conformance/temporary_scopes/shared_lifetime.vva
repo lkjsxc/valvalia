@@ -1,0 +1,16 @@
+// expect: value 561
+// Rust refuses this one (E0506): the type written for p gives both fields one lifetime. The
+// destructor cannot reach v, so v may change after the last use of p.1.
+use std::cell::Cell;
+struct N<'b>(u64, &'b Cell<u64>);
+impl Drop for N<'_> { fn drop(&mut self) { log(self.1, self.0); } }
+fn log(l: &Cell<u64>, d: u64) { l.set(l.get() * 10 + d); }
+type Same<'a> = (N<'a>, &'a u64);
+fn run(l: &Cell<u64>) {
+    let mut v = 5u64;
+    let p: Same = (N(1, l), &v);
+    log(l, *p.1);
+    v += 1;
+    log(l, v);
+}
+pub fn probe() -> u64 { let l = Cell::new(0u64); run(&l); l.get() }
