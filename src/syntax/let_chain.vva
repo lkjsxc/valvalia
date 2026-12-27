@@ -48,7 +48,7 @@ impl Parser {
         }
     }
 
-    fn chain_block(&mut self, statements: Vec<Stmt>, tail: Option<ExprId>, span: Span) -> BlockId {
+    pub(super) fn chain_block(&mut self, statements: Vec<Stmt>, tail: Option<ExprId>, span: Span) -> BlockId {
         let id = self.program.blocks.len();
         let span = self.finish_span(span);
         self.program.blocks.push(Block { scope: self.scope, parent: self.block, statements, tail, span });
