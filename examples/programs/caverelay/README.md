@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 39` with `--stage N`. Each stage includes the three frozen
+replace `--through 40` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 39
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 40
 done
 ```
 
@@ -686,3 +686,12 @@ changing the score. On actual storage loss before directory sync either
 complete image may survive. If the old one survives, use its next free
 slot. After a sync error reopen and retry before relying on the reply.
 The separate loss model in stage 20 covers disappearing names and bytes.
+
+### Borrowed recordings
+
+The [selection fixture](fixtures/pick.vva) expects canonical campaign
+bytes from a successful recovery. Stage 40 gives it three winning rows
+and queries four source keys in a different order. The index drops before
+either track is read. The outer loop and inferred inner collect allow the
+data to outlive the plan. The check separately tries a nested map, a named
+collect argument and a premature drop of the data owner.

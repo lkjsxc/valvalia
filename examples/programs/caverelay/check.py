@@ -258,6 +258,7 @@ CASES = {
     37: ("award",),
     38: ("origins",),
     39: ("lost_reply",),
+    40: ("views",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -277,7 +278,7 @@ def selection():
         partners history audit edits challenges full_season races journal slices policies duet
         segments writers recovery exchange league brackets transfers""".split()
     continuation = """selection sync_errors interrupted_delivery ranked_pages roster expansion
-        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award origins lost_reply""".split()
+        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award origins lost_reply views""".split()
     inventory = SAMPLE + tuple(legacy + continuation)
     account(inventory, selected(max(CASES), True))
     assert list(CASES) == list(range(1, max(CASES) + 1))
@@ -387,6 +388,9 @@ def execute(stage, name, engine):
     elif name == "lost_reply":
         from transfer_check import lost_reply
         lost_reply(*common, invoke)
+    elif name == "views":
+        from view_check import views
+        views(*common, invoke)
     elif name == "selection":
         selection()
     else:

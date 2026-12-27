@@ -1,0 +1,28 @@
+// Plan on the recovered, canonical record lines, retaining only byte offsets.
+pub fn plan(text: &str, keys: &[(usize, usize)]) -> Vec<Vec<(usize, usize)>> {
+    let mut rows = Vec::new();
+    for key in keys {
+        let mut offset = 0;
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() == 24 && fields[0] == "record" && fields[21] == "source"
+                && fields[22].parse::<usize>().unwrap() == key.0
+                && fields[23].parse::<usize>().unwrap() == key.1 {
+                let a = offset + 9 + fields[1].len() + fields[2].len();
+                let b = a + fields[3].len() + 1;
+                rows.push(vec![(a, b - 1), (b, b + fields[4].len())]);
+            }
+            offset += line.len() + 1;
+        }
+    }
+    rows
+}
+
+pub fn select<'a>(data: &'a [u8], plan: &[Vec<(usize, usize)>]) -> Vec<Vec<&'a [u8]>> {
+    let mut result = Vec::new();
+    for row in plan {
+        let tracks: Vec<&'a [u8]> = row.iter().map(|p| &data[p.0..p.1]).collect();
+        result.push(tracks);
+    }
+    result
+}
