@@ -384,7 +384,7 @@ def barriers(root):
     return emit(scratch)
 
 
-def interrupt(suite, ir, src, dest, cut):
+def interrupt(suite, ir, src, dest, cut, command="accept " + REVIEW):
     import os
     import signal
     import subprocess
@@ -396,7 +396,7 @@ def interrupt(suite, ir, src, dest, cut):
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           start_new_session=True) as proc:
         try:
-            proc.stdin.write(script(["workspace/1", "recover", "accept " + REVIEW, "checkpoint"]))
+            proc.stdin.write(script(["workspace/1", "recover", command, "checkpoint"]))
             proc.stdin.close()
             deadline = time.monotonic() + 60
             while not (dest / "ready").exists():

@@ -630,3 +630,10 @@ private read and destination directories, stdin, stdout and one thread.
 p=examples/programs/piecetext
 nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --stage 41
 ```
+
+Checkpoint 42 interrupts a private process on both sides of generation
+rename. It reopens and accepts only from the old generation. The same
+proposal on the new generation is stale. Undo changes each text separately
+and keeps the swapped names, even after a third checkpoint and reopen.
+The process barriers and separate loss model use the assumptions under
+Checked generations.

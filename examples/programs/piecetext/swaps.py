@@ -150,3 +150,80 @@ def plan(suite, tree):
         print(suite.engine, "disjoint passed, swap duplicated alpha", got)
     else:
         raise AssertionError("sequential overwrite escaped")
+
+
+def image(f, names, raw, serial):
+    docs = {}
+    for name, i in names.items():
+        doc = f.docs[i]
+        rows = [(0, OLD[i], [])]
+        if i != 3:
+            rows.append((0, NEW[i], []))
+            if serial >= 2:
+                rows.append((0, NEW[i], []))
+        docs[name.encode()] = (i, f.version[i], doc.current, rows, [])
+    assert decode_generation(raw) == (serial, docs)
+
+
+def resume(f, serial, names):
+    f.commands = ["workspace/1"]
+    f.expected = []
+    f.check("recover", serial)
+    observe(f, names)
+
+
+def recover(suite, tree):
+    from continuation import barriers, interrupt
+    from review import loss_states
+    import copy
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        src, dest = root/"src", root/"base"
+        src.mkdir()
+        dest.mkdir()
+        old = setup(tree, src)
+        old.check("moveoffer2 " + args(SWAP), 2)
+        old.check("checkpoint", 1)
+        suite.run(src, dest, script(old.commands), old.expected)
+        check_wire(dest/"review.json", SWAP, OLD, NEW)
+        first = (dest/".pt-odd").read_bytes()
+        image(old, NAMES, first, 1)
+        new = copy.deepcopy(old)
+        accepted(new, SWAP)
+        names = names_after(SWAP)
+        command = "accept2 " + args(SWAP)
+        ir = barriers(root)
+        for cut in ("before", "after"):
+            out = root/cut
+            shutil.copytree(dest, out)
+            interrupt(suite, ir, src, out, cut, command)
+            after = cut == "after"
+            assert (out/".pt-odd").read_bytes() == first
+            assert (out/".pt-even").exists() == after
+            second = (out/(".pt-even" if after else ".pt-staging")).read_bytes()
+            image(new, names, second, 2)
+            assert loss_states("rename" if after else "file", first, second) == (
+                {1, 2} if after else {1})
+            f = copy.deepcopy(new if after else old)
+            resume(f, 2 if after else 1, names if after else NAMES)
+            if not after:
+                accepted(f, SWAP)
+                f.check("checkpoint", 2)
+            f.check(command, "accept2 version 2", True)
+            observe(f, names)
+            suite.run(src, out, script(f.commands), f.expected, retired=(".pt-staging",))
+            assert not (out/".pt-staging").exists()
+            image(f, names, (out/".pt-even").read_bytes(), 2)
+            resume(f, 2, names)
+            f.check(command, "accept2 version 2", True)
+            observe(f, names)
+            for i in (1, 2):
+                f.docs[i].travel()
+                f.update(i)
+                observe(f, names)
+            f.check("checkpoint", 3)
+            suite.run(src, out, script(f.commands), f.expected, retired=(".pt-odd",))
+            image(f, names, (out/".pt-odd").read_bytes(), 3)
+            resume(f, 3, names)
+            suite.run(src, out, script(f.commands), f.expected)
+        print(suite.engine, "both SIGKILL cuts, replay once, stale retry and persistent undo")
