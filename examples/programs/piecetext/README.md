@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -454,3 +454,16 @@ Overlapping lines or shared starts refuse. Earlier remote insertions and
 deletions shift the destination. Success adopts the newest tree and makes
 one undoable edit on it, returning that generation number. Checkpoint again
 to publish. Another intervening writer can still make that save stale.
+
+### 22. Two-file search transaction
+
+Create each request with `find` and run the pinned Span Grep as above.
+Put the original requests and corresponding peer responses under the
+source grant. `matches2 xREPLACEMENT KEY REQUEST RESPONSE KEY REQUEST RESPONSE`
+checks both versions, the full original inputs, ordered match records and
+the final aggregate size. The reply is the total live byte count. Each
+changed file gets one undo step. On a stale input refresh its request and
+response together. Peer responses still use the default 131072-byte input
+cap and the inherited ASCII and line limits apply. Supply trusted request
+and response pairs. Match validation checks the bytes at each returned
+span and relies on the peer for pattern semantics and completeness.

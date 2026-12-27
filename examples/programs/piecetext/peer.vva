@@ -121,8 +121,36 @@ impl Matches {
 
 pub fn replace(doc: &mut Document, source: &mut ReadDirectory, w: &[&str]) -> Result<String, Fault> {
     let replacement = literal::decode(w, 3)?;
+    let edits = plan(doc, source, w[4], &replacement, None)?;
+    let count = edits.len();
+    if count > 0 {
+        doc.history.transaction(&mut doc.store, edits)?;
+        doc.version += 1;
+    }
+    Ok(count.to_string())
+}
+
+fn plan(doc: &Document, source: &mut ReadDirectory, response: &str, replacement: &[u8],
+        request: Option<&str>) -> Result<Vec<Edit>, Fault> {
     let log = freeze(doc)?;
-    let chunks = match files::load(source, w[4]) {
+    if let Some(name) = request {
+        let parts = match files::load_bounded(source, name, doc.store.limit + 262) {
+            Ok(data) => data,
+            Err(reason) => return Err(Fault { reason, at: doc.id }),
+        };
+        let mut wire = Vec::new();
+        for part in &parts { wire.extend_from_slice(part); }
+        let mut start = 5;
+        while start < wire.len() && wire[start] != 10 {
+            if wire[start] < 32 || wire[start] > 126 { return Err(malformed(0)); }
+            start += 1;
+        }
+        if !wire.starts_with(b"find\n") || start == 5 || start > 261 || start >= wire.len() ||
+            &wire[start + 1..] != log.bytes.as_slice() {
+            return Err(Fault { reason: "frozen", at: doc.id });
+        }
+    }
+    let chunks = match files::load(source, response) {
         Ok(data) => data,
         Err(reason) => return Err(Fault { reason, at: 4 }),
     };
@@ -132,7 +160,7 @@ pub fn replace(doc: &mut Document, source: &mut ReadDirectory, w: &[&str]) -> Re
     for chunk in &chunks {
         for b in chunk {
             if *b == 10 {
-                matches.record(doc, &log, row, &record, &replacement)?;
+                matches.record(doc, &log, row, &record, replacement)?;
                 record.clear();
                 row += 1;
             } else {
@@ -142,10 +170,17 @@ pub fn replace(doc: &mut Document, source: &mut ReadDirectory, w: &[&str]) -> Re
         }
     }
     if !matches.done || !record.is_empty() { return Err(malformed(row)); }
-    let count = matches.edits.len();
-    if count > 0 {
-        doc.history.transaction(&mut doc.store, matches.edits)?;
-        doc.version += 1;
+    Ok(matches.edits)
+}
+
+pub fn both(space: &mut crate::workspace::Space, source: &mut ReadDirectory,
+            w: &[&str]) -> Result<String, Fault> {
+    let replacement = literal::decode(w, 1)?;
+    let mut plans = Vec::new();
+    for i in [2usize, 6usize] {
+        let slot = space.slot(crate::protocol::number(w, i)?, crate::protocol::number(w, i + 1)?)?;
+        let edits = plan(&space.docs[slot], source, w[i + 3], &replacement, Some(w[i + 2]))?;
+        plans.push(crate::multi::validated(space, slot, edits)?);
     }
-    Ok(count.to_string())
+    crate::multi::publish(space, plans)
 }

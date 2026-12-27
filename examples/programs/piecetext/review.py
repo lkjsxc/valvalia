@@ -569,3 +569,68 @@ def writers(suite, tree):
                   "do 1 4 export"]), ["ok 4", "ok " + encoded(b"P\nW\nB\nY"), "ok 2",
                   "ok " + encoded(b"X\nW\nB\nY")])
         print(suite.engine, "writer barriers, flock contention, stale bytes, disjoint rebase and conflict")
+
+
+def search(suite, tree):
+    from peer import pinned, REV
+    from check import invoke
+
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        peer = pinned(root)
+        src, out = root / "src", root / "out"
+        src.mkdir()
+        out.mkdir()
+        f = Family(tree, {"a": "K1\r\na\nK2", "b": "K3\nb\nK4\n"})
+        for i, name in enumerate("ab", 1):
+            (src / name).write_bytes(f.files[name].encode())
+            f.open(name)
+            f.docs[i].mark("m", 0, "L", 2, "R")
+            f.update(i)
+
+        def query(i, tag):
+            raw = f.docs[i].text.encode()
+            request = b"find\nK[0-9]\n" + raw
+            # Run the same frozen prefix up to this query, including all
+            # failures on refresh. Each request gets a distinct public name.
+            cmd = f"find {f.key(i)} {encoded(b'K[0-9]')} q{tag}"
+            suite.run(src, out, script(f.commands+[cmd]), f.expected+[f"ok {len(request)}"])
+            wire = (out / f"q{tag}").read_bytes()
+            assert wire == request
+            records = invoke("run", peer, "--engine", suite.engine, "--grant", "input",
+                             "--grant", "out", "--grant", "threads=1", data=wire).encode()
+            expected = []
+            edits = []
+            for hit in re.finditer(rb"K[0-9]", raw):
+                line = raw[:hit.start()].count(b"\n")+1
+                edits.append((*hit.span(), "雪"))
+                expected += [f"S:{line}", f"M:{line}:{hit.start()}:{hit.end()}:{hit[0].decode()}"]
+            assert len(edits) == 2 and records == script(expected + ["C:2"])
+            (src / f"q{tag}").write_bytes(wire)
+            (src / f"r{tag}").write_bytes(records)
+            return edits
+
+        edits = {1: query(1, "a"), 2: query(2, "b")}
+        f.docs[2].batch([(3, 4, "bb")])
+        f.update(2)
+        prefix = "matches2 xe99baa 1 1 qa ra 2 "
+        f.check(prefix + "1 qb rb", "matches2 version 1", True)
+        f.check(prefix + "2 qb rb", "matches2 frozen 2", True)
+        edits[2] = query(2, "c")
+        f.check(prefix + "2 qc rb", "matches2 record 4", True)
+        before = {i: doc.text.encode() for i, doc in f.docs.items()}
+        for i in (1, 2):
+            f.docs[i].batch(edits[i])
+            f.version[i] += 1
+        after = {i: doc.text.encode() for i, doc in f.docs.items()}
+        f.check(prefix + "2 qc rc", sum(map(len, after.values())))
+        for i in (1, 2):
+            f.check(f"do {f.key(i)} save file{i}", len(after[i]))
+            f.docs[i].travel()
+            f.update(i)
+            ranges = [(0, 1, 0, 1), (2, 3, 2, 3)]
+            f.check(f"hunks {f.key(i)} {i+1}", describe(after[i], before[i], ranges))
+        suite.run(src, out, script(f.commands), f.expected)
+        for i in (1, 2):
+            assert (out / f"file{i}").read_bytes() == after[i]
+        print(suite.engine, REV, "two files, three peer calls, stale second input, atomic refresh and undo")

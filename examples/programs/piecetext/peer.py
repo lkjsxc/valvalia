@@ -13,10 +13,7 @@ PEER = "examples/programs/spangrep"
 def check_peer(suite, tree):
     with tempfile.TemporaryDirectory(dir=suite.root) as temp:
         root = Path(temp)
-        archive = subprocess.check_output(
-            ["git", "archive", REV, PEER, "LICENSE", "NOTICE"], timeout=15)
-        subprocess.run(["tar", "-xf", "-", "-C", root], input=archive, timeout=15, check=True)
-        assert (root / "LICENSE").is_file() and (root / "NOTICE").is_file()
+        peer = pinned(root)
         source, dest = root / "source", root / "dest"
         source.mkdir()
         dest.mkdir()
@@ -34,7 +31,7 @@ def check_peer(suite, tree):
         suite.run(source, dest, ("\n".join(script) + "\n").encode(), replies + [f"ok {len(request)}"])
         wire = (dest / "query").read_bytes()
         assert wire == request
-        records = invoke("run", emit(root / PEER), "--engine", suite.engine, "--grant", "input",
+        records = invoke("run", peer, "--engine", suite.engine, "--grant", "input",
                          "--grant", "out", "--grant", "threads=1", data=wire).encode()
         (source / "actual").write_bytes(records)
         oracle = subprocess.check_output(["grep", "-aEnbo", pattern], input=log,
@@ -76,3 +73,11 @@ def check_peer(suite, tree):
         suite.run(source, dest, ("\n".join(prefix) + "\n").encode(), replies)
         assert not (dest / "refused").exists()
         print(suite.engine, REV, "Span Grep and GNU grep", edits)
+
+
+def pinned(root):
+    archive = subprocess.check_output(
+        ["git", "archive", REV, PEER, "LICENSE", "NOTICE"], timeout=15)
+    subprocess.run(["tar", "-xf", "-", "-C", root], input=archive, timeout=15, check=True)
+    assert (root / "LICENSE").is_file() and (root / "NOTICE").is_file()
+    return emit(root / PEER)
