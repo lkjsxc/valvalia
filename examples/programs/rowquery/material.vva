@@ -1,0 +1,77 @@
+//! Store a complete sorted relation, then resume it in fresh processes.
+mod error;
+mod value;
+mod source;
+mod table;
+mod csv;
+mod load;
+mod workbook;
+mod tokens;
+mod parse;
+mod expr;
+mod plan;
+mod bind;
+mod scan;
+mod join;
+mod order;
+mod group;
+mod aggregate;
+mod output;
+mod project;
+mod execute;
+mod parameter;
+mod prepare;
+mod explain;
+
+mod window;
+mod journal;
+use error::{Error, fail};
+
+// Bind the exact request bytes to the expected generation. Keeping one
+// explicit generation here lets an export outlive its source directory.
+fn render(root: &mut ReadDirectory, generation: &str, line: &str) -> Result<String, Error> {
+    let mut fields = line.split('\t');
+    let name = fields.next().unwrap_or("");
+    let Some(catalog) = name.strip_prefix('@') else { return Err(fail("catalog", 0)); };
+    let mode = fields.next().unwrap_or("");
+    let sql = fields.next().unwrap_or("");
+    let mut params: Vec<value::Cell> = Vec::new();
+    for field in fields { params.push(parameter::decode(field, params.len())?); }
+    let (id, mut dir) = load::pin(root, catalog)?;
+    if generation != id.as_str() { return Err(fail("stale", 0)); }
+    let tables = load::contents(&mut dir, mode.starts_with("large-"))?;
+    let mut query = prepare::prepare(sql, mode.strip_prefix("large-").unwrap_or(mode), &tables, &params)?;
+    if query.union.is_some() || query.plan.keys.is_empty() { return Err(fail("order", 0)); }
+    query.rebind(&params);
+    let (result, _) = execute::execute(&mut order::Memory {}, &query, &tables, &params, false, None)?;
+    Ok(result)
+}
+
+fn request(root: &mut ReadDirectory, store: &mut Directory, host: &mut journal::Host, args: &[Vec<u8>]) -> Result<String, Error> {
+    if args.len() != 4 { return Err(fail("arguments", 0)); }
+    let action = std::str::from_utf8(&args[0]).unwrap_or("");
+    let size = std::str::from_utf8(&args[1]).unwrap_or("").parse::<usize>().unwrap_or(0);
+    let generation = std::str::from_utf8(&args[2]).unwrap_or("");
+    let line = std::str::from_utf8(&args[3]).unwrap_or("");
+    if size == 0 || size > 4096 || generation.len() > 129 || generation.contains('\t') || generation.contains('\r') || generation.contains('\n')
+        || line.len() > 16384 || line.contains('\r') || line.contains('\n') || line.is_empty() {
+        return Err(fail("arguments", 0));
+    }
+    let binding = format!("{}\t{}\t{}", size, generation, line);
+    let Ok(mut lock) = store.open_append("lock") else { return Err(fail("lock", 0)); };
+    if lock.lock_wait().is_err() { return Err(fail("lock", 0)); }
+    if action == "next" { return journal::next(store, &binding, size, host); }
+    if action != "build" && action != "gated" { return Err(fail("action", 0)); }
+    host.gated = action == "gated";
+    let result = render(root, generation, line)?;
+    journal::install(store, &binding, &result, host)?;
+    Ok(String::from("stored\n"))
+}
+
+pub fn main(mut tables: ReadDirectory, mut store: Directory, mut options: Arguments, input: Stdin, out: Stdout, threads: Threads) {
+    let mut host = journal::Host { input, out, gated: false };
+    match request(&mut tables, &mut store, &mut host, &options.args()) {
+        Ok(result) => host.out.write(result.as_bytes()),
+        Err(e) => host.out.write(format!("!\t{}\t{}\n", e.op, e.at).as_bytes()),
+    }
+}

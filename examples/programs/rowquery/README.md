@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–20. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–21. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -360,3 +360,43 @@ sync failure gives `uncertain`. Inspect CURRENT before retrying. All
 writers must use the same lock inode and unique generation names. Keep
 old children until readers finish. The [race check](race.py) parks two
 publishers and a [reader](hold.vva) holding all three old tables.
+
+## Materialized pages
+
+Use a private, initially empty directory on a filesystem with advisory
+locks, atomic same-directory rename and durable file and directory fsync.
+The [material entry](material.vva) takes one ordered SELECT against
+a generation. Pass action, page size (1–4096), catalog/id and the exact
+tab-separated request (at most 16,384 bytes) as arguments. For example,
+from the repository root after defining `p` and `VALVALIA_COMPILER` above,
+
+```sh
+mkdir -p target
+store=$(mktemp -d target/pages.XXXXXXXX)
+line=$(printf '@ranks\tscan\tselect team,v from T order by v')
+for action in build next next next; do
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/material.vva" --engine native \
+    --grant tables="$p/fixtures" --grant store="$store" --grant threads=1 \
+    --grant input --grant out --grant options -- "$action" 2 ranks/tie "$line"
+done
+```
+
+Build replaces the previous export. Each next invocation validates the
+index, binding, whole run length and checksum before committing the new
+offset and returning C, R and E records. E gives emitted, offset and total.
+An empty page marks exhaustion. A mismatched request gives `stale`.
+Missing or damaged data gives an error instead of a page. Checksums
+detect accidental damage and provide no protection against a malicious
+writer. The sorted result and its encoded copy fit in memory under the
+ordinary limits. This entry uses the in-memory sorter.
+
+The [journal](journal.vva) syncs the inactive run and directory before
+syncing a new index and renaming it over INDEX. It syncs the directory
+again before deleting the older run. A successful restart removes stale
+files. If the last sync fails the state is uncertain. Reopen and check
+the stored offset. Loss of a reply after commit can advance the cursor
+without delivery. The [recovery test](recovery.py) uses the gated build
+action, continuing with one + byte per barrier or killing the process.
+It separately models losing unsynced bytes and directory entries.
+A rename before directory sync can recover the old or new index. This
+is a process interruption and loss model, not a physical power test.

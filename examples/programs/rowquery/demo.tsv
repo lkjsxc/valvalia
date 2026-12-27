@@ -9,4 +9,4 @@ demo	split-hash+nested	select p.name,r.status,v.version from projects p left joi
 demo	split-hash+hash	select p.name,count(distinct r.status),count(distinct v.version) from projects p left join runs r on p.id=r.project left join releases v on p.id=v.project group by p.name order by p.name
 book	split-hash+hash	:stock select s.item,s.cost,count(distinct r.version) as releases from Stock s left join Vendors v on v.item=s.item left join Versions r on r.vendor=v.id group by s.item,s.cost order by s.item
 demo	scan	select project from runs union all select id from projects
-demo\tscan\tselect project,seconds,row_number() over w as rn,sum(seconds) over w as elapsed from runs window w as (partition by project order by seconds,status rows between unbounded preceding and current row) order by project,rn\n
+demo	scan	select project,seconds,row_number() over w as rn,sum(seconds) over w as elapsed from runs window w as (partition by project order by seconds,status rows between unbounded preceding and current row) order by project,rn

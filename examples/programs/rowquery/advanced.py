@@ -37,7 +37,7 @@ def frames(text):
 
 
 def publish(catalog, name):
-    temp = catalog / "new"
+    temp = catalog / ".CURRENT.tmp"
     temp.write_text(name + "\n")
     os.replace(temp, catalog / "CURRENT")
 
