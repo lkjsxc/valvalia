@@ -1,0 +1,44 @@
+use crate::fields::{bad, Problem};
+
+pub fn io<T>(result: Result<T, i64>, name: &str) -> Result<T, Problem> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(_) => Err(bad("disk", 0, name)),
+    }
+}
+
+pub fn read(root: &mut Directory, name: &str, cap: usize) -> Result<String, Problem> {
+    let mut file = io(root.open_regular(name), "open")?;
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = io(file.read(&mut buf), "read")?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > cap {
+            return Err(bad("disk", 0, "size"));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(bad("disk", 0, "encoding")),
+    }
+}
+
+// Private, single-writer directory. An abandoned staging file never counts
+// as a published generation. A directory sync error leaves publication uncertain.
+pub fn replace(root: &mut Directory, name: &str, text: &str) -> Result<(), Problem> {
+    match root.remove("pending") {
+        Ok(_) => {},
+        Err(2) => {},
+        Err(_) => return Err(bad("disk", 0, "cleanup")),
+    }
+    let mut file = io(root.create_private("pending"), "stage")?;
+    io(file.write_all(text.as_bytes()), "write")?;
+    io(file.sync(), "sync")?;
+    drop(file);
+    io(root.rename("pending", name), "rename")?;
+    io(root.sync(), "uncertain")
+}

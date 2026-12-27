@@ -1,0 +1,37 @@
+// Only alphanumeric pack names and canonical numbers enter these tables.
+// Publish the complete dataset once in a fresh descendant directory.
+use crate::fields::{arity, bad, Problem};
+use crate::history;
+use crate::pack::Pack;
+use crate::scoring;
+use crate::storage::{self, io};
+
+const SCHEMA: &str = "missions id:i64 name:text needs:i64 loads:i64 budget:i64\nattempts id:i64 mission:i64 status:i64 loads:i64 turns:i64 energy:i64\n";
+
+pub fn export(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    arity(row, 2)?;
+    let name = row[1];
+    if name.len() > 24 || !name.starts_with("data") || !name.as_bytes().iter().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(bad("export", 1, "name"));
+    }
+    let saved = history::load(pack, store)?;
+    let mut missions = String::new();
+    for level in &pack.levels {
+        missions.push_str(&format!("{},{},{},{},{}\n", level.id, level.name, level.needs,
+            level.mission.cargo, level.mission.limit));
+    }
+    let mut attempts = String::new();
+    for attempt in &saved.rows {
+        let state = &attempt.log.state;
+        let score = scoring::measure(state);
+        attempts.push_str(&format!("{},{},{},{},{},{}\n", attempt.id, attempt.level,
+            state.status, score.loads, score.turns, score.energy));
+    }
+    io(store.create_directory(name), "dataset")?;
+    let mut dir = io(store.open_directory(name), "dataset")?;
+    storage::replace(&mut dir, "missions.csv", &missions)?;
+    storage::replace(&mut dir, "attempts.csv", &attempts)?;
+    storage::replace(&mut dir, "schema", SCHEMA)?;
+    io(store.sync(), "uncertain")?;
+    Ok(format!("export {} {} {}", name, pack.levels.len(), saved.rows.len()))
+}
