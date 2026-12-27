@@ -1,0 +1,4 @@
+// expect: trap R0004
+// witness: {}
+use std::cell::RefCell;
+pub fn main(_world: World) { let cell = RefCell::new(1); cell.swap(&cell); }
