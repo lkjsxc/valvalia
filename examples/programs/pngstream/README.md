@@ -386,3 +386,11 @@ Stage 27 accepts indexed live input at 1, 2, 4 or 8 bits. PLTE and optional
 tRNS occupy at most 256 RGBA entries. Live and staged crops expand to RGBA8,
 including RGB beneath zero alpha. A missing entry anywhere in the source
 reports palette.index with the zero-based raster position, even in Adam7.
+
+Stage 28 optionally takes a second X Y WIDTH HEIGHT after the first
+crop. The rectangles must be disjoint, with equal widths and combined
+height at most 128. One pass fills a single PNG, first selection above
+second. The row ceiling covers both heights plus three. For example,
+export a 6 77 77 crop 3 1 2 2 0 0 2 1 publishes a 2 × 3 gray8
+image from wide.png. Overlap reports crop.overlap, unequal widths
+crop.width. A bad discarded row or trailer prevents publication.

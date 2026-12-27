@@ -42,11 +42,9 @@ pub struct Rows<'a> {
     pub current: &'a mut [u8],
 }
 
-pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, filtered: &[u8],
-                        rows: Rows, area: &Rect, pixels: &mut [u8]) {
+pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
+                        area: &Rect, pixels: &mut [u8]) {
     let layout = pass.layout;
-    crate::scanlines::restore_row(filtered[0], layout.stride, &filtered[1..],
-                                  rows.previous, rows.current);
     let y = pass.y + pass.dy * line;
     if y < area.y || y >= area.y + area.height {
         return;
@@ -61,11 +59,11 @@ pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, filtered: &[u8],
                 let bit = i * layout.depth;
                 let shift = 8 - layout.depth - bit % 8;
                 let mask = (1u8 << layout.depth) - 1;
-                pixels[dest] = ((rows.current[bit / 8] >> shift) & mask) * (255 / mask);
+                pixels[dest] = ((current[bit / 8] >> shift) & mask) * (255 / mask);
             } else {
                 for channel in 0..layout.stride / size {
                     let offset = channel * size;
-                    let sample = sink.load(rows.current, i * layout.stride + offset);
+                    let sample = sink.load(current, i * layout.stride + offset);
                     sink.store(pixels, dest + offset, sample);
                 }
             }

@@ -56,7 +56,9 @@ fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
         x: 0, y: 0, width: plan.image.width, height: plan.image.height,
     });
     area.validate(plan.image)?;
-    let mut output = window::Output::new(plan, area, palette);
+    let mut areas = Vec::new();
+    areas.push(area);
+    let mut output = window::Output::new(plan, areas, palette);
     inflate::read(&mut cursor, &mut output)?;
     cursor.finish()?;
     Ok(output.pixels)

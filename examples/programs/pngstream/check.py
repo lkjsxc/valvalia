@@ -1,5 +1,6 @@
 """Independent numeric fixtures and byte oracles for PNG Stream."""
 import argparse
+from contextlib import contextmanager
 import binascii
 import hashlib
 import io
@@ -1734,6 +1735,93 @@ def live_palette(run):
             yield label
 
 
+@contextmanager
+def stage_fixture(run, edit=None):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        work = root/"work"
+        work.mkdir()
+        if edit:
+            for path in HERE.glob("*.vva"):
+                (root/path.name).write_bytes(path.read_bytes())
+            filename, old, new = edit
+            path = root/filename
+            text = path.read_text()
+            assert text.count(old) == 1
+            path.write_text(text.replace(old, new))
+        yield stage_command(run, work, root if edit else HERE), work
+
+
+def pair_input():
+    samples = b"abcdefghijklmnopqrst"
+    rows = force(samples, 5, 1, [1, 2, 4, 3])
+    good = source(5, 4, 0, 8, rows)
+    bad = source(5, 4, 0, 8, rows[:18]+b"\5"+rows[19:])
+    answer = samples[8:10] + samples[13:15] + samples[:2]
+    encoded = SIGNATURE + header(2, 3, 0) + chunk(b"IDAT", stored(force(answer, 2, 1, [0]*3))) + chunk(b"IEND")
+    args = ["export", "a", 6, len(encoded), len(encoded), "crop", 3, 1, 2, 2, 0, 0, 2, 1]
+    return args, good, bad, encoded
+
+
+def pair_oracle(cmd, work, args, png, expected, error=None):
+    proc = subprocess.run([*cmd, *map(str, args)], input=png, capture_output=True, timeout=120)
+    files = {p.name: p.read_bytes() for p in work.iterdir()}
+    actual = (proc.returncode, proc.stdout, proc.stderr, files)
+    want = (1, b"", (error+"\n").encode(), {}) if error else (0, b"", b"", {"image.png": expected})
+    assert actual == want, (actual, want)
+
+
+def two_crops(run):
+    args, good, bad, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        pair_oracle(cmd, work, args, good, expected)
+        dest = work/"image.png"
+        assert pillow(dest.read_bytes(), "L") == b"ijnoab"
+        dest.unlink()
+        yield "exact"
+        for i, label in enumerate(["rows", "encoded", "space"], 2):
+            short = args[:]
+            short[i] -= 1
+            pair_oracle(cmd, work, short, good, expected, f"stage.{label} {args[i]}")
+            yield label
+        pair_oracle(cmd, work, args[:-4]+[2, 2, 2, 1], good, expected, "crop.overlap 8")
+        yield "overlap"
+        pair_oracle(cmd, work, args[:-2]+[1, 1], good, expected, "crop.width 1")
+        yield "width"
+        pair_oracle(cmd, work, args, bad, expected, "row.filter 18")
+        yield "bad-row"
+        damaged = good[:-1] + bytes([good[-1]^1])
+        pair_oracle(cmd, work, args, damaged, expected, f"chunk.crc {len(good)-4}")
+        yield "trailer"
+        dest.write_bytes(b"old")
+        staged(cmd, args, good, "export.rename 17")
+        assert dest.read_bytes() == b"old" and list(work.iterdir()) == [dest]
+        yield "occupied"
+
+
+def tail_control(run):
+    args, good, bad, expected = pair_input()
+    # Omit row checks and restoration after the last selected scanline.
+    anchor = "let offset = self.written - pass.start;"
+    edit = ("window.vva", anchor, anchor + """
+        if offset >= (self.areas[0].y + self.areas[0].height) * (pass.layout.row + 1) {
+            self.written += 1;
+            return Ok(());
+        }""")
+    with stage_fixture(run, edit) as (cmd, work):
+        pair_oracle(cmd, work, args, good, expected)
+        (work/"image.png").unlink()
+        yield "twin"
+        try:
+            pair_oracle(cmd, work, args, bad, expected, "row.filter 18")
+        except AssertionError as exc:
+            assert exc.args == (((0, b"", b"", {"image.png": expected}),
+                                 (1, b"", b"row.filter 18\n", {})),), exc
+            yield "published-invalid"
+        else:
+            raise AssertionError("missed unchecked tail")
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1768,11 +1856,13 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (compressed_text, 11),
           (fragmented_regions, 7),
           (staged_regions, 5), (inventory, 2),
-          (live_palette, 7)]
+          (live_palette, 7),
+          (two_crops, 9)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
-            (7, reuse_control, 1), (13, region_control, 1), (13, generic_control, 2)]
+            (7, reuse_control, 1), (13, region_control, 1), (13, generic_control, 2),
+            (28, tail_control, 2)]
 
 
 def selection(number, focused, controls_enabled):

@@ -64,7 +64,7 @@ fn number(bytes: &[u8], i: usize) -> Result<usize, Error> {
 }
 
 fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
-    if args.len() != 3 && !(args.len() == 8 && args[3].as_slice() == b"crop") {
+    if args.len() != 3 && !((args.len() == 8 || args.len() == 12) && args[3].as_slice() == b"crop") {
         return Err(fail("arguments", args.len()));
     }
     let retained = number(&args[0], 0)?;
@@ -73,7 +73,7 @@ fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
     let mut cursor = wire::Cursor::new(input, 4096);
     let (plan, palette) = cursor.start()?;
     let source = plan.image;
-    let area = if args.len() == 8 {
+    let area = if args.len() >= 8 {
         region::Rect {
             x: number(&args[4], 4)?, y: number(&args[5], 5)?,
             width: number(&args[6], 6)?, height: number(&args[7], 7)?,
@@ -82,12 +82,31 @@ fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
         region::Rect { x: 0, y: 0, width: source.width, height: source.height }
     };
     area.validate(source)?;
+    let mut height = area.height;
+    let mut areas = Vec::new();
+    areas.push(area);
+    if args.len() == 12 {
+        let second = region::Rect {
+            x: number(&args[8], 8)?, y: number(&args[9], 9)?,
+            width: number(&args[10], 10)?, height: number(&args[11], 11)?,
+        };
+        second.validate(source)?;
+        if second.width != area.width {
+            return Err(fail("crop.width", second.width));
+        }
+        if second.x < area.x + area.width && area.x < second.x + second.width &&
+           second.y < area.y + area.height && area.y < second.y + second.height {
+            return Err(fail("crop.overlap", 8));
+        }
+        height += second.height;
+        areas.push(second);
+    }
     let kind = if source.kind == 3 { 6 } else { source.kind };
-    let shape = raw::Layout::scan(area.width, area.height, kind, source.depth.max(8))?;
+    let shape = raw::Layout::scan(area.width, height, kind, source.depth.max(8))?;
     let format = encode::bounded(zlib::stored_size(shape.filtered), 32768, 270336)?;
     // Account for the filtered row, two restored rows and the canvas.
-    check_limits(area.height + 3, format.total, retained, encoded, space)?;
-    let mut output = window::Output::new(plan, area, palette);
+    check_limits(height + 3, format.total, retained, encoded, space)?;
+    let mut output = window::Output::new(plan, areas, palette);
     inflate::read(&mut cursor, &mut output)?;
     cursor.finish()?;
     let pixels = output.pixels;
@@ -97,7 +116,7 @@ fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
 
 fn run(args: &[Vec<u8>], input: &mut Stdin, root: &mut Directory,
        out: &mut Stdout) -> Result<(), Error> {
-    if (args.len() == 5 || args.len() == 10) && args[0].as_slice() == b"export" {
+    if (args.len() == 5 || args.len() == 10 || args.len() == 14) && args[0].as_slice() == b"export" {
         let name = if args[1].as_slice() == b"a" {
             "a.part"
         } else if args[1].as_slice() == b"b" {

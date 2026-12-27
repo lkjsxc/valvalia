@@ -339,3 +339,14 @@ live_palette row
 live_palette missing
 live_palette depth
 live_palette trailer
+two_crops exact
+two_crops rows
+two_crops encoded
+two_crops space
+two_crops overlap
+two_crops width
+two_crops bad-row
+two_crops trailer
+two_crops occupied
+tail_control twin
+tail_control published-invalid
