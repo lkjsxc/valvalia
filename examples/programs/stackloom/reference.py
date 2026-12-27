@@ -57,7 +57,8 @@ def parse(source):
     return root
 
 
-def evaluate(source):
+def evaluate(source, pure=False):
+    cache = {}
     class Return(Exception):
         pass
 
@@ -94,11 +95,15 @@ def evaluate(source):
             if len(args) != len(params):
                 raise Diagnostic(f"{line_no}:{offset+t.func.end_col_offset}: expected "
                                  f"{len(params)} arguments, got {len(args)}")
+            if pure and tuple(args) in cache:
+                return cache[tuple(args)]
             old, pos = env, (line_no, offset)
             env = captured.new_child(dict(zip(params, args)))
             try:
                 block(nodes)
             except Return as r:
+                if pure:
+                    cache[tuple(args)] = r.args[0]
                 return r.args[0]
             except Diagnostic as e:
                 raise Diagnostic(f"{e}\n  in {ident} at {site}") from e

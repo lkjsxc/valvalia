@@ -155,12 +155,16 @@ impl<'a> Compiler<'a> {
         let id = self.program.functions.len();
         let entry = self.program.code.len();
         self.program.functions.push(Function {
-            name, entry, arity: params.len(), locals: params, captures: Vec::new(),
+            name, entry, memo: false, arity: params.len(), locals: params, captures: Vec::new(),
         });
         self.scopes.push(id);
         self.block()?;
         self.emit(at, Op::Literal(Value::Nil));
         self.emit(at, Op::Return);
+        if self.program.functions[id].arity == 1 && self.scopes.len() == 1 {
+            let body = &self.program.code[entry..];
+            self.program.functions[id].memo = crate::memo::eligible(body, name);
+        }
         self.scopes.pop();
         self.patch(skip);
         self.emit(at, Op::Closure(id));

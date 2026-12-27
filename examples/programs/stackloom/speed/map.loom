@@ -1,0 +1,10 @@
+let m = map();
+let i = 0;
+let total = 0;
+while i < 24 {
+    let k = str(i);
+    put(m, k, i);
+    set total = total + m[k];
+    set i = i + 1;
+}
+print total;

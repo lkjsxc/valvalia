@@ -65,6 +65,7 @@ pub enum Source {
 }
 
 pub struct Function {
+    pub memo: bool,
     pub captures: Vec<Source>,
     pub name: usize,
     pub entry: usize,

@@ -1,0 +1,7 @@
+let s = "";
+let i = 0;
+while i < 64 {
+    set s = s + "ab";
+    set i = i + 1;
+}
+print len(s);

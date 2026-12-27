@@ -19,10 +19,13 @@ def invoke(*args):
 def check(engine, stage):
     scripts = sorted(f for f in (ROOT / "fixtures").glob("*.loom")
                      if int(f.name[:2]) <= stage)
+    if stage >= 10:
+        scripts.extend(sorted((ROOT / "speed").glob("*.loom")))
     expected = bytearray()
     for script in scripts:
         data = script.with_suffix(".out").read_bytes()
-        actual = evaluate(script.read_text()).encode()
+        pure = script.parent.name == "speed" and script.stem in ("fib", "reduced")
+        actual = evaluate(script.read_text(), pure).encode()
         if data != actual:
             raise AssertionError((script, data, actual))
         expected.extend(data)
@@ -30,13 +33,13 @@ def check(engine, stage):
     with tempfile.TemporaryDirectory(dir="target") as tmp:
         ir = Path(tmp) / "loom.vvair"
         invoke("ir", ROOT / "main.vva", "--no-store", "-o", ir)
-        grants = ["--grant", "args", "--grant", "out", "--grant", f"files={ROOT}/fixtures"]
-        names = [f.name for f in scripts]
+        grants = ["--grant", "args", "--grant", "out", "--grant", f"files={ROOT}"]
+        names = [str(f.relative_to(ROOT)) for f in scripts]
         if stage >= 5:
             names += ["--stress", *names]
             expected *= 2
         if stage >= 9:
-            fold = "09-fold.loom"
+            fold = "fixtures/09-fold.loom"
             names += ["--plain", fold, "--dump", fold, "--fold", fold]
             expected += (ROOT / "fixtures/09-fold.out").read_bytes()
             expected += (ROOT / "fixtures/09-fold.list").read_bytes()
@@ -53,6 +56,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     check(args.engine, args.through)

@@ -1,4 +1,5 @@
 use crate::code::{Binary, Op, Program, Source, Value};
+use crate::memo::Memo;
 use crate::native::{registry, Entry, Outcome};
 use crate::heap::{empty, Handle, Heap, Object};
 use crate::error::{Fault, Site};
@@ -60,6 +61,7 @@ pub fn apply(op: Binary, a: Value, b: Value, at: Site) -> Result<Value, Fault> {
 #[derive(Clone, Copy)]
 pub struct Frame {
     function: usize,
+    cache_key: Option<i64>,
     pub closure: Handle,
     open_base: usize,
     base: usize,
@@ -73,6 +75,7 @@ pub struct Open {
 }
 
 struct Machine {
+    memo: Memo,
     natives: Vec<Entry>,
     heap: Heap,
     stress: bool,
@@ -87,6 +90,7 @@ struct Machine {
 
 pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
     let mut vm = Machine {
+        memo: Memo::new(),
         natives: registry(1729),
         heap: empty(),
         stress,
@@ -120,7 +124,7 @@ impl Machine {
     // including list elements just removed from the operand stack.
     fn allocate(&mut self, obj: Object) -> Handle {
         let h = self.heap.allocate(obj);
-        if self.stress || self.heap.slots.len() >= self.threshold {
+        if self.stress || self.heap.occupied() >= self.threshold {
             self.stack.push(Value::Ref(h));
             let marks = crate::collect::mark(
                 &self.heap, &mut self.stack, &self.globals, &self.frames, &self.open,
@@ -211,7 +215,23 @@ impl Machine {
         if self.frames.len() >= 4096 {
             return Err(at.error("frame limit"));
         }
+        let mut cache_key = None;
+        if f.memo {
+            if let Some(Value::Ref(current)) = self.globals[f.name] {
+                if current == closure {
+                    if let Value::Number(n) = self.stack[base] {
+                        if let Some(result) = self.memo.lookup(id, n) {
+                            self.stack.truncate(base - 1);
+                            self.stack.push(result);
+                            return Ok(());
+                        }
+                        cache_key = Some(n);
+                    }
+                }
+            }
+        }
         self.frames.push(Frame {
+            cache_key,
             function: id, closure, open_base: self.open.len(),
             base, resume: self.pc, site: at,
         });
@@ -228,7 +248,8 @@ impl Machine {
         if let (Value::Ref(a), Value::Ref(b)) = (lhs, rhs) {
             if let (Object::Text(x), Object::Text(y)) = (self.heap.get(a, at)?, self.heap.get(b, at)?) {
                 if op == Binary::Add {
-                    let mut text = x.clone();
+                    let mut text = String::with_capacity(x.len() + y.len());
+                    text.push_str(x);
                     text.push_str(y);
                     let h = self.allocate(Object::Text(text));
                     self.stack.push(Value::Ref(h));
@@ -306,6 +327,9 @@ impl Machine {
                 Op::Return => {
                     let result = self.pop();
                     let frame = self.frames.pop().unwrap();
+                    if let Some(n) = frame.cache_key {
+                        self.memo.remember(frame.function, n, result);
+                    }
                     self.open.truncate(frame.open_base);
                     self.stack.truncate(frame.base - 1);
                     self.stack.push(result);

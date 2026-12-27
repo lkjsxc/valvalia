@@ -42,8 +42,8 @@ impl Heap {
 
     fn find(&self, pairs: &[(Handle, Value)], key: Handle, at: Site) -> Result<usize, Fault> {
         let text = self.text(key, at)?;
-        for i in 0..pairs.len() {
-            if self.text(pairs[i].0, at)? == text {
+        for i in (0..pairs.len()).rev() {
+            if pairs[i].0 == key || self.text(pairs[i].0, at)? == text {
                 return Ok(i);
             }
         }

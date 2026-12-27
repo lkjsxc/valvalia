@@ -4,6 +4,7 @@ mod code;
 mod compile;
 mod listing;
 mod machine;
+mod memo;
 mod heap;
 mod items;
 mod native;
