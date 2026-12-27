@@ -10,3 +10,16 @@ pub fn fetch<T, R: Reader<T>>(source: &R, id: usize) -> T {
 pub trait Fields {
     fn field(&self, id: usize) -> &str;
 }
+
+/// Imported numeric columns have no formula errors. Keep that distinction
+/// until a cell is read by the checked subtotal.
+pub trait Quantity {
+    #[authority()]
+    fn quantity(self) -> Result<Option<i64>, ()>;
+}
+
+pub trait Source {
+    type Cell: Quantity;
+    #[authority()]
+    fn at(&self, id: usize) -> Self::Cell;
+}

@@ -51,6 +51,10 @@ pub fn explain(book: &Book, needle: &str, table: &str, out: &mut String) -> Resu
     let n = needle.parse::<i64>().map_err(|_| String::from("KEY"))?;
     let rect = ranges::parse(&book.labels, table).ok_or(String::from("RECT"))?;
     if rect.width != 2 || rect.height > 128 { return Err(String::from("SHAPE")); }
+    matches_for(book, n, rect, out)
+}
+
+pub fn matches_for(book: &Book, n: i64, rect: Rect, out: &mut String) -> Result<(), String> {
     let rows = candidates(book, n, rect).map_err(|error| export::displayed(book, rect.first, error))?;
     for id in &rows {
         let value: Value = fetch(book, *id + 1);

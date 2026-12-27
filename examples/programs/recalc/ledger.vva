@@ -1,0 +1,121 @@
+//! Stage a three-column CSV ledger separately. Positions count original
+//! bytes, including CRLF pairs and any physical lines inside quoted fields.
+use crate::book::{self, Book};
+use crate::{address, csv, transactions};
+
+pub struct Ledger {
+    pub book: Book,
+    pub offsets: String,
+    pub rows: usize,
+}
+
+struct Invalid {
+    offset: usize,
+    reason: &'static str,
+}
+
+struct Failure {
+    detail: String,
+}
+
+impl From<Invalid> for Failure {
+    fn from(error: Invalid) -> Failure {
+        Failure { detail: format!("LEDGER,{},{}", error.offset, error.reason) }
+    }
+}
+
+fn record(text: &str, start: usize) -> Result<(Vec<String>, usize), Invalid> {
+    let mut at = start;
+    let bytes = text.as_bytes();
+    let mut fields = Vec::new();
+    loop {
+        if fields.len() == 3 { return Err(Invalid { offset: at, reason: "WIDTH" }); }
+        let begin = at;
+        if bytes.get(at) == Some(&b'"') {
+            at += 1;
+            loop {
+                if at == bytes.len() { return Err(Invalid { offset: at, reason: "QUOTE" }); }
+                at += 1;
+                if bytes[at-1] == b'"' {
+                    if bytes.get(at) != Some(&b'"') { break; }
+                    at += 1;
+                }
+            }
+        } else {
+            while at < bytes.len() && !matches!(bytes[at], b',' | b'\r' | b'\n') {
+                if bytes[at] == b'"' { return Err(Invalid { offset: at, reason: "QUOTE" }); }
+                at += 1;
+            }
+        }
+        fields.push(csv::decode(&text[begin..at]));
+        if at == bytes.len() { break; }
+        let byte = bytes[at];
+        at += 1;
+        if byte == b'\n' { break; }
+        if byte == b'\r' && bytes.get(at) == Some(&b'\n') { at += 1; break; }
+        if byte != b',' { return Err(Invalid { offset: at - 1, reason: "SEPARATOR" }); }
+    }
+    if fields.len() != 3 { return Err(Invalid { offset: start, reason: "WIDTH" }); }
+    Ok((fields, at))
+}
+
+// Portable workbook rows occupy one physical line. Escape the escape
+// character as well so a literal backslash-n remains distinguishable.
+fn escaped(field: &str) -> String {
+    let mut raw = String::from("'");
+    for ch in field.chars() {
+        match ch {
+            '\n' => raw.push_str("\\n"),
+            '\r' => raw.push_str("\\r"),
+            '\\' => raw.push_str("\\\\"),
+            _ => raw.push(ch),
+        }
+    }
+    raw
+}
+
+fn parse(text: &str) -> Result<Ledger, Failure> {
+    let mut next = book::new();
+    let mut offsets = String::new();
+    let mut at = 0usize;
+    let mut row = 0usize;
+    while at < text.len() {
+        if row == 160 { return Err(Invalid { offset: at, reason: "HEIGHT" }.into()); }
+        let (fields, end) = record(text, at)?;
+        for (col, field) in fields.iter().enumerate() {
+            if col != 0 && field.is_empty() { continue; }
+            let raw = if col == 1 {
+                field.parse::<i64>().map_err(|_| Invalid { offset: at, reason: "NUMBER" })?.to_string()
+            } else {
+                escaped(field)
+            };
+            if next.length() == book::CAPACITY {
+                return Err(Invalid { offset: at, reason: "FULL" }.into());
+            }
+            let edit = transactions::prepare(&next, row * address::WIDTH + col, raw)
+                .map_err(|_| Invalid { offset: at, reason: "SIZE" })?;
+            next.insert(edit.id, edit.raw, edit.expr);
+        }
+        row += 1;
+        offsets.push_str(&format!("OFFSET,{},{},{}\n", row, at, end));
+        at = end;
+    }
+    next.calculate();
+    Ok(Ledger { book: next, offsets, rows: row })
+}
+
+fn io(_: i64) -> String { String::from("IO") }
+
+pub fn load(root: &mut Directory, name: &str) -> Result<Ledger, String> {
+    let mut file = root.open_regular(name).map_err(io)?;
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = file.read(&mut block).map_err(io)?;
+        if n == 0 { break; }
+        if bytes.len() + n > 65536 { return Err(String::from("LEDGER_SIZE")); }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| String::from("UTF8"))?;
+    parse(text).map_err(|error| error.detail)
+}
