@@ -35,7 +35,7 @@ query() {
 positive=0
 absent=0
 rows=0
-for id in guard_true guard_false guard_reversed_true guard_reversed_false guard_stronger guard_merge guard_copy guard_loop guard_multiple guard_local guard_descriptor_copy guard_borrow_index guard_local_loop \
+for id in guard_true guard_false guard_reversed_true guard_reversed_false guard_stronger guard_merge guard_copy guard_loop guard_multiple guard_local guard_descriptor_copy guard_borrow_index guard_local_loop guard_index_chain \
     no_boundary no_empty no_max no_dynamic no_vec no_subview no_reassign no_other no_one_merge no_prior_iteration no_implicit_backedge no_post_loop no_inverted no_overwrite no_forged_length no_projection no_strict \
     no_loan no_capture no_strict_max no_subview_guard no_copy_after_guard no_projected_length no_index_chain no_forged_call; do
     query "$id"

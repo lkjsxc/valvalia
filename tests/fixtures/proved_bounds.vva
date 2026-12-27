@@ -203,8 +203,14 @@ fn no_projected_length(s: &[i64]) -> i64 {
     if reference.len() >= 4usize { return s[3]; }
     42i64
 }
-fn no_index_chain(s: &[[i64; 4]]) -> i64 {
+// The first subscript is checked alone before the second is evaluated.
+fn guard_index_chain(s: &[[i64; 4]]) -> i64 {
     if s.len() >= 4usize { return s[3][0]; }
+    42i64
+}
+// The length of s says nothing about the subscript of its element.
+fn no_index_chain(s: &[[i64; 4]], i: usize) -> i64 {
+    if s.len() >= 4usize { return s[i][3]; }
     42i64
 }
 fn forged() -> usize { 4usize }
@@ -243,9 +249,9 @@ fn all() -> i64 {
     sum += no_vec(vec![42i64, 42i64, 42i64, 42i64, 42i64]) + no_subview(short.as_slice()) + no_reassign(s, s) + no_other(s, s);
     sum += no_one_merge(s, false) + no_prior_iteration(s) + no_implicit_backedge(s) + no_post_loop(s);
     sum += no_inverted(s) + no_overwrite(s) + no_forged_length(s) + no_projection(&s) + no_strict(s);
-    sum += guard_local_loop() + guard_merge(s, false);
+    sum += guard_index_chain(nested.as_slice()) + guard_local_loop() + guard_merge(s, false);
     sum += no_loan(s, s) + no_capture(s) + no_strict_max(s) + no_subview_guard(s);
-    sum += no_copy_after_guard(s) + no_projected_length(s) + no_index_chain(nested.as_slice()) + no_forged_call(s);
-    if sum == 39i64 * 42i64 { 42i64 } else { 0i64 }
+    sum += no_copy_after_guard(s) + no_projected_length(s) + no_index_chain(nested.as_slice(), 0usize) + no_forged_call(s);
+    if sum == 40i64 * 42i64 { 42i64 } else { 0i64 }
 }
 fn main() -> i64 { all() }
