@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 6
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 7
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -80,7 +80,7 @@ field. A failed expansion never reaches publication.
 
 ## Isolated execution
 
-`main.vva` evaluates directly. `parent.vva` adds an Image and Clock. Both
+`main.vva` evaluates directly. `parent.vva` adds an Image, Clock and Threads. Both
 take a ReadDirectory for src, Directory for work, Stdin for input and
 Stdout for out. This example uses a fresh test key outside both granted
 trees and deletes the private test material on exit.
@@ -100,7 +100,7 @@ trees and deletes the private test material on exit.
     --no-store --image-key "$key" -o "$testdir/child"
   nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/parent.vva" --engine interpreter \
     --grant src="$PWD/$b/fixtures/src" --grant work="$testdir/work" --grant input --grant out \
-    --grant image="$testdir/child" --grant clock --image-key "$key" < "$b/fixtures/includes"
+    --grant image="$testdir/child" --grant clock --grant threads=2 --image-key "$key" < "$b/fixtures/includes"
 )
 ```
 
@@ -123,9 +123,15 @@ a successful wait and a zero i64 entry result. Errors terminate and reap
 the worker. Protocol errors identify the expected sequence number.
 
 The [worker contract](../../process-workers.md) preserves packet boundaries.
-Checking the ID, size, tag and deadline cannot establish the meaning of a
-same-size answer. Use the trusted child built from these sources. The test
-builder independently compares every output byte. Scratch children exercise
+A successful frame must also pass an independent ordered byte comparison
+in [verify.vva](verify.vva). The cursor walks the parent's frozen parts,
+including expanded input, join separators and little-endian archive sizes.
+This takes a second pass linear in output length and needs no second output
+buffer. The first mismatch reports its zero-based offset and stops publication.
+Checks cover an equal-length edit, a scratch child returning A,C for A,B,
+and a scratch parent skipping only the byte comparison. Both parents accept
+the honest child. The Python clean builder catches the wrong publication.
+Scratch children exercise
 malformed messages, replay, early exit and failed completion. A scratch
 parent expires the deadline immediately after a successful receive.
 
@@ -155,3 +161,15 @@ On receive loss it reaps the lost session and retries once on the remaining
 worker after draining its own job. Invalid replies, a second loss, shutdown
 errors and deadline expiry fail the build. Scratch children return a stale
 attempt after reassignment and change the output identity independently.
+
+
+## Packet loans
+
+The first packet's nested views stay live through submission of the second
+and collection of both replies. The [parent](remote.vva) owns separate
+receive buffers, then gives two concrete host-free `par` calls distinct
+output counters. The byte cursor and the generic input trait have empty
+authority ceilings. The [trait control](fixtures/twin.vva) adds a transitive
+output write only in a scratch copy. No erased call enters either arm.
+Threads widths 1 and 2 permit different schedules. These runs measure
+functional equivalence and make no claim about observed overlap.

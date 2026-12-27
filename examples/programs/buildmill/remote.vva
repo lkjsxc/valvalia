@@ -1,6 +1,6 @@
 use crate::error::{Fault, fault};
 use crate::local::{Executor, Local};
-use crate::{dispatch, frame};
+use crate::{dispatch, frame, verify};
 
 use crate::dispatch::Pending;
 
@@ -82,7 +82,9 @@ impl Session {
 
     fn single(&mut self, clock: &mut Clock, job: &Local, attempt: u8) -> Result<Vec<u8>, Fault> {
         let pending = self.submit(clock, job, attempt)?;
-        self.collect(clock, job, &pending)
+        let bytes = self.collect(clock, job, &pending)?;
+        verify::check(job, &bytes)?;
+        Ok(bytes)
     }
 
     // The OS status records traps and signals. The entry's i64 return
@@ -155,18 +157,35 @@ impl Executor for Remote {
             return Ok((self.run(first)?, self.run(second)?));
         }
         let a = self.first.submit(&mut self.clock, first, 1)?;
+        let left_view = a.frozen()?;
         let b = self.second.submit(&mut self.clock, second, 1)?;
+        let right_view = b.frozen()?;
         // Both packets are outstanding. Drain in the opposite order, then
         // resolve transport losses only after the surviving slot is free.
         let right = self.second.collect(&mut self.clock, second, &b);
         let left = self.first.collect(&mut self.clock, first, &a);
         match (left, right) {
-            (Ok(x), Ok(y)) => Ok((x, y)),
+            (Ok(x), Ok(y)) => {
+                let mut left_size = 0usize;
+                let mut right_size = 0usize;
+                let (one, two) = par {
+                    verify::inspect(&left_view, &x, &mut left_size),
+                    verify::inspect(&right_view, &y, &mut right_size)
+                };
+                one?;
+                two?;
+                if left_size != x.len() || right_size != y.len() {
+                    return Err(fault("verification", 0));
+                }
+                Ok((x, y))
+            }
             (Err(problem), Ok(y)) if lost(&problem) => {
+                verify::check(second, &y)?;
                 self.first.abort();
                 Ok((self.second.single(&mut self.clock, first, 2)?, y))
             }
             (Ok(x), Err(problem)) if lost(&problem) => {
+                verify::check(first, &x)?;
                 self.second.abort();
                 Ok((x, self.first.single(&mut self.clock, second, 2)?))
             }

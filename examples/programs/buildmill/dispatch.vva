@@ -27,6 +27,14 @@ pub fn request(job: &Local, sequence: usize, attempt: u8) -> Pending {
     Pending { sequence, identity, message }
 }
 
+impl Pending {
+    pub fn frozen(&self) -> Result<crate::packet::Packet<'_>, Fault> {
+        let body = frame::decode(&self.message, self.sequence)?;
+        let (_, recipe) = frame::unpack(body.payload).ok_or(fault("request", self.sequence))?;
+        crate::packet::decode(recipe).ok_or(fault("request", self.sequence))
+    }
+}
+
 // A well-framed answer can still be the wrong size for the actual job.
 fn expected_length(job: &Local) -> usize {
     let mut size = 0usize;

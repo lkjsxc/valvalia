@@ -405,8 +405,10 @@ class Suite:
         command("build-child", HERE / "worker.vva", "--no-store", "--image-key", key,
                 "-o", child)
         self.extra = ["--grant", "clock", "--grant", f"image={child}", "--image-key", key]
+        self.extra.extend(["--grant", "threads=1"])
         self.run(manifest)
         assert snapshot(self.active("files")) == direct
+        self.extra[-1] = "threads=2"
         hits = dict(alpha="exact", beta="exact", page="exact", pack="exact")
         self.run(manifest, reasons=hits, publish=False)
         self.put("heading", b"new heading\n")
@@ -416,7 +418,85 @@ class Suite:
         self.run("build *\nx x join - " + "full " * 8 + "\n", reasons={"x": "absent"})
         if self.stage >= 6:
             self.batch()
+        if self.stage >= 7:
+            self.verification(child, key)
         self.faults(child, key)
+
+    def verification(self, child, key):
+        self.reset()
+        paired = ("build *\na a join 2c x y\nb b archive - y x\n"
+                  "c c copy - @a\nd d expand - root\n")
+        self.put("x", b"A")
+        self.put("y", b"B")
+        self.put("root", b"!include x\n")
+        for width in [1, 2]:
+            self.reset()
+            self.extra[-1] = f"threads={width}"
+            self.run(paired)
+            self.put("y", b"C")
+            self.run(paired, reasons=dict(a="inputs", b="inputs", c="inputs", d="exact"))
+            self.put("y", b"B")
+
+        scratch = self.root / "wrong"
+        scratch.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, scratch / source.name)
+        worker = scratch / "worker.vva"
+        old = "Ok(bytes) => reply(channel, frame::RESULT, id, &frame::bind(identity, &bytes)),"
+        new = """Ok(mut bytes) => {
+            if bytes.as_slice() == b"A,B" { bytes[2] = b'C'; }
+            reply(channel, frame::RESULT, id, &frame::bind(identity, &bytes))
+        },"""
+        assert worker.read_text().count(old) == 1
+        worker.write_text(worker.read_text().replace(old, new))
+        wrong = scratch / "child"
+        command("build-child", worker, "--no-store", "--image-key", key, "-o", wrong)
+        verify = scratch / "verify.vva"
+        compare = "self.answer[self.offset] != byte"
+        assert verify.read_text().count(compare) == 1
+        verify.write_text(verify.read_text().replace(compare, "false"))
+        good = self.program
+        bypass = emit(scratch / "parent.vva", scratch)
+        manifest = "build *\na out join 2c x y\n"
+        for parent in [good, bypass]:
+            self.program = parent
+            self.extra[3] = f"image={child}"
+            self.reset()
+            self.put("y", b"Z")
+            self.run(manifest)
+            self.put("y", b"B")
+            self.run(manifest, reasons={"a": "inputs"})
+            self.put("y", b"Z")
+            self.run(manifest, reasons={"a": "inputs"})
+            self.put("y", b"B")
+            self.extra[3] = f"image={wrong}"
+            if parent == good:
+                self.run(manifest, error="mismatch 2")
+                assert (self.active("files") / "out").read_bytes() == b"A,Z"
+                print("worker A,C refused at offset 2, A,Z preserved")
+            else:
+                try:
+                    self.run(manifest, reasons={"a": "inputs"})
+                except AssertionError as failure:
+                    got, files, expected, wanted = failure.args[0]
+                    assert got == expected and files == {"out": b"A,C"} and wanted == {"out": b"A,B"}
+                    self.count += 1
+                    print("byte bypass published A,C instead of A,B, rejected by clean oracle")
+                else:
+                    raise AssertionError("byte bypass survived")
+        self.program = good
+        self.extra[3] = f"image={child}"
+        twin = HERE / "fixtures/twin.vva"
+        assert command("run", emit(twin, self.root), "--engine", self.engine, "--grant", "out") == b""
+        self.count += 1
+        bad = scratch / "effect.vva"
+        bad.write_text(twin.read_text().replace("let _ = out;", 'out.write(b"effect");'))
+        rejected = subprocess.run([COMPILER, "check", bad, "--no-store"],
+                                  timeout=TIMEOUT, capture_output=True)
+        message = rejected.stderr.decode()
+        assert rejected.returncode and ":2:5: E_AUTHORITY" in message and "helper -> stdout_write" in message, message
+        print(message.splitlines()[0].split("effect.vva")[-1])
+        self.count += 1
 
     def faults(self, child, key):
         scratch = self.root / "probe"
@@ -499,9 +579,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 7))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 8))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:

@@ -13,11 +13,13 @@ mod publication;
 mod build;
 
 mod frame;
+mod verify;
+mod packet;
 mod dispatch;
 mod remote;
 
 pub fn main(mut src: ReadDirectory, mut work: Directory, mut input: Stdin,
-            mut out: Stdout, mut image: Image, mut clock: Clock) {
+            mut out: Stdout, mut image: Image, mut clock: Clock, threads: Threads) {
     let batch = match build::requests(&mut input) {
         Ok(batch) => batch,
         Err(problem) => {
