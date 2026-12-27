@@ -33,7 +33,7 @@ pub fn begin(machine: &Machine) -> Runner {
 
 impl Runner {
     #[authority()]
-    pub fn advance(&mut self, m: &Machine, text: &[u8], left: &mut usize) -> Event {
+    pub fn advance<W: crate::windows::View>(&mut self, m: &Machine, text: &W, left: &mut usize) -> Event {
         while self.start + m.facts.minimum <= text.len() {
             if !self.ready {
                 self.pos = self.start;
@@ -46,7 +46,7 @@ impl Runner {
                     return Event::Pause;
                 }
                 *left -= 1;
-                let byte = text[self.pos];
+                let byte = text.part(self.pos)[0];
                 self.pos += 1;
                 self.closure.step(m, &self.current, byte, self.pos == text.len(), &mut self.next);
                 if self.next.accepting {

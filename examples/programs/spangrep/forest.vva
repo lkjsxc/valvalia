@@ -12,6 +12,8 @@ mod paths;
 mod pages;
 mod ticket;
 mod stride;
+mod windows;
+mod records;
 mod walk;
 mod bundle;
 mod many;
@@ -63,6 +65,9 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"windows" {
+        return records::search(root, src, out);
+    }
     if &mode[..] == b"walk" {
         return walk::session(root, src, out);
     }

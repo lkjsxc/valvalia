@@ -948,10 +948,52 @@ def slices_of_work(ir, engine):
                     proc.wait()
 
 
+def window_row(i, start, end, data, base=0):
+    capture = data[start:end]
+    context = data[max(0, start-1):end+1]
+    return b"R:%d:%d:%d:%d:%d:" % (i, base+start, base+end, len(capture), len(context)) + capture + context + b"\n"
+
+
+def window_checks(ir, engine):
+    source = BUILD / "reset"
+    source.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, source / path.name)
+    runner = source / "stride.vva"
+    good = runner.read_text()
+    step = "let byte = text.part(self.pos)[0];"
+    assert good.count(step) == 1
+    runner.write_text(good.replace(step, """if text.seam(self.pos) {
+                    self.closure.start(m, false, false, &mut self.current);
+                }
+                """ + step))
+    reset = emit(source, "reset", "forest.vva")
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, {"f": b"abc"})
+        header = b"F:1:f\n"
+        expected = header + window_row(0, 0, 3, b"abc")
+        for width in (0, 2, 3):
+            data = b"windows\n%d\nabc\n" % width
+            compare("carry", forest(ir, engine, work, data), expected)
+            wrong = forest(reset, engine, work, data)
+            compare("reset at seam", wrong, header if width == 2 else expected)
+            assert (wrong != expected) == (width == 2)
+        print("abc [0,3) across ab|c, mutant absent, contiguous both [0,3)")
+        row = b".abc!"
+        populate(root, {"f": b"xyz\n" + row})
+        wanted = header + b"".join(window_row(i, a, b, row, 4)
+                                   for i, a, b in [(0, 1, 4), (1, 1, 3), (2, 3, 4)])
+        for width in (0, 1, 2, 4, 16384):
+            data = b"windows\n%d\n(ab)(c)\n" % width
+            compare("borrowed context", forest(ir, engine, root, data), wanted)
+        compare("chunk limit", forest(ir, engine, root, b"windows\n16385\n"), b"E:chunk:16385\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 16))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 17))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -988,6 +1030,8 @@ def main():
         additions.append(tickets)
     if args.through >= 15:
         additions.append(slices_of_work)
+    if args.through >= 16:
+        additions.append(window_checks)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

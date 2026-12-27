@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 15
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 16
 done
 ```
 
@@ -412,3 +412,14 @@ Each unit is one byte transition of the full active state set. The
 end. It never uses the reverse table. The charge excludes initial closures,
 line reads, revalidation and capture replay. It bounds forward transitions,
 not elapsed time. Up to ten decimal digits per allowance.
+
+## Borrowed windows
+
+Send `windows`, segment width and capture pattern as three LF-terminated
+fields to the directory entry. Zero uses one flat view. Widths 1–16384
+split each record into views. Each F header precedes nonempty hits.
+R:id:start:end:length:context-length: is followed by the exact capture,
+its context and LF. Group 0 is the whole hit. Only participating groups
+follow. Context extends one byte each way inside the record. The limit
+is one million forward transitions per record. E:work gives the absolute
+next byte. A record and all its fragments are released together.

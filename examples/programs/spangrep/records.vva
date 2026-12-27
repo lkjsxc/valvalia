@@ -1,0 +1,64 @@
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::graph::{self, Machine};
+use crate::stride::{self, Event};
+use crate::windows::{self, Block, Flat, Provider, View};
+use crate::winners::Range;
+
+fn describe<P: Provider>(block: &P, r: Range, out: &mut Stdout) {
+    let capture = windows::fragments(block.window(), r.start, r.end);
+    let (start, end, left, right) = windows::context(block, r.start, r.end);
+    let around = windows::fragments(block.window(), left, right);
+    out.write(format!("R:{}:{}:{}:{}:{}:", r.id, start, end, end - start, right - left).as_bytes());
+    for part in &capture {
+        out.write(*part);
+    }
+    for part in &around {
+        out.write(*part);
+    }
+    out.write(b"\n");
+}
+
+fn scan<P: Provider>(block: &P, machine: &Machine, out: &mut Stdout) -> Result<(), Fault> {
+    let mut runner = stride::begin(machine);
+    let mut left = 1000000;
+    loop {
+        match runner.advance(machine, block.window(), &mut left) {
+            Event::Done => return Ok(()),
+            Event::Pause => return Err(fault("work", block.offset() + runner.pos)),
+            Event::Hit(a, b) => {
+                describe(block, Range { id: 0, start: a, end: b }, out);
+                for r in crate::history::ranges(machine, block.window(), a, b) {
+                    describe(block, r, out);
+                }
+            }
+        }
+    }
+}
+
+pub fn search<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let width = crate::ticket::number(src)?;
+    if width > 16384 {
+        return Err(fault("chunk", width));
+    }
+    let machine = graph::build_machine(&cursor::pattern(src)?, true)?;
+    let held = crate::snapshot::hold(root, &crate::paths::all())?;
+    for file in &held.files {
+        crate::header(out, file);
+        let mut reader = crate::lines::begin();
+        let mut input = crate::slices::cursor(&file.bytes);
+        while let Some(line) = reader.read(&mut input)? {
+            let base = line.base;
+            if width == 0 {
+                let data = Flat { bytes: &line.text };
+                scan(&Block { data, base }, &machine, out)?;
+            } else {
+                let data = windows::split(&line.text, width);
+                scan(&Block { data, base }, &machine, out)?;
+            }
+        }
+    }
+    Ok(())
+}

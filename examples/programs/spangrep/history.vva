@@ -24,7 +24,7 @@ struct Replay {
 }
 
 impl Replay {
-    fn step(&mut self, machine: &Machine, text: &[u8], at: usize, end: usize) -> Option<Thread> {
+    fn step<W: crate::windows::View>(&mut self, machine: &Machine, text: &W, at: usize, end: usize) -> Option<Thread> {
         while let Some(mut path) = self.work.pop() {
             let pc = path.pc;
             if self.seen[pc] {
@@ -41,7 +41,7 @@ impl Replay {
                     continue;
                 }
                 Action::Consume(class) => {
-                    if at < end && machine.classes[class].accepts(text[at]) {
+                    if at < end && machine.classes[class].accepts(text.part(at)[0]) {
                         self.next.push(path);
                     }
                     continue;
@@ -80,13 +80,13 @@ impl Replay {
     }
 }
 
-pub fn captures<'a>(machine: &Machine, line: &'a Line, hit: Range) -> Vec<Record<'a>> {
+pub fn ranges<W: crate::windows::View>(
+    machine: &Machine, text: &W, start: usize, end: usize,
+) -> Vec<Range> {
     let mut result = Vec::new();
     if machine.groups == 0 {
         return result;
     }
-    let start = hit.start - line.base;
-    let end = hit.end - line.base;
     let mut replay = Replay {
         work: Vec::new(),
         next: Vec::new(),
@@ -95,16 +95,27 @@ pub fn captures<'a>(machine: &Machine, line: &'a Line, hit: Range) -> Vec<Record
     };
     replay.work.push(Thread { pc: machine.start, open: [ABSENT; 10], close: [ABSENT; 10] });
     for at in start..end + 1 {
-        if let Some(path) = replay.step(machine, &line.text, at, end) {
+        if let Some(path) = replay.step(machine, text, at, end) {
             for id in 1..machine.groups + 1 {
                 let a = path.open[id];
                 let b = path.close[id];
                 if b != ABSENT {
-                    result.push(Record { id, start: line.base + a, bytes: &line.text[a..b] });
+                    result.push(Range { id, start: a, end: b });
                 }
             }
             return result;
         }
     }
     unreachable!()
+}
+
+pub fn captures<'a>(machine: &Machine, line: &'a Line, hit: Range) -> Vec<Record<'a>> {
+    let view = crate::windows::Flat { bytes: &line.text };
+    let mut result = Vec::new();
+    for r in ranges(machine, &view, hit.start - line.base, hit.end - line.base) {
+        result.push(Record {
+            id: r.id, start: line.base + r.start, bytes: &line.text[r.start..r.end],
+        });
+    }
+    result
 }
