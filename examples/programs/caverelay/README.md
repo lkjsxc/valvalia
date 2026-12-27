@@ -445,3 +445,14 @@ win and break ties by numeric (A, B) order at the first differing turn.
 Each arm returns one bounded result at the join. No work passes between
 arms. Stage 17 compares serial execution and both permitted widths with
 the joint-action oracle.
+
+### Larger checkpoints
+
+`segment` and `continue` use the pause and resume fields with frontier
+up to 2048, visited and expansion count up to 8192, file up to 2 MiB.
+They share the same frontier filename. The frontier2 header names relay1
+rules and a page size of 16. Each subsequent page starts with its index.
+Parent offsets remain global. Continue compares every byte after rebuilding
+the entire prefix and reports `repeated count` before the answer.
+All pages stay in memory. Stage 18 changes an earlier parent, page, rule,
+budget and same-size pack independently and checks the enlarged limits.

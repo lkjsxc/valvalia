@@ -1,3 +1,4 @@
+mod segments;
 mod paired;
 mod round;
 mod slices;
@@ -55,7 +56,7 @@ fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, P
         "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
         "export" => standings::export(pack, store, row),
         "begin" | "record" | "show" | "audit" => history::command(pack, store, row),
-        "plan" | "pause" | "resume" => planner::command(pack, store, row),
+        "plan" | "pause" | "resume" | "segment" | "continue" => planner::command(pack, store, row),
         "play" => {
             arity(row, 4)?;
             let level = pack::find(pack, number(row, 1, 9999)?)?;

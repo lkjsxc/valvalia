@@ -1,4 +1,4 @@
-use crate::{checkpoint, storage};
+use crate::{checkpoint, storage, segments};
 use std::arena::Arena;
 use std::collections::BTreeSet;
 use crate::model::{Mission, Orders, State};
@@ -50,10 +50,11 @@ pub fn parse(row: &[&str]) -> Result<Request, Problem> {
     if depth == 0 {
         return Err(bad("plan", 4, "depth"));
     }
+    let wide = row[0] == "segment" || row[0] == "continue";
     Ok(Request {
         prefix, depth,
-        frontier: number(row, 5, 1024)?,
-        visited: number(row, 6, 4096)?,
+        frontier: number(row, 5, if wide { 2048 } else { 1024 })?,
+        visited: number(row, 6, if wide { 8192 } else { 4096 })?,
         a: pattern(row, 7, depth)?,
         b: pattern(row, 8, depth)?,
     })
@@ -135,8 +136,8 @@ pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> 
     }
     let mut nodes: Arena<Visit, Kind> = Arena::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut queue = Vec::new();
-    if point.at <= 4096 {
+    let mut queue = segments::empty();
+    if point.at <= 8192 {
         point.journal.push_str(&format!("root {}\n", records::state(&initial)));
     }
     seen.insert(records::state(&initial));
@@ -146,7 +147,7 @@ pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> 
         if checkpoint::verify(point, head, queue.len())? {
             return Ok(Answer::Paused(head, queue.len()));
         }
-        let key = queue[head];
+        let key = queue.key(head);
         head += 1;
         let parent = &nodes.get(&key).unwrap().state;
         let depth = parent.tick - req.prefix.len();
@@ -170,7 +171,10 @@ pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> 
                 if !seen.insert(identity) {
                     continue;
                 }
-                if head <= point.at && point.at <= 4096 {
+                if head <= point.at && point.at <= 8192 {
+                    if point.wide && queue.len() % segments::SIZE == 0 {
+                        point.journal.push_str(&format!("page {}\n", queue.len() / segments::SIZE));
+                    }
                     point.journal.push_str(&format!("via {} {} {} {}\n",
                         head - 1, child.pair.a, child.pair.b, records::state(&child.state)));
                 }
@@ -183,14 +187,19 @@ pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> 
 }
 
 pub fn command(pack: &pack::Pack, root: &mut Directory, row: &[&str]) -> Result<String, Problem> {
-    let pause = row[0] == "pause";
+    let pause = row[0] == "pause" || row[0] == "segment";
     arity(row, if pause { 10 } else { 9 })?;
     let req = parse(&row[..9])?;
     let level = pack::find(pack, number(row, 1, 9999)?)?;
     let mut point = if row[0] == "plan" {
         checkpoint::plain()
     } else {
-        let mut identity = format!("frontier1 {}\n{}\nrequest", pack.source.len(), pack.source);
+        let version = if row[0] == "segment" || row[0] == "continue" {
+            "frontier2 relay1 16"
+        } else {
+            "frontier1"
+        };
+        let mut identity = format!("{} {}\n{}\nrequest", version, pack.source.len(), pack.source);
         for word in &row[1..9] {
             identity.push_str(&format!(" {}", word));
         }
@@ -203,6 +212,9 @@ pub fn command(pack: &pack::Pack, root: &mut Directory, row: &[&str]) -> Result<
     }
     if pause && !point.saved.is_empty() {
         storage::replace(root, "frontier", &point.saved)?;
+    }
+    if point.wide && point.restore {
+        return Ok(format!("repeated {} {}", point.at, render(answer)));
     }
     Ok(render(answer))
 }
