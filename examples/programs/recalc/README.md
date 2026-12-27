@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 9
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
 ```
 
 ## Records and cells
@@ -209,3 +209,31 @@ private file, writes and syncs it, renames over `session`, then syncs
 the directory. A SYNC error means rename succeeded and durability is
 uncertain. The tests inject returns on both sides of rename. Power loss
 and competing writers are outside these checks.
+
+## Inventory audit
+
+Run [delivery.txt](fixtures/delivery.txt) with a fresh private directory.
+
+```sh
+state=$(mktemp -d target/inventory.XXXXXXXX)
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" < "$p/fixtures/delivery.txt"
+printf 'RESUME,6\nCSV,PLAN!A1:A2\nUNDO,6\nCSV,PLAN!A1:A2\n' |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state"
+```
+
+`AUDIT,before,A1:C4,sku:text,qty:i64,note:text` validates every cell
+before writing headerless Inventory.csv and schema to a new directory.
+Identifiers start with an ASCII letter followed by letters, digits or
+underscores, at most 64 bytes total. The dataset name session is reserved.
+Up to 128 rows, eight columns and 65,536 CSV bytes. Use one type per
+column. Empty cells become unquoted `\N`, empty text becomes `""`, and
+literal `\N` is quoted. Error cells and mismatched types refuse publication.
+Publication syncs both files and the private .audit directory, then uses
+rename_new and syncs the parent. An abandoned .audit blocks the next export.
+
+The stage 10 check requires the Git object for Row Query
+`f0d4145a9baacc1a90f8d456ef95d53c929040bb`. It archives the peer with
+LICENSE and NOTICE under target, runs split-scan using grants input, out,
+tables pointing at the actual export parent and threads=1 then threads=2.
+SQLite consumes separately constructed rows. Delivery raises the bolt
+subtotal from 5 to 12, leaving nuts at 5.

@@ -822,10 +822,69 @@ def ninth():
            "OK,0\nERR,VERSION,0\nOK,0\nOK,1\nOK,0\n7\n")
 
 
+PEER = "f0d4145a9baacc1a90f8d456ef95d53c929040bb"
+
+
+def peer_export(ir, engine):
+    import sqlite3
+    path = "examples/programs/rowquery"
+    initial = [("bolt", 2, None), ("bolt", 3, ""), ("nut", 4, r"\N"),
+               ("nut", 1, "box, large")]
+    delivered = initial[:1] + [("bolt", 7, "delivery")] + initial[1:]
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        directory = Path(folder)
+        archive = subprocess.check_output(["git", "archive", PEER, path, "LICENSE", "NOTICE"], timeout=30)
+        subprocess.run(["tar", "-x", "-C", folder], input=archive, timeout=30, check=True)
+        assert all((directory / name).is_file() for name in ("LICENSE", "NOTICE"))
+        sql_ir = emit(directory / path, "rowquery")
+        root = directory / "tables"
+        root.mkdir(mode=0o700)
+        data = (HERE / "fixtures/delivery.txt").read_text()
+        output = execute(ir, engine, data + "SET,6,B1,=1/0\nAUDIT,bad,A1:B2,sku:text,qty:i64\n", root)
+        assert not (root / "bad").exists() and not (root / ".audit").exists()
+        sql = ("SELECT sku, SUM(qty) AS total, COUNT(*) AS entries, COUNT(note) AS notes "
+               "FROM Inventory GROUP BY sku ORDER BY sku")
+        requests = ""
+        expected = []
+        totals = []
+        for dataset, rows in (("before", initial), ("after", delivered)):
+            with sqlite3.connect(":memory:") as db:
+                db.execute("CREATE TABLE Inventory(sku TEXT, qty INTEGER, note TEXT)")
+                db.executemany("INSERT INTO Inventory VALUES (?,?,?)", rows)
+                groups = db.execute(sql).fetchall()
+            db.close()
+            totals.append("".join(line(row[1]) for row in groups))
+            expected.extend(["R", "t"+k, f"i{s}", f"i{n}", f"i{m}"] for k, s, n, m in groups)
+            requests += f"{dataset}\tsplit-scan\t{sql}\n"
+            schema = (root / dataset / "schema").read_bytes()
+            assert schema == b"Inventory sku:text qty:i64 note:text\n"
+            csv_bytes = (root / dataset / "Inventory.csv").read_bytes()
+            assert csv_bytes == "".join(line(k, n).strip() + "," + (
+                "\\N\n" if v is None else '"\\N"\n' if v == r"\N" else line(v))
+                for k, n, v in rows).encode()
+        assert_equal("OK,0\nOK,1\nOK,2\nOK,3\nOK,4\n" + totals[0] +
+                     "OK,4\nOK,5\nOK,6\nVISITS,A2,B2,C2,PLAN!A1\n" + totals[1] +
+                     "OK,6\nOK,6\nOK,7\nERR,CELL,B1\n", output)
+        for width in (1, 2):
+            result = invoke("run", sql_ir, "--engine", engine, "--grant", "input",
+                            "--grant", "out", "--grant", f"threads={width}",
+                            "--grant", f"tables={root}", data=requests)
+            records = [r.split("\t") for r in result.splitlines()]
+            assert [r[0] for r in records] == list("CRRECRRE"), result
+            assert [r for r in records if r[0] == "R"] == expected, result
+        print(f"{engine} Row Query {PEER}, 2 exports, 4 groups x 2 widths, SQLite and sheet totals")
+
+
+def tenth():
+    yield ("IMPORT,1\ntext,7\nAUDIT,bad,A1,A:i64\nAUDIT,wide,A1:I1,x:text\n"
+           "AUDIT,tall,A1:A129,x:text\nAUDIT,dup,A1:B1,x:text,X:i64\n",
+           "OK,0\nERR,CELL,A1\nERR,SHAPE\nERR,SHAPE\nERR,SCHEMA\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -866,6 +925,11 @@ def main():
     if args.through >= 9:
         recovery(ir, args.engine)
         for case in ninth():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 10:
+        peer_export(ir, args.engine)
+        for case in tenth():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)
