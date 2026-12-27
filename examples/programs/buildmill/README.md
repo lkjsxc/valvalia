@@ -699,3 +699,16 @@ The interpreter also loads and checks IR. Native compilation and source
 lowering are separate. The driver prepares files and checks answers
 outside the timer. No persistent compiler store is used. OS caches are
 uncontrolled. The work root starts empty apart from the writer inode.
+
+### Wide frontiers (49)
+
+[Frontier](fixtures/frontier.vva) uses input, out and clock. The harness
+copies the modules into scratch, exposing graph::ready there. One warmup
+and three measured passes parse a Make rule per action, walk from all
+diamond tips, choose every ready target serially over the full range and
+check an in-memory exact hit per target. The clocks exclude manifest
+indexing, cache construction and I/O. These phase costs describe the
+fixture. They do not partition the builder's wall time. Checks cover
+decoded name bytes, the complete reachable set, every scheduled ID and
+returned byte counts. Only generated inputs with fewer than 128 targets
+belong here.

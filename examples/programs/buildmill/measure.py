@@ -105,3 +105,46 @@ def scale(suite, clean, snapshot):
             suite.passed()
         summary(f"scale {count * 4}", samples)
     suite.reset()
+
+
+def frontier(suite, label):
+    root = suite.root / label
+    root.mkdir()
+    for name in ("manifest", "error", "graph", "depfile", "dependency", "local", "recipe", "record", "encoding"):
+        text = (HERE / (name + ".vva")).read_text()
+        if name == "graph":
+            assert text.count("fn ready(") == 1
+            text = text.replace("fn ready(", "pub fn ready(")
+        (root / (name + ".vva")).write_text(text)
+    source = root / "frontier.vva"
+    source.write_bytes((HERE / "fixtures" / source.name).read_bytes())
+    return executable(root, suite.engine, source, "input", "out", "clock")
+
+
+def timings(suite, argv, label, text, clean):
+    names, rules, sources = [], [], {}
+    scan = 0
+    for line in text.splitlines()[1:]:
+        name, _, _, _, *inputs = line.split()
+        names.append(name)
+        deps = [x.removeprefix("@") for x in inputs]
+        sources.update({x: bytes([SEED]) for x in inputs if not x.startswith("@")})
+        rules.append(name + ": " + " ".join(deps))
+        scan += len(name) + sum(map(len, deps))
+    order, files = clean(text, sources)
+    expected = [scan, len(names), sum(map(len, files.values())), *(names.index(x) for x in order)]
+    data = (text + "\n" + "\n".join(rules) + "\n").encode()
+    got, seconds, rss = process(suite.root, argv, data)
+    rows = [list(map(int, line.split())) for line in got.splitlines()]
+    assert len(rows) == 4 and all(row[4:] == expected for row in rows), (rows, expected)
+    print(f"{label} bytes={len(data)} wall={seconds:.6f} KiB={rss} answer={expected}", flush=True)
+    for i, name in enumerate(("scan", "walk", "ready", "cache")):
+        ns = [row[i] for row in rows]
+        summary(f"{label} {name} ns={ns}", [v / 1e9 for v in ns[1:]])
+        suite.passed()
+
+
+def phases(suite, clean):
+    argv = frontier(suite, "profile")
+    for count in (BASE, BASE * 10):
+        timings(suite, argv, f"diamond {4 * count}", diamonds(count), clean)
