@@ -86,6 +86,7 @@ impl Shape {
             Self::Atom(name) if name == "ExitStatus" => Receiver::ExitStatus,
             Self::Atom(name) if name == "Stdout" => Receiver::Stdout,
             Self::Atom(name) if name == "Stdin" => Receiver::Stdin,
+            Self::Atom(name) if name == "Terminal" => Receiver::Terminal,
             Self::Atom(name) if name == "Stderr" => Receiver::Stderr,
             Self::Atom(name) if name == "Directory" => Receiver::Directory,
             Self::Atom(name) if name == "ReadDirectory" => Receiver::ReadDirectory,

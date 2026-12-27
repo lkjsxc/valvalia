@@ -230,6 +230,18 @@ impl Host for Traced<'_, '_, '_> {
     fn environment(&mut self, name: &[u8]) -> Result<Option<Vec<u8>>, i64> {
         event!(self, "environment", args().data(name), host, host.environment(name)).unwrap_or(Err(5))
     }
+    fn terminal_raw(&mut self) -> Result<(), i64> {
+        event!(self, "terminal_raw", args(), host, host.terminal_raw()).unwrap_or(Err(5))
+    }
+    fn terminal_restore(&mut self) -> Result<(), i64> {
+        event!(self, "terminal_restore", args(), host, host.terminal_restore()).unwrap_or(Err(5))
+    }
+    fn terminal_size(&mut self) -> Result<usize, i64> {
+        event!(self, "terminal_size", args(), host, host.terminal_size()).unwrap_or(Err(5))
+    }
+    fn terminal_wait(&mut self, milliseconds: usize) -> Result<bool, i64> {
+        event!(self, "terminal_wait", args().word(milliseconds), host, host.terminal_wait(milliseconds)).unwrap_or(Err(5))
+    }
     fn read_stdin(&mut self, bytes: &mut [u8]) -> Result<usize, i64> {
         event!(self, "read_stdin", args().word(bytes.len()), host, host.read_stdin(bytes), bytes).unwrap_or(Err(5))
     }

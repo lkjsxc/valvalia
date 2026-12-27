@@ -1006,7 +1006,12 @@ fn support_code(runtime: &Runtime, program: &Program, selected: usize, binding: 
     if !scalar_entry(&program.types[function.result].kind) || grants.len() != function.params {
         return Err(error("unit entry must return a scalar and have exactly its declared grants"));
     }
+    let mut terminal = false;
     for index in 0usize..grants.len() {
+        if matches!(grants[index], ir::EntryGrant::Terminal) {
+            if terminal { return Err(error("duplicate Terminal parameter")); }
+            terminal = true;
+        }
         if !grant_matches(&program.types[function.locals[index].ty].kind, &grants[index], function.params) {
             return Err(error("unit entry grant does not match its checked parameter"));
         }

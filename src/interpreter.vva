@@ -79,6 +79,11 @@ pub trait Host {
     fn argument(&mut self, index: usize) -> Option<Vec<u8>>;
     fn environment(&mut self, name: &[u8]) -> Result<Option<Vec<u8>>, i64>;
     fn read_stdin(&mut self, bytes: &mut [u8]) -> Result<usize, i64>;
+    /// The host retains the original settings until restore, including on traps.
+    fn terminal_raw(&mut self) -> Result<(), i64> { Err(38) }
+    fn terminal_restore(&mut self) -> Result<(), i64> { Err(38) }
+    fn terminal_size(&mut self) -> Result<usize, i64> { Err(38) }
+    fn terminal_wait(&mut self, _milliseconds: usize) -> Result<bool, i64> { Err(38) }
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), i64>;
     fn open_directory(&mut self, path: &[u8]) -> Result<u64, i64>;
     fn open_directory_grant(&mut self, _path: &[u8]) -> Result<u64, i64> { Err(38) }
@@ -578,6 +583,7 @@ enum Value {
     ExitStatus,
     Stdout,
     Stdin,
+    Terminal,
     Stderr,
     Directory(u64),
     ReadDirectory(u64),
@@ -1838,6 +1844,7 @@ impl<H: Host> Interpreter<'_, H> {
             | (TypeKind::ExitStatus, Value::ExitStatus)
             | (TypeKind::Stdout, Value::Stdout)
             | (TypeKind::Stdin, Value::Stdin)
+            | (TypeKind::Terminal, Value::Terminal)
             | (TypeKind::Stderr, Value::Stderr)
             | (TypeKind::Process, Value::Process)
             | (TypeKind::Clock, Value::Clock)
@@ -3923,8 +3930,13 @@ fn run_inner<'a, H: Host>(
             return Err(interpreter.invalid("entry grant count differs"));
         }
         let mut scheduling = false;
+        let mut terminal = false;
         for index in 0..function.params {
             let kind = interpreter.kind(function.locals[index].ty)?;
+            if matches!(kind, TypeKind::Terminal) {
+                if terminal { return Err(interpreter.invalid("duplicate Terminal parameter")); }
+                terminal = true;
+            }
             if matches!(kind, TypeKind::Threads) {
                 if scheduling { return Err(interpreter.invalid("duplicate Threads parameter")); }
                 scheduling = true;
@@ -3938,6 +3950,7 @@ fn run_inner<'a, H: Host>(
                 ir::EntryGrant::ExitStatus => matches!(kind, TypeKind::ExitStatus),
                 ir::EntryGrant::Stdout => matches!(kind, TypeKind::Stdout),
                 ir::EntryGrant::Stdin => matches!(kind, TypeKind::Stdin),
+                ir::EntryGrant::Terminal => matches!(kind, TypeKind::Terminal),
                 ir::EntryGrant::Stderr => matches!(kind, TypeKind::Stderr),
                 ir::EntryGrant::Clock => matches!(kind, TypeKind::Clock),
                 ir::EntryGrant::Process => matches!(kind, TypeKind::Process),
@@ -3986,6 +3999,7 @@ fn run_inner<'a, H: Host>(
                 ir::EntryGrant::ExitStatus => Ok(Value::ExitStatus),
                 ir::EntryGrant::Stdout => Ok(Value::Stdout),
                 ir::EntryGrant::Stdin => Ok(Value::Stdin),
+                ir::EntryGrant::Terminal => Ok(Value::Terminal),
                 ir::EntryGrant::Stderr => Ok(Value::Stderr),
                 ir::EntryGrant::Clock => Ok(Value::Clock),
                 ir::EntryGrant::Process => Ok(Value::Process),

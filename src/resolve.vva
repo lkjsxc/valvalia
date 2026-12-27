@@ -208,7 +208,7 @@ pub(crate) fn intrinsic_type_name(name: &str) -> bool {
             | "i32" | "i64" | "i128" | "isize" | "f32" | "f64"
             | "str" | "char" | "Vec" | "Box"
             | "World" | "Arguments" | "Environment" | "ExitStatus"
-            | "Stdout" | "Stdin" | "Stderr" | "Directory"
+            | "Stdout" | "Stdin" | "Terminal" | "Stderr" | "Directory"
             | "ReadDirectory" | "ReadFile" | "Image" | "Channel"
             | "Worker" | "ReadRegion" | "ForeignCommand" | "ForeignSession"
             | "NullDevice" | "File" | "Process" | "Clock"

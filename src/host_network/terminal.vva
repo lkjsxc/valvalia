@@ -1,0 +1,109 @@
+//! Independent broker-side terminal session. Keep the saved settings and
+//! imported descriptor outside all RPC buffers until restored or disconnected.
+use crate::x86::*;
+use super::broker::{check_fd, empty, LAST_OPERATION, REQUEST, SCRATCH};
+
+// One kernel termios (36 bytes) padded to a word, then an active fd or zero.
+pub(super) const FRAME: i64 = super::broker::DRAIN - 48;
+const OWNER: i64 = FRAME + 40;
+
+fn ioctl(a: &mut Assembler, request: u64, record: i64) {
+    a.immediate(A, 16);
+    a.store(BP, LAST_OPERATION, A);
+    a.immediate(SI, request);
+    a.lea(D, BP, record);
+    super::syscall(a, 16);
+}
+
+pub(super) fn initialize(a: &mut Assembler) {
+    a.immediate(A, 0);
+    a.store(BP, OWNER, A);
+}
+
+pub(super) fn restore(a: &mut Assembler) {
+    let done = a.label();
+    a.load(DI, BP, OWNER);
+    a.immediate(A, 0);
+    a.test(DI, true);
+    a.condition(4, done);
+    ioctl(a, 0x5402, FRAME);
+    a.test(A, true);
+    a.condition(8, done);
+    a.store(BP, OWNER, A);
+    a.bind(done);
+}
+
+pub(super) fn emit(a: &mut Assembler, labels: &[Label], reply: Label, bad: Label, invalid: Label) {
+    let done = a.label();
+    a.bind(labels[0]); // TCGETS before modifying any flags
+    a.load(DI, BP, REQUEST + 8);
+    check_fd(a, DI, bad);
+    a.load(C, BP, OWNER);
+    a.immediate(A, (-16i64) as u64);
+    a.test(C, true);
+    a.condition(5, done);
+    ioctl(a, 0x5401, FRAME);
+    a.test(A, true);
+    a.condition(8, done);
+    for index in 0usize..9usize {
+        let offset = (index * 4) as i64;
+        a.load_width(A, BP, FRAME + offset, 4, false);
+        let clear = match index {
+            0 => 1u64 | 2 | 8 | 32 | 64 | 128 | 256 | 1024,
+            1 => 1, // OPOST
+            2 => 256, // PARENB
+            3 => 1 | 2 | 8 | 64 | 32768,
+            _ => 0,
+        };
+        if clear != 0 {
+            a.immediate(C, !clear);
+            a.rr(0x21, A, C, true);
+        }
+        if index == 2 { a.immediate(C, 48); a.rr(0x09, A, C, true); } // CS8
+        a.store_width(BP, SCRATCH + offset, A, 4);
+    }
+    a.immediate(A, 0); a.store_width(BP, SCRATCH + 17 + 5, A, 1);
+    a.immediate(A, 1); a.store_width(BP, SCRATCH + 17 + 6, A, 1);
+    ioctl(a, 0x5402, SCRATCH);
+    a.test(A, true);
+    a.condition(8, done);
+    a.store(BP, OWNER, DI);
+    a.jump(done);
+
+    a.bind(labels[1]);
+    restore(a);
+    a.jump(done);
+
+    a.bind(labels[2]); // TIOCGWINSZ
+    a.load(DI, BP, REQUEST + 8);
+    check_fd(a, DI, bad);
+    ioctl(a, 0x5413, SCRATCH);
+    a.test(A, true);
+    a.condition(8, done);
+    a.load_width(A, BP, SCRATCH, 4, false);
+    a.jump(done);
+
+    a.bind(labels[3]); // poll on the one imported descriptor
+    a.load(DI, BP, REQUEST + 8);
+    check_fd(a, DI, bad);
+    a.load(D, BP, REQUEST + 16);
+    a.immediate(C, 2147483647);
+    a.compare(D, C);
+    a.condition(7, invalid);
+    a.store_width(BP, SCRATCH, DI, 4);
+    a.immediate(A, 1);
+    a.store_width(BP, SCRATCH + 4, A, 4);
+    a.lea(DI, BP, SCRATCH);
+    a.immediate(SI, 1);
+    a.immediate(A, 7);
+    a.store(BP, LAST_OPERATION, A);
+    a.syscall();
+    a.test(A, true);
+    a.condition(14, done);
+    a.load_width(C, BP, SCRATCH + 6, 2, false);
+    a.immediate(D, 32);
+    a.rr(0x21, C, D, true);
+    a.condition(5, bad);
+    a.bind(done);
+    empty(a, reply);
+}

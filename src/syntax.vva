@@ -6249,7 +6249,10 @@ pub(crate) fn capability_error(path: &str, span: Span) -> Option<Diagnostic> {
     if value || checked_cell(name) { return None; }
     if name == "std::thread::scope" || name == "std::time" || name == "std::time::http_date"
         || name == "std::time::local_minute" || name == "std::time::timezone_offset" || name == "std::io::errno_name"
-        || name == "std::io::directory_identity" {
+        || name == "std::io::directory_identity"
+        || name == "std::io::raw_terminal" || name == "std::io::terminal_size"
+        || name == "std::io::terminal_wait" || name == "std::io::RawTerminal"
+        || name.starts_with("std::io::RawTerminal::") {
         return None;
     }
     let mut i = 0;

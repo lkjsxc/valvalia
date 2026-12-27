@@ -44,6 +44,7 @@ fn capability(kind: &TypeKind) -> Option<(&'static str, bool)> {
         TypeKind::ExitStatus => Some(("ExitStatus", false)),
         TypeKind::Stdout => Some(("Stdout", false)),
         TypeKind::Stdin => Some(("Stdin", false)),
+        TypeKind::Terminal => Some(("Terminal", false)),
         TypeKind::Stderr => Some(("Stderr", false)),
         TypeKind::Clock => Some(("Clock", false)),
         TypeKind::Process => Some(("Process", false)),
@@ -84,11 +85,16 @@ pub(crate) fn manifest_program(program: &Program, entry: usize) -> Result<Manife
         });
     }
     let mut requirements: Vec<Requirement> = Vec::new();
+    let mut terminal = false;
     for parameter in 0..function.params {
         let local = &function.locals[parameter];
         let ty = &program.types[local.ty];
         if matches!(ty.kind, TypeKind::World) {
             return Err("E_ENTRY World must be the entry's only parameter".to_string());
+        }
+        if matches!(ty.kind, TypeKind::Terminal) {
+            if terminal { return Err("E_ENTRY only one Terminal parameter is allowed".to_string()); }
+            terminal = true;
         }
         if matches!(ty.kind, TypeKind::ReadFile) {
             return Err(format!("E_ENTRY File parameter {} cannot be granted; accept Directory and open the file inside the entry", local.name));

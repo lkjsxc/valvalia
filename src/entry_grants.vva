@@ -19,10 +19,15 @@ pub fn validate(program: &Program, entry: usize) -> Result<(), String> {
     if function.params > function.locals.len() { return Err(problem("entry parameters are missing")); }
     let mut names: Vec<String> = Vec::new();
     let mut scheduling = false;
+    let mut terminal = false;
     for parameter in 0..function.params {
         let local = &function.locals[parameter];
         let ty = program.types.get(local.ty).ok_or_else(|| problem("entry parameter type is missing"))?;
         if matches!(ty.kind, TypeKind::World) && function.params == 1 { continue; }
+        if matches!(ty.kind, TypeKind::Terminal) {
+            if terminal { return Err(problem("only one Terminal parameter is allowed")); }
+            terminal = true;
+        }
         if matches!(ty.kind, TypeKind::Threads) {
             if scheduling { return Err(problem("only one Threads parameter is allowed")); }
             scheduling = true;
@@ -30,7 +35,7 @@ pub fn validate(program: &Program, entry: usize) -> Result<(), String> {
         if matches!(ty.kind, TypeKind::ReadFile) {
             return Err(problem(&format!("File parameter {} cannot be granted; accept Directory and open the file inside the entry", local.name)));
         }
-        if !matches!(ty.kind, TypeKind::File | TypeKind::Arguments | TypeKind::Environment | TypeKind::ExitStatus | TypeKind::Stdout | TypeKind::Stdin | TypeKind::Stderr | TypeKind::Clock | TypeKind::Process | TypeKind::Directory | TypeKind::ReadDirectory | TypeKind::ForeignCommand | TypeKind::Image | TypeKind::NullDevice | TypeKind::Listener | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness | TypeKind::Threads | TypeKind::Entropy | TypeKind::Stop) {
+        if !matches!(ty.kind, TypeKind::File | TypeKind::Arguments | TypeKind::Environment | TypeKind::ExitStatus | TypeKind::Stdout | TypeKind::Stdin | TypeKind::Stderr | TypeKind::Clock | TypeKind::Process | TypeKind::Directory | TypeKind::ReadDirectory | TypeKind::ForeignCommand | TypeKind::Image | TypeKind::NullDevice | TypeKind::Listener | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness | TypeKind::Threads | TypeKind::Entropy | TypeKind::Terminal | TypeKind::Stop) {
             return Err(problem(&format!("parameter {} requires an owned grantable capability; World must be the only parameter", local.name)));
         }
         if !valid_name(&local.name) || names.contains(&local.name) {
@@ -215,6 +220,7 @@ pub fn prepare(program: &Program, entry: usize, supplied: &[String]) -> Result<V
                     TypeKind::ExitStatus => EntryGrant::ExitStatus,
                     TypeKind::Stdout => EntryGrant::Stdout,
                     TypeKind::Stdin => EntryGrant::Stdin,
+                    TypeKind::Terminal => EntryGrant::Terminal,
                     TypeKind::Stderr => EntryGrant::Stderr,
                     TypeKind::Clock => EntryGrant::Clock,
                     TypeKind::Process => EntryGrant::Process,

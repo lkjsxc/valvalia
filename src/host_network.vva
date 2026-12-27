@@ -10,6 +10,8 @@ mod process;
 mod directories;
 #[path = "host_network/lifecycle.vva"]
 mod lifecycle;
+#[path = "host_network/terminal.vva"]
+mod terminal;
 #[path = "host_network/foreign.vva"]
 mod foreign;
 #[path = "host_network/foreign_session.vva"]
@@ -326,6 +328,20 @@ impl Network {
     }
     pub fn private_remote(&mut self, file: u64) -> Result<(), i64> {
         self.unit_request(44, &[file])
+    }
+    pub fn terminal_raw(&mut self, input: u64) -> Result<(), i64> {
+        self.unit_request(82, &[input])
+    }
+    pub fn terminal_restore(&mut self) -> Result<(), i64> {
+        self.unit_request(83, &[0u64; 0])
+    }
+    pub fn terminal_size(&mut self, input: u64) -> Result<usize, i64> {
+        let (size, _) = self.request(84, &[input], b"")?;
+        Ok(size as usize)
+    }
+    pub fn terminal_wait(&mut self, input: u64, milliseconds: usize) -> Result<bool, i64> {
+        let (ready, _) = self.request(85, &[input, milliseconds as u64], b"")?;
+        Ok(ready != 0)
     }
     pub fn acquire_stop(&mut self, world: &mut World) -> Result<u64, i64> {
         self.ensure(world)?;

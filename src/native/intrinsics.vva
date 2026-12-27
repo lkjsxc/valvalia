@@ -386,6 +386,19 @@ impl Body<'_> {
                 self.intrinsic_open_result(dst);
                 return Ok(true);
             }
+            IntrinsicOp::TerminalRaw | IntrinsicOp::TerminalRestore
+            | IntrinsicOp::TerminalSize | IntrinsicOp::TerminalWait => {
+                // D is outside the register pool. Save the timeout before overwriting R8.
+                if name == IntrinsicOp::TerminalWait { self.read(args[1], D); }
+                self.read(args[0], R8);
+                self.a.load(R8, R8, 0);
+                match name {
+                    IntrinsicOp::TerminalRaw => terminal::raw(self.a),
+                    IntrinsicOp::TerminalRestore => terminal::restore(self.a),
+                    IntrinsicOp::TerminalSize => terminal::size(self.a),
+                    _ => terminal::wait(self.a),
+                }
+            }
             IntrinsicOp::StdinRead => {
                 self.read_word(args[1], 0, DI);
                 self.read_word(args[1], 1, SI);

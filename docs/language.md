@@ -5187,7 +5187,7 @@ refusals; its optional Rust opt0/opt3 comparison is run from
 `witness/check.sh`. The stored seed compiles compiler source against its own
 embedded library, and the candidate checks these new library bodies normally.
 
-Entries take owned Arguments, Environment, ExitStatus, Stdout/Stdin/Stderr, Directory/ReadDirectory, Unix-connected File, Image, ForeignCommand, NullDevice, Listener, Connector, TcpPort, TemporaryFiles, Readiness, Process, Clock, Entropy, Stop or Threads; no parameters; or a sole World declaring implicit full authority.
+Entries take owned Arguments, Environment, ExitStatus, Stdout/Stdin/Stderr, Terminal, Directory/ReadDirectory, Unix-connected File, Image, ForeignCommand, NullDevice, Listener, Connector, TcpPort, TemporaryFiles, Readiness, Process, Clock, Entropy, Stop or Threads; no parameters; or a sole World declaring implicit full authority.
 Except for Threads (optional NAME=WIDTH, default 1), build/run require --grant NAME for each parameter. Directory/ReadDirectory take NAME=PATH or NAME=env:VARIABLE, ForeignCommand NAME=/absolute/executable, Image NAME=CHILD_ELF authenticated with --image-key, Environment NAME=VARIABLE, Listener/Connector NAME=IPv4:PORT, and File NAME=unix:/absolute/socket or NAME=unix:env:VARIABLE; TcpPort NAME=PORT (1..65535); others have no payload. Only Listener permits port zero. build embeds descriptors; handles are acquired at startup.
 Directory/ReadDirectory's env:VARIABLE selector resolves only that named variable at invocation/startup; absent or empty fails with errno 2, without a default or directory creation. Reading its path bytes separately requires an Environment grant.
 Duplicate, missing required, unknown or malformed grants reject before publication/execution; acquisition failure traps R0007 at entry with the capability kind, granted value, actual operation and symbolic/numeric errno, e.g. `Listener 127.0.0.1:8798 bind: EADDRINUSE (98)`. Listener can rebind after TIME_WAIT; an active listener still excludes it.
@@ -5199,6 +5199,8 @@ All capability types, including World, File and Child, are affine, without const
 | World.args(), Arguments.args() | Vec<Vec<u8>> excluding argv0; preserve empty arguments and arbitrary bytes. |
 | Environment.get() | Option<Vec<u8>> containing only the granted variable's invocation/startup value: None for absent, Some(empty) for empty. No name argument, ambient lookup or enumeration. |
 | World.stdout()/stdin()/stderr() | Corresponding inherited stream capability. |
+| std::io::raw_terminal(&mut Terminal) | Result<RawTerminal<'_>,i64> saves standard input settings. The guard offers size(), wait(milliseconds), and consuming restore(). Dropping the guard attempts restore. See [terminal scope and host cleanup](terminal.md). |
+| std::io::terminal_size(&mut Terminal), std::io::terminal_wait(&mut Terminal, milliseconds) | Result<(usize,usize),i64> in columns and rows, or Result<bool,i64> for input readiness. At most one Terminal per entry. Grant Stdin separately to read bytes. |
 | World.directory(path) | Result<Directory,i64> acquiring a root. |
 | World.listen(address,port) | Result<Listener,i64> binding a numeric IPv4 TCP endpoint. |
 | Listener.accept()/accept_nodelay(), port() | Result<File,i64> owning a blocking connected stream. The TCP-only accept_nodelay disables Nagle. port returns Result<u16,i64> for the bound TCP port. |

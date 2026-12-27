@@ -548,3 +548,46 @@ pub fn __valvalia_unix_listen(world: &mut World, path: &str) -> CoreResult<Liste
 pub fn __valvalia_directory_unix_connect(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
     let bytes = path_bytes(path)?; directory.__valvalia_unix_connect(&bytes)
 }
+
+/// Foreground raw mode. Host cleanup also covers traps, which skip Drop.
+pub struct RawTerminal<'a> {
+    terminal: &'a mut Terminal,
+    restored: bool,
+}
+
+pub fn raw_terminal<'a>(terminal: &'a mut Terminal) -> CoreResult<RawTerminal<'a>, i64> {
+    unit_result(terminal.__valvalia_raw())?;
+    CoreResult::Ok(RawTerminal { terminal, restored: false })
+}
+
+/// Kernel dimensions in columns and rows, with no assumed default size.
+pub fn terminal_size(terminal: &mut Terminal) -> CoreResult<(usize, usize), i64> {
+    let size = count_result(terminal.__valvalia_size())?;
+    CoreResult::Ok((size >> 16u32, size & 65535usize))
+}
+
+/// Poll standard input without consuming bytes. A hangup also wakes the caller.
+pub fn terminal_wait(terminal: &mut Terminal, milliseconds: usize) -> CoreResult<bool, i64> {
+    let ready = count_result(terminal.__valvalia_wait(milliseconds))?;
+    CoreResult::Ok(ready != 0)
+}
+
+impl<'a> RawTerminal<'a> {
+    pub fn size(&mut self) -> CoreResult<(usize, usize), i64> {
+        terminal_size(self.terminal)
+    }
+    pub fn wait(&mut self, milliseconds: usize) -> CoreResult<bool, i64> {
+        terminal_wait(self.terminal, milliseconds)
+    }
+    pub fn restore(mut self) -> CoreResult<(), i64> {
+        unit_result(self.terminal.__valvalia_restore())?;
+        self.restored = true;
+        CoreResult::Ok(())
+    }
+}
+
+impl<'a> Drop for RawTerminal<'a> {
+    fn drop(&mut self) {
+        if !self.restored { let _ = self.terminal.__valvalia_restore(); }
+    }
+}

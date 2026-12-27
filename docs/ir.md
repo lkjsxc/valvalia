@@ -101,7 +101,7 @@ The first seven types must match this primitive prefix exactly, including names.
 | `str` | Unsized immutable UTF-8 text; values require a shared reference. |
 | `dyn [drop-authority OP ...]` ... `endtype` | Sealed unsized interface with ordered monomorphic slots and an owning cleanup ceiling, carried by shared or exclusive references or an owning Box. Omitted cleanup authority is empty. |
 | `function RESULT PARAM ... [authority OP ...]` | Unsized borrowed-call signature with an advertised host ceiling, empty when omitted. Parameters must be sized values and the result must be owned, sized and contain no views. Only shared references may carry this type. |
-| `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
+| `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `terminal`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
 
 The checker lays out every type of the table and refuses one whose size does not fit
 64 bits with E_TYPE, even if [no value of it exists](../tests/conformance/ir/type_extent_forged.vvair).
@@ -638,6 +638,9 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `u64_swap_bytes` | `(u64) -> u64`: the eight bytes in reverse order. |
 | `assert` | Consume bool, returning unit or trapping. |
 | `world_stdout world_stdin world_stderr world_process world_clock world_entropy` | Derive the named capability through an exclusive World reference; world_entropy returns owned entropy directly. |
+| `terminal_raw terminal_restore` | `(&mut terminal) -> i64` saves and applies raw mode or restores the outstanding snapshot. Zero on success, negative errno on failure. A second raw operation returns -16 and preserves the snapshot. The execution host also attempts restoration at completion, including traps. See [terminal scope](terminal.md). |
+| `terminal_size` | `(&mut terminal) -> i64` returns columns in bits 16–31 and rows in bits 0–15, or negative errno. |
+| `terminal_wait` | `(&mut terminal, usize) -> i64` polls only standard input. Returns 1 on input, hangup or error, 0 on timeout, or negative errno. Milliseconds above 2147483647 return -22 before narrowing. |
 | `entropy_fill` | `(&mut entropy, &mut [u8]) -> Result<(), i64>`: fill the entire slice from the kernel random source. |
 | `world_arg_count world_arg_len world_arg_copy` | Read/copy byte arguments, excluding argv0, through an exclusive World or Arguments reference. Empty and non-UTF-8 arguments are preserved. |
 | `environment_len` | `(&mut environment) -> i64`: length of the granted variable's value, or -1 when absent. Empty values have length zero. |

@@ -391,6 +391,7 @@ fn raw_ir_cannot_fabricate_host_authority_or_supply_it_as_integer_argument() {
         ir::TypeKind::World,
         ir::TypeKind::Stdout,
         ir::TypeKind::Stdin,
+        ir::TypeKind::Terminal,
         ir::TypeKind::Stderr,
         ir::TypeKind::Directory,
         ir::TypeKind::File,

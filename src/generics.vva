@@ -2828,7 +2828,7 @@ fn trait_requirements(
             | TypeKind::Child
             | TypeKind::Listener
             | TypeKind::Readiness
-            | TypeKind::Threads | TypeKind::Entropy
+            | TypeKind::Threads | TypeKind::Entropy | TypeKind::Terminal
             | TypeKind::Stop
             | TypeKind::Connector
             | TypeKind::TcpPort
@@ -2921,7 +2921,7 @@ fn trait_requirements(
             | TypeKind::Child
             | TypeKind::Listener
             | TypeKind::Readiness
-            | TypeKind::Threads | TypeKind::Entropy
+            | TypeKind::Threads | TypeKind::Entropy | TypeKind::Terminal
             | TypeKind::Stop
             | TypeKind::Connector
             | TypeKind::TcpPort

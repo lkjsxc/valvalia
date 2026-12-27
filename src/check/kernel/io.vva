@@ -98,6 +98,13 @@ pub(super) fn signature(
                 && bytes(types, args[2], true)
                 && result == U64
         }
+        IntrinsicOp::TerminalRaw | IntrinsicOp::TerminalRestore | IntrinsicOp::TerminalSize => {
+            args.len() == 1 && authority(types, args[0], &TypeKind::Terminal) && result == I64
+        }
+        IntrinsicOp::TerminalWait => {
+            args.len() == 2 && authority(types, args[0], &TypeKind::Terminal)
+                && args[1] == U64 && result == I64
+        }
         IntrinsicOp::EnvironmentLen => {
             args.len() == 1 && authority(types, args[0], &TypeKind::Environment) && result == I64
         }
