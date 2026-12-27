@@ -113,7 +113,7 @@ impl Resolution {
 impl Compiler<'_> {
     /// Whether a declaration asks for the Copy layout, by derive or by a written
     /// implementation, and whether its type arguments meet what that asks.
-    fn requested_copy(&self, module: &str, name: &str, attrs: &[a::Attribute],
+    pub(super) fn requested_copy(&self, module: &str, name: &str, attrs: &[a::Attribute],
         generics: &[a::GenericParam], arguments: &[usize]) -> (bool, bool) {
         for attr in attrs {
             if attr.name == "derive" && attr.args.iter().any(|name| name == "Copy") {
@@ -194,7 +194,7 @@ impl Compiler<'_> {
         let result = self.resolve_frames(start, sub, holes);
         self.associated_queries.resolution_depth -= 1;
         if self.associated_queries.resolution_depth == 0 && self.associated_queries.refresh_copy {
-            if result.is_ok() { self.refresh_associated_tuple_copy(); }
+            if result.is_ok() { self.settle_copy(); }
             self.associated_queries.refresh_copy = false;
         }
         result
@@ -810,8 +810,10 @@ impl Compiler<'_> {
             self.check_phantom_argument(args[0], span)?;
         }
         let key = TypeKey::Nominal(declaration, args.clone());
-        if let Some(id) = self.type_keys.get(&key) {
-            work.values.push(*id);
+        if let Some(id) = self.type_keys.get(&key).copied() {
+            // Its fields are still being resolved, so what holds it is not settled.
+            if id != ir::UNIT && matches!(self.types[id].kind, ir::TypeKind::Unit) { self.associated_queries.refresh_copy = true; }
+            work.values.push(id);
             return Ok(());
         }
         if path.name == "$std::fmt::__FormatThunk" {

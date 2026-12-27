@@ -1,0 +1,8 @@
+// expect: reject E_MOVE
+// A derived Copy asks it of the type argument, also where that type is still being declared.
+use std::marker::PhantomData;
+#[derive(Clone, Copy)]
+struct Tag<T> { rank: usize, of: PhantomData<T> }
+struct Node { tags: Vec<Tag<Node>>, tag: Option<Box<Tag<Node>>> }
+fn both(tag: Tag<Node>) -> usize { let again = tag; tag.rank + again.rank }
+pub fn main() -> usize { let node = Node { tags: Vec::new(), tag: None }; both(Tag { rank: node.tags.len(), of: PhantomData }) }

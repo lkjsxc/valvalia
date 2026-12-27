@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A popped node that shows itself in an optional vector still comes from the vector that held near.
+struct N<'a> { r: &'a usize, kids: Option<Vec<Option<N<'a>>>> }
+pub fn probe() -> usize {
+    let far = 3usize;
+    let result: &usize;
+    {
+        let near = 2usize;
+        let pick = |x| {
+            let mut all = vec![N { r: x, kids: None }];
+            all.push(N { r: &near, kids: None });
+            let _ = &near;
+            all.pop().unwrap().r
+        };
+        result = pick(&far);
+    }
+    *result
+}

@@ -1,0 +1,36 @@
+// expect: value 64213
+// A generic type or a tuple that holds the type being declared is Copy only if that type is.
+use std::rc::Rc;
+struct Node { rank: usize, kids: Vec<Option<Node>>, name: Rc<usize> }
+struct Pair { rank: usize, kids: Vec<(Pair, usize)> }
+enum Tree { Leaf(usize), Many(Vec<Result<Tree, usize>>) }
+#[derive(Clone, Copy)]
+struct Flat<'a> { rank: usize, up: Option<&'a Flat<'a>> }
+fn sum(tree: &Tree) -> usize {
+    match tree {
+        Tree::Leaf(rank) => *rank,
+        Tree::Many(rows) => { let mut total = 0; for row in rows { total += match row { Ok(tree) => sum(tree), Err(rank) => *rank }; } total }
+    }
+}
+pub fn main() -> usize {
+    let name = Rc::new(7usize);
+    let mut all = vec![Node { rank: 1, kids: Vec::new(), name: Rc::clone(&name) }];
+    let first = all.pop().unwrap();
+    all.push(Node { rank: 2, kids: vec![Some(first), None], name: Rc::clone(&name) });
+    let held = Rc::strong_count(&name);
+    let mut top = all.pop().unwrap();
+    let kid = top.kids[0].take().unwrap();
+    let ranks = kid.rank + top.rank - 1;
+    drop(top);
+    drop(kid);
+    let after = Rc::strong_count(&name);
+    let mut pairs = vec![(Pair { rank: 3, kids: Vec::new() }, 1usize)];
+    let (pair, count) = pairs.pop().unwrap();
+    let outer = Pair { rank: 0, kids: vec![(pair, count)] };
+    let root = Flat { rank: 4, up: None };
+    let leaf = Flat { rank: 2, up: Some(&root) };
+    let copied = leaf;
+    let ups = copied.up.unwrap().rank + leaf.rank;
+    let tree = Tree::Many(vec![Ok(Tree::Leaf(3)), Err(1)]);
+    (ups * 10 + sum(&tree)) * 1000 + ranks * 100 + after * 10 + held + outer.kids[0].0.rank - 3
+}

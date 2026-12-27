@@ -1,0 +1,8 @@
+// expect: reject E_MOVE
+// Option<Node> is not Copy, because Node is not.
+struct Node { rank: usize, kids: Vec<Option<Node>> }
+pub fn main() -> usize {
+    let kid = Some(Node { rank: 1, kids: Vec::new() });
+    let again = kid;
+    match kid { Some(node) => node.rank, None => again.unwrap().rank }
+}

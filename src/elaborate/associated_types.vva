@@ -150,22 +150,53 @@ impl Compiler<'_> {
         result
     }
 
-    pub(super) fn refresh_associated_tuple_copy(&mut self) {
-        // A recursive member may expose a reserved nominal ID before its fields
-        // are ready. Tuple Copy is inferred, so compute it from the completed
-        // graph before any body consumes the resolved source type. Explicit
-        // nominal Copy declarations remain obligations for the existing checker.
-        let mut tuples: Vec<(usize, Vec<usize>)> = Vec::new();
+    /// A field can name a type whose own fields are not resolved yet. Until they
+    /// are, that type is an empty placeholder, which looks Copy. So take Copy back,
+    /// once the graph is complete and before any body reads it, from every tuple
+    /// and generic type that got it through a placeholder. A type without type
+    /// parameters that asks for Copy keeps it, and the checker refuses its field.
+    pub(super) fn settle_copy(&mut self) {
+        let mut open: Vec<usize> = Vec::new();
         for (key, ty) in &self.type_keys {
-            if let TypeKey::Tuple(fields) = key { tuples.push((*ty, fields.clone())); }
+            if !matches!(key, TypeKey::Tuple(_) | TypeKey::Nominal(..)) { continue; }
+            if matches!(self.types[*ty].kind, ir::TypeKind::Struct { copy: true, .. } | ir::TypeKind::Enum { copy: true, .. }) {
+                open.push(*ty);
+            }
         }
-        for (ty, _) in &tuples {
-            if let ir::TypeKind::Struct { copy, .. } = &mut self.types[*ty].kind { *copy = true; }
+        loop {
+            let mut kept: Vec<usize> = Vec::new();
+            let mut refused: Vec<usize> = Vec::new();
+            for ty in &open {
+                if self.inferred_copy(*ty) { kept.push(*ty); } else { refused.push(*ty); }
+            }
+            if refused.is_empty() { return; }
+            for ty in refused {
+                match &mut self.types[ty].kind {
+                    ir::TypeKind::Struct { copy, .. } | ir::TypeKind::Enum { copy, .. } => { *copy = false; }
+                    _ => {}
+                }
+            }
+            open = kept;
         }
-        for (ty, fields) in tuples {
-            let fields_copy = fields.iter().all(|field| is_copy(&self.types, *field));
-            if let ir::TypeKind::Struct { copy, .. } = &mut self.types[ty].kind { *copy = fields_copy; }
-        }
+    }
+
+    /// Whether a type marked Copy may stay so by its fields and type arguments.
+    fn inferred_copy(&self, ty: usize) -> bool {
+        let Some((name, arguments)) = self.applications.get(&ty) else { return is_copy(&self.types, ty); };
+        let Some(declaration) = self.declaration_names.get(name) else { return true; };
+        let (module, plain, attrs, generics) = match self.source.declarations[*declaration].item {
+            a::Item::Struct(index) => {
+                let item = &self.source.structs[index];
+                (&item.module, &item.name, &item.attrs, &item.generics)
+            }
+            a::Item::Enum(index) => {
+                let item = &self.source.enums[index];
+                (&item.module, &item.name, &item.attrs, &item.generics)
+            }
+            _ => return true,
+        };
+        if generics.iter().all(|parameter| parameter.lifetime) { return true; }
+        is_copy(&self.types, ty) && self.requested_copy(module, plain, attrs, generics, arguments).1
     }
 
     fn resolve_associated_member(
