@@ -1,0 +1,69 @@
+use crate::samples::SampleSource;
+use crate::search::Peak;
+
+pub struct Placement {
+    pub left: usize,
+    pub right: usize,
+    pub frames: usize,
+}
+
+// All indices here refer to the common timeline before the edge trim.
+// Only one shift can be nonzero. At most 7998 + 8000 frames are needed.
+fn placement(
+    left_frames: usize,
+    right_frames: usize,
+    a: Peak,
+    b: Peak,
+) -> Placement {
+    let sync = a.start.max(b.start);
+    let left = sync - a.start;
+    let right = sync - b.start;
+    let frames = (left + left_frames).max(right + right_frames);
+    Placement { left, right, frames }
+}
+
+// A shifted lane stores decoded samples in memory. It may be longer than
+// either input file. The shift never enters the search coordinates.
+pub struct Lane {
+    samples: Vec<i16>,
+}
+
+impl SampleSource for Lane {
+    fn frames(&self) -> usize {
+        self.samples.len()
+    }
+
+    fn sample(&self, frame: usize) -> i16 {
+        self.samples[frame]
+    }
+}
+
+fn shift<S: SampleSource>(track: &S, delay: usize, frames: usize) -> Lane {
+    let mut samples = vec![0i16; frames];
+    for i in 0..track.frames() {
+        samples[delay + i] = track.sample(i);
+    }
+    Lane { samples }
+}
+
+// Construct the two lanes together. Neither trim nor the writer has to
+// decide how to handle a short lane or calculate a source index.
+pub struct Aligned {
+    pub left: Lane,
+    pub right: Lane,
+    pub plan: Placement,
+}
+
+pub fn align<S: SampleSource>(
+    left: &S,
+    right: &S,
+    a: Peak,
+    b: Peak,
+) -> Aligned {
+    let plan = placement(left.frames(), right.frames(), a, b);
+    Aligned {
+        left: shift(left, plan.left, plan.frames),
+        right: shift(right, plan.right, plan.frames),
+        plan,
+    }
+}

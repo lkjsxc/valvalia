@@ -1,0 +1,48 @@
+// Three lines on stdin: two relative UTF-8 paths and signed decimal weights.
+// Preserve spaces inside file names. Only weights split on whitespace.
+pub struct Request<'a> {
+    pub left: &'a str,
+    pub right: &'a str,
+    pub weights: Vec<i8>,
+}
+
+fn template(line: &str) -> Result<Vec<i8>, String> {
+    let mut weights: Vec<i8> = Vec::new();
+    for token in line.split_ascii_whitespace() {
+        if weights.len() == 32 {
+            return Err(String::from("template_length"));
+        }
+        let Ok(value) = token.parse::<i8>() else {
+            return Err(String::from("weight"));
+        };
+        weights.push(value);
+    }
+    if weights.len() < 2 {
+        return Err(String::from("template_length"));
+    }
+    if weights.iter().all(|w| *w == 0) {
+        return Err(String::from("zero_template"));
+    }
+    Ok(weights)
+}
+
+pub fn parse<'a>(bytes: &'a [u8]) -> Result<Request<'a>, String> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Err(String::from("utf8"));
+    };
+    let mut lines = text.lines();
+    let Some(left) = lines.next() else {
+        return Err(String::from("request"));
+    };
+    let Some(right) = lines.next() else {
+        return Err(String::from("request"));
+    };
+    let Some(pattern) = lines.next() else {
+        return Err(String::from("request"));
+    };
+    if left.is_empty() || right.is_empty() || lines.next().is_some() {
+        return Err(String::from("request"));
+    }
+    let weights = template(pattern)?;
+    Ok(Request { left, right, weights })
+}

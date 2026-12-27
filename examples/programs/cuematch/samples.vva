@@ -1,0 +1,11 @@
+// A sample is always a signed PCM value. Scoring and trimming use different
+// scales, so neither is allowed to replace the original with its magnitude.
+pub trait SampleSource {
+    fn frames(&self) -> usize;
+    fn sample(&self, frame: usize) -> i16;
+}
+
+pub fn magnitude(value: i16) -> i32 {
+    // Widen first so the magnitude of -32768 is representable.
+    (value as i32).abs()
+}

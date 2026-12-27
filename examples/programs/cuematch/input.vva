@@ -1,0 +1,42 @@
+use crate::riff::{fault, Fault, MAX_BYTES};
+
+// Read one extra byte to distinguish an exact fit from a truncated input.
+// The loop handles short reads, including a command arriving over a pipe.
+pub fn request(input: &mut Stdin) -> Result<Vec<u8>, String> {
+    let mut buf = vec![0u8; 8193];
+    let mut used = 0usize;
+    while used < buf.len() {
+        match input.read(&mut buf[used..]) {
+            Ok(0) => break,
+            Ok(n) => used += n,
+            Err(_) => return Err(String::from("stdin")),
+        }
+    }
+    if used == buf.len() {
+        return Err(String::from("request_limit"));
+    }
+    buf.truncate(used);
+    Ok(buf)
+}
+
+// Read only the regular file opened here. Even a growing file cannot
+// force us to allocate for more than the accepted size and the sentinel.
+pub fn recording(files: &mut ReadDirectory, path: &str) -> Result<Vec<u8>, Fault> {
+    let Ok(mut file) = files.open(path) else {
+        return Err(fault(0, "open"));
+    };
+    let mut buf = vec![0u8; MAX_BYTES + 1];
+    let mut used = 0usize;
+    while used < buf.len() {
+        match file.read(&mut buf[used..]) {
+            Ok(0) => break,
+            Ok(n) => used += n,
+            Err(_) => return Err(fault(used, "read")),
+        }
+    }
+    if used > MAX_BYTES {
+        return Err(fault(MAX_BYTES, "file_limit"));
+    }
+    buf.truncate(used);
+    Ok(buf)
+}
