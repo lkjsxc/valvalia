@@ -62,6 +62,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         return Ok(b"ok 1\n".to_vec());
     }
     let mut file = io(source.open(IMAGE), "open-image")?;
+    if words[0] == "batch" {
+        return batch::read(&mut file, text);
+    }
     let bytes = import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
     if words[0] == "scan" {
         if words.len() == 1 {
@@ -89,9 +92,6 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         image.catalog.widen();
         publish::save(dest, &image.catalog, &store)?;
         return Ok(format!("ok {}\n", image.catalog.generation).into_bytes());
-    }
-    if words[0] == "batch" {
-        return batch::read(&image.catalog, &store, text);
     }
     if words[0] == "edit" {
         transaction::apply(&mut image.catalog, &mut store, text)?;

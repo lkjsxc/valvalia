@@ -58,7 +58,7 @@ pub fn all_zero(bytes: &[u8]) -> bool {
 }
 
 #[authority()]
-pub fn check(catalog: &Catalog, store: &Store) -> Result<(), Error> {
+pub fn metadata(catalog: &Catalog) -> Result<(), Error> {
     if catalog.roots.is_empty() || catalog.roots.len() > 4 ||
         catalog.generation == 0 || catalog.next_id == 0 {
         return Err(error("header", 8));
@@ -81,6 +81,11 @@ pub fn check(catalog: &Catalog, store: &Store) -> Result<(), Error> {
     if owners.bitmap() != catalog.bits {
         return Err(error("bitmap", 32));
     }
+    Ok(())
+}
+
+pub fn check(catalog: &Catalog, store: &Store) -> Result<(), Error> {
+    metadata(catalog)?;
     for root in &catalog.roots {
         for file in &root.files {
             if file.length % BLOCK != 0 {

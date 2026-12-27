@@ -32,6 +32,7 @@ def digest(data):
 def checked_ir(source):
     # Only reuse this compiler's output for the same complete source tree.
     h = hashlib.sha256(Path(COMPILER).read_bytes())
+    h.update(str(source.resolve()).encode() + b"\0")
     for path in sorted(source.parent.glob("*.vva")):
         h.update(str(path.resolve()).encode() + b"\0")
         h.update(hashlib.sha256(path.read_bytes()).digest())
@@ -555,10 +556,78 @@ class Suite:
         self.completed = 5
 
 
+    def stage6(self):
+        generic = HERE / "fixtures/borrow.vva"
+        assert checked_ir(generic) != checked_ir(HERE / "fixtures/brand.vva")
+        local = self.folder() / "local.vva"
+        local.write_text(generic.read_text().replace(
+            "let mut it = lookup(s);", "let mut it = Pages { store:s, done:false };"))
+        assert generic.read_bytes() != local.read_bytes()
+        for case in (generic, local):
+            subprocess.run([COMPILER, "run", checked_ir(case), "--engine", self.engine],
+                           check=True, timeout=90)
+            self.results += 1
+        payload = b"A" * 65280 + b"Z" * 256
+        base, initial = self.pack({"a": payload}, 2)
+        src, model = self.edit(base, initial, "truncate a 66048", "write a 66047 ff",
+                               "create b", "write b 0 " + b"error missing 1 3\n".hex())
+        wire = Wire((src / IMAGE).read_bytes(), model)
+        start = wire.inodes["live", 1] + 16
+        assert struct.unpack_from("<257H", wire.raw, start) == (*range(256), HOLE)
+        data = model.live.data[1]
+        near = [("get a 65024 1", b"A"), ("get a 65536 1", b"\0")]
+        probes = near + [("get a 65280 1", b"Z")]
+        self.batch(src, probes)
+        scratch = self.folder()
+        for path in HERE.glob("*.vva"):
+            shutil.copyfile(path, scratch / path.name)
+        reader = scratch / "batch.vva"
+        source = reader.read_text()
+        assert source.count("if slot != HOLE {") == 1
+        reader.write_text(source.replace("if slot != HOLE {", "if slot != HOLE && slot != 255 {"))
+        original = self.ir
+        self.ir = checked_ir(scratch / "main.vva")
+        try:
+            self.batch(src, probes)
+        except AssertionError as mismatch:
+            command, actual, expected = mismatch.args[0]
+            assert command == "batch\n" + "\n".join(q for q, _ in probes)
+            assert actual == expected[:-1] + b"\0" and expected[-1:] == b"Z"
+            print(self.engine, "slot 255 mismatch 00 vs 5a, controls 41 and 00", flush=True)
+            self.results += len(probes)
+        else:
+            raise AssertionError("range mutant survived")
+        finally:
+            self.ir = original
+        requests = [(f"get a {a} {b-a}", data[a:b]) for a, b in [
+            (66048, 66048), (65533, 66048), (254, 65541), (0, 1), (257, 257)]]
+        requests += [("get b", b"error missing 1 3\n")]
+        expected = [d for q, d in requests] + [f"read {len(wire.raw)} peak 1\n".encode()]
+        self.invoke(src, "batch stats 71\n" + "\n".join(q for q, d in requests),
+                    b"DATA" + b"".join(struct.pack("<I", len(d)) + d for d in expected))
+        self.invoke(src, "batch\nget b\nget a 66048 1", b"error range 66048 3\n")
+        self.invoke(src, "batch\nget a 66049 0", b"error range 66049 2\n")
+        last = 262144 - 20 - 3 * len(data)
+        self.batch(src, [("get a", data)] * 3 + [(f"get a 0 {last}", data[:last])])
+        self.invoke(src, "batch\n" + "get a\n" * 3 + f"get a 0 {last+1}",
+                    b"error reply-limit 262144 5\n")
+        for raw, message in [(wire.raw[:-1], f"short-image {len(wire.raw)-1}"),
+                             (wire.raw + b"!", f"trailing {len(wire.raw)}")]:
+            bad = self.folder()
+            (bad / IMAGE).write_bytes(raw)
+            self.invoke(bad, "batch\nget a 0 1", f"error {message} 0\n".encode())
+        for offset, seal, message in [(wire.base + 65280, False, "payload 28"),
+                                      (wire.base + 319*256, True, "orphan-data 319"),
+                                      (wire.base + 257*256 + 255, True, "tail 257")]:
+            bad = self.damage(wire, offset, b"!", seal)
+            self.invoke(bad, "batch\nget a 0 1", f"error {message} 0\n".encode())
+        self.completed = 6
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

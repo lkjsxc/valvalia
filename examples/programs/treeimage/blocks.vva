@@ -49,3 +49,9 @@ impl<'a> Store<'a> {
         read(&self.original, key)
     }
 }
+
+impl<'a> Reader<usize> for Store<'a> {
+    fn get_block(&self, key: usize) -> &[u8] {
+        self.block(key as u16)
+    }
+}

@@ -1,6 +1,6 @@
 # Tree Image
 
-An offline tree archive with a pool of 128 or up to 320 pages of 256 bytes. Its format is
+An offline tree archive with up to 320 pages of 256 bytes. Its format is
 specific to this example. Use disjoint directories, a stable source and an
 empty private destination. Start in the repository root with
 `VALVALIA_COMPILER` set to a valvalia binary. Run the shell blocks below
@@ -189,11 +189,11 @@ The [driver](check.py) compares decoded records and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler and source digest.
 Each compiler or engine invocation has a 90-second test deadline. Run one
-engine at a time. Use `--through N` to stop at any checkpoint from 1 to 5.
+engine at a time. Use `--through N` to stop at any checkpoint from 1 to 6.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 5
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 6
 done
 ```
 
@@ -210,3 +210,17 @@ Logical file size is capped at 81,920 bytes regardless of pool capacity.
 Metadata including the capacity word is capped at 131,072 bytes. Both
 readers bound counts before multiplying and require exactly the declared
 pool length. All other fields follow version 1.
+
+## Bounded reads
+
+`batch` caps the full DATA reply, including lengths, at 262,144 bytes.
+Each get reserves a zeroed frame. Only requested non-hole fragments have
+copy destinations. The reader validates metadata, streams the entire pool
+once on the same ReadFile, checks each free slot and every shared tail,
+compares the pool checksum and requires EOF before returning any frames.
+It holds one 256-byte pool buffer plus metadata, the reply and per-fragment
+routing records. Use `batch stats N` to limit individual reads to 1–4096
+bytes and append a final frame `read BYTES peak PAGES` with LF. The page
+count covers pool input buffers only. The test changes the data predicate
+for physical slot 255 in a scratch reader and requires 00 instead of 5a
+at offset 65,280 with unchanged slot 254 and hole responses.
