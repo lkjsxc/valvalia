@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 12
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 13
 done
 ```
 
@@ -80,9 +80,10 @@ it is the last byte of this line. A hash collision requires full equality.
 Acceptance before the byte is handled separately.
 
 After more than two line lengths of forward steps, the next attempted
-start builds a temporary reverse index. One bit per state at each byte
-boundary records whether any path from there reaches an accept. The
-reverse walk honors both anchors and uses the same class predicates.
+start builds a temporary reverse index when the budget allows.
+One bit per state at each byte boundary records whether a path leads to
+acceptance. The reverse walk honors both anchors and uses the same class
+predicates.
 It can rule out attempts and continuations. Forward search still decides
 the longest accepting end.
 
@@ -140,6 +141,15 @@ zero through four over a and b. Each stage includes the previous stages.
 | 2 | Expressions, limits, first-end mutant and arena controls |
 | 3 | Fragment boundaries, extraction, counting and replacement |
 | 4 | Cache counters, reverse pass, line and frame limits, ordered paired output at widths 1 and 2 |
+| 5 | Sorted directories, binary framing, quotas and refusal of links |
+| 6 | Long lines, split inputs and reverse index fallback |
+| 7 | Pattern sets, overlapping edits, tie mutant and authority control |
+| 8 | ASCII bracket classes, exact counts and unbounded repetition |
+| 9 | Numbered capture histories and replacement references |
+| 10 | Piece Text scripts, saved bytes, tie mutant and undo |
+| 11 | Include and exclude precedence |
+| 12 | Held pages and replay at widths 1 and 2 |
+| 13 | Directory export, sibling names and late refusal |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -197,7 +207,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native 
 Use an LF-terminated field for each item. Send `set`, cache size per
 expression (0–128), chunk width, expression count (1–16), then triples
 of unique name (1–32 bytes), pattern and literal replacement (0–256 bytes).
-All declarations compile before any output. A repeated pattern with another
+All declarations compile before any search output. A repeated pattern with another
 name has its own cache. IDs start at 1 in declaration order.
 
 - `N:id:length:name` precedes the files. Each F record starts a file.
@@ -236,7 +246,7 @@ boundary. Escape both braces to match a literal count.
 Change the set operation to `capture`. Each opening parenthesis
 numbers a group from 1 to 9 in source order. Open and close instructions
 each cost one extra state per expanded group. In a replacement, `\0` inserts
-the whole hit, `\1` through `\9` the named number and `\\` a backslash.
+the whole hit. Use `\1` through `\9` for a group and `\\` for a backslash.
 All other escapes and undeclared numbers fail at the backslash before
 the first file, even for rules that never win. Ampersands are literal.
 
@@ -257,10 +267,12 @@ completed participation. Stage 9 compares unambiguous edits with GNU sed
 ## Piece Text transaction
 
 Use the [editor request](piece.txt) with the directory entry. Give the
-operation piece, a UTF-8 basename (1–256 bytes without CR, LF, NUL or
+operation `piece`, a UTF-8 basename (1–256 bytes without CR, LF, NUL or
 slash, excluding dot and dot-dot), then the cache, chunk, count and
-declaration fields from capture. Each file uses a separate request.
-The source must remain unchanged through the editor's read.
+declaration fields from capture. In this mode each file uses a separate request.
+The source must remain unchanged through the editor's read. Reserve
+the `E:` prefix for diagnostics when automating single-file requests.
+A filename alone can look like an error if its name starts with `E:`.
 
 After validation, stdout contains the filename line, then a batch line
 with a space-separated list of start, end and x-prefixed hex triples.
@@ -281,7 +293,7 @@ saved bytes and the original file, including both tie-break versions.
 
 To export, apply, save and undo the sample with the pinned peer, run
 the following from the repository root. The source and destination
-directories stay separate. The last export restores the original bytes.
+directories stay separate. The last export shows the restored bytes.
 
 ```sh
 set -eu
@@ -305,7 +317,7 @@ cat "$work/dest/edited"
 
 ## File filters
 
-The filter operation reads an include list, then an exclude list, then
+The `filter` operation reads an include list, then an exclude list, then
 the same cache, chunk, count and declaration fields as capture. Each list
 starts with its decimal count (0–16), followed by that many LF-terminated
 byte globs (up to 256 bytes each). Match the full relative path. A star
@@ -320,7 +332,7 @@ link and skipping an oversized excluded file.
 
 ## Resuming within a held search
 
-Use pages instead of filter with the same filters and capture rules. The
+Use `pages` instead of `filter` with the same filters and capture rules. The
 engine reads the file set once, reports the N records then H:total and
 accepts pairs of decimal lines, a zero-based file index and a page size
 (1–128 files). An empty index line ends the session. For each request it
@@ -335,3 +347,31 @@ page, seeks back to zero and compares each result against the original
 input copies at both worker widths. The input tree must remain stable
 until the held set is complete. Enumeration is not an atomic filesystem
 snapshot.
+
+## Directory transactions
+
+Use `bundle` with the fields of filter. The [example](bundle.txt)
+searches the sample tree for log files and uses a capture in a rewrite.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native \
+    --grant root="$p/sample" --grant input --grant out --grant threads=2 <"$p/bundle.txt"
+```
+
+The first line is `L:file-count:script-bytes`. Then each file produces
+`B:path-length:script-length:` followed immediately by the exact path
+bytes and script bytes. The final LF belongs to the script. A script
+starts with the basename. For each packet grant the editor that file's
+parent directory as source and a fresh output directory as dest.
+Preserve the input tree until all peers have read their files.
+
+Each file uses the Piece Text limits above. Exclude names with
+CR or LF in their basename. All scripts together can occupy 2097152 bytes.
+A script error stops publication with a single
+`E:file:index:path-length:path:operation:offset` record. The index starts
+at 1 in filtered path order. A basename error uses the byte offset in the
+relative path. Validation covers the entire bundle. Applying the scripts
+still creates an independent transaction per file. Stage 13 feeds the
+framed scripts to the editor after searching at both worker widths and
+checks that a bad last file leaks no earlier script.

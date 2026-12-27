@@ -10,6 +10,7 @@ mod expand;
 mod piece;
 mod paths;
 mod pages;
+mod bundle;
 mod many;
 mod winners;
 mod diagnostics;
@@ -63,12 +64,17 @@ fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(
         return piece::send(root, src, out);
     }
     let resume = &mode[..] == b"pages";
-    let filtered = resume || &mode[..] == b"filter";
+    let export = &mode[..] == b"bundle";
+    let filtered = export || resume || &mode[..] == b"filter";
     let filter = if filtered { paths::read(src)? } else { paths::all() };
     let capture = filtered || &mode[..] == b"capture";
     if capture || &mode[..] == b"set" {
         let plan = rules::read(src, capture)?;
         let held = snapshot::hold(root, &filter)?;
+        if export {
+            bundle::export(out, &plan, &held);
+            return Ok(());
+        }
         rules::names(out, &plan);
         if resume {
             return pages::session(&held, &plan, src, out);

@@ -635,13 +635,13 @@ def xhex(data):
     return b"x" + data.hex().encode()
 
 
-def piece_answer(log, rules):
+def piece_answer(log, rules, name="source.txt"):
     hits = []
     for i, (_, pattern, replacement) in enumerate(rules, 1):
         for _, start, end, data in grep(pattern, log)[0]:
             groups = capture_answer(pattern, data)
             hits.append((start, end, i, expand(replacement, data, groups)))
-    script = b"source.txt\n"
+    script = name.encode() + b"\n"
     result = b""
     cursor = 0
     for start, end, i, text in merge(hits):
@@ -655,7 +655,7 @@ def piece_answer(log, rules):
     return script, result + log[cursor:], cursor != 0
 
 
-def apply_editor(ir, engine, root, data, original, saved, changed):
+def apply_editor(ir, engine, root, data, original, saved, changed, name="source.txt"):
     with tempfile.TemporaryDirectory(dir=BUILD) as dest:
         commands = data + b"export\nsave edited\n"
         expected = b"ok %d\n" % len(saved) if changed else b""
@@ -668,7 +668,7 @@ def apply_editor(ir, engine, root, data, original, saved, changed):
                         commands).stdout
         compare("editor replies", actual, expected)
         compare("editor saved", (Path(dest) / "edited").read_bytes(), saved)
-        compare("unchanged input", (Path(root) / "source.txt").read_bytes(), original)
+        compare("unchanged input", (Path(root) / name).read_bytes(), original)
 
 
 def peer_cases():
@@ -799,10 +799,55 @@ def page_errors():
         yield {}, header + request, 1, names + result
 
 
+def bundle_cases():
+    files = {"a/source.txt": b"ab\n", "b/source.txt": b"ac abab",
+             "a-\n/other.txt": b"none", "drop": b"\xff"}
+    rules = TIE + [(b"pair", b"([a-z]+):([0-9]+)", rb"\2\1")]
+    files["c/d\u00e9tail.txt"] = b"log:23\n"
+    for width, cache, chunk in [(1, 0, 1), (2, 1, 3)]:
+        yield files, [b"drop"], rules, width, cache, chunk, None
+    yield files, [b"*"], rules, 2, 32, 1, None
+    yield {"a": b"ab", "z": b"ac\r\n"}, [], [(b"all", b".", b"X")], 2, 1, 2, b"crlf:3"
+    yield {"a": b"ab", "z\n": b""}, [], TIE, 1, 0, 2, b"basename:1"
+    yield {"a": b"ab", "z": b"x" * 65537}, [], TIE, 1, 0, 2, b"bytes:65536"
+
+
+def bundle_check(ir, peer, engine, case):
+    files, exclude, rules, width, cache, chunk, error = case
+    request = filter_header([], exclude, b"bundle") + pattern_file(rules, cache, chunk).split(b"\n", 1)[1]
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, files)
+        result = forest(ir, engine, root, request, width)
+        if error:
+            path = sorted(files)[-1].encode()
+            prefix = b"E:file:2:%d:%s:" % (len(path), path)
+            compare("late bundle failure", result, prefix + error + b"\n")
+            return
+        paths = [] if b"*" in exclude else sorted(p for p in files if p.encode() not in exclude)
+        packets = []
+        total = 0
+        for path in paths:
+            name = Path(path).name
+            script, saved, changed = piece_answer(files[path], rules, name)
+            header = b"B:%d:%d:%s" % (len(path.encode()), len(script), path.encode())
+            packets.append((header, path, script, saved, changed))
+            total += len(script)
+        listing = b"L:%d:%d\n" % (len(paths), total)
+        compare("bundle frames", result, listing + b"".join(h + s for h, _, s, _, _ in packets))
+        cursor = len(listing)
+        for header, path, script, saved, changed in packets:
+            cursor += len(header)
+            actual = result[cursor:cursor + len(script)]
+            cursor += len(script)
+            apply_editor(peer, engine, (root / path).parent, actual, files[path],
+                         saved, changed, Path(path).name)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -817,7 +862,8 @@ def main():
         errors = list(protocol_cases())
         total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
     peers = list(peer_cases()) if args.through >= 10 else []
-    total += len(peers)
+    bundles = list(bundle_cases()) if args.through >= 13 else []
+    total += len(peers) + len(bundles)
     sets = list(rule_cases()) if args.through >= 7 else []
     if args.through >= 9:
         sets.extend(capture_cases())
@@ -852,6 +898,11 @@ def main():
                         peer_check(directory_ir, bad, peer, args.engine, case)
                         done += 1
                     print(f"Piece Text {PEER} {len(peers)} cases, saved ab X vs Y, ac X both, undo")
+                    if bundles:
+                        for case in bundles:
+                            bundle_check(directory_ir, peer, args.engine, case)
+                            done += 1
+                        print(f"{len(bundles)} directory transaction cases complete")
                 tie_checks(directory_ir, bad, args.engine)
                 done += 4
                 for files, data, width, expected in sets:

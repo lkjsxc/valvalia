@@ -1,0 +1,81 @@
+// The editor accepts a basename in a single source directory. Keep each
+// relative path outside the script so sibling names never alias.
+use crate::diagnostics::{Fault, fault};
+use crate::piece;
+use crate::rules::Plan;
+use crate::snapshot::{Snapshot, Source};
+
+const TOTAL: usize = 2097152;
+
+struct Bundle {
+    scripts: Vec<Vec<u8>>,
+    total: usize,
+}
+
+struct Failure {
+    index: usize,
+    error: Fault,
+}
+
+fn basename(path: &[u8]) -> Result<&[u8], Fault> {
+    let mut start = 0;
+    for i in 0..path.len() {
+        if path[i] == b'/' {
+            start = i + 1;
+        }
+    }
+    for i in start..path.len() {
+        if path[i] == 10 || path[i] == 13 {
+            return Err(fault("basename", i));
+        }
+    }
+    Ok(&path[start..])
+}
+
+impl Bundle {
+    fn add(&mut self, plan: &Plan, file: &Source) -> Result<(), Fault> {
+        let name = basename(&file.name)?;
+        let script = piece::prepare(plan, file, name)?;
+        if script.len() > TOTAL - self.total {
+            return Err(fault("bundle", TOTAL));
+        }
+        self.total += script.len();
+        self.scripts.push(script);
+        Ok(())
+    }
+
+    #[authority(stdout_write)]
+    fn write(&self, out: &mut Stdout, held: &Snapshot) {
+        out.write(format!("L:{}:{}\n", self.scripts.len(), self.total).as_bytes());
+        for i in 0..self.scripts.len() {
+            let path = &held.files[i].name;
+            let script = &self.scripts[i];
+            out.write(format!("B:{}:{}:", path.len(), script.len()).as_bytes());
+            out.write(path);
+            out.write(script);
+        }
+    }
+}
+
+fn prepare(plan: &Plan, held: &Snapshot) -> Result<Bundle, Failure> {
+    let mut bundle = Bundle { scripts: Vec::new(), total: 0 };
+    for i in 0..held.files.len() {
+        if let Err(error) = bundle.add(plan, &held.files[i]) {
+            return Err(Failure { index: i, error });
+        }
+    }
+    Ok(bundle)
+}
+
+pub fn export(out: &mut Stdout, plan: &Plan, held: &Snapshot) {
+    match prepare(plan, held) {
+        Ok(bundle) => bundle.write(out, held),
+        Err(failure) => {
+            let path = &held.files[failure.index].name;
+            let error = failure.error;
+            out.write(format!("E:file:{}:{}:", failure.index + 1, path.len()).as_bytes());
+            out.write(path);
+            out.write(format!(":{}:{}\n", error.operation, error.at).as_bytes());
+        }
+    }
+}

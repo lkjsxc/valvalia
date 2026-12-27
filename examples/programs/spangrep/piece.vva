@@ -53,14 +53,14 @@ impl Batch {
         Ok(())
     }
 
-    fn finish(self, file: &Source) -> Result<Vec<u8>, Fault> {
+    fn finish(self, file: &Source, name: &[u8]) -> Result<Vec<u8>, Fault> {
         if file.bytes.len() - self.removed + self.inserted > DOCUMENT {
             return Err(fault("result", DOCUMENT));
         }
-        if file.name.len() + 2 + self.command.len() > SCRIPT {
+        if name.len() + 2 + self.command.len() > SCRIPT {
             return Err(fault("script", SCRIPT));
         }
-        let mut script = file.name.clone();
+        let mut script = name.to_vec();
         script.push(10);
         if !self.command.is_empty() {
             script.extend_from_slice(&self.command);
@@ -95,9 +95,20 @@ pub fn send<C: Cursor<u8>>(root: &mut ReadDirectory, src: &mut C, out: &mut Stdo
     let name = cursor::field(src, snapshot::PATH)?;
     let plan = rules::read(src, true)?;
     let file = load(root, name)?;
-    let mut pending = Batch { command: Vec::new(), inserted: 0, removed: 0 };
-    many::search(many::Delivery::Edit(&mut pending), &plan, &file)?;
-    let script = pending.finish(&file)?;
+    let script = prepare(&plan, &file, &file.name)?;
     out.write(&script);
     Ok(())
+}
+
+pub fn prepare(
+    plan: &rules::Plan,
+    file: &Source,
+    name: &[u8],
+) -> Result<Vec<u8>, Fault> {
+    if file.bytes.len() > DOCUMENT {
+        return Err(fault("bytes", DOCUMENT));
+    }
+    let mut pending = Batch { command: Vec::new(), inserted: 0, removed: 0 };
+    many::search(many::Delivery::Edit(&mut pending), plan, file)?;
+    pending.finish(file, name)
 }
