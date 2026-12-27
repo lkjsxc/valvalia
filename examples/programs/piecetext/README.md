@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 52
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 52
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 53
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 53
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -702,8 +702,8 @@ The original input also runs without phase clocks before and after the
 change. This fixture covers ASCII text. It leaves production lookup and
 its UTF-8 and CRLF checks in place.
 
-To repeat either measurement, use the command below with a checkpoint
-from 49 through 52. The harness gives the workload input and out,
+To repeat a measurement, use the command below with a checkpoint
+from 49 through 53. The harness gives the workload input and out,
 adds clock for phase measurements and uses only clock and out for the
 small reduction. Each measured child has a 210-second deadline.
 Times vary with the host and carry no pass threshold.
@@ -715,3 +715,8 @@ for engine in interpreter native; do
     nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --stage "$stage"
 done
 ```
+
+Checkpoint 53 alternates the two lookups in a single process for each
+160-piece layout. Eight measured pairs after one warmup pair give
+each lookup four chances to run first. The driver checks every column
+and reports how often the single walk was faster within a pair.

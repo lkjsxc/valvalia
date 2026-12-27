@@ -1,0 +1,21 @@
+    let items = order(proposals(n));
+    for i in 0..9 {
+        let a = clock.nanoseconds().unwrap();
+        let first = if i%2 == 0 {
+            coordinates(&store, &index, &items)
+        } else {
+            single_walk(&store, &index, &items)
+        };
+        let b = clock.nanoseconds().unwrap();
+        let second = if i%2 == 0 {
+            single_walk(&store, &index, &items)
+        } else {
+            coordinates(&store, &index, &items)
+        };
+        let c = clock.nanoseconds().unwrap();
+        assert!(first == second);
+        out.write(format!("{} {}\n", b-a, c-b).as_bytes());
+        for col in &first { out.write(format!("{col} ").as_bytes()); }
+        out.write(b"\n");
+    }
+}

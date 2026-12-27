@@ -127,13 +127,17 @@ def reduction(suite, tree):
         times(name, values[1:])
 
 
-def prediction(suite, tree):
+def layouts():
     original = (FIXTURES/"fragment.vva").read_text()
     uneven = original.replace("for j in 0..8 {", """let begin = 8*i - 2*(i%2);
         let end = 8*(i+1) - 2*((i+1)%2);
         for j in begin..end {""").replace("17 + 8*i + j", "17 + j")
     assert uneven != original
-    for shape, source in [("uniform", original), ("uneven", uneven)]:
+    return [("uniform", original), ("uneven", uneven)]
+
+
+def prediction(suite, tree):
+    for shape, source in layouts():
         assert source.count("positions::locate(") == 1
         fused = (FIXTURES/"fused.vva").read_text() + source.replace("positions::locate(", "fused(")
         for mode, code in [("before", source), ("after", fused)]:
@@ -148,3 +152,28 @@ def prediction(suite, tree):
                     assert answer == expected(160)
                     samples.append(elapsed)
                 times(name+" uninstrumented", samples[1:])
+
+
+def alternate(suite, tree):
+    for shape, source in layouts():
+        code = source.split("    let items = order(proposals(n));")[0]
+        code = code.replace("mut out: Stdout", "mut out: Stdout, mut clock: Clock")
+        lookup = source[source.index("fn coordinates("):source.index("fn sliced(")]
+        assert lookup.count("positions::locate(") == 1
+        single = lookup.replace("fn coordinates(", "fn single_walk(").replace("positions::locate(", "fused(")
+        code = single + (FIXTURES/"fused.vva").read_text() + code + (FIXTURES/"alternate.vva").read_text()
+        root = suite.root/("alternate-"+shape)
+        command = build(root, suite.engine, ["input", "out", "clock"], code)
+        reply, elapsed, _ = measured(root, command, bytes([160]))
+        lines = reply.splitlines()
+        assert len(lines) == 18
+        before, after = [], []
+        for i in range(9):
+            assert lines[2*i+1] == expected(160).splitlines()[0]
+            a, b = map(int, lines[2*i].split())
+            if i > 0:
+                before.append((b if i%2 else a)/1e9)
+                after.append((a if i%2 else b)/1e9)
+        print(root.name, "process", elapsed, "faster pairs", sum(y < x for x, y in zip(before, after)))
+        times(root.name+" before", before)
+        times(root.name+" after", after)

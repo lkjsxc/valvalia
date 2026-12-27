@@ -707,6 +707,7 @@ CASES = [
     "timing.phases",
     "timing.reduction",
     "timing.prediction",
+    "timing.alternate",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 
@@ -726,8 +727,8 @@ def inventory():
     # Freeze the inherited and continuation inventory independently of selection.
     assert hashlib.sha256("\n".join(CASES[:40]).encode()).hexdigest() == (
         "a84d1bfb3122903fd5c5e6403e01c5b628234658d7d81101834cde2f12f84c61")
-    assert hashlib.sha256("\n".join(CASES[:52]).encode()).hexdigest() == (
-        "3c49fffdf85aaa426a9c32b11a6ca2a9ed904298d526ae13e7f541eb1cad7774")
+    assert hashlib.sha256("\n".join(CASES[:53]).encode()).hexdigest() == (
+        "138f3599c96fa22a1be314e970cc56fc4d0bdd0a0d04c1070ae7548dd25c6542")
     full = selected(None, len(CASES))
     assert len(full) == len(set(full)) and set(SAMPLE) <= set(full)
     prior = []
