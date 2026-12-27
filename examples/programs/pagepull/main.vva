@@ -1,0 +1,50 @@
+trait Source {
+    fn receive(&mut self, buf: &mut [u8]) -> Result<usize, i64>;
+}
+
+impl Source for File {
+    fn receive(&mut self, buf: &mut [u8]) -> Result<usize, i64> {
+        self.read(buf)
+    }
+}
+
+fn read_exact<S: Source>(stream: &mut S, buf: &mut [u8]) -> Result<(), i64> {
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let n = stream.receive(&mut buf[filled..])?;
+        if n == 0 { return Err(-1); }
+        filled += n;
+    }
+    Ok(())
+}
+
+fn pull(mut stream: File, payload: &mut [u8]) -> Result<usize, i64> {
+    let mut cursor = 0usize;
+    loop {
+        stream.write_all(&[0x47u8, cursor as u8])?;
+        let mut header = [0u8; 2];
+        read_exact(&mut stream, &mut header)?;
+        let count = header[1] as usize;
+        if header[0] != cursor as u8 || count > 4 || cursor + count > payload.len() {
+            return Err(-1);
+        }
+        if count == 0 { return Ok(cursor); }
+        read_exact(&mut stream, &mut payload[cursor..cursor + count])?;
+        cursor += count;
+    }
+}
+
+pub fn main(mut peer: Connector, mut out: Stdout, mut status: ExitStatus) {
+    let mut payload = [0u8; 32];
+    let Ok(stream) = peer.connect() else {
+        status.set_status(1);
+        return;
+    };
+    match pull(stream, &mut payload) {
+        Ok(len) => out.write(&payload[..len]),
+        Err(_) => status.set_status(1),
+    }
+}
+
+#[cfg(test)]
+mod tests;
