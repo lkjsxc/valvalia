@@ -1,3 +1,4 @@
+mod audit;
 mod retain;
 mod delta;
 mod compare;
@@ -120,6 +121,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     let mut store = blocks::open(&bytes[image.data..]);
     if !image.intact {
         return Err(error("metadata", 24));
+    }
+    if words[0] == "audit" && words.len() == 2 && (words[1] == "pair" || words[1] == "serial") {
+        return audit::run(&image.catalog, &bytes[image.data..], words[1] == "pair");
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;

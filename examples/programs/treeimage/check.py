@@ -1285,10 +1285,32 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 17
 
 
+    def stage18(self):
+        src, model = self.pack({"a": b"same", "b": b"other"})
+        src, model = self.edit(src, model, "snapshot keep", "write b 0 4f")
+        src, model = self.compact(src, model, 8, ["keep"])
+        wire = Wire((src / IMAGE).read_bytes(), model)
+        table = "".join(f"{i} {inode} 0 {refs} {digest(payload.ljust(256, bytes(1)))}\n"
+                        for i, inode, refs, payload in [(0, 1, 2, b"same"),
+                                                        (1, 2, 1, b"other"),
+                                                        (2, 2, 1, b"Other")]).encode()
+        # Conflict crosses the partition. Slot 2 belongs to live/b.
+        alias = self.damage(wire, wire.inodes["keep", 1] + 16, struct.pack("<H", 2))
+        last = self.damage(wire, len(wire.raw)-1, b"!")
+        offset = wire.inodes["keep", 1] + 16
+        for folder, expected in [(src, table), (alias, f"error alias {offset} 0\n".encode()),
+                                 (last, b"error padding 7 0\n")]:
+            self.invoke(folder, "audit serial", expected)
+            for width in (1, 2):
+                self.width = width
+                self.invoke(folder, "audit pair", expected)
+        self.completed = 18
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 18), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 19), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

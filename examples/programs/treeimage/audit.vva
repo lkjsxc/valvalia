@@ -1,0 +1,99 @@
+// Reconcile ownership by physical slot across two disjoint root sets.
+// Each worker returns one bounded table. No cross-worker reads or sends.
+use crate::error::{error, Error};
+use crate::inodes::{Catalog, Root, HOLE, BLOCK};
+use crate::{layout, validation};
+use std::fmt::Write;
+
+#[derive(Clone)]
+struct Claim {
+    inode: usize,
+    page: usize,
+    count: usize,
+    at: usize,
+    length: usize,
+    last: usize,
+}
+
+fn part(roots: &[Root], slots: usize, width: usize) -> Result<Vec<Claim>, Error> {
+    let mut table = vec![Claim { inode: 0, page: 0, count: 0, at: 0, length: BLOCK, last: 0 }; slots];
+    for r in 0..roots.len() {
+        for file in &roots[r].files {
+            for i in 0..file.map.len() {
+                let key = file.map[i];
+                if key == HOLE {
+                    continue;
+                }
+                let at = file.offset + 16 + width * i;
+                if key as usize >= slots {
+                    return Err(error("pointer", at));
+                }
+                let record = &mut table[key as usize];
+                if record.last == r + 1 || (record.count > 0 &&
+                    (record.inode != file.id || record.page != i)) {
+                    return Err(error("alias", at));
+                }
+                if record.count == 0 {
+                    record.at = at;
+                }
+                record.inode = file.id;
+                record.page = i;
+                record.count += 1;
+                record.length = record.length.min(file.length - i * BLOCK);
+                record.last = r + 1;
+            }
+        }
+    }
+    Ok(table)
+}
+
+fn merge(left: &mut [Claim], right: &[Claim]) -> Result<(), Error> {
+    for i in 0..left.len() {
+        let a = &mut left[i];
+        let b = &right[i];
+        if b.count == 0 {
+            continue;
+        }
+        if a.count != 0 && (a.inode != b.inode || a.page != b.page) {
+            return Err(error("alias", b.at));
+        }
+        a.inode = b.inode;
+        a.page = b.page;
+        a.count += b.count;
+        a.length = a.length.min(b.length);
+    }
+    Ok(())
+}
+
+pub fn run(catalog: &Catalog, pool: &[u8], parallel: bool) -> Result<Vec<u8>, Error> {
+    let slots = catalog.slots();
+    let split = catalog.roots.len() / 2;
+    let roots = &catalog.roots;
+    let width = catalog.version;
+    let records = if parallel {
+        let (left, right) = par {
+            part(&roots[..split], slots, width),
+            part(&roots[split..], slots, width)
+        };
+        let mut table = left?;
+        merge(&mut table, &right?)?;
+        table
+    } else {
+        part(roots, slots, width)?
+    };
+    let mut text = String::new();
+    for i in 0..slots {
+        let claim = &records[i];
+        let data = &pool[i*BLOCK..(i+1)*BLOCK];
+        let length = if claim.count == 0 { 0 } else { claim.length };
+        if !validation::all_zero(&data[length..]) {
+            return Err(error("padding", i));
+        }
+        if claim.count > 0 {
+            writeln!(text, "{i} {} {} {} {}", claim.inode, claim.page, claim.count,
+                     layout::checksum(data)).unwrap();
+        }
+    }
+    validation::metadata(catalog)?;
+    Ok(text.into_bytes())
+}

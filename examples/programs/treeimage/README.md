@@ -426,6 +426,16 @@ Saved roots stay in disk order. Duplicate pins, live and unknown labels
 fail. A reader already holding the old image descriptor can still read a
 discarded root after publication. New opens see the selected roots.
 
+## Paired scrub
+
+`audit pair` counts references in two disjoint root sets with concrete
+host-free calls. The join checks physical identity, intersects valid tails,
+checks metadata and scans through the last free page. Each occupied row
+contains slot, inode, logical page, reference count and whole-page checksum.
+`audit serial` counts in one pass. The test compares both modes at worker
+widths 1 and 2 including a resealed cross-partition alias. Each arm returns
+one bounded table. There is no worker-to-worker traffic or overlap claim.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -433,10 +443,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 17.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 18.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 17
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 18
 done
 ```
