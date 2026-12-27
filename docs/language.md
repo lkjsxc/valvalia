@@ -3660,7 +3660,8 @@ iterators and adapters give Rust's bounds, and a program's own `size_hint` passe
 through adapters. `flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
 the fixed size of arrays and that an Option, a Result or `once` gives at most one item.
 The set operations do not narrow by how the two sets overlap. `fuse` ends for good at the
-first `None` and drops its source there. `nth_back`, and `next_back` and `len` on
+first `None` and drops its source there. A source that is a `FusedIterator` promises this itself, so `fuse`
+[keeps it and asks it again](../tests/conformance/library_slice4/fuse_forwards.vva), as in Rust. `nth_back`, and `next_back` and `len` on
 `peekable`, `step_by` and `fuse`, need the same source traits as in Rust.
 [Reverse consumption](../tests/conformance/library_slice4/reverse_consumption.vva)
 includes the unused tail on an out-of-bounds `take(n).nth_back(i)` and the short
