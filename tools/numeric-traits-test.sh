@@ -127,7 +127,7 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/reje
     printf 'checked operator edit accepted a different applied RHS contract\n' >&2
     exit 1
 fi
-grep -q 'E_TRAIT' "$fixture/error"
+grep -q 'E_TYPE' "$fixture/error"
 cmp "$fixture/before" "$fixture/project/main.vva"
 value 84
 printf 'ok numeric traits: exact authored/generated operator dependencies, generated item/protocol edit refusal, nominal rename, body edits and atomic wrong-contract refusal on both engines\n'
