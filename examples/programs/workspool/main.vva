@@ -1,0 +1,58 @@
+//! Loopback work spool for a single bounded test run.
+mod wire;
+mod events;
+mod deadlines;
+mod spool;
+mod connections;
+
+use connections::Table;
+use spool::Spool;
+
+// These monotonic deadlines bound the real wait even when no fixture
+// advances logical time. Finish starts a separate drain interval.
+const RUN_NS: usize = 30_000_000_000;
+const DRAIN_NS: usize = 3_000_000_000;
+
+pub fn main(mut listener: Listener, mut clock: Clock, mut ready: Readiness, mut out: Stdout) {
+    listener.set_nonblocking(true).unwrap();
+    ready.watch_listener(&mut listener, 0).unwrap();
+    let port = listener.port().unwrap();
+    out.write(format!("{port}\n").as_bytes());
+
+    let mut spool = Spool::new();
+    let mut table = Table::new();
+    let mut listening = true;
+    let mut finishing = false;
+    let mut deadline = clock.nanoseconds().unwrap().saturating_add(RUN_NS);
+    loop {
+        if finishing && table.empty() {
+            return;
+        }
+        if clock.nanoseconds().unwrap() >= deadline {
+            panic!("work spool deadline");
+        }
+        let events = ready.wait(&mut clock, deadline).unwrap();
+        let mut accept = false;
+        for (token, flags) in events {
+            if token == 0 {
+                accept = true;
+            } else if table.service(token - 1, flags, &mut spool, &mut ready) {
+                finishing = true;
+                deadline = clock.nanoseconds().unwrap().saturating_add(DRAIN_NS);
+                table.drain(&mut ready, &mut spool);
+            }
+        }
+        // Reuse slots only after consuming the entire old event batch.
+        if accept && !finishing {
+            table.accept(&mut listener, &mut ready).unwrap();
+        }
+        let wanted = !finishing && !table.full();
+        if wanted && !listening {
+            ready.watch_listener(&mut listener, 0).unwrap();
+        }
+        if !wanted && listening {
+            ready.unwatch_listener(&mut listener).unwrap();
+        }
+        listening = wanted;
+    }
+}

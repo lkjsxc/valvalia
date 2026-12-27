@@ -1,0 +1,142 @@
+use crate::deadlines::{Deadlines, Job, Lease};
+use crate::events::{code, Sink};
+use crate::wire::{Command, MAX_BODY, parse, put_name, put_number};
+
+pub struct Spool {
+    tick: u32,
+    issued: u32,
+    waiting: Vec<Job>,
+    deadlines: Deadlines,
+}
+
+pub enum Next {
+    Continue,
+    Close,
+    Finish,
+}
+
+impl Spool {
+    pub fn new() -> Spool {
+        Spool {
+            tick: 0,
+            issued: 0,
+            waiting: Vec::new(),
+            deadlines: Deadlines { active: Vec::new() },
+        }
+    }
+
+    pub fn disconnect(&mut self, owner: usize) {
+        self.deadlines.disconnect(owner, &mut self.waiting);
+    }
+
+    fn known(&self, name: &[u8]) -> bool {
+        for job in self.waiting.iter() {
+            if job.name.as_slice() == name {
+                return true;
+            }
+        }
+        for lease in self.deadlines.active.iter() {
+            if lease.job.name.as_slice() == name {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn submit(&mut self, name: &[u8], body: &[u8]) -> Vec<u8> {
+        if self.known(name) {
+            return code(b'U');
+        }
+        if body.len() > MAX_BODY || self.waiting.len() + self.deadlines.active.len() >= 32 {
+            return code(b'B');
+        }
+        self.waiting.push(Job { name: name.to_vec(), body: body.to_vec() });
+        code(b'K')
+    }
+
+    fn claim(&mut self, owner: usize) -> Vec<u8> {
+        if self.deadlines.worker(owner).is_some() {
+            return code(b'L');
+        }
+        if self.waiting.is_empty() {
+            return code(b'E');
+        }
+        if self.issued == u32::MAX || self.tick > u32::MAX - 3 {
+            return code(b'X');
+        }
+        self.issued += 1;
+        let lease = Lease {
+            job: self.waiting.remove(0),
+            owner,
+            number: self.issued,
+            due: self.tick + 3,
+        };
+        let mut reply = code(b'J');
+        lease.describe(&mut reply);
+        reply.extend_from_slice(&lease.job.body);
+        self.deadlines.active.push(lease);
+        reply
+    }
+
+    fn settle(&mut self, owner: usize, name: &[u8], number: u32, release: bool) -> Vec<u8> {
+        let index = match self.deadlines.worker(owner) {
+            Some(index) => index,
+            None => return code(b'L'),
+        };
+        let held = &self.deadlines.active[index];
+        if held.job.name.as_slice() != name || held.number != number {
+            return code(b'L');
+        }
+        let lease = self.deadlines.active.remove(index);
+        if release {
+            self.waiting.push(lease.job);
+        }
+        code(b'K')
+    }
+
+    fn advance(&mut self, delta: u32) -> Vec<u8> {
+        if delta > u32::MAX - self.tick {
+            return code(b'X');
+        }
+        self.tick += delta;
+        self.deadlines.expire(self.tick, &mut self.waiting);
+        self.snapshot()
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        let mut reply = code(b'T');
+        put_number(&mut reply, self.tick);
+        reply.push(self.waiting.len() as u8);
+        for job in self.waiting.iter() {
+            put_name(&mut reply, &job.name);
+        }
+        reply.push(self.deadlines.active.len() as u8);
+        for lease in self.deadlines.active.iter() {
+            lease.describe(&mut reply);
+        }
+        reply
+    }
+
+    #[authority()]
+    pub fn dispatch<S: Sink>(&mut self, owner: usize, data: &[u8], sink: &mut S) -> Next {
+        let mut next = Next::Continue;
+        let reply = match parse(data) {
+            Some(Command::Submit(name, body)) => self.submit(name, body),
+            Some(Command::Claim) => self.claim(owner),
+            Some(Command::Ack(name, number)) => self.settle(owner, name, number, false),
+            Some(Command::Release(name, number)) => self.settle(owner, name, number, true),
+            Some(Command::Status) => self.snapshot(),
+            Some(Command::Advance(delta)) => self.advance(delta),
+            Some(Command::Finish) => {
+                next = Next::Finish;
+                code(b'K')
+            }
+            None => {
+                next = Next::Close;
+                code(b'M')
+            }
+        };
+        sink.emit(reply);
+        next
+    }
+}

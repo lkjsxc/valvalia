@@ -1,0 +1,114 @@
+// A read never consumes bytes belonging to the next frame. The kernel
+// retains any pipeline suffix while this connection is backpressured.
+pub const MAX_BODY: usize = 1024;
+const MAX_NAME: usize = 31;
+const MAX_FRAME: usize = 2 + 2 + MAX_NAME + MAX_BODY;
+
+pub struct Input {
+    bytes: [u8; MAX_FRAME],
+    filled: usize,
+    end: usize,
+}
+
+pub enum Progress {
+    More,
+    Complete,
+    BadLength,
+}
+
+impl Input {
+    pub fn new() -> Input {
+        Input { bytes: [0u8; MAX_FRAME], filled: 0, end: 2 }
+    }
+
+    pub fn space(&mut self) -> &mut [u8] {
+        &mut self.bytes[self.filled..self.end]
+    }
+
+    pub fn received(&mut self, count: usize) -> Progress {
+        self.filled += count;
+        if self.filled < self.end {
+            return Progress::More;
+        }
+        if self.end == 2 {
+            let size = (self.bytes[0] as usize) * 256 + self.bytes[1] as usize;
+            if size == 0 || size > MAX_FRAME - 2 {
+                return Progress::BadLength;
+            }
+            self.end += size;
+            return Progress::More;
+        }
+        Progress::Complete
+    }
+
+    pub fn payload(&self) -> &[u8] {
+        &self.bytes[2..self.end]
+    }
+
+    pub fn reset(&mut self) {
+        self.filled = 0;
+        self.end = 2;
+    }
+}
+
+pub enum Command<'a> {
+    Submit(&'a [u8], &'a [u8]),
+    Claim,
+    Ack(&'a [u8], u32),
+    Release(&'a [u8], u32),
+    Status,
+    Advance(u32),
+    Finish,
+}
+
+fn number(bytes: &[u8]) -> u32 {
+    ((bytes[0] as u32) << 24) | ((bytes[1] as u32) << 16)
+        | ((bytes[2] as u32) << 8) | bytes[3] as u32
+}
+
+pub fn parse(data: &[u8]) -> Option<Command<'_>> {
+    if data.is_empty() {
+        return None;
+    }
+    let op = data[0];
+    if data.len() == 1 {
+        return match op {
+            b'C' => Some(Command::Claim),
+            b'T' => Some(Command::Status),
+            b'F' => Some(Command::Finish),
+            _ => None,
+        };
+    }
+    if op == b'D' && data.len() == 5 {
+        return Some(Command::Advance(number(&data[1..])));
+    }
+    let len = data[1] as usize;
+    if len == 0 || len > MAX_NAME || data.len() < 2 + len {
+        return None;
+    }
+    let name = &data[2..2 + len];
+    let rest = &data[2 + len..];
+    if op == b'S' {
+        return Some(Command::Submit(name, rest));
+    }
+    if rest.len() != 4 {
+        return None;
+    }
+    match op {
+        b'A' => Some(Command::Ack(name, number(rest))),
+        b'R' => Some(Command::Release(name, number(rest))),
+        _ => None,
+    }
+}
+
+pub fn put_number(dst: &mut Vec<u8>, value: u32) {
+    dst.push((value >> 24) as u8);
+    dst.push((value >> 16) as u8);
+    dst.push((value >> 8) as u8);
+    dst.push(value as u8);
+}
+
+pub fn put_name(dst: &mut Vec<u8>, name: &[u8]) {
+    dst.push(name.len() as u8);
+    dst.extend_from_slice(name);
+}
