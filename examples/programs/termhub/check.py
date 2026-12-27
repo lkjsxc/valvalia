@@ -712,6 +712,7 @@ STAGES = (
     'identity',  # 27
     'slices',  # 28
     'windows',  # 29
+    'policies',  # 30
 )
 
 
@@ -850,6 +851,9 @@ def run_case(name, engine):
     elif name == 'windows':
         from window_check import windows
         windows(engine)
+    elif name == 'policies':
+        from byte_check import policies
+        policies(engine)
     else:
         raise AssertionError(name)
 

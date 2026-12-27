@@ -114,3 +114,30 @@ def slices(engine):
                 c.expect(f'bytes {label} {key} 14 7', reply(label, key, b''.join(frames), 14, 7))
                 c.expect(f'bytes {label} {6-key} 14 7', [f'expired {label} {6-key}'])
     print('two branded labels at byte 14, cold to hot across byte 16')
+
+
+def policies(engine):
+    from delivery_check import ledger, item, publish, preview
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        grant = ['--grant', f'store={d}']
+        path = Path(d)/'sealed'
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            publish(c, 1, 6)
+            c.expect('follow a docs 1 2', [])
+            c.expect('follow b docs 1 4', [])
+            b = (2, 'b', 3, 4, 0, 4, 1, b'')
+            ledger(validate(path), 2, (1, 'a', 3, 2, 0, 2, 1, b''), b)
+            c.expect('filter a 2', [], b'row 4')
+            ledger(validate(path), 2, (1, 'a', 3, 2, 0, 2, 2, b'row 4'), b)
+            c.expect('pull a', [item(4), 'cursor a docs 4'])
+            ledger(validate(path), 2, (1, 'a', 3, 3, 4, 2, 2, b'row 4'), b)
+            c.expect('position b', ['position b 2 4 4 0'])
+            preview(c, 'b', 1, 5, 1, 2, 3, 4)
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('pull b', [item(5), 'cursor b docs 5'])
+            c.expect('pull a', [item(4), 'cursor a docs 4'])
+            ledger(validate(path), 2, (1, 'a', 3, 3, 4, 2, 2, b'row 4'),
+                   (2, 'b', 3, 4, 5, 4, 1, b''))
+    print('owned starts 2 and 4, changed only a, offers 4/5 across restart')

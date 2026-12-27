@@ -43,7 +43,7 @@ impl Readers {
         }
         self.high = self.high.checked_add(1)?;
         self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after,
-            predicate: super::predicate::create(minimum, String::new()) });
+            predicate: super::predicate::create(after, minimum, String::new()) });
         Some(())
     }
 
@@ -92,7 +92,7 @@ impl Readers {
     pub fn filter(&mut self, label: &str, minimum: u32, literal: &str) -> Option<()> {
         for cursor in &mut self.cursors {
             if cursor.label.as_str() == label {
-                cursor.predicate = super::predicate::create(minimum, literal.to_string());
+                cursor.predicate = super::predicate::create(cursor.after, minimum, literal.to_string());
                 return Some(());
             }
         }
@@ -104,7 +104,7 @@ impl Readers {
         for c in &self.cursors {
             if c.label.as_str() != label { continue; }
             let session = book.session(c.key);
-            return super::preview::page(&session.name, &logs[session.slot], first, &*c.predicate.matches, out);
+            return super::preview::page(&session.name, &logs[session.slot], first, &|frame| c.predicate.preview(frame), out);
         }
         None
     }
@@ -127,7 +127,7 @@ impl Readers {
                 while through < log.count {
                     through += 1;
                     let (_, frame) = log.retained(through)?;
-                    if (cursor.predicate.matches)(frame) {
+                    if (cursor.predicate.matches)(through, frame) {
                         cursor.pending = through;
                         break;
                     }
@@ -183,7 +183,7 @@ impl Readers {
             let literal = r.string(256)?;
             self.add(&label, key, after, minimum)?;
             let cursor = self.cursors.last_mut()?;
-            cursor.predicate = super::predicate::create(minimum, literal);
+            cursor.predicate = super::predicate::create(after, minimum, literal);
             cursor.epoch = epoch;
             cursor.pending = pending;
             cursor.confirmed = confirmed;
