@@ -2021,10 +2021,60 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 38
 
 
+    def stage39(self):
+        model, archives = self.revision_inputs()
+        exports = self.folder()
+        for i, data in enumerate(archives.values()):
+            (exports / f"rev{i}").write_bytes(data)
+        prior = deepcopy(model)
+        prior.generation = 3
+        prior.roots["live"] = prior.roots.pop("rev2")
+        early = self.invoke(exports, "history 3", b"ok 3\n", True)
+        all_roots = self.invoke(exports, "history 4", b"ok 4\n", True)
+        store, before = self.compact(early, prior, 8, ["rev0", "rev1"])
+        # Omit rev1 and rev2. The repeated first object remains shared
+        # between rev0 and live while the renamed path moves down a slot.
+        target, final = self.compact(all_roots, model, 8, ["rev0"])
+        assert before.live.pages[3] == [4] and final.live.pages[3] == [3]
+        assert final.live.pages[1] == final.roots["rev0"].pages[1]
+        raw = (store / IMAGE).read_bytes()
+        output = (target / IMAGE).read_bytes()
+        (store / "next.img").write_bytes(output)
+        stream = self.invoke(store, "delta", None)
+        assert stream[:4] == b"RUN1"
+        (exports / "runs").write_bytes(stream)
+        self.request(exports, store, "fetch 37", f"partial 37 {len(stream)}\n".encode())
+        lock = (store / "tree.lock").stat().st_ino
+        original = self.ir
+        self.ir = self.pause_ir("update", ["io(dest.rename(NEXT, IMAGE)"])
+        try:
+            self.interrupt(exports, store, "fetch 65536", 0)
+        finally:
+            self.ir = original
+        assert (store / "tree.next").read_bytes() == output
+        assert (store / "transfer.pos").read_bytes() == stream
+        assert (store / IMAGE).read_bytes() == raw
+        self.verify_roots(store, before)
+        with (store / IMAGE).open("rb") as pinned:
+            self.request(exports, store, "fetch 65536", b"ok 5\n")
+            assert (store / "tree.lock").stat().st_ino == lock
+            assert (store / IMAGE).read_bytes() == output
+            self.verify_roots(store, final)
+            for label in ("rev0", "live"):
+                self.invoke(store, f"tree {label}", archives[label])
+            self.invoke(store, "release rev0", struct.pack("<H", 2))
+            self.request(exports, store, "update 5\ndrop rev0", b"ok 6\n")
+            final.edit(["drop rev0"])
+            self.verify_roots(store, final)
+            self.invoke(store, "available 1", struct.pack("<H", 2))
+            assert pinned.read() == raw
+        self.completed = 39
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13, 14)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13, 14, 39)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 
