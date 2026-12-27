@@ -697,6 +697,7 @@ CASES = [
     "continuation.move_budget",
     "swaps.plan",
     "swaps.recover",
+    "probes.slices",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

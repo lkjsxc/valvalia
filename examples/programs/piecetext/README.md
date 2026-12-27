@@ -637,3 +637,8 @@ proposal on the new generation is stale. Undo changes each text separately
 and keeps the swapped names, even after a third checkpoint and reopen.
 The process barriers and separate loss model use the assumptions under
 Checked generations.
+
+Checkpoint 43 projects two rows across original UTF-8 pieces, drops
+the plan and reads every borrowed slice. The outer loop and inferred
+collection run on both engines. The driver also checks the current
+nested-map and named-region refusals and an actual early owner drop.
