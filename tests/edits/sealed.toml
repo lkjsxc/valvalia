@@ -1,0 +1,95 @@
+[[task]]
+name = "balance"
+request = "Seal Purse and add a debit method taking &mut self and an i64. Return false without changing the balance for a negative or excessive debit, otherwise subtract it and return true."
+base = "@"
+starter = '''
+struct Purse { coins: i64 }
+impl Purse { fn new(n: i64) -> Self { Self { coins: n } } fn left(&self) -> i64 { self.coins } }
+'''
+old = "Purse::new(12).left()"
+was = 12
+probe = "let mut p = Purse::new(8); assert!(!p.debit(-1) && !p.debit(9) && p.debit(3)); p.left()"
+want = 5
+reference = '''
+sealed struct Purse { coins: i64 }
+impl Purse { fn new(n: i64) -> Self { Self { coins: n } } fn left(&self) -> i64 { self.coins } fn debit(&mut self, n: i64) -> bool { if n < 0 || n > self.coins { return false; } self.coins -= n; true } }
+'''
+deny = ["Purse::new(2).coins", "E_SEAL"]
+form = ["sealed"]
+
+[[task]]
+name = "range"
+request = "Seal Span and add contains(&self, n: i64) -> bool for a half-open interval. Keep the empty interval empty."
+base = "@"
+starter = '''
+struct Span { lo: i64, hi: i64 }
+impl Span { fn new(lo: i64, hi: i64) -> Self { Self { lo, hi } } fn width(&self) -> i64 { self.hi - self.lo } }
+'''
+old = "Span::new(3, 3).width()"
+was = 0
+probe = "let s = Span::new(-2, 6); if s.contains(-2) && !s.contains(6) && !Span::new(3, 3).contains(3) { s.width() } else { 0 }"
+want = 8
+reference = '''
+sealed struct Span { lo: i64, hi: i64 }
+impl Span { fn new(lo: i64, hi: i64) -> Self { Self { lo, hi } } fn width(&self) -> i64 { self.hi - self.lo } fn contains(&self, n: i64) -> bool { self.lo <= n && n < self.hi } }
+'''
+deny = ["Span { lo: 1, hi: 2 }.width()", "E_SEAL"]
+form = ["sealed"]
+
+[[task]]
+name = "light"
+request = "Seal Light and add a consuming flip(self) -> Self that exchanges On and Off. Preserve new and read."
+base = "@"
+starter = '''
+enum Light { On, Off }
+impl Light { fn new() -> Self { Self::Off } fn read(&self) -> i64 { match self { Self::On => 1, Self::Off => 0 } } }
+'''
+old = "Light::new().read()"
+was = 0
+probe = "let a = Light::new().flip(); a.read() * 10 + a.flip().read()"
+want = 10
+reference = '''
+sealed enum Light { On, Off }
+impl Light { fn new() -> Self { Self::Off } fn read(&self) -> i64 { match self { Self::On => 1, Self::Off => 0 } } fn flip(self) -> Self { match self { Self::On => Self::Off, Self::Off => Self::On } } }
+'''
+deny = ["Light::On.read()", "E_SEAL"]
+form = ["sealed"]
+
+[[task]]
+name = "stack"
+request = "Seal Stack and lend its last item with top(&self) -> Option<&i64>. Return None when empty without popping."
+base = "@"
+starter = '''
+struct Stack { data: Vec<i64> }
+impl Stack { fn new(data: Vec<i64>) -> Self { Self { data } } fn size(&self) -> i64 { self.data.len() as i64 } }
+'''
+old = "Stack::new(vec![]).size()"
+was = 0
+probe = "let s = Stack::new(vec![3, 7]); assert!(Stack::new(vec![]).top().is_none()); *s.top().unwrap() + s.size()"
+want = 9
+reference = '''
+sealed struct Stack { data: Vec<i64> }
+impl Stack { fn new(data: Vec<i64>) -> Self { Self { data } } fn size(&self) -> i64 { self.data.len() as i64 } fn top(&self) -> Option<&i64> { self.data.last() } }
+'''
+deny = ["Stack::new(vec![3]).data[0]", "E_SEAL"]
+form = ["sealed"]
+library = true
+
+[[task]]
+name = "exchange"
+request = "Seal Pair and add swap(&mut self) to exchange the two fields without changing the constructor or code."
+base = "@"
+starter = '''
+struct Pair { a: i64, b: i64 }
+impl Pair { fn new(a: i64, b: i64) -> Self { Self { a, b } } fn code(&self) -> i64 { self.a * 10 + self.b } }
+'''
+old = "Pair::new(2, 0).code()"
+was = 20
+probe = "let mut p = Pair::new(3, 9); p.swap(); let x = p.code(); p.swap(); x + p.code()"
+want = 132
+reference = '''
+sealed struct Pair { a: i64, b: i64 }
+impl Pair { fn new(a: i64, b: i64) -> Self { Self { a, b } } fn code(&self) -> i64 { self.a * 10 + self.b } fn swap(&mut self) { let t = self.a; self.a = self.b; self.b = t; } }
+'''
+deny = ["let mut p = Pair::new(1, 2); p.a = 0; p.code()", "E_SEAL"]
+form = ["sealed"]

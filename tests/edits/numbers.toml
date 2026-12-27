@@ -1,0 +1,139 @@
+[[task]]
+name = "clock"
+request = "Add after(hour: i64, delta: i64) -> i64 for a 24-hour clock, wrapping positive and negative changes into 0 through 23."
+base = '''
+fn next(h: i64) -> i64 { (h + 1) % 24 }
+@
+'''
+old = "next(23)"
+was = 0
+probe = "after(1, -27) * 100 + after(23, 4)"
+want = 2203
+reference = "fn after(hour: i64, delta: i64) -> i64 { ((hour + delta) % 24 + 24) % 24 }"
+fault = ["+ 24)", "+ 23)", "R0005"]
+
+[[task]]
+name = "fare"
+request = "Add fare(km: i64) -> i64 for nonnegative distances. Charge 5 for up to two kilometres and 3 per kilometre thereafter."
+base = '''
+fn minimum() -> i64 { 5 }
+@
+'''
+old = "minimum()"
+was = 5
+probe = "fare(0) + fare(2) + fare(5)"
+want = 24
+reference = "fn fare(km: i64) -> i64 { minimum() + if km > 2 { (km - 2) * 3 } else { 0 } }"
+fault = ["km - 2", "km - 1", "R0005"]
+
+[[task]]
+name = "gcd"
+request = "Add gcd(a: i64, b: i64) -> i64 using Euclidean remainders for nonnegative inputs. Return zero for two zeros."
+base = '''
+fn divides(n: i64, d: i64) -> bool { d != 0 && n % d == 0 }
+@
+'''
+old = "if divides(10, 5) { 1 } else { 0 }"
+was = 1
+probe = "gcd(0, 0) + gcd(48, 18) * 10 + gcd(0, 7)"
+want = 67
+reference = "fn gcd(mut a: i64, mut b: i64) -> i64 { while b != 0 { let r = a % b; a = b; b = r; } a }"
+fault = ["} a }", "} b }", "R0005"]
+
+[[task]]
+name = "packs"
+request = "Add crates(n: i64, width: i64) -> i64 to round nonnegative item counts up to whole crates of positive capacity. Avoid overflow for large n."
+base = '''
+fn full(n: i64, width: i64) -> i64 { n / width }
+@
+'''
+old = "full(9, 3)"
+was = 3
+probe = "crates(0, 8) + crates(12, 3) + crates(13, 3) + crates(9223372036854775807, 9223372036854775807)"
+want = 10
+reference = "fn crates(n: i64, width: i64) -> i64 { full(n, width) + if n % width == 0 { 0 } else { 1 } }"
+fault = ["else { 1 }", "else { 0 }", "R0005"]
+
+[[task]]
+name = "leap"
+request = "Implement leap(year: i64) -> bool for Gregorian years. Multiples of 100 need to be multiples of 400 too."
+base = '''
+fn fourth(y: i64) -> bool { y % 4 == 0 }
+@
+'''
+old = "if fourth(1900) { 1 } else { 0 }"
+was = 1
+probe = "if leap(2000) && !leap(1900) && leap(2024) && !leap(2023) { 366 } else { 365 }"
+want = 366
+reference = "fn leap(year: i64) -> bool { fourth(year) && (year % 100 != 0 || year % 400 == 0) }"
+fault = ["% 400", "% 100", "R0005"]
+
+[[task]]
+name = "change"
+request = "Add change(n: i64) -> (i64, i64, i64) for nonnegative n. Greedily use tens, then fours, then ones, returning the respective counts."
+base = '''
+fn tens(n: i64) -> i64 { n / 10 }
+@
+'''
+old = "tens(20)"
+was = 2
+probe = "let (a, b, c) = change(39); 100 * a + 10 * b + c"
+want = 321
+reference = "fn change(n: i64) -> (i64, i64, i64) { let r = n % 10; (tens(n), r / 4, r % 4) }"
+fault = ["r % 4", "n % 4", "R0005"]
+
+[[task]]
+name = "median"
+request = "Add median(a: i64, b: i64, c: i64) -> i64 returning the middle value, including ties. Avoid adding the values."
+base = '''
+fn low(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
+@
+'''
+old = "low(-4, 0)"
+was = -4
+probe = "median(8, 2, 4) + median(-2, -2, 7) + median(3, 6, 1)"
+want = 5
+reference = "fn median(a: i64, b: i64, c: i64) -> i64 { let l = low(a, b); let h = if a > b { a } else { b }; if c < l { l } else { low(c, h) } }"
+fault = ["low(c, h)", "low(c, l)", "R0005"]
+
+[[task]]
+name = "digits"
+request = "Add sum_digits(n: i64) -> i64 summing decimal digits for nonnegative inputs. Zero has sum zero."
+base = '''
+fn last(n: i64) -> i64 { n % 10 }
+@
+'''
+old = "last(107)"
+was = 7
+probe = "sum_digits(12005) + sum_digits(0) + sum_digits(99)"
+want = 26
+reference = "fn sum_digits(mut n: i64) -> i64 { let mut s = 0; while n > 0 { s += last(n); n /= 10; } s }"
+fault = ["n /= 10", "n /= 100", "R0005"]
+
+[[task]]
+name = "triangle"
+request = "Add valid(a: i64, b: i64, c: i64) -> bool for sides in -100 through 100. Require a triangle with positive area."
+base = '''
+fn positive(x: i64) -> bool { x > 0 }
+@
+'''
+old = "if positive(-2) { 1 } else { 0 }"
+was = 0
+probe = "if valid(3, 4, 5) && !valid(1, 2, 3) && !valid(8, 2, 1) && !valid(1, 9, 1) { 7 } else { 0 }"
+want = 7
+reference = "fn valid(a: i64, b: i64, c: i64) -> bool { a + b > c && b + c > a && a + c > b }"
+fault = ["a + b > c", "a + b >= c", "R0005"]
+
+[[task]]
+name = "power"
+request = "Add power(base: i64, exp: usize) -> i64 by repeated multiplication for results that fit. Return one for exponent zero."
+base = '''
+fn square(n: i64) -> i64 { n * n }
+@
+'''
+old = "square(0)"
+was = 0
+probe = "power(-3, 3) + power(7, 0) + power(2, 5)"
+want = 6
+reference = "fn power(base: i64, mut exp: usize) -> i64 { let mut n = 1; while exp > 0 { n *= base; exp -= 1; } n }"
+fault = ["exp > 0", "exp > 1", "R0005"]

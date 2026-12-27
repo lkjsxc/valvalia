@@ -1,0 +1,89 @@
+[[task]]
+name = "delegate"
+request = "Add twice(x: i64) -> i64 to double the result of sample(x). Declare the narrowest authority ceiling allowed by the call even though sample performs no write today."
+base = '''
+#[authority(stdout_write)]
+fn sample(x: i64) -> i64 { x + 1 }
+@
+'''
+old = "sample(-1)"
+was = 0
+probe = "twice(4) - twice(1)"
+want = 6
+reference = '''
+#[authority(stdout_write)]
+fn twice(x: i64) -> i64 { 2 * sample(x) }
+'''
+fault = ["#[authority(stdout_write)]\nfn twice", "#[authority()]\nfn twice", "E_AUTHORITY"]
+form = ["#[authority(stdout_write)]"]
+
+[[task]]
+name = "pure"
+request = "Add cost(n: i64) -> i64 with an empty authority ceiling. Use base_cost on nonnegative counts and return zero on negatives."
+base = '''
+fn base_cost(n: i64) -> i64 { 3 * n + 2 }
+@
+'''
+old = "base_cost(0)"
+was = 2
+probe = "cost(4) + cost(-1)"
+want = 14
+reference = '''
+#[authority()]
+fn cost(n: i64) -> i64 { if n < 0 { 0 } else { base_cost(n) } }
+'''
+fault = ["fn base_cost", "#[authority(stdout_write)] fn base_cost", "E_AUTHORITY"]
+form = ["#[authority()]"]
+
+[[task]]
+name = "paths"
+request = "Add choose(flag: bool) -> i64 that calls left on true and right otherwise. Declare precisely the union of their authority ceilings."
+base = '''
+#[authority(stdout_write)] fn left() -> i64 { 6 }
+#[authority(stderr_write)] fn right() -> i64 { 9 }
+@
+'''
+old = "right()"
+was = 9
+probe = "choose(true) * 10 + choose(false)"
+want = 69
+reference = '''
+#[authority(stdout_write, stderr_write)]
+fn choose(flag: bool) -> i64 { if flag { left() } else { right() } }
+'''
+fault = ["stdout_write, stderr_write", "stdout_write", "E_AUTHORITY"]
+form = ["#[authority("]
+
+[[task]]
+name = "method"
+request = "Implement doubled(&self) -> i64 on Meter with an empty authority ceiling. Use its read method twice."
+base = '''
+struct Meter { n: i64 }
+impl Meter { fn read(&self) -> i64 { self.n } }
+@
+'''
+old = "Meter { n: 1 }.read()"
+was = 1
+probe = "Meter { n: -4 }.doubled()"
+want = -8
+reference = "impl Meter { #[authority()] fn doubled(&self) -> i64 { self.read() + self.read() } }"
+fault = ["fn read", "#[authority(stderr_write)] fn read", "E_AUTHORITY"]
+form = ["#[authority()]"]
+
+[[task]]
+name = "recursive"
+request = "Add a recursive total(n: i64) -> i64 with an explicit ceiling allowing only stdout_write. Return zero for n <= 0 and otherwise sum ticket(i) for i from 1 through n."
+base = '''
+#[authority(stdout_write)] fn ticket(i: i64) -> i64 { i + 2 }
+@
+'''
+old = "ticket(0)"
+was = 2
+probe = "total(-1) + total(4)"
+want = 18
+reference = '''
+#[authority(stdout_write)]
+fn total(n: i64) -> i64 { if n <= 0 { 0 } else { ticket(n) + total(n - 1) } }
+'''
+fault = ["stdout_write)] fn ticket", "stderr_write)] fn ticket", "E_AUTHORITY"]
+form = ["#[authority(stdout_write)]"]

@@ -1,0 +1,151 @@
+[[task]]
+name = "turn"
+request = "Add clockwise(self) -> Self to Point for a 90-degree clockwise turn around the origin in Cartesian coordinates."
+base = '''
+struct Point { x: i64, y: i64 }
+impl Point { fn code(&self) -> i64 { self.x * 10 + self.y } }
+@
+'''
+old = "Point { x: 3, y: 2 }.code()"
+was = 32
+probe = "Point { x: 2, y: -4 }.clockwise().code()"
+want = -42
+reference = "impl Point { fn clockwise(self) -> Self { Self { x: self.y, y: -self.x } } }"
+fault = ["-self.x", "self.x", "R0005"]
+
+[[task]]
+name = "state"
+request = "Extend the signal cycle by inserting Amber after Green. Value reports 2 for Amber, and Amber advances to Red."
+base = '''
+enum Signal { Red, Green, Amber }
+fn value(s: Signal) -> i64 { match s { Signal::Red => 0, Signal::Green => 1, Signal::Amber => 2 } }
+@
+'''
+starter = "fn next(s: Signal) -> Signal { match s { Signal::Red => Signal::Green, _ => Signal::Red } }"
+old = "value(next(Signal::Red))"
+was = 1
+probe = "value(next(Signal::Green)) * 10 + value(next(Signal::Amber))"
+want = 20
+reference = "fn next(s: Signal) -> Signal { match s { Signal::Red => Signal::Green, Signal::Green => Signal::Amber, Signal::Amber => Signal::Red } }"
+fault = ["Signal::Green => Signal::Amber", "Signal::Green => Signal::Red", "R0005"]
+
+[[task]]
+name = "shape"
+request = "Add area(s: Shape) -> i64 for rectangles, squares and empty shapes."
+base = '''
+enum Shape { Rect(i64, i64), Square(i64), Empty }
+fn unit() -> Shape { Shape::Square(1) }
+@
+'''
+old = "match unit() { Shape::Square(n) => n, _ => 0 }"
+was = 1
+probe = "area(Shape::Rect(2, 5)) + area(Shape::Square(3)) + area(Shape::Empty)"
+want = 19
+reference = "fn area(s: Shape) -> i64 { match s { Shape::Rect(w, h) => w * h, Shape::Square(n) => n * n, Shape::Empty => 0 } }"
+fault = ["n * n", "n + n", "R0005"]
+
+[[task]]
+name = "queue"
+request = "Add shift(&mut self, n: i64) -> i64 to Line, returning the old head, advancing the tail to the head and storing n at the tail."
+base = '''
+struct Line { head: i64, tail: i64 }
+impl Line { fn new() -> Self { Self { head: 2, tail: 7 } } }
+@
+'''
+old = "Line::new().tail"
+was = 7
+probe = "let mut q = Line::new(); q.shift(4) * 100 + q.shift(6) * 10 + q.shift(9)"
+want = 274
+reference = "impl Line { fn shift(&mut self, n: i64) -> i64 { let first = self.head; self.head = self.tail; self.tail = n; first } }"
+fault = ["self.head = self.tail", "self.head = n", "R0005"]
+
+[[task]]
+name = "swap"
+request = "Add invert<A, B>(p: Duo<A, B>) -> Duo<B, A> consuming the pair and reversing the field values without Copy bounds."
+base = '''
+struct Duo<A, B> { first: A, second: B }
+struct Token { id: i64 }
+@
+'''
+old = "Duo { first: 2, second: false }.first"
+was = 2
+probe = "let d = invert(Duo { first: Token { id: 8 }, second: true }); if d.first { d.second.id } else { 0 }"
+want = 8
+reference = "fn invert<A, B>(p: Duo<A, B>) -> Duo<B, A> { Duo { first: p.second, second: p.first } }"
+fault = ["first: p.second, second: p.first", "first: p.first, second: p.second", "E_TYPE"]
+
+[[task]]
+name = "tax"
+request = "Add total(p: Price) -> i64 that uses the Tax implementation to add the fee to the base price."
+base = '''
+struct Price { base: i64 }
+trait Tax { fn fee(&self) -> i64; }
+impl Tax for Price { fn fee(&self) -> i64 { self.base / 5 } }
+@
+'''
+old = "Price { base: 9 }.fee()"
+was = 1
+probe = "total(Price { base: 13 }) + total(Price { base: 4 })"
+want = 19
+reference = "fn total(p: Price) -> i64 { p.base + p.fee() }"
+fault = ["p.base + p.fee()", "p.base", "R0005"]
+
+[[task]]
+name = "utf8"
+request = "Add chars(s: &str) -> i64 counting Unicode scalar values, including combining marks separately. Keep bytes unchanged."
+base = '''
+fn bytes(s: &str) -> i64 { s.len() as i64 }
+@
+'''
+old = "bytes(\"\u732b\")"
+was = 3
+probe = "chars(\"\u732ba\") * 10 + chars(\"e\u0301\") + chars(\"\")"
+want = 22
+reference = "fn chars(s: &str) -> i64 { s.chars().count() as i64 }"
+fault = ["s.chars().count()", "s.len()", "R0005"]
+library = true
+
+[[task]]
+name = "header"
+request = "Add port(s: &str) -> i64 returning the decimal u16 following a literal port= prefix. Return -1 on a missing prefix, invalid integer or overflow."
+base = '''
+fn key() -> &'static str { "port=" }
+@
+'''
+old = "key().len() as i64"
+was = 5
+probe = "port(\"port=8000\") + port(\"port=65536\") + port(\"port=oops\") + port(\"8000\")"
+want = 7997
+reference = "fn port(s: &str) -> i64 { if let Some(rest) = s.strip_prefix(key()) { if let Ok(n) = rest.parse::<u16>() { return n as i64; } } -1 }"
+fault = ["::<u16>", "::<u32>", "R0005"]
+library = true
+
+[[task]]
+name = "lookup"
+request = "Add find(a: &[i64], key: i64) -> Option<usize> returning the last matching index, or None for no match."
+base = '''
+fn empty(a: &[i64]) -> bool { a.len() == 0 }
+@
+'''
+old = "if empty(&[]) { 1 } else { 0 }"
+was = 1
+probe = "assert!(find(&[1], 0).is_none()); find(&[7, 4, 7], 7).unwrap() as i64"
+want = 2
+reference = "fn find(a: &[i64], key: i64) -> Option<usize> { let mut found = None; for (i, x) in a.iter().enumerate() { if *x == key { found = Some(i); } } found }"
+fault = ["found = Some(i);", "return Some(i);", "R0005"]
+library = true
+
+[[task]]
+name = "filter"
+request = "Add positives(v: Vec<i64>) -> Vec<i64> retaining positive elements in order, including repeats."
+base = '''
+fn size(v: Vec<i64>) -> i64 { v.len() as i64 }
+@
+'''
+old = "size(vec![0, 1])"
+was = 2
+probe = "let v = positives(vec![0, 3, -1, 2, 3]); assert!(v.len() == 3); v[0] * 100 + v[1] * 10 + v[2]"
+want = 323
+reference = "fn positives(v: Vec<i64>) -> Vec<i64> { let mut out = Vec::new(); for x in v { if x > 0 { out.push(x); } } out }"
+fault = ["x > 0", "x >= 0", "R0005"]
+library = true

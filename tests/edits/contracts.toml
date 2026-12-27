@@ -1,0 +1,85 @@
+[[task]]
+name = "interval"
+request = "Require the input to lie from -8 to 8 inclusive and promise a nonnegative result at most 8. Keep the old endpoint valid."
+base = "@"
+starter = "fn magnitude(n: i64) -> i64 { if n < 0 { -n } else { n } }"
+old = "magnitude(-8)"
+was = 8
+probe = "magnitude(0) + magnitude(8)"
+want = 8
+reference = '''
+#[requires(n >= -8 && n <= 8)]
+#[ensures(result >= 0 && result <= 8)]
+fn magnitude(n: i64) -> i64 { if n < 0 { -n } else { n } }
+'''
+deny = ["magnitude(9)", "R0009"]
+form = ["#[requires(", "#[ensures("]
+
+[[task]]
+name = "prefix"
+request = "Require the count to fit in the input and promise a result of exactly that many elements. Retain full-length and empty prefixes."
+base = "@"
+starter = "fn take(a: &[i64], count: usize) -> &[i64] { &a[..count] }"
+old = "take(&[4, 5], 2)[1]"
+was = 5
+probe = "take(&[9, 3], 0).len() as i64 + take(&[7, 4], 1)[0]"
+want = 7
+reference = '''
+#[requires(count <= a.len())]
+#[ensures(result.len() == count)]
+fn take(a: &[i64], count: usize) -> &[i64] { &a[..count] }
+'''
+deny = ["take(&[3], 2).len() as i64", "E_CONTRACT"]
+form = ["#[requires(", "#[ensures("]
+
+[[task]]
+name = "offset"
+request = "Specify that the two input counts must sum to at most 50 and that the result equals their sum. Use a widened sum in each clause."
+base = "@"
+starter = "fn end(pos: usize, width: usize) -> usize { pos + width }"
+old = "end(50, 0) as i64"
+was = 50
+probe = "end(9, 41) as i64 + end(0, 0) as i64"
+want = 50
+reference = '''
+#[requires(pos + width <= 50usize)]
+#[ensures(result == pos + width)]
+fn end(pos: usize, width: usize) -> usize { pos + width }
+'''
+deny = ["end(25, 26) as i64", "R0009"]
+form = ["#[requires(", "#[ensures("]
+
+[[task]]
+name = "switch"
+request = "Require an enabled switch whenever the request is urgent. Promise the exact Boolean result in terms of both inputs."
+base = "@"
+starter = "fn dispatch(enabled: bool, urgent: bool) -> bool { enabled && urgent }"
+old = "if dispatch(false, false) { 1 } else { 0 }"
+was = 0
+probe = "if dispatch(true, true) && !dispatch(true, false) { 7 } else { 0 }"
+want = 7
+reference = '''
+#[requires(!urgent || enabled)]
+#[ensures(result == (enabled && urgent))]
+fn dispatch(enabled: bool, urgent: bool) -> bool { enabled && urgent }
+'''
+deny = ["if dispatch(false, true) { 1 } else { 0 }", "R0009"]
+form = ["#[requires(", "#[ensures("]
+
+[[task]]
+name = "append"
+request = "Require fewer than four items on entry. Promise that the returned length is one more than the entry length using old."
+base = "@"
+starter = "fn append(v: &mut Vec<i64>, n: i64) -> usize { v.push(n); v.len() }"
+old = "append(&mut vec![1, 2, 3], 9) as i64"
+was = 4
+probe = "let mut v = vec![3]; let n = append(&mut v, 8); v[1] + n as i64"
+want = 10
+reference = '''
+#[requires(v.len() < 4usize)]
+#[ensures(result == old(v.len()) + 1)]
+fn append(v: &mut Vec<i64>, n: i64) -> usize { v.push(n); v.len() }
+'''
+deny = ["append(&mut vec![1, 2, 3, 4], 5) as i64", "R0009"]
+form = ["#[requires(", "#[ensures("]
+library = true
