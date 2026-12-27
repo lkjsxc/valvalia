@@ -13,7 +13,7 @@ nice -n 19 ionice -c 3 timeout 60 "$VALVALIA_COMPILER" ir "$base/main.vva" -o "$
 run_stack() {
     nice -n 19 ionice -c 3 timeout 30 "$VALVALIA_COMPILER" run "$work/main.vvair" \
         --engine "${ENGINE:-native}" --grant "source=$PWD/$base/fixture" \
-        --grant "store=$work/$1" --grant input --grant out
+        --grant "store=$work/$1" --grant input --grant out --grant threads=2
 }
 
 printf 'init\n' | run_stack store
@@ -34,3 +34,32 @@ cmp "$work/expected" "$work/picked"
 cmp "$work/picked" "$work/reopened"
 cmp "$work/before" "$work/restored"
 printf 'verify\n' | run_stack imported
+
+# Review an exported change, then merge an independent file and transfer
+# just the two additional actions on top of the imported five.
+printf 'unified 0 1 a\n' | run_stack store > "$work/text.diff"
+{ printf 'preview\napply topic 4 review\n'; cat "$work/text.diff"; } | run_stack store > "$work/review"
+grep -qx 'written 5' "$work/review"
+printf 'merge topic 4 join main 1\n' | run_stack store
+printf 'commit topic 5 note\nsplice note 0 4 4\nkeepsave' | run_stack store
+printf 'delta 5\n' | run_stack store > "$work/more"
+{ printf 'receive\n'; cat "$work/more"; } | run_stack imported
+printf 'bundle\n' | run_stack store > "$work/final"
+printf 'bundle\n' | run_stack imported > "$work/copied"
+cmp "$work/final" "$work/copied"
+mkdir "$work/offline"
+printf 'materialize 6\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run \
+    "$work/main.vvair" --engine "${ENGINE:-native}" --entry materialize \
+    --grant "store=$work/imported" --grant "dest=$work/offline" \
+    --grant input --grant out --grant threads=2
+printf 'aQde' | cmp - "$work/offline/tree/a"
+printf 'save' | cmp - "$work/offline/tree/note"
+cmp "$base/fixture/nested/copy" "$work/offline/tree/nested/copy"
+cmp "$base/fixture/empty" "$work/offline/tree/empty"
+
+printf 'audit 6\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run \
+    "$work/main.vvair" --engine "${ENGINE:-native}" \
+    --grant "source=$work/offline/tree" --grant "store=$work/imported" \
+    --grant input --grant out --grant threads=2 > "$work/audit"
+printf 'audit 6 4 0 0 0\npatch 0\ninverse 0\n' | cmp - "$work/audit"
+cat "$work/audit"

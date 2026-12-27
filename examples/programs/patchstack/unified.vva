@@ -1,0 +1,200 @@
+// A deliberately narrow wire format for an existing regular file.
+// Parse coordinates in lines and compare every source line byte-for-byte.
+use crate::error::{Fault, at};
+use crate::objects::Entry;
+use crate::{edit, path, wire, objects};
+
+fn text(bytes: &[u8]) -> Result<(), Fault> {
+    if bytes.contains(&0u8) || String::from_utf8(bytes.to_vec()).is_err() {
+        return Err(at("binary", 0));
+    }
+    Ok(())
+}
+
+fn split(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut rows = Vec::new();
+    let mut start = 0usize;
+    for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            rows.push(&bytes[start..i + 1]);
+            start = i + 1;
+        }
+    }
+    if start < bytes.len() { rows.push(&bytes[start..]); }
+    rows
+}
+
+fn body<'a>(files: &'a [Entry], name: &str) -> Result<&'a [u8], Fault> {
+    for file in files {
+        if file.name.as_str() == name { return Ok(file.data.as_slice()); }
+    }
+    Err(at("missing-path", 0))
+}
+
+const MARKER: &[u8] = b"\\ No newline at end of file\n";
+
+fn emit(out: &mut Vec<u8>, side: u8, rows: &[&[u8]]) {
+    for &line in rows {
+        out.push(side);
+        out.extend_from_slice(line);
+        if !line.ends_with(b"\n") {
+            out.push(b'\n');
+            out.extend_from_slice(MARKER);
+        }
+    }
+}
+
+pub fn render(old: &[Entry], new: &[Entry], path: &str) -> Result<Vec<u8>, Fault> {
+    let a = body(old, path)?;
+    let b = body(new, path)?;
+    text(a)?;
+    text(b)?;
+    if a == b { return Ok(Vec::new()); }
+    let (before, after) = par { split(a), split(b) };
+    let x = if before.is_empty() { 0usize } else { 1usize };
+    let y = if after.is_empty() { 0usize } else { 1usize };
+    let mut out = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n").into_bytes();
+    out.extend_from_slice(format!("@@ -{x},{} +{y},{} @@\n", before.len(), after.len()).as_bytes());
+    emit(&mut out, b'-', &before);
+    emit(&mut out, b'+', &after);
+    // Leave room for the longest legal apply header.
+    if out.len() + 108 > 200000 { return Err(at("action-size", out.len())); }
+    Ok(out)
+}
+
+fn coordinate(raw: &str, sign: u8, site: usize) -> Result<(usize, usize), Fault> {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 2 || bytes[0] != sign { return Err(at("hunk", site)); }
+    let numbers = String::from_utf8(bytes[1..].to_vec()).unwrap();
+    let parts: Vec<&str> = numbers.split(',').collect();
+    if parts.len() > 2 { return Err(at("hunk", site)); }
+    let n = wire::number(parts[0], objects::BYTES, site)?;
+    let count = if parts.len() == 1 { 1usize } else {
+        wire::number(parts[1], objects::BYTES, site)?
+    };
+    if count == 0 { return Ok((n, 0)); }
+    if n == 0 { return Err(at("coordinate", site)); }
+    Ok((n - 1, count))
+}
+
+fn header(data: &[u8], pos: &mut usize) -> Result<String, Fault> {
+    let row = wire::fields(data, pos)?;
+    if row.len() != 4 || row[0] != "diff" || row[1] != "--git" || !row[2].starts_with("a/") {
+        return Err(at("metadata", 0));
+    }
+    let name = String::from_utf8(row[2].as_bytes()[2..].to_vec()).unwrap();
+    if !path::valid(&name) || row[3] != format!("b/{name}") {
+        return Err(at("path", 0));
+    }
+    if data[*pos..].starts_with(b"index ") {
+        let index = wire::fields(data, pos)?;
+        if index.len() != 3 || index[2] != "100644" {
+            return Err(at("metadata", *pos));
+        }
+        let ids: Vec<&str> = index[1].split("..").collect();
+        if ids.len() != 2 { return Err(at("metadata", *pos)); }
+        for id in ids {
+            if id.len() < 4 || id.len() > 64 || !id.as_bytes().iter().all(|b| b.is_ascii_hexdigit()) {
+                return Err(at("metadata", *pos));
+            }
+        }
+    }
+    let prefix = format!("--- a/{name}\n+++ b/{name}\n");
+    if !data[*pos..].starts_with(prefix.as_bytes()) { return Err(at("metadata", *pos)); }
+    *pos += prefix.len();
+    Ok(name)
+}
+
+struct Cursor {
+    old: usize,
+    new: usize,
+    bytes: Vec<u8>,
+}
+
+fn append(cursor: &mut Cursor, row: &[u8], site: usize) -> Result<(), Fault> {
+    if cursor.bytes.len() + row.len() > objects::BYTES {
+        return Err(at("size", site));
+    }
+    if !cursor.bytes.is_empty() && !cursor.bytes.ends_with(b"\n") {
+        return Err(at("newline", site));
+    }
+    cursor.bytes.extend_from_slice(row);
+    cursor.new += 1;
+    Ok(())
+}
+
+fn hunk(lines: &[&[u8]], pos: &mut usize, source: &[&[u8]], cursor: &mut Cursor)
+    -> Result<(), Fault> {
+    let site = *pos;
+    let mut start = 0usize;
+    let head = wire::fields(lines[site], &mut start)?;
+    if head.len() < 4 || head[0] != "@@" || head[3] != "@@" {
+        return Err(at("hunk", site));
+    }
+    let (x, removed) = coordinate(&head[1], b'-', site)?;
+    let (y, inserted) = coordinate(&head[2], b'+', site)?;
+    if x < cursor.old || x + removed > source.len() || y != cursor.new + (x - cursor.old) {
+        return Err(at("coordinate", site));
+    }
+    while cursor.old < x {
+        let line = source[cursor.old];
+        append(cursor, line, site)?;
+        cursor.old += 1;
+    }
+    *pos += 1;
+    let mut changed = false;
+    while *pos < lines.len() && !lines[*pos].starts_with(b"@@ ") {
+        let line = lines[*pos];
+        let tag = line[0];
+        if tag != b' ' && tag != b'-' && tag != b'+' {
+            return Err(at("line", *pos));
+        }
+        if tag != b' ' { changed = true; }
+        *pos += 1;
+        let mut end = line.len();
+        if *pos < lines.len() && lines[*pos] == MARKER {
+            if end <= 2 { return Err(at("newline", *pos)); }
+            end -= 1;
+            *pos += 1;
+        }
+        let payload = &line[1..end];
+        if tag != b'+' {
+            if cursor.old >= x + removed || source[cursor.old] != payload {
+                return Err(at("context", site));
+            }
+            cursor.old += 1;
+        }
+        if tag != b'-' { append(cursor, payload, site)?; }
+    }
+    if !changed || cursor.old != x + removed || cursor.new != y + inserted {
+        return Err(at("count", site));
+    }
+    Ok(())
+}
+
+pub fn parse(files: &[Entry], data: &[u8]) -> Result<Vec<edit::Edit>, Fault> {
+    text(data)?;
+    let mut offset = 0usize;
+    let name = header(data, &mut offset)?;
+    let old = body(files, &name)?;
+    text(old)?;
+    if offset == data.len() || !data.ends_with(b"\n") { return Err(at("hunk", 0)); }
+    let remainder = &data[offset..];
+    let (lines, source) = par { split(remainder), split(old) };
+    let mut cursor = Cursor { old: 0, new: 0, bytes: Vec::new() };
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while pos < lines.len() {
+        if count == 128 { return Err(at("hunks", pos)); }
+        hunk(&lines, &mut pos, &source, &mut cursor)?;
+        count += 1;
+    }
+    while cursor.old < source.len() {
+        let line = source[cursor.old];
+        append(&mut cursor, line, pos)?;
+        cursor.old += 1;
+    }
+    if cursor.bytes.as_slice() == old { return Err(at("unchanged", 0)); }
+    Ok(vec![edit::Edit { kind: edit::SPLICE, path: name, dest: String::new(),
+        offset: 0, before: old.to_vec(), after: cursor.bytes }])
+}

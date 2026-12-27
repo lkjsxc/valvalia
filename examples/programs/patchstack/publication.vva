@@ -1,5 +1,5 @@
 use crate::revision::History;
-use crate::{bundle, graph};
+use crate::{content, graph};
 use crate::error::{Fault, at};
 
 pub const LIMIT: usize = 33554432;
@@ -11,7 +11,7 @@ pub fn load(root: &mut Directory) -> Result<Option<Vec<u8>>, Fault> {
         Err(e) => return Err(at("open", e as usize)),
     };
     let mut data = Vec::new();
-    let mut block = [0u8; 8192];
+    let mut block = [0u8; 256];
     loop {
         let used = file.read(&mut block)?;
         if used == 0 {
@@ -28,8 +28,22 @@ linear struct Transaction {
     image: Vec<u8>,
 }
 
-fn forward<T: ?Drop>(value: T) -> T {
-    value
+fn cleanup(root: &mut Directory) -> Result<(), Fault> {
+    match root.remove("next") {
+        Ok(()) => {}
+        Err(2) => {}
+        Err(e) => return Err(at("cleanup", e as usize)),
+    }
+    Ok(())
+}
+
+fn stage(root: &mut Directory, image: &[u8]) -> Result<(), Fault> {
+    let mut file = root.create_private("next")?;
+    file.write_all(image)?;
+    file.sync()?;
+    drop(file);
+    root.rename("next", "history")?;
+    Ok(())
 }
 
 impl Transaction {
@@ -42,30 +56,47 @@ impl Transaction {
         drop(image);
     }
 
-    fn publish(self, root: &mut Directory) -> Result<(), Fault> {
+    fn uncertain(self, errno: i64) -> Result<(), Fault> {
         let Transaction { image } = self;
-        match root.remove("next") {
-            Ok(()) => {}
-            Err(2) => {}
-            Err(e) => return Err(at("cleanup", e as usize)),
+        drop(image);
+        Err(at("uncertain", errno as usize))
+    }
+
+    fn publish(self, root: &mut Directory) -> Result<(), Fault> {
+        if let Err(e) = stage(root, &self.image.clone()) {
+            self.cancel();
+            return Err(e);
         }
-        let mut file = root.create_private("next")?;
-        file.write_all(&image)?;
-        file.sync()?;
-        drop(file);
-        root.rename("next", "history")?;
         if let Err(e) = root.sync() {
-            return Err(at("uncertain", e as usize));
+            return self.uncertain(e);
         }
+        // Directory sync completed.
+        let Transaction { image } = self;
+        drop(image);
+        // Reply ready.
         Ok(())
     }
 }
 
-pub fn finish(root: &mut Directory, history: &History, preview: bool) -> Result<(), Fault> {
+fn confirm_refs<T: ?Drop>(pool: &[content::Body], root: &mut Directory, token: T)
+    -> (T, Result<(), Fault>) {
+    (token, content::confirm(root, pool))
+}
+
+pub fn finish(guard: &crate::lock::Held, root: &mut Directory, history: &History, preview: bool) -> Result<(), Fault> {
     graph::check(history)?;
-    let image = bundle::encode(history);
+    // Most histories cannot approach the exchange cap. Each revision
+    // contributes at most 200k request, 200k inverse, 82k tree data,
+    // 7k tree headers and 1k framing. Seven fork receipts fit in 4k.
+    // Check the exact size for larger histories before publication.
+    if history.revisions.len() * 490000 + 4000 > LIMIT {
+        let size = crate::bundle::encode(history).len();
+        if size > LIMIT { return Err(at("bundle-size", size)); }
+    }
+    let plan = content::plan(history);
+    let image = plan.refs;
     let size = image.len();
-    let tx = forward(Transaction::new(image));
+    let tx = guard.prepare(Transaction::new(image));
     if size > LIMIT {
         tx.cancel();
         return Err(at("store-size", size));
@@ -74,5 +105,19 @@ pub fn finish(root: &mut Directory, history: &History, preview: bool) -> Result<
         tx.cancel();
         return Ok(());
     }
-    tx.publish(root)
+    if let Err(e) = cleanup(root) {
+        tx.cancel();
+        return Err(e);
+    }
+    let (ready, result) = content::write(root, &plan.pool, tx);
+    if let Err(e) = result {
+        ready.cancel();
+        return Err(e);
+    }
+    let (checked, verified) = confirm_refs(&plan.pool, root, ready);
+    if let Err(e) = verified {
+        checked.cancel();
+        return Err(e);
+    }
+    checked.publish(root)
 }

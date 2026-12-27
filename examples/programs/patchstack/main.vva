@@ -1,3 +1,11 @@
+mod audit;
+mod queue;
+mod transfer;
+mod archive;
+mod merge;
+mod unified;
+mod content;
+mod lock;
 mod lines;
 mod exchange;
 mod bundle;
@@ -23,7 +31,7 @@ use error::{Fault, at};
 
 fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
     let mut bytes = Vec::new();
-    let mut buf = [0u8; 8192];
+    let mut buf = [0u8; 256];
     loop {
         let n = input.read(&mut buf)?;
         if n == 0 {
@@ -36,14 +44,14 @@ fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
     }
 }
 
-fn initialize(source: &mut ReadDirectory, store: &mut Directory, command: &str, body: &[u8])
+fn initialize(guard: &lock::Held, source: &mut ReadDirectory, store: &mut Directory, command: &str, body: &[u8])
     -> Result<Vec<u8>, Fault> {
     if command == "import" {
         if body.len() > publication::LIMIT {
             return Err(at("store-size", body.len()));
         }
         let history = exchange::accept(body)?;
-        publication::finish(store, &history, false)?;
+        publication::finish(guard, store, &history, false)?;
         return Ok(exchange::summary(&history));
     }
     if !body.is_empty() {
@@ -51,59 +59,169 @@ fn initialize(source: &mut ReadDirectory, store: &mut Directory, command: &str, 
     }
     let pending = scan::scan(source)?;
     let history = revision::init(pending.files);
-    publication::finish(store, &history, false)?;
+    publication::finish(guard, store, &history, false)?;
     Ok(b"written 0\n".to_vec())
 }
 
-fn update(store: &mut Directory, history: &mut revision::History, request: &[u8], preview: bool)
+fn update(guard: &lock::Held, store: &mut Directory, history: &mut revision::History, request: &[u8], preview: bool)
     -> Result<Vec<u8>, Fault> {
     let mut start = 0usize;
     let header = wire::fields(request, &mut start)?;
-    if header.len() < 4 || !branches::mutation(&header[0]) {
+    if header.len() < 4 || !branches::mutation(&header[0])
+        || !path::component(header[3].as_bytes()) {
         return Err(at("command", 0));
     }
     if let Some(reply) = branches::retry(history, &header[3], request)? {
         return Ok(reply);
     }
+    if header[0] == "merge" && header.len() == 6 && request.len() == start {
+        let tip = branches::tip(history, &header[1])?;
+        if wire::number(&header[2], 79, 0)? != tip { return Err(at("stale", tip)); }
+        let plan = merge::plan(history, &header, tip)?;
+        if !plan.conflicts.is_empty() {
+            return Ok(merge::report(&plan));
+        }
+    }
     branches::advance(history, request)?;
-    publication::finish(store, history, preview)?;
+    publication::finish(guard, store, history, preview)?;
     if preview {
         return Ok(exchange::review(history));
     }
     Ok(history.actions.last().unwrap().reply.clone())
 }
 
-fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
+// Cache only a successful read. Match the entire committed image while
+// holding the lock before using it, and forget it before any update.
+struct Cache {
+    pool: Vec<content::Body>,
+    bytes: Vec<u8>,
+    history: revision::History,
+}
+
+fn reopen(store: &mut Directory, bytes: &[u8], cache: &mut Option<Cache>)
+    -> Result<(revision::History, Vec<content::Body>), Fault> {
+    if let Some(saved) = cache.take() {
+        if saved.bytes.as_slice() == bytes {
+            if bytes.starts_with(b"refs ") {
+                content::confirm(store, &saved.pool)?;
+            }
+            return Ok((saved.history, saved.pool));
+        }
+    }
+    content::reopen(store, bytes)
+}
+
+fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
     -> Result<Vec<u8>, Fault> {
     let mut pos = 0usize;
     let words = wire::fields(request, &mut pos)?;
+    let guard = lock::acquire(store)?;
     let image = publication::load(store)?;
     if words.len() == 1 && (words[0] == "init" || words[0] == "import") {
         if image.is_some() {
             return Err(at("exists", 0));
         }
-        return initialize(source, store, &words[0], &request[pos..]);
+        return initialize(&guard, source, store, &words[0], &request[pos..]);
     }
     let bytes = match image {
         Some(data) => data,
         None => return Err(at("missing", 0)),
     };
-    let mut history = replay::decode(&bytes)?;
+    let (mut history, pool) = reopen(store, &bytes, cache)?;
+    if words.len() == 1 && words[0] == "receive" {
+        transfer::receive(&mut history, &request[pos..])?;
+        publication::finish(&guard, store, &history, false)?;
+        return Ok(exchange::summary(&history));
+    }
     if words.len() == 1 && words[0] == "preview" {
-        return update(store, &mut history, &request[pos..], true);
+        return update(&guard, store, &mut history, &request[pos..], true);
     }
     if branches::mutation(&words[0]) {
-        return update(store, &mut history, request, false);
+        return update(&guard, store, &mut history, request, false);
     }
     if pos != request.len() {
         return Err(at("tail", pos));
     }
-    query::answer(&history, &words)
+    if words.len() == 2 && words[0] == "audit" {
+        return audit::inspect(&history, source, &words[1]);
+    }
+    if queue::command(&words[0]) {
+        return queue::run(store, &guard, &mut history, &words);
+    }
+    if words.len() == 1 && words[0] == "gc" {
+        return content::collect(store, &history);
+    }
+    let reply = query::answer(&history, &words)?;
+    *cache = Some(Cache { pool, bytes, history });
+    Ok(reply)
 }
 
-pub fn main(mut source: ReadDirectory, mut store: Directory, mut input: Stdin, mut out: Stdout) {
+pub fn main(mut source: ReadDirectory, mut store: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut cache = None;
     let reply = match read(&mut input) {
-        Ok(request) => serve(&mut source, &mut store, &request),
+        Ok(request) => threads.run(|| serve(&mut cache, &mut source, &mut store, &request)),
+        Err(e) => Err(e),
+    };
+    match reply {
+        Ok(bytes) => out.write(&bytes),
+        Err(e) => out.write(format!("error {} {}\n", e.operation, e.position).as_bytes()),
+    }
+}
+
+// An optional framed stream amortizes process startup. Each frame reacquires
+// the lock and reopens history. Only exact images can reuse a prior replay.
+fn frame(input: &mut Stdin) -> Result<Option<Vec<u8>>, Fault> {
+    let mut header = [0u8; 4];
+    let mut used = 0usize;
+    while used < 4 {
+        let n = input.read(&mut header[used..])?;
+        if n == 0 {
+            if used == 0 { return Ok(None); }
+            return Err(at("frame", used));
+        }
+        used += n;
+    }
+    let size = u32::from_le_bytes(header) as usize;
+    if size > publication::LIMIT + 512 {
+        return Err(at("input", size));
+    }
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 256];
+    while bytes.len() < size {
+        let n = input.read(&mut chunk[..(size - bytes.len()).min(256)])?;
+        if n == 0 {
+            return Err(at("frame", bytes.len()));
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    Ok(Some(bytes))
+}
+
+pub fn stream(mut source: ReadDirectory, mut store: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut cache = None;
+    loop {
+        let request = match frame(&mut input) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return,
+            Err(e) => {
+                let failure = format!("error {} {}\n", e.operation, e.position);
+                out.write(&(failure.len() as u32).to_le_bytes());
+                out.write(failure.as_bytes());
+                return;
+            }
+        };
+        let reply = match threads.run(|| serve(&mut cache, &mut source, &mut store, &request)) {
+            Ok(data) => data,
+            Err(e) => format!("error {} {}\n", e.operation, e.position).into_bytes(),
+        };
+        out.write(&(reply.len() as u32).to_le_bytes());
+        out.write(&reply);
+    }
+}
+
+pub fn materialize(mut store: Directory, mut dest: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let reply = match read(&mut input) {
+        Ok(request) => threads.run(|| archive::extract(&mut store, &mut dest, &request)),
         Err(e) => Err(e),
     };
     match reply {

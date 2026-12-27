@@ -23,6 +23,10 @@ fn inspect(history: &History, words: &[String], id: usize) -> Result<Vec<u8>, Fa
         }
         return Err(at("missing-path", id));
     }
+    if words.len() == 4 && words[0] == "unified" {
+        let other = wire::number(&words[2], history.revisions.len() - 1, 0)?;
+        return crate::unified::render(&revision.files, &history.revisions[other].files, &words[3]);
+    }
     if words.len() == 3 && words[0] == "diff" {
         let other = wire::number(&words[2], history.revisions.len() - 1, 0)?;
         return diff::between(&revision.files, &history.revisions[other].files);
@@ -45,6 +49,10 @@ pub fn answer(history: &History, words: &[String]) -> Result<Vec<u8>, Fault> {
         if words[0] == "snapshots" {
             return exchange::snapshots(history);
         }
+    }
+    if words.len() == 2 && words[0] == "delta" {
+        let count = wire::number(&words[1], 86, 0)?;
+        return crate::transfer::send(history, count);
     }
     if words.len() == 2 && words[0] == "receipt" {
         return exchange::receipt(history, &words[1]);

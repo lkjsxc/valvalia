@@ -1,20 +1,24 @@
 # Patch Stack
 
 Patch Stack keeps checked file edits, branch tips and action receipts in
-one private directory. It operates on bytes. It makes no claim of compiler
-admission, Git compatibility, authenticity or crash recovery.
+one private directory. It operates on bytes. A narrow Git patch format
+supports text review.
+The history tracks file bytes independently of compiler admission. Use a
+trusted store and cooperating writers. Authentication and power-loss
+recovery are outside the model.
 
 ## Run
 
 From the worktree root, set `VALVALIA_COMPILER` to the absolute path of
 the valvalia executable. The [demo](demo.sh) creates disposable stores
 under `target/`, picks a splice onto a branch with a local file, reverts
-it, transfers the history and compares both results after reopening.
+it and reopens both results. It also previews text, merges changes,
+transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 13
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -27,7 +31,7 @@ stack_request() {
     nice -n 19 ionice -c 3 timeout 60 "$VALVALIA_COMPILER" run \
         examples/programs/patchstack/main.vva --engine native \
         --grant "source=$PWD/examples/programs/patchstack/fixture" \
-        --grant "store=$store" --grant input --grant out
+        --grant "store=$store" --grant input --grant out --grant threads=2
 }
 printf 'init\n' | stack_request
 printf 'commit main 0 fix\nsplice a 1 2 1\nbcQ' | stack_request
@@ -35,15 +39,18 @@ printf 'show 1 a\n' | stack_request
 ```
 
 The final command returns exactly `aQde`, without a newline. The store
-remains in `$store`. Use separate roots, a stable source and one writer.
+remains in `$store`. Use separate roots, a stable source and cooperating writers.
 The entry takes a `ReadDirectory` for source, a `Directory` for the
-store, `Stdin` and `Stdout`. Only init reads the source. Freeze it for
+store, `Stdin`, `Stdout` and `Threads`. Init and audit read the source. Freeze it for
 the full walk. Each file is read to EOF on one regular descriptor.
 The scan cannot detect concurrent changes across files.
 
 ## Requests and replies
 
-Send one request per process and close stdin. Separate fields with one
+Send one request per process and close stdin. For multiple requests with
+the same grants pass `--entry stream`. Prefix every request and reply by
+its unsigned four-byte little-endian size. Truncated or oversized framing
+ends the stream. Each frame locks and opens the store afresh. Separate fields with one
 ASCII space and terminate each header with LF. Use unsigned decimal
 numbers without leading zeros. A length counts raw bytes immediately
 after the header. No separator follows a payload. For example, the
@@ -61,8 +68,8 @@ replaces them with one byte `Q`.
 | `import` | Follow with a complete bundle for a new store |
 
 A new revision gets a store-wide, increasing number. A fork returns
-`forked NEW TIP`. Other writes except import return `written REV`.
-Import returns the verify summary. The four operations with IDs share
+`forked NEW TIP`. A new revision returns `written REV`.
+Import and receive return the verify summary. All actions with IDs share
 one namespace. An exact retry returns the original reply before checking
 the tip, even after import. Different request bytes under a known ID
 give `action-conflict`. A fresh request requires the exact current tip.
@@ -77,6 +84,117 @@ revision, a limit or the current tip for stale requests. I/O failures
 carry errno. The process can exit normally after reporting an error.
 Raw file replies are unframed, so use the archive for unambiguous
 success framing when bytes could look like errors.
+
+### Unified text patches
+
+`unified OLD NEW PATH` writes a whole-file replacement hunk for one
+existing regular text file, or no bytes for equal text. `apply BRANCH TIP ID`
+followed by one patch accepts Git's `diff --git a/P b/P`, optional
+`index HEX..HEX 100644` (informational), matching `--- a/P` and `+++ b/P`,
+then 1–128 ordered hunks. Lines are UTF-8 without NUL. Use LF framing,
+standard old and new coordinates with optional counts and the Git
+missing-newline marker. Every removed line and context byte must match.
+The result becomes one exact whole-file splice. Export reserves 108 bytes
+for an apply header within the action limit. No fuzzy placement, modes,
+renames, binary deltas or quoted paths. Only the first four whitespace
+fields of a hunk header are significant. Use a single space between fields.
+The Threads grant permits paired line indexing with `par`. The checks
+exercise widths 1 and 2 without measuring actual overlap.
+
+### Two parents
+
+`merge DEST TIP ID SOURCE TIP` chooses the highest numbered shared ancestor
+following both parent edges of earlier merges. It accepts equal changes,
+one-sided changes and nonoverlapping line regions. The bounded diff fallback
+can conservatively report an overlap. Structural path collisions fail validation.
+A clean merge creates a revision even if its first-parent patch is empty.
+The source number of a merge or resolution is its second parent. Logs,
+`since`, picks and inverses retain first-parent semantics.
+
+Conflicts return `conflicts BASE COUNT`, then each path on a line followed
+by its destination and source candidates. Each is `absent` or `file LENGTH`
+and raw bytes. No tip or receipt changes. Submit
+`resolve DEST TIP ID SOURCE TIP` with one `PATH ours` or `PATH theirs`
+line per conflict in reported order. Both tips must still match.
+A replayed receipt takes priority over stale checks.
+
+### Offline copy
+
+Pass `--entry materialize --grant store=PATH --grant dest=EMPTY --grant input --grant out --grant threads=2`
+and send `materialize REV`. This entry needs its own empty private Directory
+apart from the store. It preflights 96 file and directory names, 32 files,
+four components and 128 × 256 bytes including page rounding. It charges
+all-zero pages in full. A failure can leave `pending` in the destination.
+Only the final `tree` directory is published and it never replaces a name.
+
+[Peer checks](peer.py) require local Git object
+`c921a50ed2a5cf4074b6a55307d778f8628639a5`. They extract the unchanged Tree
+Image program and license files with git archive and run `pack`, `check`,
+`list` and one `get` per file with separate source and dest grants. Validate
+path, inode, link count and size before comparing raw payloads. An error-like
+prefix can be ordinary file content.
+
+After running the requests above, use the same store and
+a fresh export directory. The copy appears under `$offline/tree`.
+
+```sh
+offline=$(mktemp -d "$PWD/target/patchstack-copy.XXXXXXXX")
+printf 'materialize 1\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run \
+    examples/programs/patchstack/main.vva --engine native --entry materialize \
+    --grant "store=$store" --grant "dest=$offline" \
+    --grant input --grant out --grant threads=2
+printf 'audit 1\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run \
+    examples/programs/patchstack/main.vva --engine native \
+    --grant "source=$offline/tree" --grant "store=$store" \
+    --grant input --grant out --grant threads=2
+```
+
+For the pinned peer, pass `--grant source=$offline/tree --grant dest=IMAGE
+--grant input --grant out` with `pack` on stdin. Use an empty IMAGE directory.
+For `check`, `list` and `get PATH`, pass `--grant source=IMAGE --grant dest=EMPTY
+--grant input --grant out` with another fresh directory. Use absolute paths.
+The stage 10 test runs this sequence with the selected engine.
+
+### Incremental exchange
+
+`delta ACTIONS` uses the first ACTIONS receipts as an agreed prefix.
+The reply is `delta 1 ACTIONS COUNT`, the 32-byte SHA-256 of the prefix's
+canonical bundle, COUNT new action frames and the 32-byte SHA-256 of
+the complete target bundle. Send `receive` followed by this reply to
+a store containing exactly that prefix. Any difference in the prefix,
+replayed replies or final digest rejects the entire transfer. Repeating
+a nonempty transfer fails the base check. Compare the receiver's bundle
+if a reply is lost. Digests check agreement without authenticating a sender.
+
+### Resumable conflict queue
+
+`begin DEST TIP ID SOURCE TIP` saves a local review for two conflicting
+tips. `choose ID PATH ours` or `choose ID PATH theirs` records the next
+path in order. Repeating a matching decision is safe. `resume ID` returns
+`decisions DONE COUNT`, the partial resolve request and the complete
+conflict report. `finish ID` requires all choices, checks both tips and
+commits the resulting resolve action. Retry finish to recover its receipt.
+`discard ID` clears the local review without affecting committed actions.
+
+One `review` file stores the exact partial resolve request. The same store
+lock covers updates via synced `review-next` and rename. Unfinished decisions
+are local and excluded from bundles. Reopen recalculates conflicts and
+rejects stale tips. A later review requires discarding the previous review,
+even after finish. Until discard, a repeated finish or resume returns the
+original receipt when already committed. The review is limited to 32 KiB.
+
+### Check an offline copy
+
+Bind the frozen copy to the ordinary source grant and send `audit REV`.
+The [comparison](audit.vva) returns `audit REV EQUAL MISSING EXTRA CHANGED`
+with file counts. Each difference in path order has a header
+`missing PATH SIZE`, `extra PATH SIZE` or `changed PATH OLD NEW OFFSET`.
+The offset is the first differing byte or the length of a shared prefix
+when one file ends there. Then `patch N` and N bytes describe the edit
+from REV to the copy. The final `inverse M` and M bytes restore REV.
+An exact copy returns zero lengths. Metadata and empty directories are
+outside the archive. Audit creates no receipt and moves no branch.
+Send a nonempty batch explicitly with `commit BRANCH REV ID` to accept it.
 
 ### Edits
 
@@ -112,7 +230,7 @@ Reverting a revision need not move a branch back to an old tip.
 | `export REV` | Canonical tree archive |
 | `list REV` | Same headers as export, omitting payloads |
 | `show REV PATH` | Raw file bytes |
-| `patch REV`, `inverse REV` | Edit batch or empty for revision 0 |
+| `patch REV`, `inverse REV` | Edit batch or empty for an unchanged tree |
 | `diff OLD NEW` | Edit batch taking OLD to NEW or empty for equal trees |
 | `log BRANCH [PATH]` | Parent chain, newest first, optionally limited to edits touching the exact path |
 | `since SOURCE DEST` | `base REV` then SOURCE revisions since the common ancestor, oldest first |
@@ -122,8 +240,8 @@ Reverting a revision need not move a branch back to an old tip.
 | `bundle` | Complete store including every branch and dependency |
 
 Revision descriptions are `REV PARENT OPERATION SOURCE`. Init uses zero
-for parent. Only picks and reverts have nonzero sources. A source link
-does not confer ancestry. A path query checks either rename endpoint,
+for parent. Picks and reverts name the copied revision as source
+without adding ancestry. Merges and resolutions name their second parent. A path query checks either rename endpoint,
 without following the other name through history. Init has no edits.
 
 Diff emits removes and splices in old path order, then creates in new
@@ -136,8 +254,7 @@ splice. Every nonempty diff is reparsed and applied to verify the target.
 ## Stored format and checks
 
 An archive is `tree COUNT` and COUNT entries sorted by path bytes. Each
-entry is `PATH SIZE` and SIZE raw bytes. The bundle and the file
-`history` share the following format. Every header ends with LF.
+entry is `PATH SIZE` and SIZE raw bytes. The exchange bundle uses the following format. Every header ends with LF.
 
 1. `stack 1 ACTIONS` and the root archive.
 2. For each accepted action, `action SIZE`, SIZE original request bytes
@@ -155,17 +272,51 @@ inverse bytes. Import also checks the complete re-encoding before
 publication. A consistent rewrite of the entire history, including its
 root, cannot be detected without an external reference.
 
-[Publication](publication.vva) removes an abandoned `next`, creates it
+[Local storage](content.vva) keeps the ordered references in `history`.
+It begins with `refs 1 ACTIONS BODIES`, then one object basename per line.
+Names are `blob-ORDINAL-LENGTH-SUM` in first occurrence order. Start SUM
+at zero, multiply by 251, add the byte and reduce modulo 10000019 at each
+step. Equality uses complete bytes even on a checksum collision. The
+checksum detects some accidental damage. It offers no authentication.
+The root and each result use `tree N` and N lines of `PATH ORDINAL`.
+Keep the exchange action frames and footer, deriving descriptions and
+inverses from replay. A cold open checks the referenced bytes and exact
+canonical metadata. An original `stack 1` file upgrades on the next write.
+Use `gc` under the same lock to remove unused `blob-*` files and
+`object-next` after a verified open. All retained revisions stay live.
+Reserve these names. Concurrent uncooperative filesystem edits are outside
+the model.
+
+[Publication](publication.vva) removes an abandoned `next`, stages
+new bodies via `object-next`, syncs each file and renames without replacement.
+It syncs the directory and compares all bodies before staging the references.
+For `next` it creates the file
 privately, writes all bytes, syncs the file, closes it, renames it to
 `history` and syncs the directory. Reads ignore `next`. A directory
 sync failure after rename yields `error uncertain ERRNO`. Reopen and
 inspect the receipt before deciding what to do. A lost reply can also
-leave the caller uncertain. There is no lock, rollback journal or
+leave the caller uncertain. There is no rollback journal or
 power-loss guarantee. Reserve the entire private directory for this tool.
+
+Every request opens the stable `lock` file for append and takes an exclusive
+advisory lock before loading history. Keep the directory private and never
+remove or replace the lock. A single nonblocking attempt returns
+`error busy 0` on contention. Retry the same request after the writer exits.
+Even rejected initialization can leave the empty lock file.
+
+[Recovery checks](recovery.py) instrument only a scratch copy. A marker
+signals the parent before the fixture writer waits on a second locked
+file. Kill that process group after creation, write, file sync, rename,
+directory sync or just before returning. Reopen with the ordinary binary,
+check the entire old or new bundle and retry the ID twice. Only `history`
+is authoritative. A directory named `next` forces a real pre-rename failure.
+A separate injected sync failure after rename returns `error uncertain 5`
+even though the edit is visible. These cuts test process interruption on
+a functioning filesystem. They make no prediction about power loss.
 
 ## Bounds and evidence
 
-- At most 32 files and 65,536 file bytes per tree, including duplicate
+- At most 32 files and 81,920 file bytes per tree, including duplicate
   content. Empty directories and metadata are omitted. The walk visits
   up to 128 entries including directories. The host lists each directory
   before the program can check the entry count.
@@ -173,26 +324,37 @@ power-loss guarantee. Reserve the entire private directory for this tool.
   the file name. Components, branch names and IDs contain 1–48 ASCII
   letters, digits, dots, underscores or hyphens, excluding `.` and `..`.
 - A batch holds 1–128 edits. Old and new payload totals are independently
-  capped at 65,536 bytes. Headers allow 512 bytes before LF. Action and
+  capped at 81,920 bytes. Headers allow 512 bytes before LF. Action and
   inverse frames allow 200,000 bytes apiece.
-- At most 64 revisions including init, eight branches including main and
-  70 actions. The file limit is 32 MiB and the input limit adds 512 bytes.
-  Reopening replays the whole history. Heap needs include temporary
+- At most 80 revisions including init, eight branches including main and
+  86 actions. The complete bundle and history file each have a 32 MiB
+  limit. Requests allow an additional 512 bytes for framing.
+  Cold opens replay the whole history. Stream reads can reuse a checked
+  history only after comparing metadata and every referenced body under
+  lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–4 in fresh processes using
+- [check.py](check.py) runs cumulative stages 1–13 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
   comparison to length alone in a scratch copy and requires the exact
   erroneous transition from `abcde` to `aQde` for the false claim `XX`.
+  Another scratch copy makes absence equal to a present empty file in
+  [merge](merge.vva). Both programs must agree on two deletions. Only
+  the mutant advances main on deletion versus replacement with empty.
+- [Unified](unified.vva) indexes pairs of line tables and
+  [transfer](transfer.vva) computes two bundle digests under a Threads
+  permit. Both widths are checked. [Queue](queue.vva) takes views into
+  nested choice rows and matches a path with a boxed owned capture.
 - [Reader](objects.vva) has implementations for a borrowed table and an
   owned pending tree in [revision.vva](revision.vva). [Validation](validate.vva)
   groups references through filter and collect and retains a base slice
   after dropping the draft. [Log queries](log.vva) own a boxed path
   capture. [Wire errors](wire.vva) cross modules through From and `?`.
   The empty authority ceilings cover pure replay and validation.
-- The linear transaction passes through a generic `?Drop` identity before
-  publication or cancellation. [Forgetting it](controls/forget.vva) on
+- The linear transaction passes through generic `?Drop` lock, object
+  and reference helpers before publication, cancellation or uncertainty.
+  [Forgetting it](controls/forget.vva) on
   an ordinary error return must fail with `E_OBLIGATION`.
   [Cancellation](controls/cancel.vva) runs on both engines. This checks
   consumption only. Content checks and file ordering remain application code.
@@ -200,3 +362,9 @@ power-loss guarantee. Reserve the entire private directory for this tool.
 The design draws on [guarded history](../../README.md#guarded-history-reference),
 the line comparison in [diff](../diff.vva) and the scan and shared revisions
 of Branch Box at `cf75dfce9`. The implementation and fixture are original.
+
+The [conflict control](controls/conflict.vva) loses a prepared update
+after generic lock and object helpers. The [settled twin](controls/settled.vva)
+cancels it. Publication keeps the token through index verification and
+explicitly cancels, publishes or reports uncertainty. A local copy of
+the index at the write boundary avoids a conservative loan refusal.

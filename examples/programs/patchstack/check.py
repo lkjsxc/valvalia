@@ -1,5 +1,9 @@
 """Independent byte oracle. Run from the valvalia worktree root."""
 import argparse
+import fcntl
+import signal
+import struct
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -21,7 +25,7 @@ def emit(program):
     if not ir.exists():
         tmp = ir.with_suffix(".part")
         subprocess.run([COMPILER, "ir", program / "main.vva", "-o", tmp],
-                       timeout=80, check=True)
+                       timeout=180, check=True)
         tmp.replace(ir)
     return ir
 
@@ -78,9 +82,17 @@ def mutation(program):
 class Oracle:
     """Independent complete trees and action receipts, indexed separately."""
 
-    def __init__(self, test):
+    def __init__(self, test, root=None):
         self.test = test
-        self.trees = [test.fixture()]
+        self.patches = {}
+        if root is not None:
+            test.reset()
+            for name, data in root.items():
+                path = test.source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            test.expect(b"init\n", b"written 0\n")
+        self.trees = [test.fixture() if root is None else root.copy()]
         self.parents = [0]
         self.descriptions = [b"0 0 init 0\n"]
         self.branches = {"main": 0}
@@ -107,6 +119,23 @@ class Oracle:
         self.branches[branch] = rev
         self.parents.append(parent)
         self.descriptions.append(f"{rev} {parent} {operation} {source}\n".encode())
+
+    def derived(self, key, branch, request, tree, patch, source=0):
+        parent = self.branches[branch]
+        rev = len(self.trees)
+        op = request.split()[0].decode()
+        self.accept(key, request, f"written {rev}\n".encode())
+        self.patches[rev] = patch
+        self.trees.append(tree.copy())
+        self.branches[branch] = rev
+        self.parents.append(parent)
+        self.descriptions.append(f"{rev} {parent} {op} {source}\n".encode())
+
+    def reopened(self):
+        self.test.close()
+        self.test.expect(b"bundle\n", self.bundle())
+        self.test.expect(b"snapshots\n", self.snapshots())
+        assert walk(self.test.store) == self.storage()
 
     def history(self, branch):
         rev = self.branches[branch]
@@ -157,6 +186,8 @@ class Oracle:
             if op in [b"pick", b"revert"]:
                 source = int(line.split()[-1])
                 patch = (forward if op == b"pick" else backward)[source]
+            if rev in self.patches:
+                patch = self.patches[rev]
             forward[rev] = patch
             old = self.trees[self.parents[rev]]
             back = reverse_patch(old, self.trees[rev], patch)
@@ -165,6 +196,39 @@ class Oracle:
                         back, archive(self.trees[rev])])
         out.extend([self.heads(), f"end {rev + 1} {n}\n".encode()])
         return b"".join(out)
+
+
+    def storage(self):
+        pool = {}
+        rows = []
+
+        def references(tree):
+            rows.append(f"tree {len(tree)}\n".encode())
+            for path, body in sorted(tree.items()):
+                i = pool.setdefault(body, len(pool))
+                rows.append(f"{path} {i}\n".encode())
+
+        references(self.trees[0])
+        for request, reply in self.actions.values():
+            rows.extend([f"action {len(request)}\n".encode(), request, reply])
+            if reply.startswith(b"written "):
+                references(self.trees[int(reply.split()[1])])
+        rows.extend([self.heads(), f"end {len(self.trees)} {len(self.actions)}\n".encode()])
+        result = {"lock": b""}
+        prefix = [f"refs 1 {len(self.actions)} {len(pool)}\n".encode()]
+        for body, i in pool.items():
+            name = blob(i, body)
+            prefix.append(name.encode() + b"\n")
+            result[name] = body
+        result["history"] = b"".join(prefix + rows)
+        return result
+
+
+def blob(i, body):
+    value = 0
+    for byte in body:
+        value = (value * 251 + byte) % 10000019
+    return f"blob-{i}-{len(body)}-{value}"
 
 
 def reverse_patch(base, result, patch):
@@ -245,7 +309,9 @@ class Test:
     def __init__(self, root, engine):
         self.root = root
         self.engine = engine
+        self.width = 1
         self.count = 0
+        self.process = None
         self.ir = emit(HERE)
         self.reset()
 
@@ -253,16 +319,57 @@ class Test:
         self.source = self.root / "source"
         self.store = self.root / "store"
         for path in (self.source, self.store):
-            if path.exists():
-                shutil.rmtree(path)
-            path.mkdir(mode=0o700)
+            path.mkdir(mode=0o700, exist_ok=True)
+            for child in path.iterdir():
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+
+    def command(self):
+        return [COMPILER, "run", self.ir, "--engine", self.engine,
+                "--grant", f"source={self.source}", "--grant", f"store={self.store}",
+                "--grant", "input", "--grant", "out", "--grant", f"threads={self.width}"]
+
+    def once(self, request):
+        return subprocess.run(self.command(), input=request, stdout=subprocess.PIPE,
+                              check=True, timeout=100).stdout
+
+    def close(self):
+        proc = self.process
+        if proc is not None:
+            self.process = None
+            try:
+                proc.stdin.close()
+                assert proc.wait(timeout=45) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                proc.stdout.close()
 
     def run(self, request):
-        return subprocess.run(
-            [COMPILER, "run", self.ir, "--engine", self.engine,
-             "--grant", f"source={self.source}", "--grant", f"store={self.store}",
-             "--grant", "input", "--grant", "out"],
-            input=request, stdout=subprocess.PIPE, check=True, timeout=100).stdout
+        if self.process is None or self.current != self.ir:
+            self.close()
+            self.current = self.ir
+            self.process = subprocess.Popen(self.command() + ["--entry", "stream"],
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        proc = self.process
+        signal.alarm(600)
+        try:
+            proc.stdin.write(struct.pack("<I", len(request)) + request)
+            proc.stdin.flush()
+            size, = struct.unpack("<I", proc.stdout.read(4))
+            answer = proc.stdout.read(size)
+            assert len(answer) == size
+            return answer
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            self.process = None
+            raise
+        finally:
+            signal.alarm(0)
 
     def expect(self, request, expected):
         actual = self.run(request)
@@ -273,7 +380,7 @@ class Test:
     def rejected_init(self, error):
         actual = self.run(b"init\n")
         assert actual.startswith(b"error " + error + b" "), actual
-        assert not list(self.store.iterdir())
+        assert walk(self.store) == {"lock": b""}
         self.count += 1
 
     def stage1(self):
@@ -303,8 +410,14 @@ class Test:
             (self.source / str(i)).touch()
         self.rejected_init(b"files")
         (self.source / "32").unlink()
-        (self.source / "0").write_bytes(b"x" * 65537)
+        (self.source / "0").write_bytes(b"x" * 81921)
         self.rejected_init(b"size")
+        for size in (81920, 65537):
+            (self.source / "0").write_bytes(b"x" * size)
+            self.expect(b"init\n", b"written 0\n")
+            self.expect(b"export 0\n", archive(walk(self.source)))
+            for item in self.store.iterdir():
+                item.unlink()
         (self.source / "0").write_bytes(b"x" * 65536)
         self.expect(b"init\n", b"written 0\n")
         self.expect(b"export 0\n", archive(walk(self.source)))
@@ -338,9 +451,9 @@ class Test:
     def controls(self):
         forget = HERE / "controls/forget.vva"
         cancel = HERE / "controls/cancel.vva"
-        refused = subprocess.run([COMPILER, "check", forget], capture_output=True, timeout=25)
+        refused = subprocess.run([COMPILER, "check", forget], capture_output=True, timeout=90)
         assert refused.returncode and b":9:15: E_OBLIGATION cannot drop tx" in refused.stderr, refused
-        subprocess.run([COMPILER, "run", cancel, "--engine", self.engine], check=True, timeout=25)
+        subprocess.run([COMPILER, "run", cancel, "--engine", self.engine], check=True, timeout=90)
         self.count += 2
         self.wrong()
         original = self.ir
@@ -451,7 +564,7 @@ class Test:
         self.reset()
         answer = self.run(b"import\n" + data)
         assert answer.startswith(b"error " + expected + b" "), (expected, answer)
-        assert not list(self.store.iterdir())
+        assert walk(self.store) == {"lock": b""}
         self.count += 1
         self.expect(b"verify\n", b"error missing 0\n")
 
@@ -459,7 +572,7 @@ class Test:
         # Both complete files and an abandoned stage. No crash is required.
         committed = self.store / "history"
         staged = self.store / "next"
-        old = model.bundle()
+        old = model.storage()["history"]
         staged.write_bytes(old[:47])
         self.expect(b"snapshots\n", model.snapshots())
         assert committed.read_bytes() == old and staged.read_bytes() == old[:47]
@@ -473,14 +586,14 @@ class Test:
         assert committed.read_bytes() == old and staged.read_bytes() == old[:47]
         model.change("late", "side", new_tree, patch)
         assert not staged.exists()
-        new = model.bundle()
+        new = model.storage()["history"]
         assert committed.read_bytes() == new
         self.expect(b"snapshots\n", model.snapshots())
         staged.write_bytes(old)
         self.expect(b"snapshots\n", model.snapshots())
         staged.unlink()
         committed.write_bytes(new[:-1])
-        self.expect(b"verify\n", f"error short {new.index(model.heads())}\n".encode())
+        self.expect(b"verify\n", f"error references {new.index(model.heads())}\n".encode())
         assert committed.read_bytes() == new[:-1]
 
     def line_diff(self):
@@ -525,7 +638,7 @@ class Test:
         self.expect(b"receipt p\n", f"action {len(request)}\n".encode() + request + reply)
         self.expect(b"pick side 2 p 2\n", b"error action-conflict 0\n")
         self.expect(b"pick side 2 fresh 1\n", b"error stale 4\n")
-        assert walk(self.store) == {"history": data}
+        assert walk(self.store) == model.storage()
         self.interrupted(model)
         data = model.bundle()
         for before, after, code in [
@@ -550,30 +663,539 @@ class Test:
         model.verify()
         for request, reply in model.actions.values():
             self.expect(request, reply)
-        assert walk(self.store) == {"history": data}
+        assert walk(self.store) == model.storage()
         self.reset()
         full, expected = boundary_bundle()
         self.expect(b"import\n" + full, b"verified 64 8 70\n")
         self.expect(b"snapshots\n", expected)
         self.expect(b"fork main 63 ninth extra\n", b"error branches 8\n")
-        self.expect(b"commit main 63 last\ncreate z 0\n", b"error revisions 64\n")
+        self.expect(b"tip main\n", b"tip 63\n")
         self.expect(b"bundle\n", full)
-        assert walk(self.store) == {"history": full}
+        assert len(list(self.store.glob("blob-*"))) == 64
+
+
+    def stage5(self):
+        model = Oracle(self)
+        lock = self.store / "lock"
+        inode = lock.stat().st_ino
+        candidates = {
+            key: f"commit main 0 {key}\n".encode() + record("create", key, new=key.encode())
+            for key in ("red", "blue")
+        }
+        before = walk(self.store)
+        with lock.open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.expect(candidates["red"], b"error busy 0\n")
+            self.expect(b"tip main\n", b"error busy 0\n")
+        assert before == walk(self.store)
+        with ThreadPoolExecutor(2) as pool:
+            answers = dict(zip(candidates, pool.map(self.once, candidates.values())))
+        for key, answer in answers.items():
+            if answer == b"error busy 0\n":
+                answers[key] = self.once(candidates[key])
+        assert sorted(answers.values()) == [b"error stale 1\n", b"written 1\n"], answers
+        self.count += 2
+        key = next(k for k, v in answers.items() if v == b"written 1\n")
+        model.actions[key] = candidates[key], answers[key]
+        model.trees.append(model.trees[0] | {key: key.encode()})
+        model.parents.append(0)
+        model.descriptions.append(b"1 0 commit 0\n")
+        model.branches["main"] = 1
+        model.change("later", "main", model.trees[1] | {"other": b""}, record("create", "other"))
+        model.verify()
+        before = walk(self.store)
+        self.expect(candidates[key], answers[key])
+        self.expect(b"bundle\n", model.bundle())
+        assert before == walk(self.store) and inode == lock.stat().st_ino
+
+
+    def stage6(self):
+        import recovery
+        original = self.ir
+        probe = recovery.instrument(HERE, self.root / "cuts", emit)
+        patch = record("splice", "a", b"bc", b"Q", 1)
+        request = b"commit main 0 once\n" + patch
+        for name in [*recovery.BARRIERS, "failure"]:
+            model = Oracle(self)
+            old = model.bundle()
+            model.actions["once"] = request, b"written 1\n"
+            model.trees.append(model.trees[0] | {"a": b"aQde"})
+            model.parents.append(0)
+            model.descriptions.append(b"1 0 commit 0\n")
+            model.branches["main"] = 1
+            self.ir = probe
+            if name == "failure":
+                marker = self.store / name
+                marker.touch()
+                assert self.once(request) == b"error uncertain 5\n"
+                marker.unlink()
+            else:
+                recovery.interrupt(self, name, request)
+            self.ir = original
+            early = name in ("created", "written", "synced")
+            self.expect(b"bundle\n", old if early else model.bundle())
+            self.expect(request, b"written 1\n")
+            before = walk(self.store)
+            assert "next" not in before
+            self.expect(request, b"written 1\n")
+            self.expect(b"inverse 1\n", record("splice", "a", b"Q", b"bc", 1))
+            self.expect(b"bundle\n", model.bundle())
+            self.expect(b"snapshots\n", model.snapshots())
+            assert before == walk(self.store)
+        # A real error before rename leaves no receipt.
+        self.fixture()
+        (self.store / "next").mkdir()
+        before = walk(self.store)
+        self.expect(request, b"error cleanup 21\n")
+        assert before == walk(self.store) and (self.store / "next").is_dir()
+        self.expect(b"receipt once\n", b"error action 0\n")
+
+
+    def stage7(self):
+        refusal = subprocess.run([COMPILER, "check", HERE / "controls/conflict.vva"],
+                                 timeout=90, capture_output=True)
+        assert refusal.returncode and b":10:17: E_OBLIGATION cannot drop tx" in refusal.stderr
+        subprocess.run([COMPILER, "run", HERE / "controls/settled.vva", "--engine", self.engine],
+                       timeout=90, check=True)
+        self.count += 2
+        model = self.diverge()
+        expected = model.storage()
+        assert walk(self.store) == expected
+        live = len(expected) - 2
+        # A collision of 251 * 1 + 0 with 251 * 0 + 251.
+        a, b = b"\x01\x00", b"\x00\xfb"
+        assert blob(live, a) == blob(live, b)
+        occupied = self.store / blob(live, b)
+        occupied.write_bytes(b)
+        before = walk(self.store)
+        edits = record("create", "a1", new=a) + record("create", "a2", new=b)
+        self.expect(b"commit main 1 bodies\n" + edits, f"error collision {live}\n".encode())
+        assert walk(self.store) == before
+        (self.store / "object-next").write_bytes(b"partial")
+        self.expect(b"gc\n", f"objects {live} removed 2\n".encode())
+        assert walk(self.store) == expected
+        model.change("bodies", "main", model.trees[1] | {"a1": a, "a2": b}, edits)
+        self.expect(b"bundle\n", model.bundle())
+        assert walk(self.store) == model.storage()
+        bad = self.store / blob(0, b"abcde")
+        bad.write_bytes(b"abcdf")
+        damaged = walk(self.store)
+        self.expect(b"gc\n", b"error identity 0\n")
+        self.expect(b"verify\n", b"error identity 0\n")
+        assert walk(self.store) == damaged
+        bad.write_bytes(b"abcde")
+        model.verify()
+
+        # A cold independent import. Two long-lived equal bodies occupy one slot.
+        model = Oracle(self)
+        model.trees = [{"shared": b"x" * 256, "other": b"x" * 256, "v": bytes([0])}]
+        for i in range(1, 80):
+            key = f"s{i}"
+            patch = record("splice", "v", bytes([i - 1]), bytes([i]))
+            request = f"commit main {i - 1} {key}\n".encode() + patch
+            model.actions[key] = request, f"written {i}\n".encode()
+            model.trees.append(model.trees[0] | {"v": bytes([i])})
+            model.descriptions.append(f"{i} {i - 1} commit 0\n".encode())
+            model.parents.append(i - 1)
+            model.branches["main"] = i
+        for i in range(7):
+            key = f"f{i}"
+            model.actions[key] = f"fork main 79 {key} b{i}\n".encode(), f"forked b{i} 79\n".encode()
+            model.branches[f"b{i}"] = 79
+        self.reset()
+        data = model.bundle()
+        self.expect(b"import\n" + data, model.summary())
+        saved = model.storage()
+        assert walk(self.store) == saved
+        assert sum(map(len, saved.values())) < 16000
+        self.expect(b"snapshots\n", model.snapshots())
+        self.expect(b"commit main 79 last\ncreate z 0\n", b"error revisions 80\n")
+        self.expect(b"bundle\n", data)
+        assert walk(self.store) == saved
+
+
+    def stage8(self):
+        from git_fixture import git
+        base = self.root / "git"
+        base.mkdir()
+        old = b"first\n" + b"".join(f"{i}\n".encode() for i in range(15)) + b"last"
+        new = b"HEAD\nnew\n" + b"".join(f"{i}\n".encode() for i in range(14)) + b"END"
+        for name, body in [("a", old), ("b", new)]:
+            (base / name).mkdir()
+            (base / name / "f").write_bytes(body)
+        patch = git(base, "diff", "--no-index", "--no-prefix", "--no-renames",
+                    "--no-ext-diff", "--no-textconv", "a/f", "b/f", status=1)
+        assert patch.count(b"\n@@ ") == 2 and b"\\ No newline" in patch
+        model = Oracle(self, {"f": old})
+        before = walk(self.store)
+        header = b"apply main 0 text\n"
+        for wrong, code in [
+                (patch.replace(b"-last\n", b"-lost\n"), b"context"),
+                (patch.replace(b" 1\n", b" X\n"), b"context"),
+                (patch.replace(b"@@ -1,", b"@@ -2,"), b"coordinate"),
+                (patch.replace(b"100644", b"100755"), b"metadata"),
+                (patch.replace(b"b/f", b"b/../f"), b"path"),
+                (patch.replace(b"+++ b/f", b"+++ b/g"), b"metadata"),
+                (patch + patch, b"line"), (patch + b"\0", b"binary")]:
+            assert wrong != patch
+            actual = self.run(header + wrong)
+            assert actual.startswith(b"error " + code + b" "), (actual, code)
+            assert walk(self.store) == before
+            self.count += 1
+        model.derived("text", "main", header + patch, {"f": new}, record("splice", "f", old, new))
+        model.reopened()
+        self.expect(b"export 1\n", archive({"f": new}))
+        self.expect(b"inverse 1\n", record("splice", "f", new, old))
+        self.expect(header + patch, b"written 1\n")
+        for width in (1, 2):
+            self.close()
+            self.width = width
+            diff = self.run(b"unified 0 1 f\n")
+            clean = base / f"work{width}"
+            clean.mkdir()
+            (clean / "f").write_bytes(old)
+            git(clean, "apply", "--check", "-", data=diff)
+            git(clean, "apply", "-", data=diff)
+            assert walk(clean) == {"f": new}
+            self.count += 2
+            self.expect(b"export 1\n", archive(walk(clean)))
+            self.expect(b"unified 1 1 f\n", b"")
+        prefix = b"diff --git a/f b/f\n--- a/f\n+++ b/f\n"
+        self.expect(b"apply main 1 add\n" + prefix + b"@@ -0,0 +1 @@\n+front\n", b"written 2\n")
+        self.expect(b"show 2 f\n", b"front\n" + new)
+        self.expect(b"apply main 2 del\n" + prefix + b"@@ -1 +0,0 @@\n-front\n", b"written 3\n")
+        self.expect(b"show 3 f\n", new)
+        self.reset()
+        legacy = model.bundle()
+        (self.store / "history").write_bytes(legacy)
+        self.expect(b"bundle\n", legacy)
+        model.fork("upgrade", "topic")
+        model.reopened()
+        self.expect(b"apply main 1 bad\n" + b"x" * (200001 - len(b"apply main 1 bad\n")),
+                    b"error action-size 200001\n")
+
+
+    def pair(self, base, left, right):
+        model = Oracle(self, {"k": base})
+        model.fork("branch", "side")
+        for i, (name, body) in enumerate([("main", left), ("side", right)], 1):
+            patch = (record("remove", "k", base) if body is None else
+                     record("splice", "k", base, body))
+            model.change(f"c{i}", name, {} if body is None else {"k": body}, patch)
+        return model
+
+    def absence(self, both):
+        self.pair(b"A", None, None if both else b"")
+        before = walk(self.store)
+        reply = self.run(b"merge main 1 join side 2\n")
+        heads = self.run(b"branches\n")
+        observed = reply, heads, self.run(b"export " + heads.split()[3] + b"\n")
+        expected = ((b"written 3\n", b"heads 2\nmain 3\nside 2\n", archive({})) if both else
+                    (b"conflicts 0 1\nk\nabsent\nfile 0\n", b"heads 2\nmain 1\nside 2\n", archive({})))
+        print(self.engine, "delete/delete" if both else "delete/empty", observed,
+              "oracle", observed == expected, flush=True)
+        if observed != expected:
+            raise AssertionError(observed)
+        self.count += 3
+        if not both:
+            assert before == walk(self.store)
+
+    def stage9(self):
+        from git_fixture import git
+        self.absence(True)
+        self.absence(False)
+        self.expect(b"resolve main 1 answer side 2\nk theirs\n", b"written 3\n")
+        self.expect(b"export 3\n", archive({"k": b""}))
+        self.expect(b"inverse 3\n", record("remove", "k"))
+        self.expect(b"revert main 3 undo 3\n", b"written 4\n")
+        self.expect(b"export 4\n", archive({}))
+        self.expect(b"log main\n", b"4 3 revert 3\n3 1 resolve 2\n1 0 commit 0\n0 0 init 0\n")
+        clean = self.root / "merge-file"
+        clean.mkdir()
+        base = b"first\nkeep\nlast\n"
+        left = b"FIRST\nkeep\nlast\n"
+        for right in (b"first\nkeep\nLAST\n", left):
+            model = self.pair(base, left, right)
+            for name, body in [("ours", left), ("base", base), ("theirs", right)]:
+                (clean / name).write_bytes(body)
+            expected = git(clean, "merge-file", "-p", "ours", "base", "theirs")
+            patch = b"" if right == left else record("splice", "k", b"last\n", b"LAST\n", 11)
+            model.derived("join", "main", b"merge main 1 join side 2\n", {"k": expected}, patch, 2)
+            model.reopened()
+            self.expect(b"export 3\n", archive({"k": expected}))
+            self.expect(b"merge main 1 join side 2\n", b"written 3\n")
+            self.expect(b"log main\n", b"3 1 merge 2\n1 0 commit 0\n0 0 init 0\n")
+            data = self.run(b"bundle\n")
+            self.reset()
+            self.expect(b"import\n" + data, b"verified 4 2 4\n")
+            self.expect(b"export 3\n", archive({"k": expected}))
+            self.expect(b"revert main 3 undo 3\n", b"written 4\n")
+            self.expect(b"export 4\n", archive({"k": left}))
+        self.pair(b"A", b"B", b"C")
+        self.expect(b"merge main 1 m side 2\n", b"conflicts 0 1\nk\nfile 1\nBfile 1\nC")
+        self.expect(b"commit side 2 later\ncreate t 0\n", b"written 3\n")
+        before = walk(self.store)
+        self.expect(b"resolve main 1 r side 2\nk ours\n", b"error stale-source 3\n")
+        self.expect(b"resolve main 0 r side 3\nk ours\n", b"error stale 1\n")
+        assert walk(self.store) == before
+        self.expect(b"resolve main 1 r side 3\nk theirs\n", b"written 4\n")
+        self.expect(b"export 4\n", archive({"k": b"C", "t": b""}))
+        # Side's last tip is now an ancestor even though it isn't a first parent.
+        self.expect(b"commit side 3 follow\nsplice k 0 1 1\nCD", b"written 5\n")
+        self.expect(b"merge main 4 again side 5\n", b"written 6\n")
+        self.expect(b"export 6\n", archive({"k": b"D", "t": b""}))
+        clone = self.root / "merge-mutant"
+        clone.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, clone)
+        source = clone / "merge.vva"
+        text = source.read_text()
+        marker = "(Some(one), None) | (None, Some(one)) => false"
+        assert text.count(marker) == 1
+        source.write_text(text.replace(marker, marker[:-5] + "one.data.is_empty()"))
+        original = self.ir
+        self.ir = emit(clone)
+        self.absence(True)
+        try:
+            self.absence(False)
+        except AssertionError as wrong:
+            assert wrong.args == ((b"written 3\n", b"heads 2\nmain 3\nside 2\n", archive({})),), wrong
+            self.count += 1
+        else:
+            raise AssertionError("absence mutation survived")
+        self.ir = original
+
+
+    def stage10(self):
+        import peer
+        program = peer.extract(self.root / "pinned")
+        ir = emit(program)
+        self.reset()
+        files = {"empty": b"", "payload": b"error range 256 0\n",
+                 "a/b/c/raw": bytes(range(256)) + b"\0", "old": b"rename"}
+        for path, data in files.items():
+            file = self.source / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        self.expect(b"init\n", b"written 0\n")
+        self.expect(b"fork main 0 fork offline\n", b"forked offline 0\n")
+        self.expect(b"commit offline 0 move\n" + record("rename", "old", files["old"], dest="new"),
+                    b"written 1\n")
+        files["new"] = files.pop("old")
+        self.expect(b"export 1\n", archive(files))
+        self.expect(b"commit offline 1 later\ncreate later 1\nx", b"written 2\n")
+        self.expect(b"commit main 0 huge\n" + record("create", "huge", new=b"q" * 32768),
+                    b"written 3\n")
+
+        def materialize(dest, rev, expected):
+            command = [COMPILER, "run", self.ir, "--entry", "materialize", "--engine", self.engine,
+                       "--grant", f"store={self.store}", "--grant", f"dest={dest}",
+                       "--grant", "input", "--grant", "out", "--grant", f"threads={self.width}"]
+            actual = subprocess.run(command, input=f"materialize {rev}\n".encode(),
+                                    check=True, timeout=120, stdout=subprocess.PIPE).stdout
+            assert actual == expected, actual
+            self.count += 1
+
+        dest = self.root / "export"
+        dest.mkdir()
+        before = walk(self.store)
+        materialize(dest, 3, b"error pages 130\n")
+        assert not list(dest.iterdir())
+        materialize(dest, 1, b"tree 4\n")
+        assert walk(dest / "tree") == files
+        materialize(dest, 1, b"error destination 0\n")
+        comparison = peer.roundtrip(self, COMPILER, ir, dest / "tree", files)
+        assert walk(comparison) == files and walk(self.store) == before
+        self.expect(b"export 1\n", archive(walk(comparison)))
+        # Audit the files extracted from the image under a fresh read grant.
+        self.close()
+        self.source = comparison
+        self.expect(b"audit 1\n", b"audit 1 4 0 0 0\npatch 0\ninverse 0\n")
+        self.close()
+        assert walk(self.store) == before
+        # Components are individually legal. The directory prefixes put
+        # the second revision one entry over the peer's complete name table.
+        at_limit = {f"d{i}/a/b/f": b"" for i in range(24)}
+        model = Oracle(self, at_limit)
+        model.change("extra", "main", at_limit | {"extra": b""}, record("create", "extra"))
+        second = self.root / "many"
+        second.mkdir()
+        before = walk(self.store)
+        materialize(second, 1, b"error entries 97\n")
+        assert not list(second.iterdir())
+        materialize(second, 0, b"tree 24\n")
+        assert walk(second / "tree") == at_limit and walk(self.store) == before
+
+
+    def stage11(self):
+        model = Oracle(self)
+        model.fork("branch", "review")
+        base = model.bundle()
+        model.change("first", "review", model.trees[0] | {"a": b"aQde"},
+                     record("splice", "a", b"bc", b"Q", 1))
+        model.change("second", "main", model.trees[1], operation="pick", source=1)
+        end = model.bundle()
+        delta = b"delta 1 1 2\n" + hashlib.sha256(base).digest()
+        for key in ("first", "second"):
+            request, reply = model.actions[key]
+            delta += f"action {len(request)}\n".encode() + request + reply
+        delta += hashlib.sha256(end).digest()
+        for width in (1, 2):
+            self.close()
+            self.width = width
+            self.expect(b"delta 1\n", delta)
+        self.expect(b"delta 3\n", b"delta 1 3 0\n" + hashlib.sha256(end).digest() * 2)
+        self.expect(b"delta 4\n", b"error base 4\n")
+        self.reset()
+        self.expect(b"import\n" + base.replace(b"branch review", b"branch Review").replace(
+            b"forked review", b"forked Review").replace(b"review 0", b"Review 0"), b"verified 1 2 1\n")
+        before = walk(self.store)
+        self.expect(b"receive\n" + delta, b"error base 1\n")
+        assert walk(self.store) == before
+        self.reset()
+        self.expect(b"import\n" + base, b"verified 1 2 1\n")
+        before = walk(self.store)
+        self.expect(b"receive\n" + delta[:-1] + bytes([delta[-1] ^ 1]), b"error target 2\n")
+        self.expect(b"receive\n" + delta.replace(b"written 2", b"written 3"), b"error reply 1\n")
+        assert walk(self.store) == before
+        self.expect(b"receive\n" + delta, model.summary())
+        self.expect(b"bundle\n", end)
+        self.expect(b"receive\n" + delta, b"error base 3\n")
+        self.expect(b"snapshots\n", model.snapshots())
+        assert walk(self.store) == model.storage()
+
+
+    def stage12(self):
+        model = Oracle(self, {"a": b"0", "b": b"0"})
+        model.fork("f", "topic")
+        for name, char, rev in [("main", b"1", 1), ("topic", b"2", 2)]:
+            edits = b"".join(record("splice", path, b"0", char) for path in ("a", "b"))
+            model.change(f"c{rev}", name, {"a": char, "b": char}, edits)
+        report = b"conflicts 0 2\na\nfile 1\n1file 1\n2b\nfile 1\n1file 1\n2"
+        request = b"resolve main 1 review topic 2\n"
+        choices = b"a theirs\nb ours\n"
+        def progress(done):
+            return f"decisions {done} 2\n".encode() + request + b"".join(
+                choices.splitlines(keepends=True)[:done]) + report
+        self.expect(b"begin main 1 review topic 2\n", progress(0))
+        before = walk(self.store)
+        self.expect(b"choose review b ours\n", b"error decision 0\n")
+        self.expect(b"choose review a both\n", b"error choice 0\n")
+        self.expect(b"resume wrong\n", b"error review-id 0\n")
+        self.expect(b"begin main 1 new topic 2\n", b"error pending 0\n")
+        assert before == walk(self.store)
+        self.expect(b"choose review a theirs\n", progress(1))
+        self.close()
+        review = self.store / "review"
+        saved = request + b"a theirs\n"
+        assert review.read_bytes() == saved
+        review.write_bytes(request + b"b theirs\n")
+        self.expect(b"resume review\n", b"error decision 0\n")
+        review.write_bytes(saved)
+        (self.store / "review-next").write_bytes(b"partial")
+        self.expect(b"resume review\n", progress(1))
+        before = walk(self.store)
+        self.expect(b"choose review a theirs\n", progress(1))
+        self.expect(b"choose review a ours\n", b"error decided 0\n")
+        self.expect(b"finish review\n", b"error incomplete 1\n")
+        assert before == walk(self.store)
+        self.expect(b"choose review b ours\n", progress(2))
+        self.close()
+        assert not (self.store / "review-next").exists()
+        assert review.read_bytes() == request + choices
+        self.expect(b"resume review\n", progress(2))
+        self.expect(b"finish review\n", b"written 3\n")
+        self.close()
+        self.expect(b"finish review\n", b"written 3\n")
+        self.expect(b"export 3\n", archive({"a": b"2", "b": b"1"}))
+        self.expect(b"discard review\n", b"discarded\n")
+        self.expect(b"resume review\n", b"error no-review 0\n")
+        model.derived("review", "main", request + choices, {"a": b"2", "b": b"1"},
+                      record("splice", "a", b"1", b"2"), 2)
+        model.reopened()
+        self.expect(b"verify\n", model.summary())
+        self.pair(b"A", b"B", b"C")
+        self.expect(b"begin main 1 other side 2\n",
+                    b"decisions 0 1\nresolve main 1 other side 2\nconflicts 0 1\nk\nfile 1\nBfile 1\nC")
+        self.expect(b"commit side 2 extra\ncreate t 0\n", b"written 3\n")
+        before = walk(self.store)
+        self.expect(b"choose other k ours\n", b"error stale-source 3\n")
+        assert before == walk(self.store)
+        self.expect(b"discard other\n", b"discarded\n")
+
+
+    def stage13(self):
+        old = {"a": b"", "b": b"same\nlast", "k/q": b"error range 256 0\n",
+               "r": b"\x80\x00", "z": b"gone"}
+        model = Oracle(self, old)
+        clean = b"audit 0 5 0 0 0\npatch 0\ninverse 0\n"
+        self.expect(b"audit 0\n", clean)
+        frozen = walk(self.store)
+        current = {"b": b"same\nlast\n", "c": b"", "k/q": old["k/q"],
+                   "r": b"\x80\xff", "zz": b""}
+        for name in old.keys() - current.keys():
+            (self.source / name).unlink()
+        for name, data in current.items():
+            (self.source / name).write_bytes(data)
+        forward = (record("remove", "a") + record("splice", "b", b"last", b"last\n", 5)
+                   + record("splice", "r", old["r"], current["r"])
+                   + record("remove", "z", b"gone") + record("create", "c")
+                   + record("create", "zz"))
+        back = reverse_patch(old, current, forward)
+        report = (b"audit 0 1 2 2 2\nmissing a 0\nchanged b 9 10 9\nextra c 0\n"
+                  b"changed r 2 2 1\nmissing z 4\nextra zz 0\n"
+                  + f"patch {len(forward)}\n".encode() + forward
+                  + f"inverse {len(back)}\n".encode() + back)
+        self.expect(b"audit 0\n", report)
+        (self.source / "invalid name").touch()
+        self.expect(b"audit 0\n", b"error path 1\n")
+        (self.source / "invalid name").unlink()
+        assert walk(self.store) == frozen
+        model.change("accept", "main", current, forward)
+        self.expect(b"audit 1\n", clean.replace(b"audit 0", b"audit 1"))
+        self.expect(b"audit 0\n", report)
+        self.expect(b"inverse 1\n", back)
+        before = walk(self.store)
+        self.expect(b"commit main 0 stale\n" + forward, b"error stale 1\n")
+        assert before == walk(self.store) and walk(self.source) == current
+        model.change("restore", "main", old, back)
+        model.reopened()
+        # A reference cannot skip the first-use ordinal or name a missing slot.
+        index = self.store / "history"
+        image = index.read_bytes()
+        for invalid in (b"a 1\n", b"a 7\n"):
+            damaged = image.replace(b"a 0\n", invalid, 1)
+            assert damaged != image
+            index.write_bytes(damaged)
+            frozen = walk(self.store)
+            self.expect(b"gc\n", b"error reference " + invalid[2:])
+            assert frozen == walk(self.store)
+        index.write_bytes(image)
+        self.expect(b"bundle\n", model.bundle())
+        self.rejected_bundle(b"stack 1 87\n", b"number")
 
 
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = cli.parse_args()
+    def deadline(*_):
+        raise TimeoutError("request deadline exceeded")
+
+    signal.signal(signal.SIGALRM, deadline)
     completed = 0
     test = None
     try:
         with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
             test = Test(Path(tmp), args.engine)
-            for stage in range(1, args.through + 1):
-                getattr(test, f"stage{stage}")()
-                completed = stage
+            try:
+                for stage in range(1, args.through + 1):
+                    getattr(test, f"stage{stage}")()
+                    completed = stage
+                    print(f"stage={stage} results={test.count}", flush=True)
+            finally:
+                test.close()
     except Exception as failure:
         print(args.engine, f"expected={args.through} completed={completed}",
               f"results={test.count if test else 0} failed {failure}")
