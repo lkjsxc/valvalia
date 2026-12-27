@@ -855,7 +855,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
         boundaries = ['let mut file = io(dest.create_private(NEXT)',
                       'io(file.write_all(bytes)', 'let staged = load(dest, NEXT)',
-                      'io(file.sync()', 'io(dest.rename(NEXT, IMAGE)', 'io(dest.sync()',
+                      'io(file.sync()', 'io(dest.rename(NEXT, IMAGE)', 'io(dest.sync(), "uncertain")',
                       'Ok(format!("ok {}']
         original = self.ir
         instrumented = self.pause_ir("update", boundaries)
@@ -941,7 +941,7 @@ fn pause(dest: &mut Directory, name: &str) {
         live, only = self.compact(big, large, 16, [])
         assert len(only.owners()) == 9
         before = self.ir
-        self.ir = self.pause_ir("update", ['io(dest.rename(NEXT, IMAGE)', 'io(dest.sync()'])
+        self.ir = self.pause_ir("update", ['io(dest.rename(NEXT, IMAGE)', 'io(dest.sync(), "uncertain")'])
         try:
             for i in range(2):
                 folder = self.folder()
@@ -1384,10 +1384,77 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 20
 
 
+    def stage21(self):
+        src, initial = self.pack({"a": b"old", "b": b"common"})
+        src, initial = self.edit(src, initial, "snapshot old")
+        old, prior = self.compact(src, initial, 8, ["old"])
+        new, after = self.edit(old, prior, "write a 0 6e6577")
+        previous = (old / IMAGE).read_bytes()
+        current = (new / IMAGE).read_bytes()
+        wire = Wire(current, after)
+        # The starting name is durable. Unsynced writes can leave separate
+        # metadata and page subsets. A synced file still needs a durable name.
+        def states():
+            # Each phase emits a set of (visible name, optional staged
+            # name) pairs. Deduplicate states reached at multiple barriers.
+            stable = {(previous, None)}
+            pending = {current[:cut] for cut in (0, 17, wire.base, wire.base+257)}
+            # Model independent persistence of the header/roots and pool.
+            pending.add(bytes(wire.base) + current[wire.base:])
+            pending.add(current[:wire.base] + bytes(len(current)-wire.base))
+            pending.update((current[:-1], current))
+            dirty = stable | {(previous, data) for data in pending}
+            # File sync orders every page and root, though the temporary
+            # directory entry itself can still disappear.
+            synced = stable | {(previous, current)}
+            published = {(current, None)}
+            renamed = synced | published
+            phases = [stable, dirty, synced, renamed, published]
+            assert all(body in (None, current) for _, body in synced)
+            assert {image for image, _ in renamed} == {previous, current}
+            assert phases[-1] == {(current, None)}
+            seen = set()
+            for phase in phases:
+                for state in sorted(phase, key=lambda s: (s[0], s[1] is not None, s[1])):
+                    if state not in seen:
+                        seen.add(state)
+                        yield state
+
+        for visible, temporary in states():
+            store = self.folder()
+            (store / IMAGE).write_bytes(visible)
+            if temporary is not None:
+                (store / "tree.next").write_bytes(temporary)
+            expected = prior if visible == previous else after
+            self.request(src, store, "recover", f"current {expected.generation}\n".encode())
+            assert (store / IMAGE).read_bytes() == visible and not (store / "tree.next").exists()
+            self.verify_roots(store, expected)
+
+        # Inject a short write into the actual writer. No rename is allowed.
+        original = self.ir
+        self.ir = self.mutant("update", 'io(file.write_all(bytes), "write")?;',
+                               'io(file.write_all(&bytes[..17]), "write")?;')
+        try:
+            self.request(src, old, "update 3\nwrite a 0 6e6577", b"error staged-bytes 0 0\n")
+        finally:
+            self.ir = original
+        assert (old / "tree.next").read_bytes() == current[:17]
+        self.request(src, old, "recover", b"current 3\n")
+        self.verify_roots(old, prior)
+        # Even a complete staged image cannot replace a missing or bad parent.
+        store = self.folder()
+        (store / "tree.next").write_bytes(current)
+        self.request(src, store, "recover", b"error open-image 2 0\n")
+        (store / IMAGE).write_bytes(previous[:-1])
+        self.request(src, store, "recover", b"error size 12 0\n")
+        assert (store / "tree.next").read_bytes() == current
+        self.completed = 21
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 21), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 22), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

@@ -458,6 +458,23 @@ and requires exact current bytes under the writer lock. After a
 and use its generation. The checker races disjoint writes, kills a refreshed
 writer before rename and reopens the surviving parent before retry.
 
+## Recovery after a lost reply
+
+`recover` locks dest, checks the current image with both readers, removes
+only a regular reserved tree.next, syncs the directory and returns the
+generation. Failure to sync leaves durability uncertain. A missing or
+invalid image requires a trusted restore. Even a complete temporary file
+does not prove a committed update.
+
+The separate storage model assumes a durable initial parent, file sync
+covering the entire replacement before atomic rename, and directory sync
+making that rename durable. Before file sync, staged bytes may be short,
+missing or missing a metadata or payload region. Before directory sync
+the old or new name may survive and unsynced temporary names may vanish.
+The checker reopens representative states, compares the full pool and
+each root, and separately injects a short write. Process kills test live
+restart only. There was no physical power interruption.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -465,10 +482,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 20.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 21.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 20
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 21
 done
 ```

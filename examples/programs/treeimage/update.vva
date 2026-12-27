@@ -90,7 +90,7 @@ fn prepare(dest: &mut Directory, pending: &Pending, edits: &str) -> Result<Vec<u
     layout::encode(&image.catalog, &store)
 }
 
-fn stage(dest: &mut Directory, pending: &Pending, bytes: &[u8]) -> Result<(), Error> {
+fn discard(dest: &mut Directory) -> Result<(), Error> {
     // Leftovers are never promoted. Remove only a regular reserved leaf
     // after verifying the current image, generation and proposed edit.
     match dest.open_regular(NEXT) {
@@ -101,6 +101,11 @@ fn stage(dest: &mut Directory, pending: &Pending, bytes: &[u8]) -> Result<(), Er
         Err(2) => {}
         Err(code) => return Err(error("leftover", code as usize)),
     }
+    Ok(())
+}
+
+fn stage(dest: &mut Directory, pending: &Pending, bytes: &[u8]) -> Result<(), Error> {
+    discard(dest)?;
     let mut file = io(dest.create_private(NEXT), "create")?;
     io(file.write_all(bytes), "write")?;
     let staged = load(dest, NEXT)?;
@@ -239,4 +244,17 @@ pub fn guarded(source: &mut ReadDirectory, dest: &mut Directory,
     let result = locked(dest, Pending::new(expected + 1), &edits);
     drop(lock);
     result
+}
+
+// Re-establish the durable name after an uncertain reply. Never infer
+// commitment from the existence, length or contents of the staging file.
+pub fn recover(dest: &mut Directory) -> Result<Vec<u8>, Error> {
+    let lock = acquire(dest)?;
+    let bytes = load(dest, IMAGE)?;
+    let image = verify(&bytes)?;
+    crate::scan::inspect(&bytes)?.plan.clean()?;
+    discard(dest)?;
+    io(dest.sync(), "recovery-uncertain")?;
+    drop(lock);
+    Ok(format!("current {}\n", image.catalog.generation).into_bytes())
 }
