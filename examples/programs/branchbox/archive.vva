@@ -1,0 +1,28 @@
+//! A count followed by length-prefixed raw names and file contents.
+use crate::merge::Revision;
+use crate::snapshot::Snapshot;
+
+pub struct Unresolved {
+    pub count: usize,
+}
+
+pub fn export(revision: &Revision) -> Result<Vec<u8>, Unresolved> {
+    let count = revision.pending.len();
+    if count != 0 {
+        return Err(Unresolved { count });
+    }
+
+    // At most 96 distinct input paths, 48 bytes per name, 4096 per body.
+    let entries = revision.entries();
+    let mut bytes = Vec::new();
+    bytes.push(entries.len() as u8);
+    for entry in entries {
+        bytes.push(entry.name.len() as u8);
+        bytes.extend_from_slice(entry.name.as_bytes());
+        let length = entry.body.length;
+        bytes.push((length / 256) as u8);
+        bytes.push((length % 256) as u8);
+        entry.body.append(&mut bytes);
+    }
+    Ok(bytes)
+}

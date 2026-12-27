@@ -1,0 +1,44 @@
+//! Branch Box retains only the in-memory snapshots after the initial scan.
+mod archive;
+mod blocks;
+mod commands;
+mod compare;
+mod merge;
+mod scan;
+mod snapshot;
+
+use blocks::Pool;
+use scan::{scan, DirectoryView};
+
+pub fn main(
+    mut base: ReadDirectory,
+    mut left: ReadDirectory,
+    mut right: ReadDirectory,
+    mut input: Stdin,
+    mut out: Stdout,
+) {
+    let mut pool = Pool::new();
+    let Some(b) = scan(&mut base, &mut pool) else {
+        out.write(b"reject base\n");
+        return;
+    };
+    let Some(l) = scan(&mut left, &mut pool) else {
+        out.write(b"reject left\n");
+        return;
+    };
+    let Some(r) = scan(&mut right, &mut pool) else {
+        out.write(b"reject right\n");
+        return;
+    };
+
+    let base_view = DirectoryView { files: &b };
+    let left_view = DirectoryView { files: &l };
+    let right_view = DirectoryView { files: &r };
+    out.write(compare::report("L", &base_view, &left_view).as_bytes());
+    out.write(compare::report("R", &base_view, &right_view).as_bytes());
+    out.write(format!("blocks {}\n", pool.count).as_bytes());
+
+    let initial = merge::merge(&base_view, &left_view, &right_view);
+    let mut history = merge::History::new(initial);
+    commands::run(&base_view, &left_view, &right_view, &mut history, &mut input, &mut out);
+}

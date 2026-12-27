@@ -1,0 +1,9 @@
+// Separate entry so the runtime size reaches the real helper unsplit.
+mod blocks;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    if bytes.is_empty() { return; }
+    let block = blocks::padded(&bytes);
+    out.write(&block);
+}
