@@ -1,0 +1,21 @@
+// expect: value 25
+// Keep the same receiver through two requests and work after each reply.
+trait Ask { fn ask(&mut self, n: usize) -> usize; }
+fn fill<A: Ask>(ops: &mut A, v: &mut Vec<usize>) -> usize {
+    v.push(ops.ask(1) + ops.ask(2));
+    v.push(if ops.ask(1) == 2 { 9 } else { 8 });
+    v[ops.ask(1) - 1] = ops.ask(3) + 1;
+    let mut local: Vec<Option<usize>> = Vec::new();
+    local.push(Some(ops.ask(2)));
+    v[0] + v[1] + v[2] + local[0].unwrap()
+}
+fn main() -> usize {
+    let mut v = vec![5usize];
+    let mut turn = suspend fill(_, &mut v);
+    loop {
+        turn = match turn {
+            Ask::ask(n, k) => k.resume(n * 2),
+            Done(value) => return value,
+        };
+    }
+}

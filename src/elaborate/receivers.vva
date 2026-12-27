@@ -70,8 +70,7 @@ impl Builder<'_, '_> {
     /// The receiver operand, once every argument has its value.
     pub(super) fn claim_receiver(&mut self, receiver: Receiver, line: usize) -> Result<usize> {
         let Some(target) = receiver.exclusive else { return Ok(receiver.borrowed); };
-        // A use here is what keeps the shared borrows alive through the arguments.
-        for held in receiver.held { self.read(ir::Place::local(held), line)?; }
+        self.release_base(receiver.held, line)?;
         Ok(self.borrow(target, true, line)?.0)
     }
 
@@ -269,9 +268,12 @@ impl Builder<'_, '_> {
         Ok((base, held))
     }
 
-    /// A use here is what keeps the shared borrows alive through the index.
+    /// A use here keeps each shared borrow alive through the operands.
     pub(super) fn release_base(&mut self, held: Vec<usize>, line: usize) -> Result<()> {
-        for local in held { self.read(ir::Place::local(local), line)?; }
+        for local in held {
+            self.mark_reservation(local);
+            self.read(ir::Place::local(local), line)?;
+        }
         Ok(())
     }
 

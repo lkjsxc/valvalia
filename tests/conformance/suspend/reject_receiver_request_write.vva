@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// Evaluating a request argument still cannot change the reserved receiver.
+trait Ask { fn ask(&mut self, n: usize) -> usize; }
+fn fill<A: Ask>(ops: &mut A, v: &mut Vec<usize>) -> usize {
+    v.push(ops.ask({ v.push(3); 1 }));
+    v.len()
+}
+fn main() -> usize {
+    let mut v = Vec::new();
+    match suspend fill(_, &mut v) {
+        Ask::ask(n, k) => { k.resume(n); 0 }
+        Done(value) => value,
+    }
+}
