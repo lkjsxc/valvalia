@@ -149,16 +149,18 @@ pub fn summarize<'a>(r: &Reduction, input: &Rows<'a>, missing: &'a Cell, split: 
 // Bindings are constant over all rows. Omit them from the comparison.
 pub fn unique(rows: &mut Rows, slots: &[usize]) {
     let mut seen: HashSet<Vec<Key>> = HashSet::new();
-    let mut flags: Vec<bool> = Vec::new();
-    for row in &*rows {
-        let cells = crate::project::columns(row, slots);
-        let fields: Vec<Key> = cells.iter().map(|cell| key(*cell)).collect();
-        flags.push(seen.insert(fields));
+    // Borrow keys from the underlying stores, never from a row slot.
+    // Move the first occurrence into the live prefix as soon as it wins.
+    let mut live = 0usize;
+    for i in 0..rows.len() {
+        let cells = crate::project::columns(&rows[i], slots);
+        let fields: Vec<Key> = cells.into_iter().map(|cell| key(cell)).collect();
+        if seen.insert(fields) {
+            if live != i { rows.swap(live, i); }
+            live += 1;
+        }
     }
-    // The retain closure consumes owned decisions. Capturing the borrowed
-    // set mutably here would change external view provenance.
-    let mut keep = flags.into_iter();
-    rows.retain(|_| keep.next().unwrap());
+    rows.truncate(live);
 }
 
 pub fn visible<'a>(r: &Reduction, groups: &'a [Group<'a>], params: &[Cell]) -> Rows<'a> {

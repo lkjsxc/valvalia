@@ -455,6 +455,7 @@ FRAMES = {1: 41, 2: 50, 3: 31, 4: 56, 5: 11, 6: 22, 7: 27, 8: 18, 9: 14,
           10: 14, 11: 22, 12: 4, 14: 8, 15: 4, 16: 7, 19: 8}
 WIDE = {4: range(1, 21), 6: [17], 7: range(1, 5)}
 CONTROLS = {
+    28: "compact",
     1: "authority", 2: "wrong-join", 4: "views", 5: "splits", 6: "ceiling",
     7: "wrong-counts", 8: "spills", 9: "switch", 10: "workbook",
     12: "external reconcile", 13: "continuation", 14: "aggregate", 15: "borrowed",
@@ -462,7 +463,7 @@ CONTROLS = {
     22: "audit", 23: "ranked", 24: "retired examples", 25: "inventory", 26: "ack", 27: "bounded",
 }
 SAMPLE = {"1.1", "1.17", "1.22"}
-LAST = 27
+LAST = 28
 
 
 def inventory(stages):
@@ -635,6 +636,9 @@ def exercise(s, engine, stages, progress):
     if 27 in stages:
         import continuation
         check("bounded", continuation.bounded, HERE, s, engine, command, emit, wire)
+    if 28 in stages:
+        import continuation
+        check("compact", continuation.compact, HERE, s, engine, command, emit, wire)
 
 
 def main():

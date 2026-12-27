@@ -41,3 +41,19 @@ def bounded(here, s, engine, command, emit, wire):
             bad = batch[0].replace("1 preceding", "4097 preceding")
             assert invoke(command, program, engine, s.root, [bad]).startswith("!\tpreceding\t")
     print("complete 2/2 pages peak 2,1 and mutant 3 vs 5 with passing partition control")
+
+
+def compact(here, s, engine, command, emit, wire):
+    s.dataset("owners", T=("id:i64 a:text b:text", [
+        (0, "same", "x"), (1, "same", "x"), (2, "same", "y"),
+        (3, None, "x"), (4, "same", "x"), (5, None, "x"), (6, "x", "same")]))
+    sql = ["select distinct a,b from T", "select distinct b,a from T order by b,a",
+           "select a,count(distinct b) as n from T group by a order by a"]
+    expected = [[tuple(map(wire, row)) for row in s.db["owners"].execute(q)] for q in sql]
+    assert expected[0] == [("tsame", "tx"), ("tsame", "ty"), ("n", "tx"), ("tx", "tsame")]
+    program = s.root / "compact.vvair"
+    emit(here / "spill.vva", program)
+    for size in (1, 128):
+        actual = frames(invoke(command, program, engine, s.root, ["owners\tscan\t"+q for q in sql], size))
+        assert [rows for _, rows, _ in actual] == expected
+    print("complete 6/6 projected and grouped distinct keys with equal text across owners")

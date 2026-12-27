@@ -466,3 +466,8 @@ output cells for arbitrary outer ordering and sort buffers remain resident.
 Bounded SUM replays at most width + 1 values in stable order with checked
 i64 arithmetic. A larger width returns `preceding`. Checkpoint 27 compares
 a page cut with a partition change on singleton runs.
+
+DISTINCT stores borrowed keys in a local set and moves winning rows
+directly into a stable prefix. The loop avoids capturing a mutable set
+of borrowed fields in a retain closure. Checkpoint 28 compares equal
+text from distinct CSV rows and reversed projection order.
