@@ -8,6 +8,7 @@ pub struct Column {
 
 pub struct Table {
     pub name: String,
+    pub missing: Cell,
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<Cell>>,
 }

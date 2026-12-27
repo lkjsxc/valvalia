@@ -27,19 +27,71 @@ pub struct Predicate {
     pub action: u8,
 }
 
+pub struct Relation {
+    pub table: Token,
+    pub alias: String,
+}
+
+pub struct Join {
+    pub right: Relation,
+    pub outer: bool,
+    pub a: Token,
+    pub b: Token,
+}
+
 pub struct Query {
     pub items: Vec<Item>,
-    pub table: Token,
+    pub from: Relation,
+    pub join: Option<Join>,
     pub tests: Vec<Predicate>,
     pub sorts: Vec<Sort>,
     pub limit: usize,
+}
+
+fn column(t: &mut Tokens) -> Result<Token, Error> {
+    let mut name = t.name()?;
+    if t.eat(".") {
+        let field = t.name()?;
+        name.text = format!("{}.{}", name.text, field.text);
+    }
+    Ok(name)
+}
+
+fn relation(t: &mut Tokens) -> Result<Relation, Error> {
+    let table = t.name()?;
+    let mut alias = table.text.clone();
+    if t.eat("as") {
+        alias = t.name()?.text;
+    } else if t.peek().kind == tokens::WORD {
+        let next = t.peek().text.to_ascii_lowercase();
+        match next.as_str() {
+            "where" | "order" | "group" | "limit" | "join" | "inner" | "left" | "on" | "having" => {}
+            _ => { alias = t.name()?.text; }
+        }
+    }
+    Ok(Relation { table, alias })
+}
+
+fn join(t: &mut Tokens) -> Result<Option<Join>, Error> {
+    let outer = t.eat("left");
+    if outer || t.eat("inner") {
+        t.expect("join")?;
+    } else if !t.eat("join") {
+        return Ok(None);
+    }
+    let right = relation(t)?;
+    t.expect("on")?;
+    let a = column(t)?;
+    t.expect("=")?;
+    let b = column(t)?;
+    Ok(Some(Join { right, outer, a, b }))
 }
 
 fn selection(t: &mut Tokens) -> Result<Vec<Item>, Error> {
     let mut items: Vec<Item> = Vec::new();
     loop {
         if items.len() == 16 { return Err(fail("projection", t.at())); }
-        let column = t.name()?;
+        let column = column(t)?;
         let mut alias = String::new();
         if t.eat("as") { alias = t.name()?.text; }
         items.push(Item { column, alias });
@@ -56,7 +108,7 @@ fn operand(t: &mut Tokens) -> Result<Token, Error> {
     if kind == tokens::WORD && t.peek().text.eq_ignore_ascii_case("null") {
         return Ok(t.take());
     }
-    Ok(t.name()?)
+    column(t)
 }
 
 fn comparison(t: &mut Tokens) -> Result<Predicate, Error> {
@@ -119,7 +171,7 @@ fn ordering(t: &mut Tokens) -> Result<Vec<Sort>, Error> {
     if t.eat("order") {
         t.expect("by")?;
         loop {
-            let key = t.name()?;
+            let key = column(t)?;
             let desc = t.eat("desc");
             if !desc { t.eat("asc"); }
             keys.push(Sort { key, desc });
@@ -134,7 +186,8 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
     t.expect("select")?;
     let items = selection(&mut t)?;
     t.expect("from")?;
-    let table = t.name()?;
+    let from = relation(&mut t)?;
+    let join = join(&mut t)?;
     let mut tests: Vec<Predicate> = Vec::new();
     if t.eat("where") { disjunction(&mut t, &mut tests, 0)?; }
     let sorts = ordering(&mut t)?;
@@ -149,5 +202,5 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
     }
     t.eat(";");
     if t.peek().kind != tokens::END { return Err(fail("syntax", t.at())); }
-    Ok(Query { items, table, tests, sorts, limit })
+    Ok(Query { items, from, join, tests, sorts, limit })
 }

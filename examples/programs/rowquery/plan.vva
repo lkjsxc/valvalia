@@ -6,7 +6,16 @@ pub struct SortKey {
     pub desc: bool,
 }
 
+pub struct Join {
+    pub right: usize,
+    pub left_key: usize,
+    pub right_key: usize,
+    pub outer: bool,
+    pub hash: bool,
+}
+
 pub struct Plan {
+    pub join: Option<Join>,
     pub table: usize,
     pub names: Vec<String>,
     pub slots: Vec<usize>,

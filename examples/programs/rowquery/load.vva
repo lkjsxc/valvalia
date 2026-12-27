@@ -61,7 +61,7 @@ fn schema(line: &str, at: usize) -> Result<Table, Error> {
         columns.push(Column { name: String::from(key), kind });
     }
     if columns.is_empty() { return Err(fail("schema", at)); }
-    Ok(Table { name: String::from(name), columns, rows: Vec::new() })
+    Ok(Table { missing: crate::value::null(), name: String::from(name), columns, rows: Vec::new() })
 }
 
 pub fn dataset(root: &mut ReadDirectory, name: &str) -> Result<Vec<Table>, Error> {

@@ -11,6 +11,7 @@ mod expr;
 mod plan;
 mod bind;
 mod scan;
+mod join;
 mod order;
 mod output;
 
@@ -18,7 +19,7 @@ use error::{Error, fail};
 use table::Table;
 
 fn execute(plan: &plan::Plan, tables: &[Table]) -> Result<String, Error> {
-    let source = scan::scan(&tables[plan.table]);
+    let source = join::execute(plan, tables)?;
     let mut rows: scan::Rows = source.into_iter()
         .filter(|row| expr::keep(&plan.filter, row))
         .collect();
@@ -31,10 +32,10 @@ fn request(root: &mut ReadDirectory, line: &str) -> Result<String, Error> {
     let dataset = parts.next().unwrap();
     let Some(mode) = parts.next() else { return Err(fail("frame", 0)); };
     let Some(sql) = parts.next() else { return Err(fail("frame", 0)); };
-    if mode != "scan" || parts.next().is_some() { return Err(fail("frame", 0)); }
+    if parts.next().is_some() { return Err(fail("frame", 0)); }
     let tables = load::dataset(root, dataset)?;
     let query = parse::parse(sql)?;
-    let plan = bind::bind(&query, &tables)?;
+    let plan = bind::bind(&query, &tables, mode)?;
     execute(&plan, &tables)
 }
 

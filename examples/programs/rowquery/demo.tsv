@@ -1,1 +1,2 @@
 demo	scan	SELECT name AS project, id FROM projects WHERE id > 1 ORDER BY id DESC
+demo	hash	SELECT p.name FROM projects p LEFT JOIN runs r ON p.id = r.project WHERE r.project IS NULL

@@ -1,7 +1,7 @@
 //! Bind every reference before looking at the row count.
 use crate::table::Table;
 use crate::parse::{Query, Predicate, TEST, PRESENT, IS_NULL};
-use crate::plan::{Plan, SortKey};
+use crate::plan::{Plan, SortKey, Join};
 use crate::tokens::{Token, NUMBER, STRING};
 use crate::value::{self, Cell, NULL};
 use crate::expr::{self, Instruction, Operand, LITERAL};
@@ -14,18 +14,82 @@ fn find(tables: &[Table], name: &Token) -> Result<usize, Error> {
     Err(fail("table", name.at))
 }
 
-fn column(table: &Table, key: &Token) -> Result<usize, Error> {
-    for i in 0..table.columns.len() {
-        if table.columns[i].name.eq_ignore_ascii_case(&key.text) { return Ok(i); }
+struct Field {
+    qualifier: String,
+    name: String,
+    kind: u8,
+}
+
+struct Scope {
+    columns: Vec<Field>,
+}
+
+fn append(scope: &mut Scope, table: &Table, alias: &str) {
+    for field in &table.columns {
+        scope.columns.push(Field {
+            qualifier: String::from(alias),
+            name: field.name.clone(),
+            kind: field.kind,
+        });
     }
-    Err(fail("column", key.at))
+}
+
+fn column(table: &Scope, key: &Token) -> Result<usize, Error> {
+    let (qualifier, name) = match key.text.split_once('.') {
+        Some(pair) => pair,
+        None => ("", key.text.as_str()),
+    };
+    let mut found = None;
+    for i in 0..table.columns.len() {
+        let field = &table.columns[i];
+        if !qualifier.is_empty() && !field.qualifier.eq_ignore_ascii_case(qualifier) {
+            continue;
+        }
+        if field.name.eq_ignore_ascii_case(name) {
+            if found.is_some() { return Err(fail("ambiguous", key.at)); }
+            found = Some(i);
+        }
+    }
+    match found {
+        Some(i) => Ok(i),
+        None => Err(fail("column", key.at)),
+    }
+}
+
+fn join(query: &Query, tables: &[Table], scope: &mut Scope, mode: &str) -> Result<Option<Join>, Error> {
+    let Some(spec) = &query.join else {
+        if mode != "scan" { return Err(fail("mode", 0)); }
+        return Ok(None);
+    };
+    if mode != "hash" && mode != "nested" { return Err(fail("mode", 0)); }
+    if spec.right.alias.eq_ignore_ascii_case(&query.from.alias) {
+        return Err(fail("alias", spec.right.table.at));
+    }
+    let right = find(tables, &spec.right.table)?;
+    let boundary = scope.columns.len();
+    append(scope, &tables[right], &spec.right.alias);
+    let a = column(scope, &spec.a)?;
+    let b = column(scope, &spec.b)?;
+    if (a < boundary) == (b < boundary) {
+        return Err(fail("sides", spec.b.at));
+    }
+    if scope.columns[a].kind != scope.columns[b].kind {
+        return Err(fail("type", spec.b.at));
+    }
+    Ok(Some(Join {
+        right,
+        left_key: a.min(b),
+        right_key: a.max(b) - boundary,
+        outer: spec.outer,
+        hash: mode == "hash",
+    }))
 }
 
 fn constant(literal: Cell) -> Operand {
     Operand { slot: LITERAL, kind: literal.kind, literal }
 }
 
-fn operand(table: &Table, token: &Token) -> Result<Operand, Error> {
+fn operand(table: &Scope, token: &Token) -> Result<Operand, Error> {
     if token.kind == NUMBER {
         return Ok(constant(value::parse_number(&token.text, token.at)?));
     }
@@ -39,7 +103,7 @@ fn operand(table: &Table, token: &Token) -> Result<Operand, Error> {
     Ok(Operand { slot, kind: table.columns[slot].kind, literal: value::null() })
 }
 
-fn compile(table: &Table, pred: &Predicate) -> Result<Instruction, Error> {
+fn compile(table: &Scope, pred: &Predicate) -> Result<Instruction, Error> {
     let action = pred.action;
     let mut left = constant(value::null());
     let mut right = constant(value::null());
@@ -59,16 +123,19 @@ fn compile(table: &Table, pred: &Predicate) -> Result<Instruction, Error> {
     })
 }
 
-fn order_slot(table: &Table, key: &Token, names: &[String], slots: &[usize]) -> Result<usize, Error> {
+fn order_slot(table: &Scope, key: &Token, names: &[String], slots: &[usize]) -> Result<usize, Error> {
     for i in 0..names.len() {
         if names[i].eq_ignore_ascii_case(&key.text) { return Ok(slots[i]); }
     }
     column(table, key)
 }
 
-pub fn bind(query: &Query, tables: &[Table]) -> Result<Plan, Error> {
-    let index = find(tables, &query.table)?;
-    let table = &tables[index];
+pub fn bind(query: &Query, tables: &[Table], mode: &str) -> Result<Plan, Error> {
+    let index = find(tables, &query.from.table)?;
+    let mut scope = Scope { columns: Vec::new() };
+    append(&mut scope, &tables[index], &query.from.alias);
+    let join = join(query, tables, &mut scope, mode)?;
+    let table = &scope;
     let mut slots: Vec<usize> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     for item in &query.items {
@@ -89,5 +156,5 @@ pub fn bind(query: &Query, tables: &[Table]) -> Result<Plan, Error> {
         let slot = order_slot(table, &sort.key, &names, &slots)?;
         keys.push(SortKey { slot, desc: sort.desc });
     }
-    Ok(Plan { table: index, names, slots, filter, keys, limit: query.limit })
+    Ok(Plan { table: index, join, names, slots, filter, keys, limit: query.limit })
 }

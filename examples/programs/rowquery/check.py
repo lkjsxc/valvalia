@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import re
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -167,6 +167,61 @@ def singles(s):
         s.refuse(name, "select id from T", reason)
 
 
+def joins(s):
+    left, right = "id:i64 k:i64", "k:i64 v:text"
+    s.dataset("ghost", L=(left, [(1, None), (2, 7)]), R=(right, [(None, "ghost"), (7, "ok")]))
+    sql = "SELECT L.id, R.v FROM L LEFT JOIN R ON L.k = R.k ORDER BY L.id"
+    s.query("ghost", sql, "hash", ordered=True)
+    witness = s.cases[-1]
+    s.query("ghost", sql, "nested", ordered=True)
+    for i, a in enumerate([[], [(1, None), (2, 0), (3, 7), (4, 7), (5, 10)]]):
+        for j, b in enumerate([[], [(None, "ghost"), (7, "b"), (7, "b"), (7, ""), (0, None), (9, "x")]]):
+            name = f"j{i}{j}"
+            s.dataset(name, L=(left, a), R=(right, b))
+            for mode in ("nested", "hash"):
+                for query in [
+                    "select a.id, b.v from L as a inner join R b on b.k=a.k",
+                    "select a.id, b.v from L a left join R b on a.k=b.k where b.v is null",
+                    "select a.id, b.v from L a left join R b on a.k=b.k where b.v <> ''",
+                    "select a.id, b.id as other from L a join L b on a.k=b.k",
+                    "select x.v, y.k from R x left join R y on x.v=y.v",
+                ]:
+                    s.query(name, query, mode)
+    for query, reason in [
+        ("select k from L join R on L.k=R.k", "ambiguous"),
+        ("select L.id from L a join R on a.k=R.k", "column"),
+        ("select x.id from L x join R x on x.k=x.k", "alias"),
+        ("select L.id from L join R on L.k=R.v", "type"),
+        ("select L.id from L join R on L.k=L.id", "sides"),
+        ("select L.id from L join R on L.k<R.k", "syntax"),
+        ("select L.id from L cross join R", "syntax"),
+        ("select L.id from L join R on L.k=R.k join L b on b.k=R.k", "syntax"),
+    ]:
+        s.refuse("j00", query, reason, "hash")
+    return witness
+
+
+def wrong_version(root, engine, witness):
+    scratch = root / "mutant"
+    scratch.mkdir()
+    for source in HERE.glob("*.vva"):
+        shutil.copyfile(source, scratch / source.name)
+    path = scratch / "join.vva"
+    source = path.read_text()
+    guard = "if probe.kind != NULL {"
+    assert source.count(guard) == 1
+    path.write_text(source.replace(guard, "if true {"))
+    program = emit(scratch / "main.vva", root / "wrong.vvair")
+    try:
+        run(program, engine, root, [witness])
+    except AssertionError as failure:
+        assert failure.args == ((witness.line, [("i1", "tghost"), ("i2", "tok")],
+                                 [("i1", "n"), ("i2", "tok")]),), failure
+        print("hash correct (1,NULL) (2,ok), caught mutant (1,ghost) (2,ok)")
+    else:
+        raise AssertionError("mutant escaped")
+
+
 def emit(source, dest):
     command("ir", source, "--no-store", "-o", dest)
     assert dest.read_bytes().startswith(b"valvalia-ir 1")
@@ -176,17 +231,21 @@ def emit(source, dest):
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 3), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
         root = Path(tmp)
         suite = Suite(root)
         singles(suite)
+        if opt.through >= 2:
+            witness = joins(suite)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames and authority pair", flush=True)
         authority(root, opt.engine)
         ir = emit(HERE / "main.vva", root / "main.vvair")
         run(ir, opt.engine, root, suite.cases)
+        if opt.through >= 2:
+            wrong_version(root, opt.engine, witness)
         print(f"complete {len(suite.cases)} frames and authority pair")
 
 

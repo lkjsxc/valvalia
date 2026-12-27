@@ -1,0 +1,92 @@
+//! Both paths preserve (left ordinal, right ordinal) order and stop at
+//! the same budget, before the filter has had a chance to drop a pair.
+use std::collections::HashMap;
+use crate::table::Table;
+use crate::value::{self, Cell, NULL};
+use crate::scan::{self, Rows};
+use crate::error::{fail, Error};
+use crate::plan::{Join, Plan};
+
+const MAX_ROWS: usize = 4096;
+
+fn pair<'a>(out: &mut Rows<'a>, a: &[&'a Cell], b: &[&'a Cell]) -> Result<(), Error> {
+    if out.len() == MAX_ROWS {
+        return Err(fail("intermediate", MAX_ROWS));
+    }
+    let mut row: Vec<&Cell> = Vec::with_capacity(a.len() + b.len());
+    for cell in a { row.push(*cell); }
+    for cell in b { row.push(*cell); }
+    out.push(row);
+    Ok(())
+}
+
+fn nested<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell]) -> Result<Rows<'a>, Error> {
+    let mut out: Rows = Vec::new();
+    for a in left {
+        let start = out.len();
+        let x = a[spec.left_key];
+        if x.kind != NULL {
+            for b in right {
+                let y = b[spec.right_key];
+                if y.kind != NULL && value::compare(x, y) == 0 {
+                    pair(&mut out, a, b)?;
+                }
+            }
+        }
+        if spec.outer && out.len() == start {
+            pair(&mut out, a, missing)?;
+        }
+    }
+    Ok(out)
+}
+
+// The tag distinguishes the NULL bucket from integer zero and empty text.
+// All indices borrow keys from this execution, never from the plan.
+type Key<'a> = (u8, i64, &'a str);
+
+fn key<'a>(cell: &'a Cell) -> Key<'a> {
+    (cell.kind, cell.number, cell.text.as_str())
+}
+
+fn build<'a>(right: &Rows<'a>, slot: usize) -> HashMap<Key<'a>, Vec<usize>> {
+    let mut index: HashMap<Key, Vec<usize>> = HashMap::new();
+    for i in 0..right.len() {
+        let k = key(right[i][slot]);
+        index.entry(k).or_default().push(i);
+    }
+    index
+}
+
+fn hash<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell]) -> Result<Rows<'a>, Error> {
+    let index = build(right, spec.right_key);
+    let mut out: Rows = Vec::new();
+    for a in left {
+        let start = out.len();
+        let probe = a[spec.left_key];
+        if probe.kind != NULL {
+            if let Some(ids) = index.get(&key(probe)) {
+                for id in ids {
+                    pair(&mut out, a, &right[*id])?;
+                }
+            }
+        }
+        if spec.outer && out.len() == start {
+            pair(&mut out, a, missing)?;
+        }
+    }
+    Ok(out)
+}
+
+pub fn execute<'a>(plan: &Plan, tables: &'a [Table]) -> Result<Rows<'a>, Error> {
+    let left = scan::scan(&tables[plan.table]);
+    let Some(spec) = &plan.join else { return Ok(left); };
+    let other = &tables[spec.right];
+    let right = scan::scan(other);
+    let mut missing: Vec<&Cell> = Vec::new();
+    for field in &other.columns { missing.push(&other.missing); }
+    if spec.hash {
+        hash(spec, &left, &right, &missing)
+    } else {
+        nested(spec, &left, &right, &missing)
+    }
+}

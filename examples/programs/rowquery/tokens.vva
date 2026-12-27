@@ -52,7 +52,7 @@ impl Tokens {
             return Err(Syntax { at: self.at() });
         }
         let token = self.take();
-        for reserved in "select from as where is not null and or order by asc desc limit join inner left on having group distinct union".split(' ') {
+        for reserved in "select from as where is not null and or order by asc desc limit join inner left on having group distinct union cross right full outer natural".split(' ') {
             if token.text.eq_ignore_ascii_case(reserved) {
                 return Err(Syntax { at: token.at });
             }
