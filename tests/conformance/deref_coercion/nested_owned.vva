@@ -1,0 +1,13 @@
+// expect: value 5
+// witness: {}
+// Borrowing the outer vector leaves the inner items as &String.
+fn size(s: &str) -> usize { s.len() }
+
+pub fn probe() -> usize {
+    let rows = vec![vec!["abc".to_string()], vec!["de".to_string()]];
+    let mut total = 0usize;
+    for row in &rows {
+        total += row.iter().map(|s| size(s)).sum::<usize>();
+    }
+    total
+}

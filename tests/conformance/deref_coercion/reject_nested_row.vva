@@ -1,0 +1,15 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+// The same call cannot convert an &usize to an &str.
+fn decode(s: &str) -> String { s.to_string() }
+
+pub fn probe() -> usize {
+    let rows: Vec<Vec<usize>> = vec![vec![1usize, 2], vec![3]];
+    let mut total = 0usize;
+    for row in rows.iter() {
+        for (column, text) in row.iter().map(|part| decode(part)).enumerate() {
+            total += (column + 1) * text.len();
+        }
+    }
+    total
+}
