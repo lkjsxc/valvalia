@@ -150,3 +150,46 @@ def direct(c, engine):
                     duplicate = fields + [("X-End", "ignored"), (key.upper(), extra)]
                     c.verify(get(c, port, LOG, duplicate, fragment=True), expected(1, b"", 400))
             c.mark("duplicate")
+
+
+def reconcile(c, engine):
+    import subprocess
+    import check_cache as cache
+    from check_feed import replay
+
+    def run(ir, extra):
+        return subprocess.run([c.COMPILER, "run", ir, "--engine", engine, "--grant", "output", *extra],
+                              capture_output=True, check=True, timeout=c.TIMEOUT).stdout
+
+    pin = "8128fa4dc692bdbe6207865660bbb9dc401ce10e"
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        c.generation(root, 3, sample(3))
+        c.publish(root, 3)
+        (root/"HISTORY").write_bytes(pub.history(3))
+        with c.server(c.emit(c.HERE), engine, root) as port:
+            a, b = replay(c, port, 1, 3)
+        rows = [a, a, a.replace(b'"runs":2', b'"runs":3'), a, b, a, b[:-1]]
+        arguments = ["--grant", "args", "--", *(x for frame in rows for x in ("ci", frame)), "other", a]
+        c.verify(run(c.emit(c.HERE, "reconcile.vva"), arguments),
+                 b"new\nduplicate\nconflict\nduplicate\nadvanced\nstale\ninvalid\nnew\n")
+        c.mark("publications")
+        tar = root/"cache.tar"
+        subprocess.run(["git", "archive", "-o", tar, pin, cache.PEER, "LICENSE", "NOTICE"],
+                       check=True, timeout=c.TIMEOUT)
+        subprocess.run(["tar", "-xf", tar, "-C", root], check=True, timeout=c.TIMEOUT)
+        peer = root/cache.PEER
+        for path in (c.HERE/"ledger.vva", c.HERE/"peer"/"receipts.vva"):
+            assert not (peer/path.name).exists()
+            shutil.copy(path, peer)
+        c.verify((peer/"ledger.vva").read_bytes(), (c.HERE/"ledger.vva").read_bytes())
+        c.mark("identical")
+        want = bytearray()
+        for key, reply, answer in [("x", 1, "new"), ("x", 1, "duplicate"), ("x", 2, "conflict"),
+                                   ("y", 1, "conflict"), ("x", 1, "duplicate"), ("x", 2, "new"),
+                                   ("x", 3, "advanced"), ("x", 1, "stale")]:
+            for blob in (f"INCR {key}".encode(), f":{reply}".encode()):
+                want.extend(len(blob).to_bytes(4, "big")+blob)
+            want.extend((answer+"\n").encode())
+        c.verify(run(c.emit(peer, "receipts.vva"), []), want)
+        c.mark("receipts")

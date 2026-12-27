@@ -1,0 +1,32 @@
+//! One high-water mark per source. Preserve the first accepted payload
+//! on conflicts and never evict a key to admit a different one.
+pub trait Versioned {
+    type Key;
+    fn key(&self) -> Self::Key;
+    fn version(&self) -> usize;
+    fn same(&self, other: &Self) -> bool;
+}
+
+pub struct Ledger<T> {
+    rows: Vec<T>,
+}
+
+impl<T: Versioned> Ledger<T> where T::Key: PartialEq {
+    pub fn new() -> Self { Ledger { rows: Vec::new() } }
+
+    pub fn accept(&mut self, item: T) -> &'static str {
+        for row in &mut self.rows {
+            if row.key() != item.key() { continue; }
+            if item.version() < row.version() { return "stale"; }
+            if item.version() == row.version() {
+                if item.same(row) { return "duplicate"; }
+                return "conflict";
+            }
+            *row = item;
+            return "advanced";
+        }
+        if self.rows.len() == 16usize { return "full"; }
+        self.rows.push(item);
+        "new"
+    }
+}

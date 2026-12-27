@@ -22,7 +22,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 29 for snapshots, routing, comparison, publication,
+stage number from 1 to 30 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
 publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
@@ -31,8 +31,8 @@ route cases (ordinary capture, UTF-8 basename and empty segment).
 Checkpoint 26 checks inventory and the missing-case control.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 29
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 29
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 30
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 30
 ```
 
 ## Snapshot
@@ -496,3 +496,22 @@ Checkpoint 29 borrows field values from the validated request text.
 The [selector](ranges.vva) collects borrowed pairs and examines up to
 two matching entries for each condition, ignoring ASCII case. An empty
 condition or second occurrence fails before artifact lookup.
+
+## Reconcile build events
+
+At checkpoint 30 run the [consumer](reconcile.vva) with pairs of
+archive tokens and complete build frames as arguments. Grant only
+`args` and `output`. Frames are bounded to 256 bytes. Reset and current
+messages require separate handling. One process keeps the latest event
+for up to 16 sources. Equal versions must carry identical run counts.
+A conflict, older version or full ledger leaves accepted rows intact.
+The [same ledger](ledger.vva) also checks Cache Log receipts by client
+and sequence. The checker exports Cache Log at
+`8128fa4dc692bdbe6207865660bbb9dc401ce10e` with LICENSE and NOTICE,
+copies and compares the library and runs the [adapter](peer/receipts.vva)
+with that export's packet encoder. The original writer pin is unchanged.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --stage 30
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --stage 30
+```
