@@ -117,6 +117,11 @@ fn query(book: &Book, args: &[String], out: &mut String) {
                 out.push_str(&format!("ERR,{}\n", reason));
             }
         }
+        "TRAIL" if args.len() == 3 => {
+            if let Err(reason) = reconcile::trail(book, &args[1], &args[2], out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
         "RECONCILE" if args.len() == 3 => {
             if let Err(reason) = reconcile::check(book, &args[1], &args[2], out) {
                 out.push_str(&format!("ERR,{}\n", reason));

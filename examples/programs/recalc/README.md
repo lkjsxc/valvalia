@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
 ```
 
 ## Records and cells
@@ -315,3 +315,14 @@ then the new declaration becomes revision seven in memory.
 printf 'RESUME,6\nBATCH,6,4\nPLAN!D1,bolt\nPLAN!E1,5\nPLAN!D2,nut\nPLAN!E2,5\nRECONCILE,A1:C5,PLAN!D1:E2\n' |
   "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=1
 ```
+
+## Delivery trace
+
+Run [trail.txt](fixtures/trail.txt) with the grants above.
+`TRAIL,A1:C3,PLAN!A1:B2` validates both tables like RECONCILE. Each
+comparison includes even equal groups, followed by DELIVERY records in
+source order and a DECLARED record where present. Each gives the key and
+quantity addresses and the typed quantity. For lookups executed directly
+in these quantities, SEARCH gives the numeric needle followed by the same
+ordered candidates as MATCHES or FAILED for a bad key column. The last
+record gives the workbook revision and group count.

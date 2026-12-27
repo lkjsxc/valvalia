@@ -35,6 +35,7 @@ def invoke(*args, data="", reject=False):
 def emit(root, key):
     # Reuse only this compiler's checked IR for these exact sources.
     digest = sha256(COMPILER.read_bytes())
+    digest.update(os.fsencode((root / "main.vva").resolve()) + b"\0ir\0")
     for path in sorted(root.glob("*.vva")):
         digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     ir = TARGET / f"{key}-{digest.hexdigest()}.vvair"
@@ -830,12 +831,15 @@ def peer_export(ir, engine):
                ("nut", 1, "box, large")]
     delivered = initial[:1] + [("bolt", 7, "delivery")] + initial[1:]
     with tempfile.TemporaryDirectory(dir=TARGET) as folder:
-        directory = Path(folder)
+        directory = TARGET / "peer"
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir(mode=0o700)
         archive = subprocess.check_output(["git", "archive", PEER, path, "LICENSE", "NOTICE"], timeout=30)
-        subprocess.run(["tar", "-x", "-C", folder], input=archive, timeout=30, check=True)
+        subprocess.run(["tar", "-x", "-C", directory], input=archive, timeout=30, check=True)
         assert all((directory / name).is_file() for name in ("LICENSE", "NOTICE"))
         sql_ir = emit(directory / path, "rowquery")
-        root = directory / "tables"
+        root = Path(folder) / "tables"
         root.mkdir(mode=0o700)
         data = (HERE / "fixtures/delivery.txt").read_text()
         output = execute(ir, engine, data + "SET,6,B1,=1/0\nAUDIT,bad,A1:B2,sku:text,qty:i64\n", root)
@@ -1106,10 +1110,65 @@ def fifteenth():
     yield data, expected
 
 
+def stage16():
+    declarations = {"A": 5, "B": 5}
+    expected = "OK,0\n"
+    for v, last in enumerate([2, 9, 2], 1):
+        expected += line("OK", v)
+        source = [("A", last), ("B", 5), ("A", 3)]
+        for d, (key, target) in enumerate(declarations.items(), 1):
+            rows = [(i, qty) for i, (k, qty) in enumerate(source, 1) if k == key]
+            total = sum(q for _, q in rows)
+            expected += line("EQUAL" if total == target else "MISMATCH", key, total, target)
+            for i, n in rows:
+                expected += line("DELIVERY", f"A{i}", f"B{i}", "N", n)
+                if i == 1:
+                    expected += "SEARCH,7\n"
+                    matches = [(j, x) for j, (k, x) in enumerate([(7, 2), (1, 4), (7, last)], 1) if k == 7]
+                    for j, x in matches:
+                        expected += line("MATCH", f"D{j}", f"E{j}", "N", x)
+                    expected += line("MATCHES", len(matches))
+            expected += line("DECLARED", f"PLAN!A{d}", f"PLAN!B{d}", "N", target)
+        expected += line("TRAIL", v, len(declarations))
+    yield (HERE / "fixtures/trail.txt").read_text(), expected
+    yield ("IMPORT,1\nA,,\nSET,0,PLAN!A1,B\nTRAIL,A1:C1,PLAN!A1:B1\n"
+           "SET,1,B1,text\nTRAIL,A1:C1,PLAN!A1:B1\n",
+           "OK,0\nOK,1\nMISSING,A,,\nDELIVERY,A1,B1,B,\nEXTRA,B,,\n"
+           "DECLARED,PLAN!A1,PLAN!B1,B,\nTRAIL,1,2\nOK,2\nERR,CELL,B1\n")
+
+
+def adjacency(ir, engine):
+    def check(source):
+        for order in ("A,2\nA,3\nB,5\n", "A,2\nB,5\nA,3\n"):
+            data = ("IMPORT,3\n" + order + "BATCH,0,4\nPLAN!A1,A\nPLAN!B1,5\n"
+                    "PLAN!A2,B\nPLAN!B2,5\nRECONCILE,A1:C3,PLAN!A1:B2\n")
+            got = execute(source, engine, data)
+            assert got == "OK,0\nOK,1\nRECONCILE,2,0\n", (order, got)
+
+    check(ir)
+    root = scratch("adjacent")
+    file = root / "reconcile.vva"
+    text = file.read_text()
+    search = "groups.iter().position(|g| g.sku == sku)"
+    assert text.count(search) == 1
+    adjacent = ("if !groups.is_empty() && groups[groups.len() - 1].sku == sku "
+                "{ Some(groups.len() - 1) } else { None }")
+    file.write_text(text.replace(search, adjacent))
+    wrong = emit(root, "adjacent")
+    try:
+        check(wrong)
+    except AssertionError as error:
+        assert error.args[0] == ("A,2\nB,5\nA,3\n",
+                                 "OK,0\nOK,1\nMISMATCH,A,2,5\nMISSING,A,3,\nRECONCILE,1,2\n"), error
+        print(f"{engine} adjacent mutant split A into 2 and 3, nearby sorted control matched")
+    else:
+        raise AssertionError("adjacent grouping escaped")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 16), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 17), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1127,7 +1186,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16]
         for generate in generators[:max(0, args.through - 3)]:
             for case in generate():
                 cases.append(case)
@@ -1142,7 +1201,7 @@ def main():
         if args.through >= 8:
             named_brand(args.engine)
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
-                               (10, peer_export), (12, paired_width)]:
+                               (10, peer_export), (12, paired_width), (16, adjacency)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)
