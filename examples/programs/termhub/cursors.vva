@@ -2,7 +2,10 @@
 // the predicate capture. A missed frame may or may not have passed it.
 use super::{history::History, membership::{self, Book, Key}, segment, sinks::Records};
 
+use super::delivery::{Live, Stored, Stamp, Subscriber};
+
 struct Cursor {
+    epoch: usize,
     label: String,
     key: Key,
     // Through after, records are either confirmed or known nonmatches.
@@ -13,11 +16,25 @@ struct Cursor {
     accepts: Box<dyn Fn(u32) -> bool>,
 }
 
+impl Cursor {
+    fn confirm<S: Subscriber>(&mut self, reader: S, receipt: S::Receipt) -> Option<()> {
+        let seq = reader.resolve(receipt)?;
+        if seq == 0 { return None; }
+        if seq == self.confirmed { return Some(()); }
+        if seq != self.pending { return None; }
+        self.after = seq;
+        self.confirmed = seq;
+        self.pending = 0;
+        Some(())
+    }
+}
+
 pub struct Readers {
+    high: usize,
     cursors: Vec<Cursor>,
 }
 
-pub fn readers() -> Readers { Readers { cursors: Vec::new() } }
+pub fn readers() -> Readers { Readers { high: 0, cursors: Vec::new() } }
 
 impl Readers {
     pub fn add(&mut self, label: &str, key: Key, after: usize, minimum: u32) -> Option<()> {
@@ -25,7 +42,8 @@ impl Readers {
         for cursor in &self.cursors {
             if cursor.label.as_str() == label { return None; }
         }
-        self.cursors.push(Cursor { label: label.to_string(), key, after, minimum, pending: 0, confirmed: after,
+        self.high = self.high.checked_add(1)?;
+        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, minimum, pending: 0, confirmed: after,
             accepts: Box::new(move |count| count >= minimum) });
         Some(())
     }
@@ -48,16 +66,16 @@ impl Readers {
         }
     }
 
-    pub fn confirm(&mut self, label: &str, seq: usize) -> Option<()> {
+    pub fn confirm(&mut self, label: &str, epoch: usize, seq: usize,
+                   book: &Book, logs: &[History]) -> Option<()> {
         for cursor in &mut self.cursors {
             if cursor.label.as_str() != label { continue; }
-            if seq == 0 { return None; }
-            if seq == cursor.confirmed { return Some(()); }
-            if seq != cursor.pending { return None; }
-            cursor.after = seq;
-            cursor.confirmed = seq;
-            cursor.pending = 0;
-            return Some(());
+            let log = &logs[book.session(cursor.key).slot];
+            let id = cursor.epoch;
+            if log.archive {
+                return cursor.confirm(Stored { epoch: id, count: log.count }, Stamp { epoch, seq });
+            }
+            return cursor.confirm(Live { epoch: id }, (epoch, seq));
         }
         None
     }
@@ -65,7 +83,7 @@ impl Readers {
     pub fn position(&self, label: &str, out: &mut Records) -> Option<()> {
         for c in &self.cursors {
             if c.label.as_str() == label {
-                out.write(format!("position {} {} {} {}\n", label, c.confirmed, c.after, c.pending).as_bytes());
+                out.write(format!("position {} {} {} {} {}\n", label, c.epoch, c.confirmed, c.after, c.pending).as_bytes());
                 return Some(());
             }
         }
@@ -112,8 +130,10 @@ impl Readers {
     }
 
     pub fn save(&self, book: &Book, w: &mut segment::Writer) {
+        w.number(self.high);
         w.number(self.cursors.len());
         for c in &self.cursors {
+            w.number(c.epoch);
             w.string(&c.label);
             w.number(book.session(c.key).slot);
             let (after, pending, confirmed) = (c.after, c.pending, c.confirmed);
@@ -125,8 +145,13 @@ impl Readers {
     }
 
     pub fn load(&mut self, book: &Book, logs: &[History], r: &mut segment::Reader) -> Option<()> {
+        let high = r.number()?;
+        let mut previous = 0;
         let size = r.limited(16)?;
         for _ in 0..size {
+            let epoch = r.limited(high)?;
+            if epoch <= previous { return None; }
+            previous = epoch;
             let label = r.string(24)?;
             let i = r.limited(7)?;
             let key = book.at(i)?;
@@ -137,9 +162,11 @@ impl Readers {
             let minimum = r.limited(u32::MAX as usize)? as u32;
             self.add(&label, key, after, minimum)?;
             let cursor = self.cursors.last_mut()?;
+            cursor.epoch = epoch;
             cursor.pending = pending;
             cursor.confirmed = confirmed;
         }
+        self.high = high;
         Some(())
     }
 }

@@ -30,7 +30,7 @@ def main():
             ('follow log alpha 6 0',),
             ('feed alpha', snapshot(5, frames[1])),
             ('feed alpha', snapshot(6, frames[2])),
-            ('pull log',), ('pull log',), ('confirm log 2',), ('position log',), ('range alpha 1 2',),
+            ('pull log',), ('pull log',), ('confirm log 1 2',), ('position log',), ('range alpha 1 2',),
             ('close alpha',), ('retire alpha',),
             ('register beta peer4',), ('replay beta',), ('close beta',),
         ])

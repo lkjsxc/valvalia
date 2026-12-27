@@ -10,7 +10,7 @@ from sink_check import channels
 def validate(path):
     raw = path.read_bytes()
     tag, n, guard = struct.unpack_from('<III', raw)
-    assert tag == 0x34425548 and guard == n ^ 0xffffffff
+    assert tag == 0x35425548 and guard == n ^ 0xffffffff
     assert len(raw) == n + 16 <= 9*1024*1024
     assert zlib.adler32(raw[12:-4]) == int.from_bytes(raw[-4:], 'little')
     assert b'PRIVATE_KEYSTROKES' not in raw
@@ -83,15 +83,15 @@ def cursors(engine):
                 c.expect('feed docs', [item(i)], snapshot(i, item(i)[1]))
                 if i == 2:
                     c.expect('pull one', [item(2), 'cursor one docs 2'])
-                    c.expect('confirm one 2', [])
+                    c.expect('confirm one 1 2', [])
             c.expect('pull two', ['gap docs frame 1 2', item(7), 'cursor two docs 7'])
-            c.expect('confirm two 7', [])
+            c.expect('confirm two 2 7', [])
             c.expect('close docs', ['closed docs 1'])
         with channels(engine, ir, grant) as (c, _, _):
             c.expect('pull one', [item(3), 'cursor one docs 3'])
             for i in range(8, 11):
                 c.expect('pull two', [item(i), f'cursor two docs {i}'])
-                c.expect(f'confirm two {i}', [])
+                c.expect(f'confirm two 2 {i}', [])
             for _ in range(2):
                 c.expect('pull two', ['cursor two docs 10'])
             c.expect('unfollow one', [])

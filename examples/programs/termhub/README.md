@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 14
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 14.
+[The check](check.py) accepts a cumulative stage from 1 to 15.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -86,6 +86,10 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 14
 
 14. Kill the stored hub after delivery. Redeliver 7 with ack 6 and resume
     at 8 with ack 7. The [mutant](delivery_check.py) advances on send.
+
+15. Reject an earlier [receipt](delivery.vva) after label reuse in live
+    and stored hubs. Compare the [ack lookup](fixtures/ack.vva) with
+    its same-typed foreign arena control.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -259,7 +263,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB4 and two u32 words for payload
+A [segment](segment.vva) starts with HUB5 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. One sealed and one pending segment of at most
@@ -296,10 +300,10 @@ group-style labels. Start after the given sequence (zero for the beginning).
 `pull READER` reports any lost range, skips frames below MIN consumed bytes
 and emits at most one qualifying snapshot. The cursor record gives the sequence offered,
 or the last scanned sequence if there is nothing to deliver. A gap alone
-offers its end. Use `confirm READER SEQ` to acknowledge a pending frame
+offers its end. Use `confirm READER EPOCH SEQ` to acknowledge a pending frame
 and any preceding gap. Repeating the last positive acknowledgement is
 harmless. Other sequences are rejected. `position READER` returns the
-label, last confirmed (initially AFTER), scanned through nonmatches,
+label, reader epoch, last confirmed (initially AFTER), scanned through nonmatches,
 and pending sequence (zero for none). The journal saves all three before
 publishing replies. Retry a lost reply with the same command. Pull repeats
 an outstanding frame while retained. Eviction turns it into a gap.
@@ -320,3 +324,9 @@ payload, using little endian integers. A u8 tag of zero precedes an
 inclusive pair of u64 missing sequence numbers. A tag of one precedes
 u64 sequence, u64 connection generation, u32 consumed PTY bytes, u32
 length and the exact UTF-8 snapshot bytes. Embedded zeros are data.
+
+Read the epoch from `position` on follow. Its positive counter increments
+for each successful registration, even after removing every reader. Stored
+readers keep the counter and outstanding epochs through restart. A live
+reader epoch is scoped to its original control connection. Exhaustion
+refuses registration. Receipts are trusted control records, not secrets.

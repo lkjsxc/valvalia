@@ -126,7 +126,8 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         number(c, 2, u32::MAX as usize)?;
         number(c, 3, usize::MAX)?;
     } else if v == "confirm" {
-        arity(c, 2, 2)?;
+        arity(c, 3, 3)?;
+        number(c, 2, usize::MAX)?;
         group(c)?;
         number(c, 1, usize::MAX)?;
     } else if v == "position" || v == "pull" || v == "unfollow" {
