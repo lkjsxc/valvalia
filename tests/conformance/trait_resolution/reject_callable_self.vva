@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+// Self may be unsized in a trait, and a callable's inputs are passed by value.
+trait Shape {
+    fn given<F: FnMut(Self) -> i64>(&self, call: F) -> i64;
+}
+pub fn probe() -> i64 { 1 }

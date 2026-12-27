@@ -9,8 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Destruction of the whole value ends loans, releases memory and does nothing else.
 const WHOLE: u8 = 1u8;
-/// A closure or struct that also owns values whose drop shows: only the references in its fields end early.
+/// A closure, struct or tuple that also owns values whose drop shows: only the references in its fields end early.
 const CAPTURES: u8 = 2u8;
+/// A tuple of that kind where another field keeps a view. Its drop is a use, as for a value that is not silent.
+/// Its reference fields have an index of their own after the locals, which ends them.
+const KEEPS: u8 = 3u8;
 
 /// Locals that an operation reads, borrows, writes through or consumes.
 fn mentions(op: &Op, out: &mut Vec<usize>) {
@@ -68,7 +71,7 @@ pub(super) fn defined(op: &Op) -> Option<usize> {
     }
 }
 
-fn whole_drop(op: &Op) -> Option<usize> {
+pub(super) fn whole_drop(op: &Op) -> Option<usize> {
     match op {
         Op::Drop { place } | Op::DropIf { place } if place.projections.is_empty() => Some(place.local),
         _ => None,
@@ -258,6 +261,8 @@ fn depth(op: &Op) -> usize {
 struct Finder<'a> {
     body: &'a [ir::Instruction],
     kinds: &'a [u8],
+    /// The index for the reference fields of each tuple that keeps a view.
+    parts: &'a BTreeMap<usize, usize>,
     tracked: &'a Facts,
     pairs: Vec<usize>,
     needs: Needs<'a>,
@@ -305,14 +310,21 @@ impl Finder<'_> {
         let mut pending = live_indices(&kept, 0usize);
         while let Some(local) = pending.pop() {
             let Some(parents) = self.needs.parents.get(&local) else { continue; };
-            let known = narrowed.get(&local);
+            let known = narrowed.get(&self.whole(local));
             for parent in parents {
-                if kept.at(*parent) || known.is_some_and(|known: &BTreeSet<usize>| !known.contains(parent)) { continue; }
+                let whole = self.whole(*parent);
+                if kept.at(*parent) || known.is_some_and(|known: &BTreeSet<usize>| !known.contains(&whole)) { continue; }
                 kept.set(*parent, true);
                 pending.push(*parent);
             }
         }
         kept
+    }
+    /// The local that an index stands for.
+    fn whole(&self, index: usize) -> usize {
+        if index < self.kinds.len() - self.parts.len() { return index; }
+        for (local, part) in self.parts { if *part == index { return *local; } }
+        index
     }
     /// A view that each arm borrowed through one reference descends from one
     /// loan. If that reference ended in each arm, the joined view would name
@@ -422,7 +434,10 @@ impl Finder<'_> {
         Vec::new()
     }
     fn add(&mut self, locals: &[usize], fresh: &mut Vec<usize>) {
-        for local in locals { if self.tracked.at(*local) { self.needs.add(*local, fresh); } }
+        for local in locals {
+            if self.tracked.at(*local) { self.needs.add(*local, fresh); }
+            if let Some(part) = self.parts.get(local) { self.needs.add(*part, fresh); }
+        }
     }
     fn operation(&mut self, at: usize, dying: &mut Vec<usize>) {
         let op = &self.body[at].op;
@@ -432,25 +447,34 @@ impl Finder<'_> {
             _ => false,
         };
         // The scope's own drop of a silent local is optional, so it is no use.
-        if !whole_drop(op).is_some_and(|local| self.kinds[local] != 0u8) {
-            let mut uses = Vec::new();
-            mentions(op, &mut uses);
-            self.add(&uses, dying);
+        // That of a tuple which keeps a view uses that view, not its references.
+        match whole_drop(op) {
+            Some(local) if self.kinds[local] == KEEPS => self.needs.add(local, dying),
+            Some(local) if self.kinds[local] != 0u8 => {}
+            _ => {
+                let mut uses = Vec::new();
+                mentions(op, &mut uses);
+                self.add(&uses, dying);
+            }
         }
         if let Some(local) = defined(op) {
             if self.tracked.at(local) {
                 if self.needs.count[local] == 0usize { dying.push(local); }
                 self.needs.remove(local);
             }
+            if let Some(part) = self.parts.get(&local) {
+                if self.needs.count[*part] == 0usize { dying.push(*part); }
+                self.needs.remove(*part);
+            }
         }
     }
 }
 
-fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
+fn find_ends(body: &[ir::Instruction], kinds: &[u8], parts: &BTreeMap<usize, usize>, tracked: &Facts,
     parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
     let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
     let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
-    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
+    let mut finder = Finder { body, kinds, parts, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
     let mut next = body.len();
     while next > 0usize {
         let at = next - 1usize;
@@ -498,10 +522,11 @@ pub(super) struct Moved { pub(super) points: Vec<usize>, pub(super) operations: 
 struct Placer<'a> {
     kinds: &'a [u8],
     parents: &'a BTreeMap<usize, Vec<usize>>,
-    captures: &'a BTreeMap<usize, Vec<usize>>,
+    /// The local and its fields that each index of kind CAPTURES ends.
+    captures: &'a BTreeMap<usize, (usize, Vec<usize>)>,
     ends: &'a Ends,
-    /// What each loop body can empty: not certain to be held at its start.
-    emptied: BTreeMap<usize, Vec<usize>>,
+    /// What a turn of each loop can empty: not certain to be held at its start.
+    emptied: BTreeMap<usize, Facts>,
     state: Option<Held>,
     frames: Vec<Frame>,
     body: Vec<ir::Instruction>,
@@ -519,10 +544,15 @@ impl Placer<'_> {
         }
         None
     }
+    /// The local that holds what this index ends.
+    fn holder(&self, index: usize) -> usize {
+        self.captures.get(&index).map_or(index, |capture: &(usize, Vec<usize>)| capture.0)
+    }
     fn end(&mut self, locals: &[usize], at: &ir::Instruction) {
         let mut waiting = Vec::new();
         for local in locals {
-            let held = self.state.as_ref().is_some_and(|held: &Held| held.some.at(*local));
+            let holder = self.holder(*local);
+            let held = self.state.as_ref().is_some_and(|held: &Held| held.some.at(holder));
             if held && self.kinds[*local] != 0u8 && !waiting.contains(local) { waiting.push(*local); }
         }
         // Locals that point into each other have no order and stay until their
@@ -533,16 +563,17 @@ impl Placer<'_> {
         }
     }
     fn end_one(&mut self, local: usize, at: &ir::Instruction) {
-        let certain = self.state.as_ref().is_some_and(|held: &Held| held.every.at(local));
+        let holder = self.holder(local);
+        let certain = self.state.as_ref().is_some_and(|held: &Held| held.every.at(holder));
         if self.kinds[local] == WHOLE {
             let place = ir::Place::local(local);
             self.push(if certain { Op::Drop { place } } else { Op::DropIf { place } }, at);
             if let Some(held) = &mut self.state { held.set(local, false); }
-        } else if certain {
+        } else if certain && self.kinds[local] == CAPTURES {
             // The owned fields keep their place in the scope's drop order.
-            let fields = self.captures.get(&local).unwrap().clone();
+            let fields = self.captures.get(&local).unwrap().1.clone();
             for field in fields {
-                self.push(Op::DropIf { place: ir::Place { local, projections: vec![ir::Projection::Field(field)] } }, at);
+                self.push(Op::DropIf { place: ir::Place { local: holder, projections: vec![ir::Projection::Field(field)] } }, at);
             }
         }
     }
@@ -572,7 +603,7 @@ impl Placer<'_> {
             Op::Loop => {
                 if let Some(held) = &mut self.state {
                     held.some = held.some.union(&self.ends.heads.get(&at).unwrap().needed);
-                    for local in self.emptied.get(&at).unwrap() { held.every.set(*local, false); }
+                    for local in live_indices(self.emptied.get(&at).unwrap(), 0usize) { held.every.set(local, false); }
                 }
                 self.frames.push(Frame { repeats: true, entry: None, exits: None });
             }
@@ -613,31 +644,105 @@ impl Placer<'_> {
     }
 }
 
-fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usize, Vec<usize>> {
-    let mut emptied: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut open: Vec<usize> = Vec::new();
-    for (at, instruction) in body.iter().enumerate() {
-        match instruction.op {
+/// An open `if` or loop, with the locals that may be empty on the paths that wait for it.
+struct Emptied {
+    open: usize,
+    repeats: bool,
+    /// For an `if`, the path to its other arm. For a loop, the path into it.
+    entry: Option<Facts>,
+    /// The paths that go on after the end.
+    exits: Option<Facts>,
+    /// The paths back to the start of a loop.
+    turns: Option<Facts>,
+}
+
+fn either(left: Option<Facts>, right: Option<Facts>) -> Option<Facts> {
+    match (left, right) {
+        (Some(a), Some(b)) => Some(a.union(&b)),
+        (Some(a), None) => Some(a),
+        (None, other) => other,
+    }
+}
+
+/// The locals that a turn of each loop may leave empty when the next one starts.
+/// This walks the paths as the placer does. A path that leaves the loop, and a
+/// local that the same path fills again, do not count.
+fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usize, Facts> {
+    let mut found: BTreeMap<usize, Facts> = BTreeMap::new();
+    let mut frames: Vec<Emptied> = Vec::new();
+    let mut state = Some(Facts::new(kinds.len()));
+    let mut at = 0usize;
+    while at < body.len() {
+        let op = &body[at].op;
+        if let Some(empty) = &mut state {
+            for local in &ends.before[at] { if kinds[*local] == WHOLE { empty.set(*local, true); } }
+        }
+        match op {
             Op::If { .. } | Op::Loop => {
-                open.push(at);
-                emptied.insert(at, Vec::new());
+                let repeats = matches!(op, Op::Loop);
+                frames.push(Emptied { open: at, repeats, entry: state.clone(), exits: None, turns: None });
+                if let Some(known) = found.get(&at) { state = state.map(|empty: Facts| empty.union(known)); }
+            }
+            Op::Else => {
+                let mut frame = frames.pop().unwrap();
+                frame.exits = std::mem::replace(&mut state, frame.entry);
+                frame.entry = None;
+                frames.push(frame);
             }
             Op::End => {
-                // An inner region's list also counts for the one around it.
-                let inner = emptied.get(&open.pop().unwrap()).unwrap().clone();
-                if let Some(outer) = open.last() { emptied.get_mut(outer).unwrap().extend_from_slice(&inner); }
+                let frame = frames.pop().unwrap();
+                let last = std::mem::replace(&mut state, None);
+                if frame.repeats {
+                    let known = found.get(&frame.open).cloned().unwrap_or(Facts::new(kinds.len()));
+                    let all = either(Some(known.clone()), either(last, frame.turns)).unwrap();
+                    // This walk already had what was empty before the loop. Counting that as
+                    // new would walk every inner loop again for each loop around it.
+                    let assumed = either(Some(known), frame.entry.clone()).unwrap();
+                    let grown = assumed.union(&all) != assumed;
+                    found.insert(frame.open, all);
+                    if grown {
+                        // The next turn starts with more empty than this walk assumed.
+                        state = frame.entry;
+                        at = frame.open;
+                        continue;
+                    }
+                    state = frame.exits;
+                } else {
+                    state = either(either(last, frame.exits), frame.entry);
+                }
             }
+            Op::Break | Op::BreakTo { .. } | Op::Continue | Op::ContinueTo { .. } => {
+                let mut skipped = depth(op);
+                let mut index = frames.len() - 1usize;
+                while !frames[index].repeats || skipped != 0usize {
+                    if frames[index].repeats { skipped -= 1usize; }
+                    index -= 1usize;
+                }
+                let here = std::mem::replace(&mut state, None);
+                if matches!(op, Op::Break | Op::BreakTo { .. }) {
+                    let others = std::mem::replace(&mut frames[index].exits, None);
+                    frames[index].exits = either(others, here);
+                } else {
+                    let others = std::mem::replace(&mut frames[index].turns, None);
+                    frames[index].turns = either(others, here);
+                }
+            }
+            Op::Return { .. } | Op::Trap { .. } => state = None,
             _ => {}
         }
-        let Some(region) = open.last() else { continue; };
-        let gone = emptied.get_mut(region).unwrap();
-        consumed(&instruction.op, gone);
-        if let Some(local) = whole_drop(&instruction.op) { gone.push(local); }
-        // A value that also owns others keeps them when its references end.
-        for local in &ends.after[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
-        for local in &ends.before[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
+        if let Some(empty) = &mut state {
+            let mut gone = Vec::new();
+            consumed(op, &mut gone);
+            if let Some(local) = whole_drop(op) { gone.push(local); }
+            for local in &gone { empty.set(*local, true); }
+            if let Op::Assign { place, .. } = op { empty.set(place.local, false); }
+            if let Some(local) = defined(op) { empty.set(local, false); }
+            // A value that also owns others keeps them when its references end.
+            for local in &ends.after[at] { if kinds[*local] == WHOLE { empty.set(*local, true); } }
+        }
+        at += 1usize;
     }
-    emptied
+    found
 }
 
 fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>) -> (Vec<ir::Instruction>, Moved) {
@@ -665,9 +770,32 @@ fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>)
 }
 
 impl Builder<'_, '_> {
+    /// The fields that only refer to other storage. A tuple drops each field by
+    /// itself, so a view in another field does not hold them.
+    fn reference_fields(&mut self, ty: usize) -> Vec<usize> {
+        let captured = self.compiler.separate_reference_fields(ty);
+        if !captured.is_empty() { return captured; }
+        let fields = match ir::tuple_fields(&self.compiler.types[ty]) {
+            Some(fields) => fields.to_vec(),
+            None => return captured,
+        };
+        let mut references = Vec::new();
+        for (index, field) in fields.iter().enumerate() {
+            if self.carries_references(field.ty) && self.compiler.silent_drop(field.ty, true) { references.push(index); }
+        }
+        references
+    }
+    /// Whether a field beside these references holds a view as well.
+    fn keeps_view(&self, ty: usize, references: &[usize]) -> bool {
+        let ir::TypeKind::Struct { fields, .. } = &self.compiler.types[ty].kind else { return false; };
+        for (index, field) in fields.iter().enumerate() {
+            if !references.contains(&index) && self.compiler.has_view(field.ty) { return true; }
+        }
+        false
+    }
     /// Finish a lowered body: decide where each silent holder ends.
     pub(super) fn end_loans(&mut self) -> Result<()> {
-        array_drop_order::refuse_optional_drop(&self.compiler.types, self.function)?;
+        array_drop_order::refuse_optional_drop(self.compiler, self.function)?;
         let count = self.function.locals.len();
         let mut assigned = Facts::new(count);
         for instruction in &self.function.body {
@@ -675,7 +803,8 @@ impl Builder<'_, '_> {
         }
         let mut known: BTreeMap<usize, u8> = BTreeMap::new();
         let mut kinds = vec![0u8; count];
-        let mut captures: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut captures: BTreeMap<usize, (usize, Vec<usize>)> = BTreeMap::new();
+        let mut parts: BTreeMap<usize, usize> = BTreeMap::new();
         let mut any = false;
         for local in 0usize..count {
             // A parameter's own referent has no other name here, so its loan
@@ -687,25 +816,36 @@ impl Builder<'_, '_> {
                 Some(kind) => kind,
                 None => {
                     let kind = if self.carries_references(ty) && self.compiler.silent_drop(ty, true) { WHOLE }
-                        else if !self.compiler.separate_reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
+                        else if !self.reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
                     known.insert(ty, kind);
                     kind
                 }
             };
-            if kind == CAPTURES { captures.insert(local, self.compiler.separate_reference_fields(ty)); }
-            any |= kind != 0u8;
             kinds[local] = kind;
+            if kind == CAPTURES {
+                let fields = self.reference_fields(ty);
+                let mut index = local;
+                if self.keeps_view(ty, &fields) {
+                    index = kinds.len();
+                    kinds.push(CAPTURES);
+                    kinds[local] = KEEPS;
+                    parts.insert(local, index);
+                }
+                captures.insert(index, (local, fields));
+            }
+            any |= kind != 0u8;
         }
         if !any { return Ok(()); }
-        let (parents, written) = self.storage_parents(&kinds);
-        let mut tracked = Facts::new(count);
-        for local in 0usize..count {
+        let (mut parents, written) = self.storage_parents(&kinds);
+        self.part_parents(&kinds, &parts, &captures, &mut parents);
+        let mut tracked = Facts::new(kinds.len());
+        for local in 0usize..kinds.len() {
             if kinds[local] != 0u8 || parents.contains_key(&local) { tracked.set(local, true); }
         }
         let checks = self.scoped_body.checked_locals();
         let body = std::mem::replace(&mut self.function.body, Vec::new());
         let meets = self.meets(&body, &kinds, &written);
-        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks);
+        let ends = find_ends(&body, &kinds, &parts, &tracked, &parents, &meets, &checks);
         let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
             emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
         let (body, moved) = place_ends(body, self.function.params, placer);
@@ -782,6 +922,31 @@ impl Builder<'_, '_> {
         }
         self.narrowed = BTreeMap::new();
         meets
+    }
+
+    /// Give the reference fields of each tuple that keeps a view all that the
+    /// tuple can point into, and leave the tuple what its other fields can.
+    /// What points into the tuple may need either.
+    fn part_parents(&self, kinds: &[u8], parts: &BTreeMap<usize, usize>,
+        captures: &BTreeMap<usize, (usize, Vec<usize>)>, parents: &mut BTreeMap<usize, Vec<usize>>) {
+        if parts.is_empty() { return; }
+        let mut references = BTreeMap::new();
+        for (local, part) in parts { references.insert(*local, captures.get(part).unwrap().1.clone()); }
+        for (local, kept) in self.kept_dependencies(&references) {
+            let mut silent = Vec::new();
+            for parent in &kept { if kinds[*parent] != 0u8 && *parent != local { silent.push(*parent); } }
+            let all = parents.remove(&local);
+            if !silent.is_empty() { parents.insert(local, silent); }
+            if let Some(all) = all { parents.insert(*parts.get(&local).unwrap(), all); }
+        }
+        let mut holders = Vec::new();
+        for (local, _) in parents.iter() { holders.push(*local); }
+        for local in &holders {
+            let all = parents.get_mut(local).unwrap();
+            let mut more = Vec::new();
+            for parent in all.iter() { if let Some(part) = parts.get(parent) { more.push(*part); } }
+            all.extend_from_slice(&more);
+        }
     }
 
     /// Which silent locals each local can point into, over the whole body. An

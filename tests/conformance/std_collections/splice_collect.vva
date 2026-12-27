@@ -1,0 +1,19 @@
+// expect: value 41215
+// What a splice removes can be collected when the elements hold references, and
+// the vector is free again although the collected ones live on.
+use std::vec::Splice;
+fn total<I: Iterator<Item = i64>>(gone: Splice<'_, I>) -> i64 { gone.sum() }
+pub fn probe() -> i64 {
+    let (one, two) = (1i64, 2i64);
+    let mut all = vec![&one, &one, &one];
+    let gone: Vec<&i64> = all.splice(1..2, vec![&two, &two]).collect();
+    let first = (all.len() * 10 + gone.len()) as i64;
+    let mut own = vec![1i64, 2, 3];
+    let removed = total(own.splice(1..2, vec![5i64, 6]));
+    // The items of a drain are stored already, so they may be references.
+    let mut from = vec![&two, &one];
+    drop(all.splice(.., from.drain(..)));
+    from.push(&two);
+    if all.len() != 2 || *all[0] != 2 || from.len() != 1 { return 0; }
+    first * 1000 + removed * 100 + own.iter().sum::<i64>()
+}

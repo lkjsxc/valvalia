@@ -1,0 +1,60 @@
+// expect: value 0
+// An if let is a scope: its temporaries end after the then block or before the else. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn o<'a>(n:N<'a>)->Option<N<'a>>{Some(n)}
+fn two(a:u64,b:u64)->u64{a+b}
+fn i_then(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)){t(l,6)}else{0})+t(l,7); t(l,8); }
+fn i_else(l: &Cell<u64>) { let a=(if let None=o(N(1,l)){0}else{t(l,6)})+t(l,7); t(l,8); }
+fn i_inner_then(l: &Cell<u64>) { let a=(if let 1=N(1,l).c(){t(l,6)}else{0})+t(l,7); t(l,8); }
+fn i_inner_else(l: &Cell<u64>) { let a=(if let 2=N(1,l).c(){0}else{t(l,6)})+t(l,7); t(l,8); }
+fn i_move(l: &Cell<u64>) { let a=(if let Some(n)=o(N(1,l)){t(l,6);n.c()}else{0})+t(l,7); t(l,8); }
+fn i_chain(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)) && let Some(_)=o(N(2,l)){t(l,6)}else{t(l,5)})+t(l,7); t(l,8); }
+fn i_chain_else(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)) && let None=o(N(2,l)){t(l,6)}else{t(l,5)})+t(l,7); t(l,8); }
+fn i_chain_bool(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)) && N(2,l).c()==2{t(l,6)}else{t(l,5)})+t(l,7); t(l,8); }
+fn i_chain_bool_no(l: &Cell<u64>) { let a=(if let Some(n)=o(N(1,l)) && N(2,l).c()==3{t(l,6)}else{t(l,5)})+t(l,7); t(l,8); }
+fn i_else_if(l: &Cell<u64>) { let a=(if let None=o(N(1,l)){0}else if let Some(_)=o(N(2,l)){t(l,6)}else{0})+t(l,7); t(l,8); }
+fn i_stmt(l: &Cell<u64>) { if let Some(_)=o(N(1,l)){t(l,6);} t(l,7); }
+fn i_no_else(l: &Cell<u64>) { if let None=o(N(1,l)){t(l,6);} t(l,7); }
+fn i_let(l: &Cell<u64>) { let x=if let Some(_)=o(N(1,l)){t(l,6)}else{0}; t(l,7); }
+fn i_tail(l: &Cell<u64>) { let a={let z=N(2,l);if let Some(_)=o(N(1,l)){t(l,6)}else{0}}+t(l,7); t(l,8); }
+fn i_arg(l: &Cell<u64>) { let a=two(if let Some(_)=o(N(1,l)){t(l,6)}else{0},t(l,7)); t(l,8); }
+fn i_return(l: &Cell<u64>) { if let Some(_)=o(N(1,l)){t(l,6);return;} }
+fn i_match_in(l: &Cell<u64>) { let a=(if let 0=(match N(1,l){_=>t(l,6)}){t(l,7)}else{0})+t(l,9); t(l,8); }
+fn i_match_else(l: &Cell<u64>) { let a=(if let 1=(match N(1,l){_=>t(l,6)}){0}else{t(l,7)})+t(l,9); t(l,8); }
+fn x_guard_iflet(l: &Cell<u64>) { let c=std::cell::RefCell::new(3u64);let a=if let 4=*c.borrow(){0}else{if c.try_borrow_mut().is_ok(){t(l,7)}else{t(l,9)}}; t(l,8); }
+fn x_nested_iflet(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)){if let None=o(N(2,l)){0}else{t(l,6)}}else{0})+t(l,7); t(l,8); }
+fn x_iflet_break(l: &Cell<u64>) { loop{if let None=o(N(1,l)){}else{t(l,6);break;}} t(l,8); }
+fn x_iflet_owned(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)){N(2,l)}else{N(3,l)}).c()+t(l,7); t(l,8); }
+fn x_iflet_cond(l: &Cell<u64>) { if (if let Some(_)=o(N(1,l)){true}else{false})&&t(l,6)==0{t(l,7);} t(l,8); }
+pub fn probe() -> u64 {
+    let l = Cell::new(0u64);
+    l.set(0); i_then(&l); if l.get() != 6178 { return 1; }
+    l.set(0); i_else(&l); if l.get() != 1678 { return 2; }
+    l.set(0); i_inner_then(&l); if l.get() != 6178 { return 3; }
+    l.set(0); i_inner_else(&l); if l.get() != 1678 { return 4; }
+    l.set(0); i_move(&l); if l.get() != 6178 { return 5; }
+    l.set(0); i_chain(&l); if l.get() != 62178 { return 6; }
+    l.set(0); i_chain_else(&l); if l.get() != 21578 { return 7; }
+    l.set(0); i_chain_bool(&l); if l.get() != 26178 { return 8; }
+    l.set(0); i_chain_bool_no(&l); if l.get() != 21578 { return 9; }
+    l.set(0); i_else_if(&l); if l.get() != 16278 { return 10; }
+    l.set(0); i_stmt(&l); if l.get() != 617 { return 11; }
+    l.set(0); i_no_else(&l); if l.get() != 17 { return 12; }
+    l.set(0); i_let(&l); if l.get() != 617 { return 13; }
+    l.set(0); i_tail(&l); if l.get() != 61278 { return 14; }
+    l.set(0); i_arg(&l); if l.get() != 6178 { return 15; }
+    l.set(0); i_return(&l); if l.get() != 61 { return 16; }
+    l.set(0); i_match_in(&l); if l.get() != 67198 { return 17; }
+    l.set(0); i_match_else(&l); if l.get() != 61798 { return 18; }
+    l.set(0); x_guard_iflet(&l); if l.get() != 78 { return 19; }
+    l.set(0); x_nested_iflet(&l); if l.get() != 26178 { return 20; }
+    l.set(0); x_iflet_break(&l); if l.get() != 168 { return 21; }
+    l.set(0); x_iflet_owned(&l); if l.get() != 1728 { return 22; }
+    l.set(0); x_iflet_cond(&l); if l.get() != 1678 { return 23; }
+    0
+}

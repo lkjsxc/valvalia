@@ -1,0 +1,56 @@
+// expect: value 0
+// witness: {}
+// Drain and Splice lend their vector until they end. The views they give out go on.
+use std::vec::{Drain, Splice};
+struct Batch { items: Vec<String>, sizes: Vec<usize>, total: usize }
+impl Batch {
+    fn run(&mut self) {
+        for item in self.items.drain(..) { self.sizes.push(item.len()); self.total += 1; }
+        self.items.push(String::from("next"));
+    }
+}
+fn take<'a>(words: &mut Vec<&'a str>) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for word in words.drain(..) { out.push(word); }
+    words.push("z");
+    out
+}
+fn last<'a>(words: &mut Vec<&'a str>) -> &'a str {
+    let mut found = "none";
+    for word in words.drain(..) { found = word; }
+    words.push("w");
+    found
+}
+fn first(mut items: Drain<'_, String>) -> Option<String> { items.next() }
+struct Held<'a> { items: Drain<'a, i64> }
+fn swapped<'a>(items: Splice<'a, std::vec::IntoIter<i64>>) -> usize { items.len() }
+pub fn probe() -> i64 {
+    let mut batch = Batch { items: vec![String::from("ab"), String::from("c")], sizes: Vec::new(), total: 0 };
+    batch.run();
+    batch.run();
+    if batch.total != 3 || batch.sizes != vec![2, 1, 4] { return 1; }
+    let text = String::from("abc");
+    let mut words = vec![text.as_str(), "d"];
+    let taken = take(&mut words);
+    if taken != vec!["abc", "d"] || words != vec!["z"] { return 2; }
+    if last(&mut words) != "z" || words != vec!["w"] { return 3; }
+    let mut names = vec![String::from("x"), String::from("y")];
+    let name = first(names.drain(..));
+    names.push(name.unwrap());
+    if names != vec![String::from("x")] { return 4; }
+    let mut values = vec![1i64, 2, 3, 4];
+    {
+        let mut held = Held { items: values.drain(1..) };
+        if held.items.len() != 3 || held.items.next_back() != Some(4) || held.items.next() != Some(2) { return 5; }
+    }
+    values.push(5);
+    let removed = values.drain(..1);
+    drop(removed);
+    if values != vec![5] { return 6; }
+    if swapped(values.splice(.., vec![6, 7])) != 1 || values != vec![6, 7] { return 7; }
+    let mut line = String::from("abcdef");
+    let back: String = line.drain(..2).rev().collect();
+    line.push_str(&back);
+    if line != "cdefba" { return 8; }
+    0
+}

@@ -1413,6 +1413,9 @@ impl<T, const N: usize> DoubleEndedIterator for ArrayIntoIter<T, N> {
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { self.items.__valvalia_advance_back(count) }
 }
 impl<T, const N: usize> ExactSizeIterator for ArrayIntoIter<T, N> { fn len(&self) -> usize { self.items.len() } }
+// Rust's has a destructor that counts as a use of the items, unlike the one of a
+// Vec's iterator. So what the items borrow stays lent until the iterator ends.
+impl<T, const N: usize> Drop for ArrayIntoIter<T, N> { fn drop(&mut self) {} }
 impl<T> IntoIterator for Vec<T> {
     type Item = T;
     type IntoIter = IntoIter<T>;

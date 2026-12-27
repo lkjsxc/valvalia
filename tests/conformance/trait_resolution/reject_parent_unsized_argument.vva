@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+// The parent asks for a sized argument.
+trait Named<R> { fn named(&self) -> i64; }
+trait Printed: Named<dyn std::fmt::Debug> { fn twice(&self) -> i64; }
+pub fn probe() -> i64 { 1 }

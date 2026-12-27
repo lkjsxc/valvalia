@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 13
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+// The signature gives both fields one lifetime, so the caller must expect N to hold v as well.
+use std::cell::Cell;
+struct N<'b>(u64, &'b Cell<u64>);
+impl Drop for N<'_> { fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); } }
+fn same<'a>(l: &'a Cell<u64>, v: &'a u64) -> (N<'a>, &'a u64) { (N(1, l), v) }
+fn run(l: &Cell<u64>) {
+    let mut v = 5u64;
+    let p = same(l, &v);
+    let read = *p.1;
+    // The write comes before the end of the scope, where p is dropped.
+    v = read + 1;
+    l.set(v);
+}
+pub fn probe() -> u64 { let l = Cell::new(0u64); run(&l); l.get() }

@@ -55,7 +55,12 @@ iteration differs from the standard array sequence.
 
 Affine fixed-array patterns emit literal slots; Copy arrays and dynamic slices
 retain their previous pattern lowering. Unnamed elements in a named array live
-until its scope ends. Unnamed elements in a temporary end at the statement.
+until its scope ends. Unnamed elements in a temporary end with the
+[scope of the temporary](../../docs/language.md#temporary-scopes). When one arm of a match
+takes such an array whole and another only a part, the whole is moved slot by slot, so the
+cleanup after the match finds the same owner on every path. Arrays above 64
+slots, nested ones counted, refuse where dropping an element runs code. An array whose drop
+nobody can see ends with its arm instead and has no such limit.
 Separate patterns can consume different slots of the same local array.
 
 This implementation emits conversion and partial-cleanup code proportional to
@@ -111,12 +116,15 @@ right to left, preserve increasing index order within each intact run, recur
 into partially moved array children, then retire the owner shell. A conditional
 whole-array scope cleanup can find an absent owner. Elaboration refuses it with
 `E_UNSUPPORTED` when whole and partial moves of that array reach it on
-different paths. Whole-array replacement starts a fresh owner generation, as
+different paths. In a struct, tuple or box it does so only when one path can
+leave two pieces whose order differs from an unsplit drop. Whole-array replacement starts a fresh owner generation, as
 exercised by the [loop replacement fixture](../conformance/affine_arrays/loop_flags.vva).
 The refusal cases include the [original drop-order specimen](../conformance/fail/affine_optional_whole_root_drop_order.vva),
 reversed branches, loop exits and a closure. The
 [accepted neighbours](../conformance/affine_arrays/whole_or_partial_neighbors.vva)
-move the whole owner on both branches or move a slot on both branches.
+move the whole owner on both branches or move a slot on both branches;
+[others](../conformance/affine_arrays/whole_or_part_one_piece.vva) mix the two
+for an array in an owner and leave one piece at most.
 
 | Refusal | Checked diagnostic | Independent interpreter control |
 | --- | --- | --- |

@@ -1621,7 +1621,7 @@ impl Builder<'_, '_> {
                 return_annotated: declared_result.is_some(),
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
-                promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+                promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize, enclosing: Vec::new(),
                 sub: entry.substitutions.clone(),
                 bindings,
                 guard_aliases: BTreeMap::new(),
@@ -1808,7 +1808,9 @@ impl Builder<'_, '_> {
             }
             scoped_body.remap_places(&remap)?;
         }
-        super::array_drop_order::refuse_optional_drop(&self.compiler.types, &function)?;
+        super::array_drop_order::refuse_optional_drop(self.compiler, &function)?;
+        let moved = super::array_drop_order::lower(self.compiler, &mut function);
+        scoped_body.move_positions(&moved, &function.body);
         scoped_body.environment = Some(crate::check::scoped::Environment {
             prefix: if kind == Kind::Once {
                 Vec::new()

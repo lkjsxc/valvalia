@@ -1102,18 +1102,70 @@ Ordinary structural drops destroy fields/elements in
 declaration order and skip moved fields. For a definitely present fixed-array
 owner with possible partial moves, source lowering partitions the array around moved
 slots and drops those partitions from right to left (while intact ranges drop
-in increasing index order), recursively for nested arrays. Whole-array
+in increasing index order), recursively for nested arrays. The same holds for an
+array [inside a struct, tuple or box](../tests/conformance/affine_arrays/inside_owner.vva):
+the owner's fields go in declaration order, and the rest of the array from right to left.
+So does an array [in an enum variant](../tests/conformance/affine_arrays/inside_enum.vva),
+unless the function moves parts out of two variants of the enum, moves the enum whole on
+another path, borrows it exclusively or writes to a part of it. Its rest then still drops
+from left to right. Whole-array
 replacement starts a fresh drop order; only preceding partial moves count. Conditional holes
 use checked `drop-if`; the remaining owner shell is still retired. This matches
 the measured Rust 1.97 drop elaboration
 ([array qualification](../tests/affine-arrays/README.md)).
 At scope exit, elaboration refuses a shared fixed-array cleanup with
 `E_UNSUPPORTED` when one incoming path moves the whole owner and another moves
-only part of it. Keep the owner present at shared cleanup or move it wholly on
-every branch.
-Owned temporaries last through their statement; loop and `if` condition
-temporaries end before the body, branch or exit, including indexed locals and
-owned receivers. Traps bypass all cleanup.
+only part of it. For a struct, tuple or box, and for
+[an array in one](../tests/conformance/affine_arrays/reject_whole_or_part_field.vva), this applies
+[when the element drops can be seen](../tests/conformance/affine_arrays/reject_whole_or_part_struct.vva)
+and some path can leave two pieces of the array that Rust drops from right to left: an
+element that the function moves elsewhere, or a run of elements between those.
+[One piece](../tests/conformance/affine_arrays/whole_or_part_one_piece.vva) is accepted there.
+Keep the owner present at shared cleanup or move it wholly on
+every branch. The arms of a match on an array temporary may differ in this way, up to
+64 slots in all where dropping an element runs code.
+
+#### Temporary scopes
+
+A temporary is dropped at the end of the smallest of these scopes around it, as in
+Rust's 2024 edition, and the temporaries of one scope in reverse order of creation:
+
+| Scope | Its temporaries end |
+| --- | --- |
+| A statement, and the initializer of a `let` | At its end. |
+| The tail expression of a block or a body | Before the locals of the block. |
+| The condition of `if` or `while`, a match guard, each operand of `&&` and `\|\|` | Before the branch, the body, the arm or the other operand. |
+| `if let`, with its then block | After the then block, or before the `else`. |
+| `while let`, with its body | At the end of each round, and when the loop ends. |
+| `for` | The sequence or the bounds: when the loop ends. |
+| A match arm | At its end. |
+| `assert!`, `assert_eq!`, `assert_ne!`, `format!` | With the macro. |
+
+Nothing else is such a scope. The scrutinee of a `match`, an operand, a call argument, a
+receiver and the value of an assignment leave their temporaries to the scope around them:
+in `(match lock() { _ => 1 }) + read()` the result of `lock` is dropped after `read`. What the
+arms do not move out of a scrutinee is a temporary of that kind too. A value that still
+borrows from a temporary cannot leave its scope: `E_BORROW`.
+
+valvalia has no editions. It takes the 2024 rules for all programs because the 2021 rules
+differ only in two places, block tails and the `else` of an `if let`, and there keep a
+guard or a borrow longer than its text suggests. Traps bypass all cleanup.
+
+A jump leaves the scopes from the inside out: first the temporaries of the statement, then
+those that a `let` extends, then the locals of the block. A reference inside a tuple ends
+with its last use, also where another field of the tuple is dropped later. If that other
+field holds a view too, what it points into stays borrowed until the drop. This follows what
+each field can point into, not a type written for the local: after `let p: P = (guard, &n)` with
+`type P<'a> = (Guard<'a>, &'a u64)`, `n` may change once `p.1` is no longer used, where Rust
+refuses (E0506). The result of a call follows the lifetimes in the signature.
+[Cases](../tests/conformance/temporary_scopes/).
+
+Two orders still differ from Rust's. When a jump leaves an unfinished tuple, array or call,
+as in `(a(), b().find()?)`, Rust drops the finished operand `a()` before the temporary
+`b()`; valvalia drops the younger `b()` first. When one arm moves an element out of an array
+inside a tuple, an enum or another array, the elements that another arm leaves in place are
+dropped from the first to the last; Rust drops them from the last to the first.
+
 A borrowed constant in a `let` initializer lives to the end of the block when the
 new binding still refers to it, as in `let v: Vec<&dyn Fn(i32) -> i32> = vec![&|x| x + 1];`.
 Constants are literals, tuples and arrays of them, named constants of a `Copy`
@@ -1137,14 +1189,16 @@ initializer. A local copy still ends with the block. Borrowing an enum such as
 `&None`, a value with embedded references or a receiver without a written `&`
 as in `[1, 2].get(0)` still does not let that borrow leave the block.
 
-In a `let`, the operand of a `&` that the initializer returns directly or inside a
-tuple, array, struct, block tail or constructor call such as `Some(&x())`, and a value bound by
-`ref`, last for the block, with the storage below a borrowed field, element or
+In a `let`, the operand of a `&` that the initializer returns directly, inside a
+tuple, array, struct or constructor call such as `Some(&x())`, or as the value of a block,
+an `if` branch or a match arm, and a value bound by `ref`, last for the block of the
+`let`, with the storage below a borrowed field, element or
 dereference. Every other temporary ends with the statement, as in Rust: `let (a, _) =
 (&x(), y());` drops the result of `y` there. One exception keeps programs accepted:
 beside such a borrow, or in a let else, a temporary whose destruction runs no code and
-releases no guard or authority keeps its memory until the block ends.
-The tail of an `if` or `match` arm does not extend yet.
+releases no guard or authority keeps its memory until the block ends. A reference that
+different branches or arms lend from owners of their own keeps those owners, but reading
+through it refuses with `E_MOVE`: the checker cannot tell which owner exists.
 [Cases](../tests/conformance/let_temporaries/).
 
 `let a;` takes its type from the first assignment
@@ -1217,10 +1271,10 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | Reference-bearing replacement | Returns old provenance and installs new provenance; initialized borrowed/indexed storage stays initialized while the separate old owner is destroyed. | Reference-field writes must preserve enclosing source/exclusivity contracts. |
 | External parameter writes | May clear a leaf, keep its entry origin, move a shared view within its old referent, or store a shared view from its declared inputs. A parser can therefore advance its own remainder: `self.rest = &self.rest[1..]` ([case](../tests/conformance/container_views/cursor_words.vva)). Direct calls add declared origins to caller storage. | A different origin without a checked store contract gives E_BORROW. So does a step to an object behind another reference, such as the next node of a list of references ([refusal](../tests/conformance/container_views/cursor_list.vva)). An erased callable or dynamic method cannot carry a store contract. |
 | Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Shared container writes add origins to every matching leaf under the bound. Other reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
-| Holder lifetime | A reference ends after its last use on each path, as in Rust. This does not depend on the block it was declared in: a loan can end inside an inner block, in one arm of a `match` while another arm still uses it, or before a loop repeats ([block](../tests/conformance/loan_ancestry/path_outer.vva), [arm](../tests/conformance/loan_ancestry/path_arm.vva), [else if](../tests/conformance/loan_ancestry/path_else_if.vva)). The same holds for every local whose destruction only frees memory, such as `Option<&T>`, a tuple of views, an iterator or a parser over borrowed input ([case](../tests/conformance/loan_ancestry/holder_named_tuple.vva)), `Vec<&T>`, `HashMap<&str, T>` or a struct with a view and a `String` ([vector](../tests/conformance/loan_ancestry/path_owned_views.vva), [map](../tests/conformance/loan_ancestry/storage_hash_map.vva), [match](../tests/conformance/loan_ancestry/storage_match_enum.vva)), and for unnamed values ([match](../tests/conformance/loan_ancestry/holder_match_move.vva), [let else](../tests/conformance/loan_ancestry/holder_let_else.vva)). Such a value then also frees its memory there, not at the end of its scope. Assigning a new value to the whole local ends the need for the old one ([case](../tests/conformance/loan_ancestry/path_overwrite.vva)), also when each arm of a branch does it ([arms](../tests/conformance/loan_ancestry/join_replaced.vva)); if a path keeps the old value, or only a field is replaced, the loan stays ([one arm](../tests/conformance/loan_ancestry/join_replaced_one_arm.vva), [field](../tests/conformance/loan_ancestry/join_replaced_field.vva)). A later use on the same path, or in the next turn of a loop, keeps the loan ([after](../tests/conformance/loan_ancestry/path_outer_kept.vva), [next turn](../tests/conformance/loan_ancestry/path_next_turn.vva)). So does a live value derived from it. A declared lifetime counts as a use where it is declared ([case](../tests/conformance/loan_ancestry/path_annotation_unread.vva)). | A value with a destructor of the program or a guard anywhere in it lasts to the end of its scope, and that end uses the references in it ([refusal](../tests/conformance/loan_ancestry/storage_destructor.vva)). End such a value's scope before exclusive access. After a join, a reference may point to any owner that a path gave it ([refusal](../tests/conformance/loan_ancestry/path_joined.vva)). A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload; `{ let saved = expression; saved }` ends the iterator before a later match on the result ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)), and a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
+| Holder lifetime | A reference ends after its last use on each path, as in Rust. This does not depend on the block it was declared in: a loan can end inside an inner block, in one arm of a `match` while another arm still uses it, or before a loop repeats ([block](../tests/conformance/loan_ancestry/path_outer.vva), [arm](../tests/conformance/loan_ancestry/path_arm.vva), [else if](../tests/conformance/loan_ancestry/path_else_if.vva)). The same holds for every local whose destruction only frees memory, such as `Option<&T>`, a tuple of views, an iterator or a parser over borrowed input ([case](../tests/conformance/loan_ancestry/holder_named_tuple.vva)), `Vec<&T>`, `HashMap<&str, T>` or a struct with a view and a `String` ([vector](../tests/conformance/loan_ancestry/path_owned_views.vva), [map](../tests/conformance/loan_ancestry/storage_hash_map.vva), [match](../tests/conformance/loan_ancestry/storage_match_enum.vva)), and for unnamed values ([match](../tests/conformance/loan_ancestry/holder_match_move.vva), [let else](../tests/conformance/loan_ancestry/holder_let_else.vva)). Such a value then also frees its memory there, not at the end of its scope. Assigning a new value to the whole local ends the need for the old one ([case](../tests/conformance/loan_ancestry/path_overwrite.vva)), also when each arm of a branch does it ([arms](../tests/conformance/loan_ancestry/join_replaced.vva)); if a path keeps the old value, or only a field is replaced, the loan stays ([one arm](../tests/conformance/loan_ancestry/join_replaced_one_arm.vva), [field](../tests/conformance/loan_ancestry/join_replaced_field.vva)). A reference field of a tuple that ends by itself, because another field has a destructor, gives up the old loan when it is replaced. A later use on the same path, or in the next turn of a loop, keeps the loan ([after](../tests/conformance/loan_ancestry/path_outer_kept.vva), [next turn](../tests/conformance/loan_ancestry/path_next_turn.vva)). So does a live value derived from it. A declared lifetime counts as a use where it is declared ([case](../tests/conformance/loan_ancestry/path_annotation_unread.vva)). | A value with a destructor of the program or a guard anywhere in it lasts to the end of its scope, and that end uses the references in it ([refusal](../tests/conformance/loan_ancestry/storage_destructor.vva)). So does an iterator over the references of an array or a BTreeMap that it owns, as in Rust ([array](../tests/conformance/loan_ancestry/reject_array_iterator.vva), [map](../tests/conformance/loan_ancestry/reject_map_iterator.vva)); that of a Vec, HashMap or VecDeque ends after its last use ([case](../tests/conformance/loan_ancestry/storage_owning_iterators.vva)). End such a value's scope before exclusive access. After a join, a reference may point to any owner that a path gave it ([refusal](../tests/conformance/loan_ancestry/path_joined.vva)). A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload; `{ let saved = expression; saved }` ends the iterator before a later match on the result ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)), and a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
 | Receiver reads in arguments | The arguments of a `&mut self` call may read the receiver, as in `self.add(self.get())` or `v.insert(v.len(), x)`. The receiver's place, including an index and its bounds check, is evaluated first; the exclusive borrow begins at the call ([self](../tests/conformance/receiver_reads/self.vva), [order](../tests/conformance/receiver_reads/order.vva), [bounds](../tests/conformance/receiver_reads/trap_index_first.vva)). It holds for owned values, references, fields, elements, boxes, captures, bounds and trait objects. An argument may also use a sibling field of the receiver exclusively ([case](../tests/conformance/receiver_reads/disjoint.vva)). | An argument may not change, move or exclusively borrow the receiver ([call](../tests/conformance/receiver_reads/reject_exclusive.vva), [assignment](../tests/conformance/receiver_reads/reject_assign_field.vva)), nor still borrow it at the call ([view](../tests/conformance/receiver_reads/reject_kept_view.vva)). An argument that reads the receiver may not also point a reference on its path elsewhere, or use what lies beside the receiver behind such a reference exclusively; rustc accepts both ([case](../tests/conformance/receiver_reads/retarget.vva)). rustc refuses three forms accepted here, because it reaches the receiver through a call: an element of a Vec ([case](../tests/conformance/receiver_reads/vec_index.vva)), a slice method on a Vec ([case](../tests/conformance/receiver_reads/swap_vec.vva)) and a RefMut guard ([case](../tests/conformance/receiver_reads/refmut_guard.vva)). |
 | Index of a Vec | The base, including an earlier index and its bounds check, is taken before an index that calls, assigns or borrows exclusively and could reach it. `s[{ s = &other; 0 }]` reads the Vec that `s` named before ([case](../tests/conformance/receiver_reads/index_retarget.vva), [rows](../tests/conformance/receiver_reads/index_retarget_row.vva)). The index may read the Vec and change sibling fields ([case](../tests/conformance/receiver_reads/index_reads.vva)). The argument of `push`, `split_at_mut` and `disjoint_mut` follows the same order ([push](../tests/conformance/receiver_reads/push_retarget.vva)). A plain array or slice is read after its index, as in Rust. | The index may not change the Vec, directly ([case](../tests/conformance/receiver_reads/reject_index_clears.vva)), through a reference, a closure ([case](../tests/conformance/receiver_reads/reject_index_closure.vva)) or a method of its owner. Nor may it assign an exclusive reference on the way to the Vec; rustc accepts that ([case](../tests/conformance/receiver_reads/reject_index_retarget_mut.vva)). rustc refuses `b[b.len() - 1] = 5` on a Vec, which is accepted here ([case](../tests/conformance/receiver_reads/index_reads_written.vva)). |
-| Operand temporaries | Temporaries of an `if` condition or a left operand of `&&` or `\|\|` are dropped before the branches or the right operand, as in Rust, so a destructor or a `RefCell` guard there finishes first ([order](../tests/conformance/loan_ancestry/operand_drop_order.vva), [guard](../tests/conformance/loan_ancestry/operand_guard.vva)). | Owning temporaries of a match scrutinee last through the arms. |
+| Operand temporaries | Temporaries of an `if` condition or a left operand of `&&` or `\|\|` are dropped before the branches or the right operand, so a destructor or a `RefCell` guard there finishes first ([order](../tests/conformance/loan_ancestry/operand_drop_order.vva), [guard](../tests/conformance/loan_ancestry/operand_guard.vva)). | Others last for their [scope](#temporary-scopes). |
 
 Use `split_at_mut` to update both sides of a cut. The cut is relative to
 the input slice, including when it starts partway through a larger buffer.
@@ -1299,7 +1353,14 @@ not document that count or order; it matches
 `drain(range)` and
 `splice(range, items)` accept any usize `RangeBounds`, panic on an invalid range
 before changing the vector, and yield the removed elements in order.
-`drain` is eager. `splice` borrows the vector until the returned iterator drops.
+`drain` is eager: the vector has its final contents when it returns, and the iterator
+owns the removed elements. Its result is `std::vec::Drain`, and `std::string::Drain` for
+a String. As in Rust it [lends the owner until it ends](../tests/conformance/std_collections/drain_lends.vva),
+[also when unused](../tests/conformance/std_collections/reject_drain_unused.vva).
+References among the removed elements do not borrow the owner, so they
+[may be kept](../tests/conformance/std_collections/drain_kept_views.vva) after that.
+`splice` borrows the vector until the returned iterator drops, and lends
+[what its replacement borrows](../tests/conformance/std_collections/reject_splice_source.vva).
 It drops any unread elements before polling a replacement callback, even when
 the removed range is empty or exhausted ([case](../tests/conformance/library_slice5/splice_drop.vva)).
 Items already stored in a Vec, array or shared slice can move at construction.
@@ -1834,7 +1895,8 @@ method cannot strengthen a declared relaxed parameter to require `Sized`.
 Executable parameters, results and locals require sized storage. Array and slice
 elements, tuple fields and nominal fields also require a proven `Sized` type,
 including in unused nominal declarations, abstract signature components and
-implementation definitions. An abstract trait signature may name `Self` by
+implementation definitions. So do the inputs of a callable bound: `F: FnMut(Self)`
+needs `Self: Sized` on [the method or the trait](../tests/conformance/trait_resolution/sized_callable_inputs.vva). An abstract trait signature may name `Self` by
 value; an executable body must establish the storage requirement. Associated
 equalities retain their ordinary contract meaning: they do not fabricate a
 concrete implementation or grant a named relaxed right-hand parameter an
@@ -3169,9 +3231,9 @@ or `&mut guard` lends the payload
 ([cases](../tests/conformance/cells/guard_argument.vva)).
 A guard releases its borrow when it is destroyed,
 at the same point Rust destroys it: the end of its binding's scope, the end of
-the statement that created a temporary guard, or `drop(guard)`. A match,
-`if let` or `while let` scrutinee keeps its temporaries through the arms; an
-`if` or `while` condition and a match guard release theirs first. Guards
+the statement that created a temporary guard, or `drop(guard)`. The
+[scope of a temporary](#temporary-scopes) decides which guards a match, an `if let`
+or a condition still holds. Guards
 move into and out of functions and view aggregates under ordinary per-leaf
 origin contracts. Explicit guard lifetime annotations and declared outlives
 relations preserve those contracts; an unrelated longer lifetime is rejected.
@@ -3194,7 +3256,7 @@ satisfy a Send requirement.
 | Shared mutation | A shared reference no longer implies that the bytes inside a cell are unchanged across a call or a cell operation. Bytes outside cells keep that guarantee. | None. |
 | Payloads | Any sized owned value, including Vec, String, Box and nominal types with destructors. Each owned payload is moved out or destroyed once, including custom cleanup during replacement and cell destruction. | A cell cannot store a view, including `Cell<&T>` and a guard: `E_BORROW`. Store an owned value or an owner index. |
 | Guards in storage | Locals, parameters, results and view aggregates. | Guards are views, so `Vec<Ref<T>>` and `Box<RefMut<T>>` refuse with `E_BORROW`. Keep each guard in a local. |
-| Tail expressions | A temporary guard in a block's tail expression is released before the block's locals, so `cell.borrow().len()` may end a function that owns `cell`. | Rust 2021 refuses that form (E0597); bind the value to a local first for a program both accept. |
+| Tail expressions | A temporary guard in a block's tail expression is released before the block's locals, so `cell.borrow().len()` may end a function that owns `cell`. | None. Rust before the 2024 edition refuses that form (E0597). |
 | Other cell forms | None. | `get_mut`, `swap`, `Ref::map`, `Ref::clone` and `Ref::leak` are not implemented. `UnsafeCell`, `OnceCell`, `LazyCell` and interior-mutable statics keep `E_CAPABILITY` or the static refusal. Unsized payloads refuse. |
 
 Cases: [cells](../tests/conformance/cells/cell_values.vva),
@@ -3413,7 +3475,7 @@ an `IntoIterator` refuses `&mut map`, and adapters such as
 `enumerate` refuse `iter_mut`: use `for`, `while let` or their consuming `for_each`
 method. HashMap's `for_each` takes separate key and value arguments.
 [Cases](../tests/conformance/map_loops/). Explicit
-entry, drain and `IterMut` type annotations include the builder parameter;
+entry and `IterMut` type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
 A trait of the program may have a method `into_iter` for `&mut HashMap` or
 `&mut BTreeMap`. Rust prefers its own conversion there, so the method call is

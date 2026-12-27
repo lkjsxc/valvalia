@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+// The owning iterator of a BTreeMap uses its references when it ends, unlike the map.
+use std::collections::BTreeMap;
+pub fn probe() -> i64 {
+    let mut row = 1i64;
+    let mut map = BTreeMap::new();
+    map.insert(1i64, &row);
+    let _entries = map.into_iter();
+    row += 1;
+    row
+}

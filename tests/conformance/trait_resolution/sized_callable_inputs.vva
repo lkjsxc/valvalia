@@ -1,0 +1,22 @@
+// expect: value 14
+// witness: {}
+// A callable bound can take Self where Self is sized, and a reference to it anywhere.
+trait Shape {
+    fn area(&self) -> i64;
+    fn given<F: FnMut(Self) -> i64>(self, mut call: F) -> i64 where Self: Sized { call(self) }
+    fn late<F>(self, mut call: F) -> i64 where F: FnMut(i64, Self) -> i64, Self: Sized { call(1, self) }
+    fn seen<F: Fn(&Self) -> i64>(&self, call: F) -> i64 { call(self) }
+    fn made<F: FnMut() -> Self>(&self, _call: F) -> i64 where Self: Sized { 1 }
+}
+trait Whole: Sized { fn whole<F: FnOnce(Self) -> i64>(self, call: F) -> i64 { call(self) } }
+trait Named<R: ?Sized> { fn named(&self) -> i64; }
+trait Printed: Named<dyn std::fmt::Debug> { fn twice(&self) -> i64; }
+struct Square(i64);
+impl Shape for Square { fn area(&self) -> i64 { self.0 * self.0 } }
+impl Whole for Square {}
+impl Named<dyn std::fmt::Debug> for Square { fn named(&self) -> i64 { 1 } }
+impl Printed for Square { fn twice(&self) -> i64 { self.named() * 2 } }
+pub fn probe() -> i64 {
+    Square(1).given(|s| s.area()) + Square(2).late(|n, s| n + s.area()) + Square(1).seen(|s| s.area())
+        + Square(1).made(|| Square(2)) + Square(2).whole(|s| s.area()) + Square(3).twice()
+}

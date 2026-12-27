@@ -923,6 +923,9 @@ impl<IR, V> crate::iter::DoubleEndedIterator for IntoIter<IR, V> {
     }
 }
 impl<IR, V> crate::iter::ExactSizeIterator for IntoIter<IR, V> { fn len(&self) -> usize { self.map.count } }
+// Rust's has a destructor that counts as a use of the entries, unlike the map's
+// own. So what the entries borrow stays lent until the iterator ends.
+impl<IR, V> Drop for IntoIter<IR, V> { fn drop(&mut self) {} }
 impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
     type Item = (IR, V);
     type IntoIter = IntoIter<IR, V>;

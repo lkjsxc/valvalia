@@ -212,6 +212,19 @@ fn live_indices(facts: &Facts, start: usize) -> Vec<usize> {
     }
     indices
 }
+/// Put the locals that a `let` extends behind the other locals from its start on.
+fn extended_last(order: Vec<usize>, first: usize, extended: &BTreeSet<usize>) -> Vec<usize> {
+    if extended.is_empty() { return order; }
+    let (mut early, mut late, mut outside) = (Vec::new(), Vec::new(), Vec::new());
+    for local in order {
+        if local < first { outside.push(local); }
+        else if extended.contains(&local) { late.push(local); }
+        else { early.push(local); }
+    }
+    early.append(&mut late);
+    early.append(&mut outside);
+    early
+}
 // Source construction retains the defining instruction's location. Diagnose an
 // impossible owned unsized local here before IR's independent structural gate;
 // this provenance check never grants checked-program authority.
@@ -1921,7 +1934,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
-            promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+            promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize, enclosing: Vec::new(),
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -1992,7 +2005,7 @@ impl Compiler<'_> {
         let const_calls = std::mem::replace(&mut builder.const_calls, BTreeMap::new());
         let const_constructors = std::mem::replace(&mut builder.const_constructors, BTreeSet::new());
         drop(builder);
-        let moved = array_drop_order::lower(&self.types, &mut function);
+        let moved = array_drop_order::lower(self, &mut function);
         body.move_positions(&moved, &function.body);
         if let Some(problem) = unsized_local_problem(&self.types, &function, source.span) {
             return Err(problem);
@@ -2133,6 +2146,8 @@ struct Builder<'a, 'b> {
     lasting: BTreeSet<a::ExprId>,
     extended: BTreeSet<usize>,
     initializer_start: usize,
+    /// The first local and the extended locals of each let around that one.
+    enclosing: Vec<(usize, BTreeSet<usize>)>,
     sub: BTreeMap<String, usize>,
     bindings: Bindings,
     guard_aliases: BTreeMap<String, (usize, ir::Place)>,
@@ -2468,10 +2483,29 @@ impl Builder<'_, '_> {
         });
     }
     fn cleanup(&mut self, start: usize, except: Option<usize>, line: usize) {
-        let locals = live_indices(&self.live, start);
+        self.end_locals(start, except, false, line);
+    }
+    /// Leave a block, a branch or an arm by its end. What an enclosing `let`
+    /// extends stays for the block of that `let`. A jump out drops it as well.
+    fn end_scope(&mut self, start: usize, result: Option<usize>, line: usize) {
+        self.end_locals(start, result, true, line);
+    }
+    /// The live locals from `start` on, in the order in which a jump leaves them.
+    /// What a let extends belongs to its block, so its other temporaries go first.
+    fn leaving(&self, start: usize) -> Vec<usize> {
+        let mut order = extended_last(live_indices(&self.live, start), self.initializer_start, &self.extended);
+        for (first, extended) in self.enclosing.iter().rev() { order = extended_last(order, *first, extended); }
+        order
+    }
+    fn end_locals(&mut self, start: usize, except: Option<usize>, extending: bool, line: usize) {
+        let locals = self.leaving(start);
         let mut pending = Vec::new();
         for i in locals {
             if Some(i) == except || self.capture_locals.contains(&i) { continue; }
+            if extending && self.extended.contains(&i) {
+                let name = &self.function.locals[i].name;
+                if name.starts_with('$') && self.binding(name) != Some(i) { continue; }
+            }
             if self.compiler.can_release_view_storage(self.ty(i)) {
                 // Move this release ahead of its possible backing owners,
                 // keeping every temporary borrow of the container ahead of it.
@@ -2570,10 +2604,57 @@ impl Builder<'_, '_> {
                 "invalid place",
             )
         })?;
-        let dst = self.temp(ty);
         let moving = !is_copy(&self.compiler.types, ty) || (take_payload && self.owned_linear_payload(&place));
+        if moving && place.projections.is_empty() && self.function.locals[place.local].name == array_drop_order::SHARED {
+            return Ok((self.move_slots(place, ty, line), ty));
+        }
+        let dst = self.temp(ty);
         self.emit(ir::Op::Read { dst, place, moving }, line);
         Ok((dst, ty))
+    }
+    /// Move an array slot by slot and leave its owner in place, also where an arm
+    /// takes a slot of an array inside it.
+    fn move_slots(&mut self, place: ir::Place, ty: usize, line: usize) -> usize {
+        let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind else {
+            let dst = self.local(ty, array_drop_order::PART, false);
+            self.emit(ir::Op::Read { dst, place, moving: true }, line);
+            return dst;
+        };
+        let mut elements = Vec::new();
+        for slot in 0usize..len {
+            let mut element = place.clone();
+            element.projections.push(ir::Projection::Field(slot));
+            elements.push(self.move_slots(element, inner, line));
+        }
+        let dst = self.temp(ty);
+        self.emit(ir::Op::Array { dst, elements }, line);
+        dst
+    }
+    /// The slots of an array, counting those of the arrays inside it.
+    fn slots(&self, mut ty: usize) -> usize {
+        let mut slots = 1usize;
+        while let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind {
+            if len != 0usize && slots > usize::MAX / len { return usize::MAX; }
+            slots *= len;
+            ty = inner;
+        }
+        slots
+    }
+    /// Whether one arm can take a whole array and another only elements of it.
+    fn takes_whole_and_part(&self, arms: &[a::Arm]) -> bool {
+        let mut pending = Vec::new();
+        for arm in arms { pending.push(arm.pattern); }
+        let (mut whole, mut part) = (false, false);
+        while let Some(id) = pending.pop() {
+            match &self.compiler.source.patterns[id].kind {
+                a::Pattern::Bind { by_ref: false, .. } => whole = true,
+                a::Pattern::Slice(_) => part = true,
+                a::Pattern::Or(choices) => pending.extend_from_slice(choices),
+                a::Pattern::At { binding, inner } => { pending.push(*binding); pending.push(*inner); }
+                _ => {}
+            }
+        }
+        whole && part
     }
     fn borrow(&mut self, place: ir::Place, mutable: bool, line: usize) -> Result<(usize, usize)> {
         if mutable {
@@ -2957,7 +3038,7 @@ impl Builder<'_, '_> {
         let mut alternative = false;
         // Only let-else generates a diverging arm. Its scrutinee is the initializer.
         if let a::Expr::Match { value: scrutinee, arms } = &source.exprs[value].kind {
-            if arms.iter().any(|arm| matches!(source.exprs[arm.value].kind, a::Expr::Diverge(_))) {
+            if arms.iter().any(|arm| matches!(source.exprs[arm.value].kind, a::Expr::Otherwise { diverges: true, .. })) {
                 alternative = true;
                 value = *scrutinee;
                 pattern = arms[0usize].pattern;
@@ -2991,11 +3072,25 @@ impl Builder<'_, '_> {
                 }
                 a::Expr::Call { callee, args } if self.extending_constructor(*callee) => todo.extend_from_slice(args),
                 a::Expr::Tuple(items) | a::Expr::Par(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
-                a::Expr::Block(block) => { if let Some(tail) = source.blocks[*block].tail { todo.push(tail); } }
                 a::Expr::Struct { fields, .. } => {
                     for (_, value) in fields {
                         todo.push(*value);
                     }
+                }
+                a::Expr::Cast { value, .. } | a::Expr::Otherwise { value, .. } => todo.push(*value),
+                a::Expr::Block(block) => {
+                    if let Some(tail) = source.blocks[*block].tail { todo.push(tail); }
+                }
+                a::Expr::If { then_block, otherwise, .. } => {
+                    if let Some(tail) = source.blocks[*then_block].tail { todo.push(tail); }
+                    if let Some(otherwise) = otherwise { todo.push(*otherwise); }
+                }
+                a::Expr::Match { arms, .. } => {
+                    for arm in arms { todo.push(arm.value); }
+                }
+                a::Expr::Labeled { label, value } => {
+                    todo.push(*value);
+                    if let Some(chosen) = crate::syntax::let_chain::chosen(source, label, *value) { todo.push(chosen); }
                 }
                 _ => {}
             }
@@ -3037,7 +3132,7 @@ impl Builder<'_, '_> {
         }
     }
     fn cleanup_temporaries(&mut self, start: usize, line: usize) {
-        let locals = live_indices(&self.live, start);
+        let locals = self.leaving(start);
         for local in locals {
             let temporary = {
                 let name = &self.function.locals[local].name;
@@ -3139,10 +3234,12 @@ impl Builder<'_, '_> {
                         let outer = std::mem::replace(&mut self.lasting, lasting);
                         let outer_extended = std::mem::replace(&mut self.extended, BTreeSet::new());
                         let outer_start = std::mem::replace(&mut self.initializer_start, before);
+                        self.enclosing.push((outer_start, outer_extended));
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
                         if extends { self.cleanup_unextended(before, span.line); }
                         else { self.cleanup_temporaries(before, span.line); }
                         self.lasting = outer;
+                        let (_, outer_extended) = self.enclosing.pop().unwrap();
                         self.extended = outer_extended;
                         self.initializer_start = outer_start;
                     } else {
@@ -3227,23 +3324,10 @@ impl Builder<'_, '_> {
         } else {
             self.unit(block.span.line)
         };
-        self.leave_block(start, result.0, block.span.line);
+        self.end_scope(start, Some(result.0), block.span.line);
         self.bindings.truncate(bindings);
         self.bindings.leave_imports(&imports);
         Ok(result)
-    }
-    /// End the locals of a block, except the temporaries that its tail extends to
-    /// the let statement around it.
-    fn leave_block(&mut self, start: usize, result: usize, line: usize) {
-        let mut kept = Vec::new();
-        for local in live_indices(&self.live, start) {
-            let name = &self.function.locals[local].name;
-            if local != result && self.extended.contains(&local) && name.starts_with('$')
-                && self.binding(name) != Some(local) { kept.push(local); }
-        }
-        for local in &kept { self.live.set(*local, false); }
-        self.cleanup(start, Some(result), line);
-        for local in &kept { self.live.set(*local, true); }
     }
     // Inferred closure results constrain types without creating a reborrow site.
     // A declared return annotation keeps its ordinary coercion behavior.
@@ -4177,7 +4261,8 @@ impl Builder<'_, '_> {
                         return self.lent_loop(&authored, node.span);
                     }
                 }
-                self.match_expr(value, &arms, context, node.span)
+                let repeats = crate::resolve::iteration::collection_loop(self.compiler.source, id).is_some();
+                self.match_expr(value, &arms, repeats, context, node.span)
             }
             a::Expr::Return(value) => {
                 let result = if let Some(v) = value {
@@ -4211,7 +4296,10 @@ impl Builder<'_, '_> {
                 } else {
                     None
                 };
-                self.leave_loop(index, value, node.span)?;
+                // A let chain leaves its block with the value of its then block.
+                let ends = self.loops[index].label.as_ref()
+                    .is_some_and(|label| label.starts_with(crate::syntax::let_chain::CHAIN));
+                self.leave_loop(index, value, ends, node.span)?;
                 Ok(self.unit(line))
             }
             a::Expr::Continue => {
@@ -4227,7 +4315,9 @@ impl Builder<'_, '_> {
                 Ok(self.unit(line))
             }
             a::Expr::Try(value) => self.try_expr(value, node.span),
-            a::Expr::Diverge(value) => {
+            a::Expr::Otherwise { value, diverges: false } =>
+                self.expr_with_inference(value, context.expected, context.inferred),
+            a::Expr::Otherwise { value, .. } => {
                 let result = self.expr(value, None)?;
                 if self.reachable {
                     return Err(err(
@@ -4379,7 +4469,7 @@ impl Builder<'_, '_> {
                 },
                 line,
             );
-            self.cleanup(before, Some(result), line);
+            self.end_scope(before, Some(result), line);
         }
         let first_state = self.snapshot();
         self.emit(ir::Op::Else, line);
@@ -4407,7 +4497,7 @@ impl Builder<'_, '_> {
                 },
                 line,
             );
-            self.cleanup(before, Some(result), line);
+            self.end_scope(before, Some(result), line);
         }
         self.emit(ir::Op::End, line);
         if !second_reachable && first_reachable {
@@ -4429,7 +4519,8 @@ impl Builder<'_, '_> {
         None
     }
     /// Store the result of loop `index`, if it has one, and break out of it.
-    fn leave_loop(&mut self, index: usize, value: Option<(usize, usize)>, span: a::Span) -> Result<()> {
+    /// `ends` tells the end of a labeled block from a jump.
+    fn leave_loop(&mut self, index: usize, value: Option<(usize, usize)>, ends: bool, span: a::Span) -> Result<()> {
         let result = self.loops[index].result;
         if let (Some(result), Some(value)) = (result, value) {
             let typed = self.loops[index].result_typed;
@@ -4449,7 +4540,7 @@ impl Builder<'_, '_> {
             );
         }
         let start = self.loops[index].start;
-        self.cleanup(start, result, span.line);
+        if ends { self.end_scope(start, result, span.line); } else { self.cleanup(start, result, span.line); }
         self.loop_transfer(index, false, span.line);
         Ok(())
     }
@@ -4475,7 +4566,7 @@ impl Builder<'_, '_> {
         let value = self.block_with_context(block, context)?;
         if self.reachable {
             let index = self.loops.len() - 1usize;
-            self.leave_loop(index, Some(value), span)?;
+            self.leave_loop(index, Some(value), true, span)?;
         }
         self.emit(ir::Op::End, line);
         self.finish_loop(&entry);
@@ -4648,6 +4739,7 @@ impl Builder<'_, '_> {
             _ => return Err(err(p.span, "E_UNSUPPORTED", "for requires a name binding")),
         };
         let expected = self.hint(end).or_else(|| self.hint(start));
+        let first = self.live.len();
         let ((s, t), (e, _)) = if self.typed_by_other(start, end) {
             let end = self.expr(end, None)?;
             (self.expr(start, Some(end.1))?, end)
@@ -4672,6 +4764,8 @@ impl Builder<'_, '_> {
             line,
         );
         self.counted_loop((counter, finish, inclusive), None, (name, t, mutable), body, label, line)?;
+        // The temporaries of the bounds end with the loop.
+        self.cleanup(first, None, line);
         Ok(self.unit(line))
     }
     /// Whether a loop lends its elements straight from a Vec, slice or array:
@@ -6531,12 +6625,20 @@ impl Builder<'_, '_> {
     ) -> Result<(usize, usize)> {
         match name {
             "format_args" => self.format_arguments(args, span),
-            "format" | "write" | "writeln" => self.format_macro(name, args, span),
+            "format" => {
+                let first = self.live.len();
+                let text = self.format_macro(name, args, span)?;
+                self.cleanup(first, Some(text.0), span.line);
+                Ok(text)
+            }
+            "write" | "writeln" => self.format_macro(name, args, span),
             "assert" => {
                 if args.is_empty() {
                     return Err(err(span, "E_TYPE", "assert needs a condition"));
                 }
+                let first = self.live.len();
                 let condition = self.expr(args[0], Some(ir::BOOL))?.0;
+                self.cleanup(first, Some(condition), span.line);
                 let dst = self.temp(ir::UNIT);
                 self.emit(
                     ir::Op::Intrinsic {
@@ -6552,6 +6654,7 @@ impl Builder<'_, '_> {
                 if args.len() < 2 {
                     return Err(err(span, "E_TYPE", "assertion needs two operands"));
                 }
+                let first = self.live.len();
                 let condition = self
                     .equality_expr(
                         if name == "assert_eq" { "==" } else { "!=" },
@@ -6560,6 +6663,7 @@ impl Builder<'_, '_> {
                         span,
                     )?
                     .0;
+                self.cleanup(first, Some(condition), span.line);
                 let dst = self.temp(ir::UNIT);
                 self.emit(
                     ir::Op::Intrinsic {
@@ -6648,19 +6752,34 @@ impl Builder<'_, '_> {
             )),
         }
     }
+    /// The temporaries of the scrutinee, and what the arms leave of its value,
+    /// belong to the scope around the match. An `if let` or a `for` is a scope
+    /// itself: they end with the arm, and before an else.
     fn match_expr(
         &mut self,
         value: usize,
         arms: &[a::Arm],
+        repeats: bool,
         context: ExpressionContext,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         let expected = context.ty();
         let hint = self.hint(value).or_else(|| self.pattern_hint(arms));
+        let tested = self.live.len();
+        let scoped = repeats || arms.iter().any(|arm|
+            matches!(self.compiler.source.exprs[arm.value].kind, a::Expr::Otherwise { diverges: false, .. }));
         let existing = self.names_place(value);
+        let mut ends_with_arm = false;
         let original = if existing { self.place(value)? } else {
-            let (local, _) = self.expr(value, hint)?;
+            let (local, ty) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
+            if !scoped && matches!(self.compiler.types[ty].kind, ir::TypeKind::Array { .. }) && self.takes_whole_and_part(arms) {
+                // Where nobody sees the drop, each arm can end what it left.
+                if self.compiler.silent_drop(ty, true) { ends_with_arm = true; }
+                else if self.slots(ty) <= array_drop_order::SHARED_SLOTS {
+                    self.function.locals[local].name = array_drop_order::SHARED.to_string();
+                }
+            }
             ir::Place::local(local)
         };
         let ty = place_type(&self.compiler.types, self.function, &original)
@@ -6708,12 +6827,6 @@ impl Builder<'_, '_> {
         let mut exit_state: Option<Snapshot> = None;
         let mut exhausted = false;
         let mut conditional_arms = 0usize;
-        let extends_scrutinee = arms.iter().any(|arm| {
-            matches!(
-                self.compiler.source.exprs[arm.value].kind,
-                a::Expr::Diverge(_)
-            )
-        });
         for index in 0..arms.len() {
             let arm = &arms[index];
             let pattern = roots[index];
@@ -6770,10 +6883,15 @@ impl Builder<'_, '_> {
                 )?;
             }
             let inferred = context.inferred.or(result.map(|id| self.ty(id)));
-            // let-else releases its initializer before the alternative runs.
-            if matches!(self.compiler.source.exprs[arm.value].kind, a::Expr::Diverge(_)) {
+            let alternative = match self.compiler.source.exprs[arm.value].kind {
+                a::Expr::Otherwise { diverges, .. } => Some(diverges),
+                _ => None,
+            };
+            if alternative == Some(true) {
                 let start = self.initializer_start;
                 self.cleanup_temporaries(start, arm.span.line);
+            } else if alternative == Some(false) {
+                self.cleanup(tested, None, arm.span.line);
             }
             self.note_constants(arm.value);
             let value = self.expr_with_inference(arm.value, context.expected, inferred)?;
@@ -6792,11 +6910,8 @@ impl Builder<'_, '_> {
                     },
                     span.line,
                 );
-                self.cleanup(start, Some(target), span.line);
-                let extended = extends_scrutinee && self.compiler.has_view(self.ty(target));
-                if !existing && !extended && self.live.at(original.local) {
-                    self.cleanup_place(original.clone(), span.line);
-                }
+                self.end_scope(if scoped { tested } else { start }, Some(target), span.line);
+                if ends_with_arm && self.live.at(original.local) { self.cleanup_place(original.clone(), span.line); }
                 // An arm's new bindings are out of scope here. Preserve the
                 // reassignment history of incoming locals; the match result is
                 // an internal mutable slot and has no source name.

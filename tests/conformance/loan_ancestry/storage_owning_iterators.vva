@@ -1,0 +1,28 @@
+// expect: value 25
+// witness: {}
+// The iterators of a Vec, a HashMap and a VecDeque end at their last use, also
+// with references in them, and those of an array and a BTreeMap without any.
+use std::collections::{BTreeMap, HashMap, VecDeque};
+pub fn probe() -> i64 {
+    let mut row = 1i64;
+    let _vector = vec![&row].into_iter();
+    row += 1;
+    let mut map = HashMap::new();
+    map.insert(1i64, &row);
+    let _map = map.into_iter();
+    row += 1;
+    let mut deque = VecDeque::new();
+    deque.push_back(&row);
+    let _deque = deque.into_iter();
+    row += 1;
+    let mut seen = 0i64;
+    let mut kept = [1i64, 2, 3].into_iter().filter(|item| { seen += 1; *item > 1 });
+    let first = kept.next();
+    seen += row;
+    let mut ordered = BTreeMap::new();
+    ordered.insert(1i64, 2i64);
+    let mut later = ordered.into_iter().map(|entry| { row += entry.1; row });
+    let last = later.next();
+    row += 1;
+    first.unwrap() + seen + last.unwrap() + row + (if last == Some(6) { 4 } else { 0 })
+}

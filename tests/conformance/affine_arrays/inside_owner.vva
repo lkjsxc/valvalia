@@ -1,0 +1,53 @@
+// expect: value 0
+// witness: {}
+// The rest of a partly moved array is destroyed from right to left also inside a
+// struct, a tuple or a box, whose other fields keep their declaration order.
+// The order is fixed where paths meet: it holds for the branch that moves nothing too.
+use std::cell::RefCell;
+struct Note<'a>(i64, &'a RefCell<Vec<i64>>);
+impl Drop for Note<'_> { fn drop(&mut self) { self.1.borrow_mut().push(self.0); } }
+type Log = RefCell<Vec<i64>>;
+fn three(log: &Log, from: i64) -> [Note<'_>; 3] { [Note(from, log), Note(from + 1, log), Note(from + 2, log)] }
+fn read(log: &Log) -> i64 { let all = log.borrow().iter().fold(0, |sum, one| sum * 10 + *one); log.borrow_mut().clear(); all }
+struct Row<'a> { before: Note<'a>, items: [Note<'a>; 3], after: (Note<'a>, i64) }
+fn row(log: &Log) -> Row<'_> { Row { before: Note(7, log), items: three(log, 1), after: (Note(8, log), 0) } }
+fn parameter(row: Row<'_>) { let [_, middle, _] = row.items; drop(middle); }
+fn pattern(Row { items: [_, middle, _], .. }: Row<'_>) { drop(middle); }
+fn branch(log: &Log, part: bool) { let row = row(log); if part { let [_, middle, _] = row.items; drop(middle); } }
+pub fn probe() -> i64 {
+    let log = RefCell::new(Vec::new());
+    { let row = row(&log); let [_, middle, _] = row.items; drop(middle); }
+    if read(&log) != 27318 { return 1; }
+    { let pair = (three(&log, 1), Note(7, &log)); let [_, middle, _] = pair.0; drop(middle); }
+    if read(&log) != 2317 { return 2; }
+    { let boxed = Box::new(three(&log, 1)); let [_, middle, _] = *boxed; drop(middle); }
+    if read(&log) != 231 { return 3; }
+    { let rows = [(three(&log, 1), Note(7, &log)), (three(&log, 4), Note(8, &log))]; let [([_, middle, _], _), _] = rows; drop(middle); }
+    if read(&log) != 24568317 { return 4; }
+    parameter(row(&log));
+    if read(&log) != 27318 { return 5; }
+    pattern(row(&log));
+    if read(&log) != 27318 { return 6; }
+    branch(&log, true);
+    branch(&log, false);
+    if read(&log) != 2731873218 { return 7; }
+    let inside = |all: [Note<'_>; 3]| { let [_, middle, _] = all; drop(middle); };
+    inside(three(&log, 1));
+    if read(&log) != 231 { return 8; }
+    let held = row(&log);
+    let once = move || { let row = held; let [_, middle, _] = row.items; drop(middle); };
+    once();
+    if read(&log) != 27318 { return 9; }
+    { let mut row = row(&log); let [_, middle, _] = row.items; drop(middle); row.items = three(&log, 4); }
+    if read(&log) != 23174568 { return 9; }
+    match (three(&log, 1), 0) { ([_, middle, _], _) => drop(middle) }
+    if read(&log) != 231 { return 10; }
+    for turn in 0..2i64 {
+        let row = Box::new(row(&log));
+        if turn == 0 { continue; }
+        let [_, middle, _] = row.items;
+        drop(middle);
+    }
+    if read(&log) != 7123827318 { return 11; }
+    0
+}
