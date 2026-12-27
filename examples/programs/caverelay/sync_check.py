@@ -185,7 +185,8 @@ def sealed_scores(here, target, compiler, emit, engine, timeout):
         with (root / "scoring.vva").open("a") as source:
             source.write("""
 pub fn forge(game: &crate::round::Round) -> crate::confirmed::Confirmed {
-    crate::confirmed::Confirmed { score: measure(&game.log.state) }
+    crate::confirmed::Confirmed { score: measure(&game.log.state), victory: true,
+        mission: 11, orders: crate::tracks::encode(&game.log.pairs) }
 }
 """)
         proc = subprocess.run([compiler, "check", duo], text=True, capture_output=True, timeout=timeout)
@@ -230,3 +231,49 @@ def rejoin(here, target, compiler, emit, engine, timeout):
         compare(session(root, compiler, clean, engine, timeout, [REOPEN, RECEIPT, (0, "confirm")]),
                 [done, reply, "Q 0 2 5", "closed"])
         print("lost retry reply, equal twice and three divergent tracks, one energy debit")
+
+
+def award(here, target, compiler, emit, engine, timeout):
+    from season_check import decode
+
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        (root / "pack").write_text(SOURCE)
+        turn = root / "turn"
+        clean = emit(here, "duo.vva")
+        pending, done, _, old, new = states()
+        command = (0, "award 2")
+        for image, status, reason in [(old, pending, "E confirm 0 pending"),
+                                      (new, done, "E award 0 unfinished")]:
+            turn.write_text(image)
+            compare(session(root, compiler, clean, engine, timeout, [REOPEN, command]),
+                    [status, reason, "closed"])
+        initial = levels()[11][2]
+        before = trace(initial, decode("522", "000"))[0]
+        after, rows = trace(initial, decode("5226", "0000"))
+        pending = f"1 1 522 000 {before.record()} 4"
+        done = f"1 0 5226 0000 {after.record()} 5"
+        head = f"turn1 11 {len(SOURCE)}\n{SOURCE}\npending "
+        turn.write_text(head + "6 12 0 " + pending + "\n")
+        fault = fixture(here, root, emit)
+        (root / "directory").touch()
+        got = resolve(root, compiler, fault, engine, timeout, pending, "resolve 1 4 5226 0000")
+        assert got == ([], "E resolve 0 save uncertain 1 1 4\n"), got
+        visible = head + "12 12 0 " + done + "\n"
+        assert turn.read_text() == visible
+        journal = root / "journal.vva"
+        marker = 'storage::io(store.sync(), "uncertain")?;'
+        assert journal.read_text().count(marker) == 1
+        repeated = 'if store.open_regular("directory").is_ok() { Err(5i64) } else { store.sync() }'
+        journal.write_text(journal.read_text().replace(marker, marker.replace("store.sync()", repeated)))
+        refused = emit(root, "duo.vva")
+        with ExitStack() as stack:
+            proc, peers, _, _, _ = connect(stack, compiler, refused, engine, root, timeout)
+            peers[0].sendall(b"resume 11\naward 2\n")
+            out, err = proc.communicate(timeout=timeout)
+            assert not proc.returncode and out == b"E disk 0 uncertain\n" and not err, (out, err)
+            assert peers[0].recv(1) == b"" and turn.read_text() == visible
+        compare(session(root, compiler, clean, engine, timeout, [REOPEN, command]),
+                [done, "record 2 11 5226 0000 " + rows[-1], "closed"])
+        assert turn.read_text() == visible
+        print("repeated directory failure withheld status and award, sealed win after clean reopen")

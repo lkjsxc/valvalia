@@ -5,6 +5,9 @@ use crate::{journal, pack, scoring};
 
 pub sealed struct Confirmed {
     pub score: scoring::Score,
+    pub victory: bool,
+    pub mission: usize,
+    pub orders: String,
 }
 
 impl Confirmed {
@@ -13,7 +16,20 @@ impl Confirmed {
         if game.slots[0].is_some() || game.slots[1].is_some() || game.log.state.tick == 0 {
             return Err(bad("confirm", 0, "pending"));
         }
-        Ok(Confirmed { score: scoring::measure(&game.log.state) })
+        Ok(Confirmed {
+            score: scoring::measure(&game.log.state),
+            victory: game.log.state.status == crate::objectives::WON,
+            mission: id,
+            orders: crate::tracks::encode(&game.log.pairs),
+        })
+    }
+
+    // Bind the transferable orders and the awarded score to the same read.
+    pub fn award(&self, slot: usize) -> Result<String, Problem> {
+        if !self.victory {
+            return Err(bad("award", 0, "unfinished"));
+        }
+        Ok(format!("record {} {} {} {}", slot, self.mission, self.orders, self.record()))
     }
 
     pub fn record(&self) -> String {

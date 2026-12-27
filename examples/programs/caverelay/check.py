@@ -255,6 +255,7 @@ CASES = {
     34: ("spend_checks",),
     35: ("rejoin",),
     36: ("rebuild",),
+    37: ("award",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -273,14 +274,15 @@ def selection():
     legacy = """rescue follow cave campaign explanations tactics pack brand plans interruptions
         partners history audit edits challenges full_season races journal slices policies duet
         segments writers recovery exchange league brackets transfers""".split()
-    inventory = SAMPLE + tuple(legacy) + ("selection",)
-    account(inventory, selected(25, True))
+    continuation = """selection sync_errors interrupted_delivery ranked_pages roster expansion
+        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award""".split()
+    inventory = SAMPLE + tuple(legacy + continuation)
+    account(inventory, selected(37, True))
+    assert list(CASES) == list(range(1, 38))
     for stage in CASES:
-        account(SAMPLE + CASES[stage], selected(stage, False))
-        if stage > 25:
-            inventory += CASES[stage]
-        account(inventory if stage >= 25 else selected(stage-1, True) + CASES[stage],
-                selected(stage, True))
+        own = CASES[stage] if stage < 25 else (continuation[stage - 25],)
+        account(SAMPLE + own, selected(stage, False))
+        account(selected(stage-1, True) + own, selected(stage, True))
     try:
         account(inventory, [name for name in inventory if name != "journal"])
     except AssertionError:
@@ -374,6 +376,9 @@ def execute(stage, name, engine):
     elif name == "rebuild":
         from transfer_check import rebuild
         rebuild(*common, invoke)
+    elif name == "award":
+        from sync_check import award
+        award(*common)
     elif name == "selection":
         selection()
     else:

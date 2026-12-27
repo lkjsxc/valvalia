@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 36` with `--stage N`. Each stage includes the three frozen
+replace `--through 37` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 36
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 37
 done
 ```
 
@@ -657,3 +657,12 @@ for engine in interpreter native; do
   VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --stage 36
 done
 ```
+
+### Awarding a confirmed win
+
+In a durable session `award 2` gives the season record for slot 2 followed
+by Q on the same line. Forward only the five record fields to the season.
+The sealed value binds both tracks and the score to one validated read.
+Pending, empty and unfinished games cannot earn awards. Stage 37 fails
+directory sync at publication and again at reopen, checks that the peer
+receives no status or award, and reopens successfully to verify the win.

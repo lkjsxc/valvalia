@@ -122,6 +122,13 @@ fn session(
                     let old = game.log.state.tick;
                     let result = if !row.is_empty() && row[0] == "delegate" {
                         fallback::set(&mut policies, game, seat.id, &row)
+                    } else if row.len() == 2 && row[0] == "award" && lock.is_some() {
+                        let slot = number(&row, 1, 32)?;
+                        if slot == 0 {
+                            Err(bad("award", 1, "slot"))
+                        } else {
+                            confirmed::Confirmed::open(root, pack, id).and_then(|turn| turn.award(slot))
+                        }
                     } else if text == "confirm" && lock.is_some() {
                         confirmed::Confirmed::open(root, pack, id).map(|turn| turn.record())
                     } else if !row.is_empty() && row[0] == "resolve" && lock.is_some() {
