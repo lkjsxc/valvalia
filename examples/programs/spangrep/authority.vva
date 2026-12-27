@@ -18,7 +18,7 @@ impl Sink<usize> for Probe {
 }
 
 pub fn main(out: Stdout) {
-    let block = b"one".to_vec();
+    let block = b"o\0e".to_vec();
     let records = vec![Record { id: 1, start: 0, bytes: &block[..] }];
     let memory = winners::Memory { spans: Vec::new() };
     let mut sink = Probe { out, memory };

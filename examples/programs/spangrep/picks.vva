@@ -1,0 +1,86 @@
+use crate::diagnostics::{Fault, fault};
+use crate::stream::Stream;
+use crate::wire::number;
+
+// Empty is reserved for multi's implicit approval of every winner.
+pub fn read(src: &mut Stream) -> Result<Vec<usize>, Fault> {
+    let count = number(src)?;
+    if count == 0 || count > 256 { return Err(fault("picks", count)); }
+    let mut indices = Vec::new();
+    let mut prev = 0;
+    for _ in 0..count {
+        let index = number(src)?;
+        if index <= prev { return Err(fault("order", index)); }
+        indices.push(index);
+        prev = index;
+    }
+    Ok(indices)
+}
+
+pub struct Requested<'a> {
+    indices: &'a [usize],
+    next: usize,
+    seen: usize,
+}
+
+pub fn start<'a>(indices: &'a [usize]) -> Requested<'a> {
+    Requested { indices, next: 0, seen: 0 }
+}
+
+impl<'a> Requested<'a> {
+    pub fn take(&mut self) -> bool {
+        self.seen += 1;
+        if self.indices.is_empty() { return true; }
+        if self.next == self.indices.len() || self.indices[self.next] != self.seen {
+            return false;
+        }
+        self.next += 1;
+        true
+    }
+
+    pub fn finish(self) -> Result<(), Fault> {
+        if self.next == self.indices.len() { return Ok(()); }
+        Err(fault("missing", self.indices[self.next]))
+    }
+}
+
+// Page display and page approval share a half-open interval in the
+// reader's direction. Editor commands always run in source order.
+#[derive(Clone, Copy)]
+pub enum Direction {
+    Forward,
+    Reverse(usize),
+}
+
+impl Direction {
+    pub fn reflect(self, index: usize) -> usize {
+        match self {
+            Direction::Forward => index,
+            Direction::Reverse(total) => total-1-index,
+        }
+    }
+}
+
+pub struct Page {
+    pub direction: Direction,
+    pub skip: usize,
+    pub stop: usize,
+}
+
+impl Page {
+    pub fn contains(&self, index: usize) -> bool {
+        let ordinal = self.direction.reflect(index);
+        self.skip <= ordinal && ordinal < self.stop
+    }
+}
+
+pub fn page(src: &mut Stream, total: usize) -> Result<Page, Fault> {
+    let reverse = number(src)?;
+    let skip = number(src)?;
+    let count = number(src)?;
+    if reverse > 1 || skip > total || count > 16385 {
+        return Err(fault("page", skip));
+    }
+    let direction = if reverse == 1 { Direction::Reverse(total) } else { Direction::Forward };
+    Ok(Page { direction, skip, stop: (skip+count).min(total) })
+}

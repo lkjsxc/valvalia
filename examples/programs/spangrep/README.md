@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 26
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 41
 done
 ```
 
@@ -134,7 +134,9 @@ absolute entry path and source digest. Run one check at a time.
 For the shared grammar it runs C-locale `grep -aEnbo` and `grep -aEn`
 independently and splices replacements from reported offsets. The
 [pattern list](patterns.txt) is tested against all 31 lines of length
-zero through four over a and b. Each stage includes the previous stages.
+zero through four over a and b. Use `--through N` for all stages up to N. Use `--stage N` for only N plus
+the frozen checks expr.0 (aa), expr.11 (empty input) and expr.16 (bad range).
+Stage 27 checks exact case IDs and rejects a missing boundary case.
 
 | Through | Added checks |
 | --- | --- |
@@ -164,6 +166,21 @@ zero through four over a and b. Each stage includes the previous stages.
 | 24 | Piece Text undo, redo and revision refusal |
 | 25 | Reverse cursors and bounded match retention |
 | 26 | Resumable ordered union against separate searches |
+| 27 | Focused and full inventories with a missing-case control |
+| 28 | Restart inside a record with active states and captures |
+| 29 | Winner identity, forward and reverse cuts and the lost-ID mutant |
+| 30 | Direct slice array, NUL and authority |
+| 31 | One generic selection library with Piece Text |
+| 32 | Stored file priority closures |
+| 33 | Stored borrowed iterators and exhaustion |
+| 34 | Pattern and checkpoint errors in review |
+| 35 | Shared record groups, context and native task observation |
+| 36 | Foreign token construction and fresh bytes |
+| 37 | Static and dynamic span contracts |
+| 38 | Retained editor histories and stale second version |
+| 39 | Interrupted review, reordered plans and prefix revalidation |
+| 40 | Selected winner ordinals and zero-width edits |
+| 41 | Approve directional pages after reopening a review |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -592,3 +609,147 @@ between different expressions. Each expression still chooses nonoverlapping
 spans. Sort by start, decreasing end and increasing ID. This mode retains
 up to 16 match streams for one line, revalidates selected files after each
 pause and reports total forward work with D. It emits no edits.
+
+## In-record checkpoints
+
+With the same checkpoint command, use flag 2 (3 with barriers) and a fresh
+state directory. The count now buys byte transitions, up to 262144 per call.
+Zero replays. SG4 keeps the ordered active instructions, candidate, next
+byte and best nonempty end inside the current record. Capture expressions
+are enabled. Participating groups follow each M as G:id:start:end. Offset
+stays at the record start while paused. Generation stops at 9999999999.
+Use smaller pages if the reply exceeds 1 MiB. Trust state contents and
+keep the same build. Publication and recovery assumptions are as for SG2.
+
+## Winner pages
+
+Run the [two-direction example](pages.txt) from the repository root.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/search.vva" --engine native --grant input --grant out --grant threads=1 <"$p/pages.txt"
+```
+
+The search entry takes pages, the capture declarations (cache and chunk
+fields validated but unused), and one blob of up to 16384 ASCII bytes
+without LF. Follow with a request count (0–1024) and triples of direction
+(0 forward or 1 reverse), skipped winners and requested count (0–16385).
+All numbers use decimal lines. Search each expression as for union, also
+keeping empty matches and advancing one byte after each. Use earliest
+start, longest span, then lowest ID. Skip overlaps and ties at an empty
+winner. Reverse these same winners for backward requests. The table lives
+for this session. One million transitions total are available before
+E:work:id. E:page reports an invalid skip or request.
+
+M:id:start:end precedes each hit. Participating captures use G:id:start:end:
+then a blob. R: and a blob give the expansion. P:next:total ends each page.
+Use next as the next skip in the same direction. A terminal empty hit counts.
+
+The framed entry borrows exactly two slices in a fixed array. Checkpoint
+30 tries all cuts of a three-byte record containing NUL. The collector
+keeps Record in its method argument and an empty authority ceiling.
+Removing the abstract promise or writing through a helper fails the check.
+Unequal byte-string branches in editor.vva still need explicit slice views.
+
+## Shared selection
+
+Replace pages with select and omit page requests for W and S rows
+(tag, rule ID, start and end separated by colons). Winners precede
+skipped candidates. [Selection](selection.vva) accepts candidates sorted
+by increasing start, then preferred order. Adjacent ranges can win.
+An insertion excludes the same start. Run `--stage 31` on each engine
+to extract Piece Text 39e9c47352ddeb30a131479a9ec8779124b307f6 with LICENSE
+and NOTICE and build the [adapter](peer/adapter.vva) under its module root.
+It reads a record then ID-prefixed edit commands on stdin, applies the
+selected edits with Piece Text and writes decisions and exported hex to
+stdout. This test entry assumes well-formed ordered fixtures. The older
+Piece Text pin remains in use for the original script checks.
+
+The rank operation replaces the page requests with two filters as for
+filter, then a path count (0–128) and LF-terminated paths up to 256 bytes.
+It tests the same record at each path. L rows prefer lower IDs and H rows
+prefer higher IDs on equal spans. D ends a path. The stored closures own
+the parsed file rules and the tie direction. No file grant is needed.
+
+Use scan with a step count (0–32774) and one direction per step instead
+of page requests. Two independent iterators borrow the winners. Each
+step returns M:id:start:end or D on exhaustion. A zero-width winner
+consumes one step even at the end of an empty record.
+
+## Record review
+
+Search mode offer reads a blob of capture declarations (without mode,
+at most 20000 bytes), then 1–4 documents. Supply the count then each
+positive increasing ID, version and single-record blob. V: and a private
+SG5 blob bind exact declarations, canonical decimal document fields, all
+source bytes and the batch blob. Mode verify takes the same fields then
+the returned blob. Exact agreement releases the batch. B:id:version:count
+introduces each document's M, G and R rows. Limit 64 edits per document,
+1 MiB of rows and 1200000 token bytes. Errors emit only E:reason:rule:offset.
+Pattern IDs start at one. Other faults use rule zero. A stale offset is the
+first differing byte of the token. This protocol assumes trusted callers.
+
+Search mode groups takes capture declarations and a blob of up to 65536
+ASCII bytes split at LF. Each half of the record table gets one million
+transitions. Workers share the input and patterns and update separate
+output slices. The parent merges touching one-line context bands.
+C:first:end gives a zero-based half-open row interval. L:index:base:hits
+precedes the row and LF, then its M, G and R rows with record-local offsets.
+Checkpoint 35 checks grants threads=1 and threads=2 and uses Linux procfs
+to observe a second task in the private width-two native executable.
+The runtime can fall back to serial scheduling. No speedup is assumed.
+
+Mode release takes verify's fields followed by the freshly read document
+count and heads (ID, version and blob for each). The script writer receives
+a [sealed token](proposal.vva) only after exact review comparison. Its apply
+method consumes the token and compares all versions and bytes before
+returning any batch. A stale second document gives E:fresh:0:2 for ID 2.
+The caller supplies fresh reads and keeps source data stable through use.
+
+Selection computes width under a begin ≤ end precondition and a result
+equal to end minus begin postcondition. This determines whether to advance
+past an empty winner. Stage 37 checks a statically reversed call and both
+dynamic failure sites in scratch. Reversed spans supplied to the selection
+library itself are skipped before the width call.
+
+Mode multi takes the same fields as release and emits one Piece Text
+multi command including exact document versions. Edited records exclude
+CR so byte offsets are UTF-16 columns on line zero. Insertions must be
+ASCII and the command fits in 1 MiB. Omit documents without hits and
+reject an empty command. The editor enforces its own budgets. Stage 38
+opens two buffers at the shared pin, builds revisions 1 and 2, and checks
+both family histories after success and after a later version conflict.
+Keep the workspace stable between review and use. The editor checks
+versions in that workspace. There is no disk transaction.
+
+Use pause on offer fields with at least two documents and a first document
+with winners. K: carries a private SG6 blob after rendering those winners.
+In a new process retry takes the offer fields followed by that blob. It
+compares the complete plan and all heads, retains the first document's
+rows and scans the rest. Reordering two tied patterns makes the checkpoint
+stale. Keep the blob intact. A damaged prefix can alter the returned V:
+offer, which verify, release and multi independently regenerate before
+acceptance. This is a caller-managed stop between documents. The separate
+SG4 walk tests interruption around a filesystem rename.
+
+Mode picked inserts a count (1–256) and strictly increasing one-based
+winner ordinals between the original heads and the SG5 blob in multi.
+Count across documents in review order. A borrowed cursor consumes
+the list as each winner is rendered. Omitted winners stay in the review
+and never promote overlapping candidates. All heads still need fresh
+comparison. Duplicate, decreasing or missing ordinals reject the command.
+Stage 40 applies a zero-width insertion in one buffer and a selected
+capture replacement in the other.
+
+Mode pagepick takes one pages triple per document in place of the
+picked list. Each triple addresses that document alone. Counts stop at
+the last available winner. The editor always gets changes in source
+order, even for a reverse page. The [example](pagepick.txt) omits the
+last empty match in the first buffer and keeps the middle winner in the
+second. Stage 41 checks the fixture against a pause and retry and runs
+the resulting command in Piece Text.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/search.vva" --engine native --grant input --grant out --grant threads=1 <"$p/pagepick.txt"
+```

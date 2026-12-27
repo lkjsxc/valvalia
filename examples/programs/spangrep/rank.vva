@@ -1,0 +1,57 @@
+use crate::diagnostics::{Fault, fault};
+use crate::paths::{self, Filter};
+use crate::stream::Stream;
+use crate::winners::Range;
+use crate::wire::number;
+
+fn priority(files: Filter, high_first: bool) -> Box<dyn Fn(&[u8], usize) -> usize> {
+    Box::new(move |path, id| {
+        if !files.accepts(path) { 0 }
+        else if high_first { 17 - id }
+        else { id }
+    })
+}
+
+struct RankedPlan<'a> {
+    ordered: &'a [Range],
+    rank: Box<dyn Fn(&[u8], usize) -> usize>,
+}
+
+impl<'a> RankedPlan<'a> {
+    fn winners(&self, path: &[u8]) -> Vec<Range> {
+        let mut items = Vec::new();
+        let mut i = 0;
+        while i < self.ordered.len() {
+            let hit = self.ordered[i];
+            let mut j = i + 1;
+            while j < self.ordered.len() && self.ordered[j].start == hit.start
+                && self.ordered[j].end == hit.end { j += 1; }
+            let mut best = 17;
+            let mut winner = hit;
+            for k in i..j {
+                let rank = (self.rank)(path, self.ordered[k].id);
+                if rank != 0 && rank < best {
+                    best = rank;
+                    winner = self.ordered[k];
+                }
+            }
+            if best != 17 { items.push(winner); }
+            i = j;
+        }
+        crate::selection::select(items).winners
+    }
+}
+
+pub fn run(all: &[Range], src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
+    let low = RankedPlan { ordered: all, rank: priority(paths::read(src)?, false) };
+    let high = RankedPlan { ordered: all, rank: priority(paths::read(src)?, true) };
+    let count = number(src)?;
+    if count > 128 { return Err(fault("paths", count)); }
+    for _ in 0..count {
+        let path = crate::cursor::field(src, 256)?;
+        crate::show(out, "L", &low.winners(&path));
+        crate::show(out, "H", &high.winners(&path));
+        out.write(b"D\n");
+    }
+    Ok(())
+}

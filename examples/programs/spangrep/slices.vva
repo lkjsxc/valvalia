@@ -25,15 +25,8 @@ impl<'a> Cursor<u8> for Slice<'a> {
 // The frame driver can force a boundary independently of kernel read sizes.
 // An empty piece, even the first one, is never an end-of-log event.
 pub struct Pieces<'a> {
-    pieces: Vec<Slice<'a>>,
-    index: usize,
-}
-
-pub fn split<'a>(bytes: &'a [u8], cut: usize) -> Pieces<'a> {
-    let mut pieces = Vec::new();
-    pieces.push(cursor(&bytes[..cut]));
-    pieces.push(cursor(&bytes[cut..]));
-    Pieces { pieces, index: 0 }
+    pub pieces: [Slice<'a>; 2],
+    pub index: usize,
 }
 
 impl<'a> Cursor<u8> for Pieces<'a> {

@@ -1,6 +1,11 @@
-// Checkpoints commit at whole record boundaries. The last answer stays
+// SG2 commits at record boundaries and SG4 at byte pauses. The last answer stays
 // available to a returning reader even if delivery died after rename.
 mod analysis;
+mod frontier;
+mod history;
+mod lines;
+mod collector;
+mod winners;
 mod classes;
 mod cursor;
 mod diagnostics;
@@ -76,8 +81,10 @@ fn run(
 ) -> Result<(), Fault> {
     let expected = wire::number(src)?;
     let count = wire::number(src)?;
-    let manual = wire::number(src)?;
-    if count > 262144 || manual > 1 {
+    let flags = wire::number(src)?;
+    let sliced = flags >= 2;
+    let manual = flags % 2;
+    if count > 262144 || flags > 3 {
         return Err(fault("request", 0));
     }
     let lock = journal::open_lock(state)?;
@@ -92,17 +99,23 @@ fn run(
     if raw.next_byte()?.is_some() {
         return Err(fault("pattern-file", 1));
     }
-    let machine = graph::compile(&pattern)?;
+    let machine = graph::build_machine(&pattern, sliced)?;
     let held = snapshot::hold(root, &paths::all())?;
     let key = wire::identity(&spec, &held);
-    let mut current = journal::load(state, &key, &held)?;
+    let mut current = journal::load(state, &key, &held, sliced)?;
     if expected != current.position.generation {
         return Err(fault("generation", current.position.generation));
     }
     if count > 0 && current.position.file < held.files.len() {
-        current.reply = scan(&held, &machine, &mut current.position, count)?;
+        if expected == 9999999999usize { return Err(fault("generation", expected)); }
+        let reply = if sliced {
+            frontier::page(&held, &machine, &mut current, count)?
+        } else {
+            scan(&held, &machine, &mut current.position, count)?
+        };
+        current.reply = reply;
         current.position.generation += 1;
-        journal::publish(state, &current, &key, manual, src, out)?;
+        journal::publish(state, &current, &key, manual, src, out, sliced)?;
     }
     let p = &current.position;
     out.write(format!("C:{}:{}:{}:{}\n", p.generation, p.file, p.offset, p.work).as_bytes());

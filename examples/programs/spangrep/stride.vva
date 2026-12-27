@@ -34,11 +34,19 @@ pub fn begin(machine: &Machine) -> Runner {
 impl Runner {
     #[authority()]
     pub fn advance<W: crate::windows::View>(&mut self, m: &Machine, text: &W, left: &mut usize) -> Event {
+        self.next_match(m, text, left, false)
+    }
+
+    #[authority()]
+    pub fn next_match<W: crate::windows::View>(
+        &mut self, m: &Machine, text: &W, left: &mut usize, empty: bool,
+    ) -> Event {
         while self.start + m.facts.minimum <= text.len() {
             if !self.ready {
                 self.pos = self.start;
                 self.best = None;
                 self.closure.start(m, self.pos == 0, self.pos == text.len(), &mut self.current);
+                if empty && self.current.accepting { self.best = Some(self.pos); }
                 self.ready = true;
             }
             while self.pos < text.len() && !self.current.active.is_empty() {
@@ -57,11 +65,36 @@ impl Runner {
             self.ready = false;
             if let Some(end) = self.best {
                 let start = self.start;
-                self.start = end;
+                self.start = end.max(start+1);
                 return Event::Hit(start, end);
             }
             self.start += 1;
         }
         Event::Done
+    }
+}
+
+// Only a paused runner may cross processes. At that point scratch marks
+// are clear and acceptance has already been folded into best.
+impl Runner {
+    pub fn freeze(&self) -> Vec<u8> {
+        let best = self.best.unwrap_or(0);
+        let mut saved = format!("{}\n{}\n{}\n{}\n", self.start, self.pos, best, self.current.active.len()).as_bytes().to_vec();
+        for id in &self.current.active {
+            saved.extend_from_slice(format!("{}\n", id).as_bytes());
+        }
+        saved
+    }
+
+    pub fn resume(
+        &mut self, start: usize, pos: usize, best: usize, active: Vec<usize>,
+    ) {
+        self.start = start;
+        self.pos = pos;
+        self.ready = true;
+        if best > 0 {
+            self.best = Some(best);
+        }
+        self.current.active = active;
     }
 }

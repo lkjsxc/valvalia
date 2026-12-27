@@ -1,5 +1,6 @@
 """Independent span and line selection checks. Run from the repository root."""
 import argparse
+import re
 import hashlib
 import itertools
 import os
@@ -76,6 +77,16 @@ def compare(case, actual, expected):
 
 
 def fixtures(stage):
+    if stage == 1:
+        yield from basic()
+        return
+    if stage == 8:
+        yield from classes()
+        return
+    yield from extended_patterns()
+
+
+def basic():
     log = (HERE / "demo.log").read_bytes()
     for p in (b"aa", b"[a-z][0-9]", b".:", b"[^ab]", b"[-a]", b"[]a]",
               rb"\.", rb"\[a\]", rb"\\", b"no such string", b""):
@@ -87,8 +98,8 @@ def fixtures(stage):
                      (b"a\t", b"printable:1"), (b"a" * 257, b"pattern:256")]:
         yield p, b"ignored\n", b"E:" + error + b"\n"
 
-    if stage < 2:
-        return
+
+def extended_patterns():
     corpus = b"".join(bytes(row) + b"\n" for n in range(5)
                       for row in itertools.product(b"ab", repeat=n))
     patterns = (HERE / "patterns.txt").read_bytes().splitlines()
@@ -114,21 +125,21 @@ def fixtures(stage):
         yield p, b"ignored\n", b"E:" + error + b"\n"
 
 
-    if stage >= 8:
-        alphabet = bytes(range(128))
-        for name in b"alnum alpha blank cntrl digit graph lower print punct space upper xdigit".split():
-            p = b"[[:" + name + b":]]+"
-            yield p, alphabet, report(p, alphabet)
-        for p in (b"a{1,}", b"a{2}", b"[[:digit:]]", b"[^[:space:]x]+", b"[-[:alnum:]_]+",
-                  b"^([[:alpha:]]{2,})$", b"a{0}", b"a{0,}", b"(a?){3,}", b"(ab){2,}$",
-                  b"x{16}", b"([[:digit:]]?){0,}", rb"\{2\}"):
-            data = b"\naa\nx\nababab\nABC\na12\n :-_\t\n{2}\n" + b"x" * 16
-            yield p, data, report(p, data)
-        for p, error in [(b"[[:word:]]", b"class-name:3"), (b"x[[:digit]", b"class-end:2"),
-                         (b"[[:alnum:]-a]", b"class:10"), (b"[a-[:digit:]]", b"range:2"),
-                         (b"ab{17}", b"bound:3"), (b"a{,}", b"number:2"),
-                         (b"((a{16}){16}){8,}", b"states:13")]:
-            yield p, b"", b"E:" + error + b"\n"
+def classes():
+    alphabet = bytes(range(128))
+    for name in b"alnum alpha blank cntrl digit graph lower print punct space upper xdigit".split():
+        p = b"[[:" + name + b":]]+"
+        yield p, alphabet, report(p, alphabet)
+    for p in (b"a{1,}", b"a{2}", b"[[:digit:]]", b"[^[:space:]x]+", b"[-[:alnum:]_]+",
+              b"^([[:alpha:]]{2,})$", b"a{0}", b"a{0,}", b"(a?){3,}", b"(ab){2,}$",
+              b"x{16}", b"([[:digit:]]?){0,}", rb"\{2\}"):
+        data = b"\naa\nx\nababab\nABC\na12\n :-_\t\n{2}\n" + b"x" * 16
+        yield p, data, report(p, data)
+    for p, error in [(b"[[:word:]]", b"class-name:3"), (b"x[[:digit]", b"class-end:2"),
+                     (b"[[:alnum:]-a]", b"class:10"), (b"[a-[:digit:]]", b"range:2"),
+                     (b"ab{17}", b"bound:3"), (b"a{,}", b"number:2"),
+                     (b"((a{16}){16}){8,}", b"states:13")]:
+        yield p, b"", b"E:" + error + b"\n"
 
 
 def mutation(engine, ir):
@@ -1362,154 +1373,723 @@ def resumed_union(ir, engine):
         compare("late zero", run(b"1\n0\n"), b"F:1:a\nP:0:1:1:0:1:1\nE:work:0\n")
 
 
+def restart_frontier(_, engine):
+    ir = emit(HERE, "checkpoint", "checkpoint.vva")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root, config, state = [Path(tmp)/n for n in ("root", "config", "state")]
+        for folder in (root, config, state):
+            folder.mkdir()
+        populate(root, {"a": b"aaax\n", "z": b"aa"})
+        cmd = [COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out",
+               "--grant", f"root={root}", "--grant", f"state={state}", "--grant", f"config={config}"]
+
+        def step(g, count):
+            return invoke(cmd, b"%d\n%d\n2\n" % (g, count)).stdout
+
+        live = state/"scan"
+        for pattern in (b"((a|aa)*)(a?)", b"((aa|a)*)(a?)"):
+            populate(config, {"pattern": pattern+b"\n"})
+            full = step(0, 99)
+            header, answer = full.split(b"\n", 1)
+            wanted = b""
+            for i, size in enumerate((3, 2)):
+                wanted += b"M:%d:0:%d\n" % (i, size)
+                for gid, (a, b) in enumerate(capture_answer(pattern, b"a"*size), 1):
+                    wanted += b"G:%d:%d:%d\n" % (gid, a, b)
+            compare("uninterrupted", answer, wanted)
+            live.unlink()
+            rows = b""
+            work = int(header.split(b":")[-1])
+            for g in range(work):
+                page = step(g, 1)
+                h, part = page.split(b"\n", 1)
+                assert int(h.split(b":")[-1]) == g+1
+                rows += part
+                if g == 0:
+                    old = live.read_bytes()
+                    (root/"z").write_bytes(b"ab")
+                    compare("later file", step(1, 1), b"E:stale:1\n")
+                    (root/"z").write_bytes(b"aa")
+                    for stop in (b"synced\n", b"renamed\n"):
+                        live.write_bytes(old)
+                        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                            try:
+                                proc.stdin.write(b"1\n1\n3\n")
+                                for phase in (b"locked\n", b"written\n", b"synced\n", b"renamed\n"):
+                                    proc.stdin.flush()
+                                    compare("phase", read_exact(proc.stdout, len(phase)), phase)
+                                    if phase == stop:
+                                        break
+                                    proc.stdin.write(b"go\n")
+                            finally:
+                                proc.kill()
+                                proc.wait(timeout=30)
+                        seen = 1 if stop == b"synced\n" else 2
+                        compare("visible", step(seen, 0), b"C:%d:0:0:%d\n" % (seen, seen))
+                        tail = step(seen, 99)
+                        compare("resumed after kill", tail.split(b"\n", 1)[1], answer)
+                        assert tail.split(b"\n", 1)[0].endswith(b":2:0:%d" % work)
+                    live.write_bytes(old)
+            compare("all pages", rows, answer)
+            live.unlink()
+
+
+def search(ir, engine, data, width=1):
+    return execute(ir, engine, data, width)
+
+
+def matches(rules, line):
+    # Shared subset: one record, greedy atoms and captures, no competing
+    # alternatives within a pattern. Empty matches advance by one byte.
+    found = []
+    for ident, (_, pattern, repl) in enumerate(rules, 1):
+        pos = 0
+        while pos <= len(line):
+            hit = re.compile(pattern).search(line, pos)
+            if not hit:
+                break
+            a, b = hit.span()
+            found.append((a, -b, ident, hit, repl))
+            pos = max(a+1, b)
+    return sorted(found)
+
+
+def priority(found):
+    cursor = 0
+    for item in found:
+        a, neg, *_ = item
+        if a >= cursor:
+            yield item
+            cursor = max(a+1, -neg)
+
+
+def match_row(item):
+    a, neg, ident, hit, repl = item
+    row = b"M:%d:%d:%d\n" % (ident, a, -neg)
+    for i, value in enumerate(hit.groups(), 1):
+        if value is not None:
+            row += b"G:%d:%d:%d:" % ((i,) + hit.span(i)) + blob(value)
+    return row + b"R:" + blob(hit.expand(repl))
+
+
+GROUP_TIE = [(b"left", b"(a)b", rb"<\1>"), (b"right", b"a(b)", rb"<\1>")]
+
+
+def winning_pages(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = GROUP_TIE + [(b"short", b"(a)", rb"\1"), (b"zero", b"()", b"!")]
+    for data in (b"abxaba", b"", b"ab\x00ab"):
+        hits = [match_row(item) for item in priority(matches(rules, data))]
+        n = len(hits)
+        requests = []
+        expected = b""
+        for rev, rows in enumerate((hits, hits[::-1])):
+            for cut in range(n+1):
+                for start, stop in [(0, cut), (cut, n)]:
+                    requests.append(b"%d\n%d\n%d\n" % (rev, start, stop-start))
+                    expected += b"".join(rows[start:stop]) + b"P:%d:%d\n" % (stop, n)
+        frame = pattern_file(rules, mode=b"pages") + blob(data)
+        compare("every cutoff", search(ir, engine, frame + b"%d\n" % len(requests)
+                                        + b"".join(requests)), expected)
+    scratch = BUILD / "lost-id"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch/path.name)
+    path = scratch/"search.vva"
+    source = path.read_text()
+    site = "let hit = hits[index];"
+    assert source.count(site) == 1
+    path.write_text(source.replace(site, "let mut hit = hits[index]; if skip > 0 { hit.id = plan.rules.len(); }"))
+    mutant = emit(scratch, "lost-id", "search.vva")
+    for rules in (GROUP_TIE, GROUP_TIE[:1]):
+        data = b"abab"
+        request = pattern_file(rules, mode=b"pages") + blob(data) + b"2\n0\n0\n1\n0\n1\n1\n"
+        rows = matches(rules, data)
+        first, last = map(match_row, priority(rows))
+        prefix = first + b"P:1:2\n"
+        want = prefix + last + b"P:2:2\n"
+        compare("stored ID", search(ir, engine, request), want)
+        wrong = search(mutant, engine, request)
+        if len(rules) == 1:
+            compare("single", wrong, want)
+        else:
+            compare("lost identity", wrong, prefix + match_row(rows[-1]) + b"P:2:2\n")
+            assert wrong != want and b"<b>" in wrong and b"<a>" in last
+
+
+def direct_records(_, engine):
+    authority(engine)
+    ir = emit(HERE, "main")
+    data = b"a\x00b"
+    framed_check(ir, engine, [ (frame(b"extract", b"a.b", data, i), data+b"\n")
+                               for i in range(len(data)+1)])
+    root = BUILD / "abstract"
+    root.mkdir(exist_ok=True)
+    for name in ("winners.vva", "authority.vva"):
+        shutil.copyfile(HERE/name, root/name)
+    text = (HERE/"collector.vva").read_text()
+    assert text.count("    #[authority()]") == 1
+    (root/"collector.vva").write_text(text.replace("    #[authority()]\n", ""))
+    refusal = invoke([COMPILER, "check", root/"authority.vva"], codes=(1,)).stderr
+    assert b"collector.vva:13:1: E_AUTHORITY" in refusal and b"abstract callee" in refusal, refusal
+
+
+PIECE = "39e9c47352ddeb30a131479a9ec8779124b307f6"
+
+
+def piece_root():
+    work = BUILD / ("peer-" + PIECE)
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    source = "examples/programs/piecetext"
+    data = invoke(["git", "archive", PIECE, source, "LICENSE", "NOTICE"]).stdout
+    invoke(["tar", "-xf", "-", "-C", work], data)
+    return work / source
+
+
+def shared_selection(_, engine):
+    root = piece_root()
+    lib = HERE / "selection.vva"
+    shutil.copyfile(lib, root/lib.name)
+    compare("same library", (root/lib.name).read_bytes(), lib.read_bytes())
+    modules = (root/"main.vva").read_text().split("pub fn main(")[0]
+    (root/"adapter.vva").write_text(modules + (HERE/"peer"/"adapter.vva").read_text())
+    other = emit(root, "adapter", "adapter.vva")
+    ir = emit(HERE, "search", "search.vva")
+    rules = [(b"pair", b"ab", b"X"), (b"first", b"a", b"A"), (b"second", b"b", b"B"),
+             (b"empty", b"()", b"!"), (b"duplicate", b"()", b"?")]
+    data = b"ababx"
+    all_hits = matches(rules, data)
+    wins = list(priority(all_hits))
+    skipped = [x for x in all_hits if x not in wins]
+    result = data
+    for start, neg, _, hit, repl in reversed(wins):
+        result = result[:start]+hit.expand(repl)+result[-neg:]
+    expected = b"".join(tag+b":%d:%d:%d\n" % (i, a, -neg)
+                        for tag, seq in [(b"W", wins), (b"S", skipped)]
+                        for a, neg, i, _, _ in seq)
+    compare("search winners", search(ir, engine, pattern_file(rules, mode=b"select")+blob(data)), expected)
+    request = data + b"\n" + b"".join(b"%d edit %d %d %s\n" % (i, a, -neg, xhex(hit.expand(repl)))
+                                    for a, neg, i, hit, repl in all_hits)
+    actual = invoke([COMPILER, "run", other, "--engine", engine, "--grant", "input",
+                     "--grant", "out"], request).stdout
+    compare("editor winners and bytes", actual, expected+xhex(result))
+
+
+def stored_priority(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    data = b"abab"
+    req = pattern_file(GROUP_TIE, mode=b"rank") + blob(data)
+    req += b"1\n*.log\n0\n0\n1\nold*\n5\na.log\nold.log\nx\nold\na.log\n"
+    low = b"L:1:0:2\nL:1:2:4\n"
+    high = b"H:2:0:2\nH:2:2:4\n"
+    want = b"".join(x+b"D\n" for x in (low+high, low, high, b"", low+high))
+    compare("interleaved owned priorities", search(ir, engine, req), want)
+
+
+def held_iterators(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    for rules, data in [([(b"empty", b"()", b""), (b"byte", b"(a)", b"X")], b"za"),
+                        (GROUP_TIE, b""), ([(b"empty", b"()", b"")], b"")]:
+        rows = [b"M:%d:%d:%d\n" % (i, a, -neg)
+                for a, neg, i, *_ in priority(matches(rules, data))]
+        n = len(rows)+2
+        expected = b"".join(a+b for a, b in zip(rows+[b"D\n"]*2, rows[::-1]+[b"D\n"]*2))
+        request = pattern_file(rules, mode=b"scan")+blob(data)+b"%d\n" % (n*2)+b"0\n1\n"*n
+        compare("stored cursors and repeated exhaustion", search(ir, engine, request), expected)
+
+
+def documents(docs):
+    return b"%d\n" % len(docs) + b"".join(b"%d\n%d\n" % (i, v)+blob(data) for i, v, data in docs)
+
+
+def offer(rules, docs):
+    spec = pattern_file(rules).split(b"\n", 1)[1]
+    fields = blob(spec)+documents(docs)
+    batch = b""
+    for i, version, data in docs:
+        hits = list(priority(matches(rules, data)))
+        batch += b"B:%d:%d:%d\n" % (i, version, len(hits)) + b"".join(map(match_row, hits))
+    token = b"SG5\n" + fields + blob(batch)
+    return fields, token, batch
+
+
+HEADS = [(1, 1, b"abx"), (2, 2, b"zab")]
+
+
+def review_errors(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    fields, token, batch = offer(GROUP_TIE, HEADS)
+    run = lambda request: search(ir, engine, request)
+    compare("review", run(b"offer\n"+fields), b"V:"+blob(token))
+    compare("exact", run(b"verify\n"+fields+blob(token)), batch)
+    bad = GROUP_TIE + [(b"late", b"ab[", b"")]
+    request = blob(pattern_file(bad).split(b"\n", 1)[1])+documents(HEADS)
+    compare("third pattern", run(b"verify\n"+request+blob(token)), b"E:bracket:3:2\n")
+    for at in (0, token.index(b"zab")+1, len(token)-1, len(token)):
+        wrong = token[:at]+b"?"+token[at+1:]
+        compare("checkpoint byte", run(b"verify\n"+fields+blob(wrong)), b"E:stale:0:%d\n" % at)
+    compare("bad last document", run(b"verify\n"+fields[:-1]+b"\xff"+blob(token)), b"E:record:0:2\n")
+
+
+def grouped_answer(rules, data):
+    lines = data.split(b"\n")
+    if not lines[-1]:
+        lines.pop()
+    hits = [list(priority(matches(rules, line))) for line in lines]
+    covered = {j for i, group in enumerate(hits) if group
+               for j in range(max(0, i-1), min(len(lines), i+2))}
+    result = b""
+    for _, run in itertools.groupby(enumerate(sorted(covered)), lambda pair: pair[0]-pair[1]):
+        indices = [i for _, i in run]
+        result += b"C:%d:%d\n" % (indices[0], indices[-1]+1)
+        for i in indices:
+            offset = sum(len(line)+1 for line in lines[:i])
+            result += b"L:%d:%d:%d\n" % (i, offset, len(hits[i])) + lines[i]+b"\n"
+            result += b"".join(map(match_row, hits[i]))
+    return result
+
+
+def shared_groups(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = GROUP_TIE + [(b"one", b"(x+)", rb"\1")]
+    header = pattern_file(rules, mode=b"groups")
+    for data in (b"ab\n-\n-\n-\nabx\nxxab\n-\n-\n-\nab", b"", b"ab\n\nx", b"ab"):
+        want = grouped_answer(rules, data)
+        for width in (1, 2):
+            compare(("seam", width), search(ir, engine, header+blob(data), width), want)
+    scratch = BUILD/"overlap"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch/path.name)
+    path = scratch/"groups.vva"
+    good = path.read_text()
+    assert good.count("fill(text, rules, right)") == 1
+    path.write_text(good.replace("fill(text, rules, right)", "fill(text, rules, left)"))
+    refused = invoke([COMPILER, "check", scratch/"search.vva"], codes=(1,)).stderr
+    assert b"groups.vva:27:27: E_BORROW left.* conflicts with exclusive borrow" in refused, refused
+    if engine == "native":
+        binary = BUILD/"observed"
+        invoke([COMPILER, "build", ir, "-o", binary, "--grant", "input", "--grant", "out",
+                "--grant", "threads=2"])
+        data = (b"-"*8000+b"\n")*3+b"ab\nab\n"+(b"-"*8000+b"\n")*3
+        want = grouped_answer(rules, data)
+        with tempfile.TemporaryFile(dir=BUILD) as source, tempfile.TemporaryFile(dir=BUILD) as sink:
+            source.write(header+blob(data))
+            source.seek(0)
+            with subprocess.Popen([binary], stdin=source, stdout=sink) as proc:
+                deadline = time.monotonic()+40
+                peak = 0
+                try:
+                    while proc.poll() is None:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("observing native child")
+                        peak = max(peak, len(os.listdir(f"/proc/{proc.pid}/task")))
+                        time.sleep(0.0005)
+                    assert proc.returncode == 0
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+            sink.seek(0)
+            compare("observed scan", sink.read(), want)
+            print("native child", proc.pid, "peak tasks", peak)
+            assert peak >= 2, "no second task observed"
+
+
+def sealed_review(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    fields, token, batch = offer(GROUP_TIE, HEADS)
+    request = b"release\n"+fields+blob(token)
+    compare("member", search(ir, engine, request+documents(HEADS)), batch)
+    for version, data in [(3, b"zab"), (2, b"zax")]:
+        fresh = [HEADS[0], (2, version, data)]
+        compare("changed head", search(ir, engine, request+documents(fresh)), b"E:fresh:0:2\n")
+    root = BUILD / "forge"
+    root.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, root/path.name)
+    path = root/"script.vva"
+    twin = path.read_text()
+    assert twin.count("    token.apply(") == 1
+    fake = "    let token = Token { heads: vec![crate::proposal::Head { id: 1, version: 99, text: Vec::new() }], batch: Vec::new() };\n"
+    path.write_text(twin.replace("    token.apply(", fake+"    token.apply("))
+    refusal = invoke([COMPILER, "check", root/"search.vva"], codes=(1,)).stderr
+    assert b"script.vva:6:17: E_SEAL only the defining unit" in refusal, refusal
+    assert b"declared member of proposal::Token in script::release" in refusal, refusal
+
+
+def span_contracts(_, engine):
+    root = BUILD/"clauses"
+    root.mkdir(exist_ok=True)
+    path = root/"selection.vva"
+    source = (HERE/path.name).read_text()
+    path.write_text(source)
+    for name in ("static.vva", "dynamic.vva"):
+        shutil.copyfile(HERE/"controls"/name, root/name)
+    fixed = root/"static.vva"
+    refusal = invoke([COMPILER, "check", fixed], codes=(1,)).stderr
+    assert b"static.vva:3:5: E_CONTRACT cannot prove precondition of `selection::width`: arg0 <= arg1" in refusal, refusal
+    assert b"selection.vva:1:1)" in refusal, refusal
+    fixed.write_text(fixed.read_text().replace("3, 2", "2, 3"))
+    compare("ordered", invoke([COMPILER, "run", fixed, "--engine", engine]).stdout, b"1\n")
+
+    def dynamic(pair, code=0):
+        ir = emit(root, "width", "dynamic.vva")
+        return invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out"],
+                      bytes(pair), (code,))
+
+    compare("real empty", dynamic((2, 2)).stdout, b"0\n")
+    trap = dynamic((3, 2), 1)
+    assert b"selection.vva:1: R0009 precondition failed" in trap.stderr and not trap.stdout, trap
+    site = "    end - begin\n"
+    assert source.count(site) == 1
+    path.write_text(source.replace(site, "    if begin == end { 1 } else { end - begin }\n"))
+    compare("positive width", dynamic((2, 3)).stdout, b"1\n")
+    trap = dynamic((2, 2), 1)
+    assert b"selection.vva:2: R0010 postcondition failed" in trap.stderr and not trap.stdout, trap
+    ir = emit(HERE, "search", "search.vva")
+    request = pattern_file([(b"empty", b"()", b"!")], mode=b"scan")+blob(b"")
+    compare("empty hit", search(ir, engine, request+b"2\n0\n0\n"), b"M:1:0:0\nD\n")
+    compare("ordinary error", search(ir, engine, request+b"1\n2\n"), b"E:direction:2\n")
+
+
+def expected_multi(rules, docs, picks=None):
+    script = b"multi"
+    heads = []
+    ordinal = 0
+    for i, v, line in docs:
+        edits = []
+        new = b""
+        pos = 0
+        for a, neg, _, hit, repl in priority(matches(rules, line)):
+            ordinal += 1
+            if picks is None or ordinal in picks:
+                insert = hit.expand(repl)
+                edits.append(b" 0 %d 0 %d x" % (a, -neg) + insert.hex().encode())
+                new += line[pos:a] + insert
+                pos = -neg
+        if edits:
+            script += b" %d %d %d" % (i, v, len(edits)) + b"".join(edits)
+            v += 1
+        heads.append((i, v, new+line[pos:]))
+    return script+b"\n", heads
+
+
+def family(docs):
+    def describe(i, v, text):
+        parents = b"0" + b"".join(b",%d" % n for n in range(v))
+        return b"%d %d %d " % (i, v, v) + parents + b" - x" + text.hex().encode()
+    return b"ok " + b"|".join(describe(*doc) for doc in docs) + b"\n"
+
+
+def editor_apply(engine, script, heads):
+    peer = emit(piece_root(), "workspace")
+    prefix = (b"workspace/1\nopen a\nopen b\ndo 1 0 edit 2 2 x78\n"
+              b"do 2 0 edit 0 0 x61\ndo 2 1 edit 0 0 x7a\nfamily\n")
+    before = b"ok 1\nok 2\nok 3\nok 2\nok 3\n" + family(HEADS)
+    with tempfile.TemporaryDirectory(dir=BUILD) as name:
+        root = Path(name)
+        (root/"a").write_bytes(b"ab")
+        (root/"b").write_bytes(b"b")
+        dest = root/"dest"
+        dest.mkdir()
+        def apply(inject=b""):
+            return invoke([COMPILER, "run", peer, "--engine", engine, "--grant", "input",
+                           "--grant", "out", "--grant", "threads=1", "--grant", f"source={root}",
+                           "--grant", f"dest={dest}"], prefix+inject+script+b"family\n").stdout
+        compare("both revisions", apply(),
+                before+b"ok %d\n" % sum(len(d) for _, _, d in heads) + family(heads))
+        changed = family([HEADS[0], (2, 3, b"yab")])
+        compare("second stale", apply(b"do 2 2 edit 0 1 x79\nfamily\n"),
+                before+b"ok 3\n"+changed+b"err multi version 2\n"+changed)
+
+
+def versioned_edits(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    fields, token, _ = offer(GROUP_TIE, HEADS)
+    request = b"multi\n"+fields+blob(token)
+    script = search(ir, engine, request+documents(HEADS))
+    want, heads = expected_multi(GROUP_TIE, HEADS)
+    compare("versioned script", script, want)
+    compare("second changed", search(ir, engine, request+documents([HEADS[0], (2, 2, b"yab")])),
+            b"E:fresh:0:2\n")
+    editor_apply(engine, script, heads)
+
+
+def reopen_batch(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    run = lambda request: search(ir, engine, request)
+    fields, token, _ = offer(GROUP_TIE, HEADS)
+    full = run(b"offer\n"+fields)
+    compare("full", full, b"V:"+blob(token))
+    prefix = offer(GROUP_TIE, HEADS[:1])[2]
+    identity = b"SG6\n" + blob(b"SG5\n"+fields)
+    checkpoint = identity + blob(prefix)
+    paused = run(b"pause\n"+fields)
+    compare("checkpoint with winning capture", paused, b"K:"+blob(checkpoint))
+    # Separate processes. Only the emitted checkpoint crosses the boundary.
+    compare("reopen", run(b"retry\n"+fields+paused[2:]), full)
+    for rules, records in [(GROUP_TIE[::-1], HEADS), (GROUP_TIE, [HEADS[0], (2, 2, b"yab")])]:
+        changed = offer(rules, records)[0]
+        expected = b"SG6\n" + blob(b"SG5\n"+changed)
+        at = next(i for i, pair in enumerate(zip(expected, identity)) if pair[0] != pair[1])
+        compare("stale plan", run(b"retry\n"+changed+paused[2:]), b"E:stale:0:%d\n" % at)
+    # A damaged private prefix can only produce an offer. Even byte-for-byte
+    # matching fresh heads cannot promote it to an approved script.
+    bad = checkpoint.replace(b"<a>", b"<b>")
+    altered = run(b"retry\n"+fields+blob(bad))
+    compare("reused prefix", altered, full.replace(b"<a>", b"<b>", 1))
+    compare("recheck", run(b"multi\n"+fields+altered[2:]+documents(HEADS)),
+            b"E:stale:0:%d\n" % (token.index(b"<a>")+1))
+
+
+def pick_winners(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = GROUP_TIE + [(b"empty", b"()", b"!")]
+    fields, token, _ = offer(rules, HEADS)
+
+    def picked(indices, fresh=HEADS):
+        choices = b"%d\n" % len(indices) + b"".join(b"%d\n" % i for i in indices)
+        return search(ir, engine, b"picked\n"+fields+choices+blob(token)+documents(fresh))
+
+    # Winners are ab, empty, empty | empty, ab, empty. Dropping the first
+    # winner never promotes the other capture or an empty tie at zero.
+    for indices in ([1], [4, 6], [2, 5], [3, 4, 6]):
+        script = picked(indices)
+        want, heads = expected_multi(rules, HEADS, indices)
+        compare(("picked", indices), script, want)
+        if indices == [2, 5]:
+            editor_apply(engine, script, heads)
+    for indices, why in [([], b"picks:0:0"), ([0], b"order:0:0"), ([2, 2], b"order:0:2"),
+                         ([5, 2], b"order:0:2"), ([1, 7], b"missing:0:7")]:
+        compare("invalid subset", picked(indices), b"E:"+why+b"\n")
+    compare("stale unpicked", picked([1], [HEADS[0], (2, 2, b"yab")]), b"E:fresh:0:2\n")
+
+
+def approve_pages(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    run = lambda data: search(ir, engine, data)
+    rules = GROUP_TIE + [(b"empty", b"()", b"!")]
+    fields, token, _ = offer(rules, HEADS)
+    checkpoint = run(b"pause\n"+fields)
+    resumed = run(b"retry\n"+fields+checkpoint[2:])
+    compare("reopened offer", resumed, b"V:"+blob(token))
+    request = b"pagepick\n"+fields
+    suffix = resumed[2:]+documents(HEADS)
+    pages = b"1\n1\n2\n0\n1\n1\n"
+    example = (HERE/"pagepick.txt").read_bytes()
+    compare("demo request", example, request+pages+suffix)
+    script = run(example)
+    want, heads = expected_multi(rules, HEADS, [1, 2, 5])
+    compare("reverse then forward", script, want)
+    editor_apply(engine, script, heads)
+    compare("zero then past end", run(request+b"0\n0\n0\n1\n2\n8\n"+suffix),
+            expected_multi(rules, HEADS, [4])[0])
+    compare("invalid last page", run(request+b"0\n0\n1\n1\n4\n1\n"+suffix), b"E:page:0:4\n")
+    compare("all omitted", run(request+b"0\n3\n1\n1\n3\n0\n"+suffix), b"E:empty:0:0\n")
+
+
+# Freeze the original 322 case identities independently of fixture generation.
+GROUPS = {
+    1: dict(expr=22, find=1),
+    2: dict(grammar=45, longest=2, brand=2),
+    3: dict(fragment=74, pipe=1),
+    4: dict(cache=15, paired=18, boundary=7, protocol=8),
+    5: dict(tree=7), 6: dict(budget=4, long=7),
+    7: dict(authority=2, tie=4, rule=9), 8: dict(classes=32),
+    9: dict(capture=15), 10: dict(peer=12), 11: dict(filter=10),
+    12: dict(page=4, held=2), 13: dict(bundle=6),
+}
+SAMPLE = {"expr.0", "expr.11", "expr.16"}
+
+
+def ids(group, size):
+    return {f"{group}.{i}" for i in range(size)}
+
+
+def inventory(stage, focused):
+    chosen = set(SAMPLE) if focused else set()
+    for number in ([stage] if focused else range(1, stage + 1)):
+        for name, count in GROUPS[number].items():
+            chosen.update(ids(name, count))
+    return chosen
+
+
+def account(expected, completed):
+    if set(completed) != expected or len(completed) != len(expected):
+        raise AssertionError(("case inventory", expected - set(completed), set(completed) - expected))
+
+
+def inventory_control(_, engine):
+    full = set()
+    for n in range(1, len(GROUPS) + 1):
+        local = {f"{name}.{i}" for name, count in GROUPS[n].items() for i in range(count)}
+        assert local and not full.intersection(local)
+        full.update(local)
+        if n == 26:
+            assert len(full) == 322
+        account(local | SAMPLE, inventory(n, True))
+        account(full, inventory(n, False))
+    try:
+        account(full, full - {"expr.11"})
+    except AssertionError as exc:
+        assert exc.args[0][1] == {"expr.11"}
+    else:
+        raise AssertionError("omission escaped")
+    print(engine, "inventory", len(full), "omission rejected")
+
+
+# Only cases naming a forest entry need a directory build.
+EXTRA = {
+    14: tickets, 15: slices_of_work, 16: window_checks, 17: merged_context,
+    18: policy_checks, 19: file_pairs, 20: long_records, 21: nul_records,
+    22: checkpoints, 23: reviews, 24: editor_history, 25: reverse_pages,
+    26: resumed_union, 27: inventory_control,
+    28: restart_frontier,
+    29: winning_pages,
+    30: direct_records,
+    31: shared_selection,
+    32: stored_priority,
+    33: held_iterators,
+    34: review_errors,
+    35: shared_groups,
+    36: sealed_review,
+    37: span_contracts,
+    38: versioned_edits,
+    39: reopen_batch,
+    40: pick_winners,
+    41: approve_pages,
+}
+STANDALONE = {41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+for number, test in EXTRA.items():
+    GROUPS[number] = {test.__name__: 1}
+
+
+def expressions(ir, engine, cases):
+    data = b"cases\n" + b"".join(b"%d\n%s\n%s" % (len(log), p, log) for p, log, _ in cases)
+    compare("cases", execute(ir, engine, data + b"\n"), b"".join(c[2] for c in cases))
+
+
+def smoke(engine):
+    demo = (HERE / "demo.log").read_bytes()
+    cases = {"expr.0": (b"aa", demo, report(b"aa", demo)),
+             "expr.11": (b".", b"", report(b".", b"")),
+             "expr.16": (b"x[z-a]", b"ignored\n", b"E:range:3\n")}
+    account(SAMPLE, cases)
+    expressions(emit(HERE, "main"), engine, cases.values())
+    return cases.keys()
+
+
+def run(engine, stages, done):
+    directory = None
+    if any(n >= 5 and n != 8 and n not in STANDALONE for n in stages):
+        directory = emit(HERE, "forest", "forest.vva")
+    for n in stages:
+        if n in EXTRA:
+            test = EXTRA[n]
+            test(directory, engine)
+            done.append(test.__name__ + ".0")
+            print(test.__name__, "complete")
+    for n, group, generate in [(7, "rule", rule_cases), (9, "capture", capture_cases),
+                               (11, "filter", filter_cases), (12, "page", page_errors)]:
+        if n in stages:
+            for i, (files, data, width, expected) in enumerate(generate()):
+                with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                    populate(Path(work), files)
+                    compare((group, width), forest(directory, engine, work, data, width), expected)
+                    done.append(f"{group}.{i}")
+    if 12 in stages:
+        for i in range(2):
+            held_pages(directory, engine, i+1)
+            done.append(f"held.{i}")
+    if 7 in stages or 10 in stages:
+        bad = tie_mutant()
+    if 7 in stages:
+        authority(engine)
+        done.extend(ids("authority", 2))
+        tie_checks(directory, bad, engine)
+        done.extend(ids("tie", 4))
+    if 10 in stages or 13 in stages:
+        peer = editor()
+    if 10 in stages:
+        for i, case in enumerate(peer_cases()):
+            peer_check(directory, bad, peer, engine, case)
+            done.append(f"peer.{i}")
+    if 13 in stages:
+        for i, case in enumerate(bundle_cases()):
+            bundle_check(directory, peer, engine, case)
+            done.append(f"bundle.{i}")
+    if 5 in stages:
+        for i, (files, pattern, expected) in enumerate(directories()):
+            with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                populate(Path(work), files)
+                compare("tree", forest(directory, engine, work, b"tree\n" + pattern + b"\n"), expected)
+                done.append(f"tree.{i}")
+    if not stages.intersection({1, 2, 3, 4, 6, 8}):
+        return
+    ir = emit(HERE, "main")
+    for n, group in [(1, "expr"), (2, "grammar"), (8, "classes")]:
+        if n in stages:
+            cases = list(fixtures(n))
+            expressions(ir, engine, cases)
+            done.extend(ids(group, len(cases)))
+    if 1 in stages:
+        demo = (HERE / "demo.log").read_bytes()
+        compare("find", execute(ir, engine, b"find\naa\n" + demo), report(b"aa", demo))
+        done.append("find.0")
+    if 2 in stages:
+        mutation(engine, ir)
+        done.extend(ids("longest", 2))
+        brands(engine)
+        done.extend(ids("brand", 2))
+    if 3 in stages:
+        parts = list(fragments())
+        framed_check(ir, engine, parts)
+        done.extend(ids("fragment", len(parts)))
+        pipe_check(ir, engine)
+        done.append("pipe.0")
+    if 4 in stages:
+        cached, paired, boundaries = list(cache_cases()), list(batch_cases()), list(boundary_cases())
+        cache_check(ir, engine, cached)
+        done.extend(ids("cache", len(cached)))
+        parallel(ir, engine, paired)
+        done.extend(ids("paired", 2 * len(paired)))
+        framed_check(ir, engine, boundaries)
+        done.extend(ids("boundary", len(boundaries)))
+        for i, (request, wanted) in enumerate(protocol_cases()):
+            compare("protocol", execute(ir, engine, request), wanted)
+            done.append(f"protocol.{i}")
+    if 6 in stages:
+        budgets(ir, engine)
+        done.extend(ids("budget", 4))
+        for i, case in enumerate(long_lines()):
+            framed_check(ir, engine, [case])
+            done.append(f"long.{i}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 27))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for option in ("--stage", "--through"):
+        mode.add_argument(option, type=int, choices=sorted(GROUPS))
     args = parser.parse_args()
-    BUILD.mkdir(exist_ok=True, parents=True)
-    cases = list(fixtures(args.through))
-    total, done = len(cases) + 1 + (4 if args.through >= 2 else 0), 0
-    parts = list(fragments()) if args.through >= 3 else []
-    if parts:
-        total += len(parts) + 1
-    if args.through >= 4:
-        paired = list(batch_cases())
-        cached = list(cache_cases())
-        boundaries = list(boundary_cases())
-        errors = list(protocol_cases())
-        total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
-    peers = list(peer_cases()) if args.through >= 10 else []
-    bundles = list(bundle_cases()) if args.through >= 13 else []
-    total += len(peers) + len(bundles)
-    sets = list(rule_cases()) if args.through >= 7 else []
-    if args.through >= 9:
-        sets.extend(capture_cases())
-    if args.through >= 11:
-        sets.extend(filter_cases())
-    if args.through >= 12:
-        sets.extend(page_errors())
-        total += 2
-    if sets:
-        total += len(sets) + 6
-    trees = list(directories()) if args.through >= 5 else []
-    total += len(trees)
-    extended = list(long_lines()) if args.through >= 6 else []
-    if extended:
-        total += len(extended) + 4
-    additions = []
-    if args.through >= 14:
-        additions.append(tickets)
-    if args.through >= 15:
-        additions.append(slices_of_work)
-    if args.through >= 16:
-        additions.append(window_checks)
-    if args.through >= 17:
-        additions.append(merged_context)
-    if args.through >= 18:
-        additions.append(policy_checks)
-    if args.through >= 19:
-        additions.append(file_pairs)
-    if args.through >= 20:
-        additions.append(long_records)
-    if args.through >= 21:
-        additions.append(nul_records)
-    if args.through >= 22:
-        additions.append(checkpoints)
-    if args.through >= 23:
-        additions.append(reviews)
-    if args.through >= 24:
-        additions.append(editor_history)
-    if args.through >= 25:
-        additions.append(reverse_pages)
-    if args.through >= 26:
-        additions.append(resumed_union)
-    total += len(additions)
+    stage = args.stage or args.through
+    expected = inventory(stage, bool(args.stage))
+    done = []
+    status = "failed (see exception)"
     try:
-        print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
-        if trees:
-            directory_ir = emit(HERE, "forest", "forest.vva")
-            for test in additions:
-                test(directory_ir, args.engine)
-                done += 1
-                print(test.__name__, "complete")
-            if args.through >= 12:
-                for width in (1, 2):
-                    held_pages(directory_ir, args.engine, width)
-                    done += 1
-                print("retained page requests and replay passed at both widths")
-            if sets:
-                authority(args.engine)
-                done += 2
-                bad = tie_mutant()
-                if peers:
-                    peer = editor()
-                    for case in peers:
-                        peer_check(directory_ir, bad, peer, args.engine, case)
-                        done += 1
-                    print(f"Piece Text {PEER} {len(peers)} cases, saved ab X vs Y, ac X both, undo")
-                    if bundles:
-                        for case in bundles:
-                            bundle_check(directory_ir, peer, args.engine, case)
-                            done += 1
-                        print(f"{len(bundles)} directory transaction cases complete")
-                tie_checks(directory_ir, bad, args.engine)
-                done += 4
-                for files, data, width, expected in sets:
-                    with tempfile.TemporaryDirectory(dir=BUILD) as work:
-                        populate(Path(work), files)
-                        compare(("set", width), forest(directory_ir, args.engine, work, data, width), expected)
-                        done += 1
-                print(f"{len(sets)} named rule cases complete")
-            for files, pattern, expected in trees:
-                with tempfile.TemporaryDirectory(dir=BUILD) as work:
-                    populate(Path(work), files)
-                    compare("tree", forest(directory_ir, args.engine, work, b"tree\n" + pattern + b"\n"), expected)
-                    done += 1
-            print(f"{len(trees)} tree cases complete")
-        ir = emit(HERE, "main")
-        data = b"cases\n"
-        wanted = b""
-        for p, log, answer in cases:
-            data += b"%d\n%s\n%s" % (len(log), p, log)
-            wanted += answer
-        compare("cases", execute(ir, args.engine, data + b"\n"), wanted)
-        done += len(cases)
-        print(f"{len(cases)} expression and input cases complete")
-        if extended:
-            budgets(ir, args.engine)
-            done += 4
-            for case in extended:
-                framed_check(ir, args.engine, [case])
-                done += 1
-            print("line and frame limits complete")
-        demo = (HERE / "demo.log").read_bytes()
-        compare("find", execute(ir, args.engine, b"find\naa\n" + demo), report(b"aa", demo))
-        done += 1
-        if args.through >= 2:
-            mutation(args.engine, ir)
-            done += 2
-            brands(args.engine)
-            done += 2
-        if parts:
-            framed_check(ir, args.engine, parts)
-            done += len(parts)
-            pipe_check(ir, args.engine)
-            done += 1
-        if args.through >= 4:
-            cache_check(ir, args.engine, cached)
-            done += len(cached)
-            parallel(ir, args.engine, paired)
-            done += 2 * len(paired)
-            framed_check(ir, args.engine, boundaries)
-            done += len(boundaries)
-            for request, wanted in errors:
-                compare("protocol", execute(ir, args.engine, request), wanted)
-                done += 1
+        BUILD.mkdir(exist_ok=True, parents=True)
+        if args.stage and stage != 1:
+            done.extend(smoke(args.engine))
+        run(args.engine, {stage} if args.stage else set(range(1, stage+1)), done)
+        account(expected, done)
+        status = "complete"
     finally:
-        status = "complete" if done == total else "failed (see exception)"
-        print(f"{args.engine} stage={args.through} expected={total} completed={done} "
-              f"results={done} {status}")
+        print(f"{args.engine} {'stage' if args.stage else 'through'}={stage} expected={len(expected)} "
+              f"completed={len(done)} results={len(done)} {status}")
 
 
 if __name__ == "__main__":
