@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 13
+// witness: {"rustCode":"E0502"}
+// On the path that keeps the tuple, its destructor still needs the list.
+use std::cell::Cell;
+struct Loud<'a>(&'a Cell<usize>, &'a Vec<usize>);
+impl<'a> Drop for Loud<'a> { fn drop(&mut self) { self.0.set(self.1.len()); } }
+pub fn probe(give: bool) -> usize {
+    let log = Cell::new(0usize);
+    let mut list: Vec<usize> = Vec::new();
+    for at in 0..3usize { list.push(at); }
+    let held = (Loud(&log, &list), 1usize);
+    if give { drop(held); }
+    list.push(4);
+    list.len()
+}
