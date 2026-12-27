@@ -95,4 +95,7 @@ printf '!' | dd of="$work/rescue/tree.img" bs=1 seek=$((32 + offset)) conv=notru
 test "$(echo mend 3 0 | treeimage "$work/packed" "$work/rescue")" = "ok 4"
 test "$(echo at rev0 get a | treeimage "$work/rescue" "$work/out")" = abc
 test "$(echo get a | treeimage "$work/rescue" "$work/out")" = aXY
+test "$(echo shrink 1 8 rev0 | treeimage "$work/src" "$work/history")" = "partial 1 8"
+test "$(echo shrink 7 8 rev0 | treeimage "$work/src" "$work/history")" = "ok 3"
+cmp "$work/packed/tree.img" "$work/history/tree.img"
 printf "%s\n" "$work"

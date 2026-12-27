@@ -77,6 +77,14 @@ pub fn available(catalog: &Catalog, count: usize) -> Result<Vec<u8>, Error> {
     if count > catalog.slots() {
         return Err(error("slot-count", count));
     }
+    let mut used = 0usize;
+    for &byte in &catalog.bits {
+        used += byte.count_ones() as usize;
+    }
+    let available = crate::capacity::free(used, catalog.slots(), &owners.counts);
+    if count > available {
+        return Err(error("space", catalog.slots()));
+    }
     let mut reply = Vec::new();
     for _ in 0..count {
         let slot = owners.free()?;
@@ -84,4 +92,16 @@ pub fn available(catalog: &Catalog, count: usize) -> Result<Vec<u8>, Error> {
         reply.extend_from_slice(&(slot as u16).to_le_bytes());
     }
     Ok(reply)
+}
+
+pub struct NoSpare { pub capacity: usize }
+
+// Only called on a verified catalog with an exact allocation bitmap.
+pub fn spare(catalog: &Catalog) -> Result<usize, NoSpare> {
+    for i in 0..catalog.slots() {
+        if catalog.bits[i / 8] & (1u8 << (i % 8)) == 0 {
+            return Ok(i);
+        }
+    }
+    Err(NoSpare { capacity: catalog.slots() })
 }

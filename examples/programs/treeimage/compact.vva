@@ -85,3 +85,18 @@ pub fn encode(catalog: &Catalog, source: &Store, args: &[&str]) -> Result<Vec<u8
     validation::check(&result, &store)?;
     layout::encode(&result, &store)
 }
+
+// Clear the retained tail before regrowth. The old maps and any shared
+// physical bytes remain available to selected snapshots during the copy.
+pub fn reshape(catalog: &mut Catalog, store: &mut Store, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let path = args[0];
+    let cut = crate::export::number(args[1])?;
+    let length = crate::export::number(args[2])?;
+    let i = catalog.roots[0].file_index(path)?;
+    if cut > catalog.roots[0].files[i].length || length < cut {
+        return Err(error("reshape", cut));
+    }
+    crate::pages::truncate(catalog, store, path, cut)?;
+    crate::pages::truncate(catalog, store, path, length)?;
+    encode(catalog, store, &args[3..])
+}

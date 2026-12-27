@@ -218,7 +218,7 @@ count covers pool input buffers only. The test changes the data predicate
 for physical slot 255 in a scratch reader and requires 00 instead of 5a
 at offset 65,280 with unchanged slot 254 and hole responses.
 
-The [borrow fixture](fixtures/borrow.vva) isolates the generic iterator used
+The [borrow fixture](fixtures/borrow.vva) isolates the earlier generic iterator
 for sparse files. The test runs it with both a helper and local construction.
 The ranges remain usable after the iterator is dropped. Mutation follows
 the final use of the borrowed data.
@@ -529,6 +529,140 @@ Stage 26 repairs the last byte shared by two roots, refuses a same-generation
 wrong sibling and corrupt witness, and checks that an already open descriptor
 still sees the original bytes.
 
+## Incremental RUN1 receive
+
+Put an immutable RUN1 file at `incoming.runs` in the private destination.
+Use `receive N` repeatedly with 1–256 bytes. The writable directory
+allows a seekable regular file. A read-only source grant lacks seek.
+Keep both names private and freeze the input until completion or reset.
+Under the writer lock, each step reads the 16-byte header and at most
+N new bytes. It compares each parent fragment before appending to
+`received.runs`. The saved length is the next offset. Partial writes
+resume from the actual length. On completion the receiver loads the
+saved stream and current parent, validates the full delta and publishes
+atomically. This final validation and installation still need whole
+buffers. After a lost reply check the visible generation before removing
+a stale prefix with `receive reset`. Never swap inputs mid-transfer.
+
+## Repair during shrink
+
+An interrupted shrink may leave a prefix for an older generation.
+Keep the old reader open and use a verified sibling for `mend`. A
+damaged sibling fails before replacement. Checkpoint 29 repairs slot
+15 shared by live and pin, rejects the stale shrink prefix, then uses
+`fetch reset` and restarts at page zero. The retired root remains
+readable through its old descriptor after shrinking from 16 to 8 slots.
+
+## Sparse page boundaries
+
+`compare` and `dense` traverse concrete page iterators. The iterator
+is built where the borrow starts. The dense projection keeps a named
+source through the last comparison. Checkpoint 30 crosses a zero hole
+and compares all three bytes of a short final page.
+
+## Reference retirement
+
+`release LABEL` forecasts slots freed by dropping a saved root. The
+reply contains sorted little-endian u16 numbers. The live root cannot
+be dropped. Use the ordinary edit to commit the drop. Reference counts
+include an inode once per root regardless of hard links.
+
+Checkpoint 31 exports Patch Stack at
+`781f769b7be5292659579e4d8503ee23f031be58` with LICENSE and NOTICE
+into private scratch. It copies [the adapter](fixtures/peer.vva) and
+[the same library](references.vva) alongside its modules, compares
+library bytes and runs the adapter with only stdout. Use `--stage 31`
+on each engine to reproduce the peer and image cases.
+
+## Comparing retention policies
+
+`policies PIN AGE PIN AGE` reports the surviving roots of each
+policy in order. PIN is a generation. Each row gives pin, root label
+and generation. Live always survives. A saved root survives if pinned
+or no older than AGE generations. A removed pin has no effect.
+
+## Extent copy
+
+`copy LABEL PATH N` drains a borrowed page cursor in groups of
+1–8 extents. Each record has a little-endian u16 slot (65535 for
+a hole), a little-endian u16 length and exactly that many bytes.
+The cursor is in memory and the reply is buffered. Reads resume
+between groups within one request.
+
+## Strict relocation
+
+`rescue GENERATION SLOT` uses the same verified source and private
+destination as `mend`. It requires a spare slot. A witness from another
+generation reports `witness-generation`. A full pool reports `no-spare`.
+Both refusals preserve the selected inode and bytes. Use `mend` when
+keeping the slot number in a new image is acceptable.
+
+## Parallel mirror comparison
+
+[parallel.vva](parallel.vva) reads `tree.img` and a verified `mirror`
+with identical metadata. It compares the pool including free slots,
+prints the first differing slot (capacity when equal) and all reference
+counts. Both workers see the same table and pool. Even and odd roots
+write separate count slices. Only the join formats output.
+
+```sh
+mkdir -p "$work/mirror-check"
+cp "$work/v1/tree.img" "$work/mirror-check/tree.img"
+cp "$work/v1/tree.img" "$work/mirror-check/mirror"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/treeimage/parallel.vva \
+    --engine interpreter --grant "source=$work/mirror-check" --grant out --grant threads=2
+```
+
+Prepare both files in the source directory first. Use `--stage 35` for
+both widths, damaged and clean copies and a refused overlapping write.
+The checker samples Linux task IDs on its own native child. A missed
+short-lived thread or serial fallback can fail this observation.
+
+## Sealed plans
+
+Strict repair derives the destination and ordered snapshot names and
+generations from the verified sibling. Only the plan's methods can
+access these fields. A different pin table reports `pins-changed`.
+The locked repair still compares the other bytes and independently
+checks the next free slot before rewriting references.
+
+## Free space contract
+
+`available` counts occupied bitmap bits and checks that the used
+count fits the pool. The returned free count, computed independently
+from references, must equal capacity minus used. A completely full
+pool permits `available 0`. The [focused driver](fixtures/contract.vva)
+runs beside the actual [capacity module](capacity.vva) in scratch.
+The checker submits nine used slots in eight and changes one addition
+to count a shared page twice.
+
+## Sparse tail relocation
+
+`reshape PATH CUT LENGTH SLOTS [LABEL ...]` shrinks live to CUT bytes,
+regrows to LENGTH with zeros, and compacts into an empty destination.
+CUT must fit both the input file and the new length. The old pool needs
+room for a copy if a retained partial page is shared. A new generation
+is published once. The selected saved roots keep their original lengths.
+
+## Interrupted revision relocation
+
+Checkpoint 39 builds the three- and four-revision inputs from the same
+archives checked against Patch Stack in checkpoint 10. It omits two
+roots during compaction, relocates a renamed file and keeps a repeated
+object shared by live and rev0. A real receiver dies after stage sync
+and before rename. A second writer reloads the complete transfer under
+the same lock. Both exports must match before rev0 can be dropped.
+The first two shared pages stay live and only the old path's slot is
+reclaimed. The old descriptor remains open across both replacements.
+
+## Group retirement
+
+Use `release LABEL [LABEL ...]` to forecast several saved roots together.
+The command borrows each distinct root, then removes its references from
+one local count table. The sorted little-endian u16 list includes a slot
+held by two retiring roots only when no survivor needs it. Live, unknown
+and repeated labels fail the whole request. No image changes.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -538,10 +672,15 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 26.
+allow 120 seconds. Under heavy host contention, set
+`VALVALIA_TREEIMAGE_TIMEOUT_SCALE` to a positive integer to multiply
+these deadlines (default 1). Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 40.
+Use `--stage N` for one checkpoint plus three fixed stage 1 probes
+(`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
+inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 26
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 40
 done
 ```

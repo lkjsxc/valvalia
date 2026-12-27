@@ -50,3 +50,25 @@ pub fn relocation(catalog: &Catalog, names: &[&str]) -> Result<Vec<u8>, Error> {
     }
     Ok(out.into_bytes())
 }
+
+// Retain the captures after construction and invoke both policies
+// against the same immutable table.
+fn generation(pin: usize, now: usize, age: usize) -> Box<dyn Fn(&Root) -> bool> {
+    Box::new(move |root| root.generation == pin || now - root.generation <= age)
+}
+
+pub fn compare(catalog: &Catalog, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let pins = [export::number(args[0])?, export::number(args[2])?];
+    let first = generation(pins[0], catalog.generation, export::number(args[1])?);
+    let second = generation(pins[1], catalog.generation, export::number(args[3])?);
+    let rules = [Policy { keep: first }, Policy { keep: second }];
+    let mut text = String::new();
+    for i in 0..2 {
+        for root in &catalog.roots {
+            if (rules[i].keep)(root) {
+                writeln!(text, "{} {} {}", pins[i], root.label, root.generation).unwrap();
+            }
+        }
+    }
+    Ok(text.into_bytes())
+}
