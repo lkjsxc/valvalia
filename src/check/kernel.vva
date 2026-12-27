@@ -5818,7 +5818,7 @@ fn check_function_body(
         if state.reachable {
             if let Some(pass) = locals.as_mut() {
                 let pass = &mut **pass;
-                pass.after(scope, &input_regions, &mut state, instruction_index)?;
+                pass.after(scope, &input_regions, &mut state, types, function, instruction_index)?;
             }
         }
     }

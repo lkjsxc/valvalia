@@ -299,6 +299,13 @@ impl Compiler<'_> {
                 scope.exchanged |= scope.parameters.get(&input).is_some_and(|known| known != &region);
                 scope.parameters.insert(input, region);
             }
+            if !scope.exchanged { continue; }
+            for leaf in self.all_region_leaves(instance.source, parameter.ty, function.locals[index].ty) {
+                let Some(region) = named_region(instance.source, &leaf.label) else { continue; };
+                let input = ir::InputLeaf { index, projections: leaf.path };
+                if !scope.mixed.contains_key(&input) { scope.mixed.insert(input.clone(), BTreeSet::new()); }
+                scope.mixed.get_mut(&input).unwrap().insert(region);
+            }
         }
         let elided_label = self.return_elision(instance.source, &function.locals, function.result)?;
         // Without a label the caller's type argument owns the omitted lifetimes.

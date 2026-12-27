@@ -210,6 +210,12 @@ impl Compiler<'_> {
         region_labels(leaves)
     }
 
+    /// Every occurrence of each leaf: a class can be named more than once.
+    pub(super) fn all_region_leaves(&self, source_index: usize, syntax: usize, concrete: usize) -> Vec<RegionLeaf> {
+        let source = &self.source.functions[source_index];
+        region_labels(self.signature_leaf_walk(source, source_index, syntax, concrete, LeafPurpose::Regions).0)
+    }
+
     /// Whether a class of this type holds views of several regions.
     pub(super) fn joins_regions(&self, source_index: usize, syntax: usize, concrete: usize) -> bool {
         self.exchanges_regions(source_index, syntax, concrete)
