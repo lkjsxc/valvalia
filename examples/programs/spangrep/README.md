@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 27
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 28
 done
 ```
 
@@ -594,3 +594,14 @@ between different expressions. Each expression still chooses nonoverlapping
 spans. Sort by start, decreasing end and increasing ID. This mode retains
 up to 16 match streams for one line, revalidates selected files after each
 pause and reports total forward work with D. It emits no edits.
+
+## In-record checkpoints
+
+With the same checkpoint command, use flag 2 (3 with barriers) and a fresh
+state directory. The count now buys byte transitions, up to 262144 per call.
+Zero replays. SG4 keeps the ordered active instructions, candidate, next
+byte and best nonempty end inside the current record. Capture expressions
+are enabled. Participating groups follow each M as G:id:start:end. Offset
+stays at the record start while paused. Generation stops at 9999999999.
+Use smaller pages if the reply exceeds 1 MiB. Trust state contents and
+keep the same build. Publication and recovery assumptions are as for SG2.

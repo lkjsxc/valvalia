@@ -65,3 +65,28 @@ impl Runner {
         Event::Done
     }
 }
+
+// Only a paused runner may cross processes. At that point scratch marks
+// are clear and acceptance has already been folded into best.
+impl Runner {
+    pub fn freeze(&self) -> Vec<u8> {
+        let best = self.best.unwrap_or(0);
+        let mut saved = format!("{}\n{}\n{}\n{}\n", self.start, self.pos, best, self.current.active.len()).as_bytes().to_vec();
+        for id in &self.current.active {
+            saved.extend_from_slice(format!("{}\n", id).as_bytes());
+        }
+        saved
+    }
+
+    pub fn resume(
+        &mut self, start: usize, pos: usize, best: usize, active: Vec<usize>,
+    ) {
+        self.start = start;
+        self.pos = pos;
+        self.ready = true;
+        if best > 0 {
+            self.best = Some(best);
+        }
+        self.current.active = active;
+    }
+}

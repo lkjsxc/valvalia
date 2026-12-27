@@ -1372,6 +1372,67 @@ def resumed_union(ir, engine):
         compare("late zero", run(b"1\n0\n"), b"F:1:a\nP:0:1:1:0:1:1\nE:work:0\n")
 
 
+def restart_frontier(_, engine):
+    ir = emit(HERE, "checkpoint", "checkpoint.vva")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root, config, state = [Path(tmp)/n for n in ("root", "config", "state")]
+        for folder in (root, config, state):
+            folder.mkdir()
+        populate(root, {"a": b"aaax\n", "z": b"aa"})
+        cmd = [COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out",
+               "--grant", f"root={root}", "--grant", f"state={state}", "--grant", f"config={config}"]
+
+        def step(g, count):
+            return invoke(cmd, b"%d\n%d\n2\n" % (g, count)).stdout
+
+        live = state/"scan"
+        for pattern in (b"((a|aa)*)(a?)", b"((aa|a)*)(a?)"):
+            populate(config, {"pattern": pattern+b"\n"})
+            full = step(0, 99)
+            header, answer = full.split(b"\n", 1)
+            wanted = b""
+            for i, size in enumerate((3, 2)):
+                wanted += b"M:%d:0:%d\n" % (i, size)
+                for gid, (a, b) in enumerate(capture_answer(pattern, b"a"*size), 1):
+                    wanted += b"G:%d:%d:%d\n" % (gid, a, b)
+            compare("uninterrupted", answer, wanted)
+            live.unlink()
+            rows = b""
+            work = int(header.split(b":")[-1])
+            for g in range(work):
+                page = step(g, 1)
+                h, part = page.split(b"\n", 1)
+                assert int(h.split(b":")[-1]) == g+1
+                rows += part
+                if g == 0:
+                    old = live.read_bytes()
+                    (root/"z").write_bytes(b"ab")
+                    compare("later file", step(1, 1), b"E:stale:1\n")
+                    (root/"z").write_bytes(b"aa")
+                    for stop in (b"synced\n", b"renamed\n"):
+                        live.write_bytes(old)
+                        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                            try:
+                                proc.stdin.write(b"1\n1\n3\n")
+                                for phase in (b"locked\n", b"written\n", b"synced\n", b"renamed\n"):
+                                    proc.stdin.flush()
+                                    compare("phase", read_exact(proc.stdout, len(phase)), phase)
+                                    if phase == stop:
+                                        break
+                                    proc.stdin.write(b"go\n")
+                            finally:
+                                proc.kill()
+                                proc.wait(timeout=30)
+                        seen = 1 if stop == b"synced\n" else 2
+                        compare("visible", step(seen, 0), b"C:%d:0:0:%d\n" % (seen, seen))
+                        tail = step(seen, 99)
+                        compare("resumed after kill", tail.split(b"\n", 1)[1], answer)
+                        assert tail.split(b"\n", 1)[0].endswith(b":2:0:%d" % work)
+                    live.write_bytes(old)
+            compare("all pages", rows, answer)
+            live.unlink()
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1428,8 +1489,9 @@ EXTRA = {
     18: policy_checks, 19: file_pairs, 20: long_records, 21: nul_records,
     22: checkpoints, 23: reviews, 24: editor_history, 25: reverse_pages,
     26: resumed_union, 27: inventory_control,
+    28: restart_frontier,
 }
-STANDALONE = {22, 27}
+STANDALONE = {28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

@@ -13,6 +13,7 @@ pub struct Position {
 
 pub struct ImageData {
     pub position: Position,
+    pub frontier: Vec<u8>,
     pub reply: Vec<u8>,
 }
 
@@ -58,18 +59,19 @@ fn read(file: &mut File) -> Result<Vec<u8>, Fault> {
     }
 }
 
-pub fn load(state: &mut Directory, key: &[u8], held: &Snapshot) -> Result<ImageData, Fault> {
+pub fn load(state: &mut Directory, key: &[u8], held: &Snapshot, sliced: bool) -> Result<ImageData, Fault> {
     let mut file = match state.open_regular("scan") {
         Ok(file) => file,
         Err(2i64) => {
             let position = Position { generation: 0, file: 0, offset: 0, work: 0 };
-            return Ok(ImageData { position, reply: Vec::new() });
+            return Ok(ImageData { position, frontier: Vec::new(), reply: Vec::new() });
         }
         Err(_) => return Err(fault("checkpoint", 0)),
     };
     let bytes = read(&mut file)?;
     let mut src = crate::slices::cursor(&bytes);
-    if &cursor::field(&mut src, 3)?[..] != b"SG2" {
+    let version = if sliced { b"SG4" } else { b"SG2" };
+    if &cursor::field(&mut src, 3)?[..] != version {
         return Err(fault("checkpoint", 0));
     }
     let generation = number(&mut src)?;
@@ -84,7 +86,8 @@ pub fn load(state: &mut Directory, key: &[u8], held: &Snapshot) -> Result<ImageD
         return Err(fault("stale", generation));
     }
     let reply = wire::blob(&mut src, 1048576)?;
-    if src.next_byte()?.is_some() || generation > 262144 || index > held.files.len()
+    let frontier = if sliced { wire::blob(&mut src, 12000)? } else { Vec::new() };
+    if src.next_byte()?.is_some() || (!sliced && generation > 262144) || index > held.files.len()
         || high > 262144 || low >= 1000000 {
         return Err(fault("checkpoint", generation));
     }
@@ -97,12 +100,12 @@ pub fn load(state: &mut Directory, key: &[u8], held: &Snapshot) -> Result<ImageD
         return Err(fault("position", offset));
     }
     let position = Position { generation, file: index, offset, work: high * 1000000 + low };
-    Ok(ImageData { position, reply })
+    Ok(ImageData { position, frontier, reply })
 }
 
 pub fn publish(
     state: &mut Directory, image: &ImageData, key: &[u8],
-    manual: usize, src: &mut Stream, out: &mut Stdout,
+    manual: usize, src: &mut Stream, out: &mut Stdout, sliced: bool,
 ) -> Result<(), Fault> {
     let p = &image.position;
     let header = format!("SG2\n{}\n{}\n{}\n{}\n{}\n",
@@ -110,6 +113,10 @@ pub fn publish(
     let mut bytes = header.as_bytes().to_vec();
     wire::append(&mut bytes, key);
     wire::append(&mut bytes, &image.reply);
+    if sliced {
+        bytes[2] = b'4';
+        wire::append(&mut bytes, &image.frontier);
+    }
     match state.remove("pending") {
         Ok(_) | Err(2i64) => {}
         Err(_) => return Err(fault("cleanup", p.generation)),
