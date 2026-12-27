@@ -1,16 +1,13 @@
 //! Validate a whole response against a private candidate. Publication and
 //! the transition to read-only service happen only after the final ID agrees.
 use crate::checkpoint;
-use crate::database::Database;
 use crate::failure::{Failure, invalid};
 use crate::journal::{self, Record, Slice};
-use crate::replica::{self, Replica};
-use crate::replication::{self, Update};
+use crate::replica::Replica;
+use crate::replication::Update;
 use crate::sequence;
-use crate::storage::Storage;
-use crate::transfer;
 
-fn apply_batch(state: &mut Replica, update: &Update, stream: u64) -> Result<(), Failure> {
+pub fn apply_batch(state: &mut Replica, update: &Update, stream: u64) -> Result<(), Failure> {
     if update.through < state.cursor { return Err(invalid("rollback", 12)); }
     let mut previous = 0u64;
     if !update.image.is_empty() {
@@ -47,21 +44,5 @@ fn apply_batch(state: &mut Replica, update: &Update, stream: u64) -> Result<(), 
 }
 
 fn apply_change(state: &mut Replica, frame: &journal::Frame, at: usize) -> Result<(), Failure> {
-    let plan = state.table.prepare(&frame.change).map_err(|_| invalid("apply", at))?;
-    state.table.apply(&frame.change, plan, &mut Vec::new());
-    Ok(())
-}
-
-pub fn once(
-    root: Directory, peer: &mut Connector, clock: &mut Clock, ready: &mut Readiness,
-) -> Result<Database, Failure> {
-    let mut store = Storage::attach(root, true)?;
-    let mut state = replica::restore(&mut store)?;
-    let bytes = transfer::fetch(peer, clock, ready, store.stream, state.cursor)?;
-    let update = replication::decode(&bytes, store.stream)?;
-    apply_batch(&mut state, &update, store.stream)?;
-    state.commit(&mut store)?;
-    store.last = state.cursor;
-    store.base = state.cursor;
-    Ok(Database { store, table: state.table })
+    state.table.replay(&frame.action).map_err(|_| invalid("apply", at))
 }

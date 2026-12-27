@@ -6,17 +6,23 @@ use crate::source::{Source, span};
 use std::antivalue::{Be, Draft, Hole};
 
 pub const RECORD_LIMIT: usize = 256;
-pub const MAX_FRAME: usize = 4182;
-pub const MAX_LOG: usize = MAX_FRAME * RECORD_LIMIT;
+pub const MAX_FRAME: usize = 21 + crate::receipt::MAX_BYTES;
+pub const MAX_LOG: usize = 4182 * RECORD_LIMIT;
 
+#[derive(Clone)]
 pub struct Record {
     pub id: u64,
     pub bytes: Vec<u8>,
 }
 
+pub enum Action<'a> {
+    Plain(Change<'a>),
+    Once(crate::receipt::Request),
+}
+
 pub struct Frame<'a> {
     pub id: u64,
-    pub change: Change<'a>,
+    pub action: Action<'a>,
     pub end: usize,
 }
 
@@ -84,7 +90,13 @@ pub fn decode<S: Source>(source: &S, start: usize) -> Result<Option<Frame<'_>>, 
     let body = &bytes[..end];
     let id = wide(body, &mut at)?;
     if id == 0 { return Err(invalid("zero-id", start)); }
-    let kind = match span(body, &mut at, 1)?[0] {
+    let opcode = span(body, &mut at, 1)?[0];
+    if opcode == 4 {
+        let request = crate::receipt::decode(body, &mut at)?;
+        if at != end { return Err(invalid("receipt-end", at)); }
+        return Ok(Some(Frame { id, action: Action::Once(request), end: next }));
+    }
+    let kind = match opcode {
         1 => Kind::Set,
         2 => Kind::Delete,
         3 => Kind::Increment,
@@ -97,5 +109,17 @@ pub fn decode<S: Source>(source: &S, start: usize) -> Result<Option<Frame<'_>>, 
     if value.len() > 4096 || (kind != Kind::Set && !value.is_empty()) {
         return Err(invalid("value", at));
     }
-    Ok(Some(Frame { id, change: Change { kind, key, value }, end: next }))
+    Ok(Some(Frame { id, action: Action::Plain(Change { kind, key, value }), end: next }))
+}
+
+pub fn once(id: u64, receipt: &crate::receipt::Receipt) -> Record {
+    let packet = receipt.encode();
+    let size = (9 + packet.len()) as u32;
+    let mut bytes = size.to_be_bytes().to_vec();
+    bytes.extend_from_slice(&(!size).to_be_bytes());
+    bytes.extend_from_slice(&id.to_be_bytes());
+    bytes.push(4);
+    bytes.extend_from_slice(&packet);
+    seal(&mut bytes);
+    Record { id, bytes }
 }

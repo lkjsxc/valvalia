@@ -15,7 +15,7 @@ import time
 HERE = Path(__file__).parent
 PIN = "ef4307932d5a22375814a7a417f6896d7e43825e"
 CARRY = "examples/programs/cachecarry"
-TIMEOUT = 20
+TIMEOUT = int(os.environ.get("VALVALIA_CACHELOG_SECONDS", "45"))
 OK = b"+OK\r\n"
 
 
@@ -53,9 +53,14 @@ def read_resp(stream):
     header = stream.readline(80)
     if not header.endswith(b"\r\n"):
         raise EOFError(header)
+    if header.startswith(b"*"):
+        count = int(header[1:-2])
+        if not 0 <= count <= 16:
+            raise ValueError(count)
+        return header + b"".join(read_resp(stream) for _ in range(count))
     if header.startswith(b"$") and header != bulk(None):
         size = int(header[1:-2])
-        if not 0 <= size <= 1_250_000:
+        if not 0 <= size <= 1_500_000:
             raise ValueError(size)
         data = exact(stream, size + 2)
         same(data[-2:], b"\r\n")
@@ -138,6 +143,14 @@ class Suite:
             "--grant", "listener=127.0.0.1:0", "--grant", "clock", "--grant", "ready",
             "--grant", "out", "--grant", f"store={root}"]
 
+        # Native restart fixtures use the same checked image with a different
+        # private Directory at each launch. Connector grants stay literal.
+        if self.engine == "native" and peer is None:
+            image = (ir or self.writer).with_suffix(".elf")
+            if not image.exists():
+                run(self.compiler, "build", ir or self.writer, "-o", image,
+                    "--no-store", *cmd[5:-1], "store=env:VALVALIA_CACHELOG_ROOT")
+            return ["env", f"VALVALIA_CACHELOG_ROOT={root.resolve()}", image]
         if peer is not None:
             cmd.extend(["--grant", f"peer=127.0.0.1:{peer}"])
         return cmd
@@ -181,8 +194,14 @@ class Suite:
         print("PASS", name, flush=True)
 
 
+def quota(root, peers=8, batch=8, window=8192):
+    (root / "quota").write_bytes(struct.pack(">BBI", peers, batch, window))
+
+
 def local(suite):
-    with suite.server(suite.fresh()) as port:
+    root = suite.fresh()
+    quota(root, peers=4)
+    with suite.server(root) as port:
         rows = {b"a": None, b"b": b"", b"c": b"\0\r\n\xff", b"d": b"x" * 4096}
         data = manifest(rows)
         same(suite.invoke(port, "restore", data=data), b"")
@@ -219,6 +238,8 @@ def local(suite):
                 a.ask(b"-ERR command\r\n", *parts)
             a.get(b"n", b"-9223372036854775807")
             for i in range(28):
+                a.ask(OK, b"SET", str(i).encode(), b"")
+            for i in range(28, 60):
                 a.ask(OK, b"SET", str(i).encode(), b"")
             a.ask(b"-ERR full\r\n", b"INCR", b"missing")
             a.ask(b"-ERR full\r\n", b"SET", b"missing", b"x")
@@ -288,8 +309,11 @@ def controls(suite):
     suite.passed("settled length and 3:17 E_OBLIGATION")
     root = suite.fresh()
     seen = run(*suite.command(HERE / "refill.vva"), "--grant", f"store={root}", "--grant", "out")
-    same(seen, b"ax\0yb!cnew")
-    same((root / "tail").read_bytes(), frame(1, 1, b"a", b"x\0y"))
+    same(seen, b"ax\0yb!cnew+OK\r\n:8\r\n$1\r\n8\r\n")
+    from receipts import once_frame
+    same((root / "tail").read_bytes(), frame(1, 1, b"a", b"x\0y")
+         + once_frame(2, request(b"ONCE", b"A", b"1", b"SET", b"n", b"7"), OK)
+         + once_frame(3, request(b"ONCE", b"A", b"2", b"INCR", b"n"), b":8\r\n"))
     suite.passed("borrowed pipeline, compact, refill, commit original")
 
 
@@ -335,9 +359,12 @@ def durable(suite):
     tail.write_bytes(full)
     with suite.server(root) as port, client(port) as c:
         c.get(b"n", b"256")
-        c.ask(b"-ERR full %d 0\r\n" % len(full), b"INCR", b"n")
-        c.get(b"n", b"256")
-    same(tail.read_bytes(), full)
+        same(tail.read_bytes(), full)
+        c.ask(b":257\r\n", b"INCR", b"n")
+        c.get(b"n", b"257")
+        status(c, 256, 257)
+    same(tail.read_bytes(), frame(257, 3, b"n"))
+    same((root / "snapshot").read_bytes(), snapshot({b"n": b"256"}, 256))
     tail.write_bytes(full + frame(257, 3, b"n"))
     suite.refused(root, "entries")
     suite.passed("bad complete frames, bounds, state and sequence")
@@ -346,10 +373,12 @@ def durable(suite):
                            'io(self.log.sync(), "commit", self.end)?',
                            'io(Err::<(), i64>(5i64), "commit", self.end)?')
     root = suite.fresh()
-    with suite.server(root, ir=broken) as port, client(port) as c:
+    with suite.server(root, ir=broken) as port, client(port) as c, client(port) as second:
         c.ask(b"-ERR commit 0 5\r\n", b"SET", b"n", b"7")
         c.get(b"n", None)
         c.ask(b"-ERR uncertain 0 0\r\n", b"INCR", b"n")
+        second.get(b"n", None)
+        status(second, 0, 0)
         same((root / "tail").read_bytes(), first)
     with suite.server(root) as port, client(port) as c:
         c.get(b"n", b"7")
@@ -652,7 +681,110 @@ def catchup(suite):
         raise AssertionError("duplicate mutant survived")
 
 
-STAGES = [local, durable, checkpoints, catchup]
+def multi(rows, keys):
+    return b"*%d\r\n" % len(keys) + b"".join(bulk(rows.get(k)) for k in keys)
+
+
+def traffic(suite):
+    root = suite.fresh()
+    quota(root, peers=6, batch=2, window=128)
+    rows = {b"e": b"", b"k\0\r\n": b"\0\xff\r\n"}
+    with suite.server(root) as port, contextlib.ExitStack() as stack:
+        a, b, c, d, e, f = [stack.enter_context(client(port)) for _ in range(6)]
+        for conn in (a, b, c, d, e, f):
+            status(conn, 0, 0)
+        with client(port) as extra:
+            same(extra.reader.read(1), b"")
+        for key, value in rows.items():
+            a.ask(OK, b"SET", key, value)
+        keys = [b"k\0\r\n", b"e", b"x", b"e", b"k\0\r\n", b"\xff"]
+        before = multi(rows, keys)
+        prefix = request(b"SET", b"x", b"")
+        data = b"z" * (128 - len(prefix) - 2)
+        raw = request(b"SET", b"x", data)
+        same(len(raw), 128)
+        b.sock.sendall(raw[:-1])
+        c.sock.sendall(request(b"MGET", *keys) * 7)
+        # Keep the reply queued until independent peers have made progress.
+        c.send(b"STATUS")
+        d.ask(before, b"mget", *keys)
+        e.get(b"x", None)
+        f.ask(b"-ERR command\r\n", b"MGET", b"")
+        for _ in range(7):
+            c.expect(before)
+        c.expect(bulk(b"0 2 2"))
+        b.sock.sendall(raw[-1:])
+        b.expect(OK)
+        rows[b"x"] = data
+        d.ask(multi(rows, keys), b"MGET", *keys)
+        f.sock.sendall(request(b"SET", b"x", data + b"!"))
+        f.expect(b"-ERR frame\r\n")
+        e.get(b"x", data)
+    same(parse_log((root / "tail").read_bytes())[3], rows)
+    suite.passed("six peers, paused pipeline, fragmented 128-byte SET and 129 refusal")
+    root = suite.fresh()
+    with suite.server(root) as port, contextlib.ExitStack() as stack:
+        peers = [stack.enter_context(client(port)) for _ in range(8)]
+        for c in peers:
+            status(c, 0, 0)
+        with client(port) as extra:
+            same(extra.reader.read(1), b"")
+        rows = {str(i).encode(): bytes([i]) for i in range(64)}
+        for i, (key, value) in enumerate(rows.items()):
+            peers[i % 8].ask(OK, b"SET", key, value)
+        peers[0].ask(b"-ERR full\r\n", b"SET", b"65", b"!")
+        peers[0].ask(OK, b"CHECKPOINT")
+        peers[1].ask(b"-ERR frame\r\n", b"MGET", *([b"x"] * 17))
+    same((root / "snapshot").read_bytes(), snapshot(rows, 64))
+    with suite.server(root) as port, client(port) as c:
+        for i in range(0, 64, 16):
+            keys = list(rows)[i:i + 16]
+            c.ask(multi(rows, keys), b"MGET", *keys)
+    for args in [(9, 8, 8192), (8, 9, 8192), (8, 8, 8193), (0, 1, 32)]:
+        quota(root, *args)
+        suite.refused(root, "quota")
+    suite.passed("8/9 peers, 64/65 keys, 16/17 MGET, snapshot reopen and quota limits")
+
+
+def retries(suite):
+    from receipts import retries as exercise
+    exercise(suite)
+
+
+def rotations(suite):
+    from rotate import rotations as exercise
+    exercise(suite)
+
+
+def continuous(suite):
+    from continuous import continuous as exercise
+    exercise(suite)
+
+
+def cuts(suite):
+    from cuts import cuts as exercise
+    exercise(suite)
+
+
+def mill(suite):
+    from mill import mill as exercise
+    exercise(suite)
+
+
+def atomic(suite):
+    from atomic import atomic as exercise
+    exercise(suite)
+
+
+def subscriptions(suite):
+    from subscriptions import subscriptions as exercise
+    exercise(suite)
+
+
+STAGES = [
+    local, durable, checkpoints, catchup, traffic, retries, rotations,
+    continuous, cuts, mill, atomic, subscriptions,
+]
 
 
 def main():

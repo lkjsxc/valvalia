@@ -2,12 +2,15 @@
 use crate::command::{Change, Kind};
 use crate::resp;
 
+#[derive(Clone)]
 pub struct Entry {
     pub key: Vec<u8>,
     pub value: Vec<u8>,
 }
 
+#[derive(Clone)]
 pub struct Table {
+    pub book: crate::receipt::Book,
     pub rows: Vec<Entry>,
 }
 
@@ -24,7 +27,7 @@ fn increment(bytes: &[u8]) -> Option<i64> {
 }
 
 impl Table {
-    pub fn empty() -> Table { Table { rows: Vec::new() } }
+    pub fn empty() -> Table { Table { book: crate::receipt::Book::new(), rows: Vec::new() } }
 
     fn slot(&self, key: &[u8]) -> usize {
         self.rows.partition_point(|row| row.key.as_slice() < key)
@@ -43,7 +46,7 @@ impl Table {
     pub fn prepare(&self, change: &Change) -> Result<Plan, &'static [u8]> {
         let slot = self.slot(change.key);
         let found = slot < self.rows.len() && self.rows[slot].key.as_slice() == change.key;
-        if !found && self.rows.len() == 32 && change.kind != Kind::Delete {
+        if !found && self.rows.len() == 64 && change.kind != Kind::Delete {
             return Err(b"-ERR full\r\n");
         }
         let mut number = 1i64;
@@ -75,5 +78,41 @@ impl Table {
         } else {
             self.rows.insert(plan.slot, Entry { key: change.key.to_vec(), value });
         }
+    }
+}
+
+impl Table {
+    pub fn stage(&self, request: &crate::receipt::Request) -> Result<Table, &'static [u8]> {
+        let mut candidate = self.clone();
+        let mut ticket = request.ticket.clone();
+        let mut result = Vec::new();
+        if request.batch {
+            result.extend_from_slice(format!("*{}\r\n", request.changes.len()).as_bytes());
+        }
+        for mutation in &request.changes {
+            let change = mutation.borrow();
+            let plan = candidate.prepare(&change)?;
+            candidate.apply(&change, plan, &mut result);
+        }
+        if !ticket.reply.is_empty() && ticket.reply != result {
+            return Err(b"-ERR replay\r\n");
+        }
+        ticket.reply = result;
+        candidate.book.remember(ticket);
+        Ok(candidate)
+    }
+
+    pub fn replay(&mut self, action: &crate::journal::Action) -> Result<(), &'static [u8]> {
+        match action {
+            crate::journal::Action::Plain(change) => {
+                let plan = self.prepare(change)?;
+                self.apply(change, plan, &mut Vec::new());
+            }
+            crate::journal::Action::Once(request) => {
+                if self.book.lookup(&request.ticket)?.is_some() { return Err(b"-ERR replay\r\n"); }
+                *self = self.stage(request)?;
+            }
+        }
+        Ok(())
     }
 }

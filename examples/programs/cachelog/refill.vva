@@ -12,10 +12,15 @@ mod sequence;
 mod storage;
 mod resp;
 mod command;
+mod receipt;
+mod packet;
 mod keyspace;
 mod database;
 mod journal;
 mod peer;
+mod subscription;
+mod quota;
+mod rotation;
 
 use command::{Command, Visitor};
 use journal::Record;
@@ -23,6 +28,7 @@ use peer::Queue;
 
 struct Capture {
     record: Option<Record>,
+    pending: Vec<receipt::Request>,
 }
 
 impl<'a> Visitor<'a> for Capture {
@@ -35,6 +41,7 @@ impl<'a> Visitor<'a> for Capture {
                 out.extend_from_slice(change.key);
                 out.extend_from_slice(change.value);
             }
+            Command::Once(request) => self.pending.push(request),
             _ => panic!("expected write"),
         }
         false
@@ -44,7 +51,7 @@ impl<'a> Visitor<'a> for Capture {
 pub fn main(store: Directory, mut out: Stdout) {
     let mut disk = storage::Storage::open(store).ok().unwrap();
     let mut queue = Queue { data: b"*3\r\n$3\r\nSET\r\n$1\r\na\r\n$3\r\nx\x00y\r\n*3\r\n$3\r\nSET\r\n$1\r\nb\r\n$1\r\n!\r\n*3\r".to_vec() };
-    let mut capture = Capture { record: None };
+    let mut capture = Capture { record: None, pending: Vec::new() };
     let mut seen = Vec::new();
     let used = {
         let batch = resp::decode(&queue);
@@ -55,6 +62,19 @@ pub fn main(store: Directory, mut out: Stdout) {
     queue.data.extend_from_slice(b"\n$3\r\nSET\r\n$1\r\nc\r\n$3\r\nnew\r\n");
     let batch = resp::decode(&queue);
     command::dispatch(&batch, &mut capture, &mut seen);
-    disk.append(capture.record.unwrap()).ok().unwrap();
+    disk.append(capture.record.take().unwrap()).ok().unwrap();
+    queue.data.clear();
+    queue.data.extend_from_slice(b"*6\r\n$4\r\nONCE\r\n$1\r\nA\r\n$1\r\n1\r\n$3\r\nSET\r\n$1\r\nn\r\n$1\r\n7\r\n");
+    queue.data.extend_from_slice(b"*5\r\n$4\r\nONCE\r\n$1\r\nA\r\n$1\r\n2\r\n$4\r\nINCR\r\n$1\r\nn\r\n");
+    {
+        let batch = resp::decode(&queue);
+        command::dispatch(&batch, &mut capture, &mut seen);
+    }
+    queue.data.fill(0);
+    let mut db = database::Database { store: disk, table: keyspace::Table::empty() };
+    for pending in capture.pending {
+        db.visit(Command::Once(pending), &mut seen);
+    }
+    db.table.get(b"n", &mut seen);
     out.write(&seen);
 }

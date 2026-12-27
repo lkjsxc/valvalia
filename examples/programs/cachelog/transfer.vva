@@ -1,109 +1,94 @@
-//! A follower opens exactly one numeric peer. Connect, request, header and
-//! body share a fixed deadline, including interrupted and partial transfers.
+//! One short connect wait, then at most one nonblocking socket operation
+//! per readiness event. Both finite and recurring pulls use this decoder.
 use crate::failure::{Failure, invalid, io};
 use crate::replication::{self, MAX_REPLY};
 
-const TIMEOUT_NS: usize = 15_000_000_000;
-const TOKEN: usize = 1;
+pub const TOKEN: usize = usize::MAX;
 
-struct Exchange {
-    socket: File,
-    deadline: usize,
+// Header bytes may be split anywhere. Only one RESP bulk is permitted.
+struct Bulk {
+    bytes: Vec<u8>,
+    start: usize,
+    size: usize,
 }
 
-fn deadline(clock: &mut Clock, until: usize, at: usize) -> Result<(), Failure> {
-    let now = io(clock.nanoseconds(), "clock", at)?;
-    if now >= until { return Err(invalid("timeout", at)); }
-    Ok(())
+impl Bulk {
+    fn push(&mut self, data: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        self.bytes.extend_from_slice(data);
+        if self.start == 0 {
+            if self.bytes[0] != b'$' { return Err(invalid("bulk", 0)); }
+            let mut value = 0usize;
+            let mut i = 1usize;
+            while i < self.bytes.len() {
+                let ch = self.bytes[i];
+                if ch == 13 && i > 1 {
+                    if i + 1 == self.bytes.len() { return Ok(None); }
+                    if self.bytes[i + 1] != 10 { return Err(invalid("delimiter", i + 1)); }
+                    self.start = i + 2;
+                    self.size = value;
+                    break;
+                }
+                if ch < 48 || ch > 57 || i > 7 { return Err(invalid("digit", i)); }
+                value = value * 10 + (ch - 48) as usize;
+                if value > MAX_REPLY { return Err(invalid("bulk-size", i)); }
+                i += 1;
+            }
+            if self.start == 0 { return Ok(None); }
+        }
+        let end = self.start + self.size;
+        if self.bytes.len() < end + 2 { return Ok(None); }
+        if &self.bytes[end..] != b"\r\n" { return Err(invalid("trailer", end)); }
+        Ok(Some(self.bytes[self.start..end].to_vec()))
+    }
+}
+
+pub struct Exchange {
+    socket: File,
+    pub deadline: usize,
+    request: Vec<u8>,
+    sent: usize,
+    response: Bulk,
 }
 
 impl Exchange {
-    fn wait(&mut self, ready: &mut Readiness, clock: &mut Clock, at: usize) -> Result<(), Failure> {
-        loop {
-            deadline(clock, self.deadline, at)?;
-            let events = match ready.wait(clock, self.deadline) {
-                Ok(events) => events,
-                Err(4i64) => continue,
-                Err(errno) => return Err(Failure { op: "wait", at, errno }),
-            };
-            for (token, _flags) in events {
-                if token == TOKEN { return Ok(()); }
-            }
-        }
+    pub fn begin(
+        peer: &mut Connector, ready: &mut Readiness, stream: u64,
+        after: u64, deadline: usize, connect_by: usize,
+    ) -> Result<Exchange, Failure> {
+        let until = deadline.min(connect_by);
+        let mut socket = io(peer.connect_deadline(until), "connect", 0)?;
+        io(socket.set_nonblocking(true), "nonblocking", 0)?;
+        io(ready.watch_file(&mut socket, TOKEN, 2u8), "watch-write", 0)?;
+        Ok(Exchange {
+            socket, deadline, request: replication::request(stream, after), sent: 0,
+            response: Bulk { bytes: Vec::new(), start: 0, size: 0 },
+        })
     }
 
-    fn send(&mut self, ready: &mut Readiness, clock: &mut Clock, data: &[u8]) -> Result<(), Failure> {
-        io(ready.watch_file(&mut self.socket, TOKEN, 2u8), "watch-write", 0)?;
-        let mut sent = 0usize;
-        while sent < data.len() {
-            deadline(clock, self.deadline, sent)?;
-            match self.socket.write(&data[sent..]) {
-                Ok(0) => return Err(invalid("closed", sent)),
-                Ok(n) => sent += n,
-                Err(4i64) => continue,
-                Err(11i64) => self.wait(ready, clock, sent)?,
-                Err(errno) => return Err(Failure { op: "send", at: sent, errno }),
+    pub fn advance(&mut self, ready: &mut Readiness) -> Result<Option<Vec<u8>>, Failure> {
+        if self.sent < self.request.len() {
+            match self.socket.write(&self.request[self.sent..]) {
+                Ok(0) => return Err(invalid("closed", self.sent)),
+                Ok(n) => self.sent += n,
+                Err(4i64) | Err(11i64) => return Ok(None),
+                Err(errno) => return Err(Failure { op: "send", at: self.sent, errno }),
             }
+            if self.sent == self.request.len() {
+                io(ready.watch_file(&mut self.socket, TOKEN, 1u8), "watch-read", 0)?;
+            }
+            return Ok(None);
         }
-        Ok(())
-    }
-
-    fn receive(
-        &mut self, ready: &mut Readiness, clock: &mut Clock,
-        buffer: &mut [u8], at: usize,
-    ) -> Result<usize, Failure> {
-        loop {
-            deadline(clock, self.deadline, at)?;
-            match self.socket.read(buffer) {
-                Ok(0) => return Err(invalid("short-reply", at)),
-                Ok(n) => return Ok(n),
-                Err(4i64) => continue,
-                Err(11i64) => self.wait(ready, clock, at)?,
-                Err(errno) => return Err(Failure { op: "receive", at, errno }),
-            }
-        }
-    }
-
-    // The only accepted reply is a single non-null RESP bulk. Read the
-    // small header separately so a sender cannot drive unbounded allocation.
-    fn length(&mut self, ready: &mut Readiness, clock: &mut Clock) -> Result<usize, Failure> {
-        let mut ch = [0u8; 1];
-        self.receive(ready, clock, &mut ch, 0)?;
-        if ch[0] != b'$' { return Err(invalid("bulk", 0)); }
-        let mut value = 0usize;
-        for index in 1usize..9usize {
-            self.receive(ready, clock, &mut ch, index)?;
-            if ch[0] == 13 && index > 1 {
-                self.receive(ready, clock, &mut ch, index + 1)?;
-                if ch[0] != 10 { return Err(invalid("delimiter", index + 1)); }
-                return Ok(value);
-            }
-            if ch[0] < 48 || ch[0] > 57 {
-                return Err(invalid("digit", index));
-            }
-            value = value * 10 + (ch[0] - 48) as usize;
-            if value > MAX_REPLY { return Err(invalid("bulk-size", index)); }
-        }
-        Err(invalid("digits", 8))
-    }
-
-    fn read_bulk(&mut self, ready: &mut Readiness, clock: &mut Clock) -> Result<Vec<u8>, Failure> {
-        io(ready.watch_file(&mut self.socket, TOKEN, 1u8), "watch-read", 0)?;
-        let size = self.length(ready, clock)?;
-        let mut bytes = Vec::with_capacity(size);
         let mut chunk = [0u8; 8192];
-        while bytes.len() < size {
-            let room = (size - bytes.len()).min(chunk.len());
-            let n = self.receive(ready, clock, &mut chunk[..room], bytes.len())?;
-            bytes.extend_from_slice(&chunk[..n]);
+        match self.socket.read(&mut chunk) {
+            Ok(0) => Err(invalid("short-reply", self.response.bytes.len())),
+            Ok(n) => self.response.push(&chunk[..n]),
+            Err(4i64) | Err(11i64) => Ok(None),
+            Err(errno) => Err(Failure { op: "receive", at: self.response.bytes.len(), errno }),
         }
-        let mut trailer = [0u8; 2];
-        let mut received = 0usize;
-        while received < 2 {
-            received += self.receive(ready, clock, &mut trailer[received..], size + received)?;
-        }
-        if trailer != [13u8, 10u8] { return Err(invalid("trailer", size)); }
-        Ok(bytes)
+    }
+
+    pub fn close(&mut self, ready: &mut Readiness) {
+        let _ = ready.unwatch_file(&mut self.socket);
     }
 }
 
@@ -111,14 +96,29 @@ pub fn fetch(
     peer: &mut Connector, clock: &mut Clock, ready: &mut Readiness,
     stream: u64, after: u64,
 ) -> Result<Vec<u8>, Failure> {
-    let now = io(clock.nanoseconds(), "clock", 0)?;
-    let until = now.saturating_add(TIMEOUT_NS);
-    let mut socket = io(peer.connect_deadline(until), "connect", 0)?;
-    io(socket.set_nonblocking(true), "nonblocking", 0)?;
-    let mut exchange = Exchange { socket, deadline: until };
-    let request = replication::request(stream, after);
-    exchange.send(ready, clock, &request)?;
-    let response = exchange.read_bulk(ready, clock)?;
-    io(ready.unwatch_file(&mut exchange.socket), "unwatch", 0)?;
-    Ok(response)
+    let start = io(clock.nanoseconds(), "clock", 0)?;
+    // No readers are admitted in finite mode until this exchange finishes.
+    let end = start.saturating_add(15_000_000_000);
+    let mut exchange = Exchange::begin(peer, ready, stream, after, end, end)?;
+    loop {
+        if io(clock.nanoseconds(), "clock", 0)? >= exchange.deadline {
+            return Err(invalid("timeout", 0));
+        }
+        let events = match ready.wait(clock, exchange.deadline) {
+            Ok(events) => events,
+            Err(4i64) => continue,
+            Err(errno) => return Err(Failure { op: "wait", at: 0, errno }),
+        };
+        for (token, _flags) in events {
+            if token == TOKEN {
+                if io(clock.nanoseconds(), "clock", 0)? >= exchange.deadline {
+                    return Err(invalid("timeout", 0));
+                }
+                if let Some(bytes) = exchange.advance(ready)? {
+                    exchange.close(ready);
+                    return Ok(bytes);
+                }
+            }
+        }
+    }
 }

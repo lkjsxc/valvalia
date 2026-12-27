@@ -1,0 +1,117 @@
+//! Between attempts, reads use the last published table. A failed packet
+//! destroys its private candidate and schedules a fresh connection.
+use crate::binary::word;
+use crate::catchup;
+use crate::database::Database;
+use crate::failure::{Failure, invalid};
+use crate::files;
+use crate::replica::{self, Replica};
+use crate::replication;
+use crate::service::Background;
+use crate::storage::Storage;
+use crate::transfer::Exchange;
+
+pub struct Watch {
+    peer: Connector,
+    active: Option<Exchange>,
+    timeout: usize,
+    interval: usize,
+    delay: usize,
+    next: usize,
+}
+
+pub fn open(
+    root: Directory, mut peer: Connector, clock: &mut Clock, ready: &mut Readiness,
+) -> Result<(Database, Option<Watch>), Failure> {
+    let mut store = Storage::attach(root, true)?;
+    let state = replica::restore(&mut store)?;
+    let settings = files::load(&mut store.root, "poll", 8)?;
+    let mut db = Database { table: state.table, store };
+    db.store.last = state.cursor;
+    db.store.base = state.cursor;
+    db.store.records = state.history;
+    match settings {
+        None => {
+            let bytes = crate::transfer::fetch(&mut peer, clock, ready, db.store.stream, db.store.last)?;
+            publish(&mut db, &bytes)?;
+            Ok((db, None))
+        }
+        Some(data) => {
+            let mut at = 0usize;
+            let timeout = word(&data, &mut at)? as usize;
+            let period = word(&data, &mut at)? as usize;
+            if timeout < 50 || timeout > 15000 || period < 10 || period > 1000 {
+                return Err(invalid("poll", 0));
+            }
+            let interval = period * 1_000_000;
+            let watch = Watch {
+                peer, active: None, timeout: timeout * 1_000_000,
+                interval, delay: interval, next: 0,
+            };
+            Ok((db, Some(watch)))
+        }
+    }
+}
+
+fn publish(db: &mut Database, bytes: &[u8]) -> Result<(), Failure> {
+    let stream = db.store.stream;
+    let update = replication::decode(bytes, stream)?;
+    if update.through == db.store.last && update.count == 0 &&
+        update.frames.is_empty() && update.image.is_empty() { return Ok(()); }
+    let mut state = Replica {
+        table: db.table.clone(), cursor: db.store.last, history: db.store.records.clone(),
+    };
+    catchup::apply_batch(&mut state, &update, stream)?;
+    state.commit(&mut db.store)?;
+    db.table = state.table;
+    db.store.last = state.cursor;
+    db.store.base = state.cursor;
+    db.store.records = state.history;
+    Ok(())
+}
+
+impl Watch {
+    fn step(
+        &mut self, db: &mut Database, ready: &mut Readiness, now: usize, event: bool,
+    ) -> Result<Option<usize>, Failure> {
+        if let Some(exchange) = self.active.as_mut() {
+            if now >= exchange.deadline { return Err(invalid("timeout", 0)); }
+            if event {
+                if let Some(bytes) = exchange.advance(ready)? {
+                    publish(db, &bytes)?;
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(exchange.deadline));
+        }
+        if now < self.next { return Ok(Some(self.next)); }
+        let next = Exchange::begin(
+            &mut self.peer, ready, db.store.stream, db.store.last,
+            now.saturating_add(self.timeout), now.saturating_add(20_000_000),
+        )?;
+        let end = next.deadline;
+        self.active = Some(next);
+        Ok(Some(end))
+    }
+}
+
+impl Background for Watch {
+    fn tick(&mut self, db: &mut Database, ready: &mut Readiness, now: usize, event: bool) -> usize {
+        let result = self.step(db, ready, now, event);
+        match result {
+            Ok(Some(deadline)) => return deadline,
+            Ok(None) => {
+                self.delay = self.interval;
+                db.store.outcome = "ok".to_string();
+                self.next = now.saturating_add(self.interval);
+            }
+            Err(error) => {
+                db.store.outcome = error.op.to_string();
+                self.next = now.saturating_add(self.delay);
+                self.delay = (self.delay * 2).min(1_000_000_000);
+            }
+        }
+        if let Some(mut exchange) = self.active.take() { exchange.close(ready); }
+        self.next
+    }
+}

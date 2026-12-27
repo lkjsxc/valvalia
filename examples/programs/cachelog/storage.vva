@@ -4,6 +4,8 @@ use crate::journal::{Record, RECORD_LIMIT};
 use crate::sequence;
 
 pub struct Storage {
+    pub budget: crate::rotation::Budget,
+    pub quota: crate::quota::Quota,
     pub root: Directory,
     pub log: File,
     lock: File,
@@ -12,6 +14,7 @@ pub struct Storage {
     pub base: u64,
     pub snapshot: Vec<u8>,
     pub stream: u64,
+    pub outcome: String,
     pub replica: bool,
     pub end: usize,
     pub uncertain: bool,
@@ -38,11 +41,13 @@ impl Storage {
     pub fn attach(mut root: Directory, replica: bool) -> Result<Storage, Failure> {
         let mut lock = io(root.open_append("lock"), "lock-open", 0)?;
         io(lock.lock_exclusive(), "lock", 0)?;
+        let budget = crate::rotation::load(&mut root)?;
+        let quota = crate::quota::read(&mut root)?;
         let stream = crate::identity::configure(&mut root, replica)?;
         let log = io(root.open_append("tail"), "tail-open", 0)?;
         io(root.sync(), "directory-sync", 0)?;
         Ok(Storage {
-            stream, replica, base: 0, snapshot: Vec::new(),
+            stream, replica, outcome: "idle".to_string(), quota, budget, base: 0, snapshot: Vec::new(),
             root, log, lock, records: Vec::new(), last: 0, end: 0, uncertain: false,
         })
     }
@@ -55,7 +60,7 @@ impl Storage {
 
     pub fn append(&mut self, record: Record) -> Result<(), Failure> {
         if self.uncertain { return Err(invalid("uncertain", self.end)); }
-        if self.records.len() == RECORD_LIMIT { return Err(invalid("full", self.end)); }
+        if self.records.len() == RECORD_LIMIT || self.end + record.bytes.len() > crate::journal::MAX_LOG { return Err(invalid("full", self.end)); }
         sequence::consecutive(self.last, record.id, self.end)?;
         // A failed write or sync can leave a complete frame on disk.
         // Never guess whether that ID can be reused in this process.

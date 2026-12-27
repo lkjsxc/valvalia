@@ -14,9 +14,14 @@ mod replication;
 mod source;
 mod resp;
 mod command;
+mod receipt;
+mod packet;
 mod keyspace;
 mod database;
 mod peer;
+mod subscription;
+mod quota;
+mod rotation;
 mod service;
 
 pub fn main(listener: Listener, clock: Clock, ready: Readiness, mut out: Stdout, store: Directory) {

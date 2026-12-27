@@ -29,6 +29,13 @@ impl<'a> Visitor<'a> for Database {
                 self.table.get(key, out);
                 return false;
             }
+            Command::Many(keys) => {
+                out.extend_from_slice(format!("*{}\r\n", keys.len()).as_bytes());
+                for key in keys { self.table.get(key, out); }
+            }
+            Command::Sync => {
+                crate::resp::bulk(out, self.store.outcome.as_bytes());
+            }
             Command::Status => {
                 inspect::status(&self.store, out);
                 return false;
@@ -40,10 +47,11 @@ impl<'a> Visitor<'a> for Database {
             Command::Checkpoint => reply(checkpoint::save(&mut self.store, &self.table), out),
             Command::Import => reply(checkpoint::bootstrap(&mut self.store, &mut self.table), out),
             Command::Changes(n) => inspect::changes(&self.store, n, out),
+            Command::Once(request) => self.once(request, out),
             Command::Write(change) => match self.table.prepare(&change) {
                 Ok(plan) => {
                     let id = sequence::next(self.store.last, self.store.end);
-                    match id.and_then(|n| self.store.append(journal::encode(n, &change))) {
+                    match id.and_then(|n| self.commit(journal::encode(n, &change))) {
                         Ok(()) => self.table.apply(&change, plan, out),
                         Err(error) => out.extend_from_slice(
                             format!("-ERR {} {} {}\r\n", error.op, error.at, error.errno).as_bytes()
@@ -54,5 +62,41 @@ impl<'a> Visitor<'a> for Database {
             },
         }
         false
+    }
+}
+
+impl Database {
+    fn commit(&mut self, record: journal::Record) -> Result<(), crate::failure::Failure> {
+        let size = record.bytes.len();
+        if size > self.store.budget.bytes {
+            return Err(crate::failure::invalid("record-size", size));
+        }
+        if self.store.records.len() >= self.store.budget.frames ||
+           self.store.end + size > self.store.budget.bytes {
+            checkpoint::save(&mut self.store, &self.table)?;
+        }
+        self.store.append(record)
+    }
+
+    fn once(&mut self, request: crate::receipt::Request, out: &mut Vec<u8>) {
+        match self.table.book.lookup(&request.ticket) {
+            Err(reason) => { out.extend_from_slice(reason); return; }
+            Ok(Some(saved)) => { out.extend_from_slice(&saved); return; }
+            Ok(None) => {}
+        }
+        let candidate = match self.table.stage(&request) {
+            Ok(table) => table,
+            Err(reason) => { out.extend_from_slice(reason); return; }
+        };
+        for ticket in &candidate.book.entries {
+            if ticket.client == request.ticket.client {
+                let result = sequence::next(self.store.last, self.store.end)
+                    .and_then(|id| self.commit(journal::once(id, ticket)));
+                if result.is_err() { reply(result, out); return; }
+                out.extend_from_slice(&ticket.reply);
+                break;
+            }
+        }
+        self.table = candidate;
     }
 }
