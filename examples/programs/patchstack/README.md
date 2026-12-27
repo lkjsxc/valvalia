@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 15
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 16
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -333,7 +333,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–15 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–16 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -397,3 +397,16 @@ count. Missing a tracked empty file produces a remove with a create as
 its inverse. The stage 15 mutation substitutes an empty file for a
 missing directory entry and must incorrectly report one equal file.
 Use the ordinary commit with the same expected tip to accept a batch.
+
+### Stage a group of paths
+
+Send `stage REV COUNT directory` or `stage REV COUNT bundle OTHER`,
+then 1–64 unique exact paths on separate lines, followed in the second
+form by a complete canonical bundle containing revision OTHER. The
+directory form reads the frozen source. Every selected path must differ.
+[Selection](groups.vva) keeps all hunks for each selected path, verifies
+the intermediate tree, its inverse and the remaining edits against both
+borrowed trees. A path collision or budget failure in the intermediate
+tree refuses the group. The reply contains length-prefixed `patch`,
+`inverse` and `remainder` batches followed by the staged tree archive.
+No branch moves. Commit only the desired batch with the expected tip.

@@ -1,3 +1,4 @@
+mod groups;
 mod local;
 mod index;
 mod audit;
@@ -137,6 +138,9 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
         return index::build(store, &history, &bytes);
     }
     let (mut history, pool) = reopen(store, &bytes, cache)?;
+    if words[0] == "stage" {
+        return groups::stage(&history, source, &words, &request[pos..]);
+    }
     if words.len() == 1 && words[0] == "receive" {
         transfer::receive(&mut history, &request[pos..])?;
         publication::finish(&guard, store, &history, false)?;

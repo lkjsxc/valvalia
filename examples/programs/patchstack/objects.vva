@@ -66,3 +66,8 @@ pub fn same(files: &[Entry], expected: &[Entry]) -> bool {
     }
     true
 }
+
+pub trait ChangeSource: Reader<Entry> {
+    type Edit;
+    fn changes(&self, base: &[Entry]) -> Result<Vec<Self::Edit>, Fault>;
+}

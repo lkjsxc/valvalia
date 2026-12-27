@@ -1,0 +1,76 @@
+// Selection is by complete path. Even disjoint hunks on one path travel
+// together. A valid final tree can have an invalid intermediate tree.
+use crate::error::{Fault, at};
+use crate::objects::{ChangeSource, Entry, Reader};
+use crate::revision::{History, Table};
+use crate::edit::Edit;
+use crate::{diff, edit, exchange, export, inverse, objects, path, scan, validate, wire};
+
+pub fn difference(base: &[Entry], other: &[Entry]) -> Result<Vec<Edit>, Fault> {
+    let bytes = diff::between(base, other)?;
+    if bytes.is_empty() { return Ok(Vec::new()); }
+    edit::parse(&bytes, 0)
+}
+
+fn frame(out: &mut Vec<u8>, tag: &str, edits: &[Edit]) {
+    let bytes = edit::encode(edits);
+    out.extend_from_slice(format!("{tag} {}\n", bytes.len()).as_bytes());
+    out.extend_from_slice(&bytes);
+}
+
+fn preview<S: ChangeSource<Edit = Edit>>(base: &Table, source: &S, paths: &[String])
+    -> Result<Vec<u8>, Fault> {
+    let old = base.rows();
+    let target = source.rows();
+    let changes = source.changes(old)?;
+    for i in 0..paths.len() {
+        if !changes.iter().any(|change| change.path == paths[i]) {
+            return Err(at("unchanged", i));
+        }
+    }
+    let mut selected = Vec::new();
+    let mut rest = Vec::new();
+    for change in changes {
+        if paths.contains(&change.path) { selected.push(change); }
+        else { rest.push(change); }
+    }
+    let staged = validate::apply(old, &selected)?;
+    let undo = inverse::checked(old, &staged, &selected)?;
+    let finished = validate::apply(&staged.files, &rest)?;
+    if !objects::same(&finished.files, target) { return Err(at("remainder", 0)); }
+    let mut out = Vec::new();
+    frame(&mut out, "patch", &selected);
+    frame(&mut out, "inverse", &undo);
+    frame(&mut out, "remainder", &rest);
+    out.extend_from_slice(&export::listing(&staged, true));
+    Ok(out)
+}
+
+pub fn stage(history: &History, directory: &mut ReadDirectory, head: &[String], body: &[u8])
+    -> Result<Vec<u8>, Fault> {
+    if head.len() != 4 && head.len() != 5 { return Err(at("stage", 0)); }
+    let id = wire::number(&head[1], history.revisions.len() - 1, 0)?;
+    let base = Table { files: &history.revisions[id].files };
+    let count = wire::number(&head[2], 64, 0)?;
+    if count == 0 { return Err(at("selection", 0)); }
+    let mut pos = 0usize;
+    let mut paths = Vec::new();
+    for i in 0..count {
+        let row = wire::fields(body, &mut pos)?;
+        if row.len() != 1 || !path::valid(&row[0]) || paths.contains(&row[0]) {
+            return Err(at("selection", i));
+        }
+        paths.push(row[0].clone());
+    }
+    if head[3] == "directory" && head.len() == 4 {
+        if pos != body.len() { return Err(at("tail", pos)); }
+        return preview(&base, &scan::scan(directory)?, &paths);
+    }
+    if head[3] == "bundle" && head.len() == 5 {
+        let remote = exchange::accept(&body[pos..])?;
+        let rev = wire::number(&head[4], remote.revisions.len() - 1, 0)?;
+        let source = Table { files: &remote.revisions[rev].files };
+        return preview(&base, &source, &paths);
+    }
+    Err(at("stage", 0))
+}

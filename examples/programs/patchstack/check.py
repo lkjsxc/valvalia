@@ -1284,10 +1284,48 @@ class Test:
             self.ir = original
 
 
+    def stage16(self):
+        old = {"a": b"a\nkeep\nb", "empty": b"", "stay": b"unchanged"}
+        new = {"a": b"x\nkeep\ny", "extra": b"\x00", "stay": b"unchanged"}
+        remote = Oracle(self, new)
+        data = remote.bundle()
+        model = Oracle(self, old)
+        (self.source / "a").write_bytes(new["a"])
+        (self.source / "empty").unlink()
+        (self.source / "extra").write_bytes(new["extra"])
+        before = walk(self.store)
+        picked = old | {"a": new["a"], "extra": new["extra"]}
+        patch = (record("splice", "a", b"a\n", b"x\n")
+                 + record("splice", "a", b"b", b"y", 7)
+                 + record("create", "extra", new=b"\x00"))
+        back = reverse_patch(old, picked, patch)
+        rest = record("remove", "empty")
+        result = (f"patch {len(patch)}\n".encode() + patch
+                  + f"inverse {len(back)}\n".encode() + back
+                  + f"remainder {len(rest)}\n".encode() + rest + archive(picked))
+        self.expect(b"stage 0 2 directory\nextra\na\n", result)
+        self.expect(b"stage 0 2 bundle 0\na\nextra\n" + data, result)
+        self.expect(b"stage 0 2 directory\na\na\n", b"error selection 1\n")
+        self.expect(b"stage 0 1 directory\nstay\n", b"error unchanged 0\n")
+        self.expect(b"stage 0 1 bundle 0\na\n" + data + b"!", f"error tail {len(data)}\n".encode())
+        assert walk(self.store) == before and walk(self.source) == new
+        model.change("chosen", "main", picked, patch)
+        self.expect(b"inverse 1\n", back)
+        self.expect(b"export 1\n", archive(picked))
+        model.change("rest", "main", new, rest)
+        model.reopened()
+        model = Oracle(self, {"k": b""})
+        (self.source / "k").unlink()
+        (self.source / "k").mkdir()
+        (self.source / "k/x").touch()
+        self.expect(b"stage 0 1 directory\nk/x\n", b"error collision 1\n")
+        assert walk(self.store) == model.storage()
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 16), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 17), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
