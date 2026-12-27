@@ -205,6 +205,8 @@ impl Compiler<'_> {
                 rigid,
             });
             for (completed_goal, evidence) in solver.completed() {
+                if let Some(witness) = &evidence { self.select_static(witness.implementation, &witness.substitutions); }
+                self.static_receiver(completed_goal.ty, &completed_goal.bound);
                 self.trait_proofs
                     .as_mut()
                     .unwrap()

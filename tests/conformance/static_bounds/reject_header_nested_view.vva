@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The view stands in a type that is still incomplete where it is named.
+struct Hold<T: 'static>(T);
+struct Node<'a> { text: &'a str, below: Vec<Hold<Node<'a>>> }
+fn main() -> usize { let text = String::from("ab"); let node = Node { text: &text, below: Vec::new() }; node.text.len() }

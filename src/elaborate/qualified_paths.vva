@@ -200,6 +200,7 @@ impl Compiler<'_> {
             environment.insert("Self".to_string(), receiver);
             environment.insert(format!("$family::implementation:{index}"), receiver);
             self.assume_where_predicates(&implementation.predicates, &environment)?;
+            self.assume_header_outlives(&implementation, &environment);
             self.validate_implementation_families(index, &environment)?;
             let _ = self.implementation_associated(index, environment)?;
         }

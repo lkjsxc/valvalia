@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The struct admits more than the destructor does.
+struct Hold<T>(T);
+impl<T: 'static> Drop for Hold<T> { fn drop(&mut self) {} }
+fn main() -> u8 { let _hold = Hold(1u8); 1 }

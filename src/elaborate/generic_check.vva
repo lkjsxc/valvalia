@@ -121,6 +121,9 @@ pub(super) struct Contracts {
     pub(super) active_scope: usize,
     pub(super) rigid: BTreeMap<usize, BTreeSet<TraitIdentity>>,
     pub(super) member_view_owners: BTreeSet<usize>,
+    // The rigid types that stand for a type parameter or a trait's Self. The
+    // others are opaque results and associated types.
+    pub(super) parameters: BTreeSet<usize>,
     pub(super) type_outlives: BTreeMap<usize, BTreeSet<crate::check::scoped::Region>>,
     // (rigid receiver, trait) -> the regions its lifetime parameters stand for.
     pub(super) trait_lifetimes: BTreeMap<(usize, usize), BTreeMap<String, crate::check::scoped::Region>>,
@@ -447,6 +450,7 @@ fn verify_batch(
         problems.push(problem);
     }
     if let Err(problem) = compiler.check_phantom_types() { problems.push(problem); }
+    if let Err(problem) = compiler.check_static_arguments() { problems.push(problem); }
     let mut refinement = compiler.closures.checked_functions.clone();
     for function in &compiler.return_inference {
         refinement.insert(*function);
@@ -710,7 +714,8 @@ impl Compiler<'_> {
         self.written_orders = BTreeMap::new();
         self.instance_names = BTreeMap::new();
         self.applications = BTreeMap::new();
-        self.phantom_spans = BTreeMap::new();
+        self.argument_spans = BTreeMap::new();
+        self.static_types = BTreeMap::new();
         self.destructors = Vec::new();
         self.dyns = super::dyn_traits::Catalog::default();
         self.contracts = None;
@@ -768,6 +773,7 @@ impl Compiler<'_> {
             }
             let ty = if parameter.constant { self.rigid_constant(&parameter.name) }
                 else { self.rigid_type(&parameter.name) };
+            if !parameter.constant { self.contracts.as_mut().unwrap().parameters.insert(ty); }
             if crate::generics::parameter_may_be_linear(self.source, parameter) {
                 if let ir::TypeKind::Struct { must_consume, .. } = &mut self.types[ty].kind {
                     *must_consume = true;
@@ -1048,6 +1054,7 @@ impl Compiler<'_> {
                 if let Some(trait_index) = trait_index {
                     let declaration = self.source.traits[trait_index].clone();
                     let environment = self.trait_environment(ty, &identity);
+                    if !declaration.statics.is_empty() { self.assume_type_outlives(ty, "'static"); }
                     for bound in &declaration.bounds {
                         pending.push((*bound, environment.clone()));
                     }
@@ -1194,6 +1201,7 @@ impl Compiler<'_> {
         let mut substitutions = BTreeMap::new();
         let declaration = self.source.traits[trait_index].clone();
         let self_ty = self.rigid_type("Self");
+        self.contracts.as_mut().unwrap().parameters.insert(self_ty);
         self.contracts.as_mut().unwrap().rigid.get_mut(&self_ty).unwrap()
             .remove(&TraitIdentity::Builtin("Sized".to_string()));
         substitutions.insert("Self".to_string(), self_ty);
@@ -1230,6 +1238,7 @@ impl Compiler<'_> {
         // Introduce every parameter and Self contract before checking a trait
         // argument that names a sibling parameter or Self.
         // A parent such as B<Self::K> waits for the one that declares K.
+        if !declaration.statics.is_empty() { self.assume_type_outlives(self_ty, "'static"); }
         let mut parents = declaration.bounds.clone();
         while !parents.is_empty() {
             let before = parents.len();
@@ -2370,7 +2379,7 @@ impl super::Builder<'_, '_> {
         start: usize,
     ) -> Result<Option<(usize, usize)>> {
         let span = self.compiler.source.exprs[expression].span;
-        let mut candidates = self.compiler.declared_methods(base, name)?;
+        let mut candidates = self.bound_methods(base, name, span)?;
         if candidates.len() > 1usize {
             self.select_regional_method(&mut candidates, args, span);
         }
@@ -2392,8 +2401,10 @@ impl super::Builder<'_, '_> {
         }
         if let Some(method) = proven {
             // A blanket source implementation can supply another method even
-            // without an explicit bound. Do not silently choose the builtin.
-            if self.has_declared_method(base, name, span)? {
+            // without an explicit bound. Do not silently choose the builtin:
+            // only a parameter's own bound comes before it.
+            if self.has_declared_method(base, name, span)?
+                && !self.own_comparison(start, base, method, expression, span)? {
                 return Err(err(
                     span,
                     "E_TRAIT",

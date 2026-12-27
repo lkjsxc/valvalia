@@ -67,7 +67,7 @@ fn ord_callee(compiler: &Compiler<'_>, function: usize, parameter: usize) -> boo
     let a::FunctionOwner::Implementation(owner) =
         compiler.source.function_owner(a::FunctionId { index: selected.source }) else { return false; };
     compiler.source.functions[selected.source].name == "cmp"
-        && super::methods::library_fallback(compiler.source, owner.index, "cmp")
+        && super::methods::standing_order(compiler.source, owner.index, "cmp").is_some()
         && selected.substitutions.get(&"Self".to_string()).copied() == Some(parameter)
 }
 

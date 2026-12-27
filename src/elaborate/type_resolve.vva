@@ -536,7 +536,7 @@ impl Compiler<'_> {
                         // The nominal TypeKey/applications retain source identity
                         // and ownership arguments; no array operation is exposed.
                         self.types[id].kind = ir::TypeKind::Array { inner: ir::UNIT, len: 0usize };
-                        self.phantom_spans.insert(id, span);
+                        self.argument_spans.insert(id, span);
                     } else if let Some(storage) = super::cells::storage(&super::qualified(&definition.module, &definition.name)) {
                         // Authenticated library declarations select sealed storage;
                         // the nominal key and application keep their source identity.
@@ -895,6 +895,9 @@ impl Compiler<'_> {
         };
         let id = self.types.len();
         self.type_keys.insert(key, id);
+        if parameters.iter().any(|parameter: &a::GenericParam| crate::generics::type_outlives::static_bound(self.source, parameter).is_some()) {
+            self.argument_spans.insert(id, span);
+        }
         self.types.push(ir::Type { seal_members: None,
             name: description,
             kind: ir::TypeKind::Unit,

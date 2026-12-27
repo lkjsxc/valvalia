@@ -6697,7 +6697,7 @@ source_file("text_probe.vva", Some("trait Source{type Item;} struct Value{} impl
         count += 1;
     }
     if 452usize % workers == shard {
-        record(source_case("source_static_constraints_without_leaf_contracts_are_named_unsupported_0011", "text_probe.vva", Some("$std/lib.vva"), vec![
+        record(source_case("source_static_bound_of_a_type_parameter_is_accepted_0001", "text_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -6720,7 +6720,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("fn bound<T:'static>(value:T){}")),
-], "E_UNSUPPORTED"), errors);
+], ""), errors);
         count += 1;
     }
     if 453usize % workers == shard {

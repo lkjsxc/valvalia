@@ -1,0 +1,18 @@
+// expect: value 121221
+// witness: {}
+// An argument without views, or with static ones only, meets the bound.
+fn keep<T: 'static>(value: T) -> Box<T> { Box::new(value) }
+fn twice<T: 'static>(value: T) -> Box<T> { keep(value) }
+fn length(text: &str) -> usize { keep(text.to_string()).len() }
+fn fixed(text: &'static str) -> usize { keep(Some(text)).unwrap().len() }
+struct Pair<T>(T, T);
+impl<T: Clone + 'static> Pair<T> { fn first(&self) -> T { self.0.clone() } }
+trait Store { fn put<T: 'static>(&self, value: T) -> usize; }
+struct Count;
+impl Store for Count { fn put<T: 'static>(&self, _value: T) -> usize { 1 } }
+fn stored<S: Store, T: 'static>(store: S, value: T) -> usize { store.put(value) }
+pub fn probe() -> usize {
+    let item = keep::<usize>;
+    twice(vec!["a"]).len() * 100000 + length("ab") * 10000 + fixed("c") * 1000
+        + *item(2) * 100 + Pair("de", "f").first().len() * 10 + stored(Count, "x")
+}

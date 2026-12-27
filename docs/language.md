@@ -1595,7 +1595,7 @@ checks the incoming reference. A separate mutable borrow of the slot
 is still unsupported.
 A [local annotation](../tests/conformance/static_fields/locals.vva) checks the
 initializer and every later write, including a [call through a mutable alias](../tests/conformance/static_fields/reject_local_alias.vva).
-Static aliases, bounds and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.
+Static aliases and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.
 [Static fields and calls](../tests/conformance/static_fields/).
 Direct IR can express mixed per-leaf maps. [Static view](../tests/reference/static_view.vva).
 
@@ -1836,8 +1836,9 @@ An empty `vec![]`, `Vec::new()` or `Vec::with_capacity(n)` also takes a
 [reference element](../tests/conformance/late_vectors/) from a later use.
 A later [`Some` assignment](../tests/diagnostics/option_constructor_inference.vva)
 can do the same for `None`.
-`min`, `max` and `clamp` on a number type a
-[closure result](../tests/conformance/scalar_order/); on a reference they do not yet.
+`min`, `max` and `clamp` type a [closure result](../tests/conformance/scalar_order/). On a reference to a value
+with `Ord` they [give a reference](../tests/conformance/scalar_order/reference_order.vva) and
+[take one](../tests/conformance/scalar_order/reject_reference_argument.vva), as in Rust: `(*a).max(5)` compares the value.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
 
 A solved type is not a coercion site: Some(r), inferred generic fields and identity(r) move unconstrained mutable r; reuse is E_MOVE.
@@ -2895,6 +2896,13 @@ dereference. The type's own method wins only within one step. A trait's
 Inside a trait, `self` has the methods of that trait and its supertraits, and an
 iterator's only if a supertrait makes it one. The bounds of a type parameter are tried
 [by the same steps](../tests/conformance/method_forms/earlier_parent_form.vva).
+They count as the parameter's own methods. The bounds of an opaque result or of an associated
+type do not: another trait's method [in the same form](../tests/conformance/method_forms/reject_opaque_tie.vva)
+makes the call ambiguous, and [an earlier form](../tests/conformance/method_forms/opaque_forms.vva) is taken.
+The methods of `Ord` and `PartialOrd` follow [the same rule](../tests/conformance/method_forms/order_forms.vva):
+they are a parameter's own where a bound gives them, and on any other type a tie with another trait's `cmp`
+[is refused](../tests/conformance/method_forms/reject_order_tie.vva).
+A method that a trait [only provides](../tests/conformance/method_forms/reject_provided_comparison_tie.vva) counts too.
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself
@@ -3001,9 +3009,37 @@ A bound that the types of the signature imply asks nothing new of a caller and
 `fn one<'a, T: 'a>(x: &'a T) -> &'a T`; the result
 [borrows as it does without it](../tests/conformance/implied_outlives/reject_bound.vva).
 
-This subset does not admit type-outlives bounds on nominal, alias, trait or
-implementation headers, trait methods, associated family parameters or
-nonparameter where targets. Static and anonymous type-outlives bounds remain
+`T: 'static` may stand on the parameters of a function, of a method, also in a trait,
+and of an inherent implementation, as in
+[`fn on<F: Fn(i64) -> i64 + 'static>`](../tests/conformance/static_bounds/callbacks.vva). Each view in an
+argument must come from static data, and an abstract type needs the same bound
+([values](../tests/conformance/static_bounds/arguments.vva),
+[local](../tests/conformance/static_bounds/reject_local.vva),
+[no bound](../tests/conformance/static_bounds/reject_unbounded.vva)), also where the
+[result holds no view](../tests/conformance/static_bounds/reject_unused_view.vva). A function used as a value
+[takes no views](../tests/conformance/static_bounds/reject_item.vva) there. The views are followed
+in values: an empty one, as `None::<&'a str>`, passes where Rust refuses its type.
+A call whose arguments [do not show the views](../tests/conformance/static_bounds/reject_absent.vva) of `T` is refused,
+also where Rust shortens a static result.
+An implementation's method repeats the bound of its trait's.
+
+A struct or an enum may [declare `T: 'static`](../tests/conformance/static_bounds/headers.vva) too. A signature or an
+implementation header that names the type has the bound from it. A
+[field](../tests/conformance/static_bounds/reject_header_field.vva) or an
+[associated type](../tests/conformance/static_bounds/reject_header_associated.vva) repeats it.
+[An implementation of a trait](../tests/conformance/static_bounds/implementations.vva) may declare it, which does not
+change what a call selects; for `Drop` and the marker traits the type must declare it. Such a type or implementation takes
+[no argument with views](../tests/conformance/static_bounds/reject_header_view.vva), also none with static ones,
+which Rust accepts.
+
+[`trait Named: 'static`](../tests/conformance/static_bounds/traits.vva) gives the bound to each type that has the trait.
+An implementation of it is for a type
+[without references or lifetimes](../tests/conformance/static_bounds/reject_trait_view.vva), whose
+[parameters are 'static](../tests/conformance/static_bounds/reject_trait_parameter.vva).
+
+This subset does not admit type-outlives bounds on alias headers,
+[associated types](../tests/conformance/fail/type_outlives_static_boundary.vva), associated family parameters or
+nonparameter where targets, nor named ones on nominal, trait or trait implementation headers and trait methods. Anonymous type-outlives bounds remain
 located refusals. For a bound that the signature does not imply, written regions in
 nominal arguments, function-pointer inputs, invariant nested input storage and
 [ordinary result lifetimes](../tests/conformance/fail/type_outlives_result_boundary.vva)

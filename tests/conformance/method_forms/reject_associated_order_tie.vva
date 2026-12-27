@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0034"}
+trait Other { fn cmp(&self, other: &Self) -> i64; }
+impl<T> Other for T { fn cmp(&self, _other: &Self) -> i64 { 7 } }
+trait Holder { type Item: Ord; fn item(&self) -> Self::Item; }
+pub fn rejected<H: Holder>(holder: H) -> i64 { let left = holder.item(); let right = holder.item(); let order: i64 = left.cmp(&right); order }

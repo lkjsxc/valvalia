@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+// The result holds no view: the call itself asks for the bound.
+fn one<T: 'static>(_value: T) -> i64 { 1 }
+pub fn probe() -> i64 { let x = 5i64; one(vec![Some(&x)]) }

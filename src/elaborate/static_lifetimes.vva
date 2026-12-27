@@ -49,6 +49,15 @@ fn stored(source: &a::Program, ty: usize, allowed: &mut Vec<bool>) {
     }
 }
 
+fn bounds(source: &a::Program, parameters: &[a::GenericParam], allowed: &mut Vec<bool>) {
+    for parameter in parameters {
+        if parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if matches!(&source.types[*bound].kind, a::Type::Path(path) if path.name == "'static") { allowed[*bound] = true; }
+        }
+    }
+}
+
 /// Every syntactic annotation is visited, including unreachable bodies and unused
 /// definitions. Alias and associated-type definitions have their own type nodes.
 pub(super) fn annotations(source: &a::Program) -> Result<()> {
@@ -60,6 +69,12 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
     for constant in &source.constants {
         if constant.image_storage { pending.push(constant.ty); }
     }
+    // A call proves `T: 'static` of its arguments, and each use of a type of its own, in type_outlives.
+    for record in &source.structs { bounds(source, &record.generics, &mut outputs); }
+    for item in &source.enums { bounds(source, &item.generics, &mut outputs); }
+    for declaration in &source.traits { for bound in &declaration.statics { outputs[*bound] = true; } }
+    for function in &source.functions { bounds(source, &function.generics, &mut outputs); }
+    for implementation in &source.impls { bounds(source, &implementation.generics, &mut outputs); }
     while let Some(id) = pending.pop() {
         if outputs[id] {
             continue;

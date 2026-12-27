@@ -1,0 +1,42 @@
+// expect: value 1111111
+// witness: {}
+// Ord and PartialOrd give a type parameter their methods as its own: another
+// trait's method of the name is taken only in an earlier receiver form. A type
+// without Ord has only the other trait's.
+use std::cmp::Ordering;
+mod shared {
+    use std::cmp::Ordering;
+    trait Other: Sized {
+        fn cmp(&self, other: &Self) -> Ordering;
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering>;
+        fn max(self, other: Self) -> Self;
+        fn eq(&self, other: &Self) -> bool;
+    }
+    impl<T> Other for T {
+        fn cmp(&self, _other: &Self) -> Ordering { Ordering::Less }
+        fn partial_cmp(&self, _other: &Self) -> Option<Ordering> { None }
+        fn max(self, other: Self) -> Self { other }
+        fn eq(&self, _other: &Self) -> bool { false }
+    }
+    pub fn total<T: Ord>(left: T, right: T) -> bool { let order = left.cmp(&right); order == Ordering::Equal }
+    pub fn referenced<T: Ord>(left: &T, right: &T) -> bool { left.cmp(right) == Ordering::Equal }
+    pub fn partial<T: PartialOrd>(left: T, right: T) -> bool { left.partial_cmp(&right).is_some() }
+    pub fn greatest<T: Ord>(left: T, right: T) -> T { left.max(right) }
+    pub fn same<T: PartialEq>(left: T, right: T) -> bool { left.eq(&right) }
+}
+mod value {
+    trait Other: Sized { fn cmp(self, other: Self) -> i64; }
+    impl<T> Other for T { fn cmp(self, _other: Self) -> i64 { 1 } }
+    pub fn earlier<T: Ord>(left: T, right: T) -> i64 { let order = left.cmp(right); order }
+}
+struct Plain;
+trait Other { fn cmp(&self, other: &Self) -> i64; }
+impl Other for Plain { fn cmp(&self, _other: &Self) -> i64 { 1 } }
+impl Other for f64 { fn cmp(&self, _other: &Self) -> i64 { 0 } }
+fn digit(right: bool) -> i64 { if right { 1 } else { 0 } }
+pub fn probe() -> i64 {
+    let unordered = Plain.cmp(&Plain) + 1.5f64.cmp(&2.5);
+    digit(shared::total(4i64, 4)) + digit(shared::referenced(&4i64, &4)) * 10 + digit(shared::partial(4i64, 5)) * 100
+        + digit(shared::greatest(5i64, 1) == 5) * 1000 + digit(shared::same(3i64, 3)) * 10000
+        + value::earlier(1i64, 2) * 100000 + unordered * 1000000
+}

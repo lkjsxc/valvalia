@@ -200,11 +200,26 @@ pub(super) fn library_fallback(source: &a::Program, implementation: usize, name:
             a::Type::Path(path) if path.declaration.is_some_and(|id|
                 source.declarations[id].name == "$std::cmp::Ordering"));
     }
-    if view_member(source, implementation, name) { return true; }
-    name == "cmp" && owner.module == "$std::integer" && source.impls[implementation].trait_ty.is_some_and(|ty| matches!(&source.types[ty].kind,
-        a::Type::Path(path) if path.declaration.is_some_and(|id|
-            source.declarations[id].name == "$std::integer::ScalarOrder")))
+    view_member(source, implementation, name)
 }
+
+/// The builtin trait whose method this library method stands for: the library
+/// writes those of Ord and PartialOrd in traits of its own.
+pub(super) fn standing_order(source: &a::Program, implementation: usize, name: &str) -> Option<&'static str> {
+    let owner = &source.impls[implementation];
+    if owner.module != "$std::integer" { return None; }
+    let a::Type::Path(path) = &source.types[owner.trait_ty?].kind else { return None; };
+    let supplier = source.declarations[path.declaration?].name.as_str();
+    match name {
+        "cmp" | "min" | "max" | "clamp" if supplier == "$std::integer::ScalarOrder" => Some("Ord"),
+        "partial_cmp" if supplier == "$std::integer::ScalarPartialOrder" => Some("PartialOrd"),
+        _ => None,
+    }
+}
+
+/// The methods of Ord that take self by value. A reference has an order of its
+/// own: `a.max(b)` on two `&T` gives a `&T`, and never reads through them first.
+pub(super) fn taken_order(name: &str) -> bool { matches!(name, "min" | "max" | "clamp") }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Receiver {

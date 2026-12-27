@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The reference itself is the receiver: the bound does not pass it on to `i64`.
+trait Kept { fn kept(self) -> usize; }
+impl<T: 'static> Kept for T { fn kept(self) -> usize { 42 } }
+fn main() -> usize { let value = 5i64; let view = &value; view.kept() }

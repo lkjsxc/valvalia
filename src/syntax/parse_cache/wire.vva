@@ -1012,6 +1012,7 @@ pub(super) fn put_trait(out: &mut Vec<u8>, value: &Trait) {
     put_vec_generic_param(out, &value.generics);
     put_vec_where_predicate(out, &value.predicates);
     put_vec_usize(out, &value.bounds);
+    put_vec_usize(out, &value.statics);
     put_vec_usize(out, &value.methods);
     put_vec_associated_type(out, &value.associated);
     put_vec_associated_constant(out, &value.constants);
@@ -1026,6 +1027,7 @@ pub(super) fn take_trait(input: &mut Reader<'_>) -> Option<Trait> {
         generics: take_vec_generic_param(input)?,
         predicates: take_vec_where_predicate(input)?,
         bounds: take_vec_usize(input)?,
+        statics: take_vec_usize(input)?,
         methods: take_vec_usize(input)?,
         associated: take_vec_associated_type(input)?,
         constants: take_vec_associated_constant(input)?,
