@@ -94,4 +94,4 @@ def two_replicas(suite):
     with suite.server(leader) as port, client(port) as writer:
         writer.ask(OK, b"SET", b"plain", b"")
         writer.ask(request(u64(STREAM), b"6", None, b"", b"0", None), b"OBSERVE", b"plain", b"absent")
-    suite.passed("independent partial pulls and two compactions converge byte-for-byte at 5, restart and OBSERVE")
+    suite.passed("25.observe", "independent partial pulls and two compactions converge byte-for-byte at 5, restart and OBSERVE")

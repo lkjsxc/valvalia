@@ -53,7 +53,7 @@ def compare(suite):
         c.ask(OK, b"SET", b"z", b"")
         c.ask(b"-ERR untracked\r\n", b"VERSION", b"z")
         status(c, 2, 5)
-    suite.passed("CAS repeated preconditions, no partial writes, tombstone across restart and replay")
+    suite.passed("15.versions", "CAS repeated preconditions, no partial writes, tombstone across restart and replay")
     root = replicated(suite)
     for versions, reason in [([(b"x", 1)] * 2, "duplicate-version"), ([(b"x", 0)], "version"),
                              ([(bytes([i]), 1) for i in range(65)], "versions")]:
@@ -65,4 +65,4 @@ def compare(suite):
         c.ask(b"-ERR versions\r\n", *cas(3, (0, b"INCR", b"q")))
         c.ask(b"-ERR version-limit\r\n", b"INCR", b"x")
         status(c, 2, 2)
-    suite.passed("64/65 version entries, duplicate, zero and exhausted revision")
+    suite.passed("15.limits", "64/65 version entries, duplicate, zero and exhausted revision")

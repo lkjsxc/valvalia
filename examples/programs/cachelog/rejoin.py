@@ -67,4 +67,4 @@ def rejoin(suite):
     with suite.server(leader) as port, suite.follow(replica, port) as rp, client(rp) as c:
         status(c, 2, 2)
         c.ask(multi(model.rows, KEYS), b"MGET", *KEYS)
-    suite.passed("real batch break, wrong receipt history, short final packet, complete snapshot and restart")
+    suite.passed("21.rejoin", "real batch break, wrong receipt history, short final packet, complete snapshot and restart")

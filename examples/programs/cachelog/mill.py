@@ -88,14 +88,14 @@ def mill(suite):
             all_rows.update(rows)
             same(parse_log(tail, base)[base + 4], rows)
             status(c, base, base + 4)
-        suite.passed("direct Build Mill join/archive and changed source vs two cold builds, manifest last")
+        suite.passed("10.build", "direct Build Mill join/archive and changed source vs two cold builds, manifest last")
         with suite.follow(follower, port) as rp, client(rp) as reader:
             at(reader, 8)
             keys = list(all_rows) + [b"build1/missing", b"build2/empty"]
             reader.ask(multi(all_rows, keys), b"MGET", *keys)
             reader.get(b"build1/empty", b"")
             reader.get(b"build2/missing", None)
-        suite.passed("both generations after rotation, Threads 1 and 2, empty and absent")
+        suite.passed("10.rotate", "both generations after rotation, Threads 1 and 2, empty and absent")
         selected = work / "files2"
         (selected / "packed").write_bytes(b"x" * 4097)
         publish(suite, uploader, work, port, "big", 1, b"size")
@@ -117,4 +117,4 @@ def mill(suite):
         (work / "current").write_bytes(b"\3")
         publish(suite, uploader, work, port, "bad", 1, b"selector")
         c.get(b"@bad", None)
-        suite.passed("selected directory checked before network, exact artifact limit and bad selector")
+        suite.passed("10.selector", "selected directory checked before network, exact artifact limit and bad selector")

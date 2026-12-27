@@ -533,3 +533,19 @@ under the current generation. This command exposes values to any peer,
 so use trusted clients. [Checks](lookup.py) also send a replacement with
 a newer receipt and a regressed key version, then verify that only a
 valid replacement becomes visible.
+
+## Focused checks
+
+Run either engine with one selector. Omitting it runs every checkpoint.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --stage 27
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 27
+```
+
+Each focused run includes three old assertions, once each. They check a
+filled length (2.length), refusal to drop a live hole (2.unsettled) and
+the empty-reply boundary and settlement (6.packet). Checkpoint 27 also
+verifies that omitting 6.packet fails accounting. The first 26 checkpoints
+now report 56 IDs because length and refusal used to share one result.
+Only stages using a peer export it. Every run uses a fresh scratch directory.

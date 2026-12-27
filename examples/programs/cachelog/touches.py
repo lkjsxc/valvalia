@@ -54,4 +54,4 @@ def touches(suite):
                 page.expect(notice(i, b"n"))
             same(page.reader.read(1), b"")
         status(c, 3, 19)
-    suite.passed("touched keys in first-use order, retry, split reply, gap and 16/17 page bound")
+    suite.passed("24.touches", "touched keys in first-use order, retry, split reply, gap and 16/17 page bound")

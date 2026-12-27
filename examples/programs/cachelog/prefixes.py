@@ -45,4 +45,4 @@ def prefixes(suite):
         with client(port) as end:
             watch(end, 4, 1, b"x" * 64, b"cc", b"p", b"q")
             end.expect(bulk(frame(5, 1, b"cc")))
-    suite.passed("overlap, slow reader, whole commit, reconnect at ID 2, gap and prefix limits")
+    suite.passed("17.prefix", "overlap, slow reader, whole commit, reconnect at ID 2, gap and prefix limits")

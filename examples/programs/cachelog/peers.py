@@ -88,4 +88,4 @@ def peers(suite):
         bad = subprocess.run(cmd, input=request(b"GET", k) * 9, timeout=TIMEOUT, capture_output=True)
         same((bad.returncode, bad.stdout.split()[:2]), (1, [b"REFUSED", b"pipeline"]))
     source = "Redis and model" if peer else "socket and independent model"
-    suite.passed(f"RESP peer {source}, binary pipeline, null, empty, zero, signed overflow, 8/9 commands")
+    suite.passed("22.pipeline", f"RESP peer {source}, binary pipeline, null, empty, zero, signed overflow, 8/9 commands")

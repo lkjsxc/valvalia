@@ -38,4 +38,4 @@ def fragments(suite):
         c.ask(result, *join)
         c.ask(two, *other)
         c.ask(OK, b"CHECKPOINT")
-    suite.passed("two JOIN pipelines, bytewise sends, malformed last group and refill after release")
+    suite.passed("16.join", "two JOIN pipelines, bytewise sends, malformed last group and refill after release")

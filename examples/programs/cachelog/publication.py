@@ -81,4 +81,4 @@ def publication(suite):
         same(publish(2, port), new[b"@app"])
         status(reader, 2, 2)
         reader.ask(multi(new, keys), b"MGET", *keys)
-    suite.passed("pinned mill failure, atomic replacement during reads, exact receipts and follower restart")
+    suite.passed("23.publish", "pinned mill failure, atomic replacement during reads, exact receipts and follower restart")
