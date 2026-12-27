@@ -1,0 +1,18 @@
+pub linear struct Crate { weight: u8 }
+
+impl Crate {
+    pub fn issue(weight: u8) -> Self { Self { weight } }
+
+    pub fn stow(self, hold: &mut u8) {
+        let Crate { weight } = self;
+        *hold += weight;
+    }
+
+    pub fn discard(self) {
+        let Crate { weight: _discarded } = self;
+    }
+
+    pub fn reject(self) {
+        let Crate { weight: _rejected } = self;
+    }
+}

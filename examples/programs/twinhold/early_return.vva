@@ -1,0 +1,12 @@
+// expect: reject E_OBLIGATION
+mod cargo;
+
+fn discard_again(already_discarded: bool) {
+    let next = cargo::Crate::issue(1);
+    if already_discarded {
+        return; // Missing next.reject().
+    }
+    next.discard();
+}
+
+pub fn main() { discard_again(true); }
