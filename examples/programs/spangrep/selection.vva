@@ -1,3 +1,9 @@
+#[requires(begin <= end)]
+#[ensures(result == end - begin)]
+pub fn width(begin: usize, end: usize) -> usize {
+    end - begin
+}
+
 // Input is already in priority order within increasing start offsets.
 // An insertion consumes its start slot, but permits the following byte.
 pub trait Bounds {
@@ -25,7 +31,7 @@ pub fn select<T: Candidate>(ordered: Vec<T>) -> Selection<T> {
         if start < cursor || end < start {
             skipped.push(item);
         } else {
-            cursor = end.max(start+1);
+            cursor = if width(start, end) == 0 { start+1 } else { end };
             winners.push(item);
         }
     }

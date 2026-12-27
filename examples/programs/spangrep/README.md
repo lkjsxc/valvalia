@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 36
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 37
 done
 ```
 
@@ -690,3 +690,9 @@ a [sealed token](proposal.vva) only after exact review comparison. Its apply
 method consumes the token and compares all versions and bytes before
 returning any batch. A stale second document gives E:fresh:0:2 for ID 2.
 The caller supplies fresh reads and keeps source data stable through use.
+
+Selection computes width under a begin ≤ end precondition and a result
+equal to end minus begin postcondition. This determines whether to advance
+past an empty winner. Stage 37 checks a statically reversed call and both
+dynamic failure sites in scratch. Reversed spans supplied to the selection
+library itself are skipped before the width call.

@@ -1720,6 +1720,41 @@ def sealed_review(_, engine):
     assert b"declared member of proposal::Token in script::release" in refusal, refusal
 
 
+def span_contracts(_, engine):
+    root = BUILD/"clauses"
+    root.mkdir(exist_ok=True)
+    path = root/"selection.vva"
+    source = (HERE/path.name).read_text()
+    path.write_text(source)
+    for name in ("static.vva", "dynamic.vva"):
+        shutil.copyfile(HERE/"controls"/name, root/name)
+    fixed = root/"static.vva"
+    refusal = invoke([COMPILER, "check", fixed], codes=(1,)).stderr
+    assert b"static.vva:3:5: E_CONTRACT cannot prove precondition of `selection::width`: arg0 <= arg1" in refusal, refusal
+    assert b"selection.vva:1:1)" in refusal, refusal
+    fixed.write_text(fixed.read_text().replace("3, 2", "2, 3"))
+    compare("ordered", invoke([COMPILER, "run", fixed, "--engine", engine]).stdout, b"1\n")
+
+    def dynamic(pair, code=0):
+        ir = emit(root, "width", "dynamic.vva")
+        return invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out"],
+                      bytes(pair), (code,))
+
+    compare("real empty", dynamic((2, 2)).stdout, b"0\n")
+    trap = dynamic((3, 2), 1)
+    assert b"selection.vva:1: R0009 precondition failed" in trap.stderr and not trap.stdout, trap
+    site = "    end - begin\n"
+    assert source.count(site) == 1
+    path.write_text(source.replace(site, "    if begin == end { 1 } else { end - begin }\n"))
+    compare("positive width", dynamic((2, 3)).stdout, b"1\n")
+    trap = dynamic((2, 2), 1)
+    assert b"selection.vva:2: R0010 postcondition failed" in trap.stderr and not trap.stdout, trap
+    ir = emit(HERE, "search", "search.vva")
+    request = pattern_file([(b"empty", b"()", b"!")], mode=b"scan")+blob(b"")
+    compare("empty hit", search(ir, engine, request+b"2\n0\n0\n"), b"M:1:0:0\nD\n")
+    compare("ordinary error", search(ir, engine, request+b"1\n2\n"), b"E:direction:2\n")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1785,8 +1820,9 @@ EXTRA = {
     34: review_errors,
     35: shared_groups,
     36: sealed_review,
+    37: span_contracts,
 }
-STANDALONE = {36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
