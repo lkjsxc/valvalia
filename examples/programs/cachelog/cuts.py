@@ -149,6 +149,7 @@ def follower_cuts(suite, follower):
 
 def cuts(suite):
     writer, follower = instrument(suite)
+    suite.cut_writer = writer
     writer_cuts(suite, writer)
     follower_cuts(suite, follower)
     first = frame(1, 1, b"n", b"7")

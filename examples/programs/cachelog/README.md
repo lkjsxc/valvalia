@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 19
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 20
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -432,3 +432,15 @@ After takeover obtain the new generation and rewrap the **same inner bytes**.
 Unwrapped requests remain unfenced. [Tests](fencing.py) kill the lock holder
 after a reply and compare two overlapping calls with both possible orders.
 This assumes cooperative local writers sharing one directory and inode.
+
+## Rotation persistence model
+
+[Batch cuts](persistence.py) stop a process either side of log sync,
+snapshot rename and directory sync. Separate synthetic restart images
+discard unsynced bytes or directory names. Assume prefix persistence of
+an append, atomic same-directory rename and atomic truncate. A successful
+sync persists file contents, and directory sync persists the switch.
+The old log remains complete until that switch is durable. An uncertain
+append may be absent, torn or complete. Reopen and retry the same ONCE
+bytes. The tests reopen each image twice. They neither power-cycle a
+host nor cover reordered sectors or a device that ignores sync.

@@ -816,6 +816,11 @@ def fencing(suite):
     exercise(suite)
 
 
+def persistence(suite):
+    from persistence import persistence as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -826,6 +831,7 @@ STAGES = [
     prefixes,
     paired,
     fencing,
+    persistence,
 ]
 
 
