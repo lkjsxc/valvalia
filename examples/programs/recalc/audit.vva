@@ -8,7 +8,7 @@ pub struct Dataset {
     pub rows: String,
 }
 
-fn identifier(text: &str) -> bool {
+pub fn identifier(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 &&
         text.as_bytes()[0].is_ascii_alphabetic() &&
         text.as_bytes().iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')

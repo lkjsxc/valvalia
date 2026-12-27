@@ -34,7 +34,7 @@ fn differences(rows: &[reconcile::Comparison]) -> Result<String, String> {
     Ok(data)
 }
 
-pub fn close(root: &mut Directory, book: &Book, args: &[String]) -> Result<(), String> {
+fn tables(book: &Book, args: &[String]) -> Result<Vec<(String, String)>, String> {
     let comparison = reconcile::compare(book, &args[2], &args[3])?;
     let inventory = audit::encode(book, &[
         args[0].clone(), args[1].clone(), args[2].clone(),
@@ -53,5 +53,49 @@ pub fn close(root: &mut Directory, book: &Book, args: &[String]) -> Result<(), S
         (String::from("Differences.csv"), differences(&comparison)?),
         (String::from("schema"), schema),
     ];
+    Ok(files)
+}
+
+pub fn close(root: &mut Directory, book: &Book, args: &[String]) -> Result<(), String> {
+    let mut files = tables(book, args)?;
+    if args[0] == "ARCHIVE" {
+        let mut image = format!("{},{},{},{}\n", args[1], book.version, args[2], args[3]);
+        crate::workbook::save(book, &mut image);
+        files.push((String::from("source"), image));
+    }
     audit::publish_files(root, &args[1], &files)
+}
+
+fn invalid() -> String { String::from("ARCHIVE") }
+
+pub fn reopen(root: &mut Directory, name: &str, revision: &str) -> Result<(Book, Vec<String>), String> {
+    if !audit::identifier(name) { return Err(invalid()); }
+    let mut dir = root.open_directory(name).map_err(|_| invalid())?;
+    let source = crate::snapshot::read_file(&mut dir, "source")?.ok_or(invalid())?;
+    let mut lines = source.lines();
+    let mut args = csv::record(lines.next().ok_or(invalid())?).map_err(|_| invalid())?;
+    if args.len() != 4 || args[0] != name || args[1] != revision { return Err(invalid()); }
+    let version = revision.parse::<usize>().map_err(|_| invalid())?;
+    if version > 128 || version.to_string() != revision { return Err(invalid()); }
+    let header = csv::record(lines.next().ok_or(invalid())?).map_err(|_| invalid())?;
+    if header.len() != 4 || header[0] != "WORKBOOK" { return Err(invalid()); }
+    let body: Vec<&str> = lines.collect();
+    let mut book = crate::workbook::open(&header, &body)?;
+    book.version = version;
+    args[1] = name.to_string();
+    for (file, expected) in tables(&book, &args)? {
+        if crate::snapshot::read_file(&mut dir, &file)? != Some(expected) { return Err(invalid()); }
+    }
+    Ok((book, args))
+}
+
+pub fn restore(root: &mut Directory, args: &[String]) -> Result<Vec<crate::feed::Month>, String> {
+    let mut months = Vec::new();
+    for i in 0..3 {
+        let at = i * 3 + 1;
+        let (book, mut capture) = reopen(root, &args[at+1], &args[at+2])?;
+        capture[1] = args[at].clone();
+        crate::feed::capture(&book, &mut months, &capture)?;
+    }
+    Ok(months)
 }

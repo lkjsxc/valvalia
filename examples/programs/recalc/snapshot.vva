@@ -128,7 +128,11 @@ pub fn reopen(root: &mut Directory, expected: usize) -> Result<(Book, Journal), 
 }
 
 fn read(root: &mut Directory) -> Result<Option<String>, String> {
-    let mut file = match root.open_regular("session") {
+    read_file(root, "session")
+}
+
+pub fn read_file(root: &mut Directory, name: &str) -> Result<Option<String>, String> {
+    let mut file = match root.open_regular(name) {
         Ok(file) => file,
         Err(2) => return Ok(None),
         Err(_) => return Err(String::from("IO")),

@@ -1771,6 +1771,29 @@ def check_file(ir, engine):
         print(f"{engine} external 320-cell ledger, empty file, row 161, overflow at row 129, live undo")
 
 
+def restart_feed(ir, engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        data = (HERE / "fixtures/periods.txt").read_text().replace("CLOSE,", "ARCHIVE,")
+        count = assert_equal("OK,0\nOK,1\nOK,1\nOK,2\nOK,2\nOK,3\nOK,3\n", execute(ir, engine, data, root))
+        with (root/"jan/Inventory.csv").open() as source:
+            assert list(csv.reader(source))[-1] == ["cap", r"\N", "unweighed"]
+        request = "RESTORE,202601,jan,1,202602,feb,2,202603,mar,3\n"
+        feed = ("STEP,202601,1,202602,2\nITEM,bolt,EQUAL,5,5,MISMATCH,4,5\n"
+                "STEP,202602,2,202603,3\nITEM,bolt,MISMATCH,4,5,EQUAL,4,4\n"
+                "ITEM,nut,MISMATCH,4,5,EQUAL,5,5\nFEED,202603,3\n")
+        data = request + request.replace("feb,2", "feb,3") + "FEED,202601\n"
+        count += assert_equal("OK,0\nERR,ARCHIVE\n" + feed, execute(ir, engine, data, root))
+        for path in ["feb/Differences.csv", "mar/schema"]:
+            if path.endswith("csv"):
+                (root/path).write_bytes((root/"jan/Differences.csv").read_bytes())
+            else:
+                (root/"feb/Differences.csv").write_text(
+                    "bolt,4,5,MISMATCH\ncap,\\N,\\N,MISSING\nnut,4,5,MISMATCH\npin,\\N,1,EXTRA\n")
+                (root/path).unlink()
+            count += assert_equal("ERR,ARCHIVE\n", execute(ir, engine, request, root))
+        return count
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1825,8 +1848,9 @@ CONTROLS = [
     (17, subtotal_brand), (19, restore_rules), (20, paired_summary), (21, ledgers),
     (23, competing), (24, power), (25, closed), (26, reverse_control),
     (27, feed_control), (28, check_file), (29, selection),
+    (30, restart_feed),
 ]
-LAST = 29
+LAST = 30
 
 
 def batches(stages, focused):

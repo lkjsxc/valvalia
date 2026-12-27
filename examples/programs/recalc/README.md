@@ -505,3 +505,16 @@ The full run includes every earlier case and control once. Counts include
 one ID per multi-step control. Record counts include only comparisons
 that return a line count. Checkpoint 29 verifies the sample against the
 original generator and proves that omission of first:04 fails accounting.
+
+## Restart a monthly comparison
+
+Use `ARCHIVE` in place of CLOSE to include a private **whole workbook**
+snapshot named source, including cells outside the selected ranges.
+Keep this directory private and stable. CLOSE still writes only the four
+public files. After restarting, enter
+`RESTORE,202601,jan,1,202602,feb,2,202603,mar,3` and `FEED,202601`.
+Each triple specifies an increasing month, archive and expected revision.
+Recalc rebuilds all three workbooks, regenerates and compares every public
+file, then replaces the feed together. Missing or inconsistent files fail
+without changing the feed. Workbook checksums catch accidental damage.
+They provide no authentication. The reader allows 4 MiB plus 128 bytes per file.

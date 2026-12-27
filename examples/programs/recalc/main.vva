@@ -226,6 +226,13 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
         };
         let mut out = String::new();
         match args[0].as_str() {
+            "RESTORE" if args.len() == 10 => {
+                let result = match period::restore(root, &args) {
+                    Ok(next) => { months = next; Ok(()) }
+                    Err(reason) => Err(reason),
+                };
+                response(&mut out, book.version, result);
+            }
             "RULE" | "RULES" | "EXCEPTIONS" => {
                 out = match exceptions::run(&book, &mut rules, &args) {
                     Ok(data) => data,
@@ -266,7 +273,7 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
                     out.push_str(&format!("ERR,{}\n", reason));
                 }
             }
-            "CLOSE" if args.len() == 4 => {
+            "ARCHIVE" | "CLOSE" if args.len() == 4 => {
                 response(&mut out, book.version, period::close(root, &book, &args));
             }
             "AUDIT" if args.len() >= 4 => {
