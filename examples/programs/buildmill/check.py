@@ -2383,6 +2383,25 @@ fn barrier(work: &mut Directory, point: u8) {
         self.expression(forward, want, "E_SEAL", "$closure")
 
 
+    def row_exit(self):
+        entry = HERE / "fixtures/reuse.vva"
+        source = entry.read_text()
+        want = b"shared.h"
+        self.expression(entry, want, "E_BORROW", "row")
+        scoped = source.replace("        let text", "        {\n        let text").replace(
+            "        buffer.clear();", "        }\n        buffer.clear();")
+        for name, text in [
+                ("conditional", source.replace("return;", "if row.len() == 2 { return; }")),
+                ("scoped", scoped),
+                ("conflict", scoped.replace("out.write(", "buffer.clear();\n            out.write("))]:
+            variant = self.root / f"{name}.vva"
+            variant.write_text(text)
+            if name == "conflict":
+                self.expression(variant, want, "E_BORROW", "buffer", True)
+            else:
+                self.expression(variant, want)
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2409,6 +2428,7 @@ LEGACY = {
     41: dict(pair_recovery=7),
     42: dict(offsets=4),
     43: dict(pick=5),
+    44: dict(row_exit=4),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

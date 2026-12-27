@@ -1,0 +1,13 @@
+pub fn main(mut out: Stdout) {
+    let mut buffer = Vec::new();
+    for line in ["skip root.c", "pick shared.h", "pick stale.h"] {
+        buffer.extend_from_slice(line.as_bytes());
+        let text = std::str::from_utf8(&buffer).unwrap();
+        let row: Vec<&str> = text.split_whitespace().collect();
+        if row[0] == "pick" {
+            out.write(row[1].as_bytes());
+            return;
+        }
+        buffer.clear();
+    }
+}

@@ -648,3 +648,8 @@ a module boundary. [Its caller](fixtures/pick.vva) uses a concrete closure
 and a match for the optional view. Stage 43 also tries an erased callable,
 Result::ok and a caller forging the public field. The seal restricts
 representation access even when a field is visible. Only out is granted.
+
+[Row reuse](fixtures/reuse.vva) reads the second row after clearing a
+shared scratch buffer on the first iteration. Stage 44 compares an early
+return with conditional and scoped variants. A write before the last
+read must fail. The only grant is out.
