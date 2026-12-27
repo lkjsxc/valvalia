@@ -36,7 +36,7 @@ fn build(
 }
 
 pub fn run<C: Cursor<u8>>(
-    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, accept: bool,
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, accept: bool, apply: bool,
 ) -> Result<(), Fault> {
     let spec = blob(src, 20000)?;
     let mut fields = crate::slices::cursor(&spec);
@@ -51,10 +51,14 @@ pub fn run<C: Cursor<u8>>(
         return Err(fault("versions", n));
     }
     let mut versions = Vec::new();
-    for _ in 0..n {
-        versions.push(number(src)?);
+    for i in 0..n {
+        let version = number(src)?;
+        if apply && version != 0 {
+            return Err(fault("revision", i + 1));
+        }
+        versions.push(version);
     }
-    let packets = pairs::prepare(&held, &plan, 1000000, true)?;
+    let mut packets = pairs::prepare(&held, &plan, 1000000, true)?;
     let review = build(&held, &spec, &versions, &packets)?;
     if accept {
         out.write(b"H\n");
@@ -65,6 +69,9 @@ pub fn run<C: Cursor<u8>>(
         let fresh = snapshot::hold(root, &filter)?;
         if !snapshot::same(&held, &fresh) {
             return Err(fault("stale", 0));
+        }
+        if apply {
+            crate::editor::commands(&mut packets)?;
         }
         pairs::publish(&held, &packets, out);
     } else {

@@ -1266,10 +1266,58 @@ def reviews(ir, engine):
                     proc.wait(timeout=30)
 
 
+def editor_history(ir, engine):
+    peer = editor()
+    files = {"a/t": b"ab\r\nac\r\nab", "b/t": b"log:45 ab", "no": b"-",
+             "seam": b"\rx\n"}
+    rules = [(b"remove", b"x", b"")] + TIE + [(b"key", b"([a-z]+):([0-9]+)", rb"\2<\1>")]
+    spec = spec_for(rules)
+    versions = [0]*len(files)
+    fields = review_fields(spec, versions)
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, files)
+        run = lambda data: forest(ir, engine, root, data)
+        offer = run(b"review\n" + fields)
+        compare("fresh offer", offer, b"V:" + blob(review_bytes(files, rules, spec, versions)))
+        stale = review_fields(spec, [0, 1, 0, 0])
+        compare("nonzero base", run(b"apply\n"+stale+offer[2:]), b"E:revision:2\n")
+        result = run(b"apply\n"+fields+offer[2:])
+        assert result.startswith(b"H\n")
+        result = result[2:]
+        for name, original in sorted(files.items()):
+            path = root / name
+            script, changed, edited = piece_answer(original, rules, path.name)
+            commands = b"export\n"
+            replies = b"ok %s\n" % xhex(changed)
+            if edited:
+                commands += b"undo\nexport\nredo 1\nexport\n"
+                replies = (b"ok %d\n" % len(changed) + replies + b"ok 0\nok %s\nok 1\n" % xhex(original) + replies)
+            header = b"F:%d:%s\n" % (len(name), name.encode())
+            assert result.startswith(header)
+            result = result[len(header):]
+            while result.startswith(b"W:"):
+                result = result.split(b"\n", 1)[1]
+            size, result = result.split(b"\n", 1)
+            assert size == b"B:%d" % (len(script) + len(commands))
+            n = int(size[2:])
+            actual, result = result[:n], result[n:]
+            compare("peer input", actual, script + commands)
+            with tempfile.TemporaryDirectory(dir=BUILD) as dest:
+                output = invoke([COMPILER, "run", peer, "--engine", engine, "--grant", "input",
+                                 "--grant", "out", "--grant", f"source={path.parent}",
+                                 "--grant", f"dest={dest}"], actual).stdout
+                compare("peer undo and redo", output, replies)
+                compare("unchanged source", path.read_bytes(), original)
+        assert result == b""
+        bad = spec_for([(b"all", b".", b"y")])
+        compare("bisected CRLF", run(b"review\n"+review_fields(bad, versions)), b"E:crlf:3\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 24))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 25))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1322,6 +1370,8 @@ def main():
         additions.append(checkpoints)
     if args.through >= 23:
         additions.append(reviews)
+    if args.through >= 24:
+        additions.append(editor_history)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

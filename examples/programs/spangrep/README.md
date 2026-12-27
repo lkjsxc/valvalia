@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 23
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 24
 done
 ```
 
@@ -540,3 +540,14 @@ changed tree or other rejection yields no script. Successful output
 uses the pairs format. Keep inputs stable after validation. The protocol
 only validates a whole batch for export. Applying separate scripts
 cannot guarantee an atomic multi-file commit.
+
+## Editor round trips
+
+Use `apply` in place of accept for newly opened Piece Text documents.
+Each revision must be zero or E:revision identifies the first incompatible
+file (starting at 1). This mode emits verified scripts for the pinned peer.
+It adds export after the single batch, then undo, export, redo 1 and export.
+Unchanged documents get only export. Script and bundle caps include these
+commands. Feed the B blobs to separate peer invocations as for bundle with
+one source parent and a fresh destination per file. Files must remain equal
+to the accepted snapshot until opened. The scripts do not save to disk.
