@@ -2016,6 +2016,24 @@ def contracts(ir, engine):
         print(trap.stderr.decode().strip())
     return count
 
+def allocations(ir, engine):
+    data = "IMPORT,1\n9,8,7\n"
+    expected = "OK,0\n"
+    prior = [9, 8, 7]
+    for k, total in enumerate([5, -5, -1, 0, MAX, MIN]):
+        v = k*3
+        q, r = divmod(abs(total), 3)
+        shares = [(q + (i < r)) * (-1 if total < 0 else 1) for i in range(3)]
+        assert sum(shares) == total
+        data += line("ALLOCATE", v, total, "A1:C1") + "CSV,A1:C1\n"
+        data += line("UNDO", v+1) + "CSV,A1:C1\n" + line("REDO", v+2) + "CSV,A1:C1\n"
+        expected += line("OK", v+1) + line(*shares) + line("OK", v+2) + line(*prior)
+        expected += line("OK", v+3) + line(*shares)
+        prior = shares
+    data += "CHECKPOINT,18\nRESUME,18\nCSV,A1:C1\n"
+    expected += "OK,18\nOK,18\n" + line(*prior)
+    return compare(ir, engine, [(data, expected)])
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -2080,8 +2098,9 @@ CONTROLS = [
     (37, workers),
     (38, seal),
     (39, contracts),
+    (40, allocations),
 ]
-LAST = 39
+LAST = 40
 
 
 def batches(stages, focused):

@@ -100,6 +100,7 @@ fn command(book: &mut Book, args: &[String], out: &mut String) {
         "RENAME" | "UNNAME" if args.len() == 4 => names::edit(book, args),
         "NAME" if args.len() == 5 => names::edit(book, args),
         "COPY" if args.len() == 4 => copying::copy(book, args),
+        "ALLOCATE" if args.len() == 4 => transactions::allocate(book, args),
         "SET" if args.len() == 4 => transactions::set(book, args),
         "UNDO" if args.len() == 2 => history::undo(book, &args[1]),
         "REDO" if args.len() == 2 => history::redo(book, &args[1]),

@@ -579,3 +579,7 @@ The reconciliation [count contract](counts.vva) requires at most
 one match per row and checks the remaining count against the entry
 values. Checkpoint 39 also exercises zero rows, a static 4-of-3
 refusal and the return trap for counting a single match twice.
+
+`ALLOCATE,v,-5,A1:C1` writes -2, -2, -1 as one undoable edit.
+It replaces up to 128 cells in row-major order. Division truncates
+toward zero and the first cells receive one signed remainder unit each.
