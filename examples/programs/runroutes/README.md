@@ -22,7 +22,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 26 for snapshots, routing, comparison, publication,
+stage number from 1 to 27 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
 publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
@@ -31,8 +31,8 @@ route cases (ordinary capture, UTF-8 basename and empty segment).
 Checkpoint 26 checks inventory and the missing-case control.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 26
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 27
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 27
 ```
 
 ## Snapshot
@@ -361,7 +361,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry publish --
 ```
 
 It validates the target, writes and syncs `.pending`, renames it to
-`HISTORY`, syncs the directory, then repeats for `CURRENT`. A gap
+`PROJECTS`, syncs the directory, then repeats for `HISTORY` and `CURRENT`. A gap
 starts a new history. The successful selector rename makes the new
 build visible. Check stdout for `published N` before relying on success.
 The publisher also returns normally on a reported error. A failed sync leaves the outcome uncertain. Reopen the
@@ -469,3 +469,17 @@ nothing. Read a complete batch before acknowledging even if the
 server already reports its cursor. The final test holds four streams
 open during publication with the writer full and compares these
 predictions with the actual events.
+
+## Project membership after restart
+
+Checkpoint 27 publishes an optional `PROJECTS` index (18,000 bytes maximum)
+before the two-column journal. Its first line is a decimal rolling checksum
+of the remaining LF-terminated lines, multiplying by 257 and adding each
+byte modulo 2^64. Each line repeats the exact journal number and count,
+followed by space-separated distinct project tokens. An empty set means
+unknown. The checksum detects accidental changes under the trusted-writer
+assumption. Missing, damaged or out-of-window indexes leave unfiltered
+history available. A filtered page crossing unknown membership returns
+404. A valid summary remains selectable even after removing its object
+directory. An interruption before journal replacement can leave an index
+ahead of the old window. Readers discard that index.

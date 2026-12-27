@@ -98,3 +98,62 @@ impl Feed {
         Reply::new(200u16, "text/event-stream", Body::Message(text)).events(next)
     }
 }
+
+// Detect accidental corruption including a valid spelling changed to
+// another valid spelling. Publication and the archive root are trusted.
+fn checksum(text: &str) -> usize {
+    let mut code = 0usize;
+    for byte in text.bytes() {
+        code = code.wrapping_mul(257usize).wrapping_add(byte as usize);
+    }
+    code
+}
+
+impl Feed {
+    pub fn project_index(&self) -> String {
+        let mut body = String::new();
+        for row in &self.builds {
+            body.push_str(&format!("{} {}", row.id, row.count));
+            for project in &row.projects {
+                body.push(' ');
+                body.push_str(project);
+            }
+            body.push('\n');
+        }
+        format!("{}\n{body}", checksum(&body))
+    }
+
+    fn decode(&self, bytes: Vec<u8>) -> Option<Vec<Vec<String>>> {
+        let text = String::from_utf8(bytes).ok()?;
+        let (code, body) = text.split_once('\n')?;
+        if names::number(code)? != checksum(body) || !body.ends_with("\n") || body.contains('\r') {
+            return None;
+        }
+        let mut lines = body.lines();
+        let mut index = Vec::<Vec<String>>::new();
+        for row in &self.builds {
+            let mut fields = lines.next()?.split(' ');
+            if names::number(fields.next()?)? != row.id || names::number(fields.next()?)? != row.count {
+                return None;
+            }
+            let mut projects = Vec::<String>::new();
+            for name in fields {
+                if !names::token(name) || projects.len() == row.count { return None; }
+                let project = name.to_string();
+                if projects.contains(&project) { return None; }
+                projects.push(project);
+            }
+            index.push(projects);
+        }
+        if lines.next().is_some() { return None; }
+        Some(index)
+    }
+
+    pub fn restore_projects(&mut self, bytes: Vec<u8>) {
+        if let Some(mut index) = self.decode(bytes) {
+            for row in &mut self.builds {
+                row.projects = index.remove(0usize);
+            }
+        }
+    }
+}

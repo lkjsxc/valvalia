@@ -59,6 +59,9 @@ pub fn open(mut root: ReadDirectory) -> Result<Store, Problem> {
         if let Ok(bytes) = snapshot::read(&mut root, 0usize, "HISTORY", 256usize) {
             if let Some(saved) = crate::replay::Journal::read(bytes, current.number, current.runs.len()) {
                 feed = saved;
+                if let Ok(data) = snapshot::read(&mut root, 0usize, "PROJECTS", 18000usize) {
+                    feed.restore_projects(data);
+                }
             }
         }
     }

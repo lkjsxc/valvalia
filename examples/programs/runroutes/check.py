@@ -984,6 +984,7 @@ OLD_TOTALS = (0, 18, 296, 383, 465, 522, 542, 569, 584, 602, 638, 667, 705,
               903, 966, 1025, 1043, 1061, 1183, 1209, 1239, 1327, 1536, 1547, 1559, 1670)
 SAMPLE = {35: "runs/r7", 40: "runs/r8/artifacts/café", 44: "runs//artifacts/name"}
 EXTRA = {26: ("selection", "omission", "inventory")}
+EXTRA[27] = ('publish', 'retired', 'filtered', 'damage', 'unfiltered', 'legacy')
 
 
 def identity(stage, number):
@@ -1046,6 +1047,9 @@ def checkpoint(c, engine, stage, writer):
     import check_download
     import check_deploy
 
+    if stage == 27:
+        import check_resume
+        return check_resume.membership(c, engine)
     if stage == 26:
         return selection()
     if stage == 8:
@@ -1102,6 +1106,11 @@ def checkpoint(c, engine, stage, writer):
 DONE = []
 
 
+def mark(name):
+    # Called only after the complete named group, including its assertions.
+    DONE.append(f"{ACTIVE}/{name}")
+
+
 def run(engine, stages, focused):
     import functools
     import check_cache
@@ -1110,9 +1119,16 @@ def run(engine, stages, focused):
     writer = functools.cache(lambda: check_cache.writer_ir(c))
     if focused and 2 not in stages:
         smoke(engine)
+    global ACTIVE
     for n in stages:
+        ACTIVE = n
+        start = len(DONE)
         before = COUNT
         checkpoint(c, engine, n, writer)
+        if n > 26:
+            assert COUNT > before
+            account(inventory(n), DONE[start:])
+            continue
         ids = [identity(n, i+1) for i in range(COUNT-before)]
         account(inventory(n), ids)
         DONE.extend(ids)

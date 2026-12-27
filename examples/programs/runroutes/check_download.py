@@ -274,6 +274,8 @@ def pressure(c, engine, ir, peer):
             c.fetch(port, f"/drain?subscriber=s{n}", dict(cursor=10, waiting=False, latest=10,
                                                          next="current", view=True))
         c.fetch(port, "/drain", dict(active=4, pending=0, peak=4, resets=2))
+        # Preserve the original two-column-only recovery control.
+        (root / "PROJECTS").unlink(missing_ok=True)
         with c.server(ir, engine, root, download=True, publishing=True, peer=upstream) as restored:
             runs = sample(10)
             current = dict(generation=10, runs=len(runs), records=[c.record(k, runs) for k in sorted(runs)])
