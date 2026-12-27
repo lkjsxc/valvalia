@@ -43,25 +43,8 @@ pub fn mark(
     }
     while stack.len() > base {
         if let Value::Ref(h) = stack.pop().unwrap() {
-            match heap.slots[h.index].object.as_ref().unwrap() {
-                Object::Text(_) => (),
-                Object::Cell(v) => value(heap, &mut marked, stack, *v),
-                Object::Closure(_, cells) => {
-                    for cell in cells {
-                        visit(heap, &mut marked, stack, *cell);
-                    }
-                }
-                Object::List(items) => {
-                    for item in items {
-                        value(heap, &mut marked, stack, *item);
-                    }
-                }
-                Object::Map(pairs) => {
-                    for pair in pairs {
-                        visit(heap, &mut marked, stack, pair.0);
-                        value(heap, &mut marked, stack, pair.1);
-                    }
-                }
+            for child in edges(heap, h) {
+                visit(heap, &mut marked, stack, child);
             }
         }
     }
@@ -79,5 +62,43 @@ impl Heap {
             }
         }
         live
+    }
+}
+
+// Borrow a single live slot. Neither marking nor stack growth relocates it.
+struct Edges<'a> {
+    object: &'a Object,
+    cursor: usize,
+}
+
+fn edges<'a>(heap: &'a Heap, h: Handle) -> Edges<'a> {
+    Edges { object: heap.slots[h.index].object.as_ref().unwrap(), cursor: 0 }
+}
+
+impl<'a> Iterator for Edges<'a> {
+    type Item = Handle;
+
+    fn next(&mut self) -> Option<Handle> {
+        loop {
+            let i = self.cursor;
+            self.cursor += 1;
+            let value = match self.object {
+                Object::Text(_) => return None,
+                Object::Cell(v) => {
+                    if i != 0 { return None; }
+                    *v
+                }
+                Object::Closure(_, cells) => return cells.get(i).copied(),
+                Object::List(items) => *items.get(i)?,
+                Object::Map(pairs) => {
+                    let pair = pairs.get(i / 2)?;
+                    if i % 2 == 0 { return Some(pair.0); }
+                    pair.1
+                }
+            };
+            if let Value::Ref(h) = value {
+                return Some(h);
+            }
+        }
     }
 }

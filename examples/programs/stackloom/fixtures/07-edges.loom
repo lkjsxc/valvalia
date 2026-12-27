@@ -1,0 +1,7 @@
+let m = map();
+put(m, "one", 1);
+put(m, "two", [nil, false, ["end"]]);
+put(m, "self", m);
+["garbage"];
+print m["self"]["two"][2][0];
+print keys(m)[1];
