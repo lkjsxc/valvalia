@@ -642,3 +642,9 @@ Checkpoint 43 projects two rows across original UTF-8 pieces, drops
 the plan and reads every borrowed slice. The outer loop and inferred
 collection run on both engines. The driver also checks the current
 nested-map and named-region refusals and an actual early owner drop.
+
+Checkpoint 44 passes a selected prefix across a module boundary.
+It compares the concrete callable with a stored erased callable and
+an explicit match with converting a sealed result using ok and ?.
+Independent attempts to forge or inspect the sealed representation
+must fail, while selecting zero bytes succeeds.

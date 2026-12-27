@@ -32,3 +32,23 @@ def slices(suite, tree):
     refuse(path, "E_UNSUPPORTED", "explicit named-region type arguments")
     path.write_text(source.replace("drop(plan);", "drop(plan); drop(store);"))
     refuse(path, "E_BORROW", "store")
+
+
+def results(suite, tree):
+    root = suite.root / "results"
+    root.mkdir()
+    shutil.copy(FIXTURES / "selected.vva", root)
+    path = root / "main.vva"
+    source = (FIXTURES / "results.vva").read_text()
+    path.write_text(source)
+    invoke("run", emit(root), "--engine", suite.engine)
+    path.write_text(source.replace("let callable = |n: usize| pick(n);",
+        "let callable: Box<dyn Fn(usize) -> Result<&'static [u8], usize>> = "
+        "Box::new(|n: usize| pick(n));"))
+    refuse(path, "E_UNSUPPORTED", "static lifetime constraint has no supported stored reference")
+    path.write_text(source.replace("match Selected::choose(data, end) { Ok(v) => v, Err(_) => return None }",
+                                   "Selected::choose(data, end).ok()?"))
+    refuse(path, "E_SEAL", "prelude::ok", "Selected")
+    for misuse in ("let row = Selected { bytes: data };", "let _bad = item.bytes;"):
+        path.write_text(source.replace("Some(item.read()", misuse + "\n    Some(item.read()"))
+        refuse(path, "E_SEAL", "declared member of selected::Selected")
