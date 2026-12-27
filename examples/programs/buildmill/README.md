@@ -12,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 39
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 39
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -409,8 +409,11 @@ This changes the offered archive, not the listener of a running instance.
 The checker holds the first pin while comparing complete HTTP artifact
 maps from overlapping old and new servers and requiring stale IDs to fail.
 A failed export may leave a private partial snapshot and an advanced build
-selector. Inspect both selectors and start a fresh pair of roots after an
-export failure. There is no cross-root transaction or archive collection.
+selector. Retry the same build to replace an unfinished, never offered directory
+and its pending selector under the archive lock. A later changed build can
+skip it and leave an unreachable directory. Do not edit either root or roll
+back latest. Tests kill the exporter before catalog commit and after writing
+next while an older server is live. There is no cross-root transaction or archive collection.
 
 ## Partial discovery
 
@@ -434,3 +437,153 @@ edge. The reuse line names the first such prerequisite in input order and
 its first changed path. Reversing two equal fragments reruns the join and
 keeps a downstream copy. A changed fragment with different bytes plans
 both jobs instead.
+
+## Focused checks
+
+Replace `--through 39` with `--stage N` to run only checkpoint N plus
+`dep.sample` (escaped space), `dep.max` (64 prerequisites) and
+`dep.parent` (parent path refused). Checkpoint 26 checks the inventory
+and deliberately omits one ID. The cumulative mode runs each case once.
+
+## Generated graph
+
+Run [generated.vva](generated.vva) with src, work and out. Put
+`object: root.c a.h` in out.d under src and provide both inputs there.
+One rule, at most 2048 bytes, must target object with root.c first.
+The builder joins those inputs as object, copies it to bundle and copies
+root.c to stamp. It rereads all inputs and then out.d before publication.
+Retry changed-source or changed-rule with a fresh process. Atomic file
+replacement and stable bytes during the final check are assumed. This
+cannot detect a change reversed between reads or promise later freshness.
+
+Packet decoding validates all lengths once and retains a borrowed field
+stream. Evaluation and reply verification each advance their own offset
+through the same bytes. Prerequisite queries chain borrowed names directly
+for sizing and again for emission. Neither path needs a vector of views.
+
+## Admission
+
+[turns.vva](turns.vva) takes input and out. Feed at most 32 decimal byte
+masks on the first line and a manifest of at most eight targets after it,
+8192 bytes total. Bits select available declaration slots from zero.
+Each turn grants the first two eligible actions in plan order, marking
+them complete for the next turn. Rows give ready skips followed by grants.
+
+Checkpoint 30 exports Session Hub at
+`f96281fb9a3ae48c25cc6a41999135586e2de93e` using git archive with LICENSE
+and NOTICE, copies [the adapter](fixtures/hub.vva) and [the queue](ready.vva)
+beside rotation.vva, and verifies byte equality. Its input is up to 32
+raw masks. The peer checks the rotating grants and advances its cursor.
+Reproduce with `python3 -B examples/programs/buildmill/check.py native --stage 30`
+or substitute interpreter. The pinned commit must be available locally.
+
+## Per-recipe retries
+
+Append .once to a recipe name to limit it to one send. The default budget
+is two. Each dispatched recipe stores a closure over its budget. The worker
+parent consults that closure on transport loss after draining both replies.
+A preview alone never installs an output. Retry policy does not affect
+output bytes or cache identity.
+
+[The planner](graph.vva) keeps an iterator over pending node IDs across
+calls to advance. Repeated edges schedule one node but still contribute
+repeated recipe bytes. The [walk fixture](fixtures/walk.mill) pauses at
+a shared leaf and resumes the remaining branch. A fresh plan checks the
+entire graph for cycles even if a requested closure omits some nodes.
+
+Generated planning reads the whole rule and snapshots all named sources
+before taking the work lock or dispatching recipes. It converts parser and
+snapshot errors into `input REASON OFFSET PATH`. Syntax offsets count
+bytes consumed. File offsets give bytes successfully read before failure
+or the 2048-byte ceiling. Paths may include spaces. Build errors retain
+the normal format.
+
+## Readiness
+
+Run [readiness.vva](readiness.vva) with input, out and threads=1 or
+threads=2. The first line contains a scan count (1–256) followed by
+completed target names. A manifest follows, 65536 bytes total. This
+diagnostic scans every declared target, including cycles. Blocked rows
+name missing prerequisites in declaration order. The final ready row
+lists the next runnable targets by name. Both arms read the same edge and
+completion tables and write disjoint halves before output. Checkpoint 34
+also samples the native child's Linux task directory during a bounded
+128-node run. Task presence alone gives no timing or speedup guarantee.
+
+### Revision-bound dispatch (35)
+
+In turns.vva the first revision is 1. A mask may end in /N for the live
+revision when the worker replies. Revisions are nondecreasing usize values.
+On a change the planner invalidates all completions and prints stale for
+each delayed reply. For example, 3 3/2 3 3 on the chain a then b accepts a,
+discards b and runs both again. A decrease rejects the request with the
+zero-based turn index. Dispatch seals the revision and selected index.
+The replies module can check a ticket but cannot rewrite its revision.
+The issuer trusts the planner to compute the eligible mask.
+
+### Draining a grant (36)
+
+Each turn counts issued tickets and settled replies, including discards.
+Before advancing, credit.vva checks that settled never exceeds issued and
+returns exactly the outstanding count. Stage 36 tests one extra completion
+as a constant and as input length, then removes the subtraction in scratch.
+The bad constant fails at the call (E_CONTRACT). The dynamic cases fail
+at the requires and ensures clauses (R0009 and R0010 respectively).
+A bad decimal mask is an ordinary input error.
+
+### Generated header (37)
+
+[header.vva](header.vva) needs input, out and a writable src. Feed a
+positive decimal version of up to nine digits without a leading zero
+or newline. Invalid digits report version, excess bytes report dep-size.
+A single producer writes and syncs generated.new before renaming it to
+generated.h and syncing the directory. A leftover generated.new blocks
+creation until the owner checks it. With out.d listing root.c then
+generated.h, deleting the header blocks publication. A new version
+rebuilds unit and link and reuses stamp. The stage checks the whole
+output set against [a clean Make build](fixtures/header.mk).
+
+### Reopening a generated graph (38)
+
+The generated entry recovers previous claims under the writer lock
+before consulting the selected cache. A competitor gets busy while
+publication is in progress. Once the lock is released, a new request
+reclaims incomplete staging and plans its own changes from the selected
+generation. Invalid claims stop recovery. Use an exclusive private work
+root with the permanent writer inode, reliable local locks, atomic rename
+and working file and directory sync. Readers pin a sealed generation.
+Before selection only the old set is visible. After durable selection
+the new set must survive. The existing cut tests also cover loss of an
+unsynced rename.
+
+Stage 38 kills a process after all prerequisite records have been
+written, before syncing their directory. A competing rule requests
+c.h with identical bytes to the interrupted b.h. The check compares
+every selected record including ordered identities and bytes. Separate
+copies model lost directory entries and inject a damaged claim.
+These tests make no physical power-loss claim.
+
+Try a complete rebuild from the repository root with the same compiler
+and b variable as above.
+
+```sh
+demo=$(mktemp -d "$PWD/target/mill-graph.XXXXXXXX")
+mkdir "$demo/src" "$demo/work"
+printf 'C\n' > "$demo/src/root.c"
+printf 'object: root.c generated.h\n' > "$demo/src/out.d"
+for version in 17 18; do
+  printf %s "$version" | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/header.vva" --engine interpreter --no-store \
+    --grant input --grant src="$demo/src" --grant out
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/generated.vva" --engine interpreter --no-store \
+    --grant src="$demo/src" --grant work="$demo/work" --grant out
+done
+cat "$demo/work/files2/bundle"
+```
+
+### Pending replies (39)
+
+[Pending](pending.vva) owns the dispatch during a turn. Its linear
+payload must be consumed on every normal return, including the path
+that discards a stale result. The fixture skips settlement on just that
+path in scratch and requires E_OBLIGATION. The seal still protects the
+revision, and credit still checks the batch totals.

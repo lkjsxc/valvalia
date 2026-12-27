@@ -1,0 +1,6 @@
+build top
+top bundle join - @left @right
+left l join - @leaf @leaf
+leaf h copy - header
+right r copy - @leaf
+unused spare copy - ignored

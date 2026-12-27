@@ -24,7 +24,7 @@ pub fn pin(work: &mut Directory) -> Result<(usize, File), Fault> {
     Ok((id, file))
 }
 
-fn clear(work: &mut Directory, name: &str) -> Result<(), Fault> {
+pub fn clear(work: &mut Directory, name: &str) -> Result<(), Fault> {
     let mut dir = match work.open_directory(name) {
         Ok(dir) => dir,
         Err(2) => return Ok(()),
@@ -123,6 +123,13 @@ pub fn reserve(work: &mut Directory, current: usize) -> Result<(), Fault> {
 pub fn recover(work: &mut Directory) -> Result<usize, Fault> {
     let writer = lock(work)?;
     let current = selected(work)?;
+    let removed = recover_locked(work, current)?;
+    drop(writer);
+    Ok(removed)
+}
+
+// Caller holds the permanent writer lock from selection through recovery.
+pub fn recover_locked(work: &mut Directory, current: usize) -> Result<usize, Fault> {
     let state = inventory(work)?;
     // Pending is never selected. With the writer lock held it can only
     // be a leftover from a pre-rename interruption.
@@ -145,6 +152,5 @@ pub fn recover(work: &mut Directory) -> Result<usize, Fault> {
         work.remove(claim.as_str()).map_err(|_| fault("release", id))?;
         work.sync().map_err(|_| fault("release-sync", id))?;
     }
-    drop(writer);
     Ok(removed)
 }

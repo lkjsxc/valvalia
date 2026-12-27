@@ -1,0 +1,46 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+mod depfile;
+mod dependency;
+
+mod planning;
+use dependency::Reader;
+use planning::Failure;
+
+fn rebuild(src: &mut ReadDirectory, work: &mut Directory) -> Result<String, Failure> {
+    let data = source::read_file(src, "out.d")?;
+    let rule = depfile::Make.parse(&data)?;
+    if rule.target != "object" || rule.inputs[0] != "root.c" {
+        return Err(Failure::Input { path: "out.d".to_string(), reason: "rule", offset: 0 });
+    }
+    let mut graph = manifest::parse("build *\nunit object join - root.c\nstamp stamp copy - root.c\nlink bundle copy - @unit\n")?;
+    let mut loaded = source::snapshot();
+    for path in &rule.inputs { loaded.capture(src, path.as_str())?; }
+    graph.targets[0].inputs = rule.inputs;
+    let mut engine = local::Direct;
+    Ok(build::run_plan(src, work, graph, &mut engine, loaded, Some(&data))?)
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
+    let result = rebuild(&mut src, &mut work);
+    match result {
+        Ok(log) => build::report(&mut out, Ok(log)),
+        Err(Failure::Build(e)) => build::report(&mut out, Err(e)),
+        Err(Failure::Input { path, reason, offset }) => {
+            out.write(format!("input {} {} {}\n", reason, offset, path).as_bytes());
+        }
+    }
+}

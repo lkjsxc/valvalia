@@ -7,14 +7,10 @@ use error::{Fault, fault};
 use depfile::{Rule, Make};
 
 fn inspect(left: &Rule, right: &Rule) -> Result<String, Fault> {
-    let mut names: Vec<&str> = Vec::new();
-    for name in left.inputs.iter().chain(right.inputs.iter()).map(|s| s.as_str()) {
-        names.push(name);
-    }
     let order = prerequisites::order(left, right)?;
-    let size = prerequisites::packet_size(&names);
-    let mut line = format!("{} {} {}", order, names.len(), size);
-    for name in names {
+    let size = prerequisites::packet_size(left, right);
+    let mut line = format!("{} {} {}", order, left.inputs.len() + right.inputs.len(), size);
+    for name in left.inputs.iter().chain(right.inputs.iter()).map(|s| s.as_str()) {
         line.push_str("\t");
         line.push_str(name);
     }

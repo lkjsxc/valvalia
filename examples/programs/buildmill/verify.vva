@@ -25,14 +25,16 @@ impl<'a> Cursor<'a> {
 pub fn check<'a, T: Inputs<'a>>(job: &T, answer: &[u8]) -> Result<(), Fault> {
     if answer.len() > LIMIT { return Err(fault("result-length", LIMIT)); }
     let mut cursor = Cursor { answer, offset: 0 };
-    for i in 0..job.count() {
-        let part = job.part(i);
+    let mut offset = 0usize;
+    let mut first = true;
+    while let Some(part) = job.next_part(&mut offset) {
         if job.kind() == 3 {
             let size = (part.len() as u16).to_le_bytes();
             cursor.consume(&size)?;
         }
-        if i != 0 && job.kind() == 2 { cursor.consume(job.separator())?; }
+        if !first && job.kind() == 2 { cursor.consume(job.separator())?; }
         cursor.consume(part)?;
+        first = false;
     }
     if cursor.offset != answer.len() { return Err(fault("result-length", cursor.offset)); }
     Ok(())

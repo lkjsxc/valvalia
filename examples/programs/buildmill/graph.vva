@@ -9,7 +9,7 @@ pub struct Edge<'a> {
 pub struct Node<'a> {
     pub spec: &'a Target,
     pub inputs: Vec<Edge<'a>>,
-    needs: u128,
+    pub needs: u128,
 }
 
 pub struct Plan<'a> {
@@ -23,7 +23,7 @@ fn find(m: &Manifest, name: &str) -> Option<usize> {
 
 fn bit(id: usize) -> u128 { 1u128 << id }
 
-fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
+pub fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
     let mut nodes = Vec::new();
     for spec in &m.targets {
         let mut needs = 0u128;
@@ -47,16 +47,48 @@ fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
     Ok(nodes)
 }
 
-// Compute the closure separately so a named build cannot hide invalid graph edges.
-fn closure(nodes: &[Node], roots: u128) -> u128 {
-    let mut seen = roots;
-    loop {
-        let before = seen;
-        for i in 0..nodes.len() {
-            if seen & bit(i) != 0 { seen |= nodes[i].needs; }
-        }
-        if before == seen { return seen; }
+// Keep only pending node IDs and edges. Multiple incoming paths share one bit.
+struct Reach {
+    links: Vec<u128>,
+    pending: u128,
+    seen: u128,
+}
+
+impl Iterator for Reach {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        if self.pending == 0 { return None; }
+        let id = self.pending.trailing_zeros() as usize;
+        self.seen |= bit(id);
+        self.pending = (self.pending | self.links[id]) & !self.seen;
+        Some(id)
     }
+}
+
+pub fn reachable(nodes: &[Node], roots: u128) -> impl Iterator<Item = usize> {
+    let mut links = Vec::new();
+    for node in nodes { links.push(node.needs); }
+    Reach { links, pending: roots, seen: 0 }
+}
+
+pub struct Planner<I: Iterator<Item = usize>> {
+    pub remaining: I,
+    pub wanted: u128,
+}
+
+impl<I: Iterator<Item = usize>> Planner<I> {
+    pub fn advance(&mut self) -> Option<usize> {
+        let next = self.remaining.next()?;
+        self.wanted |= bit(next);
+        Some(next)
+    }
+}
+
+fn closure(nodes: &[Node], roots: u128) -> u128 {
+    let mut planner = Planner { remaining: reachable(nodes, roots), wanted: 0 };
+    while planner.advance().is_some() {}
+    planner.wanted
 }
 
 impl<'a> Node<'a> {

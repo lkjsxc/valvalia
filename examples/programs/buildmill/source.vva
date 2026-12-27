@@ -15,15 +15,29 @@ pub fn snapshot() -> Snapshot {
     Snapshot { files: Vec::new(), size: 0, limit: 64 }
 }
 
-fn load(src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
-    let mut file = src.open(path).map_err(|_| fault("open", line))?;
+pub fn load(src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
+    match read_file(src, path) { Ok(bytes) => Ok(bytes), Err(e) => Err(fault(e.reason, line)) }
+}
+
+pub struct ReadFailure {
+    pub path: String,
+    pub reason: &'static str,
+    pub offset: usize,
+}
+
+fn issue(path: &str, reason: &'static str, offset: usize) -> ReadFailure {
+    ReadFailure { path: path.to_string(), reason, offset }
+}
+
+pub fn read_file(src: &mut ReadDirectory, path: &str) -> Result<Vec<u8>, ReadFailure> {
+    let mut file = src.open(path).map_err(|_| issue(path, "open", 0))?;
     let mut buf = [0u8; 2049];
     let mut end = 0usize;
     loop {
-        let count = file.read(&mut buf[end..]).map_err(|_| fault("read", line))?;
+        let count = file.read(&mut buf[end..]).map_err(|_| issue(path, "read", end))?;
         if count == 0 { return Ok(buf[..end].to_vec()); }
         end += count;
-        if end > 2048 { return Err(fault("source-size", line)); }
+        if end > 2048 { return Err(issue(path, "source-size", 2048)); }
     }
 }
 
@@ -45,14 +59,25 @@ pub fn validate(src: &mut ReadDirectory, start: usize) -> Result<(), Fault> {
 }
 
 impl Snapshot {
+    pub fn recheck(&self, src: &mut ReadDirectory) -> Result<(), Fault> {
+        for file in &self.files {
+            if load(src, file.path.as_str(), 0)? != file.bytes { return Err(fault("changed-source", 0)); }
+        }
+        Ok(())
+    }
+
     pub fn fetch(&mut self, src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
+        match self.capture(src, path) { Ok(bytes) => Ok(bytes), Err(e) => Err(fault(e.reason, line)) }
+    }
+
+    pub fn capture(&mut self, src: &mut ReadDirectory, path: &str) -> Result<Vec<u8>, ReadFailure> {
         for file in &self.files {
             if file.path.as_str() == path { return Ok(file.bytes.clone()); }
         }
-        if self.files.len() == 64 { return Err(fault("source-count", line)); }
-        if self.files.len() == self.limit { return Err(fault("checkpoint", line)); }
-        let bytes = load(src, path, line)?;
-        if self.size + bytes.len() > 65536 { return Err(fault("source-total", line)); }
+        if self.files.len() == 64 { return Err(issue(path, "source-count", 0)); }
+        if self.files.len() == self.limit { return Err(issue(path, "checkpoint", 0)); }
+        let bytes = read_file(src, path)?;
+        if self.size + bytes.len() > 65536 { return Err(issue(path, "source-total", 0)); }
         self.size += bytes.len();
         self.files.push(Source { path: path.to_string(), bytes: bytes.clone() });
         Ok(bytes)

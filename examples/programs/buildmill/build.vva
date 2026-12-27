@@ -1,7 +1,7 @@
 use crate::{cache, record, explain};
 use crate::error::{Fault, fault};
 use crate::graph::{Node, plan};
-use crate::local::{Executor, Local};
+use crate::local::{Executor, job};
 use crate::publication::{Artifact, publish, selected};
 use crate::source::{Snapshot, snapshot};
 use crate::manifest;
@@ -73,7 +73,7 @@ fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapsh
     } else {
         (collect(node, src, sources, staged)?, Vec::new(), Vec::new())
     };
-    let job = Local { spec: node.spec, parts: &parts };
+    let job = job(node.spec, &parts);
     let key = record::key(&job, dependencies);
     let mut cause = String::new();
     let cached = match cache::lookup(work, current, node.spec, &key) {
@@ -113,13 +113,19 @@ fn complete(item: Ready, node: &Node, result: Vec<u8>) -> Artifact {
 
 pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     text: &str, engine: &mut E) -> Result<String, Fault> {
-    let manifest = manifest::parse(text)?;
+    run_plan(src, work, manifest::parse(text)?, engine, snapshot(), None)
+}
+
+pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
+    manifest: manifest::Manifest, engine: &mut E, loaded: Snapshot,
+    rule: Option<&[u8]>) -> Result<String, Fault> {
     let graph = plan(&manifest)?;
     let writer = crate::publication::lock(work)?;
     let current = selected(work)?;
+    if rule.is_some() { crate::retention::recover_locked(work, current)?; }
     let mut staged = Vec::new();
     let epoch = if manifest.guarded { crate::source::epoch(src)? } else { 0 };
-    let mut sources = snapshot();
+    let mut sources = loaded;
     let mut trace = explain::start(manifest.dry, manifest.why, manifest.audit);
     // Drain the longest ready prefix that fits. Later jobs stay queued
     // until their prerequisites have been accepted into staged.
@@ -128,14 +134,14 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
         let id = graph.order[index];
         let node = &graph.nodes[id];
         let left = prepare(id, node, src, &mut sources, work, current, &staged, &mut trace)?;
-        let first = Local { spec: node.spec, parts: &left.parts };
+        let first = job(node.spec, &left.parts);
         index += 1;
         if index < graph.order.len() {
             let next = graph.order[index];
             let other = &graph.nodes[next];
             if !other.depends(id) {
                 let right = prepare(next, other, src, &mut sources, work, current, &staged, &mut trace)?;
-                let second = Local { spec: other.spec, parts: &right.parts };
+                let second = job(other.spec, &right.parts);
                 let (a, b) = if left.cached.is_none() && right.cached.is_none() {
                     engine.pair(&first, &second)?
                 } else {
@@ -155,6 +161,11 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     crate::source::validate(src, epoch)?;
     engine.finish()?;
     crate::source::validate(src, epoch)?;
+    if let Some(scanned) = rule {
+        sources.recheck(src)?;
+        let live = crate::source::load(src, "out.d", 0)?;
+        if live.as_slice() != scanned { return Err(fault("changed-rule", 0)); }
+    }
     let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
         current
     } else {

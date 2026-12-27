@@ -20,8 +20,9 @@ pub fn order(a: &Rule, b: &Rule) -> Result<&'static str, Fault> {
 }
 
 // Number of bytes in a u32 count followed by length-prefixed UTF-8 fields.
-pub fn packet_size(names: &[&str]) -> usize {
+#[authority()]
+pub fn packet_size(left: &Rule, right: &Rule) -> usize {
     let mut size = 4usize;
-    for name in names { size += 4 + name.len(); }
+    for name in left.inputs.iter().chain(right.inputs.iter()) { size += 4 + name.len(); }
     size
 }
