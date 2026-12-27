@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 4
+// witness: {"rustCode":"E0072"}
+struct Node { n: usize, next: Option<Self> }
+pub fn probe() -> bool { let node = Node { n: 1, next: None }; node.n == 1 }

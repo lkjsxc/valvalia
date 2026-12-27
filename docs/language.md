@@ -1095,7 +1095,9 @@ and atomics, and `thread_local!` are refused. Pass mutable module state
 explicitly through function signatures.
 
 Scalars/shared references are Copy. Nominal types require a valid Copy derive or [implementation](../tests/conformance/trait_resolution/written_copy.vva); a derived trait asks for the same trait of every type argument, also where no field stores one ([cases](../tests/conformance/trait_resolution/derived_arguments.vva));
-otherwise even scalar-only aggregates move. Box/Vec own contents. Arrays have fixed
+otherwise even scalar-only aggregates move. `Self` in a field is the declared type with its own parameters, as in
+`struct Node<'a, T> { item: &'a T, next: Option<Box<Self>> }` ([cases](../tests/conformance/nominal_self/)); a bound of the declaration cannot use it yet.
+Box/Vec own contents. Arrays have fixed
 length: repeats evaluate the seed once, copy it without Clone for counts >=2,
 move it for one, and evaluate/destroy it for zero. Repetition is compact IR/native
 loop work; interpreted elements are independent. Repeated Vec literals instead

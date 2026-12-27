@@ -18,6 +18,7 @@ mod primitive_limits;
 pub(crate) mod reflection;
 mod suspend;
 mod library_crates;
+mod nominal_self;
 use crate::ast::*;
 use crate::names::qualified;
 use block_items::{ItemBoundary, ValueContexts};
@@ -1605,6 +1606,7 @@ fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::
     let resolver = Resolver::new(source)?;
     let mut result = source.clone();
     bind_lexical_scopes(&mut result);
+    nominal_self::expand(&mut result);
     resolve_nodes(&mut result, &resolver)?;
     resolver.bind_block_item_names(&mut result);
     let mut staged = false;

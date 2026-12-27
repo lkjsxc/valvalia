@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 4
+// witness: {"rustCode":"E0072"}
+struct Node { n: usize, next: Self }
+pub fn probe(node: Node) -> usize { node.n }
