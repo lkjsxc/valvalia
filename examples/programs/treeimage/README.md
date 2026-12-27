@@ -42,6 +42,37 @@ exclusive file named `pending` under dest. It writes, syncs and renames
 without replacement to `tree.img`. Keep dest private and unused throughout.
 There is no crash recovery or directory durability guarantee.
 
+## Edits
+
+The first line is exactly `edit`. Follow it with 1–128 operations, one per
+line. Paths are relative. Existing destinations are refused. Create an
+empty file before writing a new path. Writes accept hex bytes and decimal
+offsets. Holes are zero, and shrinking clears a retained partial page.
+A link names the same file in this root. Unlink removes a single name or
+an empty directory. Directory moves check the whole subtree's depth.
+
+```sh
+mkdir "$work/v2"
+cat <<'END' | treeimage "$work/v1" "$work/v2"
+edit
+mkdir d
+link a d/b
+write d/b 1 ff
+expect a 0 61ff63
+truncate a 514
+create temp
+rename temp d/c
+unlink d/c
+END
+echo extents d/b | treeimage "$work/v2" "$work/out"
+```
+
+`expect` compares the staged bytes with the specified hex string. Any error
+discards the entire batch. A successful edit advances the selected generation
+by one. New inode numbers grow monotonically. Both counters stop before
+overflow. The allocator takes the lowest free slot. It reuses a private slot
+when overwriting it, with a new buffer kept separate from the original file.
+
 ## Version 1
 
 All integers are little-endian u32 unless given a different width. Offsets
@@ -64,6 +95,6 @@ and map byte 114 selects slot 0. Pool byte 115 is the first byte of abc.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 1
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 2
 done
 ```

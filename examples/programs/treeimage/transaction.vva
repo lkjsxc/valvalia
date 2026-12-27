@@ -1,0 +1,101 @@
+use crate::error::{Error, error};
+use crate::inodes::{Catalog, LIMIT};
+use crate::blocks::Store;
+use crate::{directory, pages, ownership, validation, sparse};
+
+fn digit(c: u8, at: usize) -> Result<u8, Error> {
+    match c {
+        b'0'..=b'9' => Ok(c - b'0'),
+        b'a'..=b'f' => Ok(c - b'a' + 10),
+        b'A'..=b'F' => Ok(c - b'A' + 10),
+        _ => Err(error("hex", at)),
+    }
+}
+
+fn decode(text: &str) -> Result<Vec<u8>, Error> {
+    let raw = text.as_bytes();
+    if raw.len() % 2 != 0 || raw.len() > 2 * LIMIT {
+        return Err(error("hex-length", raw.len()));
+    }
+    let mut result = Vec::with_capacity(raw.len() / 2);
+    let mut i = 0usize;
+    while i < raw.len() {
+        let high = digit(raw[i], i)?;
+        let low = digit(raw[i+1], i+1)?;
+        result.push(high * 16 + low);
+        i += 2;
+    }
+    Ok(result)
+}
+
+// A read condition in the middle of a transaction can see both staged
+// replacements and the still unmodified pages in the original buffer.
+fn expect(catalog: &Catalog, store: &Store, path: &str,
+          start: usize, data: &[u8]) -> Result<(), Error> {
+    let groups = sparse::range(&catalog.roots[0], store, path, start, data.len())?;
+    for extent in groups.into_iter().flatten() {
+        let pos = extent.logical - start;
+        if extent.bytes != &data[pos..pos + extent.bytes.len()] {
+            return Err(error("expect", extent.logical));
+        }
+    }
+    Ok(())
+}
+
+fn operation(catalog: &mut Catalog, store: &mut Store, words: &[&str]) -> Result<(), Error> {
+    if words.len() < 2 {
+        return Err(error("syntax", 0));
+    }
+    let path = words[1];
+    match words[0] {
+        "mkdir" if words.len() == 2 => directory::mkdir(&mut catalog.roots[0], path),
+        "create" if words.len() == 2 => directory::create(catalog, path),
+        "link" if words.len() == 3 => directory::link(&mut catalog.roots[0], path, words[2]),
+        "unlink" if words.len() == 2 => directory::unlink(&mut catalog.roots[0], path),
+        "rename" if words.len() == 3 => directory::rename(&mut catalog.roots[0], path, words[2]),
+        "truncate" if words.len() == 3 => {
+            let length = crate::export::number(words[2])?;
+            pages::truncate(catalog, store, path, length)
+        }
+        "write" | "expect" if words.len() == 4 => {
+            let at = crate::export::number(words[2])?;
+            let bytes = decode(words[3])?;
+            if words[0] == "write" {
+                pages::write(catalog, store, path, at, &bytes)
+            } else {
+                expect(catalog, store, path, at, &bytes)
+            }
+        }
+        _ => Err(error("syntax", 0)),
+    }
+}
+
+#[authority()]
+pub fn apply(catalog: &mut Catalog, store: &mut Store, text: &str) -> Result<(), Error> {
+    if catalog.generation == 4294967295usize {
+        return Err(error("generation", 8));
+    }
+    catalog.generation += 1;
+    catalog.roots[0].generation = catalog.generation;
+    let mut lines = text.lines();
+    if lines.next() != Some("edit") {
+        return Err(error("syntax", 1));
+    }
+    let mut count = 0usize;
+    for line in lines {
+        count += 1;
+        if count > 128 {
+            return Err(error("batch", count));
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if let Err(mut failure) = operation(catalog, store, &words) {
+            failure.line = count + 1;
+            return Err(failure);
+        }
+    }
+    if count == 0 {
+        return Err(error("empty", 1));
+    }
+    catalog.bits = ownership::collect(catalog)?.bitmap();
+    validation::check(catalog, store)
+}

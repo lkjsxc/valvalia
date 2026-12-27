@@ -84,6 +84,59 @@ class Model:
         return next(i for i in range(128) if i not in used)
 
 
+    def touch(self, inode, index):
+        pages = self.live.pages[inode]
+        old = pages[index]
+        if old == HOLE or self.owners()[old] > 1:
+            pages[index] = self.free()
+
+    def edit(self, lines):
+        self.generation += 1
+        self.live.generation = self.generation
+        for line in lines:
+            op, path, *args = line.split()
+            root = self.live
+            inode = root.paths.get(path)
+            if op == "mkdir":
+                root.paths[path] = 0
+            elif op == "create":
+                self.new(path)
+            elif op == "link":
+                root.paths[args[0]] = inode
+            elif op == "rename":
+                for name in list(root.paths):
+                    if name == path or name.startswith(path + "/"):
+                        root.paths[args[0] + name[len(path):]] = root.paths.pop(name)
+            elif op == "unlink":
+                del root.paths[path]
+                if inode and inode not in root.paths.values():
+                    del root.data[inode], root.pages[inode]
+            elif op in ("write", "expect"):
+                at, chunk = int(args[0]), bytes.fromhex(args[1])
+                old = root.data[inode]
+                end = at + len(chunk)
+                if op == "expect":
+                    assert old[at:end] == chunk
+                    continue
+                root.data[inode] = old[:at].ljust(at, b"\0") + chunk + old[end:]
+                pages = root.pages[inode]
+                pages.extend([HOLE] * ((end + 255) // 256 - len(pages)))
+                for index in range(at // 256, (end + 255) // 256):
+                    self.touch(inode, index)
+            elif op == "truncate":
+                n = int(args[0])
+                data = root.data[inode]
+                root.data[inode] = data[:n].ljust(n, b"\0")
+                pages = root.pages[inode]
+                size = (n + 255) // 256
+                del pages[size:]
+                pages.extend([HOLE] * (size - len(pages)))
+                if n < len(data) and n % 256 and pages[-1] != HOLE:
+                    self.touch(inode, size - 1)
+            else:
+                raise ValueError(line)
+
+
 class Wire:
     def __init__(self, raw, model):
         self.raw = raw
@@ -217,10 +270,44 @@ class Suite:
         self.completed = 1
 
 
+    def edit(self, src, model, *lines):
+        newer = deepcopy(model)
+        newer.edit(lines)
+        dest = self.invoke(src, "edit\n" + "\n".join(lines),
+                           f"ok {newer.generation}\n".encode(), True)
+        Wire((src / IMAGE).read_bytes(), model)
+        Wire((dest / IMAGE).read_bytes(), newer)
+        return dest, newer
+
+    def stage2(self):
+        base, old = self.pack({"a": b"a" * 512, "d": None, "d/child": None})
+        mixed = b"a" + bytes(256) + b"\xfe"
+        changed, model = self.edit(
+            base, old, "mkdir other", "link a d/b", "write d/b 255 0042",
+            "expect a 254 610042", "truncate a 257", "truncate d/b 512",
+            "expect a 256 420000", "rename d/b other/b", "create d/c",
+            "write d/c 512 ff", "rename d/child other/child", "unlink d/c")
+        self.invoke(changed, "get other/b", model.live.data[1])
+        newer, current = self.edit(
+            changed, model, "truncate a 256", "write other/b 512 fe",
+            "expect a 255 " + (b"\x00" + mixed[1:]).hex(), "unlink a")
+        self.invoke(newer, "get other/b", current.live.data[1])
+        self.invoke(newer, "extents other/b", b"0 0 256\n256 255 256\n512 1 1\n")
+        self.invoke(base, "edit\nwrite a 0 ff\nunlink missing", b"error missing 1 3\n")
+        self.invoke(base, "edit\nlink d x", b"error directory 2 2\n")
+        self.invoke(base, "edit\nrename d d/child/new", b"error cycle 2 2\n")
+        full, _ = self.pack({"a": b"z" * 32768})
+        self.invoke(full, "edit\ncreate b\nwrite b 0 00", b"error space 128 3\n")
+        occupied = self.folder()
+        (occupied / IMAGE).write_bytes(b"held")
+        self.invoke(base, "edit\nunlink a", b"error occupied 0 0\n", dest=occupied)
+        self.completed = 2
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

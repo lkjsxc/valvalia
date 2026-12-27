@@ -19,7 +19,7 @@ pub fn listing(root: &Root) -> Result<Vec<u8>, Error> {
     Ok(text.into_bytes())
 }
 
-fn number(word: &str) -> Result<usize, Error> {
+pub fn number(word: &str) -> Result<usize, Error> {
     match word.parse::<usize>() {
         Ok(n) => Ok(n),
         Err(_) => Err(error("number", 0)),

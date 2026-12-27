@@ -1,3 +1,6 @@
+mod directory;
+mod pages;
+mod transaction;
 mod error;
 mod fields;
 mod inodes;
@@ -49,12 +52,17 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     let mut file = io(source.open(IMAGE), "open-image")?;
     let bytes = import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
-    let image = decode::parse(&bytes)?;
-    let store = blocks::open(&bytes[image.data..]);
+    let mut image = decode::parse(&bytes)?;
+    let mut store = blocks::open(&bytes[image.data..]);
     if !image.intact {
         return Err(error("metadata", 24));
     }
     validation::check(&image.catalog, &store)?;
+    if words[0] == "edit" {
+        transaction::apply(&mut image.catalog, &mut store, text)?;
+        publish::save(dest, &image.catalog, &store)?;
+        return Ok(format!("ok {}\n", image.catalog.generation).into_bytes());
+    }
     export::query(&image.catalog, &store, &words)
 }
 
