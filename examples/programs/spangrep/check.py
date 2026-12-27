@@ -25,7 +25,7 @@ def invoke(args, data=b"", codes=(0,)):
 
 def emit(source, name, entry="main.vva"):
     digest = hashlib.sha256(Path(COMPILER).read_bytes())
-    digest.update(entry.encode())
+    digest.update(os.fsencode((source / entry).resolve()))
     for path in sorted(source.glob("*.vva")):
         digest.update(path.name.encode())
         digest.update(hashlib.sha256(path.read_bytes()).digest())
@@ -625,10 +625,15 @@ PEER = "f80a831ffd84ffffd2f04de14cd9644b58bacb57"
 
 def editor():
     source = "examples/programs/piecetext"
-    with tempfile.TemporaryDirectory(dir=BUILD) as work:
-        archive = invoke(["git", "archive", PEER, source, "LICENSE", "NOTICE"]).stdout
-        invoke(["tar", "-xf", "-", "-C", work], archive)
-        return emit(Path(work) / source, "piece")
+    # Keep the entry path fixed across engines, but repopulate from the
+    # pinned object each time and bind the IR key to the extracted bytes.
+    work = BUILD / ("peer-" + PEER)
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    archive = invoke(["git", "archive", PEER, source, "LICENSE", "NOTICE"]).stdout
+    invoke(["tar", "-xf", "-", "-C", work], archive)
+    return emit(work / source, "piece")
 
 
 def xhex(data):
@@ -888,10 +893,65 @@ def tickets(ir, engine):
         compare("renamed", page(saved), b"E:stale:2\n")
 
 
+def walk_answer(files, pattern):
+    answer = []
+    for name, data in sorted(files.items()):
+        answer.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        for line, a, b, hit in grep(pattern, data)[0]:
+            answer.append(b"M:%d:%d:%d\n" % (line, a, b))
+            for i, span in enumerate(capture_answer(pattern, hit), 1):
+                if span is not None:
+                    answer.append(b"G:%d:%d:%d\n" % (i, a + span[0], a + span[1]))
+    return b"".join(answer)
+
+
+def slices_of_work(ir, engine):
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        run = lambda data: forest(ir, engine, root, data)
+        files = {"a": b"a"*48 + b"\naaaab abaab", "z": b"b\naaaab"}
+        populate(root, files)
+        for pattern in (b"a+b", b"((a|aa)*)(a?)", b"((aa|a)*)(a?)"):
+            if pattern != b"a+b":
+                files["a"] = b"aaaaaaaa\naaaab abaab"
+                populate(root, files)
+            request = b"walk\n" + pattern + b"\n"
+            full = run(request + b"99999\n")
+            rows, count = full.rsplit(b"D:", 1)
+            compare("nonempty capture order", rows, walk_answer(files, pattern))
+            if pattern == b"a+b":
+                # 48 + ... + 2 probes on the first line alone.
+                assert int(count) > sum(range(2, 49))
+            for budget in ((7, 41) if pattern == b"a+b" else (1, 7)):
+                data = request + (b"%d\n" % budget) * (int(count)//budget + 1)
+                parts = run(data).splitlines(keepends=True)
+                stops = [row for row in parts if row.startswith(b"P:")]
+                assert stops[0] == b"P:0:1:0:%d:%d\n" % (budget, budget)
+                assert [int(x.split(b":")[-1]) for x in stops] == list(range(budget, int(count), budget))
+                compare("resumed", b"".join(x for x in parts if not x.startswith(b"P:")), full)
+        compare("zero allowance", run(b"walk\na\n0\n"), b"E:work:0\n")
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                   "--grant", "out", "--grant", "threads=1", "--grant", f"root={work}"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                proc.stdin.write(b"walk\na+b\n7\n")
+                proc.stdin.flush()
+                expected = b"F:1:a\nP:0:1:0:7:7\n"
+                compare("pause", read_exact(proc.stdout, len(expected)), expected)
+                (root / "z").write_bytes(b"c\naaaab")
+                tail, _ = proc.communicate(b"9999\n", timeout=90)
+                assert proc.returncode == 0
+                compare("late change", tail, b"E:stale:7\n")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 15))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 16))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -926,6 +986,8 @@ def main():
     additions = []
     if args.through >= 14:
         additions.append(tickets)
+    if args.through >= 15:
+        additions.append(slices_of_work)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

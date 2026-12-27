@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 14
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 15
 done
 ```
 
@@ -395,3 +395,20 @@ and content blobs of the entire filtered snapshot. Replay compares the
 canonical bytes before any page output. A mismatch gives E:stale:index.
 This checks exact content, including earlier files. It assumes a trusted
 ticket store and stable enumeration. Indexes are seekable and unsigned.
+
+## Work slices
+
+The directory mode `walk` reads one capture expression and a positive work
+allowance, each followed by LF. It searches for nonempty spans only. After
+each F header it reports M:line:start:end and participating G:id:start:end
+using absolute offsets. A pause P:file-index:line:start:position:work gives
+the zero-based file index, one-based line, line-relative candidate and
+next byte, and cumulative work. Supply another positive allowance to resume.
+The program reopens and compares the entire tree before continuing.
+E:stale:work ends the session on change. D:work completes the scan.
+
+Each unit is one byte transition of the full active state set. The
+[stride scanner](stride.vva) saves both the set and its best accepting
+end. It never uses the reverse table. The charge excludes initial closures,
+line reads, revalidation and capture replay. It bounds forward transitions,
+not elapsed time. Up to ten decimal digits per allowance.
