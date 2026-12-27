@@ -1556,10 +1556,99 @@ class Test:
             model.verify()
 
 
+    def stage22(self):
+        import recovery
+        import select
+        model = Oracle(self, {"a": b"A"})
+        model.fork("fork", "side")
+        model.change("first", "main", {"a": b"B"}, record("splice", "a", b"A", b"B"))
+        old = model.storage()
+        old_bundle, old_snapshots = model.bundle(), model.snapshots()
+        request = b"commit side 0 extra\ncreate q 1\nC"
+        self.close()
+        cmd = [COMPILER, "run", self.ir, "--engine", self.engine, "--entry", "pinned",
+               "--grant", f"store={self.store}", "--grant", "input", "--grant", "out"]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              start_new_session=True) as pin:
+            try:
+                pin.stdin.write(struct.pack("<I", 6) + b"pin 1\n")
+                pin.stdin.flush()
+                assert select.select([pin.stdout], [], [], 120)[0]
+                assert pin.stdout.readline() == b"pinned 1\n"
+                model.change("extra", "side", {"a": b"A", "q": b"C"}, record("create", "q", new=b"C"))
+                orphan = self.store / "blob-orphan"
+                orphan.write_bytes(b"abandoned")
+                self.expect(b"gc\n", b"objects 3 removed 1\n")
+                assert not orphan.exists()
+                out, _ = pin.communicate(timeout=60)
+                undo = record("splice", "a", b"B", b"A")
+                assert pin.returncode == 0 and out == (f"inverse {len(undo)}\n".encode()
+                                                      + undo + archive(model.trees[1]))
+                self.count += 2
+            finally:
+                if pin.poll() is None:
+                    os.killpg(pin.pid, signal.SIGKILL)
+                    pin.wait(timeout=10)
+        new = model.storage()
+        original = self.ir
+        cuts = self.root / "cuts"
+        probe = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+
+        def restore(image):
+            self.close()
+            self.reset()
+            for name, data in image.items():
+                (self.store / name).write_bytes(data)
+
+        def reopen(advanced):
+            self.ir = original
+            self.close()
+            self.expect(b"bundle\n", model.bundle() if advanced else old_bundle)
+            self.expect(b"snapshots\n", model.snapshots() if advanced else old_snapshots)
+            self.expect(b"inverse 1\n", undo)
+            if advanced:
+                self.expect(b"inverse 2\n", record("remove", "q", b"C"))
+
+        # Real deaths leave the current filesystem visible to a new reader.
+        for cut in ("blob-written", "blob-renamed", "renamed", "durable"):
+            restore(old)
+            self.ir = probe
+            recovery.interrupt(self, cut, request)
+            reopen(cut in ("renamed", "durable"))
+        abandoned = {"blob-orphan": b"abandoned"}
+        restore(new | abandoned)
+        self.ir = probe
+        recovery.interrupt(self, "gc-cut", b"gc\n")
+        reopen(True)
+        restore(new | abandoned | {"failure": b""})
+        self.ir = probe
+        assert self.once(b"gc\n") == b"error uncertain 5\n"
+        self.count += 1
+        reopen(True)
+
+        # Model loss separately. File sync preserves bytes, directory sync
+        # preserves names. A pending atomic rename can retain either root.
+        blob_name = (new.keys() - old.keys()).pop()
+        installed = old | {blob_name: new[blob_name]}
+        outcomes = [
+            old, old | {"object-next": b""}, old | {"object-next": b"C"},
+            installed, installed | {"next": b""},
+            installed | {"next": new["history"][:17]},
+            installed | {"next": new["history"]}, new, new | abandoned,
+        ]
+        for image in outcomes:
+            restore(image)
+            advanced = image["history"] == new["history"]
+            reopen(advanced)
+            self.expect(b"gc\n", f"objects {3 if advanced else 2} removed "
+                        f"{sum(k not in (new if advanced else old) and k != 'next' for k in image)}\n".encode())
+            reopen(advanced)
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 22), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 23), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

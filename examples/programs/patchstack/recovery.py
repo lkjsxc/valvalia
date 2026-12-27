@@ -34,7 +34,7 @@ pub fn barrier(root: &mut Directory, name: &str) {
     }
 }
 
-fn directory_sync(root: &mut Directory) -> Result<(), i64> {
+pub fn directory_sync(root: &mut Directory) -> Result<(), i64> {
     if root.open_regular("failure").is_ok() { return Err(5); }
     root.sync()
 }
@@ -44,6 +44,14 @@ fn directory_sync(root: &mut Directory) -> Result<(), i64> {
     assert local.read_text().count(anchor) == 1
     local.write_text(local.read_text().replace(anchor,
                      'crate::publication::barrier(root, "local-cut");\n    ' + anchor))
+    content = clone / "content.vva"
+    text = content.read_text()
+    for name, anchor in [("gc-cut", "removed += 1;"), ("blob-written", "file.write_all(body.data.as_slice())?;"),
+                         ("blob-renamed", 'root.rename_new("object-next", &body.name)?;')]:
+        assert text.count(anchor) == 1
+        text = text.replace(anchor, anchor + f'\n                crate::publication::barrier(root, "{name}");')
+    content.write_text(text.replace("if let Err(e) = root.sync()",
+                                    "if let Err(e) = crate::publication::directory_sync(root)"))
     return emit(clone)
 
 

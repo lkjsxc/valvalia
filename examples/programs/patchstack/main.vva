@@ -1,3 +1,4 @@
+mod pin;
 mod parts;
 mod compare;
 mod ancestry;
@@ -250,6 +251,15 @@ pub fn materialize(mut store: Directory, mut dest: Directory, mut input: Stdin, 
         Err(e) => Err(e),
     };
     match reply {
+        Ok(bytes) => out.write(&bytes),
+        Err(e) => out.write(format!("error {} {}\n", e.operation, e.position).as_bytes()),
+    }
+}
+
+// Hold a checked revision in process memory. The lock has been released
+// before the ready line. No path is reopened after that line.
+pub fn pinned(mut store: Directory, mut input: Stdin, mut out: Stdout) {
+    match pin::read(&mut store, &mut input, &mut out) {
         Ok(bytes) => out.write(&bytes),
         Err(e) => out.write(format!("error {} {}\n", e.operation, e.position).as_bytes()),
     }

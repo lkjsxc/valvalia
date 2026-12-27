@@ -233,7 +233,7 @@ pub fn collect(root: &mut Directory, history: &History) -> Result<Vec<u8>, Fault
             }
         }
     }
-    root.sync()?;
+    if let Err(e) = root.sync() { return Err(at("uncertain", e as usize)); }
     Ok(format!("objects {} removed {removed}\n", live.pool.len()).into_bytes())
 }
 

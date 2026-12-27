@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 21
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 22
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -341,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–21 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–22 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -460,3 +460,22 @@ wins on retry. Independent branches may advance between review and commit.
 The digest checks file state, branch and revision number, without proving
 repository identity or approval by a person. Stage 21 checks both legal
 writer orders, a repeated ID and a lost reply after directory sync.
+
+### Pin a reader across reclamation
+
+Use `--entry pinned --grant store=PATH --grant input --grant out`.
+Send a four-byte little-endian frame containing `pin REV` with LF. Wait
+for the unframed `pinned REV` line. [The reader](pin.vva) now owns a
+checked revision in memory and has released the store lock. Close stdin
+to receive `inverse N`, N bytes and the tree archive. Bound the wait
+in the caller. Other writers and GC can run during the wait. All revisions
+remain live. Collection only reclaims abandoned objects and staging files.
+
+Stage 22 separately tests process death and models a local filesystem
+where file sync persists contents, directory sync persists name changes
+and rename of a synced file is atomic. Before directory sync an old or
+new name may survive. Unsynced temporary bytes may be missing or torn.
+The checks reconstruct representative old/new states, reopen every
+surviving branch and inverse, and collect again. Failed directory sync
+after reclamation reports `uncertain`. This is a model under explicit
+ordering assumptions, without a physical power interruption.
