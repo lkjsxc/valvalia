@@ -41,54 +41,58 @@ def compare(got, want):
     assert len(got) == len(want), (len(got), len(want), got[-3:])
 
 
-def season(through, target, run, compiler, emit, engine):
+def season(stage, target, run, compiler, emit, engine):
     with TemporaryDirectory(dir=target) as temp:
         root = Path(temp)
         pack = root / "pack"
         pack.write_text(SOURCE)
-        commands, expected = [], []
-        for line in DEMO:
-            _, key, a, b = line.split()
-            board = levels()[int(key)][2]
-            waits = "0" * board.limit
-            for x, y, status in [(a, b, 1), (waits, waits, 2)]:
-                final, rows = trace(board, decode(x, y))
-                assert final.status == status
-                commands.append(f"play {key} {x} {y}")
-                expected += rows
-        compare(run(root, commands), expected)
-        first = SOURCE.splitlines()[1] + "\n"
-        sixteen = "relay1\n" + "".join(first.replace("11 ", f"{i} ") for i in range(1, 17))
-        for source, error in [
-            (SOURCE.replace("relay1", "relay2"), "0 version"),
-            (SOURCE + first, "0 duplicate"),
-            (SOURCE.replace("Drift 0", "Drift 22"), "2 cycle"),
-            (SOURCE.replace("Drift 0", "Drift 99"), "1 unknown"),
-            (SOURCE.replace("Drift 0 1", "Drift 0 2"), "3 objective"),
-            (sixteen + first, "0 size"),
-            (SOURCE.ljust(8193), "0 length"),
-        ]:
-            pack.write_text(source)
-            compare(run(root, ["play 11 - -"]), ["E pack " + error])
-        pack.write_text(sixteen.rstrip().ljust(8192))
-        compare(run(root, ["play 16 - -"]), trace(levels()[11][2], [])[1])
-        pack.write_text(SOURCE)
-        print("pack 7 wins 7 losses", len(expected), "records, 7 refusals, 16 levels/8192 bytes")
-        if through >= 6:
+        if stage in (10, 11):
+            from history_check import RUNS, saved
+            (root / "campaign").write_text(saved(RUNS)[0])
+        if stage == 5:
+            commands, expected = [], []
+            for line in DEMO:
+                _, key, a, b = line.split()
+                board = levels()[int(key)][2]
+                waits = "0" * board.limit
+                for x, y, status in [(a, b, 1), (waits, waits, 2)]:
+                    final, rows = trace(board, decode(x, y))
+                    assert final.status == status
+                    commands.append(f"play {key} {x} {y}")
+                    expected += rows
+            compare(run(root, commands), expected)
+            first = SOURCE.splitlines()[1] + "\n"
+            sixteen = "relay1\n" + "".join(first.replace("11 ", f"{i} ") for i in range(1, 17))
+            for source, error in [
+                (SOURCE.replace("relay1", "relay2"), "0 version"),
+                (SOURCE + first, "0 duplicate"),
+                (SOURCE.replace("Drift 0", "Drift 22"), "2 cycle"),
+                (SOURCE.replace("Drift 0", "Drift 99"), "1 unknown"),
+                (SOURCE.replace("Drift 0 1", "Drift 0 2"), "3 objective"),
+                (sixteen + first, "0 size"),
+                (SOURCE.ljust(8193), "0 length"),
+            ]:
+                pack.write_text(source)
+                compare(run(root, ["play 11 - -"]), ["E pack " + error])
+            pack.write_text(sixteen.rstrip().ljust(8192))
+            compare(run(root, ["play 16 - -"]), trace(levels()[11][2], [])[1])
+            pack.write_text(SOURCE)
+            print("pack 7 wins 7 losses", len(expected), "records, 7 refusals, 16 levels/8192 bytes")
+        if stage == 6:
             from plan_check import plans
             plans(run, root)
-        if through >= 7:
+        if stage == 7:
             from resume_check import interruptions
             interruptions(run, root)
-        if through >= 9:
+        if stage == 9:
             from history_check import history
             history(run, root)
-        if through >= 10:
+        if stage == 10:
             from audit_check import audit
             audit(run, root, target, compiler, emit, engine)
-        if through >= 11:
+        if stage == 11:
             from editor_check import edits
             edits(run, root)
-        if through >= 12:
+        if stage == 12:
             from challenge_check import challenges
             challenges(run, root)

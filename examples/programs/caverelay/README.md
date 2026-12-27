@@ -549,10 +549,14 @@ A single publication commits the batch. The reply maps guest attempts
 to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
-Run every stage on both engines from the repository root.
+Run every stage on both engines from the repository root. For a focused check
+replace `--through 25` with `--stage N`. Each stage includes the three frozen
+rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
+plus its own groups and controls. Stage 25 checks exact inventories and
+deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 24
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 25
 done
 ```
