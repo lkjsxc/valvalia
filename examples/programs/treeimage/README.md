@@ -574,6 +574,13 @@ into private scratch. It copies [the adapter](fixtures/peer.vva) and
 library bytes and runs the adapter with only stdout. Use `--stage 31`
 on each engine to reproduce the peer and image cases.
 
+## Comparing retention policies
+
+`policies PIN AGE PIN AGE` reports the surviving roots of each
+policy in order. PIN is a generation. Each row gives pin, root label
+and generation. Live always survives. A saved root survives if pinned
+or no older than AGE generations. A removed pin has no effect.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -583,13 +590,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 31.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 32.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 31
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 32
 done
 ```

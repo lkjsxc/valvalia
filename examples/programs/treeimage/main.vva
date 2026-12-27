@@ -169,6 +169,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         publish::write(dest, &result)?;
         return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
     }
+    if words[0] == "policies" && words.len() == 5 {
+        return retain::compare(&image.catalog, &words[1..]);
+    }
     if words[0] == "relocate" && words.len() >= 2 {
         let labels = retain::select(&image.catalog, words[1], &words[2..])?;
         let names: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();

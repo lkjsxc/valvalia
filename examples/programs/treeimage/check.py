@@ -1796,10 +1796,28 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 31
 
 
+    def stage32(self):
+        src, model = self.pack({"a": b"A"})
+        for label in ("early", "middle", "recent"):
+            src, model = self.edit(src, model, f"snapshot {label}", "write a 0 42")
+        src, model = self.edit(src, model, "write a 0 43")
+        for remove in (None, "middle", "early", "recent"):
+            if remove:
+                src, model = self.edit(src, model, "drop " + remove)
+            answer = bytearray()
+            for pin, age in ((2, 1), (3, 0)):
+                for label, root in model.roots.items():
+                    if root.generation == pin or model.generation - root.generation <= age:
+                        answer += f"{pin} {label} {root.generation}\n".encode()
+            self.invoke(src, "policies 2 1 3 0", bytes(answer))
+            self.verify_roots(src, model)
+        self.completed = 32
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 
