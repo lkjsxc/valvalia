@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 44
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 44
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 45
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 45
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 44). Both run three fixed cases first,
+`--stage N` for one stage (1 to 45). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -144,6 +144,7 @@ selection, including the refusal of an incomplete result set.
 42. Return borrowed frame intervals after dropping the index plan.
 43. Select sealed intervals through stored callables and test representation access.
 44. Exercise early exits and continued reuse of the frame buffer.
+45. Compare page duplicates and conflicts through the pinned Cache Log library.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -571,3 +572,12 @@ model restores the old name before directory sync. Failed pending creation
 leaves the old position. Both positions use the same end. The live-length
 mutation must leak only the new sentinel to the older reader. Eviction
 before completion gives the normal byte gap with the actual retained floor.
+
+## Receipt checks
+
+Checkpoint 45 uses Cache Log at `b3ee8cd78201b627bdcc2246d4b6aebe2f804587`.
+[The checker](specimen_check.py) extracts the peer tree, LICENSE and NOTICE
+with Git and tar into private scratch and compares receipt_set.vva with
+the pinned blob. The [adapter](fixtures/page.vva) scopes each set to one
+member and end. Equal positions require identical bytes. Run with
+`--stage 45` from the repository root with this Git object available.

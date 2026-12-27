@@ -93,3 +93,30 @@ def paths(engine):
             run(engine, path, expected)
         conflict = text.replace('out.write(row); return;', 'buf.clear(); out.write(row); return;')
         probe(engine, source, conflict, None, 'E_BORROW', 'conflict.vva')
+
+
+PEER = 'b3ee8cd78201b627bdcc2246d4b6aebe2f804587'
+
+
+def stage(root, *files):
+    peer = 'examples/programs/cachelog'
+    with tempfile.TemporaryFile(dir=root) as archive:
+        sp.run(['git', 'archive', PEER, peer, 'LICENSE', 'NOTICE'], stdout=archive,
+               check=True, timeout=15)
+        archive.seek(0)
+        sp.run(['tar', '-xf', '-', '-C', root], stdin=archive, check=True, timeout=15)
+    for name in ('LICENSE', 'NOTICE', peer+'/receipt_set.vva'):
+        raw = sp.check_output(['git', 'show', PEER+':'+name], timeout=15)
+        assert (root/name).read_bytes() == raw
+    (root/'receipt_set.vva').write_bytes(raw)
+    for name in files:
+        (root/name).write_bytes((FIX/name).read_bytes())
+    return root/files[0]
+
+
+def join(engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        entry = stage(Path(d), 'join.vva', 'page.vva')
+        pages = {0: b'aa\0', 3: b'bcd'}
+        encoded = b''.join(pos.to_bytes(8, 'little')+body for pos, body in pages.items())
+        run(engine, entry, encoded*2 + (3).to_bytes(8, 'little')+b'!')

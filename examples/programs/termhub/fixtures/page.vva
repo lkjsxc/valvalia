@@ -1,0 +1,26 @@
+use super::receipt_set::{Cursor, ReceiptSet};
+
+pub struct Page { pub pos: u64, pub data: Vec<u8> }
+impl Cursor for Page {
+    type Position = u64;
+    fn position(&self) -> u64 { self.pos }
+    fn payload(&self) -> &[u8] { &self.data }
+}
+
+// Each set belongs to exactly one member and one frozen prefix.
+pub struct Export {
+    pub member: u64,
+    pub end: usize,
+    pub pages: ReceiptSet<Page>,
+}
+impl Export {
+    pub fn new(member: u64, end: usize) -> Self {
+        Self { member, end, pages: ReceiptSet::<Page>::empty() }
+    }
+    pub fn record(&mut self, member: u64, end: usize, start: usize, bytes: &[u8]) -> Option<bool> {
+        if member != self.member || end != self.end || start > end || bytes.len() > end - start {
+            return None;
+        }
+        self.pages.insert(Page { pos: start as u64, data: bytes.to_vec() })
+    }
+}

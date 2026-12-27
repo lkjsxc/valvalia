@@ -727,6 +727,7 @@ STAGES = (
     'project',  # 42
     'chosen',  # 43
     'paths',  # 44
+    'join',  # 45
 )
 
 
@@ -756,6 +757,7 @@ def inventory():
         project
         chosen
         paths
+        join
     """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
@@ -922,6 +924,9 @@ def run_case(name, engine):
     elif name == 'paths':
         from specimen_check import paths
         paths(engine)
+    elif name == 'join':
+        from specimen_check import join
+        join(engine)
     else:
         raise AssertionError(name)
 
