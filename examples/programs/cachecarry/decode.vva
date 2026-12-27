@@ -1,0 +1,102 @@
+//! Keep unread bytes across replies and consume a fragmented header only once.
+//! The window holds at most one unfinished body plus one read.
+use crate::error::Issue;
+use crate::manifest::MAX_VALUE;
+use crate::transport::Peer;
+
+pub struct Decoder {
+    pending: Vec<u8>,
+    start: usize,
+}
+
+impl Decoder {
+    pub fn new() -> Decoder {
+        Decoder { pending: Vec::new(), start: 0 }
+    }
+
+    fn fill<P: Peer>(&mut self, peer: &mut P) -> Result<(), Issue> {
+        if self.start != 0 {
+            let tail = self.pending[self.start..].to_vec();
+            self.pending = tail;
+            self.start = 0;
+        }
+        let mut bytes = [0u8; 4096];
+        let n = peer.receive(&mut bytes)?;
+        if n == 0 { return Err(Issue::Truncated); }
+        self.pending.extend_from_slice(&bytes[..n]);
+        Ok(())
+    }
+
+    // Offsets are relative to start until the next refill, which may compact.
+    fn available(&self) -> usize {
+        self.pending.len() - self.start
+    }
+
+    pub fn finish(&self) -> Result<(), Issue> {
+        if self.available() > 0 { return Err(Issue::Trailing); }
+        Ok(())
+    }
+
+    fn next_byte<P: Peer>(&mut self, peer: &mut P) -> Result<u8, Issue> {
+        if self.available() == 0 { self.fill(peer)?; }
+        let byte = self.pending[self.start];
+        self.start += 1;
+        Ok(byte)
+    }
+
+    fn expect<P: Peer>(&mut self, peer: &mut P, expected: &[u8]) -> Result<(), Issue> {
+        for &byte in expected {
+            if self.next_byte(peer)? != byte { return Err(Issue::Protocol); }
+        }
+        Ok(())
+    }
+
+    fn header<P: Peer>(&mut self, peer: &mut P) -> Result<Option<usize>, Issue> {
+        self.expect(peer, b"$")?;
+        let first = self.next_byte(peer)?;
+        if first == b'-' {
+            self.expect(peer, b"1\r\n")?;
+            return Ok(None);
+        }
+        if first == b'0' {
+            self.expect(peer, b"\r\n")?;
+            return Ok(Some(0));
+        }
+        if first < b'1' || first > b'9' {
+            return Err(Issue::Protocol);
+        }
+        let mut length = (first - b'0') as usize;
+        loop {
+            let byte = self.next_byte(peer)?;
+            if byte == b'\r' {
+                self.expect(peer, b"\n")?;
+                return Ok(Some(length));
+            }
+            if byte < b'0' || byte > b'9' {
+                return Err(Issue::Protocol);
+            }
+            // The preceding prefix was at most 4096.
+            length = length * 10 + (byte - b'0') as usize;
+            if length > MAX_VALUE { return Err(Issue::Size); }
+        }
+    }
+
+    pub fn get<P: Peer>(&mut self, peer: &mut P) -> Result<Option<Vec<u8>>, Issue> {
+        let len = match self.header(peer)? {
+            None => return Ok(None),
+            Some(n) => n,
+        };
+        while self.available() < len + 2 { self.fill(peer)?; }
+        let end = self.start + len;
+        if &self.pending[end..end + 2] != b"\r\n" {
+            return Err(Issue::Protocol);
+        }
+        let data = self.pending[self.start..end].to_vec();
+        self.start = end + 2;
+        Ok(Some(data))
+    }
+
+    pub fn ok<P: Peer>(&mut self, peer: &mut P) -> Result<(), Issue> {
+        self.expect(peer, b"+OK\r\n")
+    }
+}

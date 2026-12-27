@@ -1,0 +1,52 @@
+// Describe what was possible under each first order pair, including
+// continuations cut short by a terminal outcome.
+use crate::model::{Mission, State};
+use crate::objectives::{LIVE, WON};
+use crate::ranking::{Choice, Ranking};
+use crate::scoring::Outcome;
+use crate::advice::witness;
+
+fn same_class(left: usize, right: usize) -> bool {
+    if left == LIVE || left == WON {
+        return left == right;
+    }
+    right != LIVE && right != WON
+}
+
+// First differing component of the ranking. Distinct loss reasons occupy
+// one tier, so a timeout and a burial can tie.
+fn criterion(best: Outcome, other: Outcome) -> usize {
+    if !same_class(best.status, other.status) {
+        return 1;
+    }
+    if best.score.loads != other.score.loads {
+        return 2;
+    }
+    if best.score.turns != other.score.turns {
+        return 3;
+    }
+    if best.score.energy != other.score.energy {
+        return 4;
+    }
+    if best.path.code != other.path.code {
+        return 5;
+    }
+    0
+}
+
+fn row(m: &Mission, start: &State, winner: Outcome, choice: &Choice<'_>) -> String {
+    let reason = criterion(winner, choice.best.outcome);
+    let counts = choice.outcomes;
+    let replay = witness(m, start, choice.best);
+    format!(" / {} {} {} {} {} {} {} {}",
+        reason, choice.ties, counts[0], counts[1], counts[2], counts[3], counts[4], replay)
+}
+
+pub fn report(m: &Mission, start: &State, results: &Ranking<'_>) -> String {
+    let mut out = format!("B {} {} {}", results.nodes, results.leaves, results.choices.len());
+    for choice in &results.choices {
+        let text = row(m, start, results.winner.outcome, choice);
+        out.push_str(&text);
+    }
+    out
+}

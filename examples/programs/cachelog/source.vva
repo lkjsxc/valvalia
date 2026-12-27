@@ -1,0 +1,22 @@
+//! A contiguous, shared window. The decoder cannot refill its source.
+pub trait Source {
+    #[authority()]
+    fn bytes(&self) -> &[u8];
+}
+
+#[derive(Clone, Copy)]
+pub enum Fault {
+    Short(usize),
+    Invalid(usize),
+}
+
+pub fn span<'a>(
+    bytes: &'a [u8], at: &mut usize, size: usize,
+) -> Result<&'a [u8], Fault> {
+    let start = *at;
+    if size > bytes.len() - start {
+        return Err(Fault::Short(start));
+    }
+    *at += size;
+    Ok(&bytes[start..*at])
+}

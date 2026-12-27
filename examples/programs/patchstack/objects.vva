@@ -1,0 +1,68 @@
+use std::rc::Rc;
+use crate::error::{Fault, at};
+use crate::path;
+
+pub const BYTES: usize = 81920;
+
+#[derive(Clone)]
+pub struct Entry {
+    pub name: String,
+    pub data: Rc<Vec<u8>>,
+}
+
+pub fn entry(name: String, bytes: Vec<u8>) -> Entry {
+    Entry { name, data: Rc::new(bytes) }
+}
+
+pub trait Reader<T> {
+    fn rows(&self) -> &[T];
+}
+
+pub fn find<'a, R: Reader<Entry>>(table: &'a R, name: &str) -> Option<&'a Entry> {
+    for item in table.rows() {
+        if item.name.as_str() == name {
+            return Some(item);
+        }
+    }
+    None
+}
+
+pub fn check(rows: &[Entry]) -> Result<(), Fault> {
+    if rows.len() > 32 {
+        return Err(at("files", rows.len()));
+    }
+    let mut total = 0usize;
+    for i in 0..rows.len() {
+        let here = &rows[i];
+        if !path::valid(&here.name) {
+            return Err(at("path", i));
+        }
+        total += here.data.len();
+        if total > BYTES {
+            return Err(at("size", i));
+        }
+        if i > 0 && rows[i - 1].name.as_str() >= here.name.as_str() {
+            return Err(at("order", i));
+        }
+        // a, a-b, a/b need not put ancestor and descendant next to each other.
+        for j in 0..i {
+            if path::ancestor(&rows[j].name, &here.name) {
+                return Err(at("collision", i));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn same(files: &[Entry], expected: &[Entry]) -> bool {
+    if files.len() != expected.len() {
+        return false;
+    }
+    for i in 0..files.len() {
+        if files[i].name != expected[i].name
+            || files[i].data.as_slice() != expected[i].data.as_slice() {
+            return false;
+        }
+    }
+    true
+}

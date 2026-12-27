@@ -1,0 +1,122 @@
+use crate::worker::{Channels, Request, worker};
+use crate::fifo::Pipes;
+use std::collections::{HashSet, VecDeque};
+
+// The suspended call includes its live program counter, even when two
+// consecutive requests have the same channel and payload.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct State<T> {
+    pipes: Pipes,
+    turns: Vec<T>,
+}
+
+struct Edge {
+    parent: usize,
+    worker: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    Stuck,
+    Mismatch,
+}
+
+pub enum Verdict {
+    Complete,
+    Failed(Failure, Vec<usize>),
+}
+
+pub struct Exhausted {
+    pub states: usize,
+}
+
+fn path(edges: &[Edge], mut id: usize) -> Vec<usize> {
+    let mut schedule = Vec::new();
+    while id != 0 {
+        schedule.push(edges[id].worker);
+        id = edges[id].parent;
+    }
+    schedule.reverse();
+    schedule
+}
+
+enum Availability {
+    Finished,
+    Stuck,
+    Enabled(Vec<usize>),
+}
+
+// Classify on discovery so an edge to a mismatch cannot overtake a
+// shorter dead end. A finished state can still own buffered bytes.
+fn ready(state: &State<suspend worker<'_>>) -> Availability {
+    let mut waiting = false;
+    let mut enabled = Vec::new();
+    for (id, turn) in state.turns.iter().enumerate() {
+        if let Channels::execute(request, _) = turn {
+            waiting = true;
+            if state.pipes.blocked(*request).is_none() { enabled.push(id); }
+        }
+    }
+    if !waiting {
+        Availability::Finished
+    } else if enabled.is_empty() {
+        Availability::Stuck
+    } else {
+        Availability::Enabled(enabled)
+    }
+}
+
+pub fn explore(programs: &[Vec<Request>], capacities: &[usize], limit: usize)
+    -> Result<Verdict, Exhausted>
+{
+    let mut turns = Vec::new();
+    for code in programs {
+        turns.push(suspend worker(_, code));
+    }
+    let start = State { pipes: Pipes::new(capacities), turns };
+    let mut seen = HashSet::new();
+    let mut frontier = VecDeque::new();
+    let mut edges = vec![Edge { parent: 0, worker: 0 }];
+    let first = match ready(&start) {
+        Availability::Finished => return Ok(Verdict::Complete),
+        Availability::Stuck => return Ok(Verdict::Failed(Failure::Stuck, vec![])),
+        Availability::Enabled(ids) => ids,
+    };
+    seen.insert(start.clone());
+    frontier.push_back((0usize, start, first));
+    while let Some((parent, state, enabled)) = frontier.pop_front() {
+        for id in enabled {
+            let mut next = state.clone();
+            match state.turns[id].clone() {
+                Channels::execute(request, k) => {
+                    let reply = next.pipes.execute(request);
+                    next.turns[id] = k.resume(reply);
+                }
+                Done(_) => unreachable!(),
+            }
+            let index = edges.len();
+            let edge = Edge { parent, worker: id };
+            // A mismatch is a failing edge, never another live state.
+            if let Done(false) = &next.turns[id] {
+                edges.push(edge);
+                return Ok(Verdict::Failed(Failure::Mismatch, path(&edges, index)));
+            }
+            // Even at the limit we can still close the graph if every
+            // remaining successor is already present.
+            if seen.len() == limit {
+                if seen.contains(&next) { continue; }
+                return Err(Exhausted { states: limit });
+            }
+            if !seen.insert(next.clone()) { continue; }
+            edges.push(edge);
+            match ready(&next) {
+                Availability::Finished => {}
+                Availability::Stuck => {
+                    return Ok(Verdict::Failed(Failure::Stuck, path(&edges, index)));
+                }
+                Availability::Enabled(ids) => frontier.push_back((index, next, ids)),
+            }
+        }
+    }
+    Ok(Verdict::Complete)
+}

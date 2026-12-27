@@ -1,0 +1,48 @@
+use crate::edit::{Edit, touches};
+use crate::revision::{History, Revision};
+use crate::error::{at, Fault};
+use crate::{branches, path};
+
+struct Query {
+    test: Box<dyn Fn(&Edit) -> bool>,
+}
+
+fn by_path(path: String) -> Query {
+    Query { test: Box::new(move |edit| touches(edit, &path)) }
+}
+
+fn matches(query: &Query, revision: &Revision) -> bool {
+    for edit in &revision.edits {
+        if (query.test)(edit) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn describe(history: &History, id: usize) -> String {
+    let revision = &history.revisions[id];
+    format!("{} {} {} {}\n", id, revision.parent, revision.operation, revision.source)
+}
+
+// Literal path matching on either endpoint. Source links are provenance,
+// never extra parents. Root entries have no edit records.
+pub fn log(history: &History, branch: &str, filter: &str) -> Result<Vec<u8>, Fault> {
+    if !filter.is_empty() && !path::valid(filter) {
+        return Err(at("path", 0));
+    }
+    let query = by_path(filter.to_string());
+    let mut current = branches::tip(history, branch)?;
+    let mut result = Vec::new();
+    loop {
+        let revision = &history.revisions[current];
+        if filter.is_empty() || matches(&query, revision) {
+            result.extend_from_slice(describe(history, current).as_bytes());
+        }
+        if current == 0 {
+            break;
+        }
+        current = revision.parent;
+    }
+    Ok(result)
+}

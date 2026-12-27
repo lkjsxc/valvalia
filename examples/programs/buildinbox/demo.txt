@@ -1,0 +1,15 @@
+A 5
+B 5
+C 5
+X 1 A B
+Y 1 A B
+Z 1 A B
+P 1 C
+--
+start A 1
+start B 1
+start C 1
+exit A 1 1
+exit B 1 1
+exit C 1 1
+next

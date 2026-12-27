@@ -1,0 +1,40 @@
+use crate::error::{Error, error, io};
+use crate::layout::{IMAGE, encode};
+use crate::inodes::Catalog;
+use crate::blocks::Store;
+use crate::validation;
+use crate::decode;
+
+pub fn write(dest: &mut Directory, bytes: &[u8]) -> Result<(), Error> {
+    if !io(dest.list(), "destination")?.is_empty() {
+        return Err(error("occupied", 0));
+    }
+    let mut file = io(dest.create_private("pending"), "create")?;
+    if let Err(errno) = file.write_all(bytes) {
+        let _ = dest.remove("pending");
+        return Err(error("write", errno as usize));
+    }
+    if let Err(errno) = file.sync() {
+        let _ = dest.remove("pending");
+        return Err(error("sync", errno as usize));
+    }
+    drop(file);
+    if let Err(errno) = dest.rename_new("pending", IMAGE) {
+        let _ = dest.remove("pending");
+        return Err(error("publish", errno as usize));
+    }
+    Ok(())
+}
+
+pub fn save(dest: &mut Directory, catalog: &Catalog, store: &Store) -> Result<(), Error> {
+    validation::check(catalog, store)?;
+    let bytes = encode(catalog, store)?;
+    let image = decode::parse(&bytes)?;
+    if !image.intact {
+        return Err(error("metadata", 24));
+    }
+    let reopened = crate::blocks::open(&bytes[image.data..]);
+    validation::check(&image.catalog, &reopened)?;
+    validation::free_slots(&image.catalog, &reopened)?;
+    write(dest, &bytes)
+}

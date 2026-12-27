@@ -1,0 +1,45 @@
+use crate::address::{col, row, sheet, reference, WIDTH};
+
+#[derive(Clone, Copy)]
+pub struct Rect {
+    pub first: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Rect {
+    pub fn contains(&self, id: usize) -> bool {
+        if id < self.first { return false; }
+        let offset = id - self.first;
+        offset / WIDTH < self.height && offset % WIDTH < self.width
+    }
+
+    pub fn len(&self) -> usize { self.width * self.height }
+
+    pub fn member(&self, index: usize) -> usize {
+        self.first + index / self.width * WIDTH + index % self.width
+    }
+}
+
+pub fn between(first: usize, last: usize) -> Option<Rect> {
+    if sheet(first) != sheet(last) || col(first) > col(last) || row(first) > row(last) {
+        return None;
+    }
+    if (col(last) - col(first) + 1) * (row(last) - row(first) + 1) > 1664 { return None; }
+    Some(Rect {
+        first,
+        width: col(last) - col(first) + 1,
+        height: row(last) - row(first) + 1,
+    })
+}
+
+pub fn parse(labels: &[String], text: &str) -> Option<Rect> {
+    let mut parts = text.split(':');
+    let first = reference(labels, parts.next()?, 0)?.id;
+    let last = match parts.next() {
+        Some(word) => reference(labels, word, sheet(first))?.id,
+        None => first,
+    };
+    if parts.next().is_some() { return None; }
+    between(first, last)
+}

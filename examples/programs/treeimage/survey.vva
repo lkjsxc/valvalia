@@ -1,0 +1,139 @@
+// Recovery uses disk offsets as identities for evidence and fixes. It never
+// follows a path with the editor's lookup code or consults its allocator.
+use crate::error::{Error, error};
+use crate::fields::Cursor;
+use crate::inodes::{DEPTH, ENTRIES, valid};
+use std::fmt::Write;
+
+struct Edge {
+    at: usize,
+    parent: usize,
+    inode: usize,
+    name: String,
+}
+
+pub struct Directory {
+    edges: Vec<Edge>,
+    reached: Vec<bool>,
+    bound: Vec<bool>,
+    depths: Vec<usize>,
+}
+
+pub struct Names {
+    pub total: usize,
+    pub first: usize,
+}
+
+pub fn read(c: &mut Cursor, size: usize) -> Result<Directory, Error> {
+    if size > ENTRIES {
+        return Err(error("entries", c.at - 8));
+    }
+    let mut edges: Vec<Edge> = Vec::new();
+    for _ in 0..size {
+        let at = c.at;
+        let parent = c.word()?;
+        let inode = c.word()?;
+        let name = c.text()?;
+        if parent > size {
+            return Err(error("parent", at));
+        }
+        if !valid(&name) {
+            return Err(error("name", at + 8));
+        }
+        for prev in &edges {
+            if prev.parent == parent && prev.name == name {
+                return Err(error("duplicate", at));
+            }
+        }
+        edges.push(Edge { at, parent, inode, name });
+    }
+    Ok(Directory {
+        edges,
+        reached: vec![false; size],
+        bound: vec![false; size],
+        depths: vec![0usize; size],
+    })
+}
+
+impl Directory {
+    // Parent indices may point forward after a move. Starting from the
+    // implicit directory, visit children in breadth-first order.
+    pub fn walk(&mut self) -> Result<(), Error> {
+        let mut queue = vec![0usize];
+        let mut at = 0usize;
+        while at < queue.len() {
+            let number = queue[at];
+            at += 1;
+            let depth = if number == 0 { 1 } else { self.depths[number - 1] + 1 };
+            for i in 0..self.edges.len() {
+                let edge = &self.edges[i];
+                if edge.parent != number {
+                    continue;
+                }
+                if depth > DEPTH {
+                    return Err(error("depth", edge.at));
+                }
+                self.reached[i] = true;
+                self.depths[i] = depth;
+                if edge.inode == 0 {
+                    queue.push(i + 1);
+                }
+            }
+        }
+        // A child of a file is never traversable. With one parent per
+        // entry, remaining disconnected components contain a cycle.
+        for edge in &self.edges {
+            if edge.parent > 0 && self.edges[edge.parent - 1].inode != 0 {
+                return Err(error("parent-file", edge.at));
+            }
+        }
+        for i in 0..self.edges.len() {
+            if !self.reached[i] {
+                return Err(error("cycle", self.edges[i].at));
+            }
+        }
+        Ok(())
+    }
+
+    // Consume all names for a file together. A second table row for its
+    // identity cannot claim them again, even with a plausible stored count.
+    pub fn bind(&mut self, id: usize, position: usize) -> Result<Names, Error> {
+        let mut total = 0usize;
+        let mut first = 0usize;
+        for i in 0..self.edges.len() {
+            let edge = &self.edges[i];
+            if edge.inode == id && self.reached[i] {
+                if self.bound[i] {
+                    return Err(error("duplicate-inode", position));
+                }
+                if total == 0 {
+                    first = edge.at;
+                }
+                self.bound[i] = true;
+                total += 1;
+            }
+        }
+        if total == 0 {
+            return Err(error("orphan-inode", position));
+        }
+        Ok(Names { total, first })
+    }
+
+    pub fn finish(&self) -> Result<(), Error> {
+        for i in 0..self.edges.len() {
+            let edge = &self.edges[i];
+            if edge.inode != 0 && !self.bound[i] {
+                return Err(error("dangling", edge.at + 4));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn describe(&self, text: &mut String) {
+        for i in 0..self.edges.len() {
+            let e = &self.edges[i];
+            writeln!(text, "entry {} {} {} {} {} {}",
+                     e.at, i + 1, e.parent, e.inode, self.depths[i], e.name).unwrap();
+        }
+    }
+}

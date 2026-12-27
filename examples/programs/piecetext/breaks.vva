@@ -1,0 +1,65 @@
+use crate::utf8;
+
+// The empty summary is an identity. Edge flags carry exactly the context
+// needed to recognize a break that spans the concatenation point.
+#[derive(Clone, Copy)]
+pub struct Summary {
+    pub bytes: usize,
+    pub scalars: usize,
+    pub lines: usize,
+    pub column: usize,
+    pub starts_lf: bool,
+    pub ends_cr: bool,
+}
+
+pub fn empty() -> Summary {
+    Summary {
+        bytes: 0,
+        scalars: 0,
+        lines: 0,
+        column: 0,
+        starts_lf: false,
+        ends_cr: false,
+    }
+}
+
+pub fn scan(data: &[u8]) -> Summary {
+    let mut result = empty();
+    result.bytes = data.len();
+    result.starts_lf = !data.is_empty() && data[0] == 10;
+    for b in data {
+        if !utf8::continuation(*b) {
+            result.scalars += 1;
+        }
+        if *b == 13 || *b == 10 {
+            if *b == 13 || !result.ends_cr {
+                result.lines += 1;
+            }
+            result.column = 0;
+        } else {
+            result.column += utf8::units(*b);
+        }
+        result.ends_cr = *b == 13;
+    }
+    result
+}
+
+pub fn join(left: Summary, right: Summary) -> Summary {
+    if left.bytes == 0 { return right; }
+    if right.bytes == 0 { return left; }
+    let paired = left.ends_cr && right.starts_lf;
+    let lines = left.lines + right.lines - if paired { 1 } else { 0 };
+    let column = if right.lines == 0 {
+        left.column + right.column
+    } else {
+        right.column
+    };
+    Summary {
+        bytes: left.bytes + right.bytes,
+        scalars: left.scalars + right.scalars,
+        lines,
+        column,
+        starts_lf: left.starts_lf,
+        ends_cr: right.ends_cr,
+    }
+}

@@ -1,0 +1,173 @@
+use crate::piece::Batch;
+use crate::collector::{self, Record};
+use crate::diagnostics::Fault;
+use crate::lines::{self, Line};
+use crate::matching::{self, Hits};
+use crate::rules::{Plan, Rule};
+use crate::slices;
+use crate::snapshot::Source;
+use crate::winners::{self, Memory, Range};
+use crate::history;
+
+struct Column<'a> {
+    rows: Vec<Hits<'a>>,
+}
+
+struct Total {
+    selected: usize,
+    matches: usize,
+    bytes: usize,
+}
+
+#[authority()]
+fn scan<'a>(rules: &[Rule], block: &'a [Line], limit: usize) -> Vec<Column<'a>> {
+    let mut columns = Vec::new();
+    for rule in rules {
+        let mut search = matching::begin(&rule.machine, limit);
+        let mut rows = Vec::new();
+        for line in block {
+            rows.push(search.find(&line.text));
+        }
+        columns.push(Column { rows });
+    }
+    columns
+}
+
+fn groups(line: &Line, rule: &Rule, hit: Range) -> Memory {
+    let records = history::captures(&rule.machine, line, hit);
+    let mut memory = Memory { spans: Vec::new() };
+    collector::collect(&records, &mut memory);
+    memory
+}
+
+fn describe(out: &mut Stdout, line: &Line, rule: &Rule, hit: Range) {
+    if rule.machine.groups == 0 {
+        return;
+    }
+    let captures = groups(line, rule, hit);
+    let mut next = 0;
+    for id in 1..rule.machine.groups + 1 {
+        out.write(format!("G:{}:{}:{}:", hit.id, hit.start, id).as_bytes());
+        if next < captures.spans.len() && captures.spans[next].id == id {
+            let range = captures.spans[next];
+            next += 1;
+            let bytes = &line.text[range.start - line.base..range.end - line.base];
+            out.write(format!("{}:{}:{}:", range.start, range.end, bytes.len()).as_bytes());
+            out.write(bytes);
+            out.write(b"\n");
+        } else {
+            out.write(b"-\n");
+        }
+    }
+}
+
+pub fn render(plan: &Plan, line: &Line, hit: Range) -> Vec<u8> {
+    let mut memory = groups(line, &plan.rules[hit.id - 1], hit);
+    memory.spans.push(Range { id: 0, start: hit.start, end: hit.end });
+    (plan.formats[hit.id - 1].apply)(line, &memory.spans)
+}
+
+// A transaction has no stdout handle. The same block and merge order
+// supply both destinations, even when a later line stops a transaction.
+pub enum Delivery<'a> {
+    Report(&'a mut Stdout),
+    Edit(&'a mut Batch),
+}
+
+fn explain(
+    delivery: &mut Delivery,
+    line: &Line,
+    id: usize,
+    rule: &Rule,
+    hits: &Hits,
+    total: &mut Total,
+) -> Memory {
+    if hits.selected {
+        total.selected += 1;
+        if let Delivery::Report(out) = &mut *delivery {
+            out.write(format!("S:{}:{}\n", id, line.number).as_bytes());
+        }
+    }
+    total.matches += hits.spans.len();
+    let mut records = Vec::new();
+    for hit in &hits.spans {
+        let at = line.base + hit.start;
+        let n = hit.bytes.len();
+        if let Delivery::Report(out) = &mut *delivery {
+            out.write(format!("M:{}:{}:{}:{}:{}:", id, line.number, at, at + n, n).as_bytes());
+            out.write(hit.bytes);
+            out.write(b"\n");
+            describe(out, line, rule, Range { id, start: at, end: at + n });
+        }
+        records.push(Record { id, start: at, bytes: hit.bytes });
+    }
+    let mut memory = Memory { spans: Vec::new() };
+    total.bytes += collector::collect(&records, &mut memory);
+    memory
+}
+
+fn join(
+    delivery: &mut Delivery,
+    plan: &Plan,
+    block: &[Line],
+    totals: &mut [Total],
+    data: &[u8],
+) -> Result<(), Fault> {
+    let rules = &plan.rules;
+    let split = (rules.len() + 1) / 2;
+    let (left, right) = par {
+        scan(&rules[..split], block, plan.limit),
+        scan(&rules[split..], block, plan.limit)
+    };
+    for i in 0..block.len() {
+        let mut lists = Vec::new();
+        let mut j = 0;
+        for column in left.iter().chain(right.iter()) {
+            lists.push(explain(delivery, &block[i], j + 1, &rules[j], &column.rows[i], &mut totals[j]));
+            j += 1;
+        }
+        for hit in winners::choose(&lists) {
+            let bytes = render(plan, &block[i], hit);
+            match &mut *delivery {
+                Delivery::Edit(batch) => batch.add(data, hit, &bytes)?,
+                Delivery::Report(out) => {
+                    let header = format!("W:{}:{}:{}:{}:", hit.id, hit.start, hit.end, bytes.len());
+                    out.write(header.as_bytes());
+                    out.write(&bytes);
+                    out.write(b"\n");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn search(mut delivery: Delivery, plan: &Plan, file: &Source) -> Result<(), Fault> {
+    let mut totals = Vec::new();
+    for _ in &plan.rules {
+        totals.push(Total { selected: 0, matches: 0, bytes: 0 });
+    }
+    let mut input = slices::cursor(&file.bytes);
+    let mut lines = lines::with_chunk(plan.chunk);
+    let mut block = Vec::new();
+    loop {
+        while block.len() < 8 {
+            match lines.read(&mut input)? {
+                Some(line) => block.push(line),
+                None => break,
+            }
+        }
+        if block.is_empty() {
+            break;
+        }
+        join(&mut delivery, plan, &block, &mut totals, &file.bytes)?;
+        block.clear();
+    }
+    if let Delivery::Report(out) = delivery {
+        for i in 0..totals.len() {
+            let t = &totals[i];
+            out.write(format!("T:{}:{}:{}:{}\n", i + 1, t.selected, t.matches, t.bytes).as_bytes());
+        }
+    }
+    Ok(())
+}

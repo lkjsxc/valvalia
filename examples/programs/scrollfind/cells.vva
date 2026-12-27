@@ -1,0 +1,56 @@
+use super::decode::{Reader, Error, Fault};
+use super::index::Index;
+
+#[derive(Clone, Copy)]
+pub struct Cell {
+    pub ch: char,
+    pub byte: usize,
+    pub row: usize,
+    pub lo: usize,
+    pub hi: usize,
+}
+
+// Validate only this scalar. Rescanning the remaining frame per cell is quadratic.
+fn scalar(r: &mut Reader) -> Result<char, Error> {
+    if r.at == r.bytes.len() { return Err(r.error(Fault::Scalar)); }
+    let first = r.bytes[r.at];
+    if first == b'\n' || first == b'\r' { return Err(r.error(Fault::Scalar)); }
+    let n = if first < 128 { 1 } else if first < 224 { 2 } else if first < 240 { 3 } else { 4 };
+    if r.at + n > r.bytes.len() { return Err(r.error(Fault::Scalar)); }
+    let Ok(s) = std::str::from_utf8(&r.bytes[r.at..r.at + n]) else {
+        return Err(r.error(Fault::Scalar));
+    };
+    let ch = s.chars().next().unwrap();
+    r.at += n;
+    Ok(ch)
+}
+
+pub fn read_row(r: &mut Reader, index: &mut Index, active: bool) -> Result<(), Error> {
+    let wraps = r.take(b"+");
+    if !wraps { r.expect(b"|")?; }
+    let mut col = 0;
+    while col < index.cols {
+        if r.take(b"[") { r.pen()?; }
+        let wide = r.take(b">");
+        if !wide && !r.take(b".") {
+            if r.bytes[r.at..].starts_with(b"<") {
+                return Err(r.error(Fault::Continuation));
+            }
+            return Err(r.error(Fault::Marker));
+        }
+        let byte = r.at;
+        let ch = scalar(r)?;
+        let hi = col + if wide { 2 } else { 1 };
+        // The writer gives the continuation the first cell's pen and a space.
+        if wide && (hi > index.cols || !r.take(b"< ")) {
+            return Err(r.error(Fault::Continuation));
+        }
+        if active {
+            index.push(Cell { ch, byte, row: r.row, lo: col, hi });
+        }
+        col = hi;
+    }
+    r.expect(b"\n")?;
+    if active { index.end_row(wraps); }
+    Ok(())
+}

@@ -1,0 +1,73 @@
+//! The 32 KiB dictionary is over filtered bytes. The prior restored row
+//! lives separately in the private output, outside that sliding history.
+use crate::raw::Layout;
+use crate::error::{fail, Error};
+use crate::scanlines;
+
+const WINDOW: usize = 32768;
+
+pub struct Output {
+    layout: Layout,
+    history: Vec<u8>,
+    row: Vec<u8>,
+    pub written: usize,
+    low: u32,
+    high: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Output {
+    pub fn new(layout: Layout) -> Output {
+        Output {
+            layout, history: vec![0u8; WINDOW], row: vec![0u8; layout.row + 1],
+            written: 0, low: 1, high: 0, pixels: vec![0u8; layout.samples],
+        }
+    }
+
+    pub fn put(&mut self, value: u8) -> Result<(), Error> {
+        if self.written >= self.layout.filtered {
+            return Err(fail("rows.excess", self.written));
+        }
+        self.history[self.written % WINDOW] = value;
+        self.low = (self.low + value as u32) % 65521;
+        self.high = (self.high + self.low) % 65521;
+        let column = self.written % self.row.len();
+        self.row[column] = value;
+        if column == 0 && value > 4 {
+            return Err(fail("row.filter", self.written));
+        }
+        self.written += 1;
+        if column == self.layout.row {
+            let pitch = self.layout.row;
+            let start = (self.written / self.row.len() - 1) * pitch;
+            let (before, tail) = self.pixels.split_at_mut(start);
+            let prev = if start == 0 { &before[..0] } else { &before[start - pitch..] };
+            scanlines::restore_row(self.row[0], self.layout.stride, &self.row[1..],
+                                   prev, &mut tail[..pitch]);
+        }
+        Ok(())
+    }
+
+    pub fn repeat(&mut self, distance: usize, count: usize, at: usize) -> Result<(), Error> {
+        if distance > WINDOW || distance > self.written {
+            return Err(fail("deflate.distance", at));
+        }
+        // Read before overwrite, even at distance WINDOW. Distances below
+        // count deliberately reuse earlier bytes of this same match.
+        for _ in 0..count {
+            let byte = self.history[(self.written - distance) % WINDOW];
+            self.put(byte)?;
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self, expected: u32, trailer: usize) -> Result<(), Error> {
+        if self.written != self.layout.filtered {
+            return Err(fail("rows.short", self.written));
+        }
+        if expected != ((self.high << 16) | self.low) {
+            return Err(fail("zlib.adler", trailer));
+        }
+        Ok(())
+    }
+}

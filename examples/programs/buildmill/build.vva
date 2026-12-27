@@ -1,0 +1,168 @@
+use crate::{cache, record, explain};
+use crate::error::{Fault, fault};
+use crate::graph::{Node, plan};
+use crate::local::{Executor, Local};
+use crate::publication::{Artifact, publish, selected};
+use crate::source::{Snapshot, snapshot};
+use crate::manifest;
+
+fn collect(node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
+           staged: &[Artifact]) -> Result<Vec<Vec<u8>>, Fault> {
+    let mut parts = Vec::new();
+    let mut total = 0usize;
+    for edge in &node.inputs {
+        let bytes = match edge.dependency {
+            Some(id) => {
+                let item = staged.iter().find(|item| item.id == id)
+                    .ok_or(fault("order", node.spec.line))?;
+                item.bytes.clone()
+            }
+            None => sources.fetch(src, edge.identity, node.spec.line)?,
+        };
+        total += bytes.len();
+        if total > crate::recipe::LIMIT { return Err(fault("output-size", node.spec.line)); }
+        parts.push(bytes);
+    }
+    Ok(parts)
+}
+
+fn request(input: &mut Stdin) -> Result<String, Fault> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = input.read(&mut block).map_err(|_| fault("stdin", 0))?;
+        if n == 0 { break; }
+        if bytes.len() + n > 65536 { return Err(fault("manifest-size", 0)); }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    String::from_utf8(bytes).map_err(|_| fault("utf8", 0))
+}
+
+pub fn requests(input: &mut Stdin) -> Result<Vec<String>, Fault> {
+    let text = request(input)?;
+    let mut batch = Vec::new();
+    let mut part = String::new();
+    for line in text.lines() {
+        if line == "%%" {
+            if batch.len() == 7 { return Err(fault("batch-limit", 0)); }
+            batch.push(part);
+            part = String::new();
+        } else {
+            part.push_str(line);
+            part.push_str("\n");
+        }
+    }
+    batch.push(part);
+    Ok(batch)
+}
+
+struct Ready {
+    id: usize,
+    parts: Vec<Vec<u8>>,
+    key: record::Key,
+    cause: String,
+    cached: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
+           work: &mut Directory, current: u8, staged: &[Artifact],
+           trace: &mut explain::Trace) -> Result<Ready, Fault> {
+    let (parts, dependencies, paths) = if node.spec.kind == 4 {
+        let expanded = crate::expansion::expand(src, sources, node.inputs[0].identity, node.spec.line, trace.why)?;
+        (vec![expanded.bytes], expanded.dependencies, expanded.paths)
+    } else {
+        (collect(node, src, sources, staged)?, Vec::new(), Vec::new())
+    };
+    let job = Local { spec: node.spec, parts: &parts };
+    let key = record::key(&job, dependencies);
+    let mut cause = String::new();
+    let cached = match cache::lookup(work, current, node.spec, &key) {
+        Ok(result) => {
+            trace.decision(node.spec.name.as_str(), "exact");
+            Some(result)
+        }
+        Err(reason) => {
+            trace.decision(node.spec.name.as_str(), reason);
+            if trace.why && (reason == "inputs" || reason == "dependencies") {
+                let expanded = reason == "dependencies";
+                if let Some(index) = cache::changed(work, current, node.spec, &key, expanded) {
+                    cause = explain::cause(node, staged, &paths, index, expanded);
+                    trace.path(cause.as_str());
+                }
+            }
+            None
+        }
+    };
+    Ok(Ready { id, parts, key, cause, cached })
+}
+
+fn complete(item: Ready, node: &Node, result: Vec<u8>) -> Artifact {
+    let (bytes, encoded) = match item.cached {
+        Some(hit) => hit,
+        None => {
+            let encoded = record::encode(&item.key, &result);
+            (result, encoded)
+        }
+    };
+    Artifact {
+        id: item.id, name: node.spec.output.clone(), target: node.spec.name.clone(),
+        record: encoded, bytes, cause: item.cause,
+    }
+}
+
+pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
+    text: &str, engine: &mut E) -> Result<String, Fault> {
+    let manifest = manifest::parse(text)?;
+    let graph = plan(&manifest)?;
+    let writer = crate::publication::lock(work)?;
+    let current = selected(work)?;
+    let mut staged = Vec::new();
+    let mut sources = snapshot();
+    let mut trace = explain::start(manifest.dry, manifest.why);
+    // Drain the longest ready prefix that fits. Later jobs stay queued
+    // until their prerequisites have been accepted into staged.
+    let mut index = 0usize;
+    while index < graph.order.len() {
+        let id = graph.order[index];
+        let node = &graph.nodes[id];
+        let left = prepare(id, node, src, &mut sources, work, current, &staged, &mut trace)?;
+        let first = Local { spec: node.spec, parts: &left.parts };
+        index += 1;
+        if index < graph.order.len() {
+            let next = graph.order[index];
+            let other = &graph.nodes[next];
+            if !other.inputs.iter().any(|edge| edge.dependency == Some(id)) {
+                let right = prepare(next, other, src, &mut sources, work, current, &staged, &mut trace)?;
+                let second = Local { spec: other.spec, parts: &right.parts };
+                let (a, b) = if left.cached.is_none() && right.cached.is_none() {
+                    engine.pair(&first, &second)?
+                } else {
+                    let a = if left.cached.is_some() { Vec::new() } else { engine.run(&first)? };
+                    let b = if right.cached.is_some() { Vec::new() } else { engine.run(&second)? };
+                    (a, b)
+                };
+                staged.push(complete(left, node, a));
+                staged.push(complete(right, other, b));
+                index += 1;
+                continue;
+            }
+        }
+        let result = if left.cached.is_some() { Vec::new() } else { engine.run(&first)? };
+        staged.push(complete(left, node, result));
+    }
+    engine.finish()?;
+    let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
+        current
+    } else {
+        publish(work, current, &staged)?
+    };
+    drop(writer);
+    Ok(trace.complete(generation))
+}
+
+pub fn report(out: &mut Stdout, result: Result<String, Fault>) {
+    match result {
+        Ok(log) => { out.write(log.as_bytes()); }
+        Err(err) => { out.write(format!("error {} {}\n", err.op, err.at).as_bytes()); }
+    }
+}

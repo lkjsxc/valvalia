@@ -1,0 +1,20 @@
+// All buffers are validated on admission. Only continuation bytes are
+// forbidden as scalar starts, including the two inside a three-byte scalar.
+pub fn valid(input: &[u8]) -> bool {
+    std::str::from_utf8(input).is_ok()
+}
+
+pub fn continuation(b: u8) -> bool {
+    b >= 128 && b < 192
+}
+
+// Width in UTF-16 code units contributed by one byte in a valid stream.
+pub fn units(b: u8) -> usize {
+    if continuation(b) { 0 } else if b >= 240 { 2 } else { 1 }
+}
+
+#[requires(count <= input.len())]
+#[ensures(result.len() == count)]
+pub fn take(input: &[u8], count: usize) -> &[u8] {
+    &input[..count]
+}

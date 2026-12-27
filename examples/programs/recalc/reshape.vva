@@ -1,0 +1,143 @@
+//! Remap occupied positions and formula tokens against the same old sheet.
+//! Absolute flags govern copy only. A deleted endpoint breaks its rectangle.
+use std::collections::HashMap;
+use crate::address::{self, Reference, row, col, sheet, HEIGHT, WIDTH};
+use crate::book::Book;
+use crate::transactions;
+use crate::tokens;
+
+#[derive(Clone, Copy)]
+pub struct Axis {
+    pub page: usize,
+    pub vertical: bool,
+    pub insert: bool,
+    pub at: usize,
+}
+
+impl Axis {
+    fn offset(&self, id: usize) -> i64 {
+        if sheet(id) != self.page { return 0; }
+        let index = if self.vertical { row(id) } else { col(id) };
+        if index < self.at { 0 } else if self.insert { 1 } else { -1 }
+    }
+
+    fn deleted(&self, id: usize) -> bool {
+        if self.insert || sheet(id) != self.page { return false; }
+        let index = if self.vertical { row(id) } else { col(id) };
+        index == self.at
+    }
+
+    fn destination(&self, id: usize) -> Result<Option<usize>, String> {
+        if self.deleted(id) { return Ok(None); }
+        let shift = self.offset(id);
+        if shift == 0 { return Ok(Some(id)); }
+        if shift > 0 && ((self.vertical && row(id) + 1 == HEIGHT)
+            || (!self.vertical && col(id) + 1 == WIDTH)) {
+            return Err(String::from("BOUNDS"));
+        }
+        let stride = if self.vertical { WIDTH } else { 1 };
+        if shift > 0 { Ok(Some(id + stride)) } else { Ok(Some(id - stride)) }
+    }
+
+    fn rewrite(&self, labels: &[String], addr: Reference) -> String {
+        if self.deleted(addr.id) { return String::from("#REF!"); }
+        let shift = self.offset(addr.id);
+        let mut moved = addr;
+        // Structural edits follow cell identity even for $A$2.
+        if self.vertical && shift != 0 {
+            if shift > 0 && row(addr.id) + 1 == HEIGHT { return String::from("#REF!"); }
+            moved.id = if shift > 0 { addr.id + WIDTH } else { addr.id - WIDTH };
+        }
+        if !self.vertical && shift != 0 {
+            if shift > 0 && col(addr.id) + 1 == WIDTH { return String::from("#REF!"); }
+            moved.id = if shift > 0 { addr.id + 1 } else { addr.id - 1 };
+        }
+        address::shifted(labels, moved, 0, 0)
+    }
+
+    fn formula(&self, labels: &[String], page: usize, raw: &str) -> Result<String, String> {
+        if !raw.starts_with('=') { return Ok(raw.to_string()); }
+        let parts = tokens::scan(raw).map_err(|_| String::from("TOKEN"))?;
+        let mut result = String::new();
+        let mut start = 0usize;
+        let mut inherited = page;
+        let mut range_end = false;
+        for part in &parts {
+            let owner = if range_end { inherited } else { page };
+            if let Some(addr) = address::reference(labels, part.text, owner) {
+                inherited = sheet(addr.id);
+                result.push_str(&raw[start..part.at]);
+                result.push_str(&self.rewrite(labels, addr));
+                start = part.at + part.text.len();
+            } else if part.text != ":" {
+                inherited = page;
+            }
+            range_end = part.text == ":";
+        }
+        result.push_str(&raw[start..]);
+        Ok(result)
+    }
+}
+
+pub fn apply(book: &mut Book, args: &[String]) -> Result<(), String> {
+    transactions::version(book, &args[1])?;
+    let anchor = address::reference(&book.labels, &args[3], 0).ok_or(String::from("ADDRESS"))?;
+    let vertical = match args[2].as_str() {
+        "ROW" => true,
+        "COL" => false,
+        _ => return Err(String::from("AXIS")),
+    };
+    let axis = Axis {
+        page: sheet(anchor.id), vertical,
+        insert: args[0] == "INSERT",
+        at: if vertical { row(anchor.id) } else { col(anchor.id) },
+    };
+    let mut fields: HashMap<usize, String> = HashMap::new();
+    for page in &book.pages {
+        for cell in page {
+            if let Some(id) = axis.destination(cell.id)? {
+                fields.insert(id, axis.formula(&book.labels, sheet(id), &cell.raw)?);
+            }
+        }
+    }
+    if !book.names.keys.is_empty() {
+        let mut next = crate::book::new();
+        next.labels = book.labels.clone();
+        next.pages.clear();
+        for _ in &next.labels { next.pages.push(Vec::new()); }
+        for key in &book.names.keys {
+            let item = crate::names::lookup(&book.names.store, *key);
+            let owner = if item.scope == 8 { "*" } else { next.labels[item.scope].as_str() };
+            let target = if item.target.starts_with('@') || item.target == "#REF!" {
+                item.target.clone()
+            } else {
+                let raw = format!("={}", item.target);
+                let moved = axis.formula(&book.labels, 0, &raw)?;
+                if moved.contains("#REF!") { String::from("#REF!") } else { moved[1..].to_string() }
+            };
+            next.names.add(&next.labels, owner, &item.word, &target)?;
+        }
+        for (id, field) in &fields {
+            let edit = transactions::prepare(&next, *id, field.clone())?;
+            next.insert(*id, edit.raw, edit.expr);
+        }
+        next.calculate();
+        crate::history::replace(book, next);
+        return Ok(());
+    }
+    let mut edits = Vec::new();
+    for page in &book.pages {
+        for cell in page {
+            if !fields.contains_key(&cell.id) {
+                edits.push(transactions::prepare(book, cell.id, String::new())?);
+            }
+        }
+    }
+    for (id, field) in &fields {
+        if let Some(cell) = book.cell(*id) {
+            if cell.raw == *field { continue; }
+        }
+        edits.push(transactions::prepare(book, *id, field.clone())?);
+    }
+    crate::history::commit(book, edits)
+}

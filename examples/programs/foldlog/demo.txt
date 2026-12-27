@@ -1,0 +1,5 @@
+src/ice lake.vva:17:8: W0011 unused: frost
+building
+lib.vva:1:9: E4200 missing )
+src/ice lake.vva:017:8: W0011 unused: frost
+src/ice lake.vva:17:8: W0011 unused: frost

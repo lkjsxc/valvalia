@@ -1,0 +1,23 @@
+short 1
+long 1
+L 3 long
+R 2 long
+join 7 L R
+end 1 short
+more 1 short
+--
+start short 5
+exit short 5 1
+start long 6
+exit long 6 1
+inspect
+next
+next
+next
+retry long 7
+exit long 7 0
+start L 1
+exit L 1 0
+start R 2
+exit R 2 0
+inspect

@@ -1,0 +1,30 @@
+use crate::value::Cell;
+
+pub trait Source<'a> {
+    #[authority()]
+    fn cell(&'a self, row: usize, col: usize) -> &'a Cell;
+}
+
+#[authority()]
+pub fn project<'a, S: Source<'a>>(table: &'a S, row: usize, cols: &[usize]) -> Vec<&'a Cell> {
+    let mut cells: Vec<&Cell> = Vec::new();
+    for col in cols {
+        cells.push(table.cell(row, *col));
+    }
+    cells
+}
+
+// This trait can select cells without retaining the temporary slice.
+pub trait Fields {
+    #[authority()]
+    fn at<'a>(&self, row: &[&'a Cell], slot: usize) -> &'a Cell;
+}
+
+pub struct Columns {}
+
+impl Fields for Columns {
+    #[authority()]
+    fn at<'a>(&self, row: &[&'a Cell], slot: usize) -> &'a Cell {
+        row[slot]
+    }
+}

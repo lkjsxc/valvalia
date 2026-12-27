@@ -1,0 +1,123 @@
+//! Flat command arrays from mini-redis frame.rs, parse.rs and cmd/{get,set}.rs.
+//! An incomplete frame consumes nothing. A bad frame closes just that client.
+use crate::db::Db;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Error { Incomplete, Invalid }
+
+pub enum Atom<'a> { Text(&'a [u8]), Integer(usize), Null }
+
+fn line<'a>(buf: &'a [u8], at: &mut usize) -> Result<&'a [u8], Error> {
+    let start = *at;
+    while *at + 1 < buf.len() {
+        if buf[*at] == b'\r' && buf[*at + 1] == b'\n' {
+            let end = *at;
+            *at += 2;
+            return Ok(&buf[start..end]);
+        }
+        *at += 1;
+    }
+    Err(Error::Incomplete)
+}
+
+fn decimal(bytes: &[u8]) -> Result<usize, Error> {
+    let mut n = 0usize;
+    if bytes.is_empty() { return Err(Error::Invalid); }
+    for &digit in bytes {
+        if digit < b'0' || digit > b'9' { return Err(Error::Invalid); }
+        n = n.checked_mul(10).ok_or(Error::Invalid)?;
+        n = n.checked_add((digit - b'0') as usize).ok_or(Error::Invalid)?;
+    }
+    Ok(n)
+}
+
+pub fn atom<'a>(buf: &'a [u8], at: &mut usize) -> Result<Atom<'a>, Error> {
+    if *at >= buf.len() { return Err(Error::Incomplete); }
+    let kind = buf[*at];
+    *at += 1;
+    match kind {
+        b'+' => {
+            let value = line(buf, at)?;
+            std::str::from_utf8(value).map_err(|_| Error::Invalid)?;
+            Ok(Atom::Text(value))
+        }
+        b':' => Ok(Atom::Integer(decimal(line(buf, at)?)?)),
+        b'$' => {
+            let size = line(buf, at)?;
+            if size == b"-1" { return Ok(Atom::Null); }
+            let len = decimal(size)?;
+            let end = (*at).checked_add(len).ok_or(Error::Invalid)?;
+            let next = end.checked_add(2).ok_or(Error::Invalid)?;
+            if next > buf.len() { return Err(Error::Incomplete); }
+            if buf[end] != b'\r' || buf[end + 1] != b'\n' { return Err(Error::Invalid); }
+            let value = &buf[*at..end];
+            *at = next;
+            Ok(Atom::Text(value))
+        }
+        _ => Err(Error::Invalid),
+    }
+}
+
+fn string<'a>(buf: &'a [u8], at: &mut usize) -> Result<&'a str, Error> {
+    match atom(buf, at)? {
+        Atom::Text(bytes) => std::str::from_utf8(bytes).map_err(|_| Error::Invalid),
+        _ => Err(Error::Invalid),
+    }
+}
+
+#[derive(Clone)]
+pub enum Command { Get(String), Set(String, Vec<u8>, Option<usize>) }
+
+pub fn parse(buf: &[u8]) -> Result<(Command, usize), Error> {
+    if buf.is_empty() { return Err(Error::Incomplete); }
+    if buf[0] != b'*' { return Err(Error::Invalid); }
+    let mut at = 1usize;
+    let count = decimal(line(buf, &mut at)?)?;
+    if count != 2 && count != 3 && count != 5 { return Err(Error::Invalid); }
+    let name = string(buf, &mut at)?.to_ascii_lowercase();
+    let key = string(buf, &mut at)?.to_string();
+    if name == "get" && count == 2 { return Ok((Command::Get(key), at)); }
+    if name != "set" || (count != 3 && count != 5) { return Err(Error::Invalid); }
+    let data = match atom(buf, &mut at)? {
+        Atom::Text(bytes) => bytes.to_vec(),
+        _ => return Err(Error::Invalid),
+    };
+    let mut ttl = None;
+    if count == 5 {
+        let unit = string(buf, &mut at)?.to_ascii_lowercase();
+        let scale = match unit.as_str() {
+            "ex" => 1_000_000_000usize,
+            "px" => 1_000_000usize,
+            _ => return Err(Error::Invalid),
+        };
+        let n = match atom(buf, &mut at)? {
+            Atom::Integer(n) => n,
+            Atom::Text(bytes) => decimal(bytes)?,
+            _ => return Err(Error::Invalid),
+        };
+        ttl = Some(n.checked_mul(scale).ok_or(Error::Invalid)?);
+    }
+    Ok((Command::Set(key, data, ttl), at))
+}
+
+pub fn apply(db: &mut Db, cmd: Command, now: usize, out: &mut Vec<u8>) -> Result<(), Error> {
+    match cmd {
+        Command::Get(key) => match db.get(&key) {
+            Some(bytes) => {
+                out.extend_from_slice(format!("${}\r\n", bytes.len()).as_bytes());
+                out.extend_from_slice(bytes);
+                out.extend_from_slice(b"\r\n");
+            }
+            None => out.extend_from_slice(b"$-1\r\n"),
+        }
+        Command::Set(key, value, ttl) => {
+            let expires = match ttl {
+                Some(ns) => Some(now.checked_add(ns).ok_or(Error::Invalid)?),
+                None => None,
+            };
+            db.set(key, value, expires);
+            out.extend_from_slice(b"+OK\r\n");
+        }
+    }
+    Ok(())
+}

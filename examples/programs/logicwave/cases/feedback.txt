@@ -1,0 +1,14 @@
+input load
+input data
+reg q 1 next
+mux next load inverse data
+not inverse q
+xor changed q next
+tick 00
+assert q 0
+tick 11
+assert q 1
+tick 10
+assert q 0
+tick 00
+assert q 1

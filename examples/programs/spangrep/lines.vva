@@ -1,0 +1,84 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+
+pub struct Line {
+    pub text: Vec<u8>,
+    pub number: usize,
+    pub base: usize,
+    pub terminated: bool,
+}
+
+pub const NORMAL: usize = 1024;
+pub const MAX_LINE: usize = 16384;
+
+// Freeze only at LF or EOF. A single chunk transfers ownership directly.
+// Longer records get one contiguous backing store for all borrowed spans.
+fn freeze(chunks: Vec<Vec<u8>>, tail: Vec<u8>, size: usize) -> Vec<u8> {
+    if chunks.is_empty() {
+        return tail;
+    }
+    let mut text = Vec::with_capacity(size);
+    for chunk in &chunks {
+        text.extend_from_slice(chunk);
+    }
+    text.extend_from_slice(&tail);
+    text
+}
+
+pub struct Lines {
+    chunk: usize,
+    offset: usize,
+    number: usize,
+    eof: bool,
+}
+
+pub fn begin() -> Lines {
+    with_chunk(NORMAL)
+}
+
+pub fn with_chunk(chunk: usize) -> Lines {
+    Lines { chunk, offset: 0, number: 0, eof: false }
+}
+
+impl Lines {
+    pub fn read<C: Cursor<u8>>(&mut self, src: &mut C) -> Result<Option<Line>, Fault> {
+        if self.eof {
+            return Ok(None);
+        }
+        let mut chunks = Vec::new();
+        let mut tail = Vec::new();
+        let base = self.offset;
+        loop {
+            let b = match src.next_byte()? {
+                Some(b) => b,
+                None => {
+                    self.eof = true;
+                    if self.offset == base {
+                        return Ok(None);
+                    }
+                    break;
+                }
+            };
+            if b == b'\n' {
+                self.offset += 1;
+                break;
+            }
+            if self.offset - base == MAX_LINE {
+                return Err(fault("line", self.offset));
+            }
+            if b > 127 {
+                return Err(fault("ascii", self.offset));
+            }
+            self.offset += 1;
+            if tail.len() == self.chunk {
+                chunks.push(tail);
+                tail = Vec::new();
+            }
+            tail.push(b);
+        }
+        let size = self.offset - base - if self.eof { 0 } else { 1 };
+        let text = freeze(chunks, tail, size);
+        self.number += 1;
+        Ok(Some(Line { text, base, number: self.number, terminated: !self.eof }))
+    }
+}

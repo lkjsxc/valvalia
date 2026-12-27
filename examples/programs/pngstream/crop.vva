@@ -1,0 +1,81 @@
+//! Validate an entire image before taking a rectangle. Cropping cannot
+//! hide a malformed sample or filter below the requested rows.
+use crate::raw::{Frame, Layout};
+use crate::error::{fail, Error};
+use crate::{decode, repack};
+
+pub struct Rect {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+fn axis(origin: usize, extent: usize, size: usize, name: &str) -> Result<(), Error> {
+    if origin >= size {
+        return Err(fail(name, origin));
+    }
+    if extent == 0 || extent > size - origin {
+        return Err(fail(name, extent));
+    }
+    Ok(())
+}
+
+/// Retain whole scanline views in two bands. A band never contains
+/// bytes between two selected runs, even for interior rectangles.
+struct Selection<'a> {
+    layout: Layout,
+    bands: Vec<Vec<&'a [u8]>>,
+}
+
+fn select<'a>(frame: &'a Frame, area: &Rect) -> Result<Selection<'a>, Error> {
+    let source = frame.layout;
+    axis(area.x, area.width, source.width, "crop.x")?;
+    axis(area.y, area.height, source.height, "crop.y")?;
+    let layout = Layout::new(area.width, area.height, source.stride)?;
+    let mut bands = Vec::new();
+    let half = area.height / 2;
+    for group in 0..2 {
+        let first = if group == 0 { 0 } else { half };
+        let end = if group == 0 { half } else { area.height };
+        let mut rows = Vec::with_capacity(end - first);
+        for i in first..end {
+            let offset = (area.y + i) * source.row + area.x * source.stride;
+            rows.push(&frame.pixels[offset..offset + layout.row]);
+        }
+        bands.push(rows);
+    }
+    Ok(Selection { layout, bands })
+}
+
+fn copy(rows: &[&[u8]], out: &mut [u8]) {
+    let mut start = 0;
+    for row in rows {
+        let end = start + row.len();
+        out[start..end].copy_from_slice(*row);
+        start = end;
+    }
+    assert!(start == out.len());
+}
+
+impl<'a> Selection<'a> {
+    fn materialize(&self) -> Result<Frame, Error> {
+        let mut pixels = vec![0u8; self.layout.samples];
+        let split: usize = self.bands[0].iter().map(|row| row.len()).sum();
+        let (top, bottom) = pixels.split_at_mut(split);
+        let upper = self.bands[0].as_slice();
+        let lower = self.bands[1].as_slice();
+        let _ = par {
+            copy(upper, top),
+            copy(lower, bottom)
+        };
+        Frame::new(self.layout, pixels)
+    }
+}
+
+pub fn file(input: &[u8], area: Rect) -> Result<Vec<u8>, Error> {
+    let image = decode::read(input, 0, false)?;
+    let selected = select(&image.frame, &area)?;
+    let frame = selected.materialize()?;
+    repack::compressed_frame(&frame)
+}

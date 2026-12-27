@@ -1,0 +1,78 @@
+use std::fmt::Write;
+use crate::blocks::Store;
+use crate::inodes::{Catalog, Root};
+use crate::error::{Error, error};
+use crate::sparse;
+
+pub fn listing(root: &Root) -> Result<Vec<u8>, Error> {
+    let mut text = String::new();
+    for i in 0..root.entries.len() {
+        let path = root.path(i + 1)?;
+        let id = root.entries[i].inode;
+        if id == 0 {
+            writeln!(text, "d {path}").unwrap();
+        } else {
+            let f = &root.files[root.find(id)?];
+            writeln!(text, "f {path} {id} {} {}", f.length, f.links).unwrap();
+        }
+    }
+    Ok(text.into_bytes())
+}
+
+pub fn number(word: &str) -> Result<usize, Error> {
+    match word.parse::<usize>() {
+        Ok(n) => Ok(n),
+        Err(_) => Err(error("number", 0)),
+    }
+}
+
+pub fn read(root: &Root, store: &Store, words: &[&str]) -> Result<Vec<u8>, Error> {
+    if words.len() != 2 && words.len() != 4 {
+        return Err(error("syntax", 0));
+    }
+    let path = words[1];
+    let file = &root.files[root.file_index(path)?];
+    let mut start = 0usize;
+    let mut length = file.length;
+    if words.len() == 4 {
+        start = number(words[2])?;
+        length = number(words[3])?;
+    }
+    let groups = sparse::range(root, store, path, start, length)?;
+    let mut result = Vec::new();
+    for extent in groups.into_iter().flatten() {
+        if words[0] == "get" {
+            result.extend_from_slice(extent.bytes);
+        } else {
+            let row = format!("{} {} {}\n", extent.logical, extent.physical, extent.bytes.len());
+            result.extend_from_slice(row.as_bytes());
+        }
+    }
+    Ok(result)
+}
+
+pub fn query(catalog: &Catalog, store: &Store, words: &[&str]) -> Result<Vec<u8>, Error> {
+    if words[0] == "owners" {
+        return crate::report::owners(catalog, words);
+    }
+    if words[0] == "roots" && words.len() == 1 {
+        return Ok(crate::snapshots::list(catalog));
+    }
+    if words[0] == "at" && words.len() >= 3 {
+        let saved = crate::snapshots::select(catalog, words[1])?;
+        if words[2] == "list" && words.len() == 3 {
+            return listing(saved);
+        }
+        if words[2] == "get" || words[2] == "extents" {
+            return read(saved, store, &words[2..]);
+        }
+        return Err(error("syntax", 0));
+    }
+    let root = &catalog.roots[0];
+    match words[0] {
+        "list" if words.len() == 1 => listing(root),
+        "get" | "extents" => read(root, store, words),
+        "check" if words.len() == 1 => Ok(format!("ok {}\n", catalog.generation).into_bytes()),
+        _ => Err(error("syntax", 0)),
+    }
+}

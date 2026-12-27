@@ -1,0 +1,229 @@
+use super::sinks::Records;
+use super::{dispatch, reconnect, script, transport};
+use super::script::Command;
+use super::transport::Read;
+
+pub struct Scheduler {
+    pub hub: dispatch::Hub,
+    sockets: Vec<transport::Socket>,
+    cursor: usize,
+    grants: [usize; 8],
+    due: [usize; 8],
+    sent: [usize; 8],
+    received: [usize; 8],
+    read_until: [usize; 8],
+    write_until: [usize; 8],
+    idle_ns: usize,
+}
+
+pub fn scheduler() -> Scheduler {
+    let mut sockets = Vec::new();
+    for _ in 0..8 { sockets.push(transport::vacant()); }
+    Scheduler { hub: dispatch::hub(), sockets, cursor: 0,
+        grants: [0; 8], due: [0; 8], sent: [0; 8], received: [0; 8],
+        read_until: [0; 8], write_until: [0; 8], idle_ns: 30000000000usize }
+}
+
+fn fault(name: &str, op: &str, at: usize, errno: i64, out: &mut Records) {
+    out.write(format!("io {} {} {} {}\n", name, op, at, errno).as_bytes());
+}
+
+impl Scheduler {
+    fn connect(&mut self, root: &mut Directory, ready: &mut Readiness,
+               c: &Command, out: &mut Records) -> Option<()> {
+        if c.args.len() != 3 || !c.data.is_empty() { return None; }
+        let i = self.hub.book.slot(c.args[0])?;
+        let name = self.hub.book.name(i);
+        let link = &mut self.hub.links[i];
+        let generation = reconnect::next(link)?;
+        if (c.verb == "open") != (!link.started) { return None; }
+        let size = reconnect::size(c.args[1], c.args[2])?;
+        // No caller-supplied path reaches this authority.
+        let file = match root.unix_connect(script::socket(i)) {
+            Ok(file) => file,
+            Err(e) => {
+                fault(name, "connect", 0, e, out);
+                return Some(());
+            }
+        };
+        if let Err(e) = self.sockets[i].register(file, ready, i, generation) {
+            fault(name, "watch", 0, e, out);
+            return Some(());
+        }
+        reconnect::start(name, link, &mut self.hub.outputs[i], generation, &size, out);
+        link.live = true;
+        self.read_until[i] = 0;
+        self.write_until[i] = 0;
+        Some(())
+    }
+
+    fn stop(&mut self, i: usize, ready: &mut Readiness, out: &mut Records) {
+        let name = self.hub.book.name(i);
+        let link = &mut self.hub.links[i];
+        if let Err(e) = self.sockets[i].release(ready) {
+            fault(name, "unwatch", 0, e, out);
+        }
+        self.hub.outputs[i].drop_pending(name, link.generation, out);
+        link.live = false;
+        link.finish(name, out);
+    }
+
+    fn refresh(&mut self, i: usize, ready: &mut Readiness, out: &mut Records) {
+        let link = &self.hub.links[i];
+        if !link.live { return; }
+        let writing = self.hub.outputs[i].writes.len() > 0;
+        if !link.active || (link.status.is_some() && !writing) {
+            self.stop(i, ready, out);
+            return;
+        }
+        if let Err(e) = self.sockets[i].update(ready, link.status.is_none(), writing) {
+            fault(self.hub.book.name(i), "watch", 0, e, out);
+            self.stop(i, ready, out);
+        }
+    }
+
+    // Full close and half close may arrive with unread content. Read even
+    // on a hangup, leaving the watch in place after a full read turn.
+    fn turn(&mut self, i: usize, ready: &mut Readiness, out: &mut Records) {
+        if !self.hub.links[i].live { return; }
+        let label = self.hub.book.name(i).to_string();
+        let name = label.as_str();
+        let mut drained = false;
+        if self.hub.links[i].status.is_none() {
+            let mut block = [0u8; 4096];
+            match self.sockets[i].read(&mut block) {
+                Ok(Read::Data(n)) => self.hub.receive(i, &block[..n], out),
+                Ok(Read::Idle) => drained = true,
+                Ok(Read::Eof) => {
+                    self.stop(i, ready, out);
+                    return;
+                }
+                Err(e) => {
+                    fault(name, "read", self.sockets[i].received, e, out);
+                    self.stop(i, ready, out);
+                    return;
+                }
+            }
+        }
+        let link = &self.hub.links[i];
+        let generation = link.generation;
+        if !link.active || (drained && link.closing) {
+            self.stop(i, ready, out);
+            return;
+        }
+        if !link.closing || link.status.is_some() {
+            let output = &mut self.hub.outputs[i];
+            if let Err(e) = self.sockets[i].write(name, generation, output, out) {
+                fault(name, "write", self.sockets[i].sent, e, out);
+                self.stop(i, ready, out);
+                return;
+            }
+        }
+        self.refresh(i, ready, out);
+    }
+
+    // Resolve the whole readiness batch against the current generations.
+    // Each live slot gets at most one turn, even on duplicate hints.
+    pub fn events(&mut self, batch: &[(usize, u8)], ready: &mut Readiness,
+                  out: &mut Records) -> bool {
+        let mut control = false;
+        let mut mask = 0usize;
+        for &(token, _) in batch {
+            if token == 0 {
+                control = true;
+            } else if token == 1 || token == 2 {
+                continue;
+            } else if let Some(i) = reconnect::resolve(&self.hub.links, token) {
+                mask |= 1usize << i;
+            } else {
+                out.write(format!("stale {}\n", token).as_bytes());
+            }
+        }
+        for i in 0..8 {
+            if self.hub.links[i].live && self.hub.links[i].closing { mask |= 1usize << i; }
+            if mask & (1usize << i) != 0 { self.due[i] += 1; }
+        }
+        let round = super::rotation::select(mask, self.cursor);
+        self.cursor = round.next;
+        for i in round.slots {
+            self.grants[i] += 1;
+            self.turn(i, ready, out);
+        }
+        control
+    }
+
+    // A write cannot refresh an incomplete receive or vice versa.
+    // No timeout applies to an idle viewer with no work outstanding.
+    pub fn deadline(&mut self, now: usize, ready: &mut Readiness, out: &mut Records) -> usize {
+        let mut next = now.saturating_add(60000000000usize);
+        for i in 0..8 {
+            let link = &self.hub.links[i];
+            if !link.live { continue; }
+            let s = &self.sockets[i];
+            if !link.incomplete() {
+                self.read_until[i] = 0;
+            } else if self.read_until[i] == 0 || self.received[i] != s.received {
+                self.read_until[i] = now.saturating_add(self.idle_ns);
+            }
+            self.received[i] = s.received;
+            if self.hub.outputs[i].writes.len() == 0 {
+                self.write_until[i] = 0;
+            } else if self.write_until[i] == 0 || self.sent[i] != s.sent {
+                self.write_until[i] = now.saturating_add(self.idle_ns);
+            }
+            self.sent[i] = s.sent;
+            let read = self.read_until[i];
+            let write = self.write_until[i];
+            if (read != 0 && read <= now) || (write != 0 && write <= now) {
+                let side = if read != 0 && read <= now { "read" } else { "write" };
+                out.write(format!("timeout {} {}\n", self.hub.book.name(i), side).as_bytes());
+                self.stop(i, ready, out);
+            } else {
+                if read != 0 { next = next.min(read); }
+                if write != 0 { next = next.min(write); }
+            }
+        }
+        next
+    }
+
+    pub fn draining(&self) -> bool {
+        for link in &self.hub.links {
+            if link.live && link.closing && link.status.is_none() { return true; }
+        }
+        false
+    }
+
+    pub fn execute(&mut self, root: &mut Directory, ready: &mut Readiness,
+                   c: &Command, out: &mut Records) -> Option<()> {
+        if c.verb == "budget" {
+            let ms = c.args[0].parse::<usize>().ok()?;
+            if ms == 0 || ms > 600000 { return None; }
+            self.idle_ns = ms * 1000000;
+            return Some(());
+        }
+        if c.verb == "service" {
+            let i = self.hub.book.slot(c.args[0])?;
+            out.write(format!("service {} {} {}\n", c.args[0], self.grants[i],
+                self.due[i] - self.grants[i]).as_bytes());
+            return Some(());
+        }
+        if c.verb == "open" || c.verb == "reconnect" {
+            return self.connect(root, ready, c, out);
+        }
+        if c.verb == "poll" && c.args.is_empty() && c.data.is_empty() {
+            for i in 0..8 { self.turn(i, ready, out); }
+            out.write(b"poll\n");
+            return Some(());
+        }
+        self.hub.command(c, out)?;
+        for i in 0..8 { self.refresh(i, ready, out); }
+        Some(())
+    }
+
+    pub fn shutdown(&mut self, ready: &mut Readiness, out: &mut Records) {
+        self.hub.deferred.shutdown(&self.hub.book, &mut self.hub.outputs, out);
+        for i in 0..8 {
+            if self.hub.links[i].live { self.stop(i, ready, out); }
+        }
+    }
+}

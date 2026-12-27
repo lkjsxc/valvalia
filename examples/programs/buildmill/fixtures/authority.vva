@@ -1,0 +1,11 @@
+fn helper(out: &mut Stdout, value: usize) -> usize {
+    let _ = out;
+    value + 1
+}
+#[authority()]
+fn calculate(out: &mut Stdout, value: usize) -> usize {
+    helper(out, value)
+}
+pub fn main(mut out: Stdout) {
+    assert_eq!(calculate(&mut out, 41), 42);
+}

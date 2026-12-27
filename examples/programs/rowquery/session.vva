@@ -1,0 +1,74 @@
+use crate::{load, value, parameter, cache, execute, order};
+use crate::error::{Error, fail};
+
+fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &str, cache: &mut cache::Cache) -> Result<String, Error> {
+    if line.contains('\r') { return Err(fail("frame", 0)); }
+    let mut parts = line.split('\t');
+    let Some(dataset) = parts.next() else { return Err(fail("frame", 0)); };
+    let Some(mode) = parts.next() else { return Err(fail("frame", 0)); };
+    let Some(sql) = parts.next() else { return Err(fail("frame", 0)); };
+    let mut params: Vec<value::Cell> = Vec::new();
+    for field in parts {
+        let value = parameter::decode(field, params.len())?;
+        params.push(value);
+    }
+    let (name, sql) = cache::statement(sql)?;
+    let large = mode.starts_with("large-");
+    let mut generation = String::new();
+    let tables = if let Some(catalog) = dataset.strip_prefix('@') {
+        let (id, mut dir) = load::pin(root, catalog)?;
+        generation = id;
+        load::contents(&mut dir, large)?
+    } else {
+        load::dataset(root, dataset, large)?
+    };
+    let mode = mode.strip_prefix("large-").unwrap_or(mode);
+    let reused = sql == "=";
+    if !reused { cache.install(name, sql, mode, &tables, &params)?; }
+    let query = cache.get(name)?;
+    query.validate(&tables, mode, &params)?;
+    let mut result = execute::execute(sorter, query, &tables, &params, reused)?;
+    if !generation.is_empty() || !name.is_empty() {
+        result.pop();
+        if !generation.is_empty() { result.push_str(&format!("\tgeneration={}", generation)); }
+        if !name.is_empty() { result.push_str(&format!("\tstatement={}", name)); }
+        result.push('\n');
+    }
+    Ok(result)
+}
+
+fn batch(input: &mut Stdin) -> Result<String, Error> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = match input.read(&mut chunk) {
+            Ok(n) => n,
+            Err(_) => return Err(fail("input", bytes.len())),
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > 65536 { return Err(fail("batch", 65536)); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(fail("input_utf8", 0)),
+    }
+}
+
+fn report(out: &mut Stdout, error: Error) {
+    out.write(format!("!\t{}\t{}\n", error.op, error.at).as_bytes());
+}
+
+pub fn run<S: order::Sorter>(sorter: &mut S, mut tables: ReadDirectory, mut input: Stdin, mut out: Stdout) {
+    let commands = match batch(&mut input) {
+        Ok(s) => s,
+        Err(err) => { report(&mut out, err); return; }
+    };
+    let mut cache = cache::empty();
+    for line in commands.lines() {
+        match request(sorter, &mut tables, line, &mut cache) {
+            Ok(s) => { out.write(s.as_bytes()); }
+            Err(err) => report(&mut out, err),
+        }
+    }
+}

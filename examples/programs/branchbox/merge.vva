@@ -1,0 +1,131 @@
+use crate::blocks::{equal, Value};
+use crate::snapshot::{Entry, Snapshot, lookup};
+
+#[derive(Clone)]
+pub struct Revision {
+    files: Vec<Entry>,
+    pub pending: Vec<String>,
+}
+
+impl Snapshot for Revision {
+    fn entries(&self) -> &[Entry] {
+        &self.files
+    }
+}
+
+// Merge two sorted streams. A shared path advances both readers once.
+fn union(names: &[String], entries: &[Entry]) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut a = names.iter();
+    let mut b = entries.iter();
+    let mut x = a.next();
+    let mut y = b.next();
+    while x.is_some() || y.is_some() {
+        match (x, y) {
+            (Some(first), Some(second)) => {
+                if first.as_str() <= second.name.as_str() {
+                    result.push(first.clone());
+                    x = a.next();
+                    if first.as_str() == second.name.as_str() {
+                        y = b.next();
+                    }
+                } else {
+                    result.push(second.name.clone());
+                    y = b.next();
+                }
+            }
+            (Some(first), None) => {
+                result.push(first.clone());
+                x = a.next();
+            }
+            (None, Some(second)) => {
+                result.push(second.name.clone());
+                y = b.next();
+            }
+            (None, None) => break,
+        }
+    }
+    result
+}
+
+enum Outcome {
+    Settled(Value),
+    Conflict,
+}
+
+fn decide(base: Value, left: Value, right: Value) -> Outcome {
+    if equal(&left, &right) || equal(&base, &right) {
+        Outcome::Settled(left)
+    } else if equal(&base, &left) {
+        Outcome::Settled(right)
+    } else {
+        Outcome::Conflict
+    }
+}
+
+pub fn merge<S: Snapshot>(base: &S, left: &S, right: &S) -> Revision {
+    let originals = union(&[], base.entries());
+    let first = union(&originals, left.entries());
+    let paths = union(&first, right.entries());
+    let mut files = Vec::new();
+    let mut pending = Vec::new();
+    for name in paths {
+        let before = lookup(base, &name);
+        let a = lookup(left, &name);
+        let b = lookup(right, &name);
+        match decide(before, a, b) {
+            Outcome::Settled(Some(body)) => files.push(Entry { name, body }),
+            Outcome::Settled(None) => {}
+            Outcome::Conflict => pending.push(name),
+        }
+    }
+    Revision { files, pending }
+}
+
+impl Revision {
+    pub fn unresolved(&self, name: &str) -> bool {
+        self.pending.iter().any(|p| p.as_str() == name)
+    }
+
+    fn resolve(&self, name: &str, choice: Value) -> Option<Revision> {
+        let index = self.pending.iter().position(|p| p.as_str() == name)?;
+        // Clone metadata only. Every body and its blocks stay immutable.
+        let mut next = self.clone();
+        let path = next.pending.remove(index);
+        if let Some(body) = choice {
+            next.files.push(Entry { name: path, body });
+            next.files.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        Some(next)
+    }
+}
+
+pub struct History {
+    revisions: Vec<Revision>,
+}
+
+impl History {
+    pub fn new(initial: Revision) -> History {
+        History { revisions: vec![initial] }
+    }
+
+    pub fn current(&self) -> &Revision {
+        self.revisions.last().unwrap()
+    }
+
+    pub fn choose(&mut self, name: &str, choice: Value) -> bool {
+        let Some(next) = self.current().resolve(name, choice) else {
+            return false;
+        };
+        self.revisions.push(next);
+        true
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if self.revisions.len() == 1 {
+            return false;
+        }
+        self.revisions.pop();
+        true
+    }
+}

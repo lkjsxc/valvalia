@@ -1,0 +1,61 @@
+use crate::protocol::Record;
+
+// Preserve the exact spelling, including trailing spaces in the message.
+// The input buffer outlives every event and every index into the event list.
+pub struct Diagnostic<'a> {
+    pub fields: [&'a str; 5],
+}
+
+fn coordinate(field: &str) -> bool {
+    !field.is_empty() && !field.starts_with('0') && field.bytes().all(|b| b.is_ascii_digit())
+}
+
+impl<'a> Record<'a> for Diagnostic<'a> {
+    fn read(text: &'a str) -> Option<Diagnostic<'a>> {
+        let (file, text) = text.split_once(' ')?;
+        let (row, text) = text.split_once(' ')?;
+        let (column, text) = text.split_once(' ')?;
+        let (code, message) = text.split_once(' ')?;
+        if file.is_empty() || !coordinate(row) || !coordinate(column)
+            || code.is_empty() || message.is_empty() {
+            return None;
+        }
+        Some(Diagnostic { fields: [file, row, column, code, message] })
+    }
+}
+
+pub struct Group {
+    pub first: usize,
+    pub count: usize,
+}
+
+pub struct Log {
+    pub lines: usize,
+    pub groups: Vec<Group>,
+}
+
+impl Log {
+    pub fn new() -> Log { Log { lines: 0, groups: Vec::new() } }
+
+    // Store just the first record index. Dropping a retired log drops all
+    // group counts, with no need to clone or edit any diagnostic text.
+    pub fn add(&mut self, records: &[Diagnostic], index: usize) {
+        self.lines += 1;
+        let key = &records[index].fields;
+        for group in &mut self.groups {
+            if records[group.first].fields == *key {
+                group.count += 1;
+                return;
+            }
+        }
+        self.groups.push(Group { first: index, count: 1 });
+    }
+
+    pub fn write(&self, records: &[Diagnostic], out: &mut Stdout) {
+        for group in &self.groups {
+            let f = &records[group.first].fields;
+            out.write(format!("group {} {} {} {} {} {}\n",
+                group.count, f[0], f[1], f[2], f[3], f[4]).as_bytes());
+        }
+    }
+}

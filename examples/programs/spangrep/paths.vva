@@ -1,0 +1,116 @@
+// Anchored path globs operate on the UTF-8 bytes of the entire relative
+// path. Only '*' and '?' are special, and both can consume slashes.
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::snapshot::PATH;
+
+#[derive(Clone, Copy)]
+enum Token {
+    Literal(u8),
+    Any,
+    Star,
+}
+
+struct Glob {
+    tokens: Vec<Token>,
+}
+
+fn compile(pattern: &[u8]) -> Result<Glob, Fault> {
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < pattern.len() {
+        let token = match pattern[i] {
+            b'?' => Token::Any,
+            b'*' => Token::Star,
+            b'\\' => {
+                if i + 1 == pattern.len() {
+                    return Err(fault("glob", i));
+                }
+                i += 1;
+                Token::Literal(pattern[i])
+            }
+            b => Token::Literal(b),
+        };
+        tokens.push(token);
+        i += 1;
+    }
+    Ok(Glob { tokens })
+}
+
+impl Glob {
+    // matched[j] tracks acceptance of path[..j] after a token. A star
+    // propagates left to right, other tokens shift right by exactly one.
+    fn matches(&self, path: &[u8]) -> bool {
+        let mut matched = vec![false; path.len() + 1];
+        matched[0] = true;
+        for token in &self.tokens {
+            if let Token::Star = token {
+                for i in 0..path.len() {
+                    if matched[i] {
+                        matched[i + 1] = true;
+                    }
+                }
+            } else {
+                let mut j = path.len();
+                while j != 0 {
+                    j -= 1;
+                    let ok = match token {
+                        Token::Any => true,
+                        Token::Literal(b) => path[j] == *b,
+                        Token::Star => unreachable!(),
+                    };
+                    matched[j + 1] = ok && matched[j];
+                }
+                matched[0] = false;
+            }
+        }
+        matched[path.len()]
+    }
+}
+
+pub struct Filter {
+    include: Vec<Glob>,
+    exclude: Vec<Glob>,
+}
+
+pub fn all() -> Filter {
+    Filter { include: Vec::new(), exclude: Vec::new() }
+}
+
+fn list<C: Cursor<u8>>(src: &mut C) -> Result<Vec<Glob>, Fault> {
+    let count = cursor::decimal(&cursor::field(src, 10)?)?;
+    if count > 16 {
+        return Err(fault("globs", count));
+    }
+    let mut result = Vec::new();
+    for _ in 0..count {
+        result.push(compile(&cursor::field(src, PATH)?)?);
+    }
+    Ok(result)
+}
+
+pub fn read<C: Cursor<u8>>(src: &mut C) -> Result<Filter, Fault> {
+    let include = list(src)?;
+    let exclude = list(src)?;
+    Ok(Filter { include, exclude })
+}
+
+impl Filter {
+    #[authority()]
+    pub fn accepts(&self, path: &[u8]) -> bool {
+        for glob in &self.exclude {
+            if glob.matches(path) {
+                return false;
+            }
+        }
+        if self.include.is_empty() {
+            return true;
+        }
+        for glob in &self.include {
+            if glob.matches(path) {
+                return true;
+            }
+        }
+        false
+    }
+}

@@ -1,0 +1,159 @@
+// All names and operands in this intermediate form borrow the input buffer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Input,
+    Const,
+    And,
+    Or,
+    Xor,
+    Not,
+    Mux,
+    Reg,
+}
+
+pub struct Decl<'a> {
+    pub line: usize,
+    pub op: Op,
+    pub name: &'a str,
+    pub initial: u8,
+    pub sources: Vec<&'a str>,
+}
+
+pub struct Assertion<'a> {
+    pub line: usize,
+    pub tick: usize,
+    pub name: &'a str,
+    pub bit: u8,
+}
+
+pub struct Netlist<'a> {
+    pub declarations: Vec<Decl<'a>>,
+    pub ticks: Vec<&'a str>,
+    pub assertions: Vec<Assertion<'a>>,
+}
+
+pub struct Error {
+    pub line: usize,
+    pub reason: String,
+}
+
+pub fn error(line: usize, reason: &str) -> Error {
+    Error { line, reason: reason.to_string() }
+}
+
+fn bit(line: usize, s: &str) -> Result<u8, Error> {
+    match s {
+        "0" => Ok(0),
+        "1" => Ok(1),
+        _ => Err(error(line, "expected bit")),
+    }
+}
+
+fn identifier(s: &str) -> bool {
+    if s.is_empty() || s.len() > 32 { return false; }
+    for (i, b) in s.bytes().enumerate() {
+        if b != b'_' && !b.is_ascii_alphabetic() && !(i > 0 && b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn declaration<'a>(line: usize, words: &[&'a str]) -> Result<Decl<'a>, Error> {
+    let (op, width) = match words[0] {
+        "input" => (Op::Input, 2usize),
+        "const" => (Op::Const, 3),
+        "and" => (Op::And, 4),
+        "or" => (Op::Or, 4),
+        "xor" => (Op::Xor, 4),
+        "not" => (Op::Not, 3),
+        "mux" => (Op::Mux, 5),
+        "reg" => (Op::Reg, 4),
+        _ => return Err(error(line, "unknown operation")),
+    };
+    if words.len() != width {
+        return Err(Error {
+            line,
+            reason: format!("{} expects {} fields, got {}", words[0], width, words.len()),
+        });
+    }
+    if !identifier(words[1]) { return Err(error(line, "invalid wire name")); }
+    let literal = op == Op::Reg || op == Op::Const;
+    let initial = if literal { bit(line, words[2])? } else { 0 };
+    let start = if literal { 3usize } else { 2usize };
+    let mut sources = Vec::new();
+    for i in start..width {
+        if !identifier(words[i]) { return Err(error(line, "invalid source name")); }
+        sources.push(words[i]);
+    }
+    Ok(Decl { line, op, name: words[1], initial, sources })
+}
+
+fn vector(line: usize, s: &str, inputs: usize) -> Result<(), Error> {
+    if inputs == 0 && s == "-" { return Ok(()); }
+    if s.len() != inputs {
+        return Err(Error {
+            line,
+            reason: format!("input width {} expected {}", s.len(), inputs),
+        });
+    }
+    for b in s.bytes() {
+        if b != b'0' && b != b'1' { return Err(error(line, "expected input bits")); }
+    }
+    Ok(())
+}
+
+fn assertion<'a>(
+    line: usize,
+    tick: usize,
+    words: &[&'a str],
+) -> Result<Assertion<'a>, Error> {
+    if tick == 0 { return Err(error(line, "assert before tick")); }
+    if words.len() != 3 || !identifier(words[1]) {
+        return Err(error(line, "expected wire and bit"));
+    }
+    Ok(Assertion {
+        line,
+        tick,
+        name: words[1],
+        bit: bit(line, words[2])?,
+    })
+}
+
+pub fn parse(text: &str) -> Result<Netlist<'_>, Error> {
+    let mut declarations = Vec::new();
+    let mut ticks = Vec::new();
+    let mut assertions = Vec::new();
+    let mut inputs = 0usize;
+    let mut registers = 0usize;
+    for (index, row) in text.lines().enumerate() {
+        let line = index + 1;
+        let mut words: Vec<&str> = Vec::new();
+        for word in row.split_ascii_whitespace() {
+            if words.len() == 5 { return Err(error(line, "too many fields")); }
+            words.push(word);
+        }
+        if words.is_empty() { continue; }
+        if words[0] == "tick" {
+            if declarations.is_empty() { return Err(error(line, "empty circuit")); }
+            if ticks.len() == 128 { return Err(error(line, "tick limit 128")); }
+            if words.len() != 2 { return Err(error(line, "expected input vector")); }
+            vector(line, words[1], inputs)?;
+            ticks.push(words[1]);
+        } else if words[0] == "assert" {
+            assertions.push(assertion(line, ticks.len(), &words)?);
+        } else {
+            if !ticks.is_empty() { return Err(error(line, "declaration after tick")); }
+            if declarations.len() == 64 { return Err(error(line, "wire limit 64")); }
+            let decl = declaration(line, &words)?;
+            if decl.op == Op::Input { inputs += 1; }
+            if decl.op == Op::Reg {
+                registers += 1;
+                if registers > 16 { return Err(error(line, "register limit 16")); }
+            }
+            declarations.push(decl);
+        }
+    }
+    if declarations.is_empty() { return Err(error(1, "empty circuit")); }
+    Ok(Netlist { declarations, ticks, assertions })
+}

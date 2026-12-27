@@ -1,0 +1,141 @@
+// A delayed reverse pass for lines on which forward search has already
+// reread a suffix. The result is a rejection test only. It cannot choose
+// a match, change the forward transition table or supply an accepting end.
+use crate::graph::Machine;
+use crate::linker::Action;
+use crate::states::Frontier;
+
+// One bit per (input boundary, instruction), including the EOF boundary.
+// Each cell can enter a queue once. The reverse edges and the two work
+// queues are separately bounded by the machine's 2048-state ceiling.
+pub const NORMAL: usize = 1048576;
+
+pub fn required(states: usize, length: usize) -> usize {
+    (length + 1) * ((states + 63) / 64) * 8
+}
+
+pub struct Future {
+    words: Vec<u64>,
+    stride: usize,
+}
+
+impl Future {
+    fn empty(count: usize, length: usize) -> Future {
+        let stride = (count + 63) / 64;
+        let n = (length + 1) * stride;
+        Future { words: vec![0; n], stride }
+    }
+
+    pub fn possible(&self, at: usize, state: usize) -> bool {
+        let word = self.words[at * self.stride + state / 64];
+        word & (1u64 << (state % 64)) != 0
+    }
+
+    fn enqueue(&mut self, at: usize, state: usize, work: &mut Vec<usize>) {
+        let index = at * self.stride + state / 64;
+        let bit = 1u64 << (state % 64);
+        if self.words[index] & bit == 0 {
+            self.words[index] |= bit;
+            work.push(state);
+        }
+    }
+
+    // Only consuming states survive in the frontier. An acceptance at the
+    // current boundary has already been recorded by the caller.
+    pub fn can_extend(&self, at: usize, frontier: &Frontier) -> bool {
+        for state in &frontier.active {
+            if self.possible(at, *state) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+// Build incoming lists only when needed. Instruction numbers were frozen
+// after patching so there are no unfilled edges to follow here.
+struct Reverse {
+    edges: Vec<Vec<usize>>,
+    accept: usize,
+}
+
+fn reverse(machine: &Machine) -> Reverse {
+    let mut edges: Vec<Vec<usize>> = Vec::new();
+    for _ in 0..machine.facts.states {
+        edges.push(Vec::new());
+    }
+    let mut accept = None;
+    for source in 0..machine.facts.states {
+        match machine.actions[source] {
+            Action::Accept => accept = Some(source),
+            Action::Fork => {
+                edges[machine.first[source] as usize].push(source);
+                edges[machine.second[source] as usize].push(source);
+            }
+            _ => edges[machine.first[source] as usize].push(source),
+        }
+    }
+    Reverse { edges, accept: accept.unwrap() }
+}
+
+struct Pass {
+    incoming: Reverse,
+    here: Vec<usize>,
+    earlier: Vec<usize>,
+    future: Future,
+}
+
+impl Pass {
+    fn visit(&mut self, machine: &Machine, text: &[u8], at: usize, source: usize) {
+        match machine.actions[source] {
+            Action::Consume(class) => {
+                if at != 0 && machine.classes[class].accepts(text[at - 1]) {
+                    self.future.enqueue(at - 1, source, &mut self.earlier);
+                }
+            }
+            Action::Begin => {
+                if at == 0 {
+                    self.future.enqueue(at, source, &mut self.here);
+                }
+            }
+            Action::End => {
+                if at == text.len() {
+                    self.future.enqueue(at, source, &mut self.here);
+                }
+            }
+            Action::Jump | Action::Open(_) | Action::Close(_) | Action::Fork => self.future.enqueue(at, source, &mut self.here),
+            Action::Accept => unreachable!(),
+        }
+    }
+
+    fn boundary(&mut self, machine: &Machine, text: &[u8], at: usize) {
+        // An unanchored path may finish at *any* boundary. Only an End
+        // instruction constrains this to the end of the actual record.
+        self.future.enqueue(at, self.incoming.accept, &mut self.here);
+        while let Some(dest) = self.here.pop() {
+            for i in 0..self.incoming.edges[dest].len() {
+                let source = self.incoming.edges[dest][i];
+                self.visit(machine, text, at, source);
+            }
+        }
+        std::mem::swap(&mut self.here, &mut self.earlier);
+    }
+}
+
+pub fn build(machine: &Machine, text: &[u8]) -> Future {
+    let mut pass = Pass {
+        incoming: reverse(machine),
+        here: Vec::new(),
+        earlier: Vec::new(),
+        future: Future::empty(machine.facts.states, text.len()),
+    };
+    let mut at = text.len();
+    loop {
+        pass.boundary(machine, text, at);
+        if at == 0 {
+            break;
+        }
+        at -= 1;
+    }
+    pass.future
+}

@@ -1,0 +1,72 @@
+use crate::encoding::{field, number};
+use crate::error::{Fault, fault};
+use crate::frame::{self, Frame};
+use crate::local::Local;
+use crate::recipe::LIMIT;
+
+// A pending packet binds normalized inputs to one output and attempt.
+// No source handles, cache entries or directory grants cross the channel.
+pub struct Pending {
+    pub sequence: usize,
+    pub identity: Vec<u8>,
+    pub message: Vec<u8>,
+}
+
+pub fn request(job: &Local, sequence: usize, attempt: u8) -> Pending {
+    let mut identity = vec![attempt];
+    number(&mut identity, job.spec.line);
+    field(&mut identity, job.spec.output.as_bytes());
+    let mut payload = Vec::new();
+    payload.push(job.spec.kind);
+    field(&mut payload, &job.spec.separator);
+    number(&mut payload, job.parts.len());
+    for part in job.parts {
+        field(&mut payload, part);
+    }
+    let message = frame::encode(frame::JOB, sequence, &frame::bind(&identity, &payload));
+    Pending { sequence, identity, message }
+}
+
+impl Pending {
+    pub fn frozen(&self) -> Result<crate::packet::Packet<'_>, Fault> {
+        let body = frame::decode(&self.message, self.sequence)?;
+        let (_, recipe) = frame::unpack(body.payload).ok_or(fault("request", self.sequence))?;
+        crate::packet::decode(recipe).ok_or(fault("request", self.sequence))
+    }
+}
+
+// A well-framed answer can still be the wrong size for the actual job.
+fn expected_length(job: &Local) -> usize {
+    let mut size = 0usize;
+    for part in job.parts {
+        size += part.len();
+    }
+    if job.spec.kind == 2 {
+        size += (job.parts.len() - 1) * job.spec.separator.len();
+    }
+    if job.spec.kind == 3 {
+        size += job.parts.len() * 2;
+    }
+    size
+}
+
+pub fn accept(job: &Local, pending: &Pending, bytes: &[u8]) -> Result<Vec<u8>, Fault> {
+    let raw = frame::decode(bytes, pending.sequence)?;
+    let (identity, payload) = frame::unpack(raw.payload).ok_or(fault("identity", raw.job))?;
+    if identity != pending.identity.as_slice() { return Err(fault("identity", raw.job)); }
+    let response = Frame { tag: raw.tag, job: raw.job, payload };
+    let expected = expected_length(job);
+    if response.tag == frame::TOO_LARGE {
+        if expected <= LIMIT || !response.payload.is_empty() {
+            return Err(fault("frame-refusal", response.job));
+        }
+        return Err(fault("output-size", job.spec.line));
+    }
+    if response.tag != frame::RESULT {
+        return Err(fault("frame-tag", response.job));
+    }
+    if expected > LIMIT || expected != response.payload.len() {
+        return Err(fault("result-length", response.job));
+    }
+    Ok(response.payload.to_vec())
+}

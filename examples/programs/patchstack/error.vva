@@ -1,0 +1,14 @@
+pub struct Fault {
+    pub operation: String,
+    pub position: usize,
+}
+
+pub fn at(name: &str, position: usize) -> Fault {
+    Fault { operation: name.to_string(), position }
+}
+
+impl From<i64> for Fault {
+    fn from(errno: i64) -> Fault {
+        at("io", errno as usize)
+    }
+}

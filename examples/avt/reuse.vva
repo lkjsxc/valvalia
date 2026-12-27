@@ -1,0 +1,10 @@
+mod ansi;
+
+pub fn main(mut out: Stdout) {
+    let mut input = String::from("hello\x1b[31");
+    let run = ansi::print_run(&input);
+    out.write(run.as_bytes());
+    input.clear();
+    input.push_str("again");
+    out.write(ansi::print_run(&input).as_bytes());
+}

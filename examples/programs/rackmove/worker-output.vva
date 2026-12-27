@@ -1,0 +1,13 @@
+// A write reached through a helper still belongs to the worker's call tree.
+fn log_host(out: &mut Stdout) { out.write(b"A"); }
+
+fn worker(out: &mut Stdout) -> u8 {
+    log_host(out);
+    b'A'
+}
+
+fn other() -> u8 { b'C' }
+
+fn main(mut out: Stdout) {
+    let _ = par { worker(&mut out), other() };
+}

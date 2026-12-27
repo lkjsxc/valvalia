@@ -1,0 +1,26 @@
+//! Fixed endian fields and an accidental-corruption check.
+use crate::source::{Fault, span};
+
+pub fn checksum(bytes: &[u8]) -> u32 {
+    let mut sum = 2166136261u32;
+    for &byte in bytes {
+        sum = (sum ^ byte as u32).wrapping_mul(16777619u32);
+    }
+    sum
+}
+
+pub fn seal(bytes: &mut Vec<u8>) {
+    let sum = checksum(bytes);
+    bytes.extend_from_slice(&sum.to_be_bytes());
+}
+
+pub fn word(bytes: &[u8], at: &mut usize) -> Result<u32, Fault> {
+    let b = span(bytes, at, 4)?;
+    Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+pub fn wide(bytes: &[u8], at: &mut usize) -> Result<u64, Fault> {
+    let hi = word(bytes, at)?;
+    let lo = word(bytes, at)?;
+    Ok(((hi as u64) << 32) | lo as u64)
+}

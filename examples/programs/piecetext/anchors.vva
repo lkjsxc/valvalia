@@ -1,0 +1,152 @@
+use crate::chunks::Store;
+use crate::edits::Edit;
+use crate::errors::{syntax, Fault};
+use crate::index::Index;
+use crate::positions;
+use crate::protocol::number;
+
+#[derive(Clone, Copy)]
+pub struct Anchor {
+    pub offset: usize,
+    pub right: bool,
+}
+
+// Keep direction. In particular an initially empty selection can expand
+// around inserted text, or stay empty on either side.
+#[derive(Clone)]
+pub struct Selection {
+    pub name: String,
+    pub base: Anchor,
+    pub tip: Anchor,
+}
+
+pub fn endpoint(offset: usize, side: &str, field: usize) -> Result<Anchor, Fault> {
+    let right = match side {
+        "L" => false,
+        "R" => true,
+        _ => return Err(syntax(field)),
+    };
+    Ok(Anchor { offset, right })
+}
+
+pub fn lookup(marks: &[Selection], name: &str) -> Result<usize, Fault> {
+    for (i, mark) in marks.iter().enumerate() {
+        if mark.name.as_str() == name { return Ok(i); }
+    }
+    Err(Fault { reason: "missing", at: 1 })
+}
+
+pub fn change(
+    current: &[Selection],
+    index: &Index,
+    store: &Store,
+    words: &[&str],
+) -> Result<Vec<Selection>, Fault> {
+    if words[0] == "unmark" {
+        if words.len() != 2 { return Err(syntax(0)); }
+        let i = lookup(current, words[1])?;
+        let mut next = current.to_vec();
+        next.remove(i);
+        return Ok(next);
+    }
+    if words.len() != 6 { return Err(syntax(0)); }
+    let a = number(words, 2)?;
+    let b = number(words, 4)?;
+    positions::boundary(index, store, a)?;
+    positions::boundary(index, store, b)?;
+    let base = endpoint(a, words[3], 3)?;
+    let tip = endpoint(b, words[5], 5)?;
+    set(current, words[1], base, tip)
+}
+
+pub fn set(current: &[Selection], name: &str, base: Anchor, tip: Anchor) -> Result<Vec<Selection>, Fault> {
+    if name.len() > 64 { return Err(syntax(1)); }
+    for b in name.as_bytes() {
+        if !b.is_ascii_alphanumeric() && *b != 95 && *b != 45 {
+            return Err(syntax(1));
+        }
+    }
+    let item = Selection { name: name.to_string(), base, tip };
+    let mut next = current.to_vec();
+    if let Ok(i) = lookup(current, name) {
+        next[i] = item;
+    } else {
+        next.push(item);
+    }
+    Ok(next)
+}
+
+pub fn describe(marks: &[Selection]) -> String {
+    if marks.is_empty() { return String::from("-"); }
+    let mut result = String::new();
+    for mark in marks {
+        if !result.is_empty() { result.push(','); }
+        let a = if mark.base.right { "R" } else { "L" };
+        let b = if mark.tip.right { "R" } else { "L" };
+        result.push_str(&format!("{}:{}{}:{}{}", mark.name, mark.base.offset, a, mark.tip.offset, b));
+    }
+    result
+}
+
+pub struct Shift {
+    start: usize,
+    end: usize,
+    left: usize,
+    right: usize,
+}
+
+// Both coordinate spaces increase monotonically. Distances between edits
+// remain unchanged. Keeping origin pairs avoids signed displacement math.
+pub fn shifts(edits: &[Edit]) -> Vec<Shift> {
+    let mut from = 0;
+    let mut to = 0;
+    let mut map = Vec::new();
+    for edit in edits {
+        let left = to + (edit.start - from);
+        let right = left + edit.data.len();
+        map.push(Shift { start: edit.start, end: edit.end, left, right });
+        from = edit.end;
+        to = right;
+    }
+    map
+}
+
+fn translate(anchor: Anchor, map: &[Shift]) -> usize {
+    let mut lo = 0;
+    let mut hi = map.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if map[mid].start <= anchor.offset {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo == 0 { return anchor.offset; }
+    let change = &map[lo - 1];
+    if anchor.offset == change.start || anchor.offset < change.end {
+        return if anchor.right { change.right } else { change.left };
+    }
+    change.right + (anchor.offset - change.end)
+}
+
+fn relocate(anchor: Anchor, map: &[Shift], index: &Index, store: &Store) -> Anchor {
+    let mut offset = translate(anchor, map);
+    // A splice can turn two previously legal edges into the interior of
+    // CRLF. Scalar boundaries cannot change that way in valid UTF-8.
+    if offset > 0 && offset < index.total.bytes &&
+        index.byte(store, offset - 1) == 13 && index.byte(store, offset) == 10 {
+        offset = if anchor.right { offset + 1 } else { offset - 1 };
+    }
+    Anchor { offset, right: anchor.right }
+}
+
+pub fn moved(current: &[Selection], map: &[Shift], index: &Index, store: &Store) -> Vec<Selection> {
+    let mut next = Vec::new();
+    for mark in current {
+        let base = relocate(mark.base, map, index, store);
+        let tip = relocate(mark.tip, map, index, store);
+        next.push(Selection { name: mark.name.clone(), base, tip });
+    }
+    next
+}

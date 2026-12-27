@@ -1,0 +1,88 @@
+// POSIX character classes in the C locale, over the entire ASCII alphabet.
+use crate::diagnostics::{PatternError, syntax};
+use crate::classes::Class;
+
+enum Kind {
+    Alnum,
+    Alpha,
+    Blank,
+    Cntrl,
+    Digit,
+    Graph,
+    Lower,
+    Print,
+    Punct,
+    Space,
+    Upper,
+    Xdigit,
+}
+
+fn classify(name: &[u8], at: usize) -> Result<Kind, PatternError> {
+    if name == b"alnum" {
+        Ok(Kind::Alnum)
+    } else if name == b"alpha" {
+        Ok(Kind::Alpha)
+    } else if name == b"blank" {
+        Ok(Kind::Blank)
+    } else if name == b"cntrl" {
+        Ok(Kind::Cntrl)
+    } else if name == b"digit" {
+        Ok(Kind::Digit)
+    } else if name == b"graph" {
+        Ok(Kind::Graph)
+    } else if name == b"lower" {
+        Ok(Kind::Lower)
+    } else if name == b"print" {
+        Ok(Kind::Print)
+    } else if name == b"punct" {
+        Ok(Kind::Punct)
+    } else if name == b"space" {
+        Ok(Kind::Space)
+    } else if name == b"upper" {
+        Ok(Kind::Upper)
+    } else if name == b"xdigit" {
+        Ok(Kind::Xdigit)
+    } else {
+        Err(syntax("class-name", at))
+    }
+}
+
+impl Kind {
+    fn contains(&self, b: u8) -> bool {
+        let lower = b >= b'a' && b <= b'z';
+        let upper = b >= b'A' && b <= b'Z';
+        let digit = b.is_ascii_digit();
+        let graph = b > 32 && b < 127;
+        match self {
+            Kind::Alnum => lower || upper || digit,
+            Kind::Alpha => lower || upper,
+            Kind::Blank => b == 9 || b == 32,
+            Kind::Cntrl => b < 32 || b == 127,
+            Kind::Digit => digit,
+            Kind::Graph => graph,
+            Kind::Lower => lower,
+            Kind::Print => graph || b == 32,
+            Kind::Punct => graph && !lower && !upper && !digit,
+            Kind::Space => b == 32 || (b >= 9 && b <= 13),
+            Kind::Upper => upper,
+            Kind::Xdigit => digit || (lower && b <= b'f') || (upper && b <= b'F'),
+        }
+    }
+}
+
+pub fn include(set: &mut Class, p: &[u8], start: usize) -> Result<usize, PatternError> {
+    let mut end = start + 2;
+    while end + 1 < p.len() {
+        if p[end] == b':' && p[end + 1] == b']' {
+            let kind = classify(&p[start + 2..end], start + 2)?;
+            for b in 0..128 {
+                if kind.contains(b as u8) {
+                    set.insert(b as u8);
+                }
+            }
+            return Ok(end + 2);
+        }
+        end += 1;
+    }
+    Err(syntax("class-end", start))
+}

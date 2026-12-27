@@ -1,0 +1,215 @@
+// Translated from Project Nayuki's qrcodegen.c. See LICENSE.nayuki.
+mod ecc;
+mod matrix;
+
+pub const fn workspace(version: usize) -> usize {
+    let side = version * 4 + 17;
+    1 + (side * side + 7) / 8
+}
+
+pub struct Options {
+    pub min: usize,
+    pub level: usize, // L, M, Q, H in order
+    pub mask: i32,    // -1 selects the lowest penalty
+    pub boost: bool,
+}
+
+pub struct Symbol<'a> { grid: &'a [u8] }
+
+impl<'a> Symbol<'a> {
+    pub fn packed(&self) -> &[u8] { self.grid }
+    pub fn size(&self) -> usize { self.grid[0] as usize }
+    pub fn module(&self, x: usize, y: usize) -> bool {
+        x < self.size() && y < self.size() && matrix::get(self.grid, x, y)
+    }
+}
+
+// The first len bytes of data are input. Only grid is borrowed by the result.
+pub fn encode_binary<'a, const MAX: usize>(
+    data: &mut [u8; workspace(MAX)], len: usize, grid: &'a mut [u8; workspace(MAX)],
+    options: Options,
+) -> Option<Symbol<'a>> {
+    binary(data.as_mut_slice(), len, grid.as_mut_slice(), MAX, options)
+}
+
+pub fn binary<'a>(data: &mut [u8], len: usize, grid: &'a mut [u8],
+                  max: usize, options: Options) -> Option<Symbol<'a>> {
+    encode_segments(&[Segment::Scratch(0, len)], data, grid, max, options)
+}
+
+// Scratch ranges are read before the first destructive write. Other segments
+// can borrow external storage. Kanji takes already mapped 13-bit values.
+pub enum Segment<'a> {
+    Numeric(&'a [u8]),
+    Alpha(&'a [u8]),
+    Bytes(&'a [u8]),
+    Scratch(usize, usize),
+    Kanji(&'a [usize]),
+    Eci(usize),
+}
+
+fn alpha(c: u8) -> usize {
+    let alphabet = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+    for i in 0..alphabet.len() {
+        if alphabet[i] == c { return i; }
+    }
+    45
+}
+
+pub fn text_segment(bytes: &[u8]) -> Segment<'_> {
+    let mut numeric = true;
+    for i in 0..bytes.len() {
+        if alpha(bytes[i]) == 45 { return Segment::Bytes(bytes); }
+        if bytes[i] < b'0' || bytes[i] > b'9' { numeric = false; }
+    }
+    if numeric { Segment::Numeric(bytes) } else { Segment::Alpha(bytes) }
+}
+
+// Mode, character count, payload bits. 32768 exceeds every symbol's capacity.
+fn layout(segment: &Segment) -> (usize, usize, usize) {
+    let (mode, n) = match segment {
+        Segment::Numeric(s) => (1usize, s.len()),
+        Segment::Alpha(s) => (2usize, s.len()),
+        Segment::Bytes(s) => (4usize, s.len()),
+        Segment::Scratch(_, len) => (4usize, *len),
+        Segment::Kanji(k) => (8usize, k.len()),
+        Segment::Eci(e) => {
+            let bits = if *e < 128 { 8usize } else if *e < 16384 { 16 } else { 24 };
+            return (7, 0, bits);
+        }
+    };
+    if n > 32767 { return (mode, n, 32768); }
+    let bits = match mode {
+        1 => (n * 10 + 2) / 3,
+        2 => (n * 11 + 1) / 2,
+        4 => n * 8,
+        _ => n * 13,
+    };
+    (mode, n, bits)
+}
+
+fn width(mode: usize, v: usize) -> usize {
+    let group = (v + 7) / 17;
+    match mode {
+        1 => 10 + 2 * group,
+        2 => 9 + 2 * group,
+        4 => if group == 0 { 8 } else { 16 },
+        7 => 0,
+        _ => 8 + 2 * group,
+    }
+}
+
+fn used(segments: &[Segment], v: usize) -> usize {
+    let mut bits = 0usize;
+    for i in 0..segments.len() {
+        let (mode, n, payload) = layout(&segments[i]);
+        let count = width(mode, v);
+        if n >= 1usize << count { return 32768; }
+        bits += 4 + count + payload;
+        if bits > 32767 { return 32768; }
+    }
+    bits
+}
+
+// Write high bit first into a cleared buffer.
+fn append(dest: &mut [u8], at: &mut usize, value: usize, bits: usize) {
+    for i in 0..bits {
+        let bit = (value >> (bits - 1 - i)) & 1;
+        dest[*at / 8] |= (bit << (7 - *at % 8)) as u8;
+        *at += 1;
+    }
+}
+
+fn write_bytes(dest: &mut [u8], at: &mut usize, data: &[u8]) {
+    for i in 0..data.len() { append(dest, at, data[i] as usize, 8); }
+}
+
+fn payload(dest: &mut [u8], at: &mut usize, segment: &Segment, scratch: &[u8]) -> bool {
+    match segment {
+        Segment::Scratch(start, n) => {
+            if *start > scratch.len() || *n > scratch.len() - *start { return false; }
+            write_bytes(dest, at, &scratch[*start..*start + *n]);
+        }
+        Segment::Bytes(data) => write_bytes(dest, at, data),
+        Segment::Numeric(data) => {
+            let mut value = 0usize;
+            for i in 0..data.len() {
+                if data[i] < b'0' || data[i] > b'9' { return false; }
+                value = 10 * value + (data[i] - b'0') as usize;
+                if i % 3 == 2 || i + 1 == data.len() {
+                    append(dest, at, value, 4 + 3 * (i % 3));
+                    value = 0;
+                }
+            }
+        }
+        Segment::Alpha(data) => {
+            let mut value = 0usize;
+            for i in 0..data.len() {
+                let digit = alpha(data[i]);
+                if digit == 45 { return false; }
+                value = 45 * value + digit;
+                if i % 2 == 1 || i + 1 == data.len() {
+                    append(dest, at, value, 6 + 5 * (i % 2));
+                    value = 0;
+                }
+            }
+        }
+        Segment::Kanji(data) => {
+            for i in 0..data.len() {
+                if data[i] >= 8192 { return false; }
+                append(dest, at, data[i], 13);
+            }
+        }
+        Segment::Eci(e) => {
+            if *e < 128 { append(dest, at, *e, 8); }
+            else if *e < 16384 { append(dest, at, 0x8000 | *e, 16); }
+            else if *e < 1000000 { append(dest, at, 0xc00000 | *e, 24); }
+            else { return false; }
+        }
+    }
+    true
+}
+
+pub fn encode_segments<'a>(
+    segments: &[Segment], scratch: &mut [u8], grid: &'a mut [u8], max: usize, options: Options,
+) -> Option<Symbol<'a>> {
+    if options.min == 0 || options.min > max || max > 40 || options.level > 3
+        || options.mask < -1 || options.mask > 7
+        || scratch.len() < workspace(max) || grid.len() < workspace(max) {
+        return None;
+    }
+    let mut level = options.level;
+    let mut v = options.min;
+    while used(segments, v) > 8 * ecc::capacity(v, level) {
+        if v == max { return None; }
+        v += 1;
+    }
+    let bits = used(segments, v);
+    if options.boost {
+        for next in level + 1..4 {
+            if bits <= 8 * ecc::capacity(v, next) { level = next; }
+        }
+    }
+    let size = ecc::capacity(v, level);
+    for i in 0..size { grid[i] = 0; }
+    let mut at = 0usize;
+    for i in 0..segments.len() {
+        let (mode, n, _) = layout(&segments[i]);
+        append(grid, &mut at, mode, 4);
+        append(grid, &mut at, n, width(mode, v));
+        if !payload(grid, &mut at, &segments[i], scratch) { return None; }
+    }
+    assert_eq!(at, bits);
+    // Up to four zero terminator bits, then zero to a byte boundary.
+    let mut pad = 0xecu8;
+    for i in (bits + 4 + 7) / 8..size {
+        grid[i] = pad;
+        pad ^= 0xec ^ 0x11;
+    }
+    ecc::interleave(grid, scratch, v, level);
+    matrix::draw(grid, scratch, v, level, options.mask);
+    Some(Symbol { grid: &grid[..workspace(v)] })
+}
+
+#[cfg(test)]
+mod units;

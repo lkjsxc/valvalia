@@ -1,0 +1,47 @@
+//! Ordinals are contiguous. Every range returns exactly one view per
+//! input row in increasing order, so an ordered merge is concatenation.
+use crate::table::Table;
+use crate::value::Cell;
+use crate::source;
+
+pub type Rows<'a> = Vec<Vec<&'a Cell>>;
+
+struct Segment<'a> {
+    first: usize,
+    rows: Rows<'a>,
+}
+
+#[authority()]
+fn range<'a>(table: &'a Table, first: usize, end: usize) -> Segment<'a> {
+    let mut columns: Vec<usize> = Vec::new();
+    for i in 0..table.columns.len() {
+        columns.push(i);
+    }
+    let mut rows: Rows = Vec::with_capacity(end - first);
+    for i in first..end {
+        rows.push(source::project(table, i, &columns));
+    }
+    Segment { first, rows }
+}
+
+fn merge<'a>(a: Segment<'a>, b: Segment<'a>) -> Rows<'a> {
+    assert!(a.first + a.rows.len() == b.first);
+    let mut result = a.rows;
+    for row in b.rows {
+        result.push(row);
+    }
+    result
+}
+
+pub fn scan<'a>(table: &'a Table, split: bool) -> Rows<'a> {
+    let end = table.rows.len();
+    if !split || end < 2 {
+        return range(table, 0, end).rows;
+    }
+    let cut = end / 2;
+    let (left, right) = par {
+        range(table, 0, cut),
+        range(table, cut, end),
+    };
+    merge(left, right)
+}

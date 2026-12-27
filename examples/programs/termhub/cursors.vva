@@ -1,0 +1,94 @@
+// Each reader consumes its own sequence space. A reader's threshold owns
+// the predicate capture. A missed frame may or may not have passed it.
+use super::{history::History, membership::{self, Book, Key}, segment, sinks::Records};
+
+struct Cursor {
+    label: String,
+    key: Key,
+    after: usize,
+    minimum: u32,
+    accepts: Box<dyn Fn(u32) -> bool>,
+}
+
+pub struct Readers {
+    cursors: Vec<Cursor>,
+}
+
+pub fn readers() -> Readers { Readers { cursors: Vec::new() } }
+
+impl Readers {
+    pub fn add(&mut self, label: &str, key: Key, after: usize, minimum: u32) -> Option<()> {
+        if !membership::valid(label) || self.cursors.len() == 16 { return None; }
+        for cursor in &self.cursors {
+            if cursor.label.as_str() == label { return None; }
+        }
+        self.cursors.push(Cursor { label: label.to_string(), key, after, minimum,
+            accepts: Box::new(move |count| count >= minimum) });
+        Some(())
+    }
+
+    pub fn remove(&mut self, label: &str) -> Option<()> {
+        for i in 0..self.cursors.len() {
+            if self.cursors[i].label.as_str() == label {
+                self.cursors.remove(i);
+                return Some(());
+            }
+        }
+        None
+    }
+
+    pub fn retire(&mut self, key: Key) {
+        let mut i = 0;
+        while i < self.cursors.len() {
+            if self.cursors[i].key == key { self.cursors.remove(i); }
+            else { i += 1; }
+        }
+    }
+
+    pub fn next(&mut self, label: &str, book: &Book, logs: &[History], out: &mut Records) -> Option<()> {
+        for cursor in &mut self.cursors {
+            if cursor.label.as_str() != label { continue; }
+            let session = book.session(cursor.key);
+            let log = &logs[session.slot];
+            let omitted = log.count - log.entries.len() - log.cold.len();
+            if cursor.after < omitted {
+                out.write(format!("gap {} frame {} {}\n", session.name, cursor.after+1, omitted).as_bytes());
+                cursor.after = omitted;
+            }
+            while cursor.after < log.count {
+                cursor.after += 1;
+                let (generation, frame) = log.retained(cursor.after)?;
+                if (cursor.accepts)(frame.consumed) {
+                    super::history::emit(&session.name, generation, cursor.after, frame, out);
+                    break;
+                }
+            }
+            out.write(format!("cursor {} {} {}\n", label, session.name, cursor.after).as_bytes());
+            return Some(());
+        }
+        None
+    }
+
+    pub fn save(&self, book: &Book, w: &mut segment::Writer) {
+        w.number(self.cursors.len());
+        for c in &self.cursors {
+            w.string(&c.label);
+            w.number(book.session(c.key).slot);
+            w.number(c.after);
+            w.number(c.minimum as usize);
+        }
+    }
+
+    pub fn load(&mut self, book: &Book, logs: &[History], r: &mut segment::Reader) -> Option<()> {
+        let size = r.limited(16)?;
+        for _ in 0..size {
+            let label = r.string(24)?;
+            let i = r.limited(7)?;
+            let key = book.at(i)?;
+            let after = r.limited(logs[i].count)?;
+            let minimum = r.limited(u32::MAX as usize)? as u32;
+            self.add(&label, key, after, minimum)?;
+        }
+        Some(())
+    }
+}

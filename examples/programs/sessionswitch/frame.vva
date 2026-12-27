@@ -1,0 +1,81 @@
+use super::packet::{word, Packet, Failure, Fault, EXIT};
+
+const PREFIX: usize = 12;
+const LIMIT: u64 = 131072;
+
+pub struct Snapshot {
+    pub consumed: u32,
+    pub text: String,
+}
+
+pub trait Inspect {
+    fn last(&self) -> Option<&Snapshot>;
+}
+
+pub enum Event {
+    Pending(usize),
+    Published,
+    Exit(u32),
+}
+
+// A frame starts at the first byte after the previous complete frame.
+// Offsets here count content only, relative to that start.
+pub struct Decoder {
+    pending: Vec<u8>,
+    pub complete: Option<Snapshot>,
+}
+
+pub fn new() -> Decoder {
+    Decoder { pending: Vec::new(), complete: None }
+}
+
+impl Decoder {
+    pub fn buffered(&self) -> usize {
+        self.pending.len()
+    }
+
+    #[authority()]
+    pub fn accept(&mut self, packet: &Packet) -> Result<Event, Failure> {
+        if packet.kind == EXIT {
+            return Ok(Event::Exit(word(&packet.body)));
+        }
+
+        // Fill even a fragmented prefix before trusting the 64-bit length.
+        let mut pos = 0usize;
+        while self.pending.len() < PREFIX && pos < packet.body.len() {
+            self.pending.push(packet.body[pos]);
+            pos += 1;
+        }
+        if self.pending.len() < PREFIX {
+            return Ok(Event::Pending(self.pending.len()));
+        }
+
+        let size = length(&self.pending);
+        if size > LIMIT {
+            return Err(Failure { fault: Fault::FrameSize, offset: 4 });
+        }
+        let end = PREFIX + size as usize;
+        if packet.body.len() - pos > end - self.pending.len() {
+            return Err(Failure { fault: Fault::FrameTail, offset: end });
+        }
+        self.pending.extend_from_slice(&packet.body[pos..]);
+        if self.pending.len() < end {
+            return Ok(Event::Pending(self.pending.len()));
+        }
+
+        let text = match std::str::from_utf8(&self.pending[PREFIX..]) {
+            Ok(s) => s.to_string(),
+            Err(e) => return Err(Failure { fault: Fault::Utf8, offset: PREFIX + e.valid_up_to() }),
+        };
+        self.complete = Some(Snapshot { consumed: word(&self.pending), text });
+        self.pending.clear();
+        Ok(Event::Published)
+    }
+}
+
+fn length(prefix: &[u8]) -> u64 {
+    u64::from_le_bytes([
+        prefix[4], prefix[5], prefix[6], prefix[7],
+        prefix[8], prefix[9], prefix[10], prefix[11],
+    ])
+}

@@ -1,0 +1,92 @@
+// Project Nayuki's qrcodegen.c, see LICENSE.nayuki. Rows are L, M, Q, H.
+// Column zero is unused.
+
+static DEGREE: [[u8; 41]; 4] = [
+    [0,  7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+    [0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    [0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+];
+
+static BLOCKS: [[u8; 41]; 4] = [
+    [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4,  4,  4,  4,  4,  6,  6,  6,  6,  7,  8,  8,  9,  9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
+    [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5,  5,  8,  9,  9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+    [0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8,  8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],
+    [0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81],
+];
+
+pub fn raw_modules(v: usize) -> usize {
+    let mut n = (16 * v + 128) * v + 64;
+    if v >= 2 {
+        let count = v / 7 + 2;
+        n -= (25 * count - 10) * count - 55;
+        if v >= 7 { n -= 36; }
+    }
+    n
+}
+
+pub fn capacity(v: usize, level: usize) -> usize {
+    raw_modules(v) / 8 - (DEGREE[level][v] as usize) * (BLOCKS[level][v] as usize)
+}
+
+// Multiply modulo x^8 + x^4 + x^3 + x^2 + 1.
+fn multiply(x: u8, y: u8) -> u8 {
+    let mut z = 0u8;
+    for i in 0..8 {
+        z = (z << 1) ^ ((z >> 7) * 0x1d);
+        z ^= ((y >> (7 - i)) & 1) * x;
+    }
+    z
+}
+
+// Coefficients in descending order, with the leading one implicit.
+pub fn divisor(poly: &mut [u8]) {
+    let degree = poly.len();
+    for i in 0..degree { poly[i] = 0; }
+    poly[degree - 1] = 1;
+    let mut root = 1u8;
+    for _i in 0..degree {
+        for j in 0..degree {
+            let next = if j + 1 < degree { poly[j + 1] } else { 0 };
+            poly[j] = multiply(poly[j], root) ^ next;
+        }
+        root = multiply(root, 2);
+    }
+}
+
+fn remainder(data: &[u8], poly: &[u8], result: &mut [u8]) {
+    let degree = poly.len();
+    for i in 0..degree { result[i] = 0; }
+    for i in 0..data.len() {
+        let factor = data[i] ^ result[0];
+        for j in 0..degree {
+            let next = if j + 1 < degree { result[j + 1] } else { 0 };
+            result[j] = next ^ multiply(poly[j], factor);
+        }
+    }
+}
+
+// Use the tail of the input buffer for each block's remainder.
+pub fn interleave(input: &mut [u8], result: &mut [u8], v: usize, level: usize) {
+    let blocks = BLOCKS[level][v] as usize;
+    let degree = DEGREE[level][v] as usize;
+    let total = raw_modules(v) / 8;
+    let size = capacity(v, level);
+    let short = total / blocks - degree;
+    let num_short = blocks - total % blocks;
+    let mut poly = [0u8; 30];
+    divisor(&mut poly[..degree]);
+    let (data, ecc) = input.split_at_mut(size);
+    let mut pos = 0usize;
+    for i in 0..blocks {
+        let count = if i < num_short { short } else { short + 1 };
+        remainder(&data[pos..pos + count], &poly[..degree], ecc);
+        for j in 0..count {
+            let mut k = i + j * blocks;
+            if j == short { k -= num_short; }
+            result[k] = data[pos + j];
+        }
+        for j in 0..degree { result[size + i + j * blocks] = ecc[j]; }
+        pos += count;
+    }
+}

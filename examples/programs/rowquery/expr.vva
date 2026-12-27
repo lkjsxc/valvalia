@@ -1,0 +1,74 @@
+use crate::parse::{TEST, IS_NULL, PRESENT, NOT, AND, OR};
+use crate::value::{self, Cell, NULL};
+
+pub const LITERAL: usize = 64;
+
+pub struct Operand {
+    pub slot: usize,
+    pub kind: u8,
+    pub literal: Cell,
+}
+
+pub struct Instruction {
+    pub action: u8,
+    pub left: Operand,
+    pub right: Operand,
+    pub accept: Box<dyn Fn(i32) -> bool>,
+}
+
+// Capture only the range of orderings accepted by this comparison.
+// A bit for each of less, equal, greater also covers inequality.
+pub fn mask(symbol: &str) -> u8 {
+    match symbol {
+        "<" => 1,
+        "=" => 2,
+        "<=" => 3,
+        ">" => 4,
+        ">=" => 6,
+        _ => 5,
+    }
+}
+
+fn read<'a>(arg: &'a Operand, row: &[&'a Cell], params: &'a [Cell]) -> &'a Cell {
+    if arg.slot == LITERAL { return &arg.literal; }
+    if arg.slot >= crate::parameter::FIRST { return &params[arg.slot - crate::parameter::FIRST]; }
+    row[arg.slot]
+}
+
+// FALSE < UNKNOWN < TRUE. SQL AND/OR are min/max in this order.
+const NO: u8 = 0;
+const UNKNOWN: u8 = 1;
+const YES: u8 = 2;
+
+fn truth(b: bool) -> u8 {
+    if b { YES } else { NO }
+}
+
+fn test(inst: &Instruction, row: &[&Cell], params: &[Cell]) -> u8 {
+    let a = read(&inst.left, row, params);
+    if inst.action == IS_NULL { return truth(a.kind == NULL); }
+    if inst.action == PRESENT { return truth(a.kind != NULL); }
+    let b = read(&inst.right, row, params);
+    if a.kind == NULL || b.kind == NULL { return UNKNOWN; }
+    truth((inst.accept)(value::compare(a, b)))
+}
+
+pub fn keep(code: &[Instruction], row: &[&Cell], params: &[Cell]) -> bool {
+    if code.is_empty() { return true; }
+    let mut stack: Vec<u8> = Vec::new();
+    for inst in code {
+        let action = inst.action;
+        if action == TEST || action == IS_NULL || action == PRESENT {
+            stack.push(test(inst, row, params));
+        } else if action == NOT {
+            let a = stack.pop().unwrap();
+            stack.push(YES - a);
+        } else {
+            let b = stack.pop().unwrap();
+            let a = stack.pop().unwrap();
+            if action == AND { stack.push(a.min(b)); }
+            if action == OR { stack.push(a.max(b)); }
+        }
+    }
+    stack[0] == YES
+}

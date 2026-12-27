@@ -1,0 +1,78 @@
+//! Exact comparison of two offline dispatch tables.
+mod policy;
+mod dispatch;
+mod parse;
+mod count;
+mod search;
+mod report;
+
+use parse::Error;
+
+fn compare(line: &str) -> Result<String, Error> {
+    let pair = parse::pair(line)?;
+    let workers = pair.workers.len();
+    let labels = pair.labels.len();
+    let attempts = pair.attempts;
+    let policy = &pair.policy;
+    let (left, right) = par {
+        count::run(&pair.left, policy, workers, attempts),
+        count::run(&pair.right, policy, workers, attempts)
+    };
+    let a = left?;
+    let b = right?;
+    let selected = if pair.search_right { &pair.right } else { &pair.left };
+    let witness = search::smallest(selected, labels, workers, attempts)?;
+    Ok(report::encode(&pair, &a, &b, witness))
+}
+
+const MAX_BYTES: usize = 65536;
+
+fn read_batch(input: &mut Stdin) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let size = match input.read(&mut buffer) {
+            Ok(size) => size,
+            Err(_) => return Err(String::from("Read")),
+        };
+        if size == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() + size > MAX_BYTES {
+            return Err(String::from("Limit"));
+        }
+        bytes.extend_from_slice(&buffer[..size]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = match read_batch(&mut input) {
+        Ok(bytes) => bytes,
+        Err(kind) => {
+            out.write(format!("error {}\n.\n", kind).as_bytes());
+            return;
+        }
+    };
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            out.write(b"error Encoding\n.\n");
+            return;
+        }
+    };
+    let mut seen = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        seen = true;
+        match compare(line) {
+            Ok(result) => out.write(result.as_bytes()),
+            Err(kind) => out.write(format!("error {:?}\n", kind).as_bytes()),
+        }
+        out.write(b".\n");
+    }
+    if !seen {
+        out.write(b"error Empty\n.\n");
+    }
+}

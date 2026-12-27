@@ -1,0 +1,27 @@
+//! Allocate membership words only for blocks touched by a traversal.
+use std::collections::HashMap;
+
+pub struct Marks {
+    words: HashMap<usize, u64>,
+}
+
+pub fn empty() -> Marks {
+    Marks { words: HashMap::new() }
+}
+
+impl Marks {
+    pub fn contains(&self, id: usize) -> bool {
+        match self.words.get(&(id / 64)) {
+            Some(word) => *word & (1u64 << (id % 64)) != 0,
+            None => false,
+        }
+    }
+
+    pub fn add(&mut self, id: usize) -> bool {
+        let mask = 1u64 << (id % 64);
+        let index = id / 64;
+        let word = self.words.get(&index).copied().unwrap_or(0);
+        self.words.insert(index, word | mask);
+        word & mask == 0
+    }
+}

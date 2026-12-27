@@ -1,0 +1,29 @@
+// check.py stages this entry next to the real registry and its dependencies.
+mod registry;
+mod graph;
+mod protocol;
+mod log;
+
+use registry::Registry;
+use graph::Graph;
+
+pub fn main(mut out: Stdout) {
+    let mut graph = Graph::new();
+    graph.declare("A 1").unwrap();
+    let mut current = Registry::new(1);
+    let mut scratch = Registry::new(1);
+    current.start(&graph, 0, 17, false).unwrap();
+    scratch.start(&graph, 0, 29, false).unwrap();
+    current.exit(0, 17, 1, 1);
+    scratch.exit(0, 29, 1, 1);
+    let ticket = current.candidate(0).unwrap();
+    let attempt = current.resolve(ticket).unwrap();
+    out.write(format!("{}\n", attempt.id).as_bytes());
+    current.start(&graph, 0, 18, true).unwrap();
+    assert!(current.resolve(ticket).is_none());
+    assert!(current.candidate(0).is_none());
+    current.exit(0, 18, 3, 2);
+    let replacement = current.candidate(0).unwrap();
+    assert_eq!(replacement.index(), ticket.index());
+    assert_ne!(replacement.generation(), ticket.generation());
+}

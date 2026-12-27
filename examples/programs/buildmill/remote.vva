@@ -1,0 +1,201 @@
+use crate::error::{Fault, fault};
+use crate::local::{Executor, Local};
+use crate::{dispatch, frame, verify};
+
+use crate::dispatch::Pending;
+
+struct Session {
+    child: Worker,
+    deadline: usize,
+    completed: usize,
+    lost: bool,
+    buffer: [u8; frame::CAPACITY],
+}
+
+pub struct Remote {
+    pub clock: Clock,
+    first: Session,
+    second: Session,
+}
+
+fn now(clock: &mut Clock) -> Result<usize, Fault> {
+    clock.nanoseconds().map_err(|_| fault("clock", 0))
+}
+
+fn start(image: &mut Image, deadline: usize) -> Result<Session, Fault> {
+    let child = image.spawn(deadline).map_err(|_| fault("spawn", 0))?;
+    Ok(Session { child, deadline, completed: 0, lost: false, buffer: [0u8; frame::CAPACITY] })
+}
+
+pub fn attach(image: &mut Image, mut clock: Clock) -> Result<Remote, Fault> {
+    let deadline = now(&mut clock)?.checked_add(60_000_000_000usize)
+        .ok_or(fault("clock", 0))?;
+    let first = start(image, deadline)?;
+    let second = start(image, deadline)?;
+    Ok(Remote { clock, first, second })
+}
+
+fn transport(errno: i64, sequence: usize) -> Fault {
+    if errno == 110 { return fault("deadline", sequence); }
+    fault("channel", sequence)
+}
+
+fn lost(problem: &Fault) -> bool {
+    problem.op == "early-exit" || problem.op == "channel"
+}
+
+impl Session {
+    fn timely(&self, clock: &mut Clock, sequence: usize) -> Result<(), Fault> {
+        if now(clock)? >= self.deadline { return Err(fault("deadline", sequence)); }
+        Ok(())
+    }
+
+    fn send(&mut self, clock: &mut Clock, sequence: usize, bytes: &[u8]) -> Result<(), Fault> {
+        self.timely(clock, sequence)?;
+        let sent = self.child.send(bytes, self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if sent != bytes.len() { return Err(fault("short-send", sequence)); }
+        Ok(())
+    }
+
+    fn receive(&mut self, clock: &mut Clock, sequence: usize) -> Result<usize, Fault> {
+        let n = self.child.receive(&mut self.buffer, self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if n == 0 { return Err(fault("early-exit", sequence)); }
+        self.timely(clock, sequence)?;
+        Ok(n)
+    }
+
+    fn submit(&mut self, clock: &mut Clock, job: &Local, attempt: u8) -> Result<Pending, Fault> {
+        let pending = dispatch::request(job, self.completed + 1, attempt);
+        self.send(clock, pending.sequence, &pending.message)?;
+        Ok(pending)
+    }
+
+    fn collect(&mut self, clock: &mut Clock, job: &Local,
+               pending: &Pending) -> Result<Vec<u8>, Fault> {
+        let n = self.receive(clock, pending.sequence)?;
+        let bytes = dispatch::accept(job, pending, &self.buffer[..n])?;
+        self.completed = pending.sequence;
+        Ok(bytes)
+    }
+
+    fn single(&mut self, clock: &mut Clock, job: &Local, attempt: u8) -> Result<Vec<u8>, Fault> {
+        let pending = self.submit(clock, job, attempt)?;
+        let bytes = self.collect(clock, job, &pending)?;
+        verify::check(job, &bytes)?;
+        Ok(bytes)
+    }
+
+    // The OS status records traps and signals. The entry's i64 return
+    // value travels separately on descriptor 3, including a normal failure.
+    fn result(&mut self, sequence: usize) -> Result<(), Fault> {
+        let mut result = self.child.result().map_err(|_| fault("worker-result", sequence))?;
+        let mut bytes = [0u8; 9];
+        let mut used = 0usize;
+        while used < bytes.len() {
+            let n = result.read(&mut bytes[used..])
+                .map_err(|_| fault("worker-result", sequence))?;
+            if n == 0 { break; }
+            used += n;
+        }
+        if used != 8 || bytes[..8] != 0i64.to_le_bytes()[..] {
+            return Err(fault("worker-result", sequence));
+        }
+        Ok(())
+    }
+
+    // Used on any error before normal shutdown. Terminate also reaps a
+    // previously exited child. Dropping the attached handle is the backstop.
+    pub fn abort(&mut self) {
+        if !self.lost { let _ = self.child.terminate(); }
+        self.lost = true;
+    }
+
+    fn finish(&mut self, clock: &mut Clock) -> Result<(), Fault> {
+        if self.lost { return Ok(()); }
+        let sequence = self.completed + 1;
+        let stop = frame::encode(frame::STOP, sequence, b"");
+        self.send(clock, sequence, &stop)?;
+        let n = self.receive(clock, sequence)?;
+        let ack = frame::decode(&self.buffer[..n], sequence)?;
+        if ack.tag != frame::FINISHED || !ack.payload.is_empty() {
+            return Err(fault("shutdown", sequence));
+        }
+        let trailing = self.child.receive(&mut self.buffer, self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if trailing != 0 { return Err(fault("trailing", sequence)); }
+        let status = self.child.wait(self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if status != 0 { return Err(fault("worker-status", sequence)); }
+        self.result(sequence)?;
+        self.timely(clock, sequence)
+    }
+}
+
+impl Remote {
+    pub fn abort(&mut self) {
+        self.first.abort();
+        self.second.abort();
+    }
+}
+
+impl Executor for Remote {
+    fn run(&mut self, job: &Local) -> Result<Vec<u8>, Fault> {
+        if self.first.lost { return self.second.single(&mut self.clock, job, 1); }
+        match self.first.single(&mut self.clock, job, 1) {
+            Err(problem) if lost(&problem) && !self.second.lost => {
+                self.first.abort();
+                self.second.single(&mut self.clock, job, 2)
+            }
+            result => result,
+        }
+    }
+
+    fn pair(&mut self, first: &Local, second: &Local) -> Result<(Vec<u8>, Vec<u8>), Fault> {
+        if self.first.lost || self.second.lost {
+            return Ok((self.run(first)?, self.run(second)?));
+        }
+        let a = self.first.submit(&mut self.clock, first, 1)?;
+        let left_view = a.frozen()?;
+        let b = self.second.submit(&mut self.clock, second, 1)?;
+        let right_view = b.frozen()?;
+        // Both packets are outstanding. Drain in the opposite order, then
+        // resolve transport losses only after the surviving slot is free.
+        let right = self.second.collect(&mut self.clock, second, &b);
+        let left = self.first.collect(&mut self.clock, first, &a);
+        match (left, right) {
+            (Ok(x), Ok(y)) => {
+                let mut left_size = 0usize;
+                let mut right_size = 0usize;
+                let (one, two) = par {
+                    verify::inspect(&left_view, &x, &mut left_size),
+                    verify::inspect(&right_view, &y, &mut right_size)
+                };
+                one?;
+                two?;
+                if left_size != x.len() || right_size != y.len() {
+                    return Err(fault("verification", 0));
+                }
+                Ok((x, y))
+            }
+            (Err(problem), Ok(y)) if lost(&problem) => {
+                verify::check(second, &y)?;
+                self.first.abort();
+                Ok((self.second.single(&mut self.clock, first, 2)?, y))
+            }
+            (Ok(x), Err(problem)) if lost(&problem) => {
+                verify::check(first, &x)?;
+                self.second.abort();
+                Ok((x, self.first.single(&mut self.clock, second, 2)?))
+            }
+            (Err(problem), _) => Err(problem),
+            (_, Err(problem)) => Err(problem),
+        }
+    }
+
+    fn finish(&mut self) -> Result<(), Fault> {
+        self.first.finish(&mut self.clock)?;
+        self.second.finish(&mut self.clock)
+    }
+}

@@ -1,0 +1,49 @@
+use crate::table::{Call, Trip, Table};
+use crate::minute::{Fault, Minute};
+
+#[derive(Clone, Copy)]
+pub struct Query {
+    pub start: usize,
+    pub end: usize,
+    pub ready: Minute,
+}
+
+pub enum Command {
+    Ask(Query),
+    Edit(usize, Option<Minute>),
+}
+
+pub fn define(table: &mut Table, fields: &[&str]) -> Result<(), Fault> {
+    if fields[0] == "stop" && fields.len() == 3 {
+        return table.add_stop(fields[1], Minute::parse(fields[2])?);
+    }
+    if fields[0] != "trip" || fields.len() < 5 || (fields.len() - 2) % 3 != 0 {
+        return Err(Fault::Syntax);
+    }
+    let mut trip = Trip { name: String::from(fields[1]), calls: Vec::new() };
+    for call in fields[2..].chunks_exact(3) {
+        trip.append(Call {
+            stop: table.stop_id(call[0])?,
+            arrival: Minute::parse(call[1])?,
+            departure: Minute::parse(call[2])?,
+        })?;
+    }
+    table.add_trip(trip)
+}
+
+pub fn command(table: &Table, fields: &[&str]) -> Result<Command, Fault> {
+    if fields[0] == "query" && fields.len() == 4 {
+        return Ok(Command::Ask(Query {
+            start: table.stop_id(fields[1])?,
+            end: table.stop_id(fields[2])?,
+            ready: Minute::parse(fields[3])?,
+        }));
+    }
+    if fields[0] == "delay" && fields.len() == 3 {
+        return Ok(Command::Edit(table.trip_id(fields[1])?, Some(Minute::parse(fields[2])?)));
+    }
+    if fields[0] == "cancel" && fields.len() == 2 {
+        return Ok(Command::Edit(table.trip_id(fields[1])?, None));
+    }
+    Err(Fault::Syntax)
+}

@@ -1,0 +1,2 @@
+# A trailing space is the payload of a real terminal cell.
+fixtures/* -text whitespace=-blank-at-eol

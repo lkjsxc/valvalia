@@ -1,0 +1,43 @@
+//! All policy inputs are public. State numbers can encode a bounded history.
+//! A miss has no offer and therefore no acceptance bit.
+
+#[derive(Clone, Copy)]
+pub struct Decision {
+    pub accept: bool,
+    pub next: usize,
+}
+
+pub trait Policy {
+    fn states(&self) -> usize;
+    fn start(&self) -> usize;
+    fn miss(&self, state: usize) -> usize;
+    fn offer(&self, state: usize, label: usize) -> Decision;
+}
+
+pub struct State {
+    pub miss: usize,
+    pub offers: Vec<Decision>,
+}
+
+pub struct Machine {
+    pub initial: usize,
+    pub transitions: Vec<State>,
+}
+
+impl Policy for Machine {
+    fn states(&self) -> usize {
+        self.transitions.len()
+    }
+
+    fn start(&self) -> usize {
+        self.initial
+    }
+
+    fn miss(&self, state: usize) -> usize {
+        self.transitions[state].miss
+    }
+
+    fn offer(&self, state: usize, label: usize) -> Decision {
+        self.transitions[state].offers[label]
+    }
+}

@@ -1,0 +1,78 @@
+// Never journal an input packet. Only a worker-independent serial and
+// explicit controller acknowledgements survive process replacement.
+use super::{queue, segment, sinks::Records};
+
+pub struct Recovery {
+    pub epoch: usize,
+    pub prior: usize,
+    pub high: [usize; 8],
+    ack: Vec<usize>,
+    abandoned: Vec<usize>,
+}
+
+pub fn initial() -> Recovery {
+    Recovery { epoch: 0, prior: 0, high: [0; 8], ack: Vec::new(), abandoned: Vec::new() }
+}
+
+impl Recovery {
+    pub fn confirm(&mut self, outputs: &[queue::Output], id: usize) -> Option<()> {
+        for output in outputs {
+            if output.completed(id) {
+                if !self.ack.contains(&id) {
+                    if self.ack.len() == 64 {
+                        let mut oldest = 0usize;
+                        for i in 1..64 {
+                            if self.ack[i] < self.ack[oldest] { oldest = i; }
+                        }
+                        if id < self.ack[oldest] { return None; }
+                        self.ack.remove(oldest);
+                    }
+                    self.ack.push(id);
+                }
+                return Some(());
+            }
+        }
+        None
+    }
+
+    pub fn report(&self, id: usize, out: &mut Records) -> Option<()> {
+        if id == 0 || id > self.prior { return None; }
+        let state = if self.ack.contains(&id) { "acknowledged" }
+            else if self.abandoned.contains(&id) { "abandoned" }
+            else if self.prior - id >= 64 { "expired" }
+            else { "lost" };
+        out.write(format!("prior {} {}\n", id, state).as_bytes());
+        Some(())
+    }
+
+    pub fn save(&self, deferred: &queue::Deferred, outputs: &[queue::Output],
+                w: &mut segment::Writer) {
+        w.number(self.epoch);
+        for i in 0..8 { w.number(self.high[i]); }
+        let last = deferred.serial;
+        w.number(last);
+        let keep = last.min(64);
+        for i in 0..keep {
+            let id = last - i;
+            let mut pending = deferred.waiting(id) || self.abandoned.contains(&id);
+            for output in outputs {
+                if output.waiting(id) { pending = true; }
+            }
+            w.number(if pending { 2 } else if self.ack.contains(&id) { 1 } else { 0 });
+        }
+    }
+
+    pub fn load(&mut self, r: &mut segment::Reader) -> Option<()> {
+        self.epoch = r.number()?;
+        for i in 0..8 { self.high[i] = r.limited((usize::MAX - 8) / 8)?; }
+        self.prior = r.number()?;
+        for i in 0..self.prior.min(64) {
+            match r.limited(2)? {
+                1 => self.ack.push(self.prior - i),
+                2 => self.abandoned.push(self.prior - i),
+                _ => {}
+            }
+        }
+        Some(())
+    }
+}

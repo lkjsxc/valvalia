@@ -1,0 +1,12 @@
+count
+B22
+hint
+undo
+hint
+B12
+B23
+B31
+C21
+C32
+travel C2 BAC
+count

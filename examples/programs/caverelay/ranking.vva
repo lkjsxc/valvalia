@@ -1,0 +1,94 @@
+// A candidate can outlive its branch and temporary iterators. Its only
+// references point to immutable mission tiles.
+use crate::search::{Branch, Candidate, Search, Row};
+use crate::scoring::{grade, Judge};
+use crate::model::Mission;
+
+fn prefer<'a>(
+    judge: &Judge,
+    best: Option<Candidate<'a>>,
+    candidate: Candidate<'a>,
+) -> Option<Candidate<'a>> {
+    if let Some(old) = best {
+        if !(judge.better)(candidate.outcome, old.outcome) {
+            return Some(old);
+        }
+    }
+    Some(candidate)
+}
+
+// Retain the best continuation of each opening pair. Even after discarding
+// the whole search tree, the caller can explain the borrowed witnesses.
+pub struct Choice<'a> {
+    pub best: Candidate<'a>,
+    pub ties: usize,
+    pub outcomes: [usize; 5],
+}
+
+fn summarize<'a>(
+    m: &Mission,
+    judge: &Judge,
+    leaves: &Row<'a>,
+    target: usize,
+) -> Choice<'a> {
+    let mut outcomes = [0usize; 5];
+    for leaf in leaves.values() {
+        outcomes[leaf.outcome.status] += 1;
+    }
+    // The slice written by the worker prunes only strictly inferior leaves.
+    // Keep all ties until the captured comparator has seen them.
+    let cargo = m.cargo;
+    let limit = m.limit;
+    let contenders = leaves.values()
+        .filter(|c| grade(cargo, limit, c.outcome) == target)
+        .copied();
+    let mut best = None;
+    let mut ties = 0;
+    for candidate in contenders {
+        ties += 1;
+        best = prefer(judge, best, candidate);
+    }
+    Choice { best: best.unwrap(), ties, outcomes }
+}
+
+fn collect<'a>(
+    m: &Mission,
+    judge: &Judge,
+    branch: &Branch<'a>,
+    scores: &[usize],
+    choices: &mut Vec<Choice<'a>>,
+) {
+    for (row, leaves) in &branch.rows {
+        choices.push(summarize(m, judge, leaves, scores[*row]));
+    }
+}
+
+pub struct Ranking<'a> {
+    pub choices: Vec<Choice<'a>>,
+    pub winner: Candidate<'a>,
+    pub nodes: usize,
+    pub leaves: usize,
+}
+
+pub fn rank<'a>(
+    m: &Mission,
+    judge: &Judge,
+    search: &Search<'a>,
+) -> Ranking<'a> {
+    let mut choices = Vec::new();
+    collect(m, judge, &search.left, &search.scores[..search.split], &mut choices);
+    collect(m, judge, &search.right, &search.scores[search.split..], &mut choices);
+    // A legal opening may have no continuation compatible with the
+    // remaining fixed orders. Such a row has no best leaf.
+    assert!(choices.len() == search.scores.iter().filter(|score| **score > 0).count());
+    let mut best = None;
+    for choice in &choices {
+        best = prefer(judge, best, choice.best);
+    }
+    Ranking {
+        choices,
+        winner: best.unwrap(),
+        nodes: search.left.nodes + search.right.nodes,
+        leaves: search.left.leaves + search.right.leaves,
+    }
+}

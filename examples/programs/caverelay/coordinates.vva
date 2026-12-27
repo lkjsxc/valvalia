@@ -1,0 +1,12 @@
+use crate::model::Mission;
+
+pub fn neighbor(m: &Mission, at: usize, direction: usize) -> Option<usize> {
+    let w = m.width;
+    match direction {
+        1 if at >= w => Some(at - w),
+        2 if at % w + 1 < w => Some(at + 1),
+        3 if at + w < m.tiles.len() => Some(at + w),
+        4 if at % w > 0 => Some(at - 1),
+        _ => None,
+    }
+}

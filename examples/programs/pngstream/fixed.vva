@@ -1,0 +1,184 @@
+//! One final fixed-Huffman block. Limit each search to the nearest
+//! sixteen candidates in a chain of triples from the last 32768 bytes.
+use crate::codes::{LENGTH, DISTANCE, length_bits, distance_bits};
+use crate::{checksum, zlib};
+
+const WINDOW: usize = 32768;
+const BUCKETS: usize = 4096;
+const PROBES: usize = 16;
+const MAX_MATCH: usize = 258;
+
+struct Writer {
+    bytes: Vec<u8>,
+    pending: usize,
+    bits: usize,
+}
+
+impl Writer {
+    fn new() -> Writer {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x78\x01");
+        Writer { bytes, pending: 0, bits: 0 }
+    }
+
+    /// Block headers and the extra fields use the native DEFLATE bit
+    /// packing order. At most seven bits remain after a call.
+    fn put(&mut self, value: usize, count: usize) {
+        self.pending |= value << self.bits;
+        self.bits += count;
+        while self.bits >= 8 {
+            self.bytes.push((self.pending & 255) as u8);
+            self.pending >>= 8;
+            self.bits -= 8;
+        }
+    }
+
+    /// Canonical Huffman codes start with their most significant bit.
+    fn reverse(&mut self, value: usize, count: usize) {
+        let mut reversed = 0;
+        for n in 0..count {
+            reversed = (reversed << 1) | ((value >> n) & 1);
+        }
+        self.put(reversed, count);
+    }
+
+    fn symbol(&mut self, value: usize) {
+        if value <= 143 {
+            self.reverse(48 + value, 8);
+        } else if value <= 255 {
+            self.reverse(400 + value - 144, 9);
+        } else if value <= 279 {
+            self.reverse(value - 256, 7);
+        } else {
+            self.reverse(192 + value - 280, 8);
+        }
+    }
+
+    fn reference(&mut self, length: usize, distance: usize) {
+        let l = interval(&LENGTH, length);
+        self.symbol(257 + l);
+        self.put(length - LENGTH[l], length_bits(l));
+        let d = interval(&DISTANCE, distance);
+        self.reverse(d, 5);
+        self.put(distance - DISTANCE[d], distance_bits(d));
+    }
+
+    fn finish(mut self, rows: &[u8]) -> Vec<u8> {
+        self.symbol(256);
+        if self.bits != 0 {
+            self.bytes.push(self.pending as u8);
+        }
+        self.bytes.extend_from_slice(&checksum::adler(rows).to_be_bytes());
+        self.bytes
+    }
+}
+
+fn interval(bases: &[usize], value: usize) -> usize {
+    let mut i = 0;
+    while i + 1 < bases.len() && bases[i + 1] <= value {
+        i += 1;
+    }
+    i
+}
+
+struct Chain {
+    // Absolute position plus one leaves a zero sentinel. Search before
+    // insertion so the oldest legal match still owns its ring slot.
+    newest: Vec<usize>,
+    older: Vec<usize>,
+}
+
+fn bucket(bytes: &[u8], at: usize) -> usize {
+    let a = bytes[at] as usize;
+    let b = bytes[at + 1] as usize;
+    let c = bytes[at + 2] as usize;
+    (a * 251 + b * 31 + c) % BUCKETS
+}
+
+impl Chain {
+    fn insert(&mut self, rows: &[u8], at: usize) {
+        if at + 3 <= rows.len() {
+            let slot = bucket(rows, at);
+            self.older[at % WINDOW] = self.newest[slot];
+            self.newest[slot] = at + 1;
+        }
+    }
+
+    fn best(&self, rows: &[u8], at: usize) -> (usize, usize) {
+        let limit = (rows.len() - at).min(MAX_MATCH);
+        if limit < 3 {
+            return (0, 0);
+        }
+        let mut link = self.newest[bucket(rows, at)];
+        let mut longest = 2;
+        let mut distance = 0;
+        for _ in 0..PROBES {
+            if link == 0 || at + 1 - link > WINDOW {
+                break;
+            }
+            let start = link - 1;
+            // Comparing the original bytes beyond at is valid for an
+            // overlapping copy only while the repeated period matches.
+            let mut n = 0;
+            while n < limit && rows[start + n] == rows[at + n] {
+                n += 1;
+            }
+            if n > longest {
+                longest = n;
+                distance = at - start;
+                if n == limit {
+                    break;
+                }
+            }
+            link = self.older[start % WINDOW];
+        }
+        (longest, distance)
+    }
+}
+
+pub struct Encoding {
+    pub stream: Vec<u8>,
+    pub literals: usize,
+    pub matches: usize,
+    pub longest: usize,
+    pub farthest: usize,
+    pub fixed: usize,
+    pub stored: usize,
+}
+
+pub fn compress(rows: &[u8]) -> Encoding {
+    let mut chain = Chain {
+        newest: vec![0usize; BUCKETS],
+        older: vec![0usize; WINDOW.min(rows.len())],
+    };
+    let mut writer = Writer::new();
+    writer.put(3, 3);
+    let mut at = 0;
+    let mut literals = 0;
+    let mut matches = 0;
+    let mut longest = 0;
+    let mut farthest = 0;
+    while at < rows.len() {
+        let (length, distance) = chain.best(rows, at);
+        let mut used = 1;
+        if distance == 0 {
+            writer.symbol(rows[at] as usize);
+            literals += 1;
+        } else {
+            writer.reference(length, distance);
+            longest = longest.max(length);
+            farthest = farthest.max(distance);
+            matches += 1;
+            used = length;
+        }
+        for i in at..at + used {
+            chain.insert(rows, i);
+        }
+        at += used;
+    }
+    let candidate = writer.finish(rows);
+    let fixed = candidate.len();
+    let stored = zlib::stored_size(rows.len());
+    let stream = if fixed < stored { candidate } else { zlib::wrap(rows) };
+    Encoding { stream, literals, matches, longest, farthest, fixed, stored }
+}

@@ -1,0 +1,89 @@
+use crate::checksum;
+
+const BLOCK: usize = 65535;
+
+/// Each stored block starts on a byte boundary. BFINAL occupies bit zero,
+/// BTYPE and the alignment padding are zero. LEN and NLEN are little endian.
+fn stored(out: &mut Vec<u8>, data: &[u8], last: bool) {
+    let len = data.len() as u16;
+    out.push(last as u8);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(data);
+}
+
+pub fn wrap(rows: &[u8]) -> Vec<u8> {
+    // Even an empty stream would need a final block. Valid layouts have rows.
+    let mut stream = Vec::with_capacity(stored_size(rows.len()));
+    stream.extend_from_slice(&[0x78u8, 0x01u8]);
+    let mut at = 0;
+    while rows.len() - at > BLOCK {
+        stored(&mut stream, &rows[at..at + BLOCK], false);
+        at += BLOCK;
+    }
+    stored(&mut stream, &rows[at..], true);
+    stream.extend_from_slice(&checksum::adler(rows).to_be_bytes());
+    stream
+}
+
+use crate::error::{Error, fail};
+use crate::fields::be32;
+use crate::puff;
+
+fn wrapper(stream: &[u8]) -> Result<(), Error> {
+    if stream.len() < 6 {
+        return Err(fail("zlib.short", stream.len()));
+    }
+    let cmf = stream[0];
+    let flags = stream[1];
+    if cmf & 15 != 8 {
+        return Err(fail("zlib.method", 0));
+    }
+    // puff permits distances through 32 KiB and does not implement a
+    // caller-specified smaller history window. Admit only that window.
+    if cmf >> 4 != 7 {
+        return Err(fail("zlib.window", 0));
+    }
+    if u16::from_be_bytes([cmf, flags]) % 31 != 0 {
+        return Err(fail("zlib.check", 1));
+    }
+    if flags & 32 != 0 {
+        return Err(fail("zlib.dictionary", 1));
+    }
+    Ok(())
+}
+
+/// Count the final compressed byte once, including any alignment bits.
+/// Do not use a scan pass to infer an allocation size from the input.
+pub fn expand(stream: &[u8], expected: usize) -> Result<Vec<u8>, Error> {
+    wrapper(stream)?;
+    let trailer = stream.len() - 4;
+    let compressed = &stream[2..trailer];
+    let report = puff::puff(compressed, Some(expected));
+    if report.code == 1 {
+        return Err(fail("rows.excess", expected));
+    }
+    if report.code == 2 {
+        return Err(fail("deflate.short", trailer));
+    }
+    if report.code != 0 {
+        return Err(fail("deflate.invalid", 2 + report.consumed));
+    }
+    if report.consumed != compressed.len() {
+        return Err(fail("deflate.trailing", 2 + report.consumed));
+    }
+    if report.produced != expected || report.bytes.len() != expected {
+        return Err(fail("rows.short", report.produced));
+    }
+    if checksum::adler(&report.bytes) != be32(stream, trailer) {
+        return Err(fail("zlib.adler", trailer));
+    }
+    Ok(report.bytes)
+}
+
+/// Two header bytes, five bytes per block and a four-byte trailer.
+/// The final full block needs no empty successor.
+pub fn stored_size(length: usize) -> usize {
+    let blocks = if length == 0 { 1 } else { 1 + (length - 1) / BLOCK };
+    2 + 5 * blocks + length + 4
+}

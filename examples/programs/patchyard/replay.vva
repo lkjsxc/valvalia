@@ -1,0 +1,27 @@
+use crate::history::History;
+use crate::links::{Board, Yard};
+
+pub fn name(p: usize) -> char {
+    (b'A' + p as u8) as char
+}
+
+pub fn state(yard: &Yard, board: &Board) -> String {
+    let mut line = String::from("state");
+    for p in 0..yard.panels {
+        line.push(' ');
+        for c in 0..yard.width {
+            line.push((b'0' + board[p][c] as u8) as char);
+        }
+    }
+    line
+}
+
+// The saved prefix consists entirely of executable command tokens.
+pub fn save(history: &History) -> String {
+    let mut line = String::from("replay");
+    for i in 0..history.active {
+        let edit = &history.edits[i];
+        line.push_str(&format!(" {}{}{}", name(edit.panel), edit.channel + 1, edit.socket));
+    }
+    line
+}

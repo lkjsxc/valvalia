@@ -1,0 +1,48 @@
+use crate::reader::Run;
+use crate::source::{Sorted, Row, lower};
+
+// The last source is newest, including any unflushed updates. A tombstone
+// is a successful lookup. Only the query layer translates it into absence.
+pub fn get<'a>(runs: &'a [Run<'_>], key: &[u8]) -> Option<Row<'a>> {
+    for run in runs.iter().rev() {
+        let i = lower(run, key);
+        if i < run.len() && run.row(i).key == key {
+            return Some(run.row(i));
+        }
+    }
+    None
+}
+
+// Each cursor denotes the first record not yet consumed from its run.
+// At most nine heads compete. Advance *all* equal heads before yielding.
+pub struct Merge {
+    at: Vec<usize>,
+}
+
+impl Merge {
+    pub fn start(runs: &[Run<'_>], lo: &[u8]) -> Merge {
+        let mut at = Vec::new();
+        for run in runs {
+            at.push(lower(run, lo));
+        }
+        Merge { at }
+    }
+
+    pub fn next<'a>(&mut self, runs: &'a [Run<'_>]) -> Option<Row<'a>> {
+        let mut best = runs.len();
+        for i in 0..runs.len() {
+            if self.at[i] == runs[i].len() { continue; }
+            if best == runs.len() || runs[i].row(self.at[i]).key <= runs[best].row(self.at[best]).key {
+                best = i;
+            }
+        }
+        if best == runs.len() { return None; }
+        let winner = runs[best].row(self.at[best]);
+        for i in 0..runs.len() {
+            if self.at[i] < runs[i].len() && runs[i].row(self.at[i]).key == winner.key {
+                self.at[i] += 1;
+            }
+        }
+        Some(winner)
+    }
+}

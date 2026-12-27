@@ -1,0 +1,103 @@
+mod batch;
+mod claims;
+mod survey;
+mod repair;
+mod scan;
+mod recovery;
+mod snapshots;
+mod report;
+mod directory;
+mod pages;
+mod transaction;
+mod error;
+mod fields;
+mod inodes;
+mod reader;
+mod blocks;
+mod sparse;
+mod ownership;
+mod validation;
+mod layout;
+mod decode;
+mod import;
+mod publish;
+mod export;
+
+use crate::error::{Error, error, io};
+use crate::layout::{HEADER, MAX_METADATA, IMAGE};
+use crate::inodes::LIMIT;
+
+fn commands(input: &mut Stdin) -> Result<String, Error> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = io(input.read(&mut buffer), "stdin")?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > 131072 {
+            return Err(error("input-size", bytes.len()));
+        }
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(error("input-utf8", 0)),
+    }
+}
+
+fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return Err(error("syntax", 0));
+    }
+    if words[0] == "pack" && words.len() == 1 {
+        let mut catalog = inodes::empty();
+        let mut store = blocks::open(&[]);
+        import::pack(source, &mut catalog, &mut store)?;
+        publish::save(dest, &catalog, &store)?;
+        return Ok(b"ok 1\n".to_vec());
+    }
+    let mut file = io(source.open(IMAGE), "open-image")?;
+    let bytes = import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
+    if words[0] == "scan" {
+        if words.len() == 1 {
+            return recovery::inspect(&bytes, false);
+        }
+        if words.len() == 2 && words[1] == "detail" {
+            return recovery::inspect(&bytes, true);
+        }
+        return Err(error("syntax", 0));
+    }
+    if words[0] == "repair" && words.len() == 1 {
+        return recovery::repair(dest, &bytes);
+    }
+    let mut image = decode::parse(&bytes)?;
+    let mut store = blocks::open(&bytes[image.data..]);
+    if !image.intact {
+        return Err(error("metadata", 24));
+    }
+    validation::check(&image.catalog, &store)?;
+    validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "batch" {
+        return batch::read(&image.catalog, &store, text);
+    }
+    if words[0] == "edit" {
+        transaction::apply(&mut image.catalog, &mut store, text)?;
+        publish::save(dest, &image.catalog, &store)?;
+        return Ok(format!("ok {}\n", image.catalog.generation).into_bytes());
+    }
+    export::query(&image.catalog, &store, &words)
+}
+
+fn run(source: &mut ReadDirectory, dest: &mut Directory, input: &mut Stdin) -> Result<Vec<u8>, Error> {
+    let text = commands(input)?;
+    execute(source, dest, &text)
+}
+
+pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout) {
+    match run(&mut source, &mut dest, &mut input) {
+        Ok(bytes) => out.write(&bytes),
+        Err(e) => out.write(format!("error {} {} {}\n", e.code, e.position, e.line).as_bytes()),
+    }
+}

@@ -1,0 +1,266 @@
+use std::rc::Rc;
+use crate::breaks::{self, Summary};
+use crate::chunks::Store;
+use crate::views::{Reader, Span};
+
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub span: Span,
+    pub metrics: Summary,
+}
+
+pub struct Block {
+    pub before: Summary,
+    pub body: Rc<Body>,
+}
+
+pub struct Body {
+    pub items: Vec<Piece>,
+    pub metrics: Summary,
+}
+
+pub struct Index {
+    pub blocks: Vec<Block>,
+    pub total: Summary,
+    pub count: usize,
+    pub rescored: usize,
+}
+
+pub const WIDTH: usize = 16;
+
+pub fn initial(store: &Store) -> Index {
+    let mut next = Builder::new();
+    for source in 0..store.originals {
+        next.append(store, Span { source, start: 0, end: store.data[source].len() });
+    }
+    next.finish()
+}
+
+// A new root consists of immutable, shared blocks and at most one open
+// tail. Prefixes belong to the root. Editing bytes before a shared block
+// changes the prefix but leaves its relative metrics and spans intact.
+pub struct Builder {
+    blocks: Vec<Block>,
+    total: Summary,
+    count: usize,
+    tail: Vec<Piece>,
+    rescored: usize,
+}
+
+fn adjacent(a: Span, b: Span) -> bool {
+    a.source == b.source && a.end == b.start
+}
+
+impl Builder {
+    pub fn new() -> Builder {
+        Builder {
+            blocks: Vec::new(),
+            total: breaks::empty(),
+            count: 0,
+            rescored: 0,
+            tail: Vec::new(),
+        }
+    }
+
+    fn seal(&mut self, body: Rc<Body>) {
+        let before = self.total;
+        self.total = breaks::join(before, body.metrics);
+        self.count += body.items.len();
+        self.blocks.push(Block { before, body });
+    }
+
+    // Split at a width chosen by the caller. With at most 24 pieces in
+    // the open tail this copies at most one and a half blocks.
+    fn flush(&mut self, width: usize) {
+        let mut metrics = breaks::empty();
+        let mut items = Vec::with_capacity(width);
+        for piece in &self.tail[..width] {
+            metrics = breaks::join(metrics, piece.metrics);
+            items.push(*piece);
+        }
+        self.tail = self.tail[width..].to_vec();
+        self.rescored += 1;
+        self.seal(Rc::new(Body { items, metrics }));
+    }
+
+    // The previous block can be opened again to merge a contiguous span
+    // or repair a short final block. No other revision is changed.
+    fn reopen(&mut self) {
+        let block = self.blocks.pop().unwrap();
+        self.total = block.before;
+        self.count -= block.body.items.len();
+        let mut tail = block.body.items.clone();
+        tail.extend_from_slice(&self.tail);
+        self.tail = tail;
+    }
+
+    fn joins(&self, span: Span) -> bool {
+        if !self.tail.is_empty() {
+            return adjacent(self.tail[self.tail.len() - 1].span, span);
+        }
+        if self.blocks.is_empty() { return false; }
+        let previous = &self.blocks[self.blocks.len() - 1].body.items;
+        adjacent(previous[previous.len() - 1].span, span)
+    }
+
+    fn push(&mut self, piece: Piece) {
+        if self.joins(piece.span) {
+            if self.tail.is_empty() { self.reopen(); }
+            let i = self.tail.len() - 1;
+            let last = self.tail[i];
+            self.tail[i].span.end = piece.span.end;
+            self.tail[i].metrics = breaks::join(last.metrics, piece.metrics);
+            return;
+        }
+        self.tail.push(piece);
+        if self.tail.len() == WIDTH + WIDTH / 2 {
+            self.flush(WIDTH);
+        }
+    }
+
+    pub fn append(&mut self, store: &Store, span: Span) {
+        if span.start == span.end { return; }
+        // Repeated replacement strings and identical neighboring file
+        // chunks have the same relative score. Confirm all bytes first.
+        let bytes = store.lend(span);
+        if bytes.len() >= 64 && !self.tail.is_empty() {
+            let last = self.tail[self.tail.len() - 1];
+            if last.metrics.bytes == bytes.len() && store.lend(last.span) == bytes {
+                self.push(Piece { span, metrics: last.metrics });
+                return;
+            }
+        }
+        let metrics = breaks::scan(bytes);
+        self.push(Piece { span, metrics });
+    }
+
+    // Keep a full block by reference whenever the preceding open tail can
+    // stand alone. Otherwise combine its descriptors with the short tail.
+    fn share(&mut self, block: &Block) -> bool {
+        if block.body.items.len() != WIDTH { return false; }
+        if self.joins(block.body.items[0].span) { return false; }
+        let n = self.tail.len();
+        if n > 0 && n < WIDTH / 2 { return false; }
+        self.close_tail();
+        self.seal(block.body.clone());
+        true
+    }
+
+    pub fn retain(&mut self, store: &Store, old: &Index, start: usize, end: usize) {
+        if start == end { return; }
+        let first = old.block_at(start);
+        for block in &old.blocks[first..] {
+            let mut at = block.before.bytes;
+            if at >= end { return; }
+            if at >= start && at + block.body.metrics.bytes <= end && self.share(block) {
+                continue;
+            }
+            for piece in &block.body.items {
+                if at >= end { return; }
+                let next = at + piece.metrics.bytes;
+                if at >= start && next <= end {
+                    self.push(*piece);
+                } else if next > start {
+                    self.append(store, clip(*piece, at, start, end));
+                }
+                at = next;
+            }
+        }
+    }
+
+    fn close_tail(&mut self) {
+        if self.tail.is_empty() { return; }
+        if self.tail.len() < WIDTH / 2 && !self.blocks.is_empty() {
+            self.reopen();
+        }
+        let n = self.tail.len();
+        if n > WIDTH { self.flush(n / 2); }
+        let last = self.tail.len();
+        self.flush(last);
+    }
+
+    pub fn finish(mut self) -> Index {
+        self.close_tail();
+        Index { rescored: self.rescored, blocks: self.blocks, count: self.count, total: self.total }
+    }
+}
+
+fn clip(piece: Piece, at: usize, start: usize, end: usize) -> Span {
+    let span = piece.span;
+    let next = at + piece.metrics.bytes;
+    Span {
+        source: span.source,
+        start: span.start + (start.max(at) - at),
+        end: span.start + (end.min(next) - at),
+    }
+}
+
+impl Index {
+    pub fn shared_blocks(&self) -> usize {
+        let mut shared = 0;
+        for block in &self.blocks {
+            if Rc::strong_count(&block.body) > 1 { shared += 1; }
+        }
+        shared
+    }
+
+    // Last block beginning at or before the requested byte.
+    pub fn block_at(&self, offset: usize) -> usize {
+        let mut lo = 0;
+        let mut hi = self.blocks.len();
+        while hi > lo + 1 {
+            let mid = (lo + hi) / 2;
+            if self.blocks[mid].before.bytes <= offset {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    pub fn spans(&self, start: usize, end: usize) -> Vec<Span> {
+        let mut ranges = Vec::new();
+        if start >= end { return ranges; }
+        let first = self.block_at(start);
+        for block in &self.blocks[first..] {
+            let mut at = block.before.bytes;
+            for piece in &block.body.items {
+                if at >= end { return ranges; }
+                let next = at + piece.metrics.bytes;
+                if next > start {
+                    ranges.push(clip(*piece, at, start, end));
+                }
+                at = next;
+            }
+        }
+        ranges
+    }
+
+    pub fn byte(&self, store: &Store, offset: usize) -> u8 {
+        let block = &self.blocks[self.block_at(offset)];
+        let mut within = offset - block.before.bytes;
+        for piece in &block.body.items {
+            if within < piece.metrics.bytes {
+                return store.lend(piece.span)[within];
+            }
+            within -= piece.metrics.bytes;
+        }
+        panic!("missing byte")
+    }
+
+    pub fn prefix(&self, store: &Store, offset: usize) -> Summary {
+        if offset == self.total.bytes { return self.total; }
+        let block = &self.blocks[self.block_at(offset)];
+        let mut sum = block.before;
+        for piece in &block.body.items {
+            let n = offset - sum.bytes;
+            if n < piece.metrics.bytes {
+                let fragment = &store.lend(piece.span)[..n];
+                return breaks::join(sum, breaks::scan(fragment));
+            }
+            sum = breaks::join(sum, piece.metrics);
+        }
+        sum
+    }
+}

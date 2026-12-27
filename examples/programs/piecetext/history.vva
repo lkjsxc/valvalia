@@ -1,0 +1,132 @@
+use crate::anchors::{self, Selection};
+use crate::chunks::Store;
+use crate::edits::{self, Edit};
+use crate::errors::Fault;
+use crate::index::Index;
+
+use std::arena::{Arena, Handle};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Revision;
+
+pub struct Node {
+    pub parent: usize,
+    pub root: usize,
+    pub marks: Vec<Selection>,
+}
+
+// IDs are insertion order. A selection-only revision shares its parent's
+// text root. Undo and redo never move bytes or discard other branches.
+pub struct History {
+    pub roots: Vec<Index>,
+    pub arena: Arena<Node, Revision>,
+    pub nodes: Vec<Handle<Revision>>,
+    pub pins: Vec<crate::reclaim::Pin>,
+    pub limit: usize,
+    pub current: usize,
+}
+
+pub fn start(index: Index) -> History {
+    let first = Node { parent: 0, root: 0, marks: Vec::new() };
+    let mut arena: Arena<Node, Revision> = Arena::new();
+    let handle = arena.insert(first);
+    History { pins: Vec::new(), arena, roots: vec![index], nodes: vec![handle], current: 0, limit: crate::chunks::DOCUMENT }
+}
+
+impl History {
+    pub fn node(&self) -> &Node {
+        self.at(self.current)
+    }
+
+    pub fn at(&self, id: usize) -> &Node {
+        self.arena.get(&self.nodes[id]).unwrap()
+    }
+
+    pub fn set_root(&mut self, root: usize) {
+        self.arena.get_mut(&self.nodes[self.current]).unwrap().root = root;
+    }
+
+    pub fn text(&self) -> &Index {
+        &self.roots[self.node().root]
+    }
+
+    pub fn commit(&mut self, root: usize, marks: Vec<Selection>) {
+        let parent = self.current;
+        self.current = self.nodes.len();
+        let handle = self.arena.insert(Node { parent, root, marks });
+        self.nodes.push(handle);
+    }
+
+    pub fn mark(&mut self, store: &Store, words: &[&str]) -> Result<(), Fault> {
+        let next = if words[0] == "mark16" {
+            crate::integration::mark(&self.node().marks, self.text(), store, words)?
+        } else {
+            anchors::change(&self.node().marks, self.text(), store, words)?
+        };
+        let root = self.node().root;
+        self.commit(root, next);
+        Ok(())
+    }
+
+    pub fn transaction(&mut self, store: &mut Store, changes: Vec<Edit>) -> Result<(), Fault> {
+        edits::validate(self.text(), store, &changes)?;
+        if changes.is_empty() { return Ok(()); }
+        let mut size = self.text().total.bytes;
+        for edit in &changes { size = size - (edit.end - edit.start) + edit.data.len(); }
+        self.capacity(size)?;
+        self.publish(store, changes);
+        Ok(())
+    }
+
+    // Both callers validate the full edit list and resulting live size.
+    pub fn publish(&mut self, store: &mut Store, changes: Vec<Edit>) {
+        let map = anchors::shifts(&changes);
+        let next = edits::apply(self.text(), store, changes);
+        let marks = anchors::moved(&self.node().marks, &map, &next, store);
+        let root = self.roots.len();
+        self.roots.push(next);
+        self.commit(root, marks);
+    }
+
+    pub fn capacity(&self, size: usize) -> Result<(), Fault> {
+        if size > self.limit { return Err(Fault { reason: "aggregate", at: size }); }
+        Ok(())
+    }
+
+    pub fn travel(&mut self, id: usize) -> Result<(), Fault> {
+        self.capacity(self.roots[self.at(id).root].total.bytes)?;
+        self.current = id;
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> Result<(), Fault> {
+        if self.current == 0 { return Err(Fault { reason: "root", at: 0 }); }
+        self.travel(self.node().parent)
+    }
+
+    pub fn redo(&mut self, child: usize) -> Result<(), Fault> {
+        if child == 0 || !self.live(child) || self.at(child).parent != self.current {
+            return Err(Fault { reason: "child", at: child });
+        }
+        self.travel(child)
+    }
+
+    pub fn children(&self) -> Vec<usize> {
+        let mut ids = Vec::new();
+        for id in self.current + 1..self.nodes.len() {
+            if self.live(id) && self.at(id).parent == self.current { ids.push(id); }
+        }
+        ids
+    }
+
+    pub fn tree(&self) -> String {
+        let mut result = format!("{} 0", self.current);
+        for id in 1..self.nodes.len() {
+            result.push(',');
+            if !self.live(id) { result.push('-'); continue; }
+            let node = self.at(id);
+            result.push_str(&node.parent.to_string());
+        }
+        result
+    }
+}

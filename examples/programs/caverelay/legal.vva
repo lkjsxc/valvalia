@@ -1,0 +1,66 @@
+use crate::coordinates::neighbor;
+use crate::model::{Mission, Robot, State, EXIT, ORE};
+use crate::orders::{step, prop, TRANSFER, TAKE, DROP};
+use crate::power;
+use crate::reason::Failure;
+use crate::rules::{Rule, Intent};
+use crate::terrain;
+
+fn cargo(m: &Mission, s: &State, bot: Robot, order: usize) -> Result<usize, Failure> {
+    let loose = s.overlay[bot.at] & ORE != 0;
+    match order {
+        TAKE if bot.loaded => Err(Failure::Loaded),
+        TAKE if !loose => Err(Failure::NoOre),
+        DROP if !bot.loaded => Err(Failure::Empty),
+        DROP if loose && m.tiles[bot.at] != EXIT => Err(Failure::Occupied),
+        _ => Ok(bot.at),
+    }
+}
+
+fn adjacent(m: &Mission, bot: Robot, direction: usize) -> Result<usize, Failure> {
+    match neighbor(m, bot.at, direction) {
+        Some(cell) => Ok(cell),
+        None => Err(Failure::Boundary),
+    }
+}
+
+// Return the affected cell, including the prop target for stationary bots.
+// An occupied destination is legal here because the occupant may move.
+pub fn target(m: &Mission, s: &State, bot: Robot, order: usize) -> Result<usize, Failure> {
+    if (step(order) || prop(order) || order == TRANSFER) && bot.charge == 0 {
+        return Err(Failure::Exhausted);
+    }
+    if step(order) {
+        let to = adjacent(m, bot, order)?;
+        return terrain::entry(m, s, to);
+    }
+    if prop(order) {
+        let to = adjacent(m, bot, order - TRANSFER)?;
+        return terrain::brace(m, s, to);
+    }
+    if order == TRANSFER {
+        let other = if bot.at == s.a.at { s.b } else { s.a };
+        return power::connection(m, bot, other);
+    }
+    cargo(m, s, bot, order)
+}
+
+pub struct First;
+pub struct Second;
+
+fn intent<'a>(m: &'a Mission, s: &State, bot: Robot, order: usize) -> Option<Intent<'a>> {
+    let cell = target(m, s, bot, order).ok()?;
+    Some(Intent { order, cell, tile: &m.tiles[cell] })
+}
+
+impl<'a> Rule<'a> for First {
+    fn propose(m: &'a Mission, s: &State, order: usize) -> Option<Intent<'a>> {
+        intent(m, s, s.a, order)
+    }
+}
+
+impl<'a> Rule<'a> for Second {
+    fn propose(m: &'a Mission, s: &State, order: usize) -> Option<Intent<'a>> {
+        intent(m, s, s.b, order)
+    }
+}

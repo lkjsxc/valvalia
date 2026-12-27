@@ -1,0 +1,142 @@
+use crate::anchors::{self, Selection};
+use crate::chunks::Store;
+use crate::edits::{self, Edit};
+use crate::errors::Fault;
+use crate::index::Index;
+use crate::notification::{self, Change};
+use crate::positions;
+use crate::workspace::Document;
+
+const MAX_BODY: usize = 65536;
+
+struct Frame {
+    header: Vec<u8>,
+    content: Vec<u8>,
+    length: Option<usize>,
+}
+
+fn empty() -> Frame {
+    Frame { header: Vec::new(), content: Vec::new(), length: None }
+}
+
+fn framing(at: usize) -> Fault { Fault { reason: "frame", at } }
+
+impl Frame {
+    fn length(&self) -> Result<usize, Fault> {
+        let n = self.header.len();
+        let prefix = b"Content-Length: ";
+        if n <= prefix.len() + 4 || !self.header.starts_with(prefix) { return Err(framing(n)); }
+        let mut size = 0;
+        for b in &self.header[prefix.len()..n - 4] {
+            if *b < 48 || *b > 57 { return Err(framing(n)); }
+            size = size * 10 + (*b - 48) as usize;
+            if size > MAX_BODY { return Err(framing(n)); }
+        }
+        Ok(size)
+    }
+
+    fn feed(&mut self, bytes: &[u8]) -> Result<(), Fault> {
+        let mut at = 0;
+        while self.length.is_none() && at < bytes.len() {
+            if self.header.len() == 64 { return Err(framing(64)); }
+            self.header.push(bytes[at]);
+            at += 1;
+            if self.header.ends_with(b"\r\n\r\n") {
+                self.length = Some(self.length()?);
+            }
+        }
+        if let Some(size) = self.length {
+            let received = self.content.len() + (bytes.len() - at);
+            if received > size { return Err(framing(received)); }
+            self.content.extend_from_slice(&bytes[at..]);
+        }
+        Ok(())
+    }
+
+    fn finish(self, doc: &mut Document) -> Result<String, Fault> {
+        if self.length != Some(self.content.len()) { return Err(framing(self.content.len())); }
+        let event = notification::decode(&self.content)?;
+        if event.uri != format!("file:///{}", doc.name) {
+            return Err(Fault { reason: "uri", at: doc.id });
+        }
+        if event.version <= doc.version {
+            return Err(Fault { reason: "version", at: event.version });
+        }
+        apply(doc, event.changes)?;
+        doc.version = event.version;
+        Ok(doc.size().to_string())
+    }
+}
+
+pub fn notify(doc: &mut Document, w: &[&str]) -> Result<String, Fault> {
+    let mut frame = empty();
+    for i in 3..w.len() {
+        let part = crate::literal::bytes(w, i)?;
+        frame.feed(&part)?;
+    }
+    frame.finish(doc)
+}
+
+pub fn receive(doc: &mut Document, source: &mut ReadDirectory, name: &str) -> Result<String, Fault> {
+    let chunks = match crate::files::load(source, name) {
+        Ok(chunks) => chunks,
+        Err(reason) => return Err(Fault { reason, at: 3 }),
+    };
+    let mut frame = empty();
+    for part in &chunks { frame.feed(part)?; }
+    frame.finish(doc)
+}
+
+fn resolve(index: &Index, store: &Store, change: Change) -> Result<Edit, Fault> {
+    let (start, end) = match change.range {
+        None => (0, index.total.bytes),
+        Some((a, b)) => (
+            positions::offset(index, store, a.line, a.column)?,
+            positions::offset(index, store, b.line, b.column)?,
+        ),
+    };
+    Ok(Edit { start, end, data: change.data })
+}
+
+// New pieces are appended privately. Only the final root can enter
+// history. Marks follow each intermediate splice, including CRLF snapping.
+fn draft(doc: &mut Document, changes: Vec<Change>) -> Result<(Index, Vec<Selection>), Fault> {
+    let mut marks = doc.history.node().marks.clone();
+    let mut draft: Option<Index> = None;
+    for change in changes {
+        let old = match &draft {
+            Some(index) => index,
+            None => doc.history.text(),
+        };
+        let edit = resolve(old, &doc.store, change)?;
+        let edits = vec![edit];
+        edits::validate(old, &doc.store, &edits)?;
+        let shifts = anchors::shifts(&edits);
+        let next = edits::apply(old, &mut doc.store, edits);
+        doc.history.capacity(next.total.bytes)?;
+        marks = anchors::moved(&marks, &shifts, &next, &doc.store);
+        draft = Some(next);
+    }
+    Ok((draft.unwrap(), marks))
+}
+
+fn apply(doc: &mut Document, changes: Vec<Change>) -> Result<(), Fault> {
+    let chunks = doc.store.data.len();
+    let retained = doc.store.retained;
+    match draft(doc, changes) {
+        Ok((index, marks)) => {
+            let root = doc.history.roots.len();
+            doc.history.roots.push(index);
+            doc.history.commit(root, marks);
+            Ok(())
+        }
+        Err(error) => {
+            while doc.store.data.len() > chunks {
+                doc.store.data.pop();
+                doc.store.kinds.pop();
+            }
+            doc.store.retained = retained;
+            Err(error)
+        }
+    }
+}

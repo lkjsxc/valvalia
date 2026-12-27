@@ -1,0 +1,41 @@
+//! Deterministic shortest source path. Each next layer is appended in the
+//! stored row-major precedent order. Discovery marks break cycles.
+use std::collections::HashMap;
+use crate::book::Book;
+use crate::dirty::Dirty;
+use crate::marks;
+
+fn unwind(parent: &HashMap<usize, usize>, first: usize, source: usize) -> Vec<usize> {
+    let mut path = vec![source];
+    let mut at = source;
+    while at != first {
+        at = *parent.get(&at).unwrap();
+        path.push(at);
+    }
+    path.reverse();
+    path
+}
+
+pub fn path(book: &Book, first: usize, source: usize) -> Vec<usize> {
+    let mut parent: HashMap<usize, usize> = HashMap::new();
+    let mut frontier = Dirty {
+        queue: Vec::new(),
+        marked: marks::empty(),
+    };
+    let roots = [first];
+    frontier.extend(roots.iter());
+    let mut cursor = 0usize;
+    while cursor < frontier.queue.len() {
+        let id = frontier.queue[cursor];
+        if id == source { return unwind(&parent, first, source); }
+        if let Some(cell) = book.cell(id) {
+            let start = frontier.queue.len();
+            frontier.extend(cell.deps.iter());
+            for index in start..frontier.queue.len() {
+                parent.insert(frontier.queue[index], id);
+            }
+        }
+        cursor += 1;
+    }
+    Vec::new()
+}

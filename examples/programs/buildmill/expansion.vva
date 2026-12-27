@@ -1,0 +1,113 @@
+use crate::error::{Fault, fault};
+use crate::manifest::relative;
+use crate::source::Snapshot;
+use crate::encoding::field;
+use crate::recipe::LIMIT;
+
+// All paths, including paths in nested fragments, start at the source grant.
+// Lines that are not directives retain their bytes, including the terminator.
+enum Line<'a> {
+    Literal(&'a [u8]),
+    Include(&'a str),
+}
+
+fn classify(raw: &[u8], line: usize) -> Result<Line<'_>, Fault> {
+    let mut end = raw.len();
+    if end != 0 && raw[end - 1] == b'\n' {
+        end -= 1;
+        if end != 0 && raw[end - 1] == b'\r' { end -= 1; }
+    }
+    let text = &raw[..end];
+    if text == b"!include" { return Err(fault("include-path", line)); }
+    if !text.starts_with(b"!include ") { return Ok(Line::Literal(raw)); }
+    let path = std::str::from_utf8(&text[9..]).map_err(|_| fault("include-path", line))?;
+    if !relative(path) { return Err(fault("include-path", line)); }
+    Ok(Line::Include(path))
+}
+
+pub struct Expanded {
+    pub bytes: Vec<u8>,
+    pub dependencies: Vec<u8>,
+    pub paths: Vec<String>,
+}
+
+struct Walk {
+    active: Vec<String>,
+    seen: Vec<String>,
+    visits: usize,
+    explain: bool,
+    line: usize,
+    result: Expanded,
+}
+
+impl Walk {
+    fn enter(&mut self, path: &str) -> Result<(), Fault> {
+        if self.active.iter().any(|p| p.as_str() == path) {
+            return Err(fault("include-cycle", self.line));
+        }
+        if self.active.len() == 16 { return Err(fault("include-depth", self.line)); }
+        if self.visits == 256 { return Err(fault("include-count", self.line)); }
+        self.visits += 1;
+        self.active.push(path.to_string());
+        Ok(())
+    }
+
+    // One copy per file in first-discovery order. Raw contents bind the
+    // include sites too, even if two different paths expand to equal bytes.
+    fn remember(&mut self, path: &str, bytes: &[u8]) {
+        if self.seen.iter().any(|p| p.as_str() == path) { return; }
+        self.seen.push(path.to_string());
+        if self.explain {
+            let mut chain = String::new();
+            for name in &self.active {
+                if !chain.is_empty() { chain.push_str(" -> "); }
+                chain.push_str(name.as_str());
+            }
+            self.result.paths.push(chain);
+        }
+        field(&mut self.result.dependencies, path.as_bytes());
+        field(&mut self.result.dependencies, bytes);
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Fault> {
+        if bytes.len() > LIMIT - self.result.bytes.len() {
+            return Err(fault("expansion-size", self.line));
+        }
+        self.result.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn visit(&mut self, src: &mut ReadDirectory, sources: &mut Snapshot,
+             path: &str) -> Result<(), Fault> {
+        self.enter(path)?;
+        let data = sources.fetch(src, path, self.line)?;
+        self.remember(path, &data);
+        let mut start = 0usize;
+        while start < data.len() {
+            let mut end = start;
+            while end < data.len() && data[end] != b'\n' { end += 1; }
+            if end < data.len() { end += 1; }
+            match classify(&data[start..end], self.line)? {
+                Line::Literal(span) => self.append(span)?,
+                Line::Include(child) => self.visit(src, sources, child)?,
+            }
+            start = end;
+        }
+        self.active.pop();
+        Ok(())
+    }
+}
+
+pub fn expand(src: &mut ReadDirectory, sources: &mut Snapshot, path: &str,
+              line: usize, explain: bool) -> Result<Expanded, Fault> {
+    let mut walk = Walk {
+        active: Vec::new(),
+        seen: Vec::new(),
+        visits: 0,
+        explain,
+        line,
+        result: Expanded { bytes: Vec::new(), dependencies: Vec::new(), paths: Vec::new() },
+    };
+    walk.visit(src, sources, path)?;
+    Ok(walk.result)
+}

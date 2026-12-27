@@ -1,0 +1,51 @@
+use crate::clips::Fragment;
+use crate::source::Cue;
+
+pub struct Output {
+    pub subtitles: String,
+    pub mapping: String,
+}
+
+fn pair(out: &mut String, value: usize) {
+    out.push((b'0' + (value / 10) as u8) as char);
+    out.push((b'0' + (value % 10) as u8) as char);
+}
+
+fn timestamp(out: &mut String, value: usize) {
+    let seconds = value / 1000;
+    pair(out, seconds / 3600);
+    out.push(':');
+    pair(out, seconds / 60 % 60);
+    out.push(':');
+    pair(out, seconds % 60);
+    out.push(',');
+    out.push((b'0' + (value / 100 % 10) as u8) as char);
+    pair(out, value % 100);
+}
+
+impl Output {
+    pub fn new() -> Output {
+        Output { subtitles: String::new(), mapping: String::new() }
+    }
+
+    pub fn append(&mut self, number: usize, part: Fragment, cue: &Cue) {
+        self.subtitles.push_str(&number.to_string());
+        self.subtitles.push('\n');
+        timestamp(&mut self.subtitles, part.output.start);
+        self.subtitles.push_str(" --> ");
+        timestamp(&mut self.subtitles, part.output.end);
+        self.subtitles.push('\n');
+        for line in &cue.lines {
+            self.subtitles.push_str(*line);
+            self.subtitles.push('\n');
+        }
+        self.subtitles.push('\n');
+
+        let clip = part.clip + 1;
+        let ordinal = part.cue + 1;
+        let label = cue.number;
+        let start = part.source.start;
+        let end = part.source.end;
+        self.mapping.push_str(&format!("map {number} {clip} {ordinal} {label} {start} {end}\n"));
+    }
+}

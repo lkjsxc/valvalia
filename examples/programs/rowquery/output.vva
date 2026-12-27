@@ -1,0 +1,56 @@
+//! Buffer a complete result before writing any part of its frame.
+use crate::value::{Cell, NULL, INT};
+use crate::scan::Rows;
+use crate::project;
+use crate::plan::Plan;
+use crate::error::{Error, fail};
+
+fn encode(out: &mut String, cell: &Cell) {
+    if cell.kind == NULL {
+        out.push('n');
+    } else if cell.kind == INT {
+        out.push_str(&format!("i{}", cell.number));
+    } else {
+        out.push('t');
+        for ch in cell.text.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '\t' => out.push_str("\\t"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                _ => out.push(ch),
+            }
+        }
+    }
+}
+
+pub fn append(result: &mut String, plan: &Plan, rows: &Rows, indices: &[usize], params: &[Cell]) -> Result<(), Error> {
+    if result.is_empty() {
+        result.push('C');
+        for name in &plan.names {
+            result.push('\t');
+            result.push_str(name);
+        }
+        result.push('\n');
+    }
+    for index in indices {
+        let row = &rows[*index];
+        result.push('R');
+        let layout = &plan.layout;
+        let view = project::project(&crate::source::Columns {},
+            layout,
+            &row[..layout.boundary],
+            &row[layout.boundary..layout.third],
+            &row[layout.third..layout.width],
+            &row[layout.width..],
+            params,
+        );
+        for i in 0..plan.names.len() {
+            result.push('\t');
+            encode(result, project::ordered(layout, &view, i));
+            if result.len() > 1048576 { return Err(fail("output", result.len())); }
+        }
+        result.push('\n');
+    }
+    Ok(())
+}

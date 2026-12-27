@@ -1,0 +1,57 @@
+// Read one byte-mode payload. One extra byte distinguishes exact fit from overflow.
+mod qr;
+use qr::{workspace, Options};
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut status: ExitStatus) {
+    let mut data = [0u8; workspace(40)];
+    let mut grid = [0u8; workspace(40)];
+    let mut used = 0usize;
+    while used < 2954 {
+        match input.read(&mut data[used..2954]) {
+            Ok(0) => break,
+            Ok(n) => used += n,
+            Err(_) => { status.set_status(2); return; }
+        }
+    }
+    let options = Options { min: 1, level: 0, mask: -1, boost: true };
+    match qr::encode_binary::<40>(&mut data, used, &mut grid, options) {
+        Some(symbol) => out.write(symbol.packed()),
+        None => status.set_status(1),
+    }
+}
+
+#[cfg(test)]
+fn low() -> Options { Options { min: 1, level: 0, mask: 3, boost: false } }
+
+#[cfg(test)]
+#[test]
+fn bounds() {
+    assert_eq!(workspace(1), 57);
+    assert_eq!(workspace(40), 3918);
+    let mut data = [0u8; 57];
+    let mut grid = [0u8; 57];
+    assert!(qr::binary(&mut data[..56], 1, &mut grid, 1, low()).is_none());
+    assert!(qr::binary(&mut data, 1, &mut grid[..56], 1, low()).is_none());
+    assert!(qr::binary(&mut data, 1, &mut grid, 2, low()).is_none());
+    assert!(qr::binary(&mut data, 1, &mut grid, 41, low()).is_none());
+    assert!(qr::binary(&mut data, usize::MAX, &mut grid, 1, low()).is_none());
+    let symbol = qr::binary(&mut data, 17, &mut grid, 1, low()).unwrap();
+    data[0] = 0;
+    assert_eq!(symbol.size(), 21);
+}
+
+#[cfg(test)]
+#[test]
+fn overlap() {
+    let mut data = [0u8; 57];
+    data[2] = 65;
+    data[3] = 66;
+    data[4] = 67;
+    let mut a = [0u8; 57];
+    let mut b = [0u8; 57];
+    let ranges = [qr::Segment::Scratch(2, 2), qr::Segment::Scratch(3, 2)];
+    let left = qr::encode_segments(&ranges, &mut data, &mut a, 1, low()).unwrap();
+    let external = [qr::Segment::Bytes(b"AB"), qr::Segment::Bytes(b"BC")];
+    let right = qr::encode_segments(&external, &mut data, &mut b, 1, low()).unwrap();
+    assert_eq!(left.packed(), right.packed());
+}

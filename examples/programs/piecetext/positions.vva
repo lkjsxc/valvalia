@@ -1,0 +1,77 @@
+use crate::chunks::Store;
+use crate::index::Index;
+use crate::utf8;
+
+pub struct Invalid {
+    pub at: usize,
+}
+
+pub fn boundary(index: &Index, store: &Store, at: usize) -> Result<(), Invalid> {
+    if at > index.total.bytes { return Err(Invalid { at }); }
+    if at > 0 && at < index.total.bytes {
+        let b = index.byte(store, at);
+        if utf8::continuation(b) || (b == 10 && index.byte(store, at - 1) == 13) {
+            return Err(Invalid { at });
+        }
+    }
+    Ok(())
+}
+
+pub fn locate(index: &Index, store: &Store, at: usize) -> Result<(usize, usize), Invalid> {
+    boundary(index, store, at)?;
+    let sum = index.prefix(store, at);
+    Ok((sum.lines, sum.column))
+}
+
+use crate::breaks::{self, Summary};
+use crate::views::Reader;
+
+fn before(sum: Summary, line: usize, col: usize) -> bool {
+    sum.lines < line || (sum.lines == line && sum.column <= col)
+}
+
+// A prefix ending after CR has the same coordinates as one ending
+// after CRLF. Take the last matching prefix, including across blocks.
+pub fn offset(index: &Index, store: &Store, line: usize, col: usize) -> Result<usize, Invalid> {
+    if line > index.total.lines { return Err(Invalid { at: line }); }
+    let mut lo = 0;
+    let mut hi = index.blocks.len();
+    while hi > lo + 1 {
+        let mid = (lo + hi) / 2;
+        if before(index.blocks[mid].before, line, col) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    if before(index.total, line, col) {
+        if index.total.column == col { return Ok(index.total.bytes); }
+        return Err(Invalid { at: col });
+    }
+    let block = &index.blocks[lo];
+    let mut sum = block.before;
+    for piece in &block.body.items {
+        let next = breaks::join(sum, piece.metrics);
+        if before(next, line, col) {
+            sum = next;
+            continue;
+        }
+        for b in store.lend(piece.span) {
+            if !utf8::continuation(*b) {
+                let paired = sum.ends_cr && *b == 10;
+                if !paired && sum.lines == line && sum.column == col { return Ok(sum.bytes); }
+                if *b == 13 || *b == 10 {
+                    if !paired { sum.lines += 1; }
+                    sum.column = 0;
+                } else {
+                    sum.column += utf8::units(*b);
+                }
+                if !before(sum, line, col) { break; }
+            }
+            sum.ends_cr = *b == 13;
+            sum.bytes += 1;
+        }
+        break;
+    }
+    Err(Invalid { at: col })
+}

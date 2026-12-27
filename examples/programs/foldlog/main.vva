@@ -1,0 +1,50 @@
+// Each entry borrows its five fields and the original spelling from stdin.
+struct Entry<'a> {
+    key: [&'a str; 5],
+    original: &'a str,
+    count: usize,
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut bytes = [0u8; 128 * 161 + 1];
+    let mut used = 0;
+    while used < bytes.len() {
+        let n = input.read(&mut bytes[used..]).unwrap();
+        if n == 0 { break; }
+        used += n;
+    }
+    if used == bytes.len() || bytes[..used].iter().any(|b| *b > 127) {
+        out.write(b"invalid input\n");
+        return;
+    }
+    let text = std::str::from_utf8(&bytes[..used]).unwrap();
+    let diagnostic = std::regex!(b"^([^:]+):([1-9][0-9]*):([1-9][0-9]*): ([EW][0-9]{4}) (.+)$").compile();
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut unmatched = 0usize;
+    for (index, line) in text.split_terminator('\n').enumerate() {
+        if index >= 128 || line.len() > 160 {
+            out.write(b"invalid input\n");
+            return;
+        }
+        if let Some([whole, file, row, col, code, message]) = diagnostic.groups(line) {
+            let key = [
+                file.unwrap().as_str(),
+                row.unwrap().as_str(),
+                col.unwrap().as_str(),
+                code.unwrap().as_str(),
+                message.unwrap().as_str(),
+            ];
+            if let Some(entry) = entries.iter_mut().find(|e| e.key == key) {
+                entry.count += 1;
+            } else {
+                entries.push(Entry { key, original: whole.unwrap().as_str(), count: 1 });
+            }
+        } else {
+            unmatched += 1;
+        }
+    }
+    for entry in &entries {
+        out.write(format!("{} {}\n", entry.count, entry.original).as_bytes());
+    }
+    out.write(format!("unmatched {unmatched}\n").as_bytes());
+}

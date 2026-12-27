@@ -1,0 +1,23 @@
+//! A capability may be passed without being exercised. The scratch twin
+//! changes only the leaf, making the transitive File write observable.
+trait Matcher {
+    #[authority()]
+    fn accepts(&self, cache: &mut File) -> bool;
+}
+struct Filter {}
+fn fill(cache: &mut File) {
+    let _ = cache;
+}
+impl Matcher for Filter {
+    fn accepts(&self, cache: &mut File) -> bool {
+        fill(cache);
+        true
+    }
+}
+#[authority()]
+fn select<M: Matcher>(filter: &M, cache: &mut File) -> bool {
+    filter.accepts(cache)
+}
+pub fn main(mut cache: File) {
+    assert!(select(&Filter {}, &mut cache));
+}

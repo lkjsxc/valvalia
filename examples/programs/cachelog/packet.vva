@@ -1,0 +1,20 @@
+//! Each stored receipt is self-delimiting, including inside a checkpoint.
+use std::antivalue::{Be, Draft};
+
+pub const REQUEST: usize = 4352;
+pub const REPLY: usize = 128;
+
+pub fn encode(raw: &[u8], reply: &[u8]) -> Option<Vec<u8>> {
+    let mut packet = Draft::new();
+    let (size, hole) = packet.later::<Be<u32>>();
+    packet.place(size);
+    packet.write(raw);
+    if raw.is_empty() || raw.len() > REQUEST || reply.is_empty() || reply.len() > REPLY {
+        hole.give_up(&mut packet);
+        return None;
+    }
+    hole.fill(&mut packet, Be(raw.len() as u32));
+    packet.put(Be(reply.len() as u32));
+    packet.write(reply);
+    packet.finish()
+}

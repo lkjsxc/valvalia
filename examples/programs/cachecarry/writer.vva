@@ -1,0 +1,32 @@
+//! Emit a complete capture in memory. A failed GET never publishes a prefix.
+use crate::manifest::{Entry, MAGIC};
+use crate::transport::Batch;
+
+fn append(
+    out: &mut Vec<u8>,
+    key: &[u8],
+    tag: u8,
+    value: &[u8],
+) {
+    // Bounds come from the argument parser and the RESP length decoder.
+    out.push(key.len() as u8);
+    out.push(tag);
+    out.push((value.len() / 256) as u8);
+    out.push((value.len() % 256) as u8);
+    out.extend_from_slice(key);
+    out.extend_from_slice(value);
+}
+
+pub fn write(entries: &[Entry], values: &Batch) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    out.push(entries.len() as u8);
+    for (index, entry) in entries.iter().enumerate() {
+        let key = entry.key.as_bytes();
+        match &values[index] {
+            None => append(&mut out, key, 0, b""),
+            Some(bytes) => append(&mut out, key, 1, bytes),
+        }
+    }
+    out
+}

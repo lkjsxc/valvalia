@@ -1,0 +1,72 @@
+//! One granted connection. Each GET batch is sent before reading any reply.
+use crate::decode::Decoder;
+use crate::encode;
+use crate::error::{Failure, Issue, Stage};
+use crate::manifest::Entry;
+
+pub trait Peer {
+    fn send(&mut self, bytes: &[u8]) -> Result<usize, Issue>;
+    fn receive(&mut self, dst: &mut [u8]) -> Result<usize, Issue>;
+}
+
+pub struct Socket {
+    file: File,
+}
+
+impl Socket {
+    pub fn open(peer: &mut Connector) -> Result<Socket, Failure> {
+        let file = peer.connect().map_err(|e| Failure::new(Stage::Connect, 0, Issue::Io(e)))?;
+        Ok(Socket { file })
+    }
+}
+
+impl Peer for Socket {
+    fn send(&mut self, bytes: &[u8]) -> Result<usize, Issue> {
+        self.file.write(bytes).map_err(|e| Issue::Io(e))
+    }
+
+    fn receive(&mut self, dst: &mut [u8]) -> Result<usize, Issue> {
+        self.file.read(dst).map_err(|e| Issue::Io(e))
+    }
+}
+
+// Retain the confirmed byte offset on short writes and errors. A completed
+// write only means the kernel accepted those bytes, never a server OK.
+pub struct SendError {
+    pub sent: usize,
+    pub issue: Issue,
+}
+
+pub fn send_all<P: Peer>(peer: &mut P, bytes: &[u8]) -> Result<(), SendError> {
+    let mut sent = 0usize;
+    while sent < bytes.len() {
+        match peer.send(&bytes[sent..]) {
+            Ok(0) => return Err(SendError { sent, issue: Issue::Truncated }),
+            Ok(n) => sent += n,
+            Err(issue) => return Err(SendError { sent, issue }),
+        }
+    }
+    Ok(())
+}
+
+pub type Batch = Vec<Option<Vec<u8>>>;
+
+pub fn fetch<P: Peer>(
+    peer: &mut P,
+    entries: &[Entry],
+    stage: Stage,
+) -> Result<Batch, Failure> {
+    let requests = encode::pipeline(entries);
+    if let Err(error) = send_all(peer, &requests.bytes) {
+        let index = requests.index_at(error.sent);
+        return Err(Failure::new(stage, index, error.issue));
+    }
+    let mut decoder = Decoder::new();
+    let mut replies = Vec::with_capacity(entries.len());
+    for index in 0..entries.len() {
+        let value = decoder.get(peer).map_err(|issue| Failure::new(stage, index, issue))?;
+        replies.push(value);
+    }
+    decoder.finish().map_err(|issue| Failure::new(stage, entries.len(), issue))?;
+    Ok(replies)
+}

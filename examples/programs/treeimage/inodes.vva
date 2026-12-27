@@ -1,0 +1,143 @@
+// Each root has its own inode versions. Identity survives moves and writes.
+use crate::error::{Error, error};
+
+pub const BLOCK: usize = 256;
+pub const POOL: usize = 128;
+pub const HOLE: u8 = 255;
+pub const LIMIT: usize = BLOCK * POOL;
+pub const FILES: usize = 32;
+pub const ENTRIES: usize = 96;
+pub const DEPTH: usize = 4;
+
+#[derive(Clone)]
+pub struct Inode {
+    pub id: usize,
+    pub length: usize,
+    pub links: usize,
+    pub map: Vec<u8>,
+    pub offset: usize,
+}
+
+// Entry numbers start at one. Zero denotes the implicit root directory.
+// A zero inode denotes a directory. Only files may have multiple names.
+#[derive(Clone)]
+pub struct Entry {
+    pub parent: usize,
+    pub name: String,
+    pub inode: usize,
+    pub offset: usize,
+}
+
+#[derive(Clone)]
+pub struct Root {
+    pub label: String,
+    pub generation: usize,
+    pub entries: Vec<Entry>,
+    pub files: Vec<Inode>,
+}
+
+pub struct Catalog {
+    pub generation: usize,
+    pub next_id: usize,
+    pub roots: Vec<Root>,
+    pub bits: Vec<u8>,
+}
+
+pub fn empty() -> Catalog {
+    let live = Root {
+        label: "live".to_string(),
+        generation: 1,
+        entries: Vec::new(),
+        files: Vec::new(),
+    };
+    Catalog { generation: 1, next_id: 1, roots: vec![live], bits: vec![0u8; 16] }
+}
+
+pub fn blocks(length: usize) -> usize {
+    (length + BLOCK - 1) / BLOCK
+}
+
+pub fn valid(name: &str) -> bool {
+    if name.is_empty() || name.len() > 63 || name == "." || name == ".." {
+        return false;
+    }
+    for &b in name.as_bytes() {
+        if b <= 32 || b >= 127 || b == b'/' {
+            return false;
+        }
+    }
+    true
+}
+
+impl Root {
+    pub fn find(&self, id: usize) -> Result<usize, Error> {
+        for i in 0..self.files.len() {
+            if self.files[i].id == id {
+                return Ok(i);
+            }
+        }
+        Err(error("inode", id))
+    }
+
+    pub fn child(&self, parent: usize, name: &str) -> Option<usize> {
+        for i in 0..self.entries.len() {
+            let e = &self.entries[i];
+            if e.parent == parent && e.name == name {
+                return Some(i + 1);
+            }
+        }
+        None
+    }
+
+    pub fn lookup(&self, path: &str) -> Result<usize, Error> {
+        let mut parent = 0usize;
+        let mut depth = 0usize;
+        for component in path.split('/') {
+            depth += 1;
+            if depth > DEPTH || !valid(component) {
+                return Err(error("path", depth));
+            }
+            match self.child(parent, component) {
+                Some(number) => parent = number,
+                None => return Err(error("missing", depth)),
+            }
+        }
+        if parent == 0 {
+            return Err(error("path", 0));
+        }
+        Ok(parent)
+    }
+
+    pub fn file_index(&self, path: &str) -> Result<usize, Error> {
+        let number = self.lookup(path)?;
+        let id = self.entries[number - 1].inode;
+        if id == 0 {
+            return Err(error("directory", number));
+        }
+        self.find(id)
+    }
+
+    pub fn path(&self, number: usize) -> Result<String, Error> {
+        let mut n = number;
+        let mut parts: Vec<String> = Vec::new();
+        while n != 0 {
+            if n > self.entries.len() {
+                return Err(error("parent", n));
+            }
+            if parts.len() == DEPTH {
+                return Err(error("depth", n));
+            }
+            let e = &self.entries[n - 1];
+            parts.push(e.name.clone());
+            n = e.parent;
+        }
+        let mut result = String::new();
+        while let Some(part) = parts.pop() {
+            if !result.is_empty() {
+                result.push('/');
+            }
+            result.push_str(&part);
+        }
+        Ok(result)
+    }
+}

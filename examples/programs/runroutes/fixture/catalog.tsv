@@ -1,0 +1,4 @@
+r8	core	8	failure	log:5	prefix:3	added:0	zero:0	café.bin:4
+r7	core	7	success	log:5	prefix:2	removed:0	zero:0	café.bin:4
+r1	tools	1	failure
+r6	tools	7	success	log:5

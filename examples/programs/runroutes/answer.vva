@@ -1,0 +1,7 @@
+//! Transport-independent results. A response never keeps the request alive.
+pub enum Answer {
+    Json(String),
+    Bytes(Vec<u8>),
+    Method(String),
+    Error(u16),
+}

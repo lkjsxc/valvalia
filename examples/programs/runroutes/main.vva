@@ -1,0 +1,61 @@
+//! The archive retains only a read grant for refresh and owns all published bytes.
+mod generations;
+mod feed;
+mod changes;
+mod triple;
+mod cache;
+mod resp;
+mod admission;
+mod batch;
+mod fields;
+mod predicates;
+mod query;
+mod pagination;
+mod comparison;
+mod compare_body;
+mod answer;
+mod bytes_reply;
+mod capture;
+mod parameters;
+mod registry;
+mod routes;
+mod segments;
+mod problem;
+mod names;
+mod snapshot;
+mod catalog;
+mod serialize;
+mod dispatch;
+mod service;
+
+use std::http_policy::Policy;
+use std::http_server;
+
+pub fn main(output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop, threads: Threads) {
+    threads.run(|| serve(output, root, scratch, listener, clock, ready, stop, None));
+}
+
+pub fn cached(output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop, peer: Connector, timer: Clock, threads: Threads) {
+    threads.run(|| serve(output, root, scratch, listener, clock, ready, stop, Some(cache::open(peer, timer))));
+}
+
+fn serve(mut output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop, cache: Option<cache::Cache>) {
+    let store = match generations::open(root) {
+        Ok(runs) => runs,
+        Err(problem) => {
+            output.write(problem.message().as_bytes());
+            return;
+        }
+    };
+    let policy = Policy {
+        idle: 30_000_000_000usize,
+        request: 15_000_000_000usize,
+        write: 15_000_000_000usize,
+        shutdown: 3_000_000_000usize,
+    };
+    let archive = service::Archive { store, scratch, cache, table: registry::build().unwrap() };
+    http_server::serve(output, listener, clock, ready, stop, policy, archive);
+}

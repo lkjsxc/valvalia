@@ -1,0 +1,39 @@
+// A bundle contains all heads and their complete shared ancestry. Local
+// references are expanded for exchange. No append position or final partial record
+// has any meaning without the manifest.
+use crate::revision::{History, Table};
+use crate::{edit, export, graph, log};
+
+fn revision(history: &History, id: usize, image: &mut Vec<u8>) {
+    let row = &history.revisions[id];
+    let inverse = edit::encode(&row.inverse);
+    let view = Table { files: &row.files };
+    image.extend_from_slice(log::describe(history, id).as_bytes());
+    image.extend_from_slice(format!("inverse {}\n", inverse.len()).as_bytes());
+    image.extend_from_slice(&inverse);
+    image.extend_from_slice(&export::listing(&view, true));
+}
+
+pub fn receipt(history: &History, index: usize) -> Vec<u8> {
+    let action = &history.actions[index];
+    let mut out = format!("action {}\n", action.request.len()).into_bytes();
+    out.extend_from_slice(&action.request);
+    out.extend_from_slice(&action.reply);
+    out
+}
+
+#[authority()]
+pub fn encode(history: &History) -> Vec<u8> {
+    let mut image = format!("stack 1 {}\n", history.actions.len()).into_bytes();
+    let root = Table { files: &history.revisions[0].files };
+    image.extend_from_slice(&export::listing(&root, true));
+    for i in 0..history.actions.len() {
+        let action = &history.actions[i];
+        image.extend_from_slice(&receipt(history, i));
+        if action.created {
+            revision(history, action.result, &mut image);
+        }
+    }
+    image.extend_from_slice(&graph::manifest(history));
+    image
+}

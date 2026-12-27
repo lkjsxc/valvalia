@@ -1,0 +1,30 @@
+//! Bind an operator-selected stream to a root and role under the writer lock.
+use crate::binary::{seal, wide};
+use crate::failure::{Failure, invalid};
+use crate::files;
+
+pub fn configure(root: &mut Directory, replica: bool) -> Result<u64, Failure> {
+    let stream = match files::load(root, "stream", 8)? {
+        Some(bytes) => {
+            let mut at = 0usize;
+            let id = wide(&bytes, &mut at)?;
+            if id == 0 { return Err(invalid("stream", 0)); }
+            id
+        }
+        None => 0,
+    };
+    // Stream zero is local-only. Independent local roots cannot exchange
+    // commits by accidentally using the same default.
+    if replica && stream == 0 { return Err(invalid("stream", 0)); }
+    let mut expected = b"CLD\x01".to_vec();
+    expected.push(if replica { 1 } else { 0 });
+    expected.extend_from_slice(&stream.to_be_bytes());
+    seal(&mut expected);
+    match files::load(root, "identity", expected.len())? {
+        Some(bytes) => {
+            if bytes != expected { return Err(invalid("identity", 0)); }
+        }
+        None => files::publish(root, "identity", &expected)?,
+    }
+    Ok(stream)
+}

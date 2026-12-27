@@ -1,0 +1,7 @@
+reference,currency,amount,note
+A,USD,1.00,"one, left"
+A,USD,2.00,"two ""left"""
+A,EUR,+2.30,café
+B,JPY,-0.00,"two
+lines"
+B,JPY,1.00,missing

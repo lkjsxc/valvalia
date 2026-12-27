@@ -1,0 +1,48 @@
+//! Validate a whole response against a private candidate. Publication and
+//! the transition to read-only service happen only after the final ID agrees.
+use crate::checkpoint;
+use crate::failure::{Failure, invalid};
+use crate::journal::{self, Record, Slice};
+use crate::replica::Replica;
+use crate::replication::Update;
+use crate::sequence;
+
+pub fn apply_batch(state: &mut Replica, update: &Update, stream: u64) -> Result<(), Failure> {
+    if update.through < state.cursor { return Err(invalid("rollback", 12)); }
+    let mut previous = 0u64;
+    if !update.image.is_empty() {
+        let image = checkpoint::decode(update.image, stream)?;
+        if image.id <= state.cursor || image.id > update.through {
+            return Err(invalid("snapshot-id", 12));
+        }
+        state.table = image.table;
+        state.cursor = image.id;
+        state.history.clear();
+        previous = image.id;
+    }
+    let source = Slice { data: update.frames };
+    let mut at = 0usize;
+    for _ in 0..update.count {
+        let frame = journal::decode(&source, at)?.ok_or(invalid("short-frame", at))?;
+        let raw = &update.frames[at..frame.end];
+        if previous != 0 { sequence::consecutive(previous, frame.id, at)?; }
+        previous = frame.id;
+        if frame.id <= state.cursor {
+            state.verify_duplicate(frame.id, raw, at)?;
+            // Duplicate IDs leave both the state and cursor untouched.
+        } else {
+            sequence::consecutive(state.cursor, frame.id, at)?;
+            apply_change(state, &frame, at)?;
+            state.cursor = frame.id;
+            state.remember(Record { id: frame.id, bytes: raw.to_vec() });
+        }
+        at = frame.end;
+    }
+    if at != update.frames.len() { return Err(invalid("trailing-frames", at)); }
+    if state.cursor != update.through { return Err(invalid("incomplete", at)); }
+    Ok(())
+}
+
+fn apply_change(state: &mut Replica, frame: &journal::Frame, at: usize) -> Result<(), Failure> {
+    state.table.replay(&frame.action).map_err(|_| invalid("apply", at))
+}

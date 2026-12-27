@@ -1,0 +1,83 @@
+//! Each number refers to the actual run. A repeated left row with m
+//! matches contributes m-1 extra pairs. Unmatched counts left rows even
+//! when an inner join drops them before WHERE.
+use crate::prepare::Prepared;
+
+#[derive(Default)]
+pub struct Counts {
+    pub union_rows: usize,
+    pub group_runs: usize,
+    pub group_bytes: usize,
+    pub runs: usize,
+    pub spilled: usize,
+    pub steps: usize,
+    pub first: usize,
+    pub third: usize,
+    pub unmatched2: usize,
+    pub extra2: usize,
+    pub left: usize,
+    pub right: usize,
+    pub unmatched: usize,
+    pub extra: usize,
+    pub joined: usize,
+    pub kept: usize,
+    pub groups: usize,
+    pub visible: usize,
+}
+
+impl Counts {
+    pub fn matches(&mut self, n: usize) {
+        if n == 0 {
+            self.unmatched += 1;
+        } else {
+            self.extra += n - 1;
+        }
+    }
+}
+
+fn join_name(query: &Prepared) -> String {
+    if query.plan.joins.is_empty() { return String::from("none"); }
+    let mut name = String::new();
+    for join in &query.plan.joins {
+        if !name.is_empty() { name.push('+'); }
+        let method = if join.hash { "hash" } else { "nested" };
+        let kind = if join.outer { "left" } else { "inner" };
+        name.push_str(&format!("{}-{}", method, kind));
+    }
+    name
+}
+
+pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
+    let plan = &query.plan;
+    let scan = if query.split { "split" } else { "serial" };
+    let join = join_name(query);
+    let reduction = if !plan.reduction.groups.is_empty() {
+        "group"
+    } else if plan.reduction.active() {
+        "aggregate"
+    } else {
+        "none"
+    };
+    let mut s = format!("E\tscan={}\tjoin={}\treduce={}", scan, join, reduction);
+    s.push_str(&format!("\torder={}\treuse={}", plan.keys.len(), reused as usize));
+    s.push_str(&format!("\tleft={}\tright={}", c.left, c.right));
+    s.push_str(&format!("\tunmatched={}\textra={}", c.unmatched, c.extra));
+    if c.steps == 2 {
+        s.push_str(&format!("\tfirst={}\tthird={}", c.first, c.third));
+        s.push_str(&format!("\tunmatched2={}\textra2={}", c.unmatched2, c.extra2));
+    }
+    s.push_str(&format!("\tjoined={}\tkept={}", c.joined, c.kept));
+    s.push_str(&format!("\tgroups={}\tvisible={}", c.groups, c.visible));
+    if query.union.is_some() {
+        s.push_str(&format!("\tunion_rows={}", c.union_rows));
+    }
+    if c.group_runs != 0 {
+        s.push_str(&format!("\tgroup_runs={}\tgroup_bytes={}", c.group_runs, c.group_bytes));
+    }
+    if c.runs != 0 {
+        s.push_str(&format!("\truns={}\tbytes={}", c.runs, c.spilled));
+    }
+    let emitted = c.visible.saturating_sub(plan.offset).min(plan.limit);
+    s.push_str(&format!("\temitted={}\n", emitted));
+    s
+}

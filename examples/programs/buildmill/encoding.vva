@@ -1,0 +1,32 @@
+// Untrusted records and worker payloads share the same field boundaries.
+pub fn number(out: &mut Vec<u8>, n: usize) {
+    out.extend_from_slice(&(n as u32).to_le_bytes());
+}
+
+pub fn field(out: &mut Vec<u8>, value: &[u8]) {
+    number(out, value.len());
+    out.extend_from_slice(value);
+}
+
+pub struct Cursor {
+    pub offset: usize,
+}
+
+impl Cursor {
+    pub fn take<'a>(&mut self, data: &'a [u8], n: usize) -> Option<&'a [u8]> {
+        if self.offset > data.len() || n > data.len() - self.offset { return None; }
+        let start = self.offset;
+        self.offset += n;
+        Some(&data[start..self.offset])
+    }
+
+    pub fn number(&mut self, data: &[u8]) -> Option<usize> {
+        let bytes = self.take(data, 4)?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
+    }
+
+    pub fn field<'a>(&mut self, data: &'a [u8]) -> Option<&'a [u8]> {
+        let length = self.number(data)?;
+        self.take(data, length)
+    }
+}

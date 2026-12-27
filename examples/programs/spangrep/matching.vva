@@ -1,0 +1,109 @@
+use crate::cache::{self, Cache, Stats};
+use crate::future::{self, Future};
+use crate::graph::Machine;
+use crate::states::{self, Closure, Frontier};
+
+pub struct Span<'a> {
+    pub start: usize,
+    pub bytes: &'a [u8],
+}
+
+pub struct Hits<'a> {
+    pub selected: bool,
+    pub spans: Vec<Span<'a>>,
+}
+
+// A transition cache is meaningful only for the machine it was built on.
+// Tie the two together for the entire scan.
+pub struct Search<'m> {
+    machine: &'m Machine,
+    cache: Cache,
+    closure: Closure,
+    current: Frontier,
+    next: Frontier,
+    steps: usize,
+    pub budget: usize,
+}
+
+impl<'m> Search<'m> {
+    fn longest(&mut self, text: &[u8], start: usize, guide: &Option<Future>) -> Option<usize> {
+        let m = self.machine;
+        if let Some(table) = guide {
+            if !table.possible(start, m.start) {
+                return None;
+            }
+        }
+        self.closure.start(m, start == 0, start == text.len(), &mut self.current);
+        let mut best = None;
+        if m.facts.nullable && self.current.accepting {
+            best = Some(start);
+        }
+        let mut pos = start;
+        while pos < text.len() && !self.current.active.is_empty() {
+            if let Some(table) = guide {
+                if !table.can_extend(pos, &self.current) {
+                    break;
+                }
+            }
+            let b = text[pos];
+            pos += 1;
+            self.steps += 1;
+            self.cache.advance(
+                &mut self.closure,
+                m,
+                &self.current,
+                b,
+                pos == text.len(),
+                &mut self.next,
+            );
+            if self.next.accepting {
+                best = Some(pos);
+            }
+            std::mem::swap(&mut self.current, &mut self.next);
+        }
+        best
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.cache.stats
+    }
+
+    #[authority()]
+    pub fn find<'a>(&mut self, text: &'a [u8]) -> Hits<'a> {
+        let mut hits = Hits { selected: false, spans: Vec::new() };
+        let mut start = 0;
+        let mut guide = None;
+        self.steps = 0;
+        let allowed = future::required(self.machine.facts.states, text.len()) <= self.budget;
+        while start + self.machine.facts.minimum <= text.len() {
+            // A little lookahead beyond a match is common. Build the
+            // reverse index only after more than two line lengths of work.
+            if allowed && guide.is_none() && self.steps > text.len() * 2 {
+                guide = Some(future::build(self.machine, text));
+                self.cache.stats.guided += 1;
+            }
+            if let Some(end) = self.longest(text, start, &guide) {
+                hits.selected = true;
+                if end > start {
+                    hits.spans.push(Span { start, bytes: &text[start..end] });
+                    start = end;
+                    continue;
+                }
+            }
+            start += 1;
+        }
+        hits
+    }
+}
+
+pub fn begin<'m>(machine: &'m Machine, limit: usize) -> Search<'m> {
+    Search {
+        machine,
+        cache: cache::new(limit),
+        closure: states::scratch(machine.facts.states),
+        current: states::empty(),
+        next: states::empty(),
+        steps: 0,
+        budget: future::NORMAL,
+    }
+}

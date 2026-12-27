@@ -1,0 +1,11 @@
+piece
+example.log
+32
+1024
+2
+first
+a.
+X
+second
+ab
+Y

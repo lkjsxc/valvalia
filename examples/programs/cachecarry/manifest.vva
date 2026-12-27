@@ -1,0 +1,70 @@
+//! Version 1. All lengths count bytes. The key order is strict UTF-8 byte order.
+use crate::error::{Failure, Issue, Stage};
+
+pub const MAX_KEYS: usize = 32;
+pub const MAX_KEY: usize = 64;
+pub const MAX_VALUE: usize = 4096;
+pub const MAX_BYTES: usize = 163840;
+pub const MAGIC: &[u8] = b"CCM\x01";
+
+pub struct Entry<'a> {
+    pub key: &'a str,
+    pub value: Option<&'a [u8]>,
+}
+
+pub fn key_name(bytes: &[u8]) -> Result<&str, Issue> {
+    if bytes.is_empty() || bytes.len() > MAX_KEY {
+        return Err(Issue::Name);
+    }
+    std::str::from_utf8(bytes).map_err(|_| Issue::Name)
+}
+
+fn take<'a>(bytes: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8], Issue> {
+    let start = *at;
+    if n > bytes.len() - start { return Err(Issue::Truncated); }
+    *at += n;
+    Ok(&bytes[start..*at])
+}
+
+fn record<'a>(bytes: &'a [u8], at: &mut usize) -> Result<Entry<'a>, Issue> {
+    let header = take(bytes, at, 4)?;
+    let key_len = header[0] as usize;
+    let tag = header[1];
+    let len = (header[2] as usize) * 256 + header[3] as usize;
+    if len > MAX_VALUE { return Err(Issue::Size); }
+    let key = key_name(take(bytes, at, key_len)?)?;
+    let value = match tag {
+        0 if len == 0 => None,
+        1 => Some(take(bytes, at, len)?),
+        _ => return Err(Issue::Tag),
+    };
+    Ok(Entry { key, value })
+}
+
+#[authority()]
+pub fn validate<'a>(bytes: &'a [u8]) -> Result<Vec<Entry<'a>>, Failure> {
+    if bytes.len() > MAX_BYTES {
+        return Err(Failure::new(Stage::Manifest, 0, Issue::Size));
+    }
+    if bytes.len() < 5 || &bytes[..4] != MAGIC {
+        return Err(Failure::new(Stage::Manifest, 0, Issue::Version));
+    }
+    let count = bytes[4] as usize;
+    if count == 0 || count > MAX_KEYS {
+        return Err(Failure::new(Stage::Manifest, 0, Issue::Count));
+    }
+    let mut at = 5usize;
+    let mut entries: Vec<Entry> = Vec::with_capacity(count);
+    for index in 0..count {
+        let entry = record(bytes, &mut at)
+            .map_err(|issue| Failure::new(Stage::Manifest, index, issue))?;
+        if index > 0 && entries[index - 1].key >= entry.key {
+            return Err(Failure::new(Stage::Manifest, index, Issue::Order));
+        }
+        entries.push(entry);
+    }
+    if at != bytes.len() {
+        return Err(Failure::new(Stage::Manifest, count, Issue::Trailing));
+    }
+    Ok(entries)
+}

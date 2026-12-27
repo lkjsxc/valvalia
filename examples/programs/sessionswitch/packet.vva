@@ -1,0 +1,71 @@
+// The viewer speaks a subset of abduco. Only content and exit come back.
+pub const CONTENT: u32 = 0;
+pub const ATTACH: u32 = 1;
+pub const DETACH: u32 = 2;
+pub const RESIZE: u32 = 3;
+pub const EXIT: u32 = 4;
+pub const MAX_BODY: usize = 4088;
+
+#[derive(Debug, Copy, Clone)]
+pub enum Fault {
+    HeaderEof, BodyEof, Read, BodySize, Kind, ExitSize,
+    FrameSize, FrameTail, FrameEof, Utf8, Write, Blocking, Closed,
+}
+
+pub struct Failure {
+    pub fault: Fault,
+    pub offset: usize,
+}
+
+pub struct Packet {
+    pub kind: u32,
+    pub body: Vec<u8>,
+}
+
+pub trait Source {
+    fn read_some(&mut self, dst: &mut [u8]) -> Result<usize, i64>;
+}
+
+fn fill<S: Source>(source: &mut S, dst: &mut [u8], start: usize, eof: Fault)
+    -> Result<(), Failure> {
+    let mut n = 0usize;
+    while n < dst.len() {
+        match source.read_some(&mut dst[n..]) {
+            Ok(0) => return Err(Failure { fault: eof, offset: start + n }),
+            Ok(count) => n += count,
+            Err(_) => return Err(Failure { fault: Fault::Read, offset: start + n }),
+        }
+    }
+    Ok(())
+}
+
+pub fn word(data: &[u8]) -> u32 {
+    u32::from_le_bytes([data[0], data[1], data[2], data[3]])
+}
+
+pub fn read<S: Source>(source: &mut S, offset: usize) -> Result<Packet, Failure> {
+    let mut head = [0u8; 8];
+    fill(source, &mut head, offset, Fault::HeaderEof)?;
+    let kind = word(&head);
+    let len = word(&head[4..]) as usize;
+    if len > MAX_BODY {
+        return Err(Failure { fault: Fault::BodySize, offset: offset + 4 });
+    }
+    if kind != CONTENT && kind != EXIT {
+        return Err(Failure { fault: Fault::Kind, offset });
+    }
+    if kind == EXIT && len != 4 {
+        return Err(Failure { fault: Fault::ExitSize, offset: offset + 4 });
+    }
+    let mut body = vec![0u8; len];
+    fill(source, &mut body, offset + 8, Fault::BodyEof)?;
+    Ok(Packet { kind, body })
+}
+
+pub fn encode(kind: u32, body: &[u8]) -> Vec<u8> {
+    assert!(body.len() <= MAX_BODY);
+    let mut bytes = kind.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(body);
+    bytes
+}

@@ -1,0 +1,94 @@
+// Decode a root and replay the exact accepted requests in order. A claim
+// never supplies inputs to the next action. The next parent is always a
+// freshly derived revision, even if its stored archive looks well formed.
+use crate::revision::{self, History, Revision};
+use crate::error::{Fault, at};
+use crate::objects::same;
+use crate::wire::{fields, number, take};
+use crate::{branches, edit, export, graph, validate};
+
+fn description(bytes: &[u8], pos: &mut usize, row: &Revision, id: usize)
+    -> Result<(), Fault> {
+    let line = fields(bytes, pos)?;
+    if line.len() != 4 || number(&line[0], 79, *pos)? != id {
+        return Err(at("revision", id));
+    }
+    if number(&line[1], 79, *pos)? != row.parent {
+        return Err(at("parent", id));
+    }
+    if line[2] != row.operation || number(&line[3], 79, *pos)? != row.source {
+        return Err(at("provenance", id));
+    }
+    Ok(())
+}
+
+pub fn payload<'a>(bytes: &'a [u8], pos: &mut usize, label: &str)
+    -> Result<&'a [u8], Fault> {
+    let header = fields(bytes, pos)?;
+    if header.len() != 2 || header[0].as_str() != label {
+        return Err(at(label, *pos));
+    }
+    let n = number(&header[1], 200000, *pos)?;
+    Ok(take(bytes, pos, n)?)
+}
+
+fn revision(bytes: &[u8], pos: &mut usize, history: &History, id: usize)
+    -> Result<(), Fault> {
+    let current = &history.revisions[id];
+    description(bytes, pos, current, id)?;
+    let reverse = payload(bytes, pos, "inverse")?;
+    // Check the transmitted result independently, including order and
+    // path safety. Check the transmitted inverse against those bytes.
+    let result = export::decode(bytes, pos)?;
+    if !same(&result, &current.files) {
+        return Err(at("result", id));
+    }
+    let patch = if reverse.is_empty() { Vec::new() } else { edit::parse(reverse, 0)? };
+    let restored = validate::apply(&result, &patch)?;
+    if !same(&restored.files, &history.revisions[current.parent].files) {
+        return Err(at("restoration", id));
+    }
+    // A different patch with the same effect would make retries or
+    // transplant preconditions ambiguous.
+    if reverse != edit::encode(&current.inverse).as_slice() {
+        return Err(at("inverse-bytes", id));
+    }
+    Ok(())
+}
+
+fn action(bytes: &[u8], pos: &mut usize, history: &mut History, index: usize)
+    -> Result<(), Fault> {
+    let request = payload(bytes, pos, "action")?;
+    branches::advance(history, request)?;
+    let record = &history.actions[index];
+    if take(bytes, pos, record.reply.len())? != record.reply.as_slice() {
+        return Err(at("reply", index));
+    }
+    if record.created {
+        revision(bytes, pos, history, record.result)?;
+    }
+    Ok(())
+}
+
+#[authority()]
+pub fn decode(bytes: &[u8]) -> Result<History, Fault> {
+    let mut pos = 0usize;
+    let header = fields(bytes, &mut pos)?;
+    if header.len() != 3 || header[0] != "stack" || header[1] != "1" {
+        return Err(at("version", 0));
+    }
+    let count = number(&header[2], 86, 0)?;
+    let mut history = revision::init(export::decode(bytes, &mut pos)?);
+    for i in 0..count {
+        action(bytes, &mut pos, &mut history, i)?;
+    }
+    graph::check(&history)?;
+    let manifest = graph::manifest(&history);
+    if take(bytes, &mut pos, manifest.len())? != manifest.as_slice() {
+        return Err(at("manifest", pos));
+    }
+    if pos != bytes.len() {
+        return Err(at("tail", pos));
+    }
+    Ok(history)
+}

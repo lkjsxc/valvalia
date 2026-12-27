@@ -1,0 +1,277 @@
+//! Bind every reference before looking at the row count.
+use crate::table::Table;
+use crate::parameter::{self, Parameter};
+use crate::parse::{self, Item, Query, Predicate, TEST, PRESENT, IS_NULL};
+use crate::plan::{Measure, Reduction, Plan, SortKey, Join};
+use crate::tokens::{Token, NUMBER, STRING};
+use crate::value::{self, Cell, NULL};
+use crate::expr::{self, Instruction, Operand, LITERAL};
+use crate::error::{Error, fail};
+
+fn find(tables: &[Table], name: &Token) -> Result<usize, Error> {
+    for i in 0..tables.len() {
+        if tables[i].name.eq_ignore_ascii_case(&name.text) { return Ok(i); }
+    }
+    Err(fail("table", name.at))
+}
+
+struct Field {
+    qualifier: String,
+    name: String,
+    kind: u8,
+}
+
+struct Scope {
+    columns: Vec<Field>,
+}
+
+fn append(scope: &mut Scope, table: &Table, alias: &str) {
+    for field in &table.columns {
+        scope.columns.push(Field {
+            qualifier: String::from(alias),
+            name: field.name.clone(),
+            kind: field.kind,
+        });
+    }
+}
+
+fn column(table: &Scope, key: &Token) -> Result<usize, Error> {
+    let (qualifier, name) = match key.text.split_once('.') {
+        Some(pair) => pair,
+        None => ("", key.text.as_str()),
+    };
+    let mut found = None;
+    for i in 0..table.columns.len() {
+        let field = &table.columns[i];
+        if !qualifier.is_empty() && !field.qualifier.eq_ignore_ascii_case(qualifier) {
+            continue;
+        }
+        if field.name.eq_ignore_ascii_case(name) {
+            if found.is_some() { return Err(fail("ambiguous", key.at)); }
+            found = Some(i);
+        }
+    }
+    match found {
+        Some(i) => Ok(i),
+        None => Err(fail("column", key.at)),
+    }
+}
+
+fn join(spec: &parse::Join, tables: &[Table], scope: &mut Scope, mode: &str) -> Result<Join, Error> {
+    if mode != "hash" && mode != "nested" { return Err(fail("mode", 0)); }
+    for field in &scope.columns {
+        if field.qualifier.eq_ignore_ascii_case(&spec.right.alias) {
+            return Err(fail("alias", spec.right.table.at));
+        }
+    }
+    let right = find(tables, &spec.right.table)?;
+    let boundary = scope.columns.len();
+    append(scope, &tables[right], &spec.right.alias);
+    let a = column(scope, &spec.a)?;
+    let b = column(scope, &spec.b)?;
+    if (a < boundary) == (b < boundary) {
+        return Err(fail("sides", spec.b.at));
+    }
+    if scope.columns[a].kind != scope.columns[b].kind {
+        return Err(fail("type", spec.b.at));
+    }
+    Ok(Join {
+        right,
+        left_key: a.min(b),
+        right_key: a.max(b) - boundary,
+        outer: spec.outer,
+        hash: mode == "hash",
+    })
+}
+
+fn constant(literal: Cell) -> Operand {
+    Operand { slot: LITERAL, kind: literal.kind, literal }
+}
+
+fn operand(table: &Scope, token: &Token) -> Result<Operand, Error> {
+    if token.kind == crate::tokens::MARK && token.text == "?" {
+        return Ok(Operand { slot: parameter::FIRST, kind: NULL, literal: value::null() });
+    }
+    if token.kind == NUMBER {
+        return Ok(constant(value::parse_number(&token.text, token.at)?));
+    }
+    if token.kind == STRING {
+        return Ok(constant(value::text(token.text.clone())));
+    }
+    if token.text.eq_ignore_ascii_case("null") {
+        return Ok(constant(value::null()));
+    }
+    let slot = column(table, token)?;
+    Ok(Operand { slot, kind: table.columns[slot].kind, literal: value::null() })
+}
+
+fn compile(table: &Scope, pred: &Predicate, mut left: Operand, params: &mut Vec<Parameter>) -> Result<Instruction, Error> {
+    let action = pred.action;
+    let mut right = constant(value::null());
+    if action == TEST {
+        right = operand(table, &pred.right)?;
+        if left.kind != NULL && right.kind != NULL && left.kind != right.kind {
+            return Err(fail("type", pred.op.at));
+        }
+    }
+    if left.slot >= parameter::FIRST {
+        left.slot = parameter::declare(params, right.kind, pred.left.at)?;
+    }
+    if right.slot >= parameter::FIRST {
+        right.slot = parameter::declare(params, left.kind, pred.right.at)?;
+    }
+    let bits = expr::mask(&pred.op.text);
+    Ok(Instruction {
+        action, left, right,
+        accept: Box::new(move |ordering| (bits & (1u8 << ((ordering + 1) as u32))) != 0),
+    })
+}
+
+fn order_slot(table: &Scope, key: &Token, names: &[String], slots: &[usize]) -> Result<usize, Error> {
+    for i in 0..names.len() {
+        if names[i].eq_ignore_ascii_case(&key.text) { return Ok(slots[i]); }
+    }
+    column(table, key)
+}
+
+// Aggregate slots follow the input columns. The sample row is only
+// observable through grouping keys. HAVING can add a hidden measure.
+fn measure(scope: &Scope, item: &Item, r: &mut Reduction) -> Result<usize, Error> {
+    let function = item.function;
+    let at = item.column.at;
+    let mut slot = 0usize;
+    let mut kind = value::INT;
+    if function != parse::COUNT_ALL {
+        slot = column(scope, &item.column)?;
+        let input = scope.columns[slot].kind;
+        if function == parse::SUM && input != value::INT {
+            return Err(fail("type", at));
+        }
+        if function == parse::MIN || function == parse::MAX {
+            kind = input;
+        }
+    }
+    for i in 0..r.measures.len() {
+        let m = &r.measures[i];
+        if m.function == function && m.column == slot {
+            return Ok(r.width + i);
+        }
+    }
+    let index = r.width + r.measures.len();
+    r.measures.push(Measure { function, column: slot, kind, at });
+    Ok(index)
+}
+
+fn require_group(r: &Reduction, slot: usize, at: usize) -> Result<(), Error> {
+    if r.active() && slot < r.width && !r.groups.contains(&slot) {
+        return Err(fail("ungrouped", at));
+    }
+    Ok(())
+}
+
+fn having(query: &Query, scope: &Scope, r: &mut Reduction, names: &[String], slots: &[usize], params: &mut Vec<Parameter>) -> Result<(), Error> {
+    let Some(h) = &query.having else { return Ok(()); };
+    if !r.active() { return Err(fail("having", h.item.column.at)); }
+    if h.item.function == parse::PARAM { return Err(fail("having", h.item.column.at)); }
+    let slot = if h.item.function == parse::FIELD {
+        order_slot(scope, &h.item.column, names, slots)?
+    } else {
+        measure(scope, &h.item, r)?
+    };
+    if slot >= parameter::FIRST { return Err(fail("having", h.item.column.at)); }
+    require_group(r, slot, h.item.column.at)?;
+    let kind = if slot < r.width {
+        scope.columns[slot].kind
+    } else {
+        r.measures[slot - r.width].kind
+    };
+    let left = Operand { slot, kind, literal: value::null() };
+    let inst = compile(scope, &h.test, left, params)?;
+    if inst.right.slot < LITERAL { return Err(fail("having", h.test.right.at)); }
+    r.having.push(inst);
+    Ok(())
+}
+
+pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Result<Plan, Error> {
+    let index = find(tables, &query.from.table)?;
+    let mut scope = Scope { columns: Vec::new() };
+    append(&mut scope, &tables[index], &query.from.alias);
+    let mut joins: Vec<Join> = Vec::new();
+    let mut third = scope.columns.len();
+    if query.joins.is_empty() {
+        if mode != "scan" { return Err(fail("mode", 0)); }
+    } else {
+        let mut methods = mode.split('+');
+        for spec in &query.joins {
+            let Some(method) = methods.next() else { return Err(fail("mode", 0)); };
+            joins.push(join(spec, tables, &mut scope, method)?);
+            if joins.len() == 1 { third = scope.columns.len(); }
+        }
+        if methods.next().is_some() { return Err(fail("mode", 0)); }
+    }
+    let table = &scope;
+    let mut reduction = Reduction {
+        width: scope.columns.len(),
+        groups: Vec::new(),
+        measures: Vec::new(),
+        having: Vec::new(),
+    };
+    for key in &query.groups {
+        reduction.groups.push(column(table, key)?);
+    }
+    let mut slots: Vec<usize> = Vec::new();
+    let mut params: Vec<Parameter> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for item in &query.items {
+        let slot = if item.function == parse::PARAM {
+            if params.len() >= values.len() { return Err(fail("arity", values.len())); }
+            let kind = values[params.len()].kind;
+            parameter::declare(&mut params, kind, item.column.at)?
+        } else if item.function == parse::FIELD {
+            column(table, &item.column)?
+        } else {
+            measure(table, item, &mut reduction)?
+        };
+        slots.push(slot);
+        if !item.alias.is_empty() {
+            names.push(item.alias.clone());
+        } else if item.function == parse::FIELD {
+            names.push(table.columns[slot].name.clone());
+        } else {
+            names.push(item.spelling.clone());
+        }
+    }
+    for i in 0..slots.len() {
+        require_group(&reduction, slots[i], query.items[i].column.at)?;
+    }
+    let mut filter: Vec<Instruction> = Vec::new();
+    for pred in &query.tests {
+        let left = if pred.action == TEST || pred.action == IS_NULL || pred.action == PRESENT {
+            operand(table, &pred.left)?
+        } else {
+            constant(value::null())
+        };
+        filter.push(compile(table, pred, left, &mut params)?);
+    }
+    having(query, table, &mut reduction, &names, &slots, &mut params)?;
+    let mut keys: Vec<SortKey> = Vec::new();
+    for sort in &query.sorts {
+        let slot = order_slot(table, &sort.key, &names, &slots)?;
+        require_group(&reduction, slot, sort.key.at)?;
+        // A projected parameter is constant for the entire execution.
+        if slot < parameter::FIRST { keys.push(SortKey { slot, desc: sort.desc }); }
+    }
+    let mut kinds: Vec<u8> = Vec::new();
+    for slot in &slots {
+        let kind = if *slot >= parameter::FIRST {
+            params[*slot - parameter::FIRST].kind
+        } else if *slot >= reduction.width {
+            reduction.measures[*slot - reduction.width].kind
+        } else {
+            table.columns[*slot].kind
+        };
+        kinds.push(kind);
+    }
+    let layout = crate::project::layout(&slots, tables[index].columns.len(), third, reduction.width);
+    Ok(Plan { distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
+}

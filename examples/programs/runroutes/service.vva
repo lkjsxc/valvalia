@@ -1,0 +1,127 @@
+//! Only this adapter needs an anonymous-file grant. The dispatch result
+//! contains values and never borrows the connection or its input.
+use std::http_protocol::Request;
+use std::http_server::{Body, Handler, Reply};
+use crate::answer::Answer;
+use crate::generations::Store;
+use crate::registry::Action;
+use crate::routes::Table;
+use crate::{admission, bytes_reply, dispatch};
+
+pub struct Archive {
+    pub store: Store,
+    pub cache: Option<crate::cache::Cache>,
+    pub scratch: TemporaryFiles,
+    pub table: Table<Action>,
+}
+
+fn method_error(allow: String) -> Reply {
+    let headers = vec![
+        ("Content-Type".to_string(), "text/plain; charset=utf-8".to_string()),
+        ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+        ("Allow".to_string(), allow),
+    ];
+    let body = Body::Message("405 Method Not Allowed\n".to_string());
+    Reply::from_headers(405u16, body, headers)
+}
+
+impl Archive {
+    fn reply(&mut self, answer: Answer) -> Reply {
+        match answer {
+            Answer::Json(text) => Reply::new(200u16, "application/json", Body::Message(text)),
+            Answer::Error(code) => Reply::error(code),
+            Answer::Bytes(bytes) => bytes_reply::reply(&mut self.scratch, &bytes),
+            Answer::Method(allow) => method_error(allow),
+        }
+    }
+}
+
+impl Handler for Archive {
+    fn methods(&self) -> &'static str {
+        // The shared parser filters methods before application dispatch.
+        // Admit common wrong verbs so the handler can compute path-specific Allow.
+        "GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS, TRACE, CONNECT"
+    }
+
+    fn preflight(&mut self, request: &Request, _now: i64) -> Option<Reply> {
+        if request.body == 0usize {
+            // No unread body. Respond normally and permit another request.
+            return None;
+        }
+        match admission::select(&self.table, request) {
+            Ok(_) => None,
+            Err(answer) => Some(self.reply(answer)),
+        }
+    }
+
+    fn retain_body(&self, request: &Request) -> bool {
+        // Preflight accepts nonempty bodies only for compare, triple and batch.
+        request.body != 0usize
+    }
+
+    fn respond(&mut self, request: &Request, body: Vec<u8>, _now: i64) -> Result<Reply, String> {
+        let hit = match admission::select(&self.table, request) {
+            Ok(hit) => hit,
+            Err(answer) => return Ok(self.reply(answer)),
+        };
+        let generation_before = self.store.current.number;
+        let answer = match hit.route.id {
+            Action::Cache => match &self.cache {
+                Some(cache) => Answer::Json(cache.stats()),
+                None => Answer::Error(404u16),
+            },
+            Action::Events => return Ok(self.store.feed.join(&request.last_event_id)),
+            Action::Prepare => generation(self.store.prepare().ok()),
+            Action::Commit => generation(self.store.commit().ok()),
+            Action::Refresh => {
+                if self.store.prepare().is_err() {
+                    Answer::Error(400u16)
+                } else {
+                    generation(self.store.commit().ok())
+                }
+            }
+            Action::Generation => generation(Some(self.store.current.number)),
+            _ => dispatch::respond(&hit, &self.store, request, &body),
+        };
+        if let Some(cache) = self.cache.as_mut() {
+            let current = self.store.current.number;
+            if current != generation_before {
+                cache.invalidate();
+            }
+            if !request.head && matches!(hit.route.id, Action::Artifact)
+                && admission::pin(&request.query).unwrap_or(current) == current {
+                if let Answer::Bytes(bytes) = answer {
+                    let data = cache.retrieve(current, hit.captures[0usize], hit.captures[1usize], bytes);
+                    return Ok(bytes_reply::reply(&mut self.scratch, &data));
+                }
+            }
+        }
+        Ok(self.reply(answer))
+    }
+
+    fn event_interval(&self) -> usize { 25_000_000usize }
+
+    fn event_revision(&self) -> usize { self.store.feed.revision() }
+
+    fn event_refresh(&mut self, _now: i64) -> Result<bool, String> {
+        if let Some(cache) = self.cache.as_mut() {
+            cache.tick(self.store.current.number);
+        }
+        Ok(self.store.feed.changed())
+    }
+
+    fn event_after(&mut self, cursor: &str, _now: i64) -> Result<(String, String), String> {
+        Ok(self.store.feed.after(cursor))
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn generation(number: Option<usize>) -> Answer {
+    match number {
+        Some(id) => Answer::Json(format!("{{\"generation\":{id}}}")),
+        None => Answer::Error(400u16),
+    }
+}

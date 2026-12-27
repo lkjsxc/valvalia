@@ -1,0 +1,99 @@
+// Header lines carry byte lengths. Only the payloads may contain arbitrary bytes.
+use crate::error::{Fault, at};
+use crate::wire::{fields, take, number};
+use crate::path;
+
+pub const CREATE: usize = 1;
+pub const REMOVE: usize = 2;
+pub const RENAME: usize = 3;
+pub const SPLICE: usize = 4;
+
+#[derive(Clone)]
+pub struct Edit {
+    pub kind: usize,
+    pub path: String,
+    pub dest: String,
+    pub offset: usize,
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
+}
+
+pub fn parse(request: &[u8], start: usize) -> Result<Vec<Edit>, Fault> {
+    let mut batch = Vec::new();
+    let mut pos = start;
+    let mut old_left = crate::objects::BYTES;
+    let mut new_left = crate::objects::BYTES;
+    while pos < request.len() {
+        let site = pos;
+        if batch.len() == 128 {
+            return Err(at("batch", site));
+        }
+        let row = fields(request, &mut pos)?;
+        if row.len() < 3 || !path::valid(&row[1]) {
+            return Err(at("edit", site));
+        }
+        let mut edit = Edit {
+            kind: SPLICE,
+            path: row[1].clone(),
+            dest: String::new(),
+            offset: 0,
+            before: Vec::new(),
+            after: Vec::new(),
+        };
+        let mut old = 0usize;
+        let mut new = 0usize;
+        if row.len() == 5 && row[0] == "splice" {
+            edit.offset = number(&row[2], crate::objects::BYTES, site)?;
+            old = number(&row[3], old_left, site)?;
+            new = number(&row[4], new_left, site)?;
+        } else if row.len() == 3 && row[0] == "create" {
+            edit.kind = CREATE;
+            new = number(&row[2], new_left, site)?;
+        } else if row.len() == 3 && row[0] == "remove" {
+            edit.kind = REMOVE;
+            old = number(&row[2], old_left, site)?;
+        } else if row.len() == 4 && row[0] == "rename" && path::valid(&row[2]) {
+            edit.kind = RENAME;
+            edit.dest = row[2].clone();
+            old = number(&row[3], old_left, site)?;
+        } else {
+            return Err(at("edit", site));
+        }
+        old_left -= old;
+        new_left -= new;
+        edit.before = take(request, &mut pos, old)?.to_vec();
+        edit.after = take(request, &mut pos, new)?.to_vec();
+        batch.push(edit);
+    }
+    if batch.is_empty() {
+        return Err(at("empty", start));
+    }
+    Ok(batch)
+}
+
+pub fn touches(edit: &Edit, name: &str) -> bool {
+    edit.path.as_str() == name || edit.dest.as_str() == name
+}
+
+// Canonical serialization also makes an inverse independently reviewable.
+pub fn encode(edits: &[Edit]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for edit in edits {
+        let path = edit.path.as_str();
+        let old = edit.before.len();
+        let new = edit.after.len();
+        let header = if edit.kind == CREATE {
+            format!("create {path} {new}\n")
+        } else if edit.kind == REMOVE {
+            format!("remove {path} {old}\n")
+        } else if edit.kind == RENAME {
+            format!("rename {path} {} {old}\n", edit.dest)
+        } else {
+            format!("splice {path} {} {old} {new}\n", edit.offset)
+        };
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend_from_slice(&edit.before);
+        bytes.extend_from_slice(&edit.after);
+    }
+    bytes
+}

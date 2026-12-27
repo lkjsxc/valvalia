@@ -1,0 +1,36 @@
+//! Row numbers are one-based. Row zero denotes the manifest itself.
+use crate::snapshot::FileError;
+
+pub struct Problem {
+    operation: String,
+    row: usize,
+    subject: String,
+    errno: i64,
+}
+
+pub fn invalid(row: usize, operation: &str, subject: &str) -> Problem {
+    Problem {
+        operation: operation.to_string(),
+        row,
+        subject: subject.to_string(),
+        errno: 0i64,
+    }
+}
+
+impl From<FileError> for Problem {
+    fn from(error: FileError) -> Problem {
+        Problem {
+            operation: error.operation,
+            row: error.row,
+            subject: error.path,
+            errno: error.errno,
+        }
+    }
+}
+
+impl Problem {
+    pub fn message(&self) -> String {
+        format!("catalog error row={} op={} subject={} errno={}\n",
+            self.row, self.operation, self.subject, self.errno)
+    }
+}

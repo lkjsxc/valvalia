@@ -1,0 +1,69 @@
+use crate::diagnostics::{PatternError, syntax};
+use crate::syntax::{Bounds, Expr, Tree};
+
+const LIMIT: usize = 2048;
+
+#[derive(Clone, Copy)]
+pub struct Facts {
+    // Assertions consume no input but need an actual position at scan time.
+    pub nullable: bool,
+    pub minimum: usize,
+    pub states: usize,
+}
+
+fn repeat(body: Facts, bounds: Bounds) -> Facts {
+    // {0,0} lowers to a single unconditional jump. Every optional
+    // occurrence needs a fork, as does the back edge of a star or plus.
+    let states = match bounds.max {
+        Some(0) => 1,
+        Some(max) => body.states * max + (max - bounds.min),
+        None => body.states * bounds.min.max(1) + 1,
+    };
+    Facts {
+        nullable: bounds.min == 0 || body.nullable,
+        minimum: body.minimum * bounds.min,
+        states,
+    }
+}
+
+fn measure(expr: Expr, known: &[Facts]) -> Facts {
+    match expr {
+        Expr::Group(_, child) => Facts {
+            nullable: known[child].nullable,
+            minimum: known[child].minimum,
+            states: known[child].states + 2,
+        },
+        Expr::Byte(_) => Facts { nullable: false, minimum: 1, states: 1 },
+        Expr::Sequence(a, b) => Facts {
+            nullable: known[a].nullable && known[b].nullable,
+            minimum: known[a].minimum + known[b].minimum,
+            states: known[a].states + known[b].states,
+        },
+        Expr::Choice(a, b) => Facts {
+            nullable: known[a].nullable || known[b].nullable,
+            minimum: known[a].minimum.min(known[b].minimum),
+            states: known[a].states + known[b].states + 1,
+        },
+        Expr::Repeat(child, bounds) => repeat(known[child], bounds),
+        _ => Facts { nullable: true, minimum: 0, states: 1 },
+    }
+}
+
+pub fn analyze(tree: &Tree) -> Result<Facts, PatternError> {
+    let mut table: Vec<Facts> = Vec::new();
+    for node in &tree.nodes {
+        let mut facts = measure(node.expr, &table);
+        // Saturate intermediate sizes. A surrounding zero repetition can
+        // erase even an over-limit child without ever allocating that graph.
+        facts.states = facts.states.min(LIMIT);
+        facts.minimum = facts.minimum.min(LIMIT);
+        table.push(facts);
+    }
+    let root = tree.root();
+    let mut result = table[root];
+    if result.states >= LIMIT {
+        return Err(syntax("states", tree.nodes[root].at));
+    }
+    result.states += 1; // shared accepting state
+    Ok(result)
+}

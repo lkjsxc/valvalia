@@ -1,0 +1,27 @@
+mod collector;
+mod winners;
+use collector::{Record, Sink};
+
+struct Probe {
+    out: Stdout,
+    memory: winners::Memory,
+}
+
+fn helper(out: &mut Stdout, bytes: &[u8]) {
+    out.write(bytes);
+}
+
+impl Sink<usize> for Probe {
+    fn push(&mut self, item: &Record) -> usize {
+        self.memory.push(item)
+    }
+}
+
+pub fn main(out: Stdout) {
+    let block = b"one".to_vec();
+    let records = vec![Record { id: 1, start: 0, bytes: &block[..] }];
+    let memory = winners::Memory { spans: Vec::new() };
+    let mut sink = Probe { out, memory };
+    assert!(collector::collect(&records, &mut sink) == 3);
+    assert!(sink.memory.spans[0].end == 3);
+}

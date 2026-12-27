@@ -1,0 +1,24 @@
+use crate::fields::Fault;
+
+pub struct Error {
+    pub code: String,
+    pub position: usize,
+    pub line: usize,
+}
+
+pub fn error(code: &str, position: usize) -> Error {
+    Error { code: code.to_string(), position, line: 0 }
+}
+
+impl From<Fault> for Error {
+    fn from(f: Fault) -> Error {
+        error(&f.operation, f.offset)
+    }
+}
+
+pub fn io<T>(value: Result<T, i64>, op: &str) -> Result<T, Error> {
+    match value {
+        Ok(v) => Ok(v),
+        Err(errno) => Err(error(op, errno as usize)),
+    }
+}

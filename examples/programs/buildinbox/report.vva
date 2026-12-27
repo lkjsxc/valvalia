@@ -1,0 +1,62 @@
+use crate::graph::bit;
+use crate::protocol::History;
+use crate::rank::Pick;
+use crate::registry::Registry;
+
+// Emit a complete failure snapshot after each event, including acknowledged
+// failures. A group row belongs to the failure immediately above its run.
+pub fn snapshot(history: &History, registry: &Registry, event: usize, selected: Option<Pick>,
+                out: &mut Stdout) {
+    let graph = &history.graph;
+    let choice = match selected {
+        Some(pick) => format!("{} {}", graph.tasks[pick.task].name, pick.id),
+        None => String::from("- 0"),
+    };
+    out.write(format!("event {} {} {} {} {} {}\n", event, registry.waiting,
+        registry.succeeded, registry.late_lines, registry.late_exits, choice).as_bytes());
+
+    for (task, node) in graph.tasks.iter().enumerate() {
+        if let Some(attempt) = registry.active(task) {
+            if attempt.failed_at == 0 { continue; }
+            let released = graph.releases(task, registry.waiting, registry.succeeded);
+            let blocked = graph.blocked(task, registry.waiting);
+            out.write(format!("failure {} {} {} {} {} {} {} {} {} {} {} {}\n",
+                node.name, attempt.id, attempt.exit.unwrap(), attempt.failed_at,
+                attempt.seen, node.path, node.downstream, blocked, released,
+                released.count_ones(), attempt.log.lines, attempt.log.groups.len()).as_bytes());
+            attempt.log.write(&history.records, out);
+        }
+    }
+}
+
+// Inspection is read-only and also covers tasks without failures. Expose
+// blocked prerequisites only for waiting tasks, even after a parent restarts.
+pub fn inspect(history: &History, registry: &Registry, out: &mut Stdout) {
+    let mut runnable = 0u32;
+    let mut running = 0usize;
+    let mut failed = 0usize;
+    let mut pending = 0usize;
+    for (task, node) in history.graph.tasks.iter().enumerate() {
+        if let Some(attempt) = registry.active(task) {
+            let state = if attempt.failed_at != 0 {
+                failed += 1;
+                if !attempt.seen { pending += 1; }
+                "failed"
+            } else if attempt.exit.is_some() {
+                "succeeded"
+            } else {
+                running += 1;
+                "running"
+            };
+            out.write(format!("task {} {} {} 0 {} {}\n", node.name, attempt.id,
+                state, attempt.log.lines, attempt.log.groups.len()).as_bytes());
+        } else {
+            let missing = node.needs & !registry.succeeded;
+            if missing == 0 { runnable |= bit(task); }
+            out.write(format!("task {} 0 waiting {} 0 0\n", node.name, missing).as_bytes());
+        }
+    }
+    out.write(format!("totals {} {} {} {} {} {}\n",
+        registry.waiting.count_ones(), running, registry.succeeded.count_ones(),
+        failed, pending, runnable).as_bytes());
+}

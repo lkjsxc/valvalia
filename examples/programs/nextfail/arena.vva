@@ -1,0 +1,18 @@
+use std::arena::Arena;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SessionKind;
+
+pub fn main() {
+    let mut sessions: Arena<usize, SessionKind> = Arena::new();
+    let mut other: Arena<usize, SessionKind> = Arena::new();
+    let old = sessions.insert(1usize);
+    let foreign = other.insert(3usize);
+    assert_eq!(sessions.remove(&old), Some(1usize));
+    let current = sessions.insert(2usize);
+    assert_eq!(old.index(), current.index());
+    assert_ne!(old.generation(), current.generation());
+    assert!(sessions.get_mut(&old).is_none());
+    assert_eq!(*sessions.get(&current).unwrap(), 2usize);
+    assert_eq!(*other.get(&foreign).unwrap(), 3usize);
+}

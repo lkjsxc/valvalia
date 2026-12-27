@@ -1,0 +1,83 @@
+mod csv;
+mod schema;
+mod header;
+mod convert;
+mod groups;
+mod pair;
+mod totals;
+mod output;
+
+use csv::{Problem, start};
+
+// Stop as soon as the extra byte establishes oversize. A short read need
+// not mean EOF. Both inputs are closed before either parser starts.
+fn load(files: &mut ReadDirectory, path: &str, file: usize) -> Result<Vec<u8>, Problem> {
+    let mut stream = match files.open(path) {
+        Ok(stream) => stream,
+        Err(_) => return Err(start(file).error("open")),
+    };
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    while bytes.len() < 32769 {
+        let limit = (32769usize - bytes.len()).min(buf.len());
+        let n = match stream.read(&mut buf[..limit]) {
+            Ok(n) => n,
+            Err(_) => return Err(start(file).error("read")),
+        };
+        if n == 0 { break; }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    Ok(bytes)
+}
+
+fn query(input: &mut Stdin) -> Result<Vec<u8>, Problem> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err(start(0).error("read")),
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > 32770 { return Err(start(0).error("size")); }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') { bytes.pop(); }
+    }
+    Ok(bytes)
+}
+
+fn run(files: &mut ReadDirectory, input: &mut Stdin) -> Result<String, Problem> {
+    let left = load(files, "left.csv", 1)?;
+    let read_right = load(files, "right.csv", 2);
+    // Defer a right file error until the left file has passed validation.
+    let right = match read_right {
+        Ok(bytes) => bytes,
+        Err(problem) => {
+            convert::parse(&left, 1)?;
+            return Err(problem);
+        }
+    };
+    let (a, b) = par { convert::parse(&left, 1), convert::parse(&right, 2) };
+    let a = a?;
+    let b = b?;
+    let bytes = query(input)?;
+    let request = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Err(start(0).error("utf8")),
+    };
+    Ok(output::report(&a, &b, request))
+}
+
+pub fn main(mut files: ReadDirectory, mut input: Stdin, mut out: Stdout,
+            mut status: ExitStatus, threads: Threads) {
+    match run(&mut files, &mut input) {
+        Ok(data) => out.write(data.as_bytes()),
+        Err(problem) => {
+            out.write(output::error(&problem).as_bytes());
+            status.set_status(2);
+        }
+    }
+}

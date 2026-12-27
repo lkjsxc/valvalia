@@ -1,0 +1,40 @@
+// A length-framed sequence of read-only results keeps raw file contents
+// unambiguous even when they start with the error prefix. The entire
+// response is assembled only after validation of the selected image.
+use crate::blocks::Store;
+use crate::error::{Error, error};
+use crate::inodes::Catalog;
+use crate::export;
+
+pub fn read(catalog: &Catalog, store: &Store, text: &str) -> Result<Vec<u8>, Error> {
+    let mut lines = text.lines();
+    if lines.next() != Some("batch") {
+        return Err(error("syntax", 1));
+    }
+    let mut result = b"DATA".to_vec();
+    let mut count = 0usize;
+    for line in lines {
+        count += 1;
+        if count > 64 {
+            return Err(error("batch", count));
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() {
+            return Err(error("syntax", count + 1));
+        }
+        match export::query(catalog, store, &words) {
+            Ok(bytes) => {
+                result.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                result.extend_from_slice(&bytes);
+            }
+            Err(mut e) => {
+                e.line = count + 1;
+                return Err(e);
+            }
+        }
+    }
+    if count == 0 {
+        return Err(error("empty", 1));
+    }
+    Ok(result)
+}

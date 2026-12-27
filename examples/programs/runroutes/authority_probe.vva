@@ -1,0 +1,13 @@
+trait Trace {
+    fn trace(&self, output: &mut Stdout);
+}
+struct Resolver {}
+fn helper(output: &mut Stdout) {
+    let _ = output;
+}
+impl Trace for Resolver {
+    fn trace(&self, output: &mut Stdout) { helper(output); }
+}
+#[authority()]
+fn select(router: &Resolver, output: &mut Stdout) { router.trace(output); }
+pub fn main(mut output: Stdout) { select(&Resolver {}, &mut output); }

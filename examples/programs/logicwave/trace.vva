@@ -1,0 +1,73 @@
+use crate::clock::{Frame, Recorder};
+use crate::graph::{Circuit, Wire};
+use crate::parse::Op;
+
+struct Trace {
+    post_seen: Vec<bool>,
+    pre_seen: Vec<bool>,
+    text: String,
+}
+
+impl Trace {
+    // One transition of history. The pre-commit register outputs are leaves.
+    fn visit(&mut self, c: &Circuit, frame: &Frame, wire: Wire, post: bool) {
+        let node = c.node(wire);
+        let slot = node.slot;
+        let values = if post { &frame.after } else { &frame.before };
+        if post {
+            if self.post_seen[slot] { return; }
+            self.post_seen[slot] = true;
+        } else {
+            if self.pre_seen[slot] { return; }
+            self.pre_seen[slot] = true;
+        }
+        let phase = if post { "post" } else { "pre" };
+        self.text.push_str(&format!("{} {}={} line {}",
+            phase, node.name, values[slot], node.line));
+
+        if node.op == Op::Reg {
+            if post {
+                let source = c.sources[slot][0];
+                let sampled = c.node(source);
+                self.text.push_str(&format!(" sampled pre {}={}\n",
+                    sampled.name, frame.before[sampled.slot]));
+                self.visit(c, frame, source, false);
+            } else {
+                self.text.push_str("\n");
+            }
+            return;
+        }
+
+        self.text.push_str("\n");
+        if node.op == Op::Mux {
+            let select = c.sources[slot][0];
+            let chosen = values[c.node(select).slot] as usize;
+            self.visit(c, frame, select, post);
+            self.visit(c, frame, c.sources[slot][1 + chosen], post);
+        } else {
+            for &source in &c.sources[slot] {
+                self.visit(c, frame, source, post);
+            }
+        }
+    }
+}
+
+pub fn failure(c: &Circuit, history: &Recorder) -> Option<String> {
+    for check in &c.checks {
+        let frame = &history.frames[check.tick];
+        let node = c.node(check.wire);
+        let actual = frame.after[node.slot];
+        if actual != check.expected {
+            let text = format!("tick {} line {} assert {} expected {} got {}\n",
+                check.tick, check.line, node.name, check.expected, actual);
+            let mut trace = Trace {
+                post_seen: vec![false; c.wires.len()],
+                pre_seen: vec![false; c.wires.len()],
+                text,
+            };
+            trace.visit(c, frame, check.wire, true);
+            return Some(trace.text);
+        }
+    }
+    None
+}

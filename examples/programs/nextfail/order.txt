@@ -1,0 +1,10 @@
+open a
+fail a
+close a
+open b
+fail b
+open a
+fail a
+next
+next
+next

@@ -1,0 +1,53 @@
+//! Live PNG decoder. The cursor is the only reader of the granted stream.
+mod checksum;
+mod error;
+mod fields;
+mod source;
+mod raw;
+mod order;
+mod predictors;
+mod passes;
+mod packed;
+mod scanlines;
+mod wire;
+mod inflate;
+mod window;
+mod codes;
+
+use error::{Error, fail};
+
+fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
+    let mut size = 4096usize;
+    if args.len() > 1 {
+        return Err(fail("arguments", args.len()));
+    }
+    if args.len() == 1 {
+        let Ok(text) = std::str::from_utf8(&args[0]) else {
+            return Err(fail("read.size", 0));
+        };
+        let Ok(value) = text.parse::<usize>() else {
+            return Err(fail("read.size", 0));
+        };
+        if value == 0 || value > size {
+            return Err(fail("read.size", value));
+        }
+        size = value;
+    }
+    let mut cursor = wire::Cursor::new(input, size);
+    let layout = cursor.start()?;
+    let mut output = window::Output::new(layout);
+    inflate::read(&mut cursor, &mut output)?;
+    cursor.finish()?;
+    Ok(output.pixels)
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
+            mut errors: Stderr, mut status: ExitStatus) {
+    match run(&args.args(), &mut input) {
+        Ok(data) => out.write(&data),
+        Err(error) => {
+            errors.write(format!("{} {}\n", error.operation, error.position).as_bytes());
+            status.set_status(1);
+        }
+    }
+}

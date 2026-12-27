@@ -1,0 +1,141 @@
+// Replay the complete bounded history before exposing even a single score.
+use crate::fields::{Problem, arity, bad, number};
+use crate::pack::{self, Pack};
+use crate::playback::{self, Log};
+use crate::{objectives, records, scoring, storage, tracks};
+
+pub struct Attempt {
+    pub id: usize,
+    pub level: usize,
+    pub log: Log,
+}
+
+pub struct History {
+    pub rows: Vec<Attempt>,
+}
+
+pub fn unlocked(history: &History, needs: usize) -> bool {
+    needs == 0 || history.rows.iter().any(|a|
+        a.level == needs && a.log.state.status == objectives::WON)
+}
+
+pub fn find(history: &History, id: usize) -> Result<&Attempt, Problem> {
+    if id == 0 || id > history.rows.len() {
+        return Err(bad("show", 1, "unknown"));
+    }
+    Ok(&history.rows[id - 1])
+}
+
+fn admit(pack: &Pack, history: &mut History, row: &[&str]) -> Result<(), Problem> {
+    let id = number(row, 1, 32)?;
+    if id != history.rows.len() + 1 {
+        return Err(bad("record", 1, "sequence"));
+    }
+    let level = pack::find(pack, number(row, 2, 9999)?)?;
+    if !unlocked(history, level.needs) {
+        return Err(bad("record", 2, "locked"));
+    }
+    let pairs = tracks::parse(row, 3)?;
+    let log = playback::replay(&level.mission, &pairs, "record", 3)?;
+    history.rows.push(Attempt { id, level: level.id, log });
+    Ok(())
+}
+
+fn heading(pack: &Pack) -> String {
+    format!("season1 {}\n{}\n", pack.source.len(), pack.source)
+}
+
+fn line(a: &Attempt) -> String {
+    let state = &a.log.state;
+    format!("record {} {} {} {} {}",
+        a.id, a.level, tracks::encode(&a.log.pairs), records::state(state),
+        scoring::record(scoring::measure(state)))
+}
+
+fn availability(pack: &Pack, history: &History) -> String {
+    let mut text = String::from("open");
+    for level in &pack.levels {
+        if unlocked(history, level.needs) {
+            text.push_str(&format!(" {}", level.id));
+        }
+    }
+    text
+}
+
+pub fn encode(pack: &Pack, history: &History) -> String {
+    let mut text = heading(pack);
+    for a in &history.rows {
+        text.push_str(&line(a));
+        text.push('\n');
+    }
+    text.push_str(&availability(pack, history));
+    text.push('\n');
+    text
+}
+
+pub fn load(pack: &Pack, store: &mut Directory) -> Result<History, Problem> {
+    let mut history = History { rows: Vec::new() };
+    let text = storage::read(store, "campaign", 32768)?;
+    let header = heading(pack);
+    let rest = match text.strip_prefix(header.as_str()) {
+        Some(records) => records,
+        None => return Err(bad("campaign", 0, "pack")),
+    };
+    for record in rest.lines() {
+        let row: Vec<&str> = record.split_whitespace().collect();
+        if !row.is_empty() && row[0] == "open" {
+            break;
+        }
+        if row.len() != 21 || row[0] != "record" {
+            return Err(bad("campaign", 0, "format"));
+        }
+        admit(pack, &mut history, &row)?;
+    }
+    if text != encode(pack, &history) {
+        return Err(bad("campaign", 0, "mismatch"));
+    }
+    Ok(history)
+}
+
+pub fn show(pack: &Pack, attempt: &Attempt) -> Result<String, Problem> {
+    let level = pack::find(pack, attempt.level)?;
+    let trace = crate::trace(&level.mission, &attempt.log.pairs)?;
+    Ok(format!("attempt {} {}\n{}", attempt.id, attempt.level, trace))
+}
+
+pub fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    if row[0] == "begin" {
+        arity(row, 1)?;
+        let empty = History { rows: Vec::new() };
+        // Never implicitly reset a season, even if an existing save cannot load.
+        match store.open_regular("campaign") {
+            Err(2) => {},
+            _ => return Err(bad("begin", 0, "exists")),
+        }
+        storage::replace(store, "campaign", &encode(pack, &empty))?;
+        return Ok(availability(pack, &empty));
+    }
+    let mut history = load(pack, store)?;
+    match row[0] {
+        "record" => {
+            arity(row, 5)?;
+            admit(pack, &mut history, row)?;
+            let latest = line(&history.rows[history.rows.len() - 1]);
+            storage::replace(store, "campaign", &encode(pack, &history))?;
+            Ok(format!("{}\n{}", latest, availability(pack, &history)))
+        }
+        "show" => {
+            arity(row, 2)?;
+            show(pack, find(&history, number(row, 1, 32)?)?)
+        }
+        _ => {
+            arity(row, 1)?;
+            let mut text = availability(pack, &history);
+            for attempt in &history.rows {
+                text.push('\n');
+                text.push_str(&show(pack, attempt)?);
+            }
+            Ok(text)
+        }
+    }
+}

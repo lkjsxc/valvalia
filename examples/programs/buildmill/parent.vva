@@ -1,0 +1,44 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+mod frame;
+mod verify;
+mod packet;
+mod dispatch;
+mod remote;
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut input: Stdin,
+            mut out: Stdout, mut image: Image, mut clock: Clock, threads: Threads) {
+    let batch = match build::requests(&mut input) {
+        Ok(batch) => batch,
+        Err(problem) => {
+            build::report(&mut out, Err(problem));
+            return;
+        }
+    };
+    for text in batch {
+        let mut engine = match remote::attach(&mut image, clock) {
+            Ok(worker) => worker,
+            Err(problem) => {
+                build::report(&mut out, Err(problem));
+                return;
+            }
+        };
+        let result = build::execute(&mut src, &mut work, text.as_str(), &mut engine);
+        if result.is_err() { engine.abort(); }
+        build::report(&mut out, result);
+        clock = engine.clock;
+    }
+}

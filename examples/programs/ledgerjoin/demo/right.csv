@@ -1,0 +1,6 @@
+amount,currency,note,reference
+2.00,USD,first,A
+3.00,USD,second,A
+-1.24,EUR,差額,A
+0.00,JPY,zero,B
+-3.25,USD,new,C

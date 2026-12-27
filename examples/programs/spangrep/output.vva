@@ -1,0 +1,46 @@
+use crate::lines::Line;
+use crate::matching::Hits;
+use crate::replacement;
+use crate::request::Output;
+
+pub fn report(out: &mut Stdout, line: &Line, hits: &Hits) {
+    if hits.selected {
+        out.write(format!("S:{}\n", line.number).as_bytes());
+    }
+    for span in &hits.spans {
+        let at = line.base + span.start;
+        let end = at + span.bytes.len();
+        out.write(format!("M:{}:{}:{}:", line.number, at, end).as_bytes());
+        out.write(span.bytes);
+        out.write(b"\n");
+    }
+}
+
+#[authority(stdout_write)]
+pub fn emit(out: &mut Stdout, mode: &Output, line: &Line, hits: &Hits) {
+    match mode {
+        Output::Find | Output::Stats => report(out, line, hits),
+        Output::Count => {}
+        Output::Extract => {
+            for span in &hits.spans {
+                out.write(span.bytes);
+                out.write(b"\n");
+            }
+        }
+        Output::Replace(filter) => replacement::rewrite(filter, line, &hits.spans, out),
+    }
+}
+
+pub fn finish(out: &mut Stdout, mode: &Output, count: usize) {
+    match mode {
+        Output::Find | Output::Stats => out.write(format!("C:{}\n", count).as_bytes()),
+        Output::Count => out.write(format!("{}\n", count).as_bytes()),
+        _ => {}
+    }
+}
+
+pub fn stats(out: &mut Stdout, id: usize, states: usize, data: crate::cache::Stats) {
+    let row = format!("D:{}:{}:{}:{}:{}:{}:{}\n",
+        id, states, data.hits, data.misses, data.stored, data.bypassed, data.guided);
+    out.write(row.as_bytes());
+}

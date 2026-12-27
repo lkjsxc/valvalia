@@ -1,0 +1,136 @@
+use crate::csv;
+use crate::error::{Error, fail};
+use crate::table::{Column, Table};
+use crate::value::{INT, TEXT};
+
+pub fn identifier(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 || bytes[0].is_ascii_digit() {
+        return false;
+    }
+    for b in bytes {
+        if !b.is_ascii_alphanumeric() && *b != b'_' { return false; }
+    }
+    true
+}
+
+fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<String, Error> {
+    let mut file = match root.open(path) {
+        Ok(f) => f,
+        Err(_) => return Err(fail("open", 0)),
+    };
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = match file.read(&mut chunk) {
+            Ok(n) => n,
+            Err(_) => return Err(fail("read", bytes.len())),
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > limit { return Err(fail("bytes", limit)); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(fail("utf8", 0)),
+    }
+}
+
+fn schema(line: &str, at: usize) -> Result<Table, Error> {
+    let mut words = line.split_ascii_whitespace();
+    let Some(name) = words.next() else { return Err(fail("schema", at)); };
+    if !identifier(name) { return Err(fail("schema", at)); }
+    let mut columns: Vec<Column> = Vec::new();
+    for word in words {
+        let Some((key, ty)) = word.split_once(':') else {
+            return Err(fail("schema", at));
+        };
+        if !identifier(key) || columns.len() == 8 {
+            return Err(fail("schema", at));
+        }
+        for col in &columns {
+            if col.name.eq_ignore_ascii_case(key) {
+                return Err(fail("duplicate", at));
+            }
+        }
+        let kind = match ty {
+            "i64" => INT,
+            "text" => TEXT,
+            _ => return Err(fail("schema", at)),
+        };
+        columns.push(Column { name: String::from(key), kind });
+    }
+    if columns.is_empty() { return Err(fail("schema", at)); }
+    Ok(Table { missing: crate::value::null(), name: String::from(name), columns, rows: Vec::new() })
+}
+
+pub fn dataset(root: &mut ReadDirectory, name: &str, large: bool) -> Result<Vec<Table>, Error> {
+    if !identifier(name) { return Err(fail("dataset", 0)); }
+    let mut dir = child(root, name)?;
+    contents(&mut dir, large)
+}
+
+fn child(root: &mut ReadDirectory, name: &str) -> Result<ReadDirectory, Error> {
+    match root.open_directory(name) {
+        Ok(dir) => Ok(dir),
+        Err(_) => Err(fail("open", 0)),
+    }
+}
+
+// A publisher atomically replaces CURRENT after completing an immutable
+// child directory. Keep that directory open for every read in this frame.
+pub fn pin(root: &mut ReadDirectory, name: &str) -> Result<(String, ReadDirectory), Error> {
+    if !identifier(name) { return Err(fail("dataset", 0)); }
+    let mut catalog = child(root, name)?;
+    let selector = read(&mut catalog, "CURRENT", 65)?;
+    let id = selector.strip_suffix('\n').unwrap_or(&selector);
+    if !identifier(id) { return Err(fail("generation", 0)); }
+    let dir = child(&mut catalog, id)?;
+    Ok((format!("{}/{}", name, id), dir))
+}
+
+pub fn contents(root: &mut ReadDirectory, large: bool) -> Result<Vec<Table>, Error> {
+    let source = read(root, "schema", 4096)?;
+    let mut tables: Vec<Table> = Vec::new();
+    for (at, line) in source.lines().enumerate() {
+        if tables.len() == 4 { return Err(fail("tables", at)); }
+        let dump = line.starts_with("@dump ");
+        let mut table = schema(line.strip_prefix("@dump ").unwrap_or(line), at)?;
+        for old in &tables {
+            if old.name.eq_ignore_ascii_case(&table.name) {
+                return Err(fail("duplicate", at));
+            }
+        }
+        let suffix = if dump { "dump" } else { "csv" };
+        let path = format!("{}.{}", table.name, suffix);
+        let raw = crate::workbook::fields();
+        let fields = if dump { &raw } else { &table.columns };
+        let mut file = match root.open(&path) {
+            Ok(f) => f,
+            Err(_) => return Err(fail("open", at)),
+        };
+        let limit = if large { 131072usize } else { 65536usize };
+        let mut reader = csv::reader(if large { 512 } else { 128 });
+        let mut size = 0usize;
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = match file.read(&mut chunk) {
+                Ok(n) => n,
+                Err(_) => return Err(fail("read", size)),
+            };
+            if n == 0 { break; }
+            size += n;
+            if size > limit { return Err(fail("bytes", limit)); }
+            reader.feed(&chunk[..n], fields)?;
+        }
+        let records = reader.finish(fields)?;
+        table.rows = if dump {
+            crate::workbook::inventory(&table, &records)?
+        } else {
+            records
+        };
+        tables.push(table);
+    }
+    if tables.is_empty() { return Err(fail("schema", 0)); }
+    Ok(tables)
+}

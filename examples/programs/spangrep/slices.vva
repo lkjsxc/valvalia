@@ -1,0 +1,49 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::Fault;
+
+// A borrowed byte source. Its end is local to this slice.
+pub struct Slice<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+pub fn cursor<'a>(bytes: &'a [u8]) -> Slice<'a> {
+    Slice { bytes, pos: 0 }
+}
+
+impl<'a> Cursor<u8> for Slice<'a> {
+    fn next_byte(&mut self) -> Result<Option<u8>, Fault> {
+        if self.pos == self.bytes.len() {
+            return Ok(None);
+        }
+        let byte = self.bytes[self.pos];
+        self.pos += 1;
+        Ok(Some(byte))
+    }
+}
+
+// The frame driver can force a boundary independently of kernel read sizes.
+// An empty piece, even the first one, is never an end-of-log event.
+pub struct Pieces<'a> {
+    pieces: Vec<Slice<'a>>,
+    index: usize,
+}
+
+pub fn split<'a>(bytes: &'a [u8], cut: usize) -> Pieces<'a> {
+    let mut pieces = Vec::new();
+    pieces.push(cursor(&bytes[..cut]));
+    pieces.push(cursor(&bytes[cut..]));
+    Pieces { pieces, index: 0 }
+}
+
+impl<'a> Cursor<u8> for Pieces<'a> {
+    fn next_byte(&mut self) -> Result<Option<u8>, Fault> {
+        while self.index < self.pieces.len() {
+            if let Some(byte) = self.pieces[self.index].next_byte()? {
+                return Ok(Some(byte));
+            }
+            self.index += 1;
+        }
+        Ok(None)
+    }
+}

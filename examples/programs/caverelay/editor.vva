@@ -1,0 +1,124 @@
+// Saved attempts are immutable. A branch commits only after a full replay.
+use crate::fields::{arity, bad, number, Problem};
+use crate::history::{self, Attempt, History};
+use crate::model::Orders;
+use crate::pack::{self, Pack};
+use crate::scoring::{self, Outcome};
+use crate::{objectives, path, playback, records, storage, tracks};
+
+struct Judge {
+    decide: Box<dyn Fn(Outcome, Outcome) -> usize>,
+}
+
+fn outcome(attempt: &Attempt) -> Outcome {
+    let state = &attempt.log.state;
+    Outcome { score: scoring::measure(state), status: state.status, path: path::empty() }
+}
+
+fn judge() -> Judge {
+    // The complete rank table travels with this policy, including all loss causes.
+    let mut ranks = vec![0usize; 5];
+    ranks[objectives::WON] = 2;
+    ranks[objectives::LIVE] = 1;
+    Judge {
+        decide: Box::new(move |a, b| {
+            let x = ranks[a.status];
+            let y = ranks[b.status];
+            if x == y { scoring::leader(a.score, b.score) } else if x > y { 1 } else { 2 }
+        }),
+    }
+}
+
+fn pair<'a>(history: &'a History, left: usize, right: usize) -> Result<(&'a Attempt, &'a Attempt), Problem> {
+    let a = history::find(history, left)?;
+    let b = history::find(history, right)?;
+    if a.level != b.level {
+        return Err(bad("branch", 2, "level"));
+    }
+    Ok((a, b))
+}
+
+fn comparison(pack: &Pack, a: &Attempt, b: &Attempt) -> Result<String, Problem> {
+    let m = &pack::find(pack, a.level)?.mission;
+    let first = &a.log.pairs;
+    let second = &b.log.pairs;
+    let mut common = 0;
+    while common < first.len().min(second.len()) {
+        let x = first[common];
+        let y = second[common];
+        if x.a != y.a || x.b != y.b {
+            break;
+        }
+        common += 1;
+    }
+    let start = playback::replay(m, &first[..common], "compare", 1)?;
+    let policy = judge();
+    let best = (policy.decide)(outcome(a), outcome(b));
+    let left = history::show(pack, a)?;
+    let right = history::show(pack, b)?;
+    Ok(format!("compare {} {} {}\n{}\n{}", best, common, records::state(&start.state), left, right))
+}
+
+fn patch(old: &Attempt, row: &[&str]) -> Result<Vec<Orders>, Problem> {
+    let mut pairs = old.log.pairs.clone();
+    let seat = number(row, 3, 1)?;
+    let at = number(row, 4, 40)?;
+    let edits = row[5].as_bytes();
+    if at == 0 || edits.len() > 40 || at - 1 + edits.len() > pairs.len() {
+        return Err(bad("patch", 4, "span"));
+    }
+    for i in 0..edits.len() {
+        let order = tracks::order("patch", 5, edits[i])?;
+        if seat == 0 {
+            pairs[at - 1 + i].a = order;
+        } else {
+            pairs[at - 1 + i].b = order;
+        }
+    }
+    Ok(pairs)
+}
+
+pub fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    let mut history = history::load(pack, store)?;
+    if row[0] == "compare" {
+        arity(row, 3)?;
+        let (a, b) = pair(&history, number(row, 1, 32)?, number(row, 2, 32)?)?;
+        return comparison(pack, a, b);
+    }
+    arity(row, if row[0] == "splice" { 4 } else { 6 })?;
+    let id = number(row, 1, 32)?;
+    if id != history.rows.len() + 1 {
+        return Err(bad("branch", 1, "sequence"));
+    }
+    let source = number(row, 2, 32)?;
+    let old = history::find(&history, source)?;
+    let level = old.level;
+    let pairs = match row[0] {
+        "patch" => patch(old, row)?,
+        "branch" => {
+            let tick = number(row, 3, old.log.pairs.len())?;
+            let mut result = old.log.pairs[..tick].to_vec();
+            for order in tracks::parse(row, 4)? {
+                result.push(order);
+            }
+            result
+        }
+        _ => {
+            let (a, b) = pair(&history, source, number(row, 3, 32)?)?;
+            if a.log.pairs.len() != b.log.pairs.len() {
+                return Err(bad("splice", 3, "sync"));
+            }
+            let mut result = Vec::new();
+            for i in 0..a.log.pairs.len() {
+                result.push(Orders { a: a.log.pairs[i].a, b: b.log.pairs[i].b });
+            }
+            result
+        }
+    };
+    let m = &pack::find(pack, level)?.mission;
+    let log = playback::replay(m, &pairs, "branch", 2)?;
+    history.rows.push(Attempt { id, level, log });
+    let answer = history::show(pack, history::find(&history, id)?)?;
+    storage::replace(store, "campaign", &history::encode(pack, &history))?;
+    Ok(answer)
+}

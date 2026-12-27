@@ -1,0 +1,75 @@
+// All timestamps are integer milliseconds. The final cursor must also fit
+// in a timestamp, even when the last clip contains no subtitles.
+pub const LIMIT: usize = 360_000_000;
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Span {
+    pub fn intersect(&self, other: Span) -> Option<Span> {
+        let start = self.start.max(other.start);
+        let end = self.end.min(other.end);
+        if start < end {
+            Some(Span { start, end })
+        } else {
+            None
+        }
+    }
+
+    pub fn length(&self) -> usize {
+        self.end - self.start
+    }
+}
+
+pub fn advance(cursor: usize, amount: usize) -> Option<usize> {
+    let next = cursor.checked_add(amount)?;
+    if next < LIMIT { Some(next) } else { None }
+}
+
+// Parse bytes so malformed UTF-8 *boundaries* in a fixed-width field
+// can never turn a format error into a string slicing trap.
+fn decimal(bytes: &[u8]) -> Option<usize> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut n = 0usize;
+    for digit in bytes {
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        n = n.checked_mul(10)?.checked_add((*digit - b'0') as usize)?;
+    }
+    Some(n)
+}
+
+pub fn milliseconds(text: &str) -> Option<usize> {
+    decimal(text.as_bytes())
+}
+
+fn timestamp(bytes: &[u8]) -> Option<usize> {
+    if bytes[2] != b':' || bytes[5] != b':' || bytes[8] != b',' {
+        return None;
+    }
+    let hours = decimal(&bytes[..2])?;
+    let minutes = decimal(&bytes[3..5])?;
+    let seconds = decimal(&bytes[6..8])?;
+    let millis = decimal(&bytes[9..])?;
+    if minutes >= 60 || seconds >= 60 {
+        return None;
+    }
+    // The caller passes exactly twelve bytes, so hours <= 99.
+    Some(((hours * 60 + minutes) * 60 + seconds) * 1000 + millis)
+}
+
+pub fn timing(line: &str) -> Option<Span> {
+    let bytes = line.as_bytes();
+    if bytes.len() != 29 || &bytes[12..17] != b" --> " {
+        return None;
+    }
+    let start = timestamp(&bytes[..12])?;
+    let end = timestamp(&bytes[17..])?;
+    if start > end { None } else { Some(Span { start, end }) }
+}

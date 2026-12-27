@@ -1,0 +1,171 @@
+// One private, resumable review per store. Each saved state is a prefix
+// of a resolve request. Recompute candidates against the same tips before
+// letting a decision apply. The final receipt survives review deletion.
+use crate::error::{Fault, at};
+use crate::revision::History;
+use crate::{branches, merge, path, wire};
+
+struct Review {
+    header: Vec<String>,
+    choices: Vec<Vec<String>>,
+}
+
+fn load(root: &mut Directory) -> Result<Review, Fault> {
+    let mut file = match root.open_regular("review") {
+        Ok(f) => f,
+        Err(2) => return Err(at("no-review", 0)),
+        Err(e) => return Err(at("review-open", e as usize)),
+    };
+    let mut block = [0u8; 256];
+    let mut data = Vec::new();
+    loop {
+        let used = file.read(&mut block)?;
+        if used == 0 { break; }
+        if data.len() + used > 32768 { return Err(at("review-size", data.len())); }
+        data.extend_from_slice(&block[..used]);
+    }
+    let mut pos = 0usize;
+    let header = wire::fields(&data, &mut pos)?;
+    if header.len() != 6 || header[0] != "resolve" || !path::component(header[3].as_bytes()) {
+        return Err(at("review", 0));
+    }
+    let mut choices = Vec::new();
+    while pos < data.len() {
+        let row = wire::fields(&data, &mut pos)?;
+        if row.len() != 2 || (row[1] != "ours" && row[1] != "theirs") {
+            return Err(at("decision", pos));
+        }
+        choices.push(row);
+    }
+    Ok(Review { header, choices })
+}
+
+fn encode(review: &Review) -> Vec<u8> {
+    let head = &review.header;
+    let mut bytes = format!("resolve {} {} {} {} {}\n",
+        head[1], head[2], head[3], head[4], head[5]).into_bytes();
+    for row in &review.choices {
+        bytes.extend_from_slice(format!("{} {}\n", row[0], row[1]).as_bytes());
+    }
+    bytes
+}
+
+fn save(root: &mut Directory, review: &Review) -> Result<(), Fault> {
+    match root.remove("review-next") {
+        Ok(()) => {}
+        Err(2) => {}
+        Err(e) => return Err(at("review-cleanup", e as usize)),
+    }
+    let mut file = root.create_private("review-next")?;
+    file.write_all(&encode(review))?;
+    file.sync()?;
+    drop(file);
+    root.rename("review-next", "review")?;
+    if let Err(e) = root.sync() { return Err(at("uncertain", e as usize)); }
+    Ok(())
+}
+
+fn inspect(history: &History, review: &Review) -> Result<merge::Plan, Fault> {
+    let head = &review.header;
+    let tip = branches::tip(history, &head[1])?;
+    if wire::number(&head[2], 79, 0)? != tip { return Err(at("stale", tip)); }
+    let plan = merge::plan(history, head, tip)?;
+    if plan.conflicts.is_empty() { return Err(at("clean", 0)); }
+    if review.choices.len() > plan.conflicts.len() { return Err(at("decision", 0)); }
+    for i in 0..review.choices.len() {
+        if plan.conflicts[i].name != review.choices[i][0] {
+            return Err(at("decision", i));
+        }
+    }
+    Ok(plan)
+}
+
+fn progress(review: &Review, plan: &merge::Plan) -> Vec<u8> {
+    let done = review.choices.len();
+    let mut bytes = format!("decisions {done} {}\n", plan.conflicts.len()).into_bytes();
+    bytes.extend_from_slice(&encode(review));
+    bytes.extend_from_slice(&merge::report(plan));
+    bytes
+}
+
+struct MatchPath {
+    test: Box<dyn Fn(&str) -> bool>,
+}
+
+fn decided(review: &Review, name: String) -> Option<usize> {
+    let filter = MatchPath { test: Box::new(move |item| item == name.as_str()) };
+    let rows: Vec<Vec<&String>> = review.choices.iter()
+        .map(|row| row.iter().collect::<Vec<&String>>()).collect();
+    for i in 0..rows.len() {
+        if (filter.test)(rows[i][0]) { return Some(i); }
+    }
+    None
+}
+
+pub fn command(op: &str) -> bool {
+    op == "begin" || op == "resume" || op == "choose" || op == "finish" || op == "discard"
+}
+
+pub fn run(root: &mut Directory, guard: &crate::lock::Held, history: &mut History,
+    words: &[String]) -> Result<Vec<u8>, Fault> {
+    if words[0] == "begin" {
+        if words.len() != 6 || !path::component(words[3].as_bytes()) {
+            return Err(at("review", 0));
+        }
+        match root.open_regular("review") {
+            Ok(_) => return Err(at("pending", 0)),
+            Err(2) => {}
+            Err(e) => return Err(at("review-open", e as usize)),
+        }
+        let mut header = words.to_vec();
+        header[0] = "resolve".to_string();
+        let review = Review { header, choices: Vec::new() };
+        if branches::retry(history, &words[3], &encode(&review))?.is_some() {
+            return Err(at("duplicate", 0));
+        }
+        let plan = inspect(history, &review)?;
+        save(root, &review)?;
+        return Ok(progress(&review, &plan));
+    }
+    let mut review = load(root)?;
+    if words.len() < 2 || words[1] != review.header[3] {
+        return Err(at("review-id", 0));
+    }
+    if words[0] == "discard" && words.len() == 2 {
+        root.remove("review")?;
+        if let Err(e) = root.sync() { return Err(at("uncertain", e as usize)); }
+        return Ok(b"discarded\n".to_vec());
+    }
+    let request = encode(&review);
+    if let Some(receipt) = branches::retry(history, &words[1], &request)? {
+        if words.len() == 2 && (words[0] == "finish" || words[0] == "resume") {
+            return Ok(receipt);
+        }
+        return Err(at("finished", 0));
+    }
+    let plan = inspect(history, &review)?;
+    let done = review.choices.len();
+    if words[0] == "resume" && words.len() == 2 {
+        return Ok(progress(&review, &plan));
+    }
+    if words[0] == "choose" && words.len() == 4 {
+        if let Some(i) = decided(&review, words[2].clone()) {
+            if review.choices[i][1] == words[3] { return Ok(progress(&review, &plan)); }
+            return Err(at("decided", i));
+        }
+        if done == plan.conflicts.len() || words[2] != plan.conflicts[done].name {
+            return Err(at("decision", done));
+        }
+        if words[3] != "ours" && words[3] != "theirs" { return Err(at("choice", done)); }
+        review.choices.push(vec![words[2].clone(), words[3].clone()]);
+        save(root, &review)?;
+        return Ok(progress(&review, &plan));
+    }
+    if words[0] == "finish" && words.len() == 2 {
+        if done != plan.conflicts.len() { return Err(at("incomplete", done)); }
+        branches::advance(history, &request)?;
+        crate::publication::finish(guard, root, history, false)?;
+        return Ok(history.actions.last().unwrap().reply.clone());
+    }
+    Err(at("command", 0))
+}

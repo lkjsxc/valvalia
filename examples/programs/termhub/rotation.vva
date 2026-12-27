@@ -1,0 +1,21 @@
+// Grants are counted only for ready descriptors. The caller resamples
+// level readiness after each pair. A continuously ready viewer can be
+// bypassed by at most the other seven viewers.
+pub struct Round {
+    pub next: usize,
+    pub slots: Vec<usize>,
+}
+
+pub fn select(mask: usize, start: usize) -> Round {
+    let mut slots = Vec::new();
+    let mut next = start;
+    for k in 0..8 {
+        let i = (start + k) % 8;
+        if mask & (1usize << i) != 0 {
+            slots.push(i);
+            next = (i + 1) % 8;
+            if slots.len() == 2 { break; }
+        }
+    }
+    Round { next, slots }
+}

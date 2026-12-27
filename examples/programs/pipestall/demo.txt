@@ -1,0 +1,2 @@
+search 8000 a 0 1 1 b 1 0 1 | send a 7 send a 8 close a recv b 1 recv b 2 recv b eof | send b 1 send b 2 close b recv a 7 recv a 8 recv a eof
+replay 0011 data 0 1 1 | send data 7 close data | recv data 7 recv data eof

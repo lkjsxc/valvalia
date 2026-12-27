@@ -1,0 +1,53 @@
+use crate::worker::{Action, Channels, Request};
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Queue {
+    pub bytes: Vec<u8>,
+    pub closed: bool,
+    capacity: usize,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Pipes {
+    pub queues: Vec<Queue>,
+}
+
+pub enum Wait {
+    Full,
+    Empty,
+}
+
+impl Pipes {
+    pub fn new(capacities: &[usize]) -> Self {
+        let mut queues = Vec::new();
+        for &capacity in capacities {
+            queues.push(Queue { bytes: Vec::new(), closed: false, capacity });
+        }
+        Self { queues }
+    }
+
+    pub fn blocked(&self, request: Request) -> Option<Wait> {
+        let q = &self.queues[request.channel];
+        match request.action {
+            Action::Send(_) if q.bytes.len() == q.capacity => Some(Wait::Full),
+            Action::Receive(_) if q.bytes.is_empty() && !q.closed => Some(Wait::Empty),
+            _ => None,
+        }
+    }
+}
+
+impl Channels for Pipes {
+    // The driver has checked readiness. Validation rules out writing after close.
+    fn execute(&mut self, request: Request) -> Option<u8> {
+        let q = &mut self.queues[request.channel];
+        match request.action {
+            Action::Send(byte) => q.bytes.push(byte),
+            Action::Close => q.closed = true,
+            Action::Receive(_) => {
+                if !q.bytes.is_empty() { return Some(q.bytes.remove(0)); }
+                assert!(q.closed);
+            }
+        }
+        None
+    }
+}

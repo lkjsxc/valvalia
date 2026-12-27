@@ -1,0 +1,34 @@
+use crate::chunks::Index;
+use crate::passes::Plan;
+use crate::scanlines::Decoded;
+
+/// Machine-readable records. Chunk offsets are file coordinates, row
+/// offsets refer to the inflated stream and the packed samples respectively.
+pub fn report(index: &Index, plan: &Plan, compressed: usize, rows: &Decoded) -> Vec<u8> {
+    let layout = plan.image;
+    let mut text = String::new();
+    text.push_str(&format!("image {} {} {}\n", layout.width, layout.height, layout.color()));
+    for span in &index.spans {
+        let name = std::str::from_utf8(&span.name).unwrap();
+        text.push_str(&format!("chunk {} {} {}\n", span.offset, name, span.len));
+    }
+    let packed: usize = plan.passes.iter().map(|p| p.layout.samples).sum();
+    text.push_str(&format!("sizes {} {} {}\n", compressed, plan.length, packed));
+    let mut row = 0;
+    let mut raw = 0;
+    for pass in &plan.passes {
+        if pass.number != 0 {
+            text.push_str(&format!("pass {} {} {} {}\n", pass.number, pass.layout.width,
+                                  pass.layout.height, pass.start));
+        }
+        for y in 0..pass.layout.height {
+            let encoded = pass.start + y * (pass.layout.row + 1);
+            text.push_str(&format!("row {} {} {} {}\n", row, encoded, raw, rows.filters[row]));
+            row += 1;
+            raw += pass.layout.row;
+        }
+    }
+    let c = &rows.counts;
+    text.push_str(&format!("filters {} {} {} {} {}\n", c[0], c[1], c[2], c[3], c[4]));
+    text.into_bytes()
+}

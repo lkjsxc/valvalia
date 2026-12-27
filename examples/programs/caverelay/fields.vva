@@ -1,0 +1,48 @@
+// Positions are zero-based field indices in the command, including its verb.
+pub struct Problem {
+    pub op: String,
+    pub field: usize,
+    pub reason: String,
+}
+
+pub struct NumberError {
+    pub op: String,
+    pub field: usize,
+}
+
+impl From<NumberError> for Problem {
+    fn from(error: NumberError) -> Problem {
+        Problem {
+            op: error.op,
+            field: error.field,
+            reason: String::from("number"),
+        }
+    }
+}
+
+pub fn bad(op: &str, field: usize, reason: &str) -> Problem {
+    Problem {
+        op: String::from(op),
+        field,
+        reason: String::from(reason),
+    }
+}
+
+pub fn arity(words: &[&str], expected: usize) -> Result<(), Problem> {
+    if words.len() != expected {
+        return Err(bad(words[0], words.len().min(expected), "arity"));
+    }
+    Ok(())
+}
+
+pub fn number(words: &[&str], field: usize, max: usize) -> Result<usize, NumberError> {
+    let token = words[field];
+    if token.as_bytes().iter().all(|b| b.is_ascii_digit()) {
+        if let Ok(n) = token.parse::<usize>() {
+            if n <= max {
+                return Ok(n);
+            }
+        }
+    }
+    Err(NumberError { op: String::from(words[0]), field })
+}

@@ -1,0 +1,80 @@
+// Counted byte strings keep query text and individual snapshots opaque
+// until they reach the appropriate decoder.
+use super::navigation::Anchor;
+use super::decode;
+use super::index::{Frame, Payload};
+
+pub const LIMIT: usize = 262144;
+
+pub enum Problem {
+    Batch(usize),
+    Frame(usize, decode::Error),
+}
+
+pub struct Batch<'a> {
+    pub queries: Vec<&'a str>,
+    pub frames: Vec<Frame<Payload<'a>>>,
+    pub anchor: Anchor,
+}
+
+struct Packet<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Packet<'a> {
+    fn field(&mut self, delim: u8, max: usize) -> Result<usize, Problem> {
+        let start = self.at;
+        let mut n = 0;
+        while self.at < self.bytes.len() {
+            let b = self.bytes[self.at];
+            if b == delim && self.at > start {
+                self.at += 1;
+                return Ok(n);
+            }
+            if b < b'0' || b > b'9' { break; }
+            n = n * 10 + (b - b'0') as usize;
+            if n > max { break; }
+            self.at += 1;
+        }
+        Err(Problem::Batch(self.at))
+    }
+
+    fn record(&mut self) -> Result<&'a [u8], Problem> {
+        let n = self.field(b':', LIMIT)?;
+        let start = self.at;
+        if n > self.bytes.len() - start {
+            return Err(Problem::Batch(self.bytes.len()));
+        }
+        self.at += n;
+        Ok(&self.bytes[start..start + n])
+    }
+}
+
+pub fn read<'a>(bytes: &'a [u8]) -> Result<Batch<'a>, Problem> {
+    let mut packet = Packet { bytes, at: 0 };
+    let count = packet.field(b' ', 32)?;
+    if count == 0 { return Err(Problem::Batch(0)); }
+    let n = packet.field(b' ', 16)?;
+    let frame = packet.field(b' ', count - 1)?;
+    let row = packet.field(b' ', LIMIT)?;
+    let col = packet.field(b'\n', LIMIT)?;
+    let mut queries = Vec::new();
+    let mut frames = Vec::new();
+    for _ in 0..n {
+        let record = packet.record()?;
+        match std::str::from_utf8(record) {
+            Ok(text) => queries.push(text),
+            Err(e) => return Err(Problem::Batch(packet.at - record.len() + e.valid_up_to())),
+        }
+    }
+    for i in 0..count {
+        let record = packet.record()?;
+        match decode::frame(record) {
+            Ok(view) => frames.push(view),
+            Err(e) => return Err(Problem::Frame(i, e)),
+        }
+    }
+    if packet.at != bytes.len() { return Err(Problem::Batch(packet.at)); }
+    Ok(Batch { queries, frames, anchor: Anchor { frame, row, col } })
+}

@@ -1,0 +1,41 @@
+//! A finite, dedicated live feed. Never pin the physical log for a slow
+//! reader. A queued frame owns its bytes until the write drains.
+use crate::resp;
+use crate::storage::Storage;
+
+pub struct Feed {
+    cursor: u64,
+    left: usize,
+}
+
+fn decimal(bytes: &[u8]) -> Option<u64> {
+    std::str::from_utf8(bytes).ok()?.parse::<u64>().ok()
+}
+
+pub fn parse(parts: &[&[u8]], store: &Storage) -> Option<Feed> {
+    if parts.len() != 3 { return None; }
+    let cursor = decimal(parts[1])?;
+    let left = decimal(parts[2])?;
+    if left == 0 || left > 16 || cursor > store.last { return None; }
+    Some(Feed { cursor, left: left as usize })
+}
+
+impl Feed {
+    // A waiting feed holds no descriptor except its own connection. Queue
+    // at most one record, even when the subscriber requests all sixteen.
+    pub fn offer(&mut self, store: &Storage, out: &mut Vec<u8>) -> bool {
+        if self.cursor < store.base {
+            out.extend_from_slice(format!("-ERR gap {}\r\n", store.base).as_bytes());
+            return true;
+        }
+        if self.cursor == store.last { return false; }
+        // Recovery checked every physical ID. A pre-checkpoint overlap
+        // contributes to records.len() but never to the logical distance.
+        let remaining = (store.last - self.cursor) as usize;
+        let record = &store.records[store.records.len() - remaining];
+        resp::bulk(out, &record.bytes);
+        self.cursor = record.id;
+        self.left -= 1;
+        self.left == 0
+    }
+}

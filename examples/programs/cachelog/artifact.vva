@@ -1,0 +1,112 @@
+//! Convert one stable Build Mill filesN directory into a bounded set of
+//! immutable, namespaced cache entries. Validate all files before sending.
+use crate::binary::checksum;
+use crate::failure::{Failure, invalid, io};
+
+pub struct Artifact {
+    pub name: Vec<u8>,
+    pub bytes: Vec<u8>,
+}
+
+pub struct Generation {
+    pub slot: u8,
+    pub outputs: Vec<Artifact>,
+}
+
+pub struct Namespace {
+    pub key: Box<dyn Fn(&[u8]) -> Vec<u8>>,
+    pub manifest: Vec<u8>,
+}
+
+fn basename(name: &[u8], max: usize) -> bool {
+    if name.is_empty() || name.len() > max || name == b"." || name == b".." {
+        return false;
+    }
+    for &c in name {
+        if !c.is_ascii_alphanumeric() && c != b'.' && c != b'-' && c != b'_' {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn namespace(build: &[u8]) -> Result<Namespace, Failure> {
+    if !basename(build, 15) { return Err(invalid("build", 0)); }
+    let mut prefix = build.to_vec();
+    prefix.push(b'/');
+    let mut manifest = b"@".to_vec();
+    manifest.extend_from_slice(build);
+    Ok(Namespace {
+        key: Box::new(move |name: &[u8]| {
+            let mut joined = prefix.clone();
+            joined.extend_from_slice(name);
+            joined
+        }),
+        manifest,
+    })
+}
+
+fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<Vec<u8>, Failure> {
+    let mut file = io(root.open(path), "open", 0)?;
+    let mut bytes = [0u8; 4097];
+    let mut end = 0usize;
+    loop {
+        let count = io(file.read(&mut bytes[end..limit + 1]), "read", end)?;
+        if count == 0 { return Ok(bytes[..end].to_vec()); }
+        end += count;
+        if end > limit { return Err(invalid("size", end)); }
+    }
+}
+
+pub fn load(root: &mut ReadDirectory) -> Result<Generation, Failure> {
+    let selector = read(root, "current", 1)?;
+    if selector.len() != 1 || (selector[0] != 1 && selector[0] != 2) {
+        return Err(invalid("selector", 0));
+    }
+    let slot = selector[0];
+    let path = if slot == 1 { "files1" } else { "files2" };
+    let mut files = io(root.open_directory(path), "selected", slot as usize)?;
+    let mut names = io(files.list(), "list", 0)?;
+    if names.is_empty() || names.len() > 16 { return Err(invalid("outputs", names.len())); }
+    names.sort();
+    let mut outputs = Vec::new();
+    for name in names {
+        if !basename(&name, 48) { return Err(invalid("name", outputs.len())); }
+        let path = std::str::from_utf8(&name).map_err(|_| invalid("utf8", 0))?;
+        let bytes = read(&mut files, path, 4096)?;
+        outputs.push(Artifact { name, bytes });
+    }
+    Ok(Generation { slot, outputs })
+}
+
+#[authority()]
+fn describe(file: &Artifact) -> Vec<u8> {
+    let mut record = Vec::new();
+    record.push(file.name.len() as u8);
+    record.extend_from_slice(&file.name);
+    record.extend_from_slice(&(file.bytes.len() as u32).to_be_bytes());
+    record.extend_from_slice(&checksum(&file.bytes).to_be_bytes());
+    record
+}
+
+// No capability or indirect call crosses the pair. Preserve filename order
+// independently of the scheduler's width and handle the odd final item.
+pub fn manifest(generation: &Generation) -> Vec<u8> {
+    let mut bytes = b"CLM\x01".to_vec();
+    bytes.push(generation.slot);
+    bytes.push(generation.outputs.len() as u8);
+    let mut index = 0usize;
+    while index + 1 < generation.outputs.len() {
+        let (a, b) = par {
+            describe(&generation.outputs[index]),
+            describe(&generation.outputs[index + 1])
+        };
+        bytes.extend_from_slice(&a);
+        bytes.extend_from_slice(&b);
+        index += 2;
+    }
+    if index < generation.outputs.len() {
+        bytes.extend_from_slice(&describe(&generation.outputs[index]));
+    }
+    bytes
+}

@@ -1,0 +1,71 @@
+mod cargo;
+
+struct Holds {
+    left: u8,
+    right: u8,
+    discarded: bool,
+}
+
+impl Holds {
+    fn play(&mut self, next: cargo::Crate, action: u8) -> Option<&'static str> {
+        match action {
+            b'L' => next.stow(&mut self.left),
+            b'R' => next.stow(&mut self.right),
+            b'D' if !self.discarded => {
+                next.discard();
+                self.discarded = true;
+            }
+            _ => {
+                next.reject();
+                return Some("discard");
+            }
+        }
+        if self.left > 6 || self.right > 6 { return Some("capacity"); }
+        if self.left.abs_diff(self.right) > 2 { return Some("balance"); }
+        None
+    }
+}
+
+fn round(weights: [u8; 6], moves: [u8; 6], out: &mut Stdout) {
+    let mut holds = Holds { left: 0, right: 0, discarded: false };
+    for i in 0..6 {
+        let next = cargo::Crate::issue(weights[i] - b'0');
+        let loss = holds.play(next, moves[i]);
+        let (left, right) = (holds.left, holds.right);
+        let turn = i + 1;
+        if let Some(reason) = loss {
+            out.write(format!("{turn} {left} {right} loss {reason}\n").as_bytes());
+            return;
+        }
+        if turn == 6 {
+            out.write(format!("{turn} {left} {right} score {}\n", left + right).as_bytes());
+        } else {
+            out.write(format!("{turn} {left} {right} play\n").as_bytes());
+        }
+    }
+}
+
+// Read exactly one line so the terminal can show a round before EOF.
+fn line(input: &mut Stdin) -> Option<[u8; 6]> {
+    let mut bytes = [0u8; 6];
+    let mut byte = [0u8; 1];
+    for i in 0..6 {
+        if input.read(&mut byte).unwrap() == 0 || byte[0] == b'\n' { return None; }
+        bytes[i] = byte[0];
+    }
+    if input.read(&mut byte).unwrap() != 0 && byte[0] != b'\n' { return None; }
+    Some(bytes)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    while let Some(weights) = line(&mut input) {
+        let Some(moves) = line(&mut input) else { return; };
+        for w in weights {
+            if w < b'1' || w > b'3' { return; }
+        }
+        for m in moves {
+            if m != b'L' && m != b'R' && m != b'D' { return; }
+        }
+        round(weights, moves, &mut out);
+    }
+}

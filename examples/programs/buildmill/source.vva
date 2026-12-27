@@ -1,0 +1,41 @@
+use crate::error::{Fault, fault};
+
+struct Source {
+    path: String,
+    bytes: Vec<u8>,
+}
+
+pub struct Snapshot {
+    files: Vec<Source>,
+    size: usize,
+}
+
+pub fn snapshot() -> Snapshot {
+    Snapshot { files: Vec::new(), size: 0 }
+}
+
+fn load(src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
+    let mut file = src.open(path).map_err(|_| fault("open", line))?;
+    let mut buf = [0u8; 2049];
+    let mut end = 0usize;
+    loop {
+        let count = file.read(&mut buf[end..]).map_err(|_| fault("read", line))?;
+        if count == 0 { return Ok(buf[..end].to_vec()); }
+        end += count;
+        if end > 2048 { return Err(fault("source-size", line)); }
+    }
+}
+
+impl Snapshot {
+    pub fn fetch(&mut self, src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
+        for file in &self.files {
+            if file.path.as_str() == path { return Ok(file.bytes.clone()); }
+        }
+        if self.files.len() == 64 { return Err(fault("source-count", line)); }
+        let bytes = load(src, path, line)?;
+        if self.size + bytes.len() > 65536 { return Err(fault("source-total", line)); }
+        self.size += bytes.len();
+        self.files.push(Source { path: path.to_string(), bytes: bytes.clone() });
+        Ok(bytes)
+    }
+}

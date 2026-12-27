@@ -1,0 +1,6 @@
+stop S 0
+stop X 2
+stop D 0
+trip A S 0 0 X 4 4
+trip B S 0 0 X 5 5 D 8 8
+query S D 0

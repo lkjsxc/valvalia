@@ -1,0 +1,80 @@
+//! Hold the first owned change beyond the borrow and commit only after refill.
+mod checkpoint;
+mod manifest;
+mod files;
+mod inspect;
+mod identity;
+mod replication;
+mod source;
+mod failure;
+mod binary;
+mod sequence;
+mod storage;
+mod resp;
+mod command;
+mod receipt;
+mod packet;
+mod keyspace;
+mod database;
+mod journal;
+mod peer;
+mod subscription;
+mod quota;
+mod rotation;
+
+use command::{Command, Visitor};
+use journal::Record;
+use peer::Queue;
+
+struct Capture {
+    record: Option<Record>,
+    pending: Vec<receipt::Request>,
+}
+
+impl<'a> Visitor<'a> for Capture {
+    fn visit(&mut self, command: Command<'a>, out: &mut Vec<u8>) -> bool {
+        match command {
+            Command::Write(change) => {
+                if self.record.is_none() {
+                    self.record = Some(journal::encode(1, &change));
+                }
+                out.extend_from_slice(change.key);
+                out.extend_from_slice(change.value);
+            }
+            Command::Once(request) => self.pending.push(request),
+            _ => panic!("expected write"),
+        }
+        false
+    }
+}
+
+pub fn main(store: Directory, mut out: Stdout) {
+    let mut disk = storage::Storage::open(store).ok().unwrap();
+    let mut queue = Queue { data: b"*3\r\n$3\r\nSET\r\n$1\r\na\r\n$3\r\nx\x00y\r\n*3\r\n$3\r\nSET\r\n$1\r\nb\r\n$1\r\n!\r\n*3\r".to_vec() };
+    let mut capture = Capture { record: None, pending: Vec::new() };
+    let mut seen = Vec::new();
+    let used = {
+        let batch = resp::decode(&queue);
+        command::dispatch(&batch, &mut capture, &mut seen);
+        batch.used
+    };
+    queue.data.drain(..used);
+    queue.data.extend_from_slice(b"\n$3\r\nSET\r\n$1\r\nc\r\n$3\r\nnew\r\n");
+    let batch = resp::decode(&queue);
+    command::dispatch(&batch, &mut capture, &mut seen);
+    disk.append(capture.record.take().unwrap()).ok().unwrap();
+    queue.data.clear();
+    queue.data.extend_from_slice(b"*6\r\n$4\r\nONCE\r\n$1\r\nA\r\n$1\r\n1\r\n$3\r\nSET\r\n$1\r\nn\r\n$1\r\n7\r\n");
+    queue.data.extend_from_slice(b"*5\r\n$4\r\nONCE\r\n$1\r\nA\r\n$1\r\n2\r\n$4\r\nINCR\r\n$1\r\nn\r\n");
+    {
+        let batch = resp::decode(&queue);
+        command::dispatch(&batch, &mut capture, &mut seen);
+    }
+    queue.data.fill(0);
+    let mut db = database::Database { store: disk, table: keyspace::Table::empty() };
+    for pending in capture.pending {
+        db.visit(Command::Once(pending), &mut seen);
+    }
+    db.table.get(b"n", &mut seen);
+    out.write(&seen);
+}

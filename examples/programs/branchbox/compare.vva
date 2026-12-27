@@ -1,0 +1,61 @@
+//! Rename pairing has no effect on the path merge.
+use crate::blocks::equal_body;
+use crate::snapshot::{Entry, Snapshot};
+use std::fmt::Write;
+
+// A basename may itself contain spaces, tabs or newlines.
+pub fn hex(name: &str) -> String {
+    let mut text = String::new();
+    for &byte in name.as_bytes() {
+        write!(text, "{:02x}", byte).unwrap();
+    }
+    text
+}
+
+fn partner(old: &Entry, new: &[Entry], taken: &[bool]) -> Option<usize> {
+    for (j, candidate) in new.iter().enumerate() {
+        if !taken[j] && equal_body(&old.body, &candidate.body) {
+            return Some(j);
+        }
+    }
+    None
+}
+
+pub fn report<S: Snapshot>(side: &str, base: &S, other: &S) -> String {
+    let old = base.entries();
+    let new = other.entries();
+    let mut common = vec![None; old.len()];
+    let mut taken = vec![false; new.len()];
+
+    // Reserve even a modified common name before looking for moves.
+    for (i, before) in old.iter().enumerate() {
+        for (j, after) in new.iter().enumerate() {
+            if before.name == after.name {
+                common[i] = Some(j);
+                taken[j] = true;
+                break;
+            }
+        }
+    }
+
+    let mut text = String::new();
+    for (i, before) in old.iter().enumerate() {
+        let name = hex(&before.name);
+        if let Some(j) = common[i] {
+            if !equal_body(&before.body, &new[j].body) {
+                writeln!(text, "{side} modify {name}").unwrap();
+            }
+        } else if let Some(j) = partner(before, new, &taken) {
+            taken[j] = true;
+            writeln!(text, "{side} rename {name} {}", hex(&new[j].name)).unwrap();
+        } else {
+            writeln!(text, "{side} remove {name}").unwrap();
+        }
+    }
+    for (j, after) in new.iter().enumerate() {
+        if !taken[j] {
+            writeln!(text, "{side} add {}", hex(&after.name)).unwrap();
+        }
+    }
+    text
+}

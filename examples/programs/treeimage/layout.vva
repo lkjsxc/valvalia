@@ -1,0 +1,84 @@
+use std::antivalue::{Draft, Hole, Le};
+use crate::inodes::{Catalog, Root, POOL, BLOCK, HOLE};
+use crate::blocks::Store;
+use crate::ownership;
+use crate::error::Error;
+
+pub const HEADER: usize = 32;
+pub const VERSION: usize = 1;
+pub const MAX_METADATA: usize = 65536;
+pub const IMAGE: &str = "tree.img";
+
+pub fn checksum(bytes: &[u8]) -> u32 {
+    let mut sum = 2166136261u32;
+    for &b in bytes {
+        sum = (sum ^ b as u32).wrapping_mul(16777619u32);
+    }
+    sum
+}
+
+fn word(out: &mut Draft, value: usize) {
+    out.put(Le(value as u32));
+}
+
+fn name(out: &mut Draft, value: &str) {
+    word(out, value.len());
+    out.write(value.as_bytes());
+}
+
+fn root_record(out: &mut Draft, root: &Root) {
+    name(out, &root.label);
+    word(out, root.generation);
+    word(out, root.entries.len());
+    word(out, root.files.len());
+    for e in &root.entries {
+        word(out, e.parent);
+        word(out, e.inode);
+        name(out, &e.name);
+    }
+    for f in &root.files {
+        word(out, f.id);
+        word(out, f.length);
+        word(out, f.links);
+        word(out, f.map.len());
+        out.write(&f.map);
+    }
+}
+
+fn metadata(out: &mut Draft, size: Hole<Le<u32>>, catalog: &Catalog) {
+    let start = out.len();
+    out.write(&catalog.bits);
+    for root in &catalog.roots {
+        root_record(out, root);
+    }
+    let length = out.len() - start;
+    size.fill(out, Le(length as u32));
+}
+
+// Metadata checksum covers header (its own word zeroed) and bitmap too.
+// The payload includes the zero-filled unallocated slots.
+#[authority()]
+pub fn encode(catalog: &Catalog, store: &Store) -> Result<Vec<u8>, Error> {
+    let owners = ownership::collect(catalog)?;
+    let mut pool = Vec::with_capacity(POOL * BLOCK);
+    for i in 0..POOL {
+        let slot = if owners.counts[i] == 0 { HOLE } else { i as u8 };
+        pool.extend_from_slice(store.block(slot));
+    }
+    let mut out = Draft::new();
+    out.write(b"TREE");
+    word(&mut out, VERSION);
+    word(&mut out, catalog.generation);
+    let (place, length) = out.later::<Le<u32>>();
+    out.place(place);
+    word(&mut out, catalog.roots.len());
+    word(&mut out, catalog.next_id);
+    word(&mut out, 0);
+    out.put(Le(checksum(&pool)));
+    metadata(&mut out, length, catalog);
+    let mut bytes = out.finish().unwrap();
+    let digest = checksum(&bytes);
+    bytes[24..28].copy_from_slice(&digest.to_le_bytes());
+    bytes.extend_from_slice(&pool);
+    Ok(bytes)
+}

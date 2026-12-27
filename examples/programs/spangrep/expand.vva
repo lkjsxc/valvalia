@@ -1,0 +1,67 @@
+// Each closure owns its compiled template. It is invoked after both arms
+// return and borrows the one source line for the duration of expansion.
+use crate::diagnostics::{Fault, fault};
+use crate::lines::Line;
+use crate::winners::Range;
+
+enum Piece {
+    Text(Vec<u8>),
+    Group(usize),
+}
+
+pub struct Format {
+    pub apply: Box<dyn Fn(&Line, &[Range]) -> Vec<u8>>,
+}
+
+fn render(pieces: &[Piece], line: &Line, groups: &[Range]) -> Vec<u8> {
+    let mut result = Vec::new();
+    for piece in pieces {
+        match piece {
+            Piece::Text(data) => result.extend_from_slice(data),
+            Piece::Group(group) => {
+                for range in groups {
+                    if range.id == *group {
+                        result.extend_from_slice(&line.text[range.start - line.base..range.end - line.base]);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
+pub fn compile(bytes: &[u8], count: usize, expand: bool) -> Result<Format, Fault> {
+    let mut pieces = Vec::new();
+    let mut text = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let at = i;
+        let b = bytes[i];
+        i += 1;
+        if expand && b == b'\\' {
+            if i == bytes.len() {
+                return Err(fault("reference", at));
+            }
+            let next = bytes[i];
+            i += 1;
+            if next == b'\\' {
+                text.push(next);
+            } else if next.is_ascii_digit() && (next - b'0') as usize <= count {
+                if !text.is_empty() {
+                    pieces.push(Piece::Text(text));
+                    text = Vec::new();
+                }
+                pieces.push(Piece::Group((next - b'0') as usize));
+            } else {
+                return Err(fault("reference", at));
+            }
+        } else {
+            text.push(b);
+        }
+    }
+    if !text.is_empty() {
+        pieces.push(Piece::Text(text));
+    }
+    Ok(Format { apply: Box::new(move |line, groups| render(&pieces, line, groups)) })
+}

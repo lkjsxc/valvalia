@@ -1,0 +1,76 @@
+//! Tarjan traversal runs on changed cells and their dependants only.
+//! Following formula -> input edges emits prerequisite components first.
+use std::collections::HashMap;
+use crate::book::Book;
+use crate::dirty::Dirty;
+
+pub struct Component {
+    pub ids: Vec<usize>,
+    pub cyclic: bool,
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    index: usize,
+    low: usize,
+    active: bool,
+}
+
+struct Search {
+    clock: usize,
+    states: HashMap<usize, State>,
+    stack: Vec<usize>,
+    result: Vec<Component>,
+}
+
+impl Search {
+    fn visit(&mut self, book: &Book, dirty: &Dirty, id: usize) {
+        self.clock += 1;
+        let index = self.clock;
+        let mut low = index;
+        self.states.insert(id, State { index, low, active: true });
+        self.stack.push(id);
+        let mut self_edge = false;
+        if let Some(cell) = book.cell(id) {
+            for dep in &cell.deps {
+                let next = *dep;
+                if !dirty.marked.contains(next) { continue; }
+                if next == id { self_edge = true; }
+                if let Some(state) = self.states.get(&next) {
+                    if state.active { low = low.min(state.index); }
+                } else {
+                    self.visit(book, dirty, next);
+                    low = low.min(self.states.get(&next).unwrap().low);
+                }
+            }
+        }
+        self.states.get_mut(&id).unwrap().low = low;
+        if low == index {
+            let mut ids: Vec<usize> = Vec::new();
+            loop {
+                let member = self.stack.pop().unwrap();
+                self.states.get_mut(&member).unwrap().active = false;
+                ids.push(member);
+                if member == id { break; }
+            }
+            ids.sort();
+            let cyclic = self_edge || ids.len() > 1;
+            self.result.push(Component { ids, cyclic });
+        }
+    }
+}
+
+pub fn plan(book: &Book, dirty: &Dirty) -> Vec<Component> {
+    let mut search = Search {
+        clock: 0,
+        states: HashMap::new(),
+        stack: Vec::new(),
+        result: Vec::new(),
+    };
+    for root in &dirty.queue {
+        if !search.states.contains_key(root) {
+            search.visit(book, dirty, *root);
+        }
+    }
+    search.result
+}

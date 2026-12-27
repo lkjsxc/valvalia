@@ -1,0 +1,25 @@
+use crate::samples::{magnitude, SampleSource};
+
+pub struct Extent {
+    pub start: usize,
+    pub end: usize,
+}
+
+fn quiet<S: SampleSource>(left: &S, right: &S, frame: usize) -> bool {
+    magnitude(left.sample(frame)) <= 256 && magnitude(right.sample(frame)) <= 256
+}
+
+// Keep interior quiet frames, including those inside either match.
+// A positive score can come entirely from samples at or below 256.
+// In that case the retained interval is [frames, frames).
+pub fn extent<S: SampleSource>(left: &S, right: &S) -> Extent {
+    let mut start = 0usize;
+    let mut end = left.frames();
+    while start < end && quiet(left, right, start) {
+        start += 1;
+    }
+    while start < end && quiet(left, right, end - 1) {
+        end -= 1;
+    }
+    Extent { start, end }
+}

@@ -1,0 +1,966 @@
+"""Independent span and line selection checks. Run from the repository root."""
+import argparse
+import hashlib
+import itertools
+import os
+import shutil
+import select
+import time
+import tempfile
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+BUILD = Path("target/spangrep")
+COMPILER = os.environ["VALVALIA_COMPILER"]
+
+
+def invoke(args, data=b"", codes=(0,)):
+    run = subprocess.run(args, input=data, capture_output=True, timeout=480,
+                         env=dict(os.environ, LC_ALL="C"))
+    if run.returncode not in codes:
+        raise AssertionError((args, run.returncode, run.stderr[:2500], run.stdout[-300:]))
+    return run
+
+
+def emit(source, name, entry="main.vva"):
+    digest = hashlib.sha256(Path(COMPILER).read_bytes())
+    digest.update(entry.encode())
+    for path in sorted(source.glob("*.vva")):
+        digest.update(path.name.encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    ir = BUILD / f"{name}-{digest.hexdigest()}.vvair"
+    if not ir.exists():
+        invoke([COMPILER, "ir", source / entry, "-o", ir])
+    return ir
+
+
+def execute(ir, engine, data, width=1):
+    return invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                   "--grant", "out", "--grant", f"threads={width}"], data).stdout
+
+
+def grep(pattern, log):
+    def records(flags):
+        result = invoke(["grep", flags, "-e", pattern], log, (0, 1))
+        if result.returncode == 1 and result.stdout:
+            raise AssertionError("grep wrote data on no selection")
+        return result.stdout.split(b"\n")[:-1]
+
+    spans = []
+    for row in records("-aEnbo"):
+        number, start, data = row.split(b":", 2)
+        spans.append((int(number), int(start), int(start) + len(data), data))
+    selected = [int(row.split(b":", 1)[0]) for row in records("-aEn")]
+    return spans, selected
+
+
+def report(pattern, log):
+    spans, selected = grep(pattern, log)
+    rows = []
+    for line in selected:
+        rows.append(b"S:%d\n" % line)
+        for number, start, end, data in spans:
+            if number == line:
+                rows.append(b"M:%d:%d:%d:%s\n" % (line, start, end, data))
+    rows.append(b"C:%d\n" % len(selected))
+    return b"".join(rows)
+
+
+def compare(case, actual, expected):
+    if actual != expected:
+        i = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
+                 min(len(actual), len(expected)))
+        part = slice(max(0, i - 50), i + 90)
+        raise AssertionError((case, i, actual[part], expected[part]))
+
+
+def fixtures(stage):
+    log = (HERE / "demo.log").read_bytes()
+    for p in (b"aa", b"[a-z][0-9]", b".:", b"[^ab]", b"[-a]", b"[]a]",
+              rb"\.", rb"\[a\]", rb"\\", b"no such string", b""):
+        yield p, log, report(p, log)
+    for data in (b"", b"\n", b"a\na", b"a\n\n", b"\r\na\x00b"):
+        yield b".", data, report(b".", data)
+    for p, error in [(b"x[z-a]", b"range:3"), (b"ab[", b"bracket:2"),
+                     (b"ab\\", b"escape:2"), (b"[a-b-c]", b"class:4"),
+                     (b"a\t", b"printable:1"), (b"a" * 257, b"pattern:256")]:
+        yield p, b"ignored\n", b"E:" + error + b"\n"
+
+    if stage < 2:
+        return
+    corpus = b"".join(bytes(row) + b"\n" for n in range(5)
+                      for row in itertools.product(b"ab", repeat=n))
+    patterns = (HERE / "patterns.txt").read_bytes().splitlines()
+    assert len(patterns) >= 20 and corpus.count(b"\n") == 31
+    for p in patterns:
+        yield p, corpus, report(p, corpus)
+    for p in [b"(" * 16 + b"a" + b")" * 16, b"a" * 256,
+              b"(a{16,16}){16,16}", b"^a+$", b"((a*)*)*$"]:
+        log = b"aa\n" + b"a" * 256 + b"\n"
+        yield p, log, report(p, log)
+    # 1792 + 240 + 15 consuming states plus the final accept.
+    limit = b"((aaaaaaa){16,16}){16,16}(aaaaaaaaaaaaaaa){16,16}a{15,15}"
+    yield limit, b"a\n", b"C:0\n"
+    yield limit + b"a", b"", b"E:states:%d\n" % len(limit)
+    for p, error in [(b"(" * 17 + b"a" + b")" * 17, b"depth:16"),
+                     (b"(a", b"group:0"), (b"a)", b"close:1"),
+                     (b"a$z", b"anchor:1"), (b"a**", b"atom:2"),
+                     (b"a{4,2}", b"order:4"), (b"a{1,17}", b"bound:4"),
+                     (b"a{1,x}", b"number:4"), (b"a{2x}", b"comma:3"),
+                     (b"a{1,2", b"brace:5"), (rb"\1", b"escape:0"),
+                     (b"[[foo]]", b"class:1"),
+                     (b"((a{16,16}){16,16}){16,16}", b"states:19")]:
+        yield p, b"ignored\n", b"E:" + error + b"\n"
+
+
+    if stage >= 8:
+        alphabet = bytes(range(128))
+        for name in b"alnum alpha blank cntrl digit graph lower print punct space upper xdigit".split():
+            p = b"[[:" + name + b":]]+"
+            yield p, alphabet, report(p, alphabet)
+        for p in (b"a{1,}", b"a{2}", b"[[:digit:]]", b"[^[:space:]x]+", b"[-[:alnum:]_]+",
+                  b"^([[:alpha:]]{2,})$", b"a{0}", b"a{0,}", b"(a?){3,}", b"(ab){2,}$",
+                  b"x{16}", b"([[:digit:]]?){0,}", rb"\{2\}"):
+            data = b"\naa\nx\nababab\nABC\na12\n :-_\t\n{2}\n" + b"x" * 16
+            yield p, data, report(p, data)
+        for p, error in [(b"[[:word:]]", b"class-name:3"), (b"x[[:digit]", b"class-end:2"),
+                         (b"[[:alnum:]-a]", b"class:10"), (b"[a-[:digit:]]", b"range:2"),
+                         (b"ab{17}", b"bound:3"), (b"a{,}", b"number:2"),
+                         (b"((a{16}){16}){8,}", b"states:13")]:
+            yield p, b"", b"E:" + error + b"\n"
+
+
+def mutation(engine, ir):
+    source = BUILD / "first-end"
+    source.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, source / path.name)
+    matcher = source / "matching.vva"
+    good = matcher.read_text()
+    assert good.count("best = Some(pos);") == 1
+    matcher.write_text(good.replace("best = Some(pos);", "return Some(pos);"))
+    bad = emit(source, "mutant")
+    p, log = b"a|aa", b"aa\n"
+    data = b"find\n" + p + b"\n" + log
+    want = report(p, log)
+    actual = execute(ir, engine, data)
+    compare("correct", actual, want)
+    wrong = execute(bad, engine, data)
+    try:
+        compare("first end", wrong, want)
+    except AssertionError:
+        compare("exact mutant", wrong, b"S:1\nM:1:0:1:a\nM:1:1:2:a\nC:1\n")
+        print(f"longest PASS {actual!r} first end rejected {wrong!r}")
+        return
+    raise AssertionError("first-end mutation escaped")
+
+
+def brands(engine):
+    control = BUILD / "control"
+    control.mkdir(exist_ok=True)
+    shutil.copyfile(HERE / "linker.vva", control / "linker.vva")
+    twin = (HERE / "brand.vva").read_text()
+    path = control / "main.vva"
+    path.write_text(twin)
+    ir = emit(control, "same")
+    invoke([COMPILER, "run", ir, "--engine", engine])
+    assert twin.count("}, local);") == 1
+    path.write_text(twin.replace("}, local);", "}, foreign);"))
+    refusal = invoke([COMPILER, "check", path], codes=(1,)).stderr
+    if b"main.vva:14:5: E_BRAND foreign arena handle" not in refusal:
+        raise AssertionError(refusal)
+    print("same builder PASS, foreign rejected", refusal.splitlines()[0].decode())
+
+
+def splice(log, spans, replacement):
+    result = []
+    cursor = 0
+    for _, start, end, data in spans:
+        result.extend((log[cursor:start], replacement(data)))
+        cursor = end
+    result.append(log[cursor:])
+    return b"".join(result)
+
+
+def frame(mode, pattern, log, cut=0, extra=b""):
+    return b"%d\n%d\n%s\n%s\n%s%s" % (len(log), cut, mode, pattern, extra, log)
+
+
+def fragments():
+    log = b"\naaab\n:aab\r\naaa"
+    pattern = b"a+|ab"
+    spans, selected = grep(pattern, log)
+    expected = report(pattern, log)
+    plain = splice(log, spans, lambda data: b"&:")
+    wrapped = splice(log, spans, lambda data: b"<" + data + data + b">&")
+    for cut in range(len(log) + 1):
+        yield frame(b"find", pattern, log, cut), expected
+        yield frame(b"literal", pattern, log, cut, b"&:\n"), plain
+        yield frame(b"template", pattern, log, cut, b"<&&>\\&\n"), wrapped
+    yield frame(b"extract", pattern, log), b"".join(x[3] + b"\n" for x in spans)
+    yield frame(b"count", pattern, log), b"%d\n" % len(selected)
+    for log in [b"", b"\n", b"\n\n", b"\r\n", b"a\na\n", b"baba", b"b\x00c\n"]:
+        spans, selected = grep(b"a*", log)
+        yield frame(b"literal", b"a*", log, 0, b"\n"), splice(log, spans, lambda _: b"")
+        yield frame(b"template", b"a*", log, 0, b"&\n"), log
+        yield frame(b"count", b"a*", log), b"%d\n" % len(selected)
+    yield frame(b"template", b"a", b"a", 1, b"a\\x\n"), b"E:template:1\n"
+    yield frame(b"find", b"a", b"z\n\xff"), b"E:ascii:2\n"
+    yield frame(b"find", b"a" * 400, b"unused"), b"E:pattern:256\n"
+
+
+def framed_check(ir, engine, fixtures, width=1):
+    data = b"frames\n" + b"".join(x for x, _ in fixtures) + b"\n"
+    wanted = b"".join(y for _, y in fixtures)
+    compare(("frames", width), execute(ir, engine, data, width), wanted)
+
+
+def pipe_check(ir, engine):
+    # The three-byte match crosses a 1024-byte input-buffer boundary even
+    # when the first read fills the buffer exactly.
+    header = b"template\nabc\n[&]\n"
+    log = b"x" * (1023 - len(header)) + b"abc\n\nabc"
+    spans, _ = grep(b"abc", log)
+    compare("pipe", execute(ir, engine, header + log),
+            splice(log, spans, lambda data: b"[" + data + b"]"))
+
+
+def batch_answer(patterns, log):
+    references = [grep(p, log) for p in patterns]
+    rows, totals = [], []
+    lines = log.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    base = 0
+    for n, line in enumerate(lines, 1):
+        for i, (matches, selected) in enumerate(references, 1):
+            rows.append(b"P:%d:%d\n" % (i, n))
+            if n in selected:
+                rows.append(b"S:%d\n" % n)
+            local = []
+            for number, start, end, data in matches:
+                if number == n:
+                    rows.append(b"M:%d:%d:%d:%s\n" % (n, start, end, data))
+                    local.append((n, start - base, end - base, data))
+            rewritten = splice(line, local, lambda data: b"[" + data + b"]")
+            rows.append(b"R:" + rewritten + b"\n")
+        base += len(line) + 1
+    for i, (matches, selected) in enumerate(references, 1):
+        size = sum(end - start for _, start, end, _ in matches)
+        totals.append(b"T:%d:%d:%d:%d\n" % (i, len(selected), len(matches), size))
+    return b"".join(rows + totals)
+
+
+def batch_cases():
+    for patterns, log, states in [
+        ((b"a|aa", b"a*$"), b"aa\n\nba\naba\naaa\nxx\n:\r\n\naa\na", (5, 4)),
+        ((b"^(a?)*$", b"b+$"), b"a\naaa\naaa\nbb\nbb\nbbb\n", (6, 4)),
+        ((b".", b"$"), b"", (2, 2)),
+    ]:
+        expected = batch_answer(patterns, log)
+        blocks = (log.count(b"\n") + int(bool(log) and not log.endswith(b"\n")) + 7) // 8
+        for limit in (0, 1, 32):
+            extra = b"%s\n%d\n[&]\n" % (patterns[1], limit)
+            yield frame(b"batch", patterns[0], log, len(log) // 2, extra), expected, states, limit, blocks
+
+
+def counters(row, index, states, limit, blocks):
+    tag, *fields = row.split(b":")
+    assert tag == b"D", row
+    ident, count, hits, misses, stored, bypassed, guided = map(int, fields)
+    assert (ident, count) == (index, states), row
+    assert min(hits, misses, stored, bypassed, guided) >= 0, row
+    assert misses == stored + bypassed and stored <= limit * blocks, row
+    if not blocks:
+        assert hits == misses == guided == 0, row
+    if not limit:
+        assert hits == stored == 0, row
+    return hits, misses, stored, bypassed, guided
+
+
+def parallel(ir, engine, cases):
+    data = b"frames\n" + b"".join(x[0] for x in cases) + b"\n"
+    serial = execute(ir, engine, data, 1)
+    compare("width two vs one", execute(ir, engine, data, 2), serial)
+    actual = iter(serial.split(b"\n")[:-1])
+    for _, want, states, limit, blocks in cases:
+        rows = []
+        for row in want.split(b"\n")[:-1]:
+            rows.append(next(actual))
+            if row.startswith(b"T:"):
+                index = int(row[2:3])
+                counters(next(actual), index, states[index - 1], limit, blocks)
+        compare(("batch", limit), b"\n".join(rows) + b"\n", want)
+    assert next(actual, None) is None
+    print(f"batch {len(cases)} cases x widths 1,2 matched grep and each other")
+
+
+def cache_cases():
+    for p, log, states, guided in [
+        (b"a+$", b"aaaa\naaaa\n", 4, 0),
+        (b"a+b|a", b"a" * 30, 6, 1),
+        (b"^b|a*b$|a?", b"a" * 20 + b"xaaaab\n", 11, 1),
+        (b"(a?)*b$", b"a" * 24 + b"x\n", 6, 1),
+        (b"a*|b+", b"baaaa\naababa\n", 6, 0),
+    ]:
+        expected = report(p, log)
+        for limit in (0, 1, 32):
+            data = frame(b"stats", p, log, 1, b"%d\n" % limit)
+            yield data, expected, states, limit, guided
+
+
+def cache_check(ir, engine, cases):
+    data = b"frames\n" + b"".join(x[0] for x in cases) + b"\n"
+    actual = iter(execute(ir, engine, data).split(b"\n")[:-1])
+    for i, (_, want, states, limit, guided) in enumerate(cases):
+        rows = [next(actual) for _ in range(want.count(b"\n"))]
+        compare(("cache", i, limit), b"\n".join(rows) + b"\n", want)
+        row = next(actual)
+        hits, misses, stored, skipped, observed = counters(row, 1, states, limit, 1)
+        assert observed == guided, (i, row)
+        if limit == 0:
+            steps = hits + misses
+        assert hits + misses == steps, (i, row)
+        if i < 3:
+            # Eight transitions in all. Interior and end-of-line keys
+            # differ. A one-entry cache retains only the interior key.
+            assert (hits, misses, stored, skipped) == {
+                0: (0, 8, 0, 8), 1: (5, 3, 1, 2), 32: (6, 2, 2, 0),
+            }[limit], row
+            print("stats", limit, row.decode())
+    assert next(actual, None) is None
+
+
+def boundary_cases():
+    full = b"a" * 4096
+    yield frame(b"stats", b".", b"", 0, b"129\n"), b"E:cache:0\n"
+    yield frame(b"find", b"^((a?)*)*$", full + b"\n", 4096), report(b"^((a?)*)*$", full + b"\n")
+    yield frame(b"find", b"a+$", full + b"a", 4096), report(b"a+$", full + b"a")
+    yield frame(b"find", b"b", b"x\n" + full + b"a\n", 300), b"C:0\n"
+    yield frame(b"count", b"(a+)*b$", b"a" * 96, 12), b"0\n"
+    yield frame(b"find", b"((a{16,16}){16,16}){16,16}", full), b"E:states:19\n"
+    yield frame(b"find", b"(((a{16,16}){16,16}){16,16}){0,0}", b"a"), b"S:1\nC:1\n"
+
+
+def long_lines():
+    for n in (8192, 8193, 16384):
+        log = b"x" * (n - 6) + b"ababab"
+        yield frame(b"find", b"^x+(ab)+$", log, n - 1), report(b"^x+(ab)+$", log)
+    yield frame(b"find", b"a", b"z\n" + b"a" * 16385), b"E:line:16386\n"
+    # The largest frame is legal even when a bad pattern stops compilation.
+    yield frame(b"find", b"[", b"a" * 32768, 32768), b"E:bracket:0\n"
+    for n in (0, 16385):
+        yield frame(b"tune", b"a", b"", 0, b"0\n%d\n0\n" % n), b"E:chunk:0\n"
+
+
+def budgets(ir, engine):
+    pattern = b"a+b|a"
+    log = b"a" * 30
+    answer = report(pattern, log)
+    size = (len(log) + 1) * 8
+    cases = [(1, 0), (3, size - 1), (16, size), (16384, size + 1)]
+    requests = [frame(b"tune", pattern, log, 29, b"1\n%d\n%d\n" % pair) for pair in cases]
+    rows = iter(execute(ir, engine, b"frames\n" + b"".join(requests) + b"\n").splitlines())
+    for chunk, budget in cases:
+        wanted = b"".join(next(rows) + b"\n" for _ in range(answer.count(b"\n")))
+        compare(("budget", chunk, budget), wanted, answer)
+        stats = counters(next(rows), 1, 6, 1, 1)
+        assert stats[-1] == int(budget >= size)
+        if budget == 0:
+            slow = stats
+        if budget == size - 1:
+            assert stats == slow
+    assert next(rows, None) is None
+    print("reverse index 0/247 bytes off, 248/249 on, exact spans")
+
+
+def protocol_cases():
+    yield b"cases\n4\na\nxx", b"E:short:2\n"
+    yield b"frames\n3\n2\nfind\na\naa", b"E:short:2\n"
+    yield b"frames\n3\n4\n", b"E:cut:4\n"
+    yield b"frames\n32769\n", b"E:frame:32768\n"
+    yield b"cases\n1!\n", b"E:size:1\n"
+    yield b"template\na\n" + b"x" * 257 + b"\n", b"E:field:256\n"
+    yield b"find\na", b"E:header:1\n"
+    yield b"cases\n5\n.\n" + b"\xffaaaa0\nx\n\n", b"E:ascii:0\nC:0\n"
+
+
+def forest(ir, engine, root, data, width=1):
+    return invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                   "--grant", "out", "--grant", f"threads={width}",
+                   "--grant", f"root={root}"], data).stdout
+
+
+def populate(root, files):
+    for name, data in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if data is None:
+            path.symlink_to("missing")
+        else:
+            path.write_bytes(data)
+
+
+def tree_answer(pattern, files):
+    rows = []
+    for name, log in sorted(files.items(), key=lambda kv: kv[0].encode()):
+        spans, selected = grep(pattern, log)
+        rows.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        for line in selected:
+            rows.append(b"S:%d\n" % line)
+            for n, start, end, data in spans:
+                if n == line:
+                    rows.append(b"M:%d:%d:%d:%d:%s\n" % (n, start, end, len(data), data))
+        rows.append(b"C:%d\n" % len(selected))
+    return b"".join(rows)
+
+
+def directories():
+    files = {"z/f": b"a\nb\nba", "a/a:\n": b"\0ab:\n", "a-": b"",
+             "z/b": b"\n:a:\na", "x": b"aba", "a/f": b"a\n"}
+    for pattern in (b"a.|b$", b"a*"):
+        yield files, pattern, tree_answer(pattern, files)
+    for files, error in [
+            ({"bad": None}, b"entry:1"),
+            ({"a/" * 9 + "f": b""}, b"depth:8"),
+            ({"a/" + "b" * 255: b""}, b"path:256"),
+            ({str(i): b"" for i in range(129)}, b"entries:128"),
+            ({"big": b"a" * 262145}, b"bytes:262144")]:
+        yield files, b"a", b"E:" + error + b"\n"
+
+
+TIE = [(b"first", b"a.", b"X"), (b"second", b"ab", b"Y")]
+
+
+def pattern_file(rules, limit=32, chunk=1024, mode=b"set"):
+    return (b"%s\n%d\n%d\n%d\n" % (mode, limit, chunk, len(rules))
+            + b"".join(b"%s\n%s\n%s\n" % rule for rule in rules))
+
+
+def merge(candidates):
+    cursor = 0
+    for start, end, ident, data in sorted(candidates, key=lambda x: (x[0], -x[1], x[2])):
+        if start >= cursor:
+            yield start, end, ident, data
+            cursor = end
+
+
+def set_answer(files, rules, capture=False):
+    rows = [b"N:%d:%d:%s\n" % (i, len(name), name)
+            for i, (name, _, _) in enumerate(rules, 1)]
+    for name, log in sorted(files.items()):
+        references = [grep(pattern, log) for _, pattern, _ in rules]
+        rows.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        for line in range(1, 1 + log.count(b"\n") + int(bool(log) and not log.endswith(b"\n"))):
+            candidates = []
+            for i, (hits, selected) in enumerate(references, 1):
+                if line in selected:
+                    rows.append(b"S:%d:%d\n" % (i, line))
+                for n, start, end, data in hits:
+                    if n == line:
+                        rows.append(b"M:%d:%d:%d:%d:%d:%s\n" % (i, n, start, end, len(data), data))
+                        if capture:
+                            groups = capture_answer(rules[i - 1][1], data)
+                            for g, pair in enumerate(groups, 1):
+                                rows.append(b"G:%d:%d:%d:" % (i, start, g))
+                                if pair is None:
+                                    rows.append(b"-\n")
+                                else:
+                                    a, b = pair
+                                    rows.append(b"%d:%d:%d:%s\n" % (start+a, start+b, b-a, data[a:b]))
+                        candidates.append((start, end, i, data))
+            for start, end, i, data in merge(candidates):
+                replacement = rules[i - 1][2]
+                if capture:
+                    replacement = expand(replacement, data, capture_answer(rules[i - 1][1], data))
+                rows.append(b"W:%d:%d:%d:%d:%s\n" % (i, start, end, len(replacement), replacement))
+        for i, (hits, selected) in enumerate(references, 1):
+            size = sum(len(data) for _, _, _, data in hits)
+            rows.append(b"T:%d:%d:%d:%d\n" % (i, len(selected), len(hits), size))
+    return b"".join(rows)
+
+
+def decompositions(n, order, prefix=()):
+    """All concatenations of one or two a's followed by optional a."""
+    for width in order:
+        if n >= width:
+            yield from decompositions(n - width, order, prefix + (width,))
+    if n <= 1:
+        yield prefix, n
+
+
+def capture_answer(pattern, data):
+    # Return half-open local ranges, with None for an absent group.
+    if b"(" not in pattern:
+        return []
+    n = len(data)
+    if pattern == b"([a-z]+):([0-9]+)":
+        colon = data.index(b":")
+        return [(0, colon), (colon + 1, n)]
+    if pattern in (b"((a|aa)*)(a?)", b"((aa|a)*)(a?)"):
+        order = (1, 2) if pattern.startswith(b"((a|") else (2, 1)
+        paths = list(decompositions(n, order))
+        lengths, tail = paths[0]
+        stop = n - tail
+        return [(0, stop), (stop - lengths[-1], stop), (stop, n)]
+    if pattern == b"((a)|(b))+":
+        last = [data.rfind(letter) for letter in (b"a", b"b")]
+        return [(n - 1, n)] + [None if i == -1 else (i, i + 1) for i in last]
+    if pattern == b"(a)?()b":
+        return [(0, 1) if n == 2 else None, (n - 1, n - 1)]
+    if pattern == b"((a?)*)b":
+        return [(0, n - 1), (n - 2, n - 1) if n > 1 else None]
+    if pattern == b"((a)|(a))":
+        return [(0, 1), (0, 1), None]
+    if pattern == b"(a)" * 9:
+        return [(i, i + 1) for i in range(9)]
+    raise ValueError(pattern)
+
+
+def capture_cases():
+    pattern = b"([a-z]+):([0-9]+)"
+    template = rb"\2<\1>"
+    log = b"foo:123 bar:45\nhello:101\n"
+    spans, _ = grep(pattern, log)
+    sed = invoke(["sed", "-E", b"s/" + pattern + b"/" + template + b"/g"], log).stdout
+    compare("sed nonempty", splice(log, spans, lambda d: d.split(b":")[1] + b"<" + d.split(b":")[0] + b">"), sed)
+    paths = [b"((a|aa)*)(a?)", b"((aa|a)*)(a?)", b"((a)|(b))+", b"((a)|(a))"]
+    for rules, data in [
+            ([(b"pair", pattern, template)], log),
+            ([(str(i).encode(), p, rb"\3|\2|\1:\0") for i, p in enumerate(paths)],
+             b"".join(b"a" * n + b"\n" for n in range(1, 7)) + b"ba\nabb\nabab\naba"),
+            ([(b"empty", b"(a)?()b", rb"\1\\\2"), (b"loop", b"((a?)*)b", rb"(\2)")],
+             b"b\nab\naab\nbb"),
+            ([(b"nine", b"(a)" * 9, rb"\9\1")], b"aaaaaaaaa")]:
+        files = {"f": data}
+        expected = set_answer(files, rules, capture=True)
+        for cache, width, chunk in [(0, 1, 1), (1, 2, 2), (32, 2, 32)]:
+            yield files, pattern_file(rules, cache, chunk, b"capture"), width, expected
+    for pattern, template, err in [(b"(a)", rb"xx\2", b"reference:2"),
+                                   (b"(a)" * 10, b"", b"groups:27"),
+                                   (b"(ab)", b"\\", b"reference:0")]:
+        rules = TIE + [(b"late", pattern, template)]
+        yield {"f": b"ab\n"}, pattern_file(rules, mode=b"capture"), 2, b"E:" + err + b"\n"
+
+
+def expand(template, data, groups):
+    values = [data] + [b"" if pair is None else data[slice(*pair)] for pair in groups]
+    result = bytearray()
+    stream = iter(template)
+    for b in stream:
+        if b == 92:
+            ref = next(stream)
+            result.extend(b"\\" if ref == 92 else values[ref - 48])
+        else:
+            result.append(b)
+    return bytes(result)
+
+
+def rule_cases():
+    # With one cache entry there are two slots. For a fixed frontier
+    # all interior bytes hash to the same slot (the low bit is 'end').
+    rules = TIE + [(str(i).encode(), p, b"[" + str(i).encode() + b"]")
+                   for i, p in enumerate([b"a", b"abc", b"ab", b"b+", b"^$", b"a*",
+                                          b"c", b"[ac]", b"z$", b"bbb", b"a.", b":", b"x", b"."])]
+    files = {"nested/x": b"abca\nab\nac\nb\nabc\n\nabb\nbbb\nzz\nx:\nab", "other": b"", "z": b"a"}
+    answer = set_answer(files, rules)
+    for limit, chunk in ((0, 1), (1, 3), (32, 1024)):
+        for width in (1, 2):
+            yield files, pattern_file(rules, limit, chunk), width, answer
+    for bad, error in [([], b"rules:0"), (rules + [rules[0]], b"rules:17"),
+                       ([rules[0]] * 2, b"name:2")]:
+        yield files, pattern_file(bad), 1, b"E:" + error + b"\n"
+
+
+def tie_mutant():
+    source = BUILD / "last-rule"
+    source.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, source / path.name)
+    winner = source / "winners.vva"
+    good = winner.read_text()
+    assert good.count("a.id < b.id") == 1
+    winner.write_text(good.replace("a.id < b.id", "a.id > b.id"))
+    return emit(source, "last", "forest.vva")
+
+
+def tie_checks(ir, bad, engine):
+    for log in (b"ab\n", b"ac\n"):
+        files = {"f": log}
+        want = set_answer(files, TIE)
+        with tempfile.TemporaryDirectory(dir=BUILD) as work:
+            populate(Path(work), files)
+            data = pattern_file(TIE)
+            compare("correct tie", forest(ir, engine, work, data), want)
+            actual = forest(bad, engine, work, data)
+        if log == b"ab\n":
+            assert actual != want and b"W:1:0:2:1:X\n" in want
+            compare("exact tie mutation", actual, want.replace(b"W:1:0:2:1:X", b"W:2:0:2:1:Y"))
+        else:
+            compare("uncontested", actual, want)
+    print("ab winner 1/X, mutant 2/Y rejected, ac both 1/X")
+
+
+def authority(engine):
+    control = BUILD / "authority"
+    control.mkdir(exist_ok=True)
+    for name in ("collector.vva", "winners.vva"):
+        shutil.copyfile(HERE / name, control / name)
+    twin = (HERE / "authority.vva").read_text()
+    path = control / "main.vva"
+    path.write_text(twin)
+    ir = emit(control, "memory")
+    invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"])
+    action = "self.memory.push(item)"
+    assert twin.count(action) == 1
+    path.write_text(twin.replace(action, "helper(&mut self.out, item.bytes); " + action))
+    refusal = invoke([COMPILER, "check", path], codes=(1,)).stderr
+    assert all(word in refusal for word in (b"E_AUTHORITY", b"collector.vva:10:5", b"call path:", b"push", b" -> helper -> stdout_write")), refusal
+    print("memory sink passed, writer refused", refusal.splitlines()[0].decode())
+
+
+PEER = "f80a831ffd84ffffd2f04de14cd9644b58bacb57"
+
+
+def editor():
+    source = "examples/programs/piecetext"
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        archive = invoke(["git", "archive", PEER, source, "LICENSE", "NOTICE"]).stdout
+        invoke(["tar", "-xf", "-", "-C", work], archive)
+        return emit(Path(work) / source, "piece")
+
+
+def xhex(data):
+    return b"x" + data.hex().encode()
+
+
+def piece_answer(log, rules, name="source.txt"):
+    hits = []
+    for i, (_, pattern, replacement) in enumerate(rules, 1):
+        for _, start, end, data in grep(pattern, log)[0]:
+            groups = capture_answer(pattern, data)
+            hits.append((start, end, i, expand(replacement, data, groups)))
+    script = name.encode() + b"\n"
+    result = b""
+    cursor = 0
+    for start, end, i, text in merge(hits):
+        if not cursor:
+            script += b"batch"
+        script += b" %d %d %s" % (start, end, xhex(text))
+        result += log[cursor:start] + text
+        cursor = end
+    if cursor:
+        script += b"\n"
+    return script, result + log[cursor:], cursor != 0
+
+
+def apply_editor(ir, engine, root, data, original, saved, changed, name="source.txt"):
+    with tempfile.TemporaryDirectory(dir=BUILD) as dest:
+        commands = data + b"export\nsave edited\n"
+        expected = b"ok %d\n" % len(saved) if changed else b""
+        expected += b"ok %s\nok %d\n" % (xhex(saved), len(saved))
+        if changed:
+            commands += b"undo\nexport\n"
+            expected += b"ok 0\nok %s\n" % xhex(original)
+        actual = invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                         "--grant", "out", "--grant", f"source={root}", "--grant", f"dest={dest}"],
+                        commands).stdout
+        compare("editor replies", actual, expected)
+        compare("editor saved", (Path(dest) / "edited").read_bytes(), saved)
+        compare("unchanged input", (Path(root) / name).read_bytes(), original)
+
+
+def peer_cases():
+    yield b"ab\n", TIE, None, True
+    yield b"ac\n", TIE, None, True
+    yield b"abab--ab\r\nab", [(b"x", b"ab", b"longer")], None, False
+    yield b"xyyyx", [(b"empty", b"y+", b"")], None, False
+    yield b"a:100 b:23\n", [(b"foo", b"([a-z]+):([0-9]+)", rb"\2|\1")], None, False
+    yield b"none\n", TIE, None, False
+    yield b"ab\nc\r\n", [(b"all", b".", b"x")], b"crlf:5", False
+    yield b"ab\n\xff", TIE, b"ascii:3", False
+    yield b"ab\n", [(b"bad", b"a", b"\xff")], b"replacement-ascii:0", False
+    yield b"a" * 257, [(b"big", b"a", b"x" * 256)], b"result:65536", False
+    yield b"a" * 1025, [(b"big", b"a+", rb"\0" * 128)], b"inserted:131072", False
+    yield b"a" * 65537, TIE, b"bytes:65536", False
+
+
+def peer_check(ir, bad, peer, engine, case):
+    log, rules, error, mutate = case
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), {"source.txt": log})
+        data = pattern_file(rules, 1, 2, b"piece\nsource.txt")
+        script = forest(ir, engine, work, data, 2)
+        if error is not None:
+            compare("whole refusal", script, b"E:" + error + b"\n")
+            return
+        wanted, result, changed = piece_answer(log, rules)
+        compare("peer script", script, wanted)
+        apply_editor(peer, engine, work, script, log, result, changed)
+        if mutate:
+            wrong = forest(bad, engine, work, data, 2)
+            if log == b"ab\n":
+                assert wrong != wanted and result == b"X\n"
+                compare("editor mutant", wrong, b"source.txt\nbatch 0 2 x59\n")
+                apply_editor(peer, engine, work, wrong, log, b"Y\n", True)
+            else:
+                compare("editor uncontested", wrong, wanted)
+                apply_editor(peer, engine, work, wrong, log, result, changed)
+
+
+def filter_header(include, exclude, mode=b"filter"):
+    def fields(items):
+        return b"%d\n" % len(items) + b"".join(item + b"\n" for item in items)
+    return mode + b"\n" + fields(include) + fields(exclude)
+
+
+def filter_cases():
+    files = {"a/one.log": b"ab", "a/old.log": b"b", "b/one.log": b"ac\n",
+             "a/x.vva": b"ab\n", "a/b/x.log": b"ab", "q?": b"ab"}
+    fixtures = [
+        ([], [], list(files)),
+        ([b"*.log", b"a/*"], [b"*old*", b"b/*"], ["a/one.log", "a/x.vva", "a/b/x.log"]),
+        ([b"a/???.log"], [b"a/one.log"], ["a/old.log", "a/b/x.log"]),
+        ([rb"q\?"], [], ["q?"]),
+        ([], [b"*"], []),
+        ([b"*"] * 16, [b"*.log"], ["q?", "a/x.vva"]),
+    ]
+    for include, exclude, names in fixtures:
+        data = filter_header(include, exclude) + pattern_file(TIE).split(b"\n", 1)[1]
+        selected = {name: files[name] for name in names}
+        yield files, data, 2, set_answer(selected, TIE)
+    data = filter_header([], [b"skip"]) + pattern_file(TIE).split(b"\n", 1)[1]
+    yield {"skip": b"\xff" * 262145}, data, 1, set_answer({}, TIE)
+    yield {"skip": None}, data, 1, b"E:entry:1\n"
+    yield files, b"filter\n17\n", 1, b"E:globs:17\n"
+    yield files, filter_header([b"a\\"], []), 1, b"E:glob:1\n"
+
+
+def by_page(files, rules, start, count):
+    keys = sorted(files)
+    end = min(len(keys), start + count)
+    page = {k: files[k] for k in keys[start:end]}
+    rows = set_answer(page, rules, capture=True)
+    header = set_answer({}, rules)
+    return rows[len(header):] + b"P:%d:%d:%d\n" % (start, end, len(keys))
+
+
+def read_exact(pipe, count):
+    deadline = time.monotonic() + 90
+    result = bytearray()
+    while len(result) < count:
+        if not select.select([pipe], [], [], max(0, deadline - time.monotonic()))[0]:
+            raise AssertionError(("missing page", count, len(result)))
+        data = os.read(pipe.fileno(), count - len(result))
+        if not data:
+            raise AssertionError(("short page", count, bytes(result)))
+        result.extend(data)
+    return bytes(result)
+
+
+def held_pages(ir, engine, width):
+    files = {"a": b"ab\n", "b": b"", "sub/n": b"ab\nac", "z": b"no match"}
+    header = filter_header([], [b"ignore"], b"pages") + pattern_file(TIE, 1, width).split(b"\n", 1)[1]
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, dict(files, ignore=b"ab"))
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                   "--grant", "out", "--grant", f"threads={width}", "--grant", f"root={work}"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C")) as proc:
+            try:
+                proc.stdin.write(header + b"0\n1\n")
+                proc.stdin.flush()
+                first = set_answer({}, TIE) + b"H:4\n" + by_page(files, TIE, 0, 1)
+                compare("first page", read_exact(proc.stdout, len(first)), first)
+                # Replace directory entries. Never write to an original inode.
+                (root / "later").write_bytes(b"changed\n")
+                (root / "later").replace(root / "sub/n")
+                (root / "a").unlink()
+                (root / "new").write_bytes(b"ac")
+                requests = [(1, 2), (3, 1), (4, 1), (1, 2), (0, 128)]
+                data = b"".join(b"%d\n%d\n" % request for request in requests) + b"\n"
+                expected = b"".join(by_page(files, TIE, *request) for request in requests)
+                remaining, err = proc.communicate(data, timeout=90)
+                assert proc.returncode == 0, (proc.returncode, err)
+                compare(("held pages", width), remaining, expected)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+
+def page_errors():
+    header = filter_header([], [], b"pages") + pattern_file(TIE).split(b"\n", 1)[1]
+    names = set_answer({}, TIE) + b"H:0\n"
+    for request, result in [(b"1\n1\n", b"E:position:1\n"), (b"0\n0\n", b"E:page:0\n"),
+                            (b"0\n129\n", b"E:page:129\n"), (b"0\n1\n\n", b"P:0:0:0\n")]:
+        yield {}, header + request, 1, names + result
+
+
+def bundle_cases():
+    files = {"a/source.txt": b"ab\n", "b/source.txt": b"ac abab",
+             "a-\n/other.txt": b"none", "drop": b"\xff"}
+    rules = TIE + [(b"pair", b"([a-z]+):([0-9]+)", rb"\2\1")]
+    files["c/d\u00e9tail.txt"] = b"log:23\n"
+    for width, cache, chunk in [(1, 0, 1), (2, 1, 3)]:
+        yield files, [b"drop"], rules, width, cache, chunk, None
+    yield files, [b"*"], rules, 2, 32, 1, None
+    yield {"a": b"ab", "z": b"ac\r\n"}, [], [(b"all", b".", b"X")], 2, 1, 2, b"crlf:3"
+    yield {"a": b"ab", "z\n": b""}, [], TIE, 1, 0, 2, b"basename:1"
+    yield {"a": b"ab", "z": b"x" * 65537}, [], TIE, 1, 0, 2, b"bytes:65536"
+
+
+def bundle_check(ir, peer, engine, case):
+    files, exclude, rules, width, cache, chunk, error = case
+    request = filter_header([], exclude, b"bundle") + pattern_file(rules, cache, chunk).split(b"\n", 1)[1]
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, files)
+        result = forest(ir, engine, root, request, width)
+        if error:
+            path = sorted(files)[-1].encode()
+            prefix = b"E:file:2:%d:%s:" % (len(path), path)
+            compare("late bundle failure", result, prefix + error + b"\n")
+            return
+        paths = [] if b"*" in exclude else sorted(p for p in files if p.encode() not in exclude)
+        packets = []
+        total = 0
+        for path in paths:
+            name = Path(path).name
+            script, saved, changed = piece_answer(files[path], rules, name)
+            header = b"B:%d:%d:%s" % (len(path.encode()), len(script), path.encode())
+            packets.append((header, path, script, saved, changed))
+            total += len(script)
+        listing = b"L:%d:%d\n" % (len(paths), total)
+        compare("bundle frames", result, listing + b"".join(h + s for h, _, s, _, _ in packets))
+        cursor = len(listing)
+        for header, path, script, saved, changed in packets:
+            cursor += len(header)
+            actual = result[cursor:cursor + len(script)]
+            cursor += len(script)
+            apply_editor(peer, engine, (root / path).parent, actual, files[path],
+                         saved, changed, Path(path).name)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    args = parser.parse_args()
+    BUILD.mkdir(exist_ok=True, parents=True)
+    cases = list(fixtures(args.through))
+    total, done = len(cases) + 1 + (4 if args.through >= 2 else 0), 0
+    parts = list(fragments()) if args.through >= 3 else []
+    if parts:
+        total += len(parts) + 1
+    if args.through >= 4:
+        paired = list(batch_cases())
+        cached = list(cache_cases())
+        boundaries = list(boundary_cases())
+        errors = list(protocol_cases())
+        total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
+    peers = list(peer_cases()) if args.through >= 10 else []
+    bundles = list(bundle_cases()) if args.through >= 13 else []
+    total += len(peers) + len(bundles)
+    sets = list(rule_cases()) if args.through >= 7 else []
+    if args.through >= 9:
+        sets.extend(capture_cases())
+    if args.through >= 11:
+        sets.extend(filter_cases())
+    if args.through >= 12:
+        sets.extend(page_errors())
+        total += 2
+    if sets:
+        total += len(sets) + 6
+    trees = list(directories()) if args.through >= 5 else []
+    total += len(trees)
+    extended = list(long_lines()) if args.through >= 6 else []
+    if extended:
+        total += len(extended) + 4
+    try:
+        print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
+        if trees:
+            directory_ir = emit(HERE, "forest", "forest.vva")
+            if args.through >= 12:
+                for width in (1, 2):
+                    held_pages(directory_ir, args.engine, width)
+                    done += 1
+                print("retained page requests and replay passed at both widths")
+            if sets:
+                authority(args.engine)
+                done += 2
+                bad = tie_mutant()
+                if peers:
+                    peer = editor()
+                    for case in peers:
+                        peer_check(directory_ir, bad, peer, args.engine, case)
+                        done += 1
+                    print(f"Piece Text {PEER} {len(peers)} cases, saved ab X vs Y, ac X both, undo")
+                    if bundles:
+                        for case in bundles:
+                            bundle_check(directory_ir, peer, args.engine, case)
+                            done += 1
+                        print(f"{len(bundles)} directory transaction cases complete")
+                tie_checks(directory_ir, bad, args.engine)
+                done += 4
+                for files, data, width, expected in sets:
+                    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                        populate(Path(work), files)
+                        compare(("set", width), forest(directory_ir, args.engine, work, data, width), expected)
+                        done += 1
+                print(f"{len(sets)} named rule cases complete")
+            for files, pattern, expected in trees:
+                with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                    populate(Path(work), files)
+                    compare("tree", forest(directory_ir, args.engine, work, b"tree\n" + pattern + b"\n"), expected)
+                    done += 1
+            print(f"{len(trees)} tree cases complete")
+        ir = emit(HERE, "main")
+        data = b"cases\n"
+        wanted = b""
+        for p, log, answer in cases:
+            data += b"%d\n%s\n%s" % (len(log), p, log)
+            wanted += answer
+        compare("cases", execute(ir, args.engine, data + b"\n"), wanted)
+        done += len(cases)
+        print(f"{len(cases)} expression and input cases complete")
+        if extended:
+            budgets(ir, args.engine)
+            done += 4
+            for case in extended:
+                framed_check(ir, args.engine, [case])
+                done += 1
+            print("line and frame limits complete")
+        demo = (HERE / "demo.log").read_bytes()
+        compare("find", execute(ir, args.engine, b"find\naa\n" + demo), report(b"aa", demo))
+        done += 1
+        if args.through >= 2:
+            mutation(args.engine, ir)
+            done += 2
+            brands(args.engine)
+            done += 2
+        if parts:
+            framed_check(ir, args.engine, parts)
+            done += len(parts)
+            pipe_check(ir, args.engine)
+            done += 1
+        if args.through >= 4:
+            cache_check(ir, args.engine, cached)
+            done += len(cached)
+            parallel(ir, args.engine, paired)
+            done += 2 * len(paired)
+            framed_check(ir, args.engine, boundaries)
+            done += len(boundaries)
+            for request, wanted in errors:
+                compare("protocol", execute(ir, args.engine, request), wanted)
+                done += 1
+    finally:
+        status = "complete" if done == total else "failed (see exception)"
+        print(f"{args.engine} stage={args.through} expected={total} completed={done} "
+              f"results={done} {status}")
+
+
+if __name__ == "__main__":
+    main()

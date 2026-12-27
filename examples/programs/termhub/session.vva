@@ -1,0 +1,103 @@
+use super::sinks::Records;
+use super::watch::Watches;
+use super::{frame, packet, wire, membership, subscription};
+use super::history::History;
+
+pub enum Failure {
+    Packet(packet::Error),
+    Frame(frame::Error),
+}
+
+impl From<packet::Error> for Failure {
+    fn from(e: packet::Error) -> Failure { Failure::Packet(e) }
+}
+
+impl From<frame::Error> for Failure {
+    fn from(e: frame::Error) -> Failure { Failure::Frame(e) }
+}
+
+impl Failure {
+    pub fn report(&self, name: &str, out: &mut Records) {
+        match self {
+            Failure::Packet(e) => out.write(format!("fault {} packet {:?} {}\n", name, e.fault, e.at).as_bytes()),
+            Failure::Frame(e) => out.write(format!("fault {} frame {:?} {}\n", name, e.fault, e.at).as_bytes()),
+        }
+    }
+}
+
+pub struct Link {
+    pub generation: usize,
+    pub reserved: usize,
+    pub started: bool,
+    pub active: bool,
+    pub live: bool,
+    pub closing: bool,
+    pub detaching: bool,
+    pub status: Option<u32>,
+    packets: packet::Reader,
+    frames: frame::Decoder,
+}
+
+pub fn link(generation: usize) -> Link {
+    Link {
+        generation, reserved: 0, started: generation != 0, active: generation != 0, status: None,
+        live: false, closing: false, detaching: false,
+        packets: packet::reader(), frames: frame::decoder(),
+    }
+}
+
+impl Link {
+    pub fn incomplete(&self) -> bool {
+        self.packets.buffered() > 0 || self.frames.buffered() > 0
+    }
+
+    pub fn accepting(&self) -> bool {
+        self.active && !self.closing && !self.detaching && self.status.is_none()
+    }
+
+    pub fn inspect(&self, name: &str, history: &History, out: &mut Records) {
+        out.write(format!("state {} {} {} {} {} {} {} {:?}\n", name, self.generation,
+            self.active, history.count, history.total, self.packets.buffered(),
+            self.frames.buffered(), self.status).as_bytes());
+    }
+
+    pub fn finish(&mut self, name: &str, out: &mut Records) {
+        self.active = false;
+        let p = self.packets.buffered();
+        let f = self.frames.buffered();
+        if p + f > 0 {
+            out.write(format!("truncated {} {} {}\n", name, p, f).as_bytes());
+        }
+        out.write(format!("closed {} {}\n", name, self.generation).as_bytes());
+    }
+
+    pub fn feed(&mut self, book: &membership::Book, key: membership::Key,
+                rules: &subscription::Subscriptions, watches: &mut Watches,
+                bytes: &[u8], history: &mut History,
+                out: &mut Records) -> Result<(), Failure> {
+        let name = book.session(key).name.as_str();
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            let Some(p) = self.packets.next(bytes, &mut pos)? else { break; };
+            if p.kind == packet::EXIT {
+                let at = self.frames.buffered();
+                if at > 0 {
+                    return Err(Failure::Frame(frame::Error { fault: frame::Fault::Interrupted, at }));
+                }
+                let status = wire::word(&p.body);
+                self.status = Some(status);
+                history.exits.record(self.generation, status, history.count, history.total);
+                out.write(format!("exit {} {} {}\n", name, self.generation, status).as_bytes());
+                watches.exit(book, key, self.generation, history.count, out);
+                break;
+            }
+            if let Some(s) = self.frames.accept(&p.body)? {
+                history.publish(self.generation, s);
+                history.entries.last().unwrap().emit(name, out);
+                rules.notify(book, key, history.entries.last().unwrap(), out);
+                watches.frame(book, key, history.entries.last().unwrap(), out);
+            }
+        }
+        Ok(())
+    }
+}

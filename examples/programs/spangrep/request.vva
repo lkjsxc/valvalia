@@ -1,0 +1,110 @@
+use crate::cache;
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::graph::{self, Machine};
+use crate::replacement::{self, Filter};
+
+pub enum Output {
+    Find,
+    Count,
+    Extract,
+    Replace(Filter),
+    Stats,
+}
+
+pub struct Request {
+    pattern: Vec<u8>,
+    mode: Vec<u8>,
+    template: Vec<u8>,
+    second: Vec<u8>,
+    chunk: usize,
+    budget: usize,
+    limit: usize,
+}
+
+pub struct Single {
+    pub machine: Machine,
+    pub output: Output,
+    pub chunk: usize,
+    pub budget: usize,
+    pub limit: usize,
+}
+
+pub struct Pair {
+    pub first: Machine,
+    pub second: Machine,
+    pub filter: Filter,
+    pub limit: usize,
+}
+
+pub enum Plan {
+    One(Single),
+    Two(Pair),
+}
+
+pub fn read<C: Cursor<u8>>(input: &mut C, mode: Vec<u8>) -> Result<Request, Fault> {
+    let pattern = cursor::pattern(input)?;
+    let batch = &mode[..] == b"batch";
+    let second = if batch {
+        cursor::pattern(input)?
+    } else {
+        Vec::new()
+    };
+    let tune = &mode[..] == b"tune";
+    let limit = if tune || batch || &mode[..] == b"stats" {
+        let field = cursor::field(input, 10)?;
+        cursor::decimal(&field)?
+    } else {
+        cache::NORMAL
+    };
+    let template = if batch || &mode[..] == b"template" || &mode[..] == b"literal" {
+        cursor::field(input, 256)?
+    } else {
+        Vec::new()
+    };
+    let (chunk, budget) = if tune {
+        let chunk = cursor::decimal(&cursor::field(input, 10)?)?;
+        let budget = cursor::decimal(&cursor::field(input, 10)?)?;
+        if chunk == 0 || chunk > crate::lines::MAX_LINE {
+            return Err(fault("chunk", 0));
+        }
+        (chunk, budget)
+    } else {
+        (crate::lines::NORMAL, crate::future::NORMAL)
+    };
+    Ok(Request { chunk, budget, pattern, mode, template, second, limit })
+}
+
+impl Request {
+    pub fn compile(self) -> Result<Plan, Fault> {
+        if self.limit > cache::MAXIMUM {
+            return Err(fault("cache", 0));
+        }
+        let machine = graph::compile(&self.pattern)?;
+        let mode = &self.mode[..];
+        if mode == b"batch" {
+            let second = graph::compile(&self.second)?;
+            let filter = replacement::make(self.template, true)?;
+            return Ok(Plan::Two(Pair {
+                first: machine,
+                second,
+                filter,
+                limit: self.limit,
+            }));
+        }
+        let output = if mode == b"find" {
+            Output::Find
+        } else if mode == b"extract" {
+            Output::Extract
+        } else if mode == b"count" {
+            Output::Count
+        } else if mode == b"stats" || mode == b"tune" {
+            Output::Stats
+        } else if mode == b"template" || mode == b"literal" {
+            Output::Replace(replacement::make(self.template, mode == b"template")?)
+        } else {
+            return Err(fault("mode", 0));
+        };
+        Ok(Plan::One(Single { machine, output, chunk: self.chunk, budget: self.budget, limit: self.limit }))
+    }
+}

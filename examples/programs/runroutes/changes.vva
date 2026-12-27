@@ -1,0 +1,142 @@
+//! Compare two retained, filtered run sets in ID order. A cursor names
+//! the last changed ID returned and binds the direction and both filters.
+use crate::answer::Answer;
+use crate::catalog::Run;
+use crate::fields::{self, Fields, Invalid, invalid};
+use crate::generations::Store;
+use crate::{names, pagination, predicates};
+
+struct Request {
+    from: usize,
+    to: usize,
+    after: String,
+    prefix: String,
+    budget: usize,
+    filter: predicates::Filter,
+}
+
+fn number(fields: &mut Fields, name: &str) -> Result<usize, Invalid> {
+    let field = fields.take(name).ok_or(invalid("missing", 0usize))?;
+    names::number(&field.text).ok_or(invalid("number", field.offset))
+}
+
+fn parse(query: &str) -> Result<Request, Invalid> {
+    let mut fields = fields::parse(query)?;
+    let from = number(&mut fields, "from")?;
+    let to = number(&mut fields, "to")?;
+    let budget = number(&mut fields, "budget")?;
+    if budget == 0usize || budget > 4096usize {
+        return Err(invalid("budget", 0usize));
+    }
+    let filter = predicates::take(&mut fields)?;
+    let prefix = format!("{from}.{to}.{}.", filter.signature);
+    let mut after = String::new();
+    if let Some(field) = fields.take("after") {
+        let id = field.text.strip_prefix(&prefix).ok_or(invalid("cursor", field.offset))?;
+        if !names::id(id) {
+            return Err(invalid("id", field.offset));
+        }
+        after = id.to_string();
+    }
+    fields.finish()?;
+    Ok(Request { from, to, after, prefix, budget, filter })
+}
+
+struct Delta {
+    id: String,
+    change: String,
+}
+
+fn same(a: &Run, b: &Run) -> bool {
+    if a.project != b.project || a.sequence != b.sequence || a.result != b.result
+        || a.files.len() != b.files.len() {
+        return false;
+    }
+    for (left, right) in a.files.iter().zip(b.files.iter()) {
+        if left.name != right.name || left.bytes != right.bytes {
+            return false;
+        }
+    }
+    true
+}
+
+fn change(row: &Run, kind: &str) -> Delta {
+    Delta { id: row.id.clone(), change: kind.to_string() }
+}
+
+fn delta(mut left: Vec<&Run>, mut right: Vec<&Run>) -> Vec<Delta> {
+    left.sort_by(|a, b| a.id.cmp(&b.id));
+    right.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut changes = Vec::<Delta>::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < left.len() || j < right.len() {
+        if j == right.len() || (i < left.len() && left[i].id < right[j].id) {
+            changes.push(change(left[i], "removed"));
+            i += 1usize;
+        } else if i == left.len() || right[j].id < left[i].id {
+            changes.push(change(right[j], "added"));
+            j += 1usize;
+        } else {
+            if !same(left[i], right[j]) {
+                changes.push(change(left[i], "modified"));
+            }
+            i += 1usize;
+            j += 1usize;
+        }
+    }
+    changes
+}
+
+fn page(rows: &[Delta], prefix: &str, after: &str, budget: usize) -> Option<String> {
+    let mut index = 0usize;
+    if !after.is_empty() {
+        while index < rows.len() && rows[index].id != after {
+            index += 1usize;
+        }
+        if index == rows.len() { return None; }
+        index += 1usize;
+    }
+    let mut text = String::from("{\"changes\":[");
+    if index == rows.len() {
+        text.push_str("],\"next\":null}");
+        if text.len() > budget { return None; }
+        return Some(text);
+    }
+    let mut best = None;
+    let mut comma = "";
+    while index < rows.len() {
+        let row = &rows[index];
+        text.push_str(&format!("{comma}{{\"id\":\"{}\",\"change\":\"{}\"}}", row.id, row.change));
+        if text.len() > budget { break; }
+        comma = ",";
+        index += 1usize;
+        // A final null can be much shorter than a continuation. Test all
+        // prefixes whose rows still fit, even if an earlier token did not.
+        let next = if index == rows.len() {
+            "null".to_string()
+        } else {
+            format!("\"{prefix}{}\"", row.id)
+        };
+        let body = format!("{text}],\"next\":{next}}}");
+        if body.len() <= budget { best = Some(body); }
+    }
+    best
+}
+
+#[authority()]
+pub fn export(store: &Store, query: &str) -> Answer {
+    let Ok(request) = parse(query) else { return Answer::Error(400u16); };
+    let Some(old) = store.get(request.from) else { return Answer::Error(404u16); };
+    let Some(new) = store.get(request.to) else { return Answer::Error(404u16); };
+    let (a, b) = pagination::paired(&old.runs, &new.runs, &request.filter);
+    let prefix = request.prefix.clone();
+    let after = request.after.clone();
+    let budget = request.budget;
+    drop(request);
+    let changes = delta(pagination::flatten(a), pagination::flatten(b));
+    match page(&changes, &prefix, &after, budget) {
+        Some(text) => Answer::Json(text),
+        None => Answer::Error(400u16),
+    }
+}

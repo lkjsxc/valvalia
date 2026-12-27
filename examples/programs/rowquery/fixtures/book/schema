@@ -1,0 +1,3 @@
+@dump Stock item:text qty:i64 price:i64 cost:i64
+Vendors item:text id:i64
+Versions vendor:i64 version:text

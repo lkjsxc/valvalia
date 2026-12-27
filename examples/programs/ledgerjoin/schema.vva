@@ -1,0 +1,9 @@
+// The same four names describe input positions and converted cells.
+pub struct Record<T, A> {
+    pub reference: T,
+    pub currency: T,
+    pub amount: A,
+    pub note: T,
+}
+
+pub type Columns = Record<usize, usize>;

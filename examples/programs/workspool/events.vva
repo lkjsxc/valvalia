@@ -1,0 +1,57 @@
+// Dispatch emits one complete reply per command. Only the readiness
+// loop consumes these buffers and has the authority to write a socket.
+pub trait Sink {
+    #[authority()]
+    fn emit(&mut self, payload: Vec<u8>);
+}
+
+pub fn code(value: u8) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.push(value);
+    payload
+}
+
+pub struct Outbox {
+    frames: Vec<Vec<u8>>,
+    sent: usize,
+}
+
+impl Sink for Outbox {
+    fn emit(&mut self, payload: Vec<u8>) {
+        let mut frame = Vec::new();
+        frame.push((payload.len() >> 8) as u8);
+        frame.push(payload.len() as u8);
+        frame.extend_from_slice(&payload);
+        self.frames.push(frame);
+    }
+}
+
+impl Outbox {
+    pub fn new() -> Outbox {
+        Outbox { frames: Vec::new(), sent: 0 }
+    }
+
+    pub fn pending(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
+    pub fn full(&self) -> bool {
+        self.frames.len() >= 4
+    }
+
+    // Small enough for the fixture to exercise the short-write path
+    // even on a loopback socket with ample kernel buffer space.
+    pub fn chunk(&self) -> &[u8] {
+        let frame = &self.frames[0];
+        let end = (self.sent + 47).min(frame.len());
+        &frame[self.sent..end]
+    }
+
+    pub fn written(&mut self, count: usize) {
+        self.sent += count;
+        if self.sent == self.frames[0].len() {
+            self.frames.remove(0);
+            self.sent = 0;
+        }
+    }
+}

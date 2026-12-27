@@ -1,0 +1,5 @@
+yard 3 2
+AB 10 01
+AC 10 01
+BC 10 01
+play

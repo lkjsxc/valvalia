@@ -1,0 +1,10 @@
+workspace/1
+open mixed.txt
+open hello.vva
+do 1 0 mark span 0 L 1 R
+copy 1 1 0 1 2 0 89 94
+do 1 2 pin greeting
+do 1 3 undo
+do 1 4 edit 0 1 x42
+do 2 0 edit 89 94 x4869
+persist session

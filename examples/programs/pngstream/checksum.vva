@@ -1,0 +1,43 @@
+//! PNG uses a reflected CRC over the type and payload. The zlib trailer
+//! covers the uncompressed scanlines, including their filter bytes.
+pub struct Crc {
+    table: [u32; 256],
+}
+
+impl Crc {
+    pub fn new() -> Crc {
+        let mut table = [0u32; 256];
+        for i in 0usize..256 {
+            let mut value = i as u32;
+            for _ in 0..8 {
+                let feedback = if value & 1 == 0 { 0u32 } else { 0xedb88320u32 };
+                value = (value >> 1) ^ feedback;
+            }
+            table[i] = value;
+        }
+        Crc { table }
+    }
+
+    pub fn update(&self, mut state: u32, bytes: &[u8]) -> u32 {
+        for byte in bytes {
+            let index = (state ^ *byte as u32) & 255;
+            state = (state >> 8) ^ self.table[index as usize];
+        }
+        state
+    }
+
+    pub fn chunk(&self, name: &[u8], data: &[u8]) -> u32 {
+        let state = self.update(0xffffffffu32, name);
+        !self.update(state, data)
+    }
+}
+
+pub fn adler(bytes: &[u8]) -> u32 {
+    let mut low = 1u32;
+    let mut high = 0u32;
+    for byte in bytes {
+        low = (low + *byte as u32) % 65521;
+        high = (high + low) % 65521;
+    }
+    (high << 16) | low
+}

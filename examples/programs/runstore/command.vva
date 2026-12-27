@@ -1,0 +1,79 @@
+use crate::buffer::Entry;
+use crate::source::valid_key;
+
+pub enum Command {
+    Update(Entry),
+    Get(Vec<u8>),
+    Range(Vec<u8>, Vec<u8>),
+    Flush,
+    Compact(usize, usize),
+    Save,
+}
+
+fn digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() > 512 || bytes.len() % 2 != 0 { return None; }
+    let mut out = Vec::new();
+    for i in 0..bytes.len()/2 {
+        let hi = digit(bytes[2*i])?;
+        let lo = digit(bytes[2*i+1])?;
+        out.push(hi * 16 + lo);
+    }
+    Some(out)
+}
+
+fn key(text: &str) -> Option<Vec<u8>> {
+    let bytes = unhex(text)?;
+    if valid_key(&bytes) { Some(bytes) } else { None }
+}
+
+fn index(text: &str) -> Option<usize> {
+    if text.len() != 1 { return None; }
+    let n = digit(text.as_bytes()[0])?;
+    if n <= 8 { Some(n as usize) } else { None }
+}
+
+pub fn parse(line: &str) -> Option<Command> {
+    let mut words = line.split_ascii_whitespace();
+    let op = words.next()?;
+    let command = match op {
+        "put" => {
+            let k = key(words.next()?)?;
+            let payload = words.next()?;
+            let value = if payload == "-" { Vec::new() } else { unhex(payload)? };
+            Command::Update(Entry { key: k, value, deleted: false })
+        }
+        "delete" => Command::Update(Entry {
+            key: key(words.next()?)?,
+            value: Vec::new(),
+            deleted: true,
+        }),
+        "get" => Command::Get(key(words.next()?)?),
+        "range" => Command::Range(key(words.next()?)?, key(words.next()?)?),
+        "flush" => Command::Flush,
+        "compact" => Command::Compact(index(words.next()?)?, index(words.next()?)?),
+        "save" => Command::Save,
+        _ => return None,
+    };
+    if words.next().is_some() { None } else { Some(command) }
+}
+
+pub fn start(header: &str) -> Option<&str> {
+    let mut words = header.split_ascii_whitespace();
+    let path = match words.next()? {
+        "new" => "",
+        "open" => words.next()?,
+        _ => return None,
+    };
+    if words.next().is_some() { return None; }
+    Some(path)
+}

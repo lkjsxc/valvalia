@@ -1,0 +1,42 @@
+use crate::graph::Graph;
+use crate::registry::{Registry, Ticket};
+
+struct Candidate {
+    task: usize,
+    ticket: Ticket,
+    releases: u32,
+    path: usize,
+    failed_at: usize,
+}
+
+pub struct Pick {
+    pub task: usize,
+    pub id: usize,
+}
+
+// No stored priority survives an event. A sibling succeeding can change
+// the winner even when no new failure has entered any queue.
+pub fn next(graph: &Graph, registry: &mut Registry) -> Option<Pick> {
+    let mut choices = Vec::new();
+    for (task, node) in graph.tasks.iter().enumerate() {
+        if let Some(ticket) = registry.candidate(task) {
+            let attempt = registry.resolve(ticket).unwrap();
+            let released = graph.releases(task, registry.waiting, registry.succeeded);
+            choices.push(Candidate {
+                task,
+                ticket,
+                releases: released.count_ones(),
+                path: node.path,
+                failed_at: attempt.failed_at,
+            });
+        }
+    }
+    let best = choices.iter().max_by(|a, b| {
+        a.releases.cmp(&b.releases)
+            .then(a.path.cmp(&b.path))
+            .then(b.failed_at.cmp(&a.failed_at))
+            .then(b.task.cmp(&a.task))
+    })?;
+    let id = registry.acknowledge(best.ticket);
+    Some(Pick { task: best.task, id })
+}

@@ -1,0 +1,551 @@
+//! Single-pass Pratt compiler. Each function owns its bytecode and line table.
+//! Names, literals and function bodies live as long as the compiled script.
+use crate::scanner::{Scanner, Token, T};
+use crate::op;
+use std::collections::HashMap;
+
+#[derive(Clone, Copy)]
+pub enum Constant { Number(f64), Text(usize), Function(usize) }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind { Script, Function, Method, Initializer }
+
+#[derive(Clone, Copy)]
+struct Local { name: usize, depth: i32, captured: bool }
+
+#[derive(Clone, Copy)]
+struct Capture { local: bool, index: u8 }
+
+pub struct Function {
+    pub name: usize,
+    pub arity: usize,
+    pub code: Vec<u8>,
+    pub lines: Vec<usize>,
+    pub constants: Vec<Constant>,
+    pub upvalues: usize,
+}
+
+pub struct Program {
+    pub functions: Vec<Function>,
+    pub names: Vec<String>,
+}
+
+struct Scope {
+    kind: Kind,
+    function: usize,
+    depth: i32,
+    locals: Vec<Local>,
+    captures: Vec<Capture>,
+}
+
+struct Parser<'a> {
+    scanner: Scanner<'a>,
+    current: Token,
+    previous: Token,
+    errors: String,
+    recovering: bool,
+    symbols: HashMap<String, usize>,
+    program: Program,
+    scopes: Vec<Scope>,
+    classes: Vec<bool>,
+}
+
+const THIS: usize = 1;
+const SUPER: usize = 2;
+pub const INIT: usize = 3;
+pub const CLOCK: usize = 4;
+
+pub fn compile(source: &[u8]) -> Result<Program, String> {
+    let mut scanner = Scanner::new(source);
+    let first = scanner.next();
+    let mut p = Parser {
+        scanner, current: first, previous: first, errors: String::new(),
+        recovering: false, symbols: HashMap::new(), scopes: Vec::new(), classes: Vec::new(),
+        program: Program { functions: Vec::new(), names: Vec::new() },
+    };
+    for name in ["", "this", "super", "init", "clock"] {
+        p.intern(String::from(name));
+    }
+    p.begin(Kind::Script, 0);
+    p.skip_errors();
+    while !p.take(T::End) { p.declaration(); }
+    p.emit_return();
+    if p.errors.is_empty() { Ok(p.program) } else { Err(p.errors) }
+}
+
+fn precedence(tag: T) -> usize {
+    match tag {
+        T::Or => 2, T::And => 3, T::Ne | T::Eq => 4,
+        T::Gt | T::Ge | T::Lt | T::Le => 5,
+        T::Plus | T::Minus => 6, T::Star | T::Slash => 7,
+        T::Left | T::Dot => 9, _ => 0,
+    }
+}
+
+impl<'a> Parser<'a> {
+    fn error_at(&mut self, token: Token, message: &str) {
+        if self.recovering { return; }
+        self.recovering = true;
+        let place = match token.tag {
+            T::End => String::from(" at end"),
+            T::Unexpected | T::Unterminated => String::new(),
+            _ => format!(" at '{}'", self.scanner.text(token)),
+        };
+        self.errors.push_str(&format!("[line {}] Error{}: {}\n", token.line, place, message));
+    }
+    fn error(&mut self, message: &str) { self.error_at(self.previous, message); }
+    fn skip_errors(&mut self) {
+        loop {
+            match self.current.tag {
+                T::Unexpected => self.error_at(self.current, "Unexpected character."),
+                T::Unterminated => self.error_at(self.current, "Unterminated string."),
+                _ => break,
+            }
+            self.current = self.scanner.next();
+        }
+    }
+    fn advance(&mut self) {
+        self.previous = self.current;
+        self.current = self.scanner.next();
+        self.skip_errors();
+    }
+    fn take(&mut self, tag: T) -> bool {
+        if self.current.tag != tag { return false; }
+        self.advance();
+        true
+    }
+    fn consume(&mut self, tag: T, message: &str) {
+        if !self.take(tag) { self.error_at(self.current, message); }
+    }
+    fn intern(&mut self, text: String) -> usize {
+        if let Some(id) = self.symbols.get(&text) { return *id; }
+        let id = self.program.names.len();
+        self.symbols.insert(text.clone(), id);
+        self.program.names.push(text);
+        id
+    }
+    fn name(&mut self) -> usize {
+        let text = String::from(self.scanner.text(self.previous));
+        self.intern(text)
+    }
+    fn begin(&mut self, kind: Kind, name: usize) {
+        let function = self.program.functions.len();
+        self.program.functions.push(Function {
+            name, arity: 0, code: Vec::new(), constants: Vec::new(),
+            lines: Vec::new(), upvalues: 0,
+        });
+        let receiver = if kind == Kind::Function { 0 } else { THIS };
+        let first = Local { name: receiver, depth: 0, captured: false };
+        self.scopes.push(Scope {
+            kind, function, depth: 0, locals: vec![first], captures: Vec::new(),
+        });
+    }
+    fn scope(&self) -> usize { self.scopes.len() - 1 }
+    fn index(&self) -> usize { self.scopes[self.scope()].function }
+    fn offset(&self) -> usize { self.program.functions[self.index()].code.len() }
+    fn byte(&mut self, byte: u8) {
+        let f = self.index();
+        self.program.functions[f].code.push(byte);
+        self.program.functions[f].lines.push(self.previous.line);
+    }
+    fn emit(&mut self, code: u8, arg: u8) { self.byte(code); self.byte(arg); }
+    fn emit_return(&mut self) {
+        if self.scopes[self.scope()].kind == Kind::Initializer { self.emit(op::GET_LOCAL, 0); }
+        else { self.byte(op::NIL); }
+        self.byte(op::RETURN);
+    }
+    fn constant(&mut self, value: Constant) -> u8 {
+        let f = self.index();
+        let slot = self.program.functions[f].constants.len();
+        if slot >= 256 { self.error("Too many constants in one chunk."); return 0; }
+        self.program.functions[f].constants.push(value);
+        slot as u8
+    }
+    fn jump(&mut self, code: u8) -> usize {
+        self.byte(code);
+        self.emit(255, 255);
+        self.offset() - 2
+    }
+    fn patch(&mut self, at: usize) {
+        let delta = self.offset() - at - 2;
+        if delta > 65535 { self.error("Too much code to jump over."); return; }
+        let f = self.index();
+        self.program.functions[f].code[at] = (delta >> 8) as u8;
+        self.program.functions[f].code[at + 1] = (delta & 255) as u8;
+    }
+    fn back(&mut self, start: usize) {
+        let delta = self.offset() - start + 3;
+        if delta > 65535 { self.error("Loop body too large."); return; }
+        self.byte(op::LOOP);
+        self.emit((delta >> 8) as u8, (delta & 255) as u8);
+    }
+    fn enter(&mut self) { let s = self.scope(); self.scopes[s].depth += 1; }
+    fn leave(&mut self) {
+        let s = self.scope();
+        self.scopes[s].depth -= 1;
+        while self.scopes[s].locals.len() > 1 {
+            let local = *self.scopes[s].locals.last().unwrap();
+            if local.depth <= self.scopes[s].depth { break; }
+            self.byte(if local.captured { op::CLOSE_UPVALUE } else { op::POP });
+            self.scopes[s].locals.pop();
+        }
+    }
+    fn declare(&mut self, name: usize) {
+        let s = self.scope();
+        let depth = self.scopes[s].depth;
+        if depth == 0 { return; }
+        let mut i = self.scopes[s].locals.len();
+        while i > 0 {
+            i -= 1;
+            let local = self.scopes[s].locals[i];
+            if local.depth != -1 && local.depth < depth { break; }
+            if local.name == name { self.error("Already a variable with this name in this scope."); }
+        }
+        if self.scopes[s].locals.len() == 256 {
+            self.error("Too many local variables in function.");
+        } else {
+            self.scopes[s].locals.push(Local { name, depth: -1, captured: false });
+        }
+    }
+    fn parse_name(&mut self, message: &str) -> u8 {
+        self.consume(T::Name, message);
+        let name = self.name();
+        self.declare(name);
+        if self.scopes[self.scope()].depth > 0 { 0 } else { self.constant(Constant::Text(name)) }
+    }
+    fn initialize(&mut self) {
+        let s = self.scope();
+        let depth = self.scopes[s].depth;
+        if depth > 0 { self.scopes[s].locals.last_mut().unwrap().depth = depth; }
+    }
+    fn define(&mut self, global: u8) {
+        if self.scopes[self.scope()].depth == 0 { self.emit(op::DEFINE_GLOBAL, global); }
+        else { self.initialize(); }
+    }
+    fn capture(&mut self, s: usize, local: bool, index: u8) -> u8 {
+        let count = self.scopes[s].captures.len();
+        for i in 0..count {
+            let old = self.scopes[s].captures[i];
+            if old.local == local && old.index == index { return i as u8; }
+        }
+        if count == 256 { self.error("Too many closure variables in function."); return 0; }
+        self.scopes[s].captures.push(Capture { local, index });
+        count as u8
+    }
+    // Find the nearest declaration, then relay its cell through intervening functions.
+    fn resolve(&mut self, name: usize) -> (u8, u8, u8) {
+        let here = self.scope();
+        let mut s = here;
+        loop {
+            let mut i = self.scopes[s].locals.len();
+            while i > 0 {
+                i -= 1;
+                let local = self.scopes[s].locals[i];
+                if local.name == name {
+                    if local.depth == -1 { self.error("Can't read local variable in its own initializer."); }
+                    if s == here { return (op::GET_LOCAL, op::SET_LOCAL, i as u8); }
+                    self.scopes[s].locals[i].captured = true;
+                    let mut slot = i as u8;
+                    for j in s + 1..here + 1 { slot = self.capture(j, j == s + 1, slot); }
+                    return (op::GET_UPVALUE, op::SET_UPVALUE, slot);
+                }
+            }
+            if s == 0 { break; }
+            s -= 1;
+        }
+        (op::GET_GLOBAL, op::SET_GLOBAL, self.constant(Constant::Text(name)))
+    }
+    fn variable(&mut self, name: usize, assign: bool) {
+        let (get, set, slot) = self.resolve(name);
+        if assign && self.take(T::Assign) {
+            self.expression(1);
+            self.emit(set, slot);
+        } else { self.emit(get, slot); }
+    }
+    fn arguments(&mut self) -> u8 {
+        let mut count = 0u8;
+        if self.current.tag != T::Right {
+            loop {
+                self.expression(1);
+                if count == 255 { self.error("Can't have more than 255 arguments."); }
+                else { count += 1; }
+                if !self.take(T::Comma) { break; }
+            }
+        }
+        self.consume(T::Right, "Expect ')' after arguments.");
+        count
+    }
+    fn superclass(&mut self) {
+        if self.classes.is_empty() { self.error("Can't use 'super' outside of a class."); }
+        else if !*self.classes.last().unwrap() {
+            self.error("Can't use 'super' in a class with no superclass.");
+        }
+        self.consume(T::Dot, "Expect '.' after 'super'.");
+        self.consume(T::Name, "Expect superclass method name.");
+        let name = self.name();
+        let slot = self.constant(Constant::Text(name));
+        self.variable(THIS, false);
+        if self.take(T::Left) {
+            let count = self.arguments();
+            self.variable(SUPER, false);
+            self.emit(op::SUPER_INVOKE, slot);
+            self.byte(count);
+        } else {
+            self.variable(SUPER, false);
+            self.emit(op::GET_SUPER, slot);
+        }
+    }
+    fn expression(&mut self, min: usize) {
+        self.advance();
+        let assign = min <= 1;
+        let tag = self.previous.tag;
+        match tag {
+            T::Left => {
+                self.expression(1);
+                self.consume(T::Right, "Expect ')' after expression.");
+            }
+            T::Bang | T::Minus => {
+                self.expression(8);
+                self.byte(if tag == T::Bang { op::NOT } else { op::NEGATE });
+            }
+            T::Name => { let name = self.name(); self.variable(name, assign); }
+            T::Super => self.superclass(),
+            T::This => {
+                if self.classes.is_empty() { self.error("Can't use 'this' outside of a class."); }
+                else { self.variable(THIS, false); }
+            }
+            T::Number => {
+                let n = self.scanner.text(self.previous).parse::<f64>().unwrap();
+                let slot = self.constant(Constant::Number(n));
+                self.emit(op::CONSTANT, slot);
+            }
+            T::Text => {
+                let text = self.scanner.text(self.previous);
+                let value = String::from(&text[1..text.len() - 1]);
+                let name = self.intern(value);
+                let slot = self.constant(Constant::Text(name));
+                self.emit(op::CONSTANT, slot);
+            }
+            T::Nil => self.byte(op::NIL),
+            T::False => self.byte(op::FALSE),
+            T::True => self.byte(op::TRUE),
+            _ => { self.error("Expect expression."); return; }
+        }
+        while precedence(self.current.tag) >= min {
+            self.advance();
+            let op = self.previous.tag;
+            let level = precedence(op);
+            match op {
+                T::Left => {
+                    let count = self.arguments();
+                    self.emit(op::CALL, count);
+                }
+                T::Dot => {
+                    self.consume(T::Name, "Expect property name after '.'.");
+                    let name = self.name();
+                    let slot = self.constant(Constant::Text(name));
+                    if assign && self.take(T::Assign) {
+                        self.expression(1);
+                        self.emit(op::SET_PROPERTY, slot);
+                    } else if self.take(T::Left) {
+                        let count = self.arguments();
+                        self.emit(op::INVOKE, slot);
+                        self.byte(count);
+                    } else { self.emit(op::GET_PROPERTY, slot); }
+                }
+                T::And | T::Or => {
+                    let mut end = self.jump(op::JUMP_IF_FALSE);
+                    if op == T::Or {
+                        let otherwise = end;
+                        end = self.jump(op::JUMP);
+                        self.patch(otherwise);
+                    }
+                    self.byte(op::POP);
+                    self.expression(level);
+                    self.patch(end);
+                }
+                _ => {
+                    self.expression(level + 1);
+                    match op {
+                        T::Eq => self.byte(op::EQUAL), T::Ne => self.emit(op::EQUAL, op::NOT),
+                        T::Gt => self.byte(op::GREATER), T::Ge => self.emit(op::LESS, op::NOT),
+                        T::Lt => self.byte(op::LESS), T::Le => self.emit(op::GREATER, op::NOT),
+                        T::Plus => self.byte(op::ADD), T::Minus => self.byte(op::SUBTRACT),
+                        T::Star => self.byte(op::MULTIPLY), T::Slash => self.byte(op::DIVIDE),
+                        _ => unreachable!(),
+                    }
+                }
+            }
+        }
+        if assign && self.take(T::Assign) { self.error("Invalid assignment target."); }
+    }
+    fn block(&mut self) {
+        while self.current.tag != T::Close && self.current.tag != T::End { self.declaration(); }
+        self.consume(T::Close, "Expect '}' after block.");
+    }
+    fn function(&mut self, kind: Kind, name: usize) {
+        self.begin(kind, name);
+        self.enter();
+        let f = self.index();
+        self.consume(T::Left, "Expect '(' after function name.");
+        if self.current.tag != T::Right {
+            loop {
+                self.program.functions[f].arity += 1;
+                if self.program.functions[f].arity > 255 {
+                    self.error_at(self.current, "Can't have more than 255 parameters.");
+                }
+                let param = self.parse_name("Expect parameter name.");
+                self.define(param);
+                if !self.take(T::Comma) { break; }
+            }
+        }
+        self.consume(T::Right, "Expect ')' after parameters.");
+        self.consume(T::Open, "Expect '{' before function body.");
+        self.block();
+        self.emit_return();
+        let scope = self.scopes.pop().unwrap();
+        self.program.functions[f].upvalues = scope.captures.len();
+        let slot = self.constant(Constant::Function(f));
+        self.emit(op::CLOSURE, slot);
+        for capture in &scope.captures { self.emit(capture.local as u8, capture.index); }
+    }
+    fn class(&mut self) {
+        self.consume(T::Name, "Expect class name.");
+        let name = self.name();
+        let slot = self.constant(Constant::Text(name));
+        self.declare(name);
+        self.emit(op::CLASS, slot);
+        self.define(slot);
+        let inherits = self.take(T::Lt);
+        self.classes.push(inherits);
+        if inherits {
+            self.consume(T::Name, "Expect superclass name.");
+            let parent = self.name();
+            self.variable(parent, false);
+            if parent == name { self.error("A class can't inherit from itself."); }
+            self.enter();
+            self.declare(SUPER);
+            self.initialize();
+            self.variable(name, false);
+            self.byte(op::INHERIT);
+        }
+        self.variable(name, false);
+        self.consume(T::Open, "Expect '{' before class body.");
+        while self.current.tag != T::Close && self.current.tag != T::End {
+            self.consume(T::Name, "Expect method name.");
+            let method = self.name();
+            let key = self.constant(Constant::Text(method));
+            let kind = if method == INIT { Kind::Initializer } else { Kind::Method };
+            self.function(kind, method);
+            self.emit(op::METHOD, key);
+        }
+        self.consume(T::Close, "Expect '}' after class body.");
+        self.byte(op::POP);
+        if inherits { self.leave(); }
+        self.classes.pop();
+    }
+    fn declaration(&mut self) {
+        if self.take(T::Class) { self.class(); }
+        else if self.take(T::Fun) {
+            let global = self.parse_name("Expect function name.");
+            self.initialize();
+            let name = self.name();
+            self.function(Kind::Function, name);
+            self.define(global);
+        } else if self.take(T::Var) { self.var(); }
+        else { self.statement(); }
+        if self.recovering {
+            self.recovering = false;
+            while self.previous.tag != T::Semi {
+                match self.current.tag {
+                    T::End | T::Class | T::Fun | T::Var | T::For | T::If |
+                    T::While | T::Print | T::Return => break,
+                    _ => self.advance(),
+                }
+            }
+        }
+    }
+    fn var(&mut self) {
+        let global = self.parse_name("Expect variable name.");
+        if self.take(T::Assign) { self.expression(1); } else { self.byte(op::NIL); }
+        self.consume(T::Semi, "Expect ';' after variable declaration.");
+        self.define(global);
+    }
+    fn discard(&mut self) {
+        self.expression(1);
+        self.consume(T::Semi, "Expect ';' after expression.");
+        self.byte(op::POP);
+    }
+    fn for_loop(&mut self) {
+        self.enter();
+        self.consume(T::Left, "Expect '(' after 'for'.");
+        if !self.take(T::Semi) {
+            if self.take(T::Var) { self.var(); } else { self.discard(); }
+        }
+        let mut start = self.offset();
+        let mut exit = None;
+        if !self.take(T::Semi) {
+            self.expression(1);
+            self.consume(T::Semi, "Expect ';' after loop condition.");
+            exit = Some(self.jump(op::JUMP_IF_FALSE));
+            self.byte(op::POP);
+        }
+        if !self.take(T::Right) {
+            let body = self.jump(op::JUMP);
+            let increment = self.offset();
+            self.expression(1);
+            self.byte(op::POP);
+            self.consume(T::Right, "Expect ')' after for clauses.");
+            self.back(start);
+            start = increment;
+            self.patch(body);
+        }
+        self.statement();
+        self.back(start);
+        if let Some(at) = exit { self.patch(at); self.byte(op::POP); }
+        self.leave();
+    }
+    fn statement(&mut self) {
+        if self.take(T::Print) {
+            self.expression(1);
+            self.consume(T::Semi, "Expect ';' after value.");
+            self.byte(op::PRINT);
+        } else if self.take(T::For) { self.for_loop(); }
+        else if self.take(T::If) || self.take(T::While) {
+            let looping = self.previous.tag == T::While;
+            let start = self.offset();
+            if looping { self.consume(T::Left, "Expect '(' after 'while'."); }
+            else { self.consume(T::Left, "Expect '(' after 'if'."); }
+            self.expression(1);
+            self.consume(T::Right, "Expect ')' after condition.");
+            let exit = self.jump(op::JUMP_IF_FALSE);
+            self.byte(op::POP);
+            self.statement();
+            if looping {
+                self.back(start);
+                self.patch(exit);
+                self.byte(op::POP);
+            } else {
+                let end = self.jump(op::JUMP);
+                self.patch(exit);
+                self.byte(op::POP);
+                if self.take(T::Else) { self.statement(); }
+                self.patch(end);
+            }
+        } else if self.take(T::Return) {
+            let kind = self.scopes[self.scope()].kind;
+            if kind == Kind::Script { self.error("Can't return from top-level code."); }
+            if self.take(T::Semi) { self.emit_return(); }
+            else {
+                if kind == Kind::Initializer { self.error("Can't return a value from an initializer."); }
+                self.expression(1);
+                self.consume(T::Semi, "Expect ';' after return value.");
+                self.byte(op::RETURN);
+            }
+        } else if self.take(T::Open) {
+            self.enter();
+            self.block();
+            self.leave();
+        } else { self.discard(); }
+    }
+}

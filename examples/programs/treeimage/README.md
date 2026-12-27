@@ -1,0 +1,198 @@
+# Tree Image
+
+An offline tree archive with a fixed pool of 128 × 256 bytes. Its format is
+specific to this example. Use disjoint directories, a stable source and an
+empty private destination. Start in the repository root with
+`VALVALIA_COMPILER` set to a valvalia binary. Run the shell blocks below
+in order in the same shell, or run the [demo](demo.sh) with
+`sh examples/programs/treeimage/demo.sh`.
+
+```sh
+mkdir -p target
+work=$(mktemp -d target/treeimage-demo.XXXXXXXX)
+mkdir "$work/src" "$work/src/empty" "$work/v1" "$work/out"
+printf abc > "$work/src/a"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir examples/programs/treeimage/main.vva -o "$work/demo.vvair"
+treeimage() {
+    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/demo.vvair" \
+        --engine native --grant source="$1" --grant dest="$2" --grant input --grant out
+}
+echo pack | treeimage "$work/src" "$work/v1"
+echo list | treeimage "$work/v1" "$work/out"
+echo get a | treeimage "$work/v1" "$work/out"
+```
+
+The source grant is a ReadDirectory. Pack reads names in ASCII order,
+depth first, allocating one inode per regular file. Empty directories survive.
+The maximum is four components, 32 files, 96 entries including directories,
+and 32,768 bytes per file. Each component is 1–63 printable ASCII bytes
+excluding spaces, slash and the names `.` and `..`. File contents are arbitrary.
+The directory listing primitive materializes each directory before the
+entry cap can be checked. Use small source directories. Import discards host
+metadata and hard-link identity. Descendant symlinks and special files refuse.
+
+Other requests read `tree.img` from source. Stdin holds one UTF-8 request
+of up to 131,072 bytes. Stdout is the entire response. `check` validates,
+`list` returns directories and files with inode, length and link count.
+`get PATH [START COUNT]` writes raw bytes and `extents PATH [START COUNT]`
+reports logical byte offset, physical slot (255 for holes), and byte count.
+Requests past EOF fail. Errors are `error CODE POSITION LINE` on the same
+stream. A successful binary extract can look like an error. Check the image
+and path first. There is no exit-status grant. Positions are byte offsets
+for disk fields, errno for I/O, or operation-specific indices or bounds.
+The line is one-based within an edit or query batch and zero otherwise.
+
+For unambiguous binary responses use `batch` on its own line, followed
+by 1–64 queries (check, list, get, extents, at, owners or roots). Success
+starts with the four bytes DATA, then the u32 little-endian length and
+exact bytes of each response in order. A failed batch returns only the error.
+
+Publication reopens the encoded bytes in memory before creating a private
+exclusive file named `pending` under dest. It writes, syncs and renames
+without replacement to `tree.img`. Keep dest private and unused throughout.
+There is no crash recovery or directory durability guarantee.
+
+## Edits
+
+The first line is exactly `edit`. Follow it with 1–128 operations, one per
+line. Paths are relative. Existing destinations are refused. Create an
+empty file before writing a new path. Writes accept hex bytes and decimal
+offsets. Holes are zero, and shrinking clears a retained partial page.
+A link names the same file in this root. Unlink removes a single name or
+an empty directory. Directory moves check the whole subtree's depth.
+
+```sh
+mkdir "$work/v2"
+cat <<'END' | treeimage "$work/v1" "$work/v2"
+edit
+mkdir d
+link a d/b
+write d/b 1 ff
+expect a 0 61ff63
+truncate a 514
+create temp
+rename temp d/c
+unlink d/c
+END
+echo extents d/b | treeimage "$work/v2" "$work/out"
+```
+
+`expect` compares the staged bytes with the specified hex string. Any error
+discards the entire batch. A successful edit advances the selected generation
+by one. New inode numbers grow monotonically. Both counters stop before
+overflow. The allocator takes the lowest free slot. It reuses a private slot
+when overwriting it, with a new buffer kept separate from the original file.
+
+## Saved roots
+
+Within an edit, `snapshot NAME` saves the live tree at that operation.
+`restore NAME` replaces live with a copy and retains the snapshot.
+`drop NAME` removes a saved tree. Up to three distinct snapshot names
+follow the same rules as components, with `live` reserved. A snapshot
+records the batch generation. `roots` reports name, generation, entry count
+and file count. Prefix a list, get or extents request with `at NAME` to
+select a root.
+
+```sh
+mkdir "$work/v3"
+treeimage "$work/v2" "$work/v3" <<'END'
+edit
+snapshot before
+refs 0 2
+write a 1 00
+refs 0 1
+END
+echo roots | treeimage "$work/v3" "$work/out"
+echo owners 0 2 | treeimage "$work/v3" "$work/out"
+echo at before get d/b 0 3 | treeimage "$work/v3" "$work/out" | od -tx1
+```
+
+`owners [SLOT [COUNT]]` returns each slot, its reference count and
+`root:inode:page` triples. A page shared between roots must belong to
+the same inode number and page index in each. Multiple links in one
+root contribute just one owner. An edit can check this count before
+a write with `refs SLOT EXPECTED`. Shared pages require free space to
+overwrite. A slot becomes free when no root references it.
+
+The [owner fixture](fixtures/owners.txt) begins with one nonzero block
+under a. After saving a and b as links in s and removing live b, the
+expected row is `0 2 live:1:0 s:1:0`. The check also builds a scratch
+copy that increments by the number of names. It requires a mismatch
+only in the count, 3 instead of 2. A separate [draft test](fixtures/brand.vva)
+passes a length hole through a helper. Changing its direct call to use
+the other draft must fail at 11:5 with E_BRAND.
+
+## Inspection and recovery
+
+`scan` reads records independently of the normal decoder. It traverses each
+tree from the implicit directory, binds every reachable file name to exactly
+one inode row, then checks slot identities, padding, free data and allocation
+bits. Its summary gives generation, roots, entries, inode versions, references
+and occupied slots. `scan detail` adds records in disk order. Each row starts
+with a kind and an absolute byte offset.
+
+| Kind | Remaining fields |
+| --- | --- |
+| root | name, generation, entries, files |
+| entry | number, parent, inode, depth, name |
+| inode | id, length, stored links, observed links, first entry offset |
+| page | logical page, physical slot, data offset, byte count |
+| hole | logical page, byte count |
+| slot | number, inode, logical page, root bit mask (live is bit 0) |
+| fix | code, stored value, derived value |
+
+`repair` accepts only incorrect link counts or bitmap bytes. It requires an
+intact pool checksum. Either the metadata checksum must already match or the
+derived corrections alone must restore it. Repair keeps the generation and
+payload, rechecks both readers and publishes a new file. A clean image has
+nothing to repair. Duplicate names, cycles, missing inodes, conflicting
+owners, invalid sizes, unclaimed nonzero bytes and damaged payloads block
+publication. Checksums cannot establish intent or detect every coordinated
+change. These checks cover offline images under the stated input assumptions.
+
+For example, clear the first allocation byte in a disposable copy of v1.
+The scan should identify `missing-bit` at byte 32. The repaired image should
+match the original, including the file tail and unused pool.
+
+```sh
+mkdir "$work/bad" "$work/fixed"
+cp "$work/v1/tree.img" "$work/bad/tree.img"
+printf '\000' | dd of="$work/bad/tree.img" bs=1 seek=32 conv=notrunc status=none
+echo scan detail | treeimage "$work/bad" "$work/out"
+echo repair | treeimage "$work/bad" "$work/fixed"
+cmp "$work/v1/tree.img" "$work/fixed/tree.img"
+echo scan | treeimage "$work/fixed" "$work/out"
+```
+
+## Version 1
+
+All integers are little-endian u32 unless given a different width. Offsets
+are decimal. At 0 are the four bytes TREE, then version at 4, generation at
+8, metadata length at 12, root count at 16, next inode at 20, metadata
+checksum at 24 and pool checksum at 28. Both use 32-bit FNV-1a for accidental
+damage detection. The metadata checksum includes the header with bytes
+24–27 zero. The pool starts at 32 plus metadata length and runs to EOF.
+The reader caps metadata at 65,536 bytes and the full image at 98,336 bytes.
+
+Metadata begins at 32 with 16 bytes of allocation bits, least significant
+bit first. Each root has a length-prefixed name, generation, entry count,
+inode count, entries and inodes. Entries contain parent entry number
+(1-based, 0 for root), inode (0 for directory), and length-prefixed name.
+Inodes contain id, byte length, link count, page count and one byte per
+logical page. Physical slots start at zero. Unused pool bytes are zero.
+In v1 above, entry a starts at 68, its inode starts at 98
+and map byte 114 selects slot 0. Pool byte 115 is the first byte of abc.
+
+## Check
+
+The [driver](check.py) compares decoded records and the entire physical pool
+with a separate model of paths, file bytes and saved roots. It caches freshly
+emitted valvalia IR under `target/treeimage` by compiler and source digest.
+Each compiler or engine invocation has a 90-second test deadline. Run one
+engine at a time. Use `--through 1`, `2` or `3` to stop at a checkpoint.
+
+```sh
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 4
+done
+```

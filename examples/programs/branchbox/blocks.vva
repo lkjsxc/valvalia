@@ -1,0 +1,90 @@
+//! One pool spans all three roots. The last block is zero padded, so
+//! physical equality alone cannot decide logical file equality.
+use std::rc::Rc;
+
+type Block = [u8; 64];
+
+pub struct Body {
+    pub length: usize,
+    blocks: Vec<Rc<Block>>,
+}
+
+pub type Value = Option<Rc<Body>>;
+
+pub struct Pool {
+    buckets: Vec<Vec<Rc<Block>>>,
+    pub count: usize,
+}
+
+#[requires(chunk.len() > 0usize)]
+#[requires(chunk.len() <= 64usize)]
+pub fn padded(chunk: &[u8]) -> Block {
+    let mut block = [0u8; 64];
+    block[..chunk.len()].copy_from_slice(chunk);
+    block
+}
+
+impl Pool {
+    pub fn new() -> Pool {
+        Pool { buckets: vec![Vec::new(); 257], count: 0 }
+    }
+
+    fn intern(&mut self, block: Block) -> Rc<Block> {
+        // A bucket only narrows the search. Compare all 64 bytes on a hit.
+        let mut key = 0usize;
+        for &byte in &block {
+            key = (key * 31 + byte as usize) % 257;
+        }
+        for candidate in &self.buckets[key] {
+            if **candidate == block {
+                return Rc::clone(candidate);
+            }
+        }
+        let fresh = Rc::new(block);
+        self.buckets[key].push(Rc::clone(&fresh));
+        self.count += 1;
+        fresh
+    }
+
+    pub fn store(&mut self, bytes: &[u8]) -> Rc<Body> {
+        let mut blocks = Vec::new();
+        let mut start = 0usize;
+        while start < bytes.len() {
+            let stop = (start + 64).min(bytes.len());
+            blocks.push(self.intern(padded(&bytes[start..stop])));
+            start = stop;
+        }
+        Rc::new(Body { length: bytes.len(), blocks })
+    }
+}
+
+impl Body {
+    pub fn append(&self, result: &mut Vec<u8>) {
+        let mut remaining = self.length;
+        for block in &self.blocks {
+            let count = remaining.min(64);
+            result.extend_from_slice(&block[..count]);
+            remaining -= count;
+        }
+    }
+}
+
+pub fn equal_body(a: &Body, b: &Body) -> bool {
+    if a.length != b.length {
+        return false;
+    }
+    for i in 0..a.blocks.len() {
+        if !Rc::ptr_eq(&a.blocks[i], &b.blocks[i]) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => equal_body(x, y),
+        (Some(file), None) | (None, Some(file)) => false,
+    }
+}

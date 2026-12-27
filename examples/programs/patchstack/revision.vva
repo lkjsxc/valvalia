@@ -1,0 +1,63 @@
+use crate::objects::{Entry, Reader};
+use crate::edit::Edit;
+
+pub struct Table<'a> {
+    pub files: &'a [Entry],
+}
+
+impl<'a> Reader<Entry> for Table<'a> {
+    fn rows(&self) -> &[Entry] {
+        self.files
+    }
+}
+
+pub struct Pending {
+    pub files: Vec<Entry>,
+}
+
+impl Reader<Entry> for Pending {
+    fn rows(&self) -> &[Entry] {
+        &self.files
+    }
+}
+
+pub struct Revision {
+    pub parent: usize,
+    pub operation: String,
+    pub source: usize,
+    pub edits: Vec<Edit>,
+    pub inverse: Vec<Edit>,
+    pub files: Vec<Entry>,
+}
+
+pub struct Receipt {
+    pub id: String,
+    pub request: Vec<u8>,
+    pub reply: Vec<u8>,
+    pub result: usize,
+    pub created: bool,
+}
+
+pub struct Branch {
+    pub name: String,
+    pub tip: usize,
+}
+
+pub struct History {
+    pub revisions: Vec<Revision>,
+    pub actions: Vec<Receipt>,
+    pub branches: Vec<Branch>,
+}
+
+pub fn init(files: Vec<Entry>) -> History {
+    let root = Revision {
+        parent: 0,
+        operation: "init".to_string(),
+        source: 0,
+        edits: Vec::new(),
+        inverse: Vec::new(),
+        files,
+    };
+    let main = Branch { name: "main".to_string(), tip: 0 };
+    History { revisions: vec![root], actions: Vec::new(), branches: vec![main] }
+}

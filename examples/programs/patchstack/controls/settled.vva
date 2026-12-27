@@ -1,0 +1,14 @@
+linear struct Prepared { data: Vec<u8> }
+impl Prepared {
+    fn start() -> Self { Self { data: vec![1u8] } }
+    fn cancel(self) { let Prepared { data } = self; drop(data); }
+}
+fn locked<T: ?Drop>(tx: T) -> T { tx }
+fn objects<T: ?Drop>(tx: T, conflict: bool) -> (T, bool) { (tx, conflict) }
+fn commit(conflict: bool) -> Result<(), usize> {
+    let (tx, failed) = objects(locked(Prepared::start()), conflict);
+    if failed { tx.cancel(); return Err(1); }
+    tx.cancel();
+    Ok(())
+}
+pub fn main() { assert!(commit(true).is_err()); }

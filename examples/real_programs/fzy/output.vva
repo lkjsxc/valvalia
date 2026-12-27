@@ -1,0 +1,11 @@
+mod scoring;
+
+fn worker(out: &mut Stdout, text: &[u8]) {
+    if scoring::has_match(b"a", text) {
+        out.write(format!("{:.6}", scoring::score(b"a", text, None)).as_bytes());
+    }
+}
+
+fn main(mut out: Stdout) {
+    par { worker(&mut out, b"ab"), scoring::has_match(b"a", b"az") };
+}
