@@ -1,0 +1,43 @@
+use crate::blocks::Store;
+use crate::error::{Error, error};
+use crate::inodes::{BLOCK, Root};
+
+pub struct Extent<'a> {
+    pub logical: usize,
+    pub physical: u8,
+    pub bytes: &'a [u8],
+}
+
+// Return only views into the store. Neither the path nor its lookup is retained.
+#[authority()]
+pub fn range<'a>(root: &Root, store: &'a Store<'a>, path: &str,
+                 start: usize, count: usize) -> Result<Vec<Vec<Extent<'a>>>, Error> {
+    let i = root.file_index(path)?;
+    let file = &root.files[i];
+    if start > file.length || count > file.length - start {
+        return Err(error("range", start));
+    }
+    let mut groups: Vec<Vec<Extent<'a>>> = Vec::new();
+    let mut group: Vec<Extent<'a>> = Vec::new();
+    let mut at = start;
+    while at < start + count {
+        let key = file.map[at / BLOCK];
+        let block = store.block(key);
+        let offset = at % BLOCK;
+        let take = (BLOCK - offset).min(start + count - at);
+        group.push(Extent {
+            logical: at,
+            physical: key,
+            bytes: &block[offset..offset + take],
+        });
+        at += take;
+        if group.len() == 8 {
+            groups.push(group);
+            group = Vec::new();
+        }
+    }
+    if !group.is_empty() {
+        groups.push(group);
+    }
+    Ok(groups)
+}
