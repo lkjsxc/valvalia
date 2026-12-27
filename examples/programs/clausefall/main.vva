@@ -1,3 +1,5 @@
+mod encoder;
+mod sudoku;
 mod proof;
 mod restart;
 mod heap;
@@ -29,7 +31,14 @@ fn run(text: &str) -> Result<String, Error> {
         }
         body = rest;
     }
-    let f = dimacs::parse(body)?;
+    let mut board = None;
+    let f = if let Some(data) = body.strip_prefix("sudoku ") {
+        let (formula, puzzle) = sudoku::encode(data)?;
+        board = Some(puzzle);
+        formula
+    } else {
+        dimacs::parse(body)?
+    };
     let policy = restart::Solver::new(f.vars, fixed, negative);
     let mut stats = solver::Stats::new();
     let result = solver::solve(&f, &mut stats, &policy);
@@ -45,6 +54,10 @@ fn run(text: &str) -> Result<String, Error> {
             let mut line = String::from("SAT");
             for i in 1..model.len() {
                 line.push_str(&format!(" {}", model[i]));
+            }
+            if let Some(puzzle) = board {
+                line.push_str(" = ");
+                line.push_str(&puzzle.decode(&model));
             }
             line.push_str(&counts);
             Ok(line)

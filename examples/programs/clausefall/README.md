@@ -18,3 +18,27 @@ with an empty clause. Malformed input yields ERROR.
 Optionally prefix each problem with an @ line containing fixed for
 constant restart intervals and/or negative for negative first decisions.
 Defaults are Luby intervals and positive first decisions. Both save phases.
+
+A Sudoku record starts with sudoku and a space, then 16 or 81 row-major
+digits with a dot for each unknown. A model is followed by = and the grid.
+
+## Checking an answer
+
+Only stdin and stdout are used. Split one record on pipes. For SAT, check
+each clause against the signed model before the first pipe. For each
+zero-terminated clause after the second pipe, assume its negation and apply
+unit propagation to the original formula plus all earlier steps. A conflict
+licenses the new clause. Keep old steps during checking even when the solver
+has discarded them. The last step of an UNSAT proof has no literals, so
+the conflict follows without assumptions. The valvalia verifier uses
+occurrence lists and a separate queue. The Python oracle searches the
+clause sets for the next unit. INVALID PROOF means the internal check failed.
+
+## Sudoku encoding
+
+Number just the possible assignments for open cells, in row-major order,
+then by ascending digit starting at one. Clues forbid the same digit in
+their row, column and square. Require exactly one choice per open cell and
+at most one occurrence of each digit per group. Two matching clues in the
+same group emit an empty clause. For a completed grid, distinct digits
+in a group of the right size imply that all digits are present.

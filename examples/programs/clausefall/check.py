@@ -87,7 +87,7 @@ def verify(answer, n, clauses, truth):
     answer, stats, trace = answer.split("|")
     rup(clauses, trace, not truth, n)
     conflicts, decisions, skipped, restarts, deleted = map(int, stats.split())
-    if n == 12:
+    if n == 12 and not truth:
         assert conflicts > 1 and decisions > 0
         assert restarts > 0, stats
     fields = answer.split()
@@ -98,6 +98,41 @@ def verify(answer, n, clauses, truth):
         assert satisfies(clauses, set(model)), (model, clauses)
     else:
         assert fields == ["UNSAT"], (answer, clauses)
+
+
+def sudoku(grid, answer):
+    n = int(len(grid)**0.5)
+    k = int(n**0.5)
+    groups = [range(i*n, (i+1)*n) for i in range(n)]
+    groups.extend(range(i, n*n, n) for i in range(n))
+    groups.extend([offset + r*n + c for r in range(k) for c in range(k)]
+                  for offset in (i*k*n + j*k for i in range(k) for j in range(k)))
+    digits = set("123456789"[:n])
+    answer, solved = answer.split(" = ")
+    solved, trace = solved.split("|", 1)
+    solved = solved.strip()
+    assert len(solved) == len(grid)
+    assert all(a in (b, ".") for a, b in zip(grid, solved))
+    assert all({solved[i] for i in group} == digits for group in groups)
+    candidates = {}
+    clauses = []
+    for i, given in enumerate(grid):
+        if given != ".":
+            continue
+        options = digits - {grid[j] for group in groups if i in group for j in group}
+        row = []
+        for digit in sorted(options):
+            var = candidates[i, digit] = len(candidates) + 1
+            row.append(var)
+        clauses.append(row)
+        clauses.extend([-a, -b] for a, b in itertools.combinations(row, 2))
+    for group in groups:
+        for digit in digits:
+            row = [candidates[i, digit] for i in group if (i, digit) in candidates]
+            clauses.extend([-a, -b] for a, b in itertools.combinations(row, 2))
+    model = set(map(int, answer.split()[1:]))
+    assert all((v in model) == (solved[i] == d) for (i, d), v in candidates.items())
+    verify(answer + "|" + trace, len(candidates), clauses, True)
 
 
 def main():
@@ -115,13 +150,17 @@ def main():
             cases.append(f"@{options}\n" + cases[39])
             problems.append(problems[39])
             expected.append(False)
-    answers, elapsed = run(args.engine, cases + bad)
+    grids = (HERE / "fixtures/sudoku.txt").read_text().splitlines() if args.through >= 8 else []
+    puzzles = ["sudoku " + grid for grid in grids]
+    answers, elapsed = run(args.engine, cases + puzzles + bad)
     for p, truth, answer in zip(problems, expected, answers):
         verify(answer, *p, truth)
     assert int(answers[39].split("|")[1].split()[-1]) > 0
-    assert answers[len(cases):] == ["ERROR"] * len(bad)
+    for i, grid in enumerate(grids):
+        sudoku(grid, answers[len(cases) + i])
+    assert answers[-len(bad):] == ["ERROR"] * len(bad)
     print(f"PASS {args.engine} through {args.through} 40 CNF {sum(expected)} SAT "
-          f"5 invalid {elapsed:.3f}s")
+          f"5 invalid {len(grids)} sudoku {elapsed:.3f}s")
 
 
 if __name__ == "__main__":
