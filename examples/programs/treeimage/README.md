@@ -225,7 +225,7 @@ the final use of the borrowed data.
 `untar` reads `tree.tar` under source and writes a fresh v2 image to dest.
 `tar ROOT` writes a complete archive of the named tree to stdout. Regular
 files (type 0), earlier file links (1) and explicit directories (5) use
-printable Tree Image paths up to 100 bytes, without a prefix field.
+printable Tree Image paths with an optional ustar prefix.
 Directory names may have one trailing slash. Parents precede children.
 Export sorts by path and writes bytes only for the first name of an inode.
 Sparse files expand to bytes. Import allocates those zeros as data.
@@ -233,7 +233,7 @@ Sparse files expand to bytes. Import allocates those zeros as data.
 The 196,608-byte archive limit includes 512-byte headers and zero padding.
 Require ustar with NUL and version 00, octal sizes with eleven digits and
 NUL, six checksum digits followed by NUL and space, zero-filled path fields
-after the name, no prefix or extension data, and two or more complete
+after the name and prefix, no extension records, and two or more complete
 zero records at EOF. The sum treats its field as spaces. Ownership, modes
 and timestamps are ignored. Export uses mode 0755 for directories, 0644
 for files, uid, gid and timestamp zero. No paths are extracted on the host.
@@ -475,6 +475,14 @@ The checker reopens representative states, compares the full pool and
 each root, and separately injects a short write. Process kills test live
 restart only. There was no physical power interruption.
 
+## Long ustar paths
+
+The prefix may contain up to 155 bytes and the name up to 100. The
+separator is an implicit slash. Both fields must form one valid Tree
+Image path. Export requires a split at a component boundary. Link targets
+still have only 100 bytes. The checker compares Python tarfile and the
+host `tar -tf -` listing, without extracting files to host paths.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -482,10 +490,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 21.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 22.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 21
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 22
 done
 ```

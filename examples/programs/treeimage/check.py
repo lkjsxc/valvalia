@@ -1451,10 +1451,51 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 21
 
 
+    def stage22(self):
+        import io
+        import tarfile
+        parent = "p" * 63
+        leaf = "f" * 60
+        path = parent + "/" + leaf
+        body = b"payload\0"
+        src, state = self.pack({parent: None, path: body}, 2)
+        blob = self.invoke(src, "tar live", None)
+        assert blob[512+345:512+408] == parent.encode()
+        with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
+            assert tar.getnames() == [parent, path]
+            assert tar.extractfile(path).read() == body
+        listing = subprocess.run(["tar", "-tf", "-"], input=blob, capture_output=True,
+                                 timeout=10, check=True).stdout.decode().splitlines()
+        assert [p.rstrip("/") for p in listing] == [parent, path]
+        self.results += 2
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            directory = tarfile.TarInfo(parent)
+            directory.type = tarfile.DIRTYPE
+            tar.addfile(directory)
+            member = tarfile.TarInfo(path)
+            member.size = len(body)
+            tar.addfile(member, io.BytesIO(body))
+        source = self.folder()
+        archive = source / "tree.tar"
+        archive.write_bytes(data.getvalue())
+        result = self.invoke(source, "untar", b"ok 1\n", True)
+        self.verify_roots(result, state)
+        archive.write_bytes(blob[:1026])
+        self.invoke(source, "untar", b"error tar-short 1024 0\n")
+        bad = bytearray(blob)
+        bad[857:860] = b"../"
+        bad[660:668] = b" " * 8
+        bad[660:668] = f"{sum(bad[512:1024]):06o}\0 ".encode()
+        archive.write_bytes(bad)
+        self.invoke(source, "untar", b"error path 1 0\n")
+        self.completed = 22
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 22), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 23), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:
