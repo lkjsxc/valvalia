@@ -12,6 +12,7 @@ struct Cursor {
     after: usize,
     pending: usize,
     confirmed: usize,
+    byte: usize,
     predicate: super::predicate::Predicate,
 }
 
@@ -42,7 +43,7 @@ impl Readers {
             if cursor.label.as_str() == label { return None; }
         }
         self.high = self.high.checked_add(1)?;
-        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after,
+        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after, byte: 0,
             predicate: super::predicate::create(after, minimum, String::new()) });
         Some(())
     }
@@ -159,6 +160,7 @@ impl Readers {
             w.number(after);
             w.number(pending);
             w.number(confirmed);
+            w.number(c.byte);
             w.number(c.predicate.minimum as usize);
             w.string(&c.predicate.literal);
         }
@@ -178,6 +180,7 @@ impl Readers {
             let after = r.limited(logs[i].count)?;
             let pending = r.limited(logs[i].count)?;
             let confirmed = r.limited(after)?;
+            let byte = r.limited(logs[i].bytes)?;
             if pending != 0 && pending <= after { return None; }
             let minimum = r.limited(u32::MAX as usize)? as u32;
             let literal = r.string(256)?;
@@ -187,8 +190,52 @@ impl Readers {
             cursor.epoch = epoch;
             cursor.pending = pending;
             cursor.confirmed = confirmed;
+            cursor.byte = byte;
         }
         self.high = high;
         Some(())
+    }
+}
+
+enum DeliveryError { Length(usize), Expired, Bounds }
+
+impl From<segment::BadLength> for DeliveryError {
+    fn from(e: segment::BadLength) -> DeliveryError { DeliveryError::Length(e.actual) }
+}
+
+impl From<membership::Expired> for DeliveryError {
+    fn from(_: membership::Expired) -> DeliveryError { DeliveryError::Expired }
+}
+
+impl Cursor {
+    fn acknowledge(&mut self, data: &[u8], book: &Book, logs: &[History]) -> Result<(), DeliveryError> {
+        let (identity, epoch, next) = segment::receipt(data)?;
+        let slot = book.resolve(self.key, identity)?;
+        if epoch != self.epoch { return Err(DeliveryError::Expired); }
+        if next < self.byte || next > logs[slot].bytes { return Err(DeliveryError::Bounds); }
+        self.byte = next;
+        Ok(())
+    }
+}
+
+impl Readers {
+    pub fn bytes(&mut self, label: &str, ack: bool, data: &[u8], book: &Book,
+                 logs: &[History], out: &mut Records) -> Option<()> {
+        for c in &mut self.cursors {
+            if c.label.as_str() != label { continue; }
+            if ack {
+                match c.acknowledge(data, book, logs) {
+                    Ok(()) => (),
+                    Err(DeliveryError::Length(n)) => out.write(format!("badlength {}\n", n).as_bytes()),
+                    Err(DeliveryError::Expired) => out.write(b"expired receipt\n"),
+                    Err(DeliveryError::Bounds) => return None,
+                }
+            } else {
+                out.write(format!("atbyte {} {} {} {}\n", label, book.session(c.key).identity,
+                                  c.epoch, c.byte).as_bytes());
+            }
+            return Some(());
+        }
+        None
     }
 }

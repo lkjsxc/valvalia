@@ -714,6 +714,7 @@ STAGES = (
     'windows',  # 29
     'policies',  # 30
     'paused',  # 31
+    'receipts',  # 32
 )
 
 
@@ -858,6 +859,9 @@ def run_case(name, engine):
     elif name == 'paused':
         from byte_check import paused
         paused(engine)
+    elif name == 'receipts':
+        from byte_check import receipts
+        receipts(engine)
     else:
         raise AssertionError(name)
 

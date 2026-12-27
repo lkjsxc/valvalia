@@ -229,3 +229,13 @@ impl Book {
         Some(())
     }
 }
+
+pub struct Expired;
+
+impl Book {
+    pub fn resolve(&self, key: Key, identity: usize) -> Result<usize, Expired> {
+        let member = self.lookup(key).ok_or(Expired)?;
+        if member.identity != identity { return Err(Expired); }
+        Ok(member.slot)
+    }
+}

@@ -171,3 +171,13 @@ impl Reader {
         Ok(())
     }
 }
+
+pub struct BadLength { pub actual: usize }
+
+// A receipt uses the segment word encoding, with exactly three words.
+pub fn receipt(bytes: &[u8]) -> Result<(usize, usize, usize), BadLength> {
+    let n = bytes.len();
+    if n != 24 { return Err(BadLength { actual: n }); }
+    let mut r = Reader { bytes: bytes.to_vec(), at: 0, end: n };
+    Ok((r.number().unwrap(), r.number().unwrap(), r.number().unwrap()))
+}

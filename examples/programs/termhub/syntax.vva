@@ -100,6 +100,10 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         arity(c, 2, 2)?;
         return dimensions(c, 0);
     }
+    if v == "ackbytes" {
+        arity(c, 1, 1)?;
+        return group(c);
+    }
     if v == "feed" {
         arity(c, 1, 1)?;
         return name(c, 0);
@@ -147,7 +151,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         number(c, 2, usize::MAX)?;
         group(c)?;
         number(c, 1, usize::MAX)?;
-    } else if v == "position" || v == "pull" || v == "unfollow" {
+    } else if v == "atbyte" || v == "position" || v == "pull" || v == "unfollow" {
         arity(c, 1, 1)?;
         group(c)?;
     } else if v == "register" {

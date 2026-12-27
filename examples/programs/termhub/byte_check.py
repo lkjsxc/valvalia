@@ -154,3 +154,32 @@ def paused(engine):
             for start, count in [(1, 15), (0, 3), (3, 10), (13, 30), (len(data), 1)]:
                 c.expect(f'bytes docs 4 {start} {count}', reply('docs', 4, data, start, count))
     print('transfer paused after four bytes inside frame one, resumed through NUL and cold/hot boundary')
+
+
+def receipt(identity, epoch, byte):
+    return struct.pack('<QQQ', identity, epoch, byte)
+
+
+def receipts(engine):
+    from delivery_check import ledger
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        path = Path(d)/'sealed'
+        grant = ['--grant', f'store={d}']
+        good = receipt(4, 1, 2)
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            feed(c, 'docs', 1, [b'hello\n.\n'])
+            c.expect('follow a docs 0 0', [])
+            for data, expected in [(good, []), (good[:-1], ['badlength 23']),
+                                   (good+b'x', ['badlength 25']),
+                                   (receipt(3, 1, 5), ['expired receipt']),
+                                   (receipt(4, 2, 5), ['expired receipt']),
+                                   (receipt(4, 1, 9), ['reject']),
+                                   (receipt(4, 1, 1), ['reject']), (good, [])]:
+                c.expect('ackbytes a', expected, data)
+                ledger(validate(path), 1, (1, 'a', 3, 0, 0, 0, 0, b''), offsets={'a': 2})
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('atbyte a', ['atbyte a 4 1 2'])
+            c.expect('bytes docs 4 2 3', reply('docs', 4, b'hello\n.\n', 2, 3))
+    print('23/25 bad lengths, expired member and reader, bounds, byte 2 unchanged')

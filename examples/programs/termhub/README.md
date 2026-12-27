@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 31
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 31
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 32
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 32
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 31). Both run three fixed cases first,
+`--stage N` for one stage (1 to 32). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -477,3 +477,13 @@ frame for the empty end page (NEXT zero). Checkpoint 29 exports Build
 Mill at `dc77774c968d35aba175f7cec28a14cb5dccde5a` with LICENSE and NOTICE.
 [Its adapter](mill_pages.vva) pages real build events through an identical
 copy of [the library](window.vva). Run `--stage 29` to reproduce both.
+
+A reader registered by `follow` may persist a separate confirmed byte
+(initially zero). `atbyte READER` returns the reader label, member ID,
+reader epoch and confirmed byte. Send `ackbytes READER` with exactly
+three little-endian u64 words for ID, epoch and next byte. Trusted
+clients may advance up to TOTAL or repeat a receipt. A shorter or longer
+record gives `badlength N`, a changed ID or epoch gives `expired receipt`,
+and a missing reader, regression or excess gives reject. No such failure
+advances the stored position. The byte watermark is independent of
+sequence delivery and does not guarantee retention.
