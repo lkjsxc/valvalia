@@ -2248,6 +2248,65 @@ def scale_records(_, engine):
             print("sample", engine, factor, repeat, seconds, rss, flush=True)
 
 
+def phase_source(name):
+    root = work_root(name, "phases.vva")
+    path = root/"phases.vva"
+    source = path.read_text()
+    scan = source[source.index("fn scan_bytes("):source.index("impl selection::Bounds")]
+    streams = scan.replace("fn scan_bytes(", "fn streams(").replace("Vec<Range>", "Vec<winners::Memory>")
+    streams = streams.replace("Ok(winners::ordered(&lists, true))", "Ok(lists)")
+    assert streams.count("Ok(lists)") == 1
+    path.write_text(source.replace(scan, scan+streams))
+    return root
+
+
+def phase_answer(lines):
+    expected = b""
+    for line in lines:
+        for a, neg, ident, hit, _ in reversed(enumerated(SCALE_RULES, line)):
+            expected += b"M:%d:%d:%d\n" % (ident, a, -neg)
+            for i, value in enumerate(hit.groups(), 1):
+                if value is not None:
+                    expected += b"G:%d:%d:%d\n" % ((i,)+hit.span(i))
+        expected += b".\n"
+    return expected
+
+
+def byte_steps(line, guided):
+    # For these four rules the literal costs one per byte, $ costs
+    # none, and both a+b machines have the same forward work.
+    if line.startswith(b"xabx"):
+        return 3*len(line)
+    assert line.endswith(b"xaaab")
+    failed = 0
+    for width in range(len(line)-4, 0, -1):
+        if guided and failed > 2*len(line):
+            break
+        failed += width
+    return len(line)+2*(failed+4)
+
+
+def phases(cmd, lines, label, guided=False):
+    data = pattern_file(SCALE_RULES).split(b"\n", 1)[1]+b"%d\n" % len(lines)+b"".join(map(blob, lines))
+    expected = phase_answer(lines)
+    result, wall, rss = measured(cmd, data)
+    print("phases", label, len(lines), wall, rss, hashlib.sha256(expected).hexdigest(), flush=True)
+    for i in range(4):
+        row, result = result.split(b"\n", 1)
+        values = list(map(int, row.split()))
+        assert len(values) == 6 and values[-1] == sum(byte_steps(line, guided) for line in lines)
+        compare((label, i), result[:len(expected)], expected)
+        result = result[len(expected):]
+        print("phase", label, i, *values, flush=True)
+    assert not result
+
+
+def phase_profile(_, engine):
+    root = phase_source("phases")
+    cmd = timed_entry(root, "phases", "phases.vva", engine, ["input", "out", "clock"])
+    phases(cmd, workload(1), "late")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2327,8 +2386,9 @@ EXTRA = {
     48: lazy_order,
     49: threaded_records,
     50: scale_records,
+    51: phase_profile,
 }
-STANDALONE = {50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

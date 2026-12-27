@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 50
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 51
 done
 ```
 
@@ -190,6 +190,7 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 48 | Keep a lazy cursor across joined batches and convert a late error |
 | 49 | Share automata across record partitions and merge absolute hits |
 | 50 | Measure exact union answers at four and forty records |
+| 51 | Separate stepping, merging, reverse paging and capture times |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -827,3 +828,12 @@ samples compare all absolute matches with the independent byte model.
 Each line of sample output ends with wall seconds and peak KiB from
 wait4. Interpreter execution includes IR loading and checking. Native
 building is separate from running the resulting executable.
+
+For --stage 51 the driver separates stream generation at the single
+ordering call in scan_bytes. The input and out grants are joined by
+clock. For each of four passes, phase rows list a clock-only interval,
+stepping, merging and selection, reverse indexing and copying, capture
+replay (all nanoseconds summed over records), then forward transitions.
+Input parsing, pattern construction, output and answer checks are
+outside the phase timers. All four passes check every hit and group.
+Discard the first pass when comparing medians.

@@ -1,0 +1,54 @@
+// Measure the scan before ordering. The driver splits scan_bytes at
+// its single call to winners::ordered so both phases run unchanged.
+pub fn main(input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut src = stream::open(input);
+    let plan = rules::read(&mut src, true).unwrap();
+    let count = number(&mut src).unwrap();
+    let mut records = Vec::new();
+    for _ in 0..count {
+        records.push(record(&mut src).unwrap());
+    }
+    for _ in 0..4 {
+        let mut times = [0usize; 5];
+        let mut left = 1000000;
+        let mut result = Vec::new();
+        for line in &records {
+            let begin = clock.nanoseconds().unwrap();
+            let t0 = clock.nanoseconds().unwrap();
+            let lists = streams(&plan.rules, &line.text, &mut left).unwrap();
+            let t1 = clock.nanoseconds().unwrap();
+            let hits = selection::select(winners::ordered(&lists, true)).winners;
+            let t2 = clock.nanoseconds().unwrap();
+            let direction = picks::Direction::Reverse(hits.len());
+            let mut reversed = Vec::new();
+            for index in 0..hits.len() {
+                reversed.push(hits[direction.reflect(index)]);
+            }
+            let t3 = clock.nanoseconds().unwrap();
+            let data = windows::Flat { bytes: &line.text };
+            let mut groups = Vec::new();
+            for hit in &reversed {
+                groups.push(history::ranges(&plan.rules[hit.id-1].machine, &data, hit.start, hit.end));
+            }
+            let t4 = clock.nanoseconds().unwrap();
+            times[0] += t0-begin;
+            times[1] += t1-t0;
+            times[2] += t2-t1;
+            times[3] += t3-t2;
+            times[4] += t4-t3;
+            result.push((reversed, groups));
+        }
+        out.write(format!("{} {} {} {} {} {}\n", times[0], times[1], times[2], times[3],
+            times[4], 1000000-left).as_bytes());
+        for (hits, groups) in result {
+            for j in 0..hits.len() {
+                let h = hits[j];
+                out.write(format!("M:{}:{}:{}\n", h.id, h.start, h.end).as_bytes());
+                for g in &groups[j] {
+                    out.write(format!("G:{}:{}:{}\n", g.id, g.start, g.end).as_bytes());
+                }
+            }
+            out.write(b".\n");
+        }
+    }
+}
