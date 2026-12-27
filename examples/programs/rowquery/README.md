@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 5
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 6
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -81,7 +81,7 @@ A batch read or decoding failure replaces the whole batch with one error.
 ## SQL subset
 
 ```text
-query     = SELECT item {, item} FROM table [join] [WHERE expr]
+query     = SELECT item {, item} FROM table [join [join]] [WHERE expr]
             [GROUP BY column [, column]] [HAVING test]
             [ORDER BY key [ASC|DESC] {, key [ASC|DESC]}] [LIMIT uint] [;]
 item      = (column | aggregate | ?) [AS name]
@@ -116,7 +116,7 @@ NULLs form one grouping key. Aggregates except `COUNT(*)` skip NULL.
 An empty ungrouped aggregate has one row before HAVING, counts of zero
 and other values NULL. SUM requires i64 and checks each addition in
 input order. Other syntax such as arithmetic, subqueries, quoted names,
-DISTINCT, comments, additional joins and coercions is outside this subset.
+DISTINCT, comments, third joins and coercions is outside this subset.
 
 ## Bounds and checks
 
@@ -129,7 +129,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–5. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–6. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -155,3 +155,15 @@ whole file allowance. Completed typed rows stay resident. File byte
 offsets include delimiters and quote escapes. The intermediate limit
 remains 4,096 per join. Stage 5 checks the small and large boundaries
 and [every split](splits.vva) of one UTF-8 example.
+
+## Two join steps
+
+Specify one algorithm per join, e.g. `large-split-nested+hash`. Each ON
+sees only the current prefix and its new relation. The plan extends the
+prefix in source order. Missing LEFT matches contribute one row of NULLs.
+The regular right, unmatched and extra counters describe the first step.
+For two joins, `first` counts its output, `third` the last input, and
+`unmatched2` and `extra2` the second step. The final count is `joined`.
+The generic projection takes three independent table origins. The view
+check holds them and an owned sum across plan, binding and sort buffer
+destruction, releases them and opens the dataset again.

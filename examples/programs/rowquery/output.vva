@@ -34,10 +34,11 @@ pub fn render(plan: &Plan, rows: &Rows, params: &[Cell]) -> Result<String, Error
     for row in rows.iter().take(plan.limit) {
         result.push('R');
         let layout = &plan.layout;
-        let view = project::project(
+        let view = project::project(&crate::source::Columns {},
             layout,
             &row[..layout.boundary],
-            &row[layout.boundary..layout.width],
+            &row[layout.boundary..layout.third],
+            &row[layout.third..layout.width],
             &row[layout.width..],
             params,
         );

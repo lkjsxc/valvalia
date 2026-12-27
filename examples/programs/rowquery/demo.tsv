@@ -5,3 +5,4 @@ demo	scan	SELECT project, COUNT(*) AS successes FROM runs WHERE status='ok' GROU
 demo	split-hash	SELECT ? AS batch, p.name, r.seconds FROM projects p JOIN runs r ON p.id=r.project WHERE r.seconds >= ? ORDER BY r.seconds	tfirst	i8
 demo	split-hash	=	tsecond	i6
 demo	nested	SELECT p.name FROM projects p LEFT JOIN releases r ON p.id=r.project WHERE r.project IS NULL ORDER BY p.id
+demo	split-hash+nested	select p.name,r.status,v.version from projects p left join runs r on p.id=r.project left join releases v on v.project=r.project order by p.id,v.version

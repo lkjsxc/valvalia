@@ -37,7 +37,7 @@ impl Reduction {
 pub struct Plan {
     pub params: Vec<crate::parameter::Parameter>,
     pub reduction: Reduction,
-    pub join: Option<Join>,
+    pub joins: Vec<Join>,
     pub table: usize,
     pub names: Vec<String>,
     pub layout: crate::project::Layout,

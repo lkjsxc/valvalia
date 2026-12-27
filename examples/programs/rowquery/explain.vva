@@ -5,6 +5,11 @@ use crate::prepare::Prepared;
 
 #[derive(Default)]
 pub struct Counts {
+    pub steps: usize,
+    pub first: usize,
+    pub third: usize,
+    pub unmatched2: usize,
+    pub extra2: usize,
     pub left: usize,
     pub right: usize,
     pub unmatched: usize,
@@ -26,12 +31,15 @@ impl Counts {
 }
 
 fn join_name(query: &Prepared) -> String {
-    let Some(join) = &query.plan.join else {
-        return String::from("none");
-    };
-    let method = if join.hash { "hash" } else { "nested" };
-    let kind = if join.outer { "left" } else { "inner" };
-    format!("{}-{}", method, kind)
+    if query.plan.joins.is_empty() { return String::from("none"); }
+    let mut name = String::new();
+    for join in &query.plan.joins {
+        if !name.is_empty() { name.push('+'); }
+        let method = if join.hash { "hash" } else { "nested" };
+        let kind = if join.outer { "left" } else { "inner" };
+        name.push_str(&format!("{}-{}", method, kind));
+    }
+    name
 }
 
 pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
@@ -49,6 +57,10 @@ pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
     s.push_str(&format!("\torder={}\treuse={}", plan.keys.len(), reused as usize));
     s.push_str(&format!("\tleft={}\tright={}", c.left, c.right));
     s.push_str(&format!("\tunmatched={}\textra={}", c.unmatched, c.extra));
+    if c.steps == 2 {
+        s.push_str(&format!("\tfirst={}\tthird={}", c.first, c.third));
+        s.push_str(&format!("\tunmatched2={}\textra2={}", c.unmatched2, c.extra2));
+    }
     s.push_str(&format!("\tjoined={}\tkept={}", c.joined, c.kept));
     s.push_str(&format!("\tgroups={}\tvisible={}", c.groups, c.visible));
     s.push_str(&format!("\temitted={}\n", c.visible.min(plan.limit)));

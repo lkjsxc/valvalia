@@ -126,14 +126,14 @@ def check_frame(case, lines):
         rows, expected = Counter(rows), Counter(expected)
     assert rows == expected, (case.line, rows, expected)
     counters = dict(field.split("=", 1) for field in record[1:])
-    assert len(counters) == 14 and int(counters["emitted"]) == len(case.rows), counters
+    assert len(counters) == (18 if "+" in counters["join"] else 14) and int(counters["emitted"]) == len(case.rows), counters
     mode = case.line.split("\t")[1].removeprefix("large-")
     assert counters["scan"] == ("split" if mode.startswith("split-") else "serial")
     join = mode.removeprefix("split-")
     if join == "scan":
         assert counters["join"] == "none"
     else:
-        assert counters["join"].startswith(join + "-")
+        assert counters["join"].startswith(join.split("+")[0] + "-")
     if case.explanation is not None:
         assert record[1:] == [f"{k}={v}" for k, v in case.explanation.items()], (case.line, counters, case.explanation)
 
@@ -224,7 +224,7 @@ def joins(s):
         ("select L.id from L join R on L.k=L.id", "sides"),
         ("select L.id from L join R on L.k<R.k", "syntax"),
         ("select L.id from L cross join R", "syntax"),
-        ("select L.id from L join R on L.k=R.k join L b on b.k=R.k", "syntax"),
+        ("select L.id from L join R on L.k=R.k join L b on b.k=R.k", "mode"),
     ]:
         s.refuse("j00", query, reason, "hash")
     return witness
@@ -383,8 +383,8 @@ def views(root, engine):
     program = emit(HERE / "views.vva", root / "views.vvair")
     data = command("run", program, "--engine", engine, "--grant", f"tables={HERE / 'fixtures'}",
                    "--grant", "out", "--grant", "threads=2")
-    assert data == "alpha, beta ok 17\nalpha, beta failed 6\n旅 ok 8\n", data
-    print("views after plan and parameter drop, both scan halves and three owned sums")
+    assert data == "alpha, beta ok 17\nalpha, beta failed 6\n旅 ok 8\nalpha, beta ok v1 17\n", data
+    print("views after plan and parameter drop, three origins, sorted buffers dropped and data reopened")
 
 
 def wrong_version(root, engine, witness):
@@ -417,7 +417,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 7), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -436,6 +436,10 @@ def main(progress):
         if opt.through >= 5:
             more.stream(suite)
             more.splits(command, opt.engine)
+        if opt.through >= 6:
+            more.chains(suite)
+            more.ceiling(command, HERE, root, opt.engine)
+            small.append(suite.cases[-6])
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "

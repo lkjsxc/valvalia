@@ -81,17 +81,30 @@ fn hash<'a>(spec: &Join, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell]
 }
 
 pub fn execute<'a>(plan: &Plan, tables: &'a [Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
-    let left = scan::scan(&tables[plan.table], split);
+    let mut left = scan::scan(&tables[plan.table], split);
     counts.left = left.len();
-    let Some(spec) = &plan.join else { return Ok(left); };
-    let other = &tables[spec.right];
-    let right = scan::scan(other, split);
-    counts.right = right.len();
-    let mut missing: Vec<&Cell> = Vec::new();
-    for field in &other.columns { missing.push(&other.missing); }
-    if spec.hash {
-        hash(spec, &left, &right, &missing, counts)
-    } else {
-        nested(spec, &left, &right, &missing, counts)
+    for spec in &plan.joins {
+        let other = &tables[spec.right];
+        let right = scan::scan(other, split);
+        let mut step = Counts::default();
+        let mut missing: Vec<&Cell> = Vec::new();
+        for field in &other.columns { missing.push(&other.missing); }
+        left = if spec.hash {
+            hash(spec, &left, &right, &missing, &mut step)?
+        } else {
+            nested(spec, &left, &right, &missing, &mut step)?
+        };
+        if counts.steps == 0 {
+            counts.right = right.len();
+            counts.unmatched = step.unmatched;
+            counts.extra = step.extra;
+            counts.first = left.len();
+        } else {
+            counts.third = right.len();
+            counts.unmatched2 = step.unmatched;
+            counts.extra2 = step.extra;
+        }
+        counts.steps += 1;
     }
+    Ok(left)
 }

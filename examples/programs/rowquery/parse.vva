@@ -59,7 +59,7 @@ pub struct Query {
     pub having: Option<Having>,
     pub items: Vec<Item>,
     pub from: Relation,
-    pub join: Option<Join>,
+    pub joins: Vec<Join>,
     pub tests: Vec<Predicate>,
     pub sorts: Vec<Sort>,
     pub limit: usize,
@@ -238,7 +238,11 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
     let items = selection(&mut t, sql)?;
     t.expect("from")?;
     let from = relation(&mut t)?;
-    let join = join(&mut t)?;
+    let mut joins: Vec<Join> = Vec::new();
+    while let Some(spec) = join(&mut t)? {
+        if joins.len() == 2 { return Err(fail("syntax", spec.right.table.at)); }
+        joins.push(spec);
+    }
     let mut tests: Vec<Predicate> = Vec::new();
     if t.eat("where") { disjunction(&mut t, &mut tests, 0)?; }
     let mut groups: Vec<Token> = Vec::new();
@@ -265,5 +269,5 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
     }
     t.eat(";");
     if t.peek().kind != tokens::END { return Err(fail("syntax", t.at())); }
-    Ok(Query { items, from, join, tests, groups, having, sorts, limit })
+    Ok(Query { items, from, joins, tests, groups, having, sorts, limit })
 }
