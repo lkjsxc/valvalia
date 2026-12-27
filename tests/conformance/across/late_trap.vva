@@ -1,0 +1,6 @@
+// expect: reject E_CONST_EVAL 6
+// Even a surviving first candidate cannot hide an ill-defined alternative.
+const fn pick() -> usize across w in 0..3 choose i in 0..2 {
+    i == 0 || 1 / (2 - w) == 1
+}
+pub fn probe() -> usize { pick() }

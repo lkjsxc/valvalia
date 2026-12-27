@@ -1,0 +1,4 @@
+// expect: reject E_CONST_EVAL 2
+const fn first() -> usize across w in 0..2 { second() }
+const fn second() -> usize across w in 0..2 { first() }
+pub fn probe() -> usize { first() }

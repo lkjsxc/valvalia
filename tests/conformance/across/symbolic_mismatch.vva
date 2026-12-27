@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 5
+// The only call has equal columns. The definition promises this for any A and B.
+const fn pin(i: usize) -> type across w in 0..3 { i % 2 + w }
+struct Pin<P> { n: usize }
+fn same<const A: usize, const B: usize>(p: Pin<pin(A)>) -> Pin<pin(B)> { p }
+pub fn probe() -> usize {
+    let value: Pin<pin(0)> = Pin { n: 42 };
+    same::<0, 2>(value).n
+}

@@ -296,13 +296,15 @@ fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
                     _ => {}
                 }
             }
-            Expr::Call { callee, .. } if !program.record_orders.is_empty() => {
+            Expr::Call { callee, .. } if !program.record_orders.is_empty() || !program.across.is_empty() => {
                 let target = &program.exprs[*callee];
                 let Expr::Path(path) = &target.kind else { continue; };
                 let Ok(path) = names.value_path(target.scope, path, target.span) else { continue; };
                 let Some(declaration) = path.declaration else { continue; };
                 if let Item::Function(index) = program.declarations[declaration].item {
-                    if program.record_results.contains_key(&index) { names.call_operands(program, id, &mut uses)?; }
+                    if program.record_results.contains_key(&index) || program.across.contains_key(&index) {
+                        names.call_operands(program, id, &mut uses)?;
+                    }
                 }
             }
             _ => {}

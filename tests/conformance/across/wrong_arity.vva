@@ -1,0 +1,3 @@
+// expect: reject E_TYPE 3
+const fn fixed(n: usize) -> usize across w in 0..3 { n }
+pub fn probe() -> usize { fixed(42, 1) }

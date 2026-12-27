@@ -138,6 +138,17 @@ array lengths, member types and calls without consulting the source.
 Changing the [selected field type](../tests/conformance/comptime/selector_field_forged.vvair)
 while retaining its original constructor operand fails that check.
 
+For a [finite family](language.md#finite-families), the producer runs an
+isolated checked function for each world and candidate. Its result
+pairs an admission flag with a `usize` projection or a Boolean answer.
+An excluded world skips the body and its value is ignored. A type result
+uses an ordinary empty Copy struct for each distinct column of its
+family. Numeric results use ordinary constants. The checker enforces
+concrete types and moves. The [call test](../tools/const-functions-test.sh)
+changes one parameter in [emitted IR](../tests/conformance/across/identity.vva)
+to the other tag with identical fields. The call fails with `E_TYPE`.
+The source premise and the comparison of columns confer no IR privilege.
+
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
 element. Mutable text references reject. Box, Vec and owned arrays may contain

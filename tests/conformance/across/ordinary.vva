@@ -1,0 +1,4 @@
+// expect: value 42
+// Contextual words remain ordinary identifiers.
+fn across(choose: usize) -> usize { choose + 1 }
+pub fn probe() -> usize { across(41) }

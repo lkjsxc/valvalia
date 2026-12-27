@@ -1,0 +1,8 @@
+// expect: reject E_MOVE 7
+const fn pin(i: usize) -> type across w in 0..2 { w + i % 2 }
+struct Charge<P> { voltage: usize }
+fn release(p: Charge<pin(0)>) -> usize { p.voltage }
+pub fn probe() -> usize {
+    let p: Charge<pin(2)> = Charge { voltage: 21 };
+    release(p) + release(p)
+}

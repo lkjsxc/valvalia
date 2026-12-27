@@ -1,0 +1,4 @@
+// expect: reject E_CONST_EVAL 4
+// A failing guard does not remove the last row.
+const fn count() -> usize across w in 0..3 if 2 / (2 - w) > 0 { 42 }
+pub fn probe() -> usize { count() }

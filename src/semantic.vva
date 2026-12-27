@@ -528,7 +528,7 @@ fn declaration_identity(program: &a::Program, index: usize, function_ids: &[Stri
     let declaration = program.declarations.get(index)?;
     Some(item_identity(program, declaration.item, function_ids))
 }
-fn function_signature(program: &a::Program, id: usize) -> String {
+fn function_signature(program: &a::Program, id: usize, files: &[SourceText]) -> String {
     let function = &program.functions[id];
     if let Some(attr) = function.attrs.iter().find(|a| a.name == "$project") {
         let p = &function.params[0];
@@ -559,13 +559,25 @@ fn function_signature(program: &a::Program, id: usize) -> String {
         if !first { out.push_str(", "); } first = false;
         out.push_str(&format!("comptime {name}: type"));
     }
+    let across = program.across.get(&id);
     for (index, parameter) in function.params.iter().enumerate() {
+        if across.is_some_and(|family| index + family.hidden() >= function.params.len()) { break; }
         if parameter.name == "$projection" { continue; }
         if index != 0usize || !first { out.push_str(", "); }
         out.push_str(&type_name(program, parameter.ty));
     }
     out.push_str(") -> ");
-    if let Some(owner) = program.record_results.get(&id) { out.push_str(&program.structs[*owner].name); }
+    if let Some(family) = across {
+        out.push_str(if family.select { "type " } else { "usize " });
+        let attr = function.attrs.iter().find(|a| a.name == "$across").unwrap();
+        let site = attr.span;
+        let text = &files[site.file].text;
+        if !attr.args[3].is_empty() { out.push_str(&attr.args[3]); }
+        else if site.start < site.end && site.end <= text.len() && text.is_char_boundary(site.start)
+            && text.is_char_boundary(site.end) && text[site.start..site.end].starts_with("across") {
+            out.push_str(&text[site.start..site.end]);
+        } else { out.push_str("across <unavailable source>"); }
+    } else if let Some(owner) = program.record_results.get(&id) { out.push_str(&program.structs[*owner].name); }
     else if function.type_results.is_empty() { out.push_str(&type_name(program, function.result)); }
     else { out.push_str("type"); }
     for (index, predicate) in function.outlives.iter().enumerate() {
@@ -937,12 +949,12 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             value.body.or(value.template).map(|body| (program.blocks[body].span.start, program.blocks[body].span.end))
         };
         append(&mut result, &files, identity.clone(), parent, "function", &value.name,
-            object.unwrap_or(value.span), body, function_signature(program, index), true)?;
+            object.unwrap_or(value.span), body, function_signature(program, index, &files), true)?;
         if let Some(structure) = origins.functions[index] {
-            generated_projection(&mut result, &files, program, &identity, structure, function_signature(program, index), true)?;
+            generated_projection(&mut result, &files, program, &identity, structure, function_signature(program, index, &files), true)?;
         }
         for (position, parameter) in value.params.iter().enumerate() {
-            if parameter.name == "$projection" { continue; }
+            if parameter.name == "$projection" || parameter.name == "$candidate" { continue; }
             if program.function_patterns.get(&index)
                 .is_some_and(|patterns| patterns.iter().any(|entry| entry.0 == position)) { continue; }
             append_typed(&mut result, &files, program, parameter_identity(&identity, &parameter.name, position), identity.clone(),

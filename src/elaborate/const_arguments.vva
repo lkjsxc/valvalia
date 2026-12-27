@@ -172,7 +172,7 @@ impl Dimension {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Purpose { Dimension, Constant, Length }
+pub(super) enum Purpose { Dimension, Constant, Length }
 
 pub(super) fn dimension(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
     scope: a::ModuleId, span: a::Span, select: bool) -> Result<(Dimension, Option<usize>)> {
@@ -196,6 +196,15 @@ fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call
     let f = &source.functions[index];
     if !f.const_qualified || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free {
         return Err(err(span, "E_TYPE", "dimension call requires a free const fn"));
+    }
+    if let Some(family) = source.across.get(&index) {
+        if !call.field.is_empty() || select != family.select {
+            return Err(err(span, "E_STAGE", "across result does not match its type or value position"));
+        }
+        if call.generics != 0usize || call.arguments.len() + family.hidden() != f.params.len() {
+            return Err(err(span, "E_TYPE", "across requires exactly its declared arguments"));
+        }
+        return Ok((index, None));
     }
     let field = if let Some(owner) = source.record_results.get(&index) {
         Some(field_index(source, *owner, &call.field, select, scope, span)?)
@@ -302,7 +311,9 @@ impl Compiler<'_> {
             return Ok(result);
         };
         let index = *index;
-        let select = if let Some(owner) = self.source.record_results.get(&index) {
+        let family = self.source.across.get(&index).copied();
+        let select = if let Some(model) = family { model.select }
+        else if let Some(owner) = self.source.record_results.get(&index) {
             let Some(Value::Known(i)) = values.last().and_then(|v| const_generics::value(&self.types, *v)) else {
                 return Err(err(span, "E_STAGE", "a record projection requires a field"));
             };
@@ -314,6 +325,8 @@ impl Compiler<'_> {
         let result = if symbolic {
             if self.contracts.is_none() { return Err(err(span, "E_GENERIC", "unresolved dimension call")); }
             if select { self.rigid_type("selector") } else { self.rigid_constant("call") }
+        } else if let Some(model) = family {
+            self.evaluate_across(index, model, &args, span)?
         } else {
             let n = self.interpret_dimension(index, &args, span)?;
             if select {
@@ -339,7 +352,8 @@ impl Compiler<'_> {
         }
     }
 
-    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<Vec<crate::interpreter::Scalar>> {
+    pub(super) fn prepare_constant(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose)
+        -> Result<(crate::check::CheckedProgram, usize)> {
         let constant = purpose == Purpose::Constant;
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
@@ -391,6 +405,13 @@ impl Compiler<'_> {
         }
         let checked = crate::check::check(ir::Program { sources: super::source_paths(self.source),
             types: c.types, functions: c.functions, destructors: c.destructors, dyn_witnesses: c.dyns.witnesses })?;
+        Ok((checked, entry))
+    }
+
+    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<Vec<crate::interpreter::Scalar>> {
+        let (checked, entry) = self.prepare_constant(index, args, span, purpose)?;
+        let constant = purpose == Purpose::Constant;
+        let declaration = &self.source.functions[index];
         let mut words = Vec::new();
         for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
         let result = crate::interpreter::run_constant(checked.program(), entry, &words)
@@ -639,7 +660,7 @@ fn function_call(source: &a::Program, names: &crate::resolve::Resolver<'_>, id: 
 /// Share exactly the same applications between inference and lowering. The
 /// producer's signature alone owns its implicit field-index argument.
 pub(super) fn projection(source: &a::Program, names: &crate::resolve::Resolver<'_>, id: usize) -> Result<Option<Projection>> {
-    if source.record_orders.is_empty() { return Ok(None); }
+    if source.record_orders.is_empty() && source.across.is_empty() { return Ok(None); }
     let node = &source.exprs[id];
     match &node.kind {
         a::Expr::Field { value, name } => {
@@ -651,6 +672,11 @@ pub(super) fn projection(source: &a::Program, names: &crate::resolve::Resolver<'
         }
         a::Expr::Call { callee, args } => {
             let Some(consumer) = function_call(source, names, id) else { return Ok(None); };
+            if source.across.contains_key(&consumer) {
+                let value = repeat_call(source, id)?;
+                return Ok(Some(Projection { name: value.name.clone(), inner: id, index: consumer,
+                    value, target: None, consumer: None }));
+            }
             let Some(attr) = source.functions[consumer].attrs.iter().find(|a| a.name == "$project") else { return Ok(None); };
             if args.len() != 1usize { return Err(err(node.span, "E_STAGE", "expected one compile-time record")); }
             let inner = args[0];

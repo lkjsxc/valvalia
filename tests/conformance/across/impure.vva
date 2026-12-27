@@ -1,0 +1,4 @@
+// expect: reject E_UNSUPPORTED 3
+fn read() -> usize { 42 }
+const fn unsound() -> usize across w in 0..2 { read() }
+pub fn probe() -> usize { unsound() }

@@ -716,6 +716,19 @@ impl Default for BuildConfiguration {
     fn default() -> Self { Self { debug_assertions: true, doctest: false, doc: false, test: false } }
 }
 
+/// A finite family has a world parameter after its authored inputs and
+/// an additional private candidate parameter for a uniform choice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Across {
+    pub count: usize,
+    pub choices: Option<usize>,
+    pub select: bool,
+}
+
+impl Across {
+    pub fn hidden(&self) -> usize { if self.choices.is_some() { 2usize } else { 1usize } }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Program {
     pub configuration: BuildConfiguration,
@@ -753,6 +766,8 @@ pub struct Program {
     /// Resolved only. Keys are nominal struct and free function identities.
     pub record_orders: std::collections::BTreeMap<usize, usize>,
     pub record_results: std::collections::BTreeMap<usize, usize>,
+    /// Resolved only. A family is identified by its free function.
+    pub across: std::collections::BTreeMap<usize, Across>,
     /// Resolved only. A copied function keeps the template it came from.
     pub reflected: std::collections::BTreeMap<usize, usize>,
     /// Resolved only. Lifetime parameters leave a trait's generics, and the
@@ -798,7 +813,7 @@ impl Program {
     pub(crate) fn staged(&self, index: usize) -> bool {
         let f = &self.functions[index];
         !f.type_results.is_empty() || !f.comptime.is_empty() || self.record_results.contains_key(&index)
-            || f.attrs.iter().any(|attr| attr.name == "$project")
+            || self.across.contains_key(&index) || f.attrs.iter().any(|attr| attr.name == "$project")
     }
 
     pub fn core_prelude(&self, scope: ModuleId) -> bool {

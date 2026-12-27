@@ -1,0 +1,6 @@
+// expect: reject E_STAGE 4
+const fn spare() -> usize across w in 0..2 choose i in 0..5 { i > w }
+pub fn probe() -> usize {
+    let f: fn(usize, usize) -> (bool, bool) = spare;
+    f(0, 0).1 as usize
+}

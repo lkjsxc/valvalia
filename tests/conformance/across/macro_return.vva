@@ -1,0 +1,7 @@
+// expect: reject E_STAGE 4
+macro_rules! exclude { () => { return (false, 0usize) } }
+const fn suppress() -> usize across w in 0..2 {
+    if w == 1 { exclude!(); }
+    42
+}
+pub fn probe() -> usize { suppress() }

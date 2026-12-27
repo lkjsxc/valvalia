@@ -5,6 +5,7 @@ mod hash;
 mod unnoticed;
 pub(crate) mod parse_cache;
 pub(crate) mod comptime;
+mod across;
 pub(crate) mod let_chain;
 pub(crate) mod destructure;
 pub(crate) mod suspend;
@@ -3654,7 +3655,7 @@ impl Parser {
         }
         Ok(value)
     }
-    fn function(&mut self, attrs: Vec<Attribute>, public: Visibility, require_body: bool) -> Result<usize, Diagnostic> {
+    fn function(&mut self, mut attrs: Vec<Attribute>, public: Visibility, require_body: bool) -> Result<usize, Diagnostic> {
         let mut bounded = false;
         for attribute in &attrs {
             if attribute.name == "drop_authority" {
@@ -3760,7 +3761,7 @@ impl Parser {
         self.expect(")")?;
         let arrow = self.take("->");
         let type_result = arrow && self.is("type");
-        let result = if type_result {
+        let mut result = if type_result {
             let site = self.token().span;
             if !const_qualified { return Err(Diagnostic::new(site, "E_STAGE", "a type result requires a const fn")); }
             self.at += 1usize;
@@ -3772,7 +3773,15 @@ impl Parser {
         let fields = std::mem::replace(&mut self.fields, Vec::new());
         let previous_self = self.self_context;
         self.self_context = method_context;
-        let body = if self.take(";") { Ok(None) } else { self.block().map(|body: usize| -> Option<usize> { Some(body) }) };
+        let across = self.is("across");
+        let body = if across {
+            if !const_qualified || !generics.is_empty() || !patterns.is_empty() || !predicates.is_empty()
+                || !outlives.is_empty() || bounded || attrs.iter().any(|attr| specification_attribute(&attr.name)) {
+                return Err(Diagnostic::new(span, "E_STAGE", "across requires a plain const fn with usize inputs"));
+            }
+            self.across_body(&mut attrs, &mut params, type_result, &mut result)
+                .map(|body: usize| -> Option<usize> { Some(body) })
+        } else if self.take(";") { Ok(None) } else { self.block().map(|body: usize| -> Option<usize> { Some(body) }) };
         self.self_context = previous_self;
         self.fields = fields;
         let body = body?;
@@ -3813,7 +3822,7 @@ impl Parser {
                 }
             }
         }
-        let type_results = if type_result { self.selector(body, span)? } else { Vec::new() };
+        let type_results = if type_result && !across { self.selector(body, span)? } else { Vec::new() };
         let (body, template) = if comptime.is_empty() { (body, None) } else { (None, body) };
         let id = self.program.functions.len();
         if let Some(form) = self.program.impl_traits.get_mut(&result) {

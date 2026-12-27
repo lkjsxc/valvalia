@@ -1,0 +1,3 @@
+// expect: reject E_WORLD_EMPTY 3
+const fn sale() -> usize across w in 0..3 if w == 4 choose i in 0..2 { true }
+pub fn probe() -> usize { sale() }

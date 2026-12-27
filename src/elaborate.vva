@@ -47,6 +47,7 @@ mod object_impls;
 mod opaque;
 mod suspend;
 mod const_arguments;
+mod across;
 pub use const_arguments::resolve;
 mod implementation_regions;
 mod origins;
@@ -99,6 +100,7 @@ enum TypeKey {
     Slice(usize, bool),
     Array(usize, usize),
     Constant(usize),
+    Across(usize, Vec<usize>),
     ConstantProduct(Vec<usize>),
     ConstantArray(usize, usize),
     Tuple(Vec<usize>),
@@ -3724,9 +3726,13 @@ impl Builder<'_, '_> {
                 }
             }
             let constant = self.compiler.dimension_call(&projection.value, &self.sub, node.scope, node.span)?;
-            let Some(crate::generics::const_arguments::Value::Known(n)) =
-                crate::generics::const_arguments::value(&self.compiler.types, constant) else {
-                return Err(err(node.span, "E_STAGE", "the record projection requires concrete arguments"));
+            let n = match crate::generics::const_arguments::value(&self.compiler.types, constant) {
+                Some(crate::generics::const_arguments::Value::Known(n)) => n,
+                // As for a const parameter, only the disposable definition check
+                // can see a stand-in. Each executable instance needs its answer.
+                Some(crate::generics::const_arguments::Value::Rigid(_)) if self.compiler.contracts.is_some()
+                    && self.compiler.source.across.contains_key(&projection.index) => 0usize,
+                _ => return Err(err(node.span, "E_STAGE", "the record projection requires concrete arguments")),
             };
             self.const_calls.insert(projection.inner, projection.index);
             if let Some(target) = projection.target {

@@ -1,0 +1,9 @@
+// expect: reject E_WORLD 8
+// Values agree wherever both are defined. One absent world still matters.
+const fn pin(input: usize) -> type across w in 0..3 if input == 0 || w != 1 { w }
+struct Tag<P> { value: usize }
+fn read(a: Tag<pin(0)>) -> usize { a.value }
+pub fn probe() -> usize {
+    let b: Tag<pin(1)> = Tag { value: 42 };
+    read(b)
+}

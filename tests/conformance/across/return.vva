@@ -1,0 +1,6 @@
+// expect: reject E_STAGE 3
+const fn suppress() -> usize across w in 0..2 {
+    if w == 1 { return (false, 0usize); }
+    42
+}
+pub fn probe() -> usize { suppress() }

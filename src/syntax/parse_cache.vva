@@ -842,6 +842,9 @@ pub(crate) fn restore_resolution(program: &mut Program, data: &[u8]) -> Option<(
             || program.array_length_constants.insert(id, value).is_some() { return None; }
     }
     if !input.done() { return None; }
+    // Family metadata is derived from the parsed binders and resolved owners.
+    // Rebuild it on a resolution hit as well as on the cold path.
+    crate::resolve::prepare_across(program).ok()?;
     program.resolved = true;
     Some(())
 }

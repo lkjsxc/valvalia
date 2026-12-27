@@ -1,0 +1,3 @@
+// expect: reject E_NAME 2
+const fn pick() -> usize across w in 0..3 if i == w choose i in 0..3 { true }
+pub fn probe() -> usize { pick() }
