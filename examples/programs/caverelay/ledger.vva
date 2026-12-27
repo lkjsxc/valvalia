@@ -1,0 +1,120 @@
+// A per-robot account separates paid actions from transfers and pad gains.
+// All counters fit in 0..=80 for a single forty-tick mission.
+use crate::model::{Mission, Orders, Robot, State, Turn, EXIT, ORE};
+use crate::orders::{prop, step, WAIT, TRANSFER, TAKE, DROP};
+use crate::power::CAP;
+use crate::terrain::{PAD, RUBBLE};
+
+#[derive(Clone, Copy)]
+pub struct Account {
+    pub waits: usize,
+    pub steps: usize,
+    pub props: usize,
+    pub sent: usize,
+    pub gained: usize,
+    pub taken: usize,
+    pub cached: usize,
+    pub delivered: usize,
+    pub failed: usize,
+}
+
+pub fn empty() -> Account {
+    Account {
+        waits: 0,
+        steps: 0,
+        props: 0,
+        sent: 0,
+        gained: 0,
+        taken: 0,
+        cached: 0,
+        delivered: 0,
+        failed: 0,
+    }
+}
+
+fn tally(m: &Mission, bot: Robot, order: usize, reason: usize, incoming: usize) -> Account {
+    let mut line = empty();
+    if reason != 0 {
+        line.failed = 1;
+    } else if step(order) {
+        line.steps = 1;
+    } else if prop(order) {
+        line.props = 1;
+    } else if order == TRANSFER {
+        line.sent = 1;
+    } else if order == TAKE {
+        line.taken = 1;
+    } else if order == DROP {
+        if m.tiles[bot.at] == EXIT {
+            line.delivered = 1;
+        } else {
+            line.cached = 1;
+        }
+    } else if order == WAIT {
+        line.waits = 1;
+        if m.tiles[bot.at] == PAD {
+            line.gained = (CAP - bot.charge - incoming).min(2);
+        }
+    }
+    line
+}
+
+pub fn accumulate(total: &mut Account, line: Account) {
+    total.waits += line.waits;
+    total.steps += line.steps;
+    total.props += line.props;
+    total.sent += line.sent;
+    total.gained += line.gained;
+    total.taken += line.taken;
+    total.cached += line.cached;
+    total.delivered += line.delivered;
+    total.failed += line.failed;
+}
+
+fn verify(bot: Robot, after: Robot, line: Account, received: usize) {
+    let debit = line.steps + line.props + line.sent;
+    let credit = received + line.gained;
+    assert!(bot.charge + credit == after.charge + debit);
+    assert!(bot.loaded as usize + line.taken ==
+        after.loaded as usize + line.delivered + line.cached);
+}
+
+pub struct Audit {
+    pub a: Account,
+    pub b: Account,
+    pub lost: usize,
+    pub collapsed: usize,
+}
+
+pub fn audit(m: &Mission, start: &State, orders: Orders, turn: &Turn) -> Audit {
+    let from_a = (orders.a == TRANSFER && turn.reason_a == 0) as usize;
+    let from_b = (orders.b == TRANSFER && turn.reason_b == 0) as usize;
+    let a = tally(m, start.a, orders.a, turn.reason_a, from_b);
+    let b = tally(m, start.b, orders.b, turn.reason_b, from_a);
+    let end = &turn.next;
+    verify(start.a, end.a, a, b.sent);
+    verify(start.b, end.b, b, a.sent);
+    assert!(start.delivered + a.delivered + b.delivered == end.delivered);
+    let mut lost = 0;
+    let mut collapsed = 0;
+    let mut before = 0;
+    let mut after = 0;
+    for i in 0..m.tiles.len() {
+        let old = start.overlay[i];
+        let new = end.overlay[i];
+        before += (old & ORE) as usize;
+        after += (new & ORE) as usize;
+        if old != RUBBLE && new == RUBBLE {
+            collapsed += 1;
+            lost += (old & ORE) as usize;
+        }
+    }
+    assert!(before + a.cached + b.cached == after + a.taken + b.taken + lost);
+    Audit { a, b, lost, collapsed }
+}
+
+pub fn record(line: Account) -> String {
+    format!("{} {} {} {} {} {} {} {} {}",
+        line.waits, line.steps, line.props, line.sent, line.gained,
+        line.taken, line.cached, line.delivered, line.failed)
+}

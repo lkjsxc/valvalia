@@ -1,0 +1,46 @@
+use crate::coordinates::neighbor;
+use crate::model::{Mission, Orders, Robot, State};
+use crate::orders::{TRANSFER, WAIT};
+use crate::reason::Failure;
+use crate::terrain::PAD;
+
+pub const CAP: usize = 12;
+
+pub fn connection(m: &Mission, bot: Robot, other: Robot) -> Result<usize, Failure> {
+    for d in 1..5 {
+        if neighbor(m, bot.at, d) == Some(other.at) {
+            if other.charge == CAP {
+                return Err(Failure::Capacity);
+            }
+            return Ok(bot.at);
+        }
+    }
+    Err(Failure::Distance)
+}
+
+fn pad(m: &Mission, order: usize, bot: &mut Robot) {
+    if order == WAIT && m.tiles[bot.at] == PAD {
+        bot.charge = (bot.charge + 2).min(CAP);
+    }
+}
+
+// Debit both senders first. Receipts cannot finance actions on this tick.
+// A waiting recipient takes the transfer before charging on the pad.
+pub fn balance(m: &Mission, end: &mut State, pair: Orders, accepted: usize) {
+    let send_a = pair.a == TRANSFER && accepted & 1 != 0;
+    let send_b = pair.b == TRANSFER && accepted & 2 != 0;
+    if send_a {
+        end.a.charge -= 1;
+    }
+    if send_b {
+        end.b.charge -= 1;
+    }
+    if send_a {
+        end.b.charge += 1;
+    }
+    if send_b {
+        end.a.charge += 1;
+    }
+    pad(m, pair.a, &mut end.a);
+    pad(m, pair.b, &mut end.b);
+}

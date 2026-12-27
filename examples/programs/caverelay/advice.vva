@@ -1,0 +1,95 @@
+use crate::model::{Mission, State, Orders};
+use crate::fields::Problem;
+use crate::constraints::{self, Plan};
+use crate::objectives::LIVE;
+use crate::search::{search, Candidate};
+use crate::scoring::{self, Judge};
+use crate::ranking::{self, Ranking};
+use crate::{alternatives, moves, path, tracks, records, legal};
+
+// Reconstruct the plan with the ordinary simultaneous resolver. The last
+// target may be a prop, an attempted move or the robot's own position.
+fn verify_target(m: &Mission, before: &State, pair: Orders, best: Candidate<'_>) {
+    let a = best.last.a;
+    let b = best.last.b;
+    assert!(a.order == pair.a && b.order == pair.b);
+    assert!(legal::target(m, before, before.a, pair.a).ok() == Some(a.cell));
+    assert!(legal::target(m, before, before.b, pair.b).ok() == Some(b.cell));
+    assert!(*a.tile == m.tiles[a.cell] && *b.tile == m.tiles[b.cell]);
+}
+
+fn verify_score(replay: &State, best: Candidate<'_>) {
+    let score = scoring::measure(replay);
+    let expected = best.outcome.score;
+    assert!(replay.status == best.outcome.status);
+    assert!(score.turns == expected.turns);
+    assert!(score.loads == expected.loads);
+    assert!(score.energy == expected.energy);
+}
+
+pub fn witness(m: &Mission, start: &State, best: Candidate<'_>) -> String {
+    let plan = path::decode(best.outcome.path);
+    let mut replay = start.clone();
+    for i in 0..plan.len() {
+        assert!(replay.status == LIVE);
+        let pair = plan[i];
+        let turn = moves::resolve(m, &replay, pair);
+        if i + 1 == plan.len() {
+            verify_target(m, &replay, pair, best);
+            assert!(turn.accepted == best.mask);
+        }
+        replay = turn.next;
+    }
+    verify_score(&replay, best);
+    let a = best.last.a;
+    let b = best.last.b;
+    let commands = tracks::encode(&plan);
+    let result = records::state(&replay);
+    format!("{} {} {} {} {} {} {}", commands, best.mask,
+        a.cell, *a.tile, b.cell, *b.tile, result)
+}
+
+enum Verdict<'a> {
+    Incomplete(usize),
+    Impossible(usize),
+    Complete(Ranking<'a>),
+}
+
+// The arms return only mission views. Drop the search tree before
+// dereferencing the winning witnesses in the response.
+fn evaluate<'a>(
+    m: &'a Mission,
+    start: &State,
+    judge: &Judge,
+    plan: &Plan,
+) -> Verdict<'a> {
+    let tree = search(m, start, plan);
+    let nodes = tree.left.nodes + tree.right.nodes;
+    if !tree.complete {
+        assert!(nodes == plan.budget);
+        return Verdict::Incomplete(nodes);
+    }
+    if tree.left.leaves + tree.right.leaves == 0 {
+        return Verdict::Impossible(nodes);
+    }
+    Verdict::Complete(ranking::rank(m, judge, &tree))
+}
+
+pub fn hint(
+    m: &Mission,
+    start: &State,
+    judge: &Judge,
+    words: &[&str],
+) -> Result<String, Problem> {
+    let plan = constraints::parse(words)?;
+    let results = match evaluate(m, start, judge, &plan) {
+        Verdict::Complete(complete) => complete,
+        Verdict::Incomplete(nodes) => return Ok(format!("I {nodes}")),
+        Verdict::Impossible(nodes) => return Ok(format!("N {nodes}")),
+    };
+    if words[0] == "B" {
+        return Ok(alternatives::report(m, start, &results));
+    }
+    let replay = witness(m, start, results.winner);
+    Ok(format!("H {} {} {}", results.nodes, results.leaves, replay))
+}

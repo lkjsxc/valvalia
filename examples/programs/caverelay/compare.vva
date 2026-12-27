@@ -1,0 +1,60 @@
+// Compare a supplied recording to the current one without changing either.
+// Two failures with different orders can still produce identical states.
+use crate::model::{Mission, Orders, State, Robot};
+use crate::playback::{Session, replay};
+use crate::fields::{Problem, arity};
+use crate::moves::resolve;
+use crate::scoring::{leader, measure, record};
+use crate::tracks;
+
+fn same_robot(x: Robot, y: Robot) -> bool {
+    x.at == y.at && x.loaded == y.loaded && x.charge == y.charge
+}
+
+fn same_state(x: &State, y: &State) -> bool {
+    x.status == y.status
+        && x.delivered == y.delivered
+        && same_robot(x.a, y.a)
+        && same_robot(x.b, y.b)
+        && x.overlay == y.overlay
+}
+
+struct Difference {
+    orders: usize,
+    state: usize,
+}
+
+fn difference(m: &Mission, left: &[Orders], right: &[Orders]) -> Difference {
+    let mut x = m.initial.clone();
+    let mut y = m.initial.clone();
+    let mut first = 0;
+    let common = left.len().min(right.len());
+    for i in 0..common {
+        if first == 0 && (left[i].a != right[i].a || left[i].b != right[i].b) {
+            first = i + 1;
+        }
+        x = resolve(m, &x, left[i]).next;
+        y = resolve(m, &y, right[i]).next;
+        if !same_state(&x, &y) {
+            return Difference { orders: first, state: i + 1 };
+        }
+    }
+    if left.len() == right.len() {
+        return Difference { orders: first, state: 0 };
+    }
+    if first == 0 {
+        first = common + 1;
+    }
+    Difference { orders: first, state: common + 1 }
+}
+
+pub fn compare(session: &Session, words: &[&str]) -> Result<String, Problem> {
+    arity(words, 3)?;
+    let pairs = tracks::parse(words, 1)?;
+    let supplied = replay(&session.mission, &pairs, "J", 1)?;
+    let delta = difference(&session.mission, &session.log.pairs, &pairs);
+    let current = measure(&session.log.state);
+    let other = measure(&supplied.state);
+    let winner = leader(current, other);
+    Ok(format!("J {} {} {} {}", delta.orders, delta.state, winner, record(other)))
+}

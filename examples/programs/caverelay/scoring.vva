@@ -1,0 +1,79 @@
+use crate::model::Mission;
+use crate::model::State;
+use crate::objectives::{LIVE, WON};
+use crate::path::Path;
+use crate::power::CAP;
+
+#[derive(Clone, Copy)]
+pub struct Score {
+    pub loads: usize,
+    pub turns: usize,
+    pub energy: usize,
+}
+
+pub fn measure(state: &State) -> Score {
+    Score {
+        loads: state.delivered,
+        turns: state.tick,
+        energy: state.a.charge + state.b.charge,
+    }
+}
+
+pub fn record(score: Score) -> String {
+    format!("Q {} {} {}", score.loads, score.turns, score.energy)
+}
+
+// Lexicographic ordering for two plays of a mission. The result represents
+// which participant leads, with zero for a tie.
+pub fn leader(first: Score, second: Score) -> usize {
+    if first.loads != second.loads {
+        return if first.loads > second.loads { 1 } else { 2 };
+    }
+    if first.turns != second.turns {
+        return if first.turns < second.turns { 1 } else { 2 };
+    }
+    if first.energy != second.energy {
+        return if first.energy > second.energy { 1 } else { 2 };
+    }
+    0
+}
+
+#[derive(Clone, Copy)]
+pub struct Outcome {
+    pub score: Score,
+    pub status: usize,
+    pub path: Path,
+}
+
+// Each digit is smaller than its radix. Reserve grade zero for a subtree
+// without leaves. The maximum for 100 loads, 40 ticks and 24 charge is
+// 3 * 101 * 41 * 25, independent of command ordering.
+pub fn grade(cargo: usize, limit: usize, outcome: Outcome) -> usize {
+    let tier = match outcome.status {
+        WON => 2,
+        LIVE => 1,
+        _ => 0,
+    };
+    let score = outcome.score;
+    let deliveries = tier * (cargo + 1) + score.loads;
+    let clock = deliveries * (limit + 1) + limit - score.turns;
+    clock * (CAP * 2 + 1) + score.energy + 1
+}
+
+// Only the sequential owner holds this erased call. All parallel scoring
+// uses the concrete function above.
+pub struct Judge {
+    pub better: Box<dyn Fn(Outcome, Outcome) -> bool>,
+}
+
+pub fn judge(m: &Mission) -> Judge {
+    let cargo = m.cargo;
+    let limit = m.limit;
+    Judge {
+        better: Box::new(move |x, y| {
+            let a = grade(cargo, limit, x);
+            let b = grade(cargo, limit, y);
+            a > b || (a == b && x.path.code < y.path.code)
+        }),
+    }
+}

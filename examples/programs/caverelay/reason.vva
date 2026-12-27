@@ -1,0 +1,45 @@
+// Local failures are determined from the frozen board. Joint failures can
+// only replace locally valid orders. The numeric projection is stable across
+// changes to the enum declaration.
+#[derive(Clone, Copy)]
+pub enum Failure {
+    Exhausted,
+    Boundary,
+    Wall,
+    Rubble,
+    Gate,
+    Loaded,
+    NoOre,
+    Empty,
+    Occupied,
+    Distance,
+    Capacity,
+    Stable,
+    Braced,
+    SameTarget,
+    Swap,
+    Stationary,
+    Competing,
+}
+
+pub fn code(error: Failure) -> usize {
+    match error {
+        Failure::Exhausted => 1,
+        Failure::Boundary => 2,
+        Failure::Wall => 3,
+        Failure::Rubble => 4,
+        Failure::Gate => 5,
+        Failure::Loaded => 6,
+        Failure::NoOre => 7,
+        Failure::Empty => 8,
+        Failure::Occupied => 9,
+        Failure::Distance => 10,
+        Failure::Capacity => 11,
+        Failure::Stable => 12,
+        Failure::Braced => 13,
+        Failure::SameTarget => 14,
+        Failure::Swap => 15,
+        Failure::Stationary => 16,
+        Failure::Competing => 17,
+    }
+}

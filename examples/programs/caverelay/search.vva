@@ -1,0 +1,173 @@
+// Each arm explores a contiguous interval of first moves in command order.
+// Its stack contains only pending edges, each with a copied parent board.
+// Pausing before an edge preserves the exact remaining work at a budget cut.
+use std::collections::BTreeMap;
+use crate::model::{Mission, State};
+use crate::rules::{self, Pair};
+use crate::constraints::Plan;
+use crate::legal::{First, Second};
+use crate::moves::resolve;
+use crate::objectives::LIVE;
+use crate::scoring::{self, Outcome};
+use crate::path::{self, Path};
+
+#[derive(Clone, Copy)]
+pub struct Candidate<'a> {
+    pub outcome: Outcome,
+    pub last: Pair<'a>,
+    pub mask: usize,
+}
+
+pub type Row<'a> = BTreeMap<usize, Candidate<'a>>;
+type Table<'a> = BTreeMap<usize, Row<'a>>;
+
+struct Edge<'a> {
+    parent: State,
+    prefix: Path,
+    pair: Pair<'a>,
+    row: usize,
+}
+
+pub struct Branch<'a> {
+    pub rows: Table<'a>,
+    pub nodes: usize,
+    pub leaves: usize,
+    pending: Vec<Edge<'a>>,
+}
+
+fn roots<'a>(start: &State, first: &[Pair<'a>]) -> Branch<'a> {
+    let mut stack = Vec::new();
+    for row in (0..first.len()).rev() {
+        stack.push(Edge {
+            parent: start.clone(),
+            prefix: path::empty(),
+            pair: first[row],
+            row,
+        });
+    }
+    Branch {
+        rows: BTreeMap::new(),
+        nodes: 0,
+        leaves: 0,
+        pending: stack,
+    }
+}
+
+fn enqueue<'a>(
+    m: &'a Mission,
+    plan: &Plan,
+    branch: &mut Branch<'a>,
+    state: &State,
+    prefix: Path,
+    row: usize,
+) {
+    let children = rules::pairs::<First, Second>(m, state, plan, prefix.len);
+    for i in (0..children.len()).rev() {
+        branch.pending.push(Edge {
+            parent: state.clone(),
+            prefix,
+            pair: children[i],
+            row,
+        });
+    }
+}
+
+fn record<'a>(
+    m: &Mission,
+    branch: &mut Branch<'a>,
+    scores: &mut [usize],
+    row: usize,
+    candidate: Candidate<'a>,
+) {
+    let outcome = candidate.outcome;
+    let grade = scoring::grade(m.cargo, m.limit, outcome);
+    scores[row] = scores[row].max(grade);
+    if !branch.rows.contains_key(&row) {
+        let empty: Row<'a> = BTreeMap::new();
+        branch.rows.insert(row, empty);
+    }
+    let leaves = branch.rows.get_mut(&row).unwrap();
+    // Different widths of a prefix can share its numeric code. The serial
+    // leaf number keeps both in the map, in DFS order.
+    leaves.insert(branch.leaves, candidate);
+    branch.leaves += 1;
+}
+
+#[authority()]
+fn advance<'a>(
+    m: &'a Mission,
+    branch: &mut Branch<'a>,
+    scores: &mut [usize],
+    plan: &Plan,
+    budget: usize,
+) {
+    for _ in 0..budget {
+        let edge = match branch.pending.pop() {
+            Some(item) => item,
+            None => break,
+        };
+        let orders = rules::orders(edge.pair);
+        let path = path::extend(edge.prefix, orders);
+        let turn = resolve(m, &edge.parent, orders);
+        branch.nodes += 1;
+        if path.len == plan.horizon || turn.next.status != LIVE {
+            let outcome = Outcome {
+                score: scoring::measure(&turn.next),
+                status: turn.next.status,
+                path,
+            };
+            let candidate = Candidate { outcome, last: edge.pair, mask: turn.accepted };
+            record(m, branch, scores, edge.row, candidate);
+        } else {
+            enqueue(m, plan, branch, &turn.next, path, edge.row);
+        }
+    }
+}
+
+#[authority()]
+fn explore<'a>(
+    m: &'a Mission,
+    start: &State,
+    first: &[Pair<'a>],
+    scores: &mut [usize],
+    plan: &Plan,
+    quota: usize,
+) -> Branch<'a> {
+    let mut branch = roots(start, first);
+    advance(m, &mut branch, scores, plan, quota);
+    branch
+}
+
+pub struct Search<'a> {
+    pub left: Branch<'a>,
+    pub right: Branch<'a>,
+    pub scores: Vec<usize>,
+    pub split: usize,
+    pub complete: bool,
+}
+
+pub fn search<'a>(m: &'a Mission, start: &State, plan: &Plan) -> Search<'a> {
+    let budget = plan.budget;
+    let first = rules::pairs::<First, Second>(m, start, plan, 0);
+    let split = first.len() / 2;
+    let mut scores = vec![0usize; first.len()];
+    let (lo, hi) = scores.split_at_mut(split);
+    let half = budget / 2;
+    let (mut left, mut right) = par {
+        explore(m, start, &first[..split], lo, plan, half),
+        explore(m, start, &first[split..], hi, plan, budget - half)
+    };
+    drop(first);
+    // An early terminal branch can release quota. At most one arm still
+    // has work if any quota remains. Never repeat a scored transition.
+    let spare = budget - left.nodes - right.nodes;
+    if spare > 0 {
+        if !left.pending.is_empty() {
+            advance(m, &mut left, lo, plan, spare);
+        } else if !right.pending.is_empty() {
+            advance(m, &mut right, hi, plan, spare);
+        }
+    }
+    let complete = left.pending.is_empty() && right.pending.is_empty();
+    Search { left, right, scores, split, complete }
+}

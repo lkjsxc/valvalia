@@ -1,0 +1,64 @@
+// A robot can commit to some positions on its command track while asking
+// for compatible orders from its partner. Each position is optional.
+use crate::fields::{arity, bad, number, Problem};
+use crate::model::Orders;
+use crate::tracks;
+
+pub const MAX_NODES: usize = 16384;
+const DEPTH: usize = 3;
+
+pub struct Plan {
+    pub horizon: usize,
+    pub budget: usize,
+    a: [Option<usize>; DEPTH],
+    b: [Option<usize>; DEPTH],
+}
+
+fn pattern(
+    words: &[&str],
+    field: usize,
+    horizon: usize,
+) -> Result<[Option<usize>; DEPTH], Problem> {
+    let mut slots: [Option<usize>; DEPTH] = [None; DEPTH];
+    if words.len() == 3 {
+        return Ok(slots);
+    }
+    let input = words[field].as_bytes();
+    if input.len() != horizon {
+        return Err(bad(words[0], field, "length"));
+    }
+    for i in 0..horizon {
+        if input[i] != b'?' {
+            slots[i] = Some(tracks::order(words[0], field, input[i])?);
+        }
+    }
+    Ok(slots)
+}
+
+pub fn parse(words: &[&str]) -> Result<Plan, Problem> {
+    if words.len() < 3 {
+        arity(words, 3)?;
+    }
+    if words.len() != 3 {
+        arity(words, 5)?;
+    }
+    let horizon = number(words, 1, DEPTH)?;
+    if horizon == 0 {
+        return Err(bad(words[0], 1, "depth"));
+    }
+    let budget = number(words, 2, MAX_NODES)?;
+    let a = pattern(words, 3, horizon)?;
+    let b = pattern(words, 4, horizon)?;
+    Ok(Plan { horizon, budget, a, b })
+}
+
+fn fits(slot: Option<usize>, order: usize) -> bool {
+    match slot {
+        Some(required) => order == required,
+        None => true,
+    }
+}
+
+pub fn allows(plan: &Plan, depth: usize, pair: Orders) -> bool {
+    fits(plan.a[depth], pair.a) && fits(plan.b[depth], pair.b)
+}
