@@ -185,3 +185,24 @@ counts and cutoffs at thread widths 1 and 2. A [passing control](fixtures/score.
 writes disjoint slices. Adding an indirect stdout write to its authority-free
 verifier must fail with E_AUTHORITY. Ordinary Rust or C type checking imposes
 no such host ceiling. The ceiling alone cannot establish the game rules.
+
+## Season packs
+
+Run the seven [practice tracks](fixtures/season.txt) with the [pack](fixtures/pack).
+
+```sh
+game=examples/programs/caverelay
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine interpreter --grant levels="$game/fixtures" --grant threads=1 --grant input --grant out < "$game/fixtures/season.txt"
+```
+
+The season reads one UTF-8 batch through EOF (32768 bytes maximum).
+`play ID trackA trackB` practices any level independently of progress.
+It returns the initial state, each T record and Q. The ReadDirectory
+grant supplies one UTF-8 file named `pack` (8192 bytes maximum).
+The first line is `relay1`. Follow with 1–16 lines of
+`ID name prerequisite objective budget M ...`. IDs are unique integers
+1–9999, names are 1–24 ASCII letters or digits. Zero means no prerequisite.
+Forward references work. Missing parents and cycles reject the whole pack.
+Objective is the number of loads to deliver and must match all starting ore.
+Budget is `-` or a positive replacement for the M limit up to that limit.
+Run the cumulative check above with `--through 5` to include pack replay.

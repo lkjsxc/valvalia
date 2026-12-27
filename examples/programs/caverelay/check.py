@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from oracle import Board
+from season_check import season
 from campaign_check import campaign
 from advice_check import advice
 from explain_check import explanations
@@ -29,15 +30,24 @@ def compiler(*argv, data=""):
     return proc.stdout
 
 
-def emit(root):
+def emit(root, entry='main.vva'):
     digest = hashlib.sha256(Path(COMPILER).read_bytes())
-    for source in sorted(root.glob("*.vva")):
+    digest.update(entry.encode())
+    # Both roots use flat sibling modules. Hash the complete transitive graph.
+    pending, seen = [root / entry], set()
+    while pending:
+        source = pending.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        pending.extend(root / (line[4:-1] + ".vva") for line in source.read_text().splitlines()
+                       if line.startswith("mod ") and line.endswith(";"))
         digest.update(source.name.encode() + b'\0' + source.read_bytes() + b'\0')
     path = TARGET / (digest.hexdigest() + ".vvair")
     if not path.exists():
         with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
             fresh = Path(tmp) / "main.vvair"
-            compiler("ir", root / "main.vva", "-o", fresh)
+            compiler("ir", root / entry, "-o", fresh)
             fresh.replace(path)
     return path
 
@@ -199,7 +209,7 @@ def tactics(ir, engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
@@ -215,6 +225,15 @@ def main():
     wrong_version(ir, args.engine)
     if args.through >= 4:
         tactics(ir, args.engine)
+    if args.through >= 5:
+        season_ir = emit(HERE, "season.vva")
+
+        def invoke(root, commands, width=1):
+            return compiler("run", season_ir, "--engine", args.engine, "--grant", "input",
+                            "--grant", "out", "--grant", f"threads={width}",
+                            "--grant", f"levels={root}", data="\n".join(commands) + "\n").splitlines()
+
+        season(args.through, TARGET, invoke)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
           batch.turns, "ticks including 300 strip cases")
 
