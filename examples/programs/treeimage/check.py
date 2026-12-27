@@ -1921,10 +1921,46 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 35
 
 
+    def stage36(self):
+        src, model = self.pack({"a": b"pin"})
+        witness, model = self.edit(src, model, "snapshot fixed")
+        changed, later = self.edit(witness, model, "drop fixed")
+        changed_raw = (changed / IMAGE).read_bytes()
+        self.request(witness, changed, "rescue 2 0", b"error pins-changed 3 0\n")
+        assert (changed / IMAGE).read_bytes() == changed_raw
+        self.verify_roots(changed, later)
+        wire = Wire((witness / IMAGE).read_bytes(), model)
+        store = self.damage(wire, wire.base, b"?", False)
+        self.request(witness, store, "rescue 2 0", b"ok 3\n")
+        model.edit([])
+        for root in model.roots.values():
+            root.pages[1][0] = 1
+        self.verify_roots(store, model)
+        for mistake in ("plan.destination = slot;",
+                        "let forged = crate::rescue::Plan { destination: slot, pins: Vec::new() };"):
+            scratch = self.folder()
+            for path in HERE.glob("*.vva"):
+                shutil.copyfile(path, scratch / path.name)
+            publisher = scratch / "update.vva"
+            source = publisher.read_text()
+            marker = "        let current = decode::prefix(&bad)?;"
+            assert source.count(marker) == 1
+            line = source[:source.index(marker)].count("\n") + 1
+            publisher.write_text(source.replace(marker, "        " + mistake + "\n" + marker))
+            trial = subprocess.run([COMPILER, "check", scratch / "main.vva"],
+                                   capture_output=True, timeout=90)
+            report = trial.stdout + trial.stderr
+            print(self.engine, report[:350], flush=True)
+            assert trial.returncode and f"update.vva:{line}:".encode() in report
+            assert b"E_SEAL only the defining unit" in report and b"rescue::Plan" in report
+            self.results += 1
+        self.completed = 36
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

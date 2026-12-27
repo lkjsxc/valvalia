@@ -26,8 +26,30 @@ impl From<RepairError> for Error {
 
 // The source was verified before planning. Publication separately
 // compares the entire destination outside the single damaged page.
-pub fn plan(catalog: &Catalog, expected: usize) -> Result<usize, RepairError> {
-    sibling::generation(catalog, expected)?;
-    let slot = ownership::spare(catalog)?;
-    Ok(slot)
+pub sealed struct Plan {
+    pub destination: usize,
+    pub pins: Vec<(String, usize)>,
+}
+
+fn pins(catalog: &Catalog) -> Vec<(String, usize)> {
+    let mut names = Vec::new();
+    for root in &catalog.roots[1..] {
+        names.push((root.label.clone(), root.generation));
+    }
+    names
+}
+
+impl Plan {
+    pub fn validate(catalog: &Catalog, expected: usize) -> Result<Self, RepairError> {
+        sibling::generation(catalog, expected)?;
+        let destination = ownership::spare(catalog)?;
+        Ok(Self { destination, pins: pins(catalog) })
+    }
+
+    pub fn destination(&self, current: &Catalog) -> Result<usize, Error> {
+        if pins(current) != self.pins {
+            return Err(error("pins-changed", current.generation));
+        }
+        Ok(self.destination)
+    }
 }
