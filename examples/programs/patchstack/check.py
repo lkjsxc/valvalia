@@ -1498,10 +1498,68 @@ class Test:
         model.reopened()
 
 
+    def stage21(self):
+        import recovery
+        import threading
+
+        def token(branch, tree):
+            return hashlib.sha256(f"lease {branch} 0\n".encode() + archive(tree)).digest()
+
+        def race(names):
+            gate = threading.Barrier(2, timeout=15)
+            def writer(key):
+                gate.wait()
+                return self.once(requests[key])
+            with ThreadPoolExecutor(2) as workers:
+                replies = list(workers.map(writer, names))
+            for i, answer in enumerate(replies):
+                if answer == b"error busy 0\n":
+                    replies[i] = self.once(requests[names[i]])
+            self.count += 2
+            return replies
+
+        root = {"k": b"base"}
+        for scenario in ("same", "independent", "duplicate", "death"):
+            model = Oracle(self, root)
+            model.fork("branch", "side")
+            requests = {}
+            branches = {"a": "main", "b": "side" if scenario == "independent" else "main"}
+            patches = {name: record("create", name) for name in branches}
+            for key, branch in branches.items():
+                proof = token(branch, root)
+                self.expect(f"lease {branch}\n".encode(), b"lease 0\n" + proof)
+                requests[key] = f"guarded {branch} 0 {key}\n".encode() + proof + patches[key]
+            before = walk(self.store)
+            self.expect(b"guarded main 0 x\n" + token("main", {"k": b"Base"}) + patches["a"],
+                        b"error review-token 0\n")
+            self.expect(b"guarded main 0 x\n" + token("side", root) + patches["a"],
+                        b"error review-token 0\n")
+            assert before == walk(self.store)
+            self.close()
+            if scenario == "death":
+                cuts = self.root / "cuts"
+                original = self.ir
+                self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+                recovery.interrupt(self, "durable", requests["a"])
+                self.ir = original
+            keys = ["a", "a" if scenario == "duplicate" else "b"]
+            results = race(keys)
+            expected = (b"written 2\n" if scenario == "independent" else
+                        b"written 1\n" if scenario == "duplicate" else b"error stale 1\n")
+            assert sorted(results) == sorted([b"written 1\n", expected]), results
+            if scenario == "death":
+                assert results[0] == b"written 1\n"
+            for key, reply in sorted(zip(keys, results), key=lambda pair: pair[1]):
+                if reply.startswith(b"written") and key not in model.actions:
+                    model.derived(key, branches[key], requests[key], root | {key: b""}, patches[key])
+            model.reopened()
+            model.verify()
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 21), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 22), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

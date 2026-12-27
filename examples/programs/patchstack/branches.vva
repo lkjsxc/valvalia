@@ -31,7 +31,7 @@ pub fn retry(history: &History, id: &str, request: &[u8])
 }
 
 pub fn mutation(name: &str) -> bool {
-    name == "merge" || name == "resolve" || name == "apply" || name == "commit" || name == "pick" || name == "revert" || name == "fork"
+    name == "merge" || name == "resolve" || name == "apply" || name == "commit" || name == "guarded" || name == "pick" || name == "revert" || name == "fork"
 }
 
 fn fork(history: &mut History, parent: usize, name: &str) -> Result<(), Fault> {
@@ -57,6 +57,13 @@ fn produce(history: &History, head: &[String], parent: usize, request: &[u8], po
         crate::merge::resolve(plan, &history.revisions[parent].files, &request[pos..])?
     } else if head[0] == "apply" {
         crate::unified::parse(&history.revisions[parent].files, &request[pos..])?
+    } else if head[0] == "guarded" {
+        let mut offset = pos;
+        let token = crate::wire::take(request, &mut offset, 32)?;
+        if token != lease(history, &head[1], parent).as_slice() {
+            return Err(at("review-token", parent));
+        }
+        edit::parse(request, offset)?
     } else if head[0] == "commit" {
         edit::parse(request, pos)?
     } else {
@@ -95,7 +102,7 @@ pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
     if retry(history, &head[3], request)?.is_some() {
         return Err(at("duplicate", 0));
     }
-    if head[0] == "commit" || head[0] == "apply" {
+    if head[0] == "commit" || head[0] == "guarded" || head[0] == "apply" {
         if head.len() != 4 {
             return Err(at("command", 0));
         }
@@ -133,4 +140,13 @@ pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
         result,
     });
     Ok(())
+}
+
+// A review names one branch, its revision number and the complete archive.
+// Work on another branch does not invalidate it.
+pub fn lease(history: &History, branch: &str, parent: usize) -> [u8; 32] {
+    let view = crate::revision::Table { files: &history.revisions[parent].files };
+    let mut bytes = format!("lease {branch} {parent}\n").into_bytes();
+    bytes.extend_from_slice(&crate::export::listing(&view, true));
+    std::sha256::digest(&bytes)
 }

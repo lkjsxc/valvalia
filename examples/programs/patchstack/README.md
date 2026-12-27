@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 20
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 21
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -341,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–20 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–21 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -449,3 +449,14 @@ zero via `parts-next`. An unexpected offset, changed digest, stale base
 or incomplete installation leaves history untouched. One pending transfer,
 1 MiB maximum delta. The sender rebuilds the delta per request and the
 receiver rewrites its prefix. Only the transport is incremental.
+
+### Publish a reviewed edit
+
+`lease BRANCH` returns `lease TIP` and 32 bytes of SHA-256 over
+`lease BRANCH TIP` with LF followed by the complete tip archive.
+`guarded BRANCH TIP ID` takes those 32 bytes then an ordinary batch.
+A new ID must match the tip and review token. An identical receipt still
+wins on retry. Independent branches may advance between review and commit.
+The digest checks file state, branch and revision number, without proving
+repository identity or approval by a person. Stage 21 checks both legal
+writer orders, a repeated ID and a lost reply after directory sync.

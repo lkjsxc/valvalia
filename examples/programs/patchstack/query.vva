@@ -64,6 +64,12 @@ pub fn answer(history: &History, words: &[String]) -> Result<Vec<u8>, Fault> {
     if words.len() == 3 && words[0] == "since" {
         return graph::since(history, &words[1], &words[2]);
     }
+    if words.len() == 2 && words[0] == "lease" {
+        let tip = branches::tip(history, &words[1])?;
+        let mut out = format!("lease {tip}\n").into_bytes();
+        out.extend_from_slice(&branches::lease(history, &words[1], tip));
+        return Ok(out);
+    }
     if words.len() == 2 && words[0] == "tip" {
         return Ok(format!("tip {}\n", branches::tip(history, &words[1])?).into_bytes());
     }
