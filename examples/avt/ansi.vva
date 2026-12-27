@@ -1,0 +1,468 @@
+// Translated and adapted from asciinema avt src/ansi.rs and src/ansi/dcs.rs
+// (Apache-2.0, see LICENSE). Based on Paul Williams' ANSI parser
+// https://www.vt100.net/emu/dec_ansi_parser
+// Emit decoded operations into the trace as they arrive. Only print runs borrow input.
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Ground, Escape, EscapeIntermediate,
+    CsiEntry, CsiParam, CsiIntermediate, CsiIgnore,
+    DcsEntry, DcsParam, DcsIntermediate, DcsPassthrough, DcsIgnore,
+    OscString, SosPmApcString,
+}
+use State::*;
+
+#[derive(Clone, Copy)]
+struct Param { parts: [u32; 6], last: usize }
+
+fn empty() -> Param { Param { parts: [0; 6], last: 0 } }
+
+pub struct Parser {
+    state: State,
+    params: [Param; 32],
+    cur: usize,
+    intermediate: char,
+    payload: String,
+    capture: bool,
+}
+
+pub fn print_run(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let mut n = 0;
+    while n < bytes.len() {
+        let b = bytes[n];
+        // In valid UTF-8 the only multibyte controls are C2 80..9F.
+        if b < 32 || b == 127 || (b == 194 && bytes[n + 1] < 160) { break; }
+        n += 1;
+    }
+    &text[..n]
+}
+
+impl Parser {
+    pub fn new() -> Self {
+        Self { state: Ground, params: [empty(); 32], cur: 0, intermediate: '\0',
+               payload: String::new(), capture: false }
+    }
+
+    pub fn feed(&mut self, text: &str, trace: &mut String) {
+        let mut at = 0;
+        while at < text.len() {
+            if self.state == Ground {
+                let run = print_run(&text[at..]);
+                if !run.is_empty() {
+                    trace.push_str("Print ");
+                    trace.push_str(run);
+                    trace.push('\n');
+                    at += run.len();
+                    continue;
+                }
+            }
+            let ch = text[at..].chars().next().unwrap();
+            self.advance(ch, trace);
+            at += ch.len_utf8();
+        }
+    }
+
+    fn enter(&mut self, state: State) {
+        self.state = state;
+        self.intermediate = '\0';
+        for i in 0..self.cur + 1 { self.params[i] = empty(); }
+        self.cur = 0;
+    }
+
+    fn param(&mut self, ch: char, dcs: bool) {
+        if ch == ';' {
+            self.cur = (self.cur + 1).min(31);
+            return;
+        }
+        let p = &mut self.params[self.cur];
+        if ch == ':' {
+            p.last = (p.last + 1).min(5);
+            return;
+        }
+        let value = p.parts[p.last] * 10 + (ch as u32 - 48);
+        if dcs && value > 65535 {
+            self.state = DcsIgnore;
+        } else {
+            p.parts[p.last] = value & 65535;
+        }
+    }
+
+    // A dump is a sequence that recreates the pending operation on a fresh parser.
+    pub fn dump(&self) -> String {
+        let mut s = String::new();
+        match self.state {
+            Ground => {}
+            Escape => s.push('\x1b'),
+            EscapeIntermediate => { s.push('\x1b'); s.push(self.intermediate); }
+            CsiEntry => s.push('\u{9b}'),
+            CsiIgnore => s.push_str("\u{9b}:"),
+            CsiIntermediate => { s.push('\u{9b}'); s.push(self.intermediate); }
+            DcsEntry => s.push('\u{90}'),
+            DcsIgnore => s.push_str("\u{90}:"),
+            CsiParam | DcsParam | DcsIntermediate => {
+                s.push(if self.state == CsiParam { '\u{9b}' } else { '\u{90}' });
+                if self.state != DcsIntermediate && self.intermediate != '\0' {
+                    s.push(self.intermediate);
+                }
+                for i in 0..self.cur + 1 {
+                    if i > 0 { s.push(';'); }
+                    let p = self.params[i];
+                    for j in 0..p.last + 1 {
+                        if j > 0 { s.push(':'); }
+                        s.push_str(&p.parts[j].to_string());
+                    }
+                }
+                if self.state == DcsIntermediate { s.push(self.intermediate); }
+            }
+            DcsPassthrough => {
+                if self.capture {
+                    s.push_str("\u{90}1$t");
+                    s.push_str(&self.payload);
+                } else { s.push_str("\u{90}@"); }
+            }
+            OscString => { s.push('\u{9d}'); s.push_str(&self.payload); }
+            SosPmApcString => s.push('\u{98}'),
+        }
+        s
+    }
+
+    fn advance(&mut self, ch: char, trace: &mut String) {
+        let state = self.state;
+        let cancel = ch == '\x18' || ch == '\x1a';
+        let c1 = ch >= '\u{80}' && ch <= '\u{9f}';
+        let finish = ch == '\x1b' || ch == '\u{9c}';
+
+        // DCS handles data before the common control transitions. A cancelling
+        // C1 control must still start its own sequence below.
+        if state == DcsPassthrough {
+            if finish && self.capture { cursor_report(&self.payload, trace); }
+            if !finish && !cancel && !c1 {
+                if ch != '\x7f' && self.capture {
+                    if ch.is_ascii() && self.payload.len() < 128 {
+                        self.payload.push(ch);
+                    } else { self.capture = false; }
+                }
+                return;
+            }
+            self.capture = false;
+        }
+        if state == OscString && (finish || ch == '\x07') {
+            osc(&self.payload, trace);
+            if ch == '\x07' { self.state = Ground; return; }
+        }
+
+        if finish || cancel || c1 {
+            match ch {
+                '\x1b' => self.enter(Escape),
+                '\u{90}' => self.enter(DcsEntry),
+                '\u{9b}' => self.enter(CsiEntry),
+                '\u{9d}' => { self.state = OscString; self.payload.clear(); }
+                '\u{98}' | '\u{9e}' | '\u{9f}' => self.state = SosPmApcString,
+                _ => { self.state = Ground; execute(ch, trace); }
+            }
+            return;
+        }
+        let csi = matches!(state, CsiEntry | CsiParam | CsiIntermediate | CsiIgnore);
+        let escape = state == Escape || state == EscapeIntermediate;
+        if ch < ' ' {
+            if state == Ground || csi || escape { execute(ch, trace); }
+            return;
+        }
+        if state == OscString {
+            if self.payload.len() + ch.len_utf8() <= 1024 { self.payload.push(ch); }
+            return;
+        }
+        if ch == '\x7f' || state == DcsIgnore || state == SosPmApcString { return; }
+
+        if escape {
+            if ch < '0' {
+                self.state = EscapeIntermediate;
+                self.intermediate = ch;
+            } else if state == EscapeIntermediate {
+                self.state = Ground;
+                esc(self.intermediate, ch, trace);
+            } else {
+                match ch {
+                    '[' => self.enter(CsiEntry),
+                    'P' => self.enter(DcsEntry),
+                    ']' => { self.state = OscString; self.payload.clear(); }
+                    'X' | '^' | '_' | 'k' => self.state = SosPmApcString,
+                    _ => { self.state = Ground; esc('\0', ch, trace); }
+                }
+            }
+            return;
+        }
+        // CSI and DCS use the same parameter slots but disagree on malformed
+        // headers, colon subparameters and the lifetime of ignored payloads.
+        if state == CsiIgnore {
+            if ch >= '@' { self.state = Ground; }
+        } else if ch >= '@' {
+            if csi {
+                self.state = Ground;
+                self.csi(ch, trace);
+            } else {
+                self.state = DcsPassthrough;
+                self.payload.clear();
+                self.capture = ch == 't' && self.intermediate == '$'
+                    && self.cur == 0 && self.params[0].parts[0] == 1;
+            }
+        } else if ch < '0' {
+            if !csi && self.intermediate != '\0' {
+                self.state = DcsIgnore;
+            } else {
+                self.state = if csi { CsiIntermediate } else { DcsIntermediate };
+                self.intermediate = ch;
+            }
+        } else if state == DcsIntermediate || state == CsiIntermediate {
+            self.state = if csi { CsiIgnore } else { DcsIgnore };
+        } else if ch >= '<' {
+            if state == CsiEntry || state == DcsEntry {
+                self.state = if csi { CsiParam } else { DcsParam };
+                self.intermediate = ch;
+            } else {
+                self.state = if csi { CsiIgnore } else { DcsIgnore };
+            }
+        } else if ch == ':' && state != CsiParam {
+            self.state = if csi { CsiIgnore } else { DcsIgnore };
+        } else {
+            self.state = if csi { CsiParam } else { DcsParam };
+            self.param(ch, !csi);
+        }
+    }
+}
+
+fn execute(ch: char, trace: &mut String) {
+    trace.push_str(match ch {
+        '\x08' => "Bs\n",
+        '\t' => "Ht\n",
+        '\n' | '\x0b' | '\x0c' | '\u{84}' => "Lf\n",
+        '\r' => "Cr\n",
+        '\x0e' => "So\n",
+        '\x0f' => "Si\n",
+        '\u{85}' => "Nel\n",
+        '\u{88}' => "Hts\n",
+        '\u{8d}' => "Ri\n",
+        _ => "",
+    });
+}
+
+fn esc(prefix: char, ch: char, trace: &mut String) {
+    trace.push_str(match (prefix, ch) {
+        ('\0', '7') => "Decsc\n",
+        ('\0', '8') => "Decrc\n",
+        ('\0', 'c') => "Ris\n",
+        ('\0', 'D') => "Lf\n",
+        ('\0', 'E') => "Nel\n",
+        ('\0', 'H') => "Hts\n",
+        ('\0', 'M') => "Ri\n",
+        ('#', '8') => "Decaln\n",
+        ('(', '0') => "Gzd4(Drawing)\n",
+        ('(', _) => "Gzd4(Ascii)\n",
+        (')', '0') => "G1d4(Drawing)\n",
+        (')', _) => "G1d4(Ascii)\n",
+        _ => "",
+    });
+}
+
+fn decimal(text: &str) -> Option<u16> {
+    if text.is_empty() { return None; }
+    for b in text.bytes() {
+        if !b.is_ascii_digit() { return None; }
+    }
+    text.parse::<u16>().ok()
+}
+
+fn osc(payload: &str, trace: &mut String) {
+    let mut fields = payload.split(';');
+    if fields.next() != Some("133") { return; }
+    match fields.next() {
+        Some("A") => trace.push_str("Osc PromptStart\n"),
+        Some("B") => trace.push_str("Osc CommandStart\n"),
+        Some("C") => trace.push_str("Osc CommandExecuted\n"),
+        Some("D") => {
+            let status = decimal(fields.next().unwrap_or(""));
+            trace.push_str("Osc CommandFinished { exit_status: ");
+            match status {
+                Some(n) if n <= 255 => trace.push_str(&format!("Some({})", n)),
+                _ => trace.push_str("None"),
+            }
+            trace.push_str(" }\n");
+        }
+        _ => {}
+    }
+}
+
+fn cursor_report(payload: &str, trace: &mut String) {
+    let Some((row, rest)) = payload.split_once(';') else { return; };
+    let Some((col, rest)) = rest.split_once(';') else { return; };
+    let Some(row) = decimal(row) else { return; };
+    let Some(col) = decimal(col) else { return; };
+    let Some(rest) = rest.strip_prefix("1;@;@;") else { return; };
+    let Some(flags) = rest.strip_suffix(";0;2;@;BBBB") else { return; };
+    let (origin, wrap) = match flags {
+        "@" => (false, false),
+        "A" => (true, false),
+        "H" => (false, true),
+        "I" => (true, true),
+        _ => return,
+    };
+    trace.push_str(&format!("Decrsps {} {} {} {}\n", row, col, origin, wrap));
+}
+
+impl Parser {
+    fn csi(&self, ch: char, trace: &mut String) {
+        let a = self.params[0].parts[0];
+        let b = self.params[1].parts[0];
+        let ps = &self.params[..self.cur + 1];
+        if self.intermediate == '?' {
+            match ch {
+                'W' if self.cur == 0 && a == 5 && self.params[0].last == 0 =>
+                    trace.push_str("Decst8c\n"),
+                'h' | 'l' => modes(ps, true, ch == 'h', trace),
+                _ => {}
+            }
+            return;
+        }
+        if self.intermediate != '\0' {
+            if self.intermediate == '!' && ch == 'p' { trace.push_str("Decstr\n"); }
+            return;
+        }
+
+        let counted = match ch {
+            '@' => "Ich", 'A' => "Cuu", 'B' => "Cud", 'C' | 'a' => "Cuf",
+            'D' => "Cub", 'E' => "Cnl", 'F' => "Cpl", 'G' | '\x60' => "Cha",
+            'I' => "Cht", 'L' => "Il", 'M' => "Dl", 'P' => "Dch", 'S' => "Su",
+            'T' => "Sd", 'X' => "Ech", 'Z' => "Cbt", 'b' => "Rep",
+            'd' => "Vpa", 'e' => "Vpr", _ => "",
+        };
+        if !counted.is_empty() {
+            trace.push_str(&format!("{}({})\n", counted, a));
+            return;
+        }
+        match ch {
+            'H' | 'f' => trace.push_str(&format!("Cup({}, {})\n", a, b)),
+            'r' => trace.push_str(&format!("Decstbm({}, {})\n", a, b)),
+            't' if a == 8 => {
+                let cols = self.params[2].parts[0];
+                trace.push_str(&format!("Xtwinops(Resize({}, {}))\n", cols, b));
+            }
+            's' => trace.push_str("Scosc\n"),
+            'u' => trace.push_str("Scorc\n"),
+            'h' | 'l' => modes(ps, false, ch == 'h', trace),
+            'm' => sgr(ps, trace),
+            'J' => trace.push_str(match a {
+                0 => "Ed(Below)\n", 1 => "Ed(Above)\n", 2 => "Ed(All)\n",
+                3 => "Ed(SavedLines)\n", 22 => "Ed(ScrollAll)\n", _ => "",
+            }),
+            'K' => trace.push_str(match a {
+                0 => "El(ToRight)\n", 1 => "El(ToLeft)\n", 2 => "El(All)\n", _ => "",
+            }),
+            'W' => trace.push_str(match a {
+                0 => "Ctc(Set)\n", 2 => "Ctc(ClearCurrentColumn)\n",
+                5 => "Ctc(ClearAll)\n", _ => "",
+            }),
+            'g' => trace.push_str(match a {
+                0 => "Tbc(CurrentColumn)\n", 3 => "Tbc(All)\n", _ => "",
+            }),
+            _ => {}
+        }
+    }
+}
+
+fn modes(ps: &[Param], dec: bool, set: bool, trace: &mut String) {
+    trace.push_str(match (dec, set) {
+        (true, true) => "Decset [", (true, false) => "Decrst [",
+        (false, true) => "Sm [", (false, false) => "Rm [",
+    });
+    let mut first = true;
+    for p in ps {
+        let name = match (dec, p.parts[0]) {
+            (false, 4) => "Insert", (false, 20) => "NewLine",
+            (true, 1) => "CursorKeys", (true, 6) => "Origin",
+            (true, 7) => "AutoWrap", (true, 25) => "TextCursorEnable",
+            (true, 47) | (true, 1047) => "AltScreenBuffer",
+            (true, 1048) => "SaveCursor", (true, 1049) => "SaveCursorAltScreenBuffer",
+            (true, 2004) => "BracketedPaste", _ => continue,
+        };
+        if !first { trace.push_str(", "); }
+        trace.push_str(name);
+        first = false;
+    }
+    trace.push_str("]\n");
+}
+
+fn indexed(n: u32) -> String { format!("Indexed({})", n & 255) }
+
+fn rgb(r: u32, g: u32, b: u32) -> String {
+    format!("RGB(Rgb {{ r: {}, g: {}, b: {} }})", r & 255, g & 255, b & 255)
+}
+
+// Return the decoded color and the number of semicolon parameters consumed.
+// Incomplete 38;2 and 48;5 forms consume the selector but leave any tail.
+fn color(ps: &[Param]) -> (String, usize) {
+    let p = ps[0];
+    let n = p.parts[0];
+    if n != 38 && n != 48 {
+        if p.last == 0 {
+            if (30..=37).contains(&n) { return (indexed(n - 30), 1); }
+            if (40..=47).contains(&n) { return (indexed(n - 40), 1); }
+            if (90..=97).contains(&n) { return (indexed(n - 82), 1); }
+            if (100..=107).contains(&n) { return (indexed(n - 92), 1); }
+        }
+        return (String::new(), 1);
+    }
+    if p.last > 0 {
+        if p.parts[1] == 5 && p.last == 2 { return (indexed(p.parts[2]), 1); }
+        if p.parts[1] == 2 && (p.last == 4 || p.last == 5) {
+            let k = p.last;
+            return (rgb(p.parts[k - 2], p.parts[k - 1], p.parts[k]), 1);
+        }
+    } else if ps.len() > 1 && ps[1].last == 0 {
+        let kind = ps[1].parts[0];
+        if kind == 2 || kind == 5 {
+            if kind == 2 && ps.len() >= 5 {
+                return (rgb(ps[2].parts[0], ps[3].parts[0], ps[4].parts[0]), 5);
+            }
+            if kind == 5 && ps.len() >= 3 { return (indexed(ps[2].parts[0]), 3); }
+            return (String::new(), 2);
+        }
+    }
+    (String::new(), 1)
+}
+
+fn sgr(ps: &[Param], trace: &mut String) {
+    trace.push_str("Sgr [");
+    let mut i = 0;
+    let mut first = true;
+    while i < ps.len() {
+        let p = ps[i];
+        let n = p.parts[0];
+        let simple = if p.last == 0 {
+            match n {
+                0 => "Reset", 1 => "SetBoldIntensity", 2 => "SetFaintIntensity",
+                3 => "SetItalic", 4 => "SetUnderline", 5 => "SetBlink",
+                7 => "SetInverse", 9 => "SetStrikethrough", 21 | 22 => "ResetIntensity",
+                23 => "ResetItalic", 24 => "ResetUnderline", 25 => "ResetBlink",
+                27 => "ResetInverse", 29 => "ResetStrikethrough",
+                39 => "ResetForegroundColor", 49 => "ResetBackgroundColor", _ => "",
+            }
+        } else { "" };
+        if !simple.is_empty() {
+            if !first { trace.push_str(", "); }
+            trace.push_str(simple);
+            i += 1;
+        } else {
+            let (value, count) = color(&ps[i..]);
+            i += count;
+            if value.is_empty() { continue; }
+            if !first { trace.push_str(", "); }
+            if n <= 38 || (90 <= n && n <= 97) {
+                trace.push_str("SetForegroundColor(");
+            } else { trace.push_str("SetBackgroundColor("); }
+            trace.push_str(&value);
+            trace.push(')');
+        }
+        first = false;
+    }
+    trace.push_str("]\n");
+}
