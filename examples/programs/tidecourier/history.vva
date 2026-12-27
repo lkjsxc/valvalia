@@ -1,0 +1,34 @@
+use crate::board::Board;
+use crate::rules::{self, Action, State};
+
+pub struct Game {
+    pub now: State,
+    past: Vec<State>,
+}
+
+impl Game {
+    pub fn new(board: &Board) -> Game {
+        Game { now: rules::initial(board), past: Vec::new() }
+    }
+
+    pub fn play(&mut self, board: &Board, action: Action) -> bool {
+        match rules::step(board, self.now, action) {
+            Some(next) => {
+                self.past.push(self.now);
+                self.now = next;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn undo(&mut self) -> bool {
+        match self.past.pop() {
+            Some(previous) => {
+                self.now = previous;
+                true
+            }
+            None => false,
+        }
+    }
+}

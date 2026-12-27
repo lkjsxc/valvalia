@@ -1,0 +1,90 @@
+use crate::board::Board;
+
+// Zero denotes empty hands. Other hand values are one-based parcel slots.
+// Any parcel neither delivered nor in hand is still on its original tile.
+#[derive(Clone, Copy)]
+pub struct State {
+    pub row: usize,
+    pub col: usize,
+    pub tick: usize,
+    pub hand: usize,
+    pub delivered: usize,
+}
+
+pub fn initial(board: &Board) -> State {
+    State {
+        row: board.start.0,
+        col: board.start.1,
+        tick: 0,
+        hand: 0,
+        delivered: 0,
+    }
+}
+
+pub fn bit(slot: usize) -> usize {
+    1usize << (slot - 1)
+}
+
+impl State {
+    pub fn won(&self, board: &Board) -> bool {
+        self.delivered == board.all()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    North,
+    East,
+    South,
+    West,
+    Wait,
+}
+
+impl Action {
+    pub fn symbol(self) -> char {
+        match self {
+            Action::North => 'N',
+            Action::East => 'E',
+            Action::South => 'S',
+            Action::West => 'W',
+            Action::Wait => 'T',
+        }
+    }
+}
+
+// This is the single transition relation for replay and graph exploration.
+pub fn step(board: &Board, mut state: State, action: Action) -> Option<State> {
+    if state.won(board) {
+        return None;
+    }
+    match action {
+        Action::North if state.row > 0 => state.row -= 1,
+        Action::East if state.col + 1 < board.cols => state.col += 1,
+        Action::South if state.row + 1 < board.rows => state.row += 1,
+        Action::West if state.col > 0 => state.col -= 1,
+        Action::Wait => {}
+        _ => return None,
+    }
+    state.tick += 1;
+    let tile = board.grid[state.row][state.col];
+    match tile {
+        b'#' => return None,
+        b'0'..=b'2' => {
+            if state.tick % 3 != (tile - b'0') as usize {
+                return None;
+            }
+        }
+        b'D' if state.hand != 0 => {
+            state.delivered |= bit(state.hand);
+            state.hand = 0;
+        }
+        b'a'..=b'z' if state.hand == 0 => {
+            let slot = board.slot(tile);
+            if state.delivered & bit(slot) == 0 {
+                state.hand = slot;
+            }
+        }
+        _ => {}
+    }
+    Some(state)
+}
