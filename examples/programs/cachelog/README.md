@@ -612,3 +612,13 @@ emits three RESP bulks, the key, the operand (empty for DEL or INCR),
 and null until the last step returns the full ticket. Inspect the ticket
 for opcodes. This is a structural decoder. It does not establish durability
 or replay the operations. Trailing data or truncation fails before output.
+
+## Check a proposed replacement
+
+[candidate.vva](candidate.vva) requires a read-only follower root with
+stable stream binding, input, out and status. Send one RESP bulk holding
+a CLS image (whole wire input bounded by MAX_SNAPSHOT). It prints the
+durable and proposed IDs or the old ID and a refusal. Truncation, malformed
+RESP, incompatible stream, bad checksum and regression remain distinct.
+It never installs the candidate. Recheck against the latest cut before
+switching. Checkpoint 34 compares all root bytes on each path.

@@ -907,6 +907,11 @@ def paused(suite):
     exercise(suite)
 
 
+def preflight(suite):
+    from preflight import preflight as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -942,6 +947,7 @@ CASES = [
     "batches pages",  # 31
     "closure",  # 32
     "iterator",  # 33
+    "errors",  # 34
 ]
 
 
@@ -1000,6 +1006,7 @@ STAGES = [
     shared,
     watchers,
     paused,
+    preflight,
 ]
 
 

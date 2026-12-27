@@ -11,7 +11,7 @@ use crate::source::span;
 use crate::storage::Storage;
 
 pub const WINDOW: usize = 32;
-const LIMIT: usize = 13 + MAX_SNAPSHOT + WINDOW * MAX_FRAME;
+pub const LIMIT: usize = 13 + MAX_SNAPSHOT + WINDOW * MAX_FRAME;
 
 pub struct Replica {
     pub table: Table,
@@ -78,7 +78,7 @@ fn history(bytes: &[u8], count: usize, cursor: u64) -> Result<Vec<Record>, Failu
     Ok(records)
 }
 
-fn parse(bytes: &[u8], stream: u64) -> Result<Replica, Failure> {
+pub fn parse(bytes: &[u8], stream: u64) -> Result<Replica, Failure> {
     if bytes.len() < 13 || &bytes[..4] != b"CLF\x01" {
         return Err(invalid("replica", 0));
     }
