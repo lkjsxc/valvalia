@@ -1,0 +1,28 @@
+// expect: value 0
+// witness: {}
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Key(usize, usize);
+impl PartialEq for Key { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+impl Eq for Key {}
+impl Ord for Key { fn cmp(&self, other: &Self) -> Ordering { self.0.cmp(&other.0) } }
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
+}
+
+pub fn probe() -> i32 {
+    let set = BTreeSet::from([Key(4, 8), Key(7, 3), Key(4, 2)]);
+    if set.len() != 2 || set.first().unwrap().1 != 2 { return 1; }
+    let mut collected: BTreeSet<Key> = vec![Key(4, 8), Key(4, 2)].into_iter().collect();
+    if collected.first().unwrap().1 != 2 { return 2; }
+    collected.extend([Key(4, 9)]);
+    if collected.first().unwrap().1 != 2 { return 3; }
+
+    let map = BTreeMap::from([(Key(4, 8), 16usize), (Key(4, 2), 30)]);
+    if map.keys().next().unwrap().1 != 2 || map.get(&Key(4, 0)) != Some(&30) { return 4; }
+    let mut built: BTreeMap<Key, usize> = vec![(Key(4, 8), 16usize), (Key(4, 2), 30)].into_iter().collect();
+    if built.keys().next().unwrap().1 != 2 || built.insert(Key(4, 7), 42) != Some(30) { return 5; }
+    if built.keys().next().unwrap().1 != 2 || built.get(&Key(4, 0)) != Some(&42) { return 6; }
+    0
+}
