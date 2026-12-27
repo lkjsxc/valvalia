@@ -192,7 +192,9 @@ Run the seven [practice tracks](fixtures/season.txt) with the [pack](fixtures/pa
 
 ```sh
 game=examples/programs/caverelay
-nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine interpreter --grant levels="$game/fixtures" --grant threads=1 --grant input --grant out < "$game/fixtures/season.txt"
+mkdir -p target
+store=$(mktemp -d target/season.XXXXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine interpreter --grant store="$store" --grant levels="$game/fixtures" --grant threads=1 --grant input --grant out < "$game/fixtures/season.txt"
 ```
 
 The season reads one UTF-8 batch through EOF (32768 bytes maximum).
@@ -221,3 +223,27 @@ positions count. A pending queue limit (0–1024) or visited limit (0–4096)
 that prevents insertion gives `cut count` without an answer.
 The stage 6 check also substitutes a foreign arena at the generic
 [reconstruction call](route.vva) and expects E_BRAND.
+
+### Planning checkpoints
+
+Use a private, single-writer Directory as `store` separate from the pack.
+Replace `plan` by `pause` and append an expansion count (0–4096).
+If a live frontier remains there, `paused expanded visited` confirms
+atomic publication of `frontier`. Otherwise return the search result,
+leaving the file untouched. Repeat the original plan fields with
+`resume` to continue in a new process.
+
+```text
+pause 11 5 0 3 64 100 ?26 ?00 1
+resume 11 5 0 3 64 100 ?26 ?00
+```
+
+The file (at most 1 MiB) holds the queue head, frontier1 rule version,
+byte-counted pack, request fields, starting S, then parent indices,
+orders and S for every discovered node and the end count. Resume
+regenerates the consumed prefix in a fresh arena and compares every byte
+before using the rebuilt queue. This costs another prefix search and
+does not authenticate the writer. Each expansion uses two host-free
+`par` arms over borrowed intent rows and concatenates their results in
+order. The stage 7 check crosses thread widths 1 and 2 at three cuts.
+Width permits scheduling and says nothing about actual overlap.

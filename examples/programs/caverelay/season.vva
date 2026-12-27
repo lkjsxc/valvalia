@@ -1,3 +1,5 @@
+mod storage;
+mod checkpoint;
 mod planner;
 mod route;
 mod constraints;
@@ -38,9 +40,9 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
     Ok(text)
 }
 
-fn command(pack: &Pack, row: &[&str]) -> Result<String, Problem> {
+fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
     match row[0] {
-        "plan" => planner::command(pack, row),
+        "plan" | "pause" | "resume" => planner::command(pack, store, row),
         "play" => {
             arity(row, 4)?;
             let level = pack::find(pack, number(row, 1, 9999)?)?;
@@ -51,7 +53,7 @@ fn command(pack: &Pack, row: &[&str]) -> Result<String, Problem> {
     }
 }
 
-fn execute(pack: &Pack, input: &mut Stdin, out: &mut Stdout) -> Result<(), Problem> {
+fn execute(pack: &Pack, store: &mut Directory, input: &mut Stdin, out: &mut Stdout) -> Result<(), Problem> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
@@ -74,7 +76,7 @@ fn execute(pack: &Pack, input: &mut Stdin, out: &mut Stdout) -> Result<(), Probl
     for line in text.lines() {
         let row: Vec<&str> = line.split_whitespace().collect();
         if !row.is_empty() {
-            match command(pack, &row) {
+            match command(pack, store, &row) {
                 Ok(record) => out.write(record.as_bytes()),
                 Err(e) => out.write(format!("E {} {} {}", e.op, e.field, e.reason).as_bytes()),
             };
@@ -84,9 +86,9 @@ fn execute(pack: &Pack, input: &mut Stdin, out: &mut Stdout) -> Result<(), Probl
     Ok(())
 }
 
-pub fn main(mut levels: ReadDirectory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+pub fn main(mut store: Directory, mut levels: ReadDirectory, mut input: Stdin, mut out: Stdout, threads: Threads) {
     let result = match pack::load(&mut levels) {
-        Ok(pack) => execute(&pack, &mut input, &mut out),
+        Ok(pack) => execute(&pack, &mut store, &mut input, &mut out),
         Err(e) => Err(e),
     };
     if let Err(e) = result {

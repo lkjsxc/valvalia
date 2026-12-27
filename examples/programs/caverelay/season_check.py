@@ -77,3 +77,6 @@ def season(through, target, run):
         if through >= 6:
             from plan_check import plans
             plans(run, root)
+        if through >= 7:
+            from resume_check import interruptions
+            interruptions(run, root)

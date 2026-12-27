@@ -1,0 +1,49 @@
+use crate::fields::{bad, number, Problem};
+use crate::storage;
+
+pub struct Checkpoint {
+    pub at: usize,
+    pub restore: bool,
+    pub validated: bool,
+    pub saved: String,
+    pub journal: String,
+}
+
+pub fn plain() -> Checkpoint {
+    Checkpoint {
+        at: 4097, restore: false, validated: true,
+        saved: String::new(), journal: String::new(),
+    }
+}
+
+pub fn setup(root: &mut Directory, row: &[&str], identity: String) -> Result<Checkpoint, Problem> {
+    let mut point = plain();
+    point.journal = identity;
+    if row[0] == "pause" {
+        point.at = number(row, 9, 4096)?;
+    } else {
+        point.saved = storage::read(root, "frontier", 1048576)?;
+        let first = point.saved.lines().next().unwrap_or("");
+        let fields = ["resume", first];
+        point.at = number(&fields, 1, 4096)?;
+        point.restore = true;
+        point.validated = false;
+    }
+    Ok(point)
+}
+
+pub fn verify(point: &mut Checkpoint, head: usize, len: usize) -> Result<bool, Problem> {
+    if point.at != head {
+        return Ok(false);
+    }
+    let text = format!("{}\n{}end {}\n", head, point.journal, len);
+    if point.restore {
+        if point.saved != text {
+            return Err(bad("resume", 0, "mismatch"));
+        }
+        point.validated = true;
+        return Ok(false);
+    }
+    point.saved = text;
+    Ok(true)
+}

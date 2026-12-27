@@ -1,3 +1,4 @@
+use crate::{checkpoint, storage};
 use std::arena::Arena;
 use std::collections::BTreeSet;
 use crate::model::{Mission, Orders, State};
@@ -71,24 +72,44 @@ pub struct Child {
 }
 
 #[authority()]
-fn expand(m: &Mission, s: &State, req: &Request, depth: usize) -> Vec<Child> {
-    let left = rules::generate::<First>(m, s);
-    let right = rules::generate::<Second>(m, s);
+fn arm(m: &Mission, s: &State, rows: &[Vec<rules::Pair<'_>>]) -> Vec<Child> {
     let mut children = Vec::new();
-    for a in &left {
-        if fits(req.a[depth], a.order) {
-            for b in &right {
-                if fits(req.b[depth], b.order) {
-                    let pair = Orders { a: a.order, b: b.order };
-                    children.push(Child { pair, state: moves::resolve(m, s, pair).next });
-                }
-            }
+    for row in rows {
+        for intent in row.iter().copied() {
+            let pair = rules::orders(intent);
+            children.push(Child { pair, state: moves::resolve(m, s, pair).next });
         }
     }
     children
 }
 
-pub fn solve(m: &Mission, req: &Request) -> Result<String, Problem> {
+// Keep the tile witnesses alive through both halves of the expansion.
+fn expand(m: &Mission, s: &State, req: &Request, depth: usize) -> Vec<Child> {
+    let left = rules::generate::<First>(m, s);
+    let right = rules::generate::<Second>(m, s);
+    let mut rows = Vec::new();
+    let need = req.b[depth];
+    for a in &left {
+        if fits(req.a[depth], a.order) {
+            let mut row = Vec::new();
+            for b in right.iter().filter(|i| fits(need, i.order)).copied() {
+                row.push(rules::Pair { a: *a, b });
+            }
+            rows.push(row);
+        }
+    }
+    let mid = rows.len() / 2;
+    let (mut low, high) = par {
+        arm(m, s, &rows[..mid]),
+        arm(m, s, &rows[mid..])
+    };
+    for child in high {
+        low.push(child);
+    }
+    low
+}
+
+pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> Result<String, Problem> {
     let initial = playback::replay(m, &req.prefix, "plan", 2)?.state;
     if initial.status != objectives::LIVE {
         return Err(bad("plan", 2, "terminal"));
@@ -99,10 +120,16 @@ pub fn solve(m: &Mission, req: &Request) -> Result<String, Problem> {
     let mut nodes: Arena<Visit, Kind> = Arena::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut queue = Vec::new();
+    if point.at <= 4096 {
+        point.journal.push_str(&format!("root {}\n", records::state(&initial)));
+    }
     seen.insert(records::state(&initial));
     queue.push(nodes.insert(Visit { state: initial, via: None }));
     let mut head = 0;
     while head < queue.len() {
+        if checkpoint::verify(point, head, queue.len())? {
+            return Ok(format!("paused {} {}", head, queue.len()));
+        }
         let key = queue[head];
         head += 1;
         let parent = &nodes.get(&key).unwrap().state;
@@ -123,6 +150,10 @@ pub fn solve(m: &Mission, req: &Request) -> Result<String, Problem> {
                 if queue.len() == req.visited || queue.len() - head == req.frontier {
                     return Ok(format!("cut {}", queue.len()));
                 }
+                if head <= point.at && point.at <= 4096 {
+                    point.journal.push_str(&format!("via {} {} {} {}\n",
+                        head - 1, child.pair.a, child.pair.b, records::state(&child.state)));
+                }
                 let via = Some((key, child.pair));
                 queue.push(nodes.insert(Visit { state: child.state, via }));
             }
@@ -131,8 +162,27 @@ pub fn solve(m: &Mission, req: &Request) -> Result<String, Problem> {
     Ok(format!("none {}", queue.len()))
 }
 
-pub fn command(pack: &pack::Pack, row: &[&str]) -> Result<String, Problem> {
-    let req = parse(row)?;
+pub fn command(pack: &pack::Pack, root: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    let pause = row[0] == "pause";
+    arity(row, if pause { 10 } else { 9 })?;
+    let req = parse(&row[..9])?;
     let level = pack::find(pack, number(row, 1, 9999)?)?;
-    solve(&level.mission, &req)
+    let mut point = if row[0] == "plan" {
+        checkpoint::plain()
+    } else {
+        let mut identity = format!("frontier1 {}\n{}\nrequest", pack.source.len(), pack.source);
+        for word in &row[1..9] {
+            identity.push_str(&format!(" {}", word));
+        }
+        identity.push('\n');
+        checkpoint::setup(root, row, identity)?
+    };
+    let answer = solve(&level.mission, &req, &mut point)?;
+    if !point.validated {
+        return Err(bad("resume", 0, "mismatch"));
+    }
+    if pause && !point.saved.is_empty() {
+        storage::replace(root, "frontier", &point.saved)?;
+    }
+    Ok(answer)
 }

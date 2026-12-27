@@ -225,7 +225,7 @@ def brand(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
@@ -247,7 +247,7 @@ def main():
         def invoke(root, commands, width=1):
             return compiler("run", season_ir, "--engine", args.engine, "--grant", "input",
                             "--grant", "out", "--grant", f"threads={width}",
-                            "--grant", f"levels={root}", data="\n".join(commands) + "\n").splitlines()
+                            "--grant", f"levels={root}", "--grant", f"store={root}", data="\n".join(commands) + "\n").splitlines()
 
         if args.through >= 6:
             brand(args.engine)
