@@ -1,0 +1,67 @@
+// The pinned Tree Image accepts 96 names, four components, 32 files
+// and 128 pages. Charge partial pages in full, including all-zero pages.
+use crate::error::{at, Fault};
+use crate::objects::{self, Entry};
+use crate::{wire, content, lock, publication};
+
+fn inspect(files: &[Entry]) -> Result<Vec<String>, Fault> {
+    objects::check(files)?;
+    let mut dirs = Vec::new();
+    let mut pages = 0usize;
+    for row in files {
+        pages += (row.data.len() + 255) / 256;
+        if pages > 128 { return Err(at("pages", pages)); }
+        for i in 0..row.name.len() {
+            if row.name.as_bytes()[i] == b'/' {
+                let parent = String::from_utf8(row.name.as_bytes()[..i].to_vec()).unwrap();
+                if !dirs.contains(&parent) {
+                    dirs.push(parent);
+                    if files.len() + dirs.len() > 96 {
+                        return Err(at("entries", files.len() + dirs.len()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(dirs)
+}
+
+fn publish(dest: &mut Directory, files: &[Entry]) -> Result<Vec<u8>, Fault> {
+    let dirs = inspect(files)?;
+    if !dest.list()?.is_empty() { return Err(at("destination", 0)); }
+    dest.create_directory("pending")?;
+    let mut stage = dest.open_directory("pending")?;
+    for dir in &dirs { stage.create_directory(dir)?; }
+    for row in files {
+        let mut file = stage.create_private(&row.name)?;
+        file.write_all(row.data.as_slice())?;
+        file.sync()?;
+    }
+    for dir in dirs.iter().rev() {
+        let mut child = stage.open_directory(dir)?;
+        child.sync()?;
+    }
+    stage.sync()?;
+    drop(stage);
+    dest.rename_new("pending", "tree")?;
+    if let Err(e) = dest.sync() { return Err(at("uncertain", e as usize)); }
+    Ok(format!("tree {}\n", files.len()).into_bytes())
+}
+
+pub fn extract(store: &mut Directory, dest: &mut Directory, data: &[u8])
+    -> Result<Vec<u8>, Fault> {
+    let mut pos = 0usize;
+    let words = wire::fields(data, &mut pos)?;
+    if words.len() != 2 || words[0] != "materialize" || pos != data.len() {
+        return Err(at("command", 0));
+    }
+    let held = lock::acquire(store)?;
+    let bytes = match publication::load(store)? {
+        Some(bytes) => bytes,
+        None => return Err(at("missing", 0)),
+    };
+    let (history, _) = content::reopen(store, &bytes)?;
+    let id = wire::number(&words[1], history.revisions.len() - 1, 0)?;
+    drop(held);
+    publish(dest, &history.revisions[id].files)
+}

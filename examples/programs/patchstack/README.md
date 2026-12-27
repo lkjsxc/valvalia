@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 10
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -113,6 +113,22 @@ and raw bytes. No tip or receipt changes. Submit
 `resolve DEST TIP ID SOURCE TIP` with one `PATH ours` or `PATH theirs`
 line per conflict in reported order. Both tips must still match.
 A replayed receipt takes priority over stale checks.
+
+### Offline copy
+
+Pass `--entry materialize --grant store=PATH --grant dest=EMPTY --grant input --grant out --grant threads=2`
+and send `materialize REV`. This entry needs its own empty private Directory
+apart from the store. It preflights 96 file and directory names, 32 files,
+four components and 128 × 256 bytes including page rounding. It charges
+zero pages in full. A failure can leave `pending` in the destination.
+Only the final `tree` directory is published and it never replaces a name.
+
+[Peer checks](peer.py) require local Git object
+`c921a50ed2a5cf4074b6a55307d778f8628639a5`. They extract the unchanged Tree
+Image program and license files with git archive and run `pack`, `check`,
+`list` and one `get` per file with separate source and dest grants. Validate
+path, inode, link count and size before comparing raw payloads. An error-like
+prefix can be ordinary file content.
 
 ### Edits
 
@@ -249,7 +265,7 @@ a functioning filesystem. They make no prediction about power loss.
   Cold opens replay the whole history. Stream reads can reuse a checked
   history only after comparing metadata and every referenced body under lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–9 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–10 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte

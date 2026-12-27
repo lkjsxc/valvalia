@@ -966,10 +966,65 @@ class Test:
         self.ir = original
 
 
+    def stage10(self):
+        import peer
+        program = peer.extract(self.root / "pinned")
+        ir = emit(program)
+        self.reset()
+        files = {"empty": b"", "payload": b"error range 256 0\n",
+                 "a/b/c/raw": bytes(range(256)) + b"\0", "old": b"rename"}
+        for path, data in files.items():
+            file = self.source / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        self.expect(b"init\n", b"written 0\n")
+        self.expect(b"fork main 0 fork offline\n", b"forked offline 0\n")
+        self.expect(b"commit offline 0 move\n" + record("rename", "old", files["old"], dest="new"),
+                    b"written 1\n")
+        files["new"] = files.pop("old")
+        self.expect(b"export 1\n", archive(files))
+        self.expect(b"commit offline 1 later\ncreate later 1\nx", b"written 2\n")
+        self.expect(b"commit main 0 huge\n" + record("create", "huge", new=b"q" * 32768),
+                    b"written 3\n")
+
+        def materialize(dest, rev, expected):
+            command = [COMPILER, "run", self.ir, "--entry", "materialize", "--engine", self.engine,
+                       "--grant", f"store={self.store}", "--grant", f"dest={dest}",
+                       "--grant", "input", "--grant", "out", "--grant", f"threads={self.width}"]
+            actual = subprocess.run(command, input=f"materialize {rev}\n".encode(),
+                                    check=True, timeout=120, stdout=subprocess.PIPE).stdout
+            assert actual == expected, actual
+            self.count += 1
+
+        dest = self.root / "export"
+        dest.mkdir()
+        before = walk(self.store)
+        materialize(dest, 3, b"error pages 130\n")
+        assert not list(dest.iterdir())
+        materialize(dest, 1, b"tree 4\n")
+        assert walk(dest / "tree") == files
+        materialize(dest, 1, b"error destination 0\n")
+        comparison = peer.roundtrip(self, COMPILER, ir, dest / "tree", files)
+        assert walk(comparison) == files and walk(self.store) == before
+        self.expect(b"export 1\n", archive(walk(comparison)))
+        # Components are individually legal. The directory prefixes put
+        # the second revision one entry over the peer's complete name table.
+        at_limit = {f"d{i}/a/b/f": b"" for i in range(24)}
+        model = Oracle(self, at_limit)
+        model.change("extra", "main", at_limit | {"extra": b""}, record("create", "extra"))
+        second = self.root / "many"
+        second.mkdir()
+        before = walk(self.store)
+        materialize(second, 1, b"error entries 97\n")
+        assert not list(second.iterdir())
+        materialize(second, 0, b"tree 24\n")
+        assert walk(second / "tree") == at_limit and walk(self.store) == before
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

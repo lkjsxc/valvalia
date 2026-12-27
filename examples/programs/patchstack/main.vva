@@ -1,3 +1,4 @@
+mod archive;
 mod merge;
 mod unified;
 mod content;
@@ -201,5 +202,16 @@ pub fn stream(mut source: ReadDirectory, mut store: Directory, mut input: Stdin,
         };
         out.write(&(reply.len() as u32).to_le_bytes());
         out.write(&reply);
+    }
+}
+
+pub fn materialize(mut store: Directory, mut dest: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let reply = match read(&mut input) {
+        Ok(request) => threads.run(|| archive::extract(&mut store, &mut dest, &request)),
+        Err(e) => Err(e),
+    };
+    match reply {
+        Ok(bytes) => out.write(&bytes),
+        Err(e) => out.write(format!("error {} {}\n", e.operation, e.position).as_bytes()),
     }
 }
