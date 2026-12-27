@@ -2601,6 +2601,23 @@ def profiles(run):
             yield "noise" if noisy else "repeat"
 
 
+LITERAL_COUNTS = "[0usize, 0, 0, 0, 0, 0, 0, 24, 152, 112, 0, 0, 0, 0, 0, 0]"
+
+
+def histogram(run):
+    name = "histogram.vva"
+    for label, edit in [("counted", None), ("constant", (name, "count(&lengths)", LITERAL_COUNTS))]:
+        with timed_program(run, name, ["clock", "out"], edit) as cmd:
+            data, seconds, peak = measure_child(cmd)
+        samples = list(struct.iter_unpack("<17Q", data))
+        assert len(samples) == 6
+        lengths = [8]*144+[9]*112+[7]*24+[8]*8
+        for sample in samples:
+            assert list(sample[1:]) == [16*lengths.count(i) for i in range(16)]
+        print("histogram", label, seconds, peak, [s[0] for s in samples])
+        yield label
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2659,7 +2676,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (batches, 2),
           (seams, 2),
           (scale, 2),
-          (profiles, 2)]
+          (profiles, 2),
+          (histogram, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

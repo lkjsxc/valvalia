@@ -437,3 +437,5 @@ scale 4
 scale 40
 profiles repeat
 profiles noise
+histogram counted
+histogram constant

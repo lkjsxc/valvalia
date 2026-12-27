@@ -1,0 +1,22 @@
+fn count(lengths: &[usize]) -> [usize; 16] {
+    let mut hist = [0usize; 16];
+    for len in lengths { hist[*len] += 1; }
+    hist
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut lengths = [8usize; 288];
+    for i in 144..256 { lengths[i] = 9; }
+    for i in 256..280 { lengths[i] = 7; }
+    for _ in 0..6 {
+        let mut sums = [0usize; 16];
+        let before = clock.nanoseconds().unwrap();
+        for _ in 0..16 {
+            let hist = count(&lengths);
+            for i in 0..16 { sums[i] += hist[i]; }
+        }
+        let elapsed = clock.nanoseconds().unwrap() - before;
+        out.write(&elapsed.to_le_bytes());
+        for n in sums { out.write(&n.to_le_bytes()); }
+    }
+}

@@ -559,3 +559,8 @@ height, repetitions (one byte each) and a zlib stream, under 4096 bytes.
 It compares every phase output in six batches including warmup. The four
 little-endian u64 durations are nanoseconds. Only the native job also
 uses 200 iterations to reduce timer noise.
+
+Stage 52 isolates construction of the fixed literal code-length histogram
+in [puff.vva](puff.vva). Replace one count call with the sixteen fixed
+bin counts. The checker compares every bin across six batches of sixteen
+tables on both engines, with clock and out. The first batch warms up.
