@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 11
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 12
 done
 ```
 
@@ -317,3 +317,21 @@ require at least one include. Walk all directories and check entry kinds
 before filtering. Only accepted regular files consume the read budget.
 Stage 11 checks order, overlap, escaped wildcards, refusal of an excluded
 link and skipping an oversized excluded file.
+
+## Resuming within a held search
+
+Use pages instead of filter with the same filters and capture rules. The
+engine reads the file set once, reports the N records then H:total and
+accepts pairs of decimal lines, a zero-based file index and a page size
+(1–128 files). An empty index line ends the session. For each request it
+returns the complete F through T results for each file, then P:start:next:total.
+Use next for the following request. An index equal to total returns no
+files. Repeating a position replays the same bytes, including after a
+directory entry changes. A failed request ends the session without a P
+record. Positions are valid only in this invocation.
+
+Stage 12 replaces entries between requests on a private tree, retries a
+page, seeks back to zero and compares each result against the original
+input copies at both worker widths. The input tree must remain stable
+until the held set is complete. Enumeration is not an atomic filesystem
+snapshot.

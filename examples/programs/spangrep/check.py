@@ -4,6 +4,8 @@ import hashlib
 import itertools
 import os
 import shutil
+import select
+import time
 import tempfile
 from pathlib import Path
 import subprocess
@@ -490,6 +492,8 @@ def decompositions(n, order, prefix=()):
 
 def capture_answer(pattern, data):
     # Return half-open local ranges, with None for an absent group.
+    if b"(" not in pattern:
+        return []
     n = len(data)
     if pattern == b"([a-z]+):([0-9]+)":
         colon = data.index(b":")
@@ -635,7 +639,7 @@ def piece_answer(log, rules):
     hits = []
     for i, (_, pattern, replacement) in enumerate(rules, 1):
         for _, start, end, data in grep(pattern, log)[0]:
-            groups = capture_answer(pattern, data) if b"(" in pattern else []
+            groups = capture_answer(pattern, data)
             hits.append((start, end, i, expand(replacement, data, groups)))
     script = b"source.txt\n"
     result = b""
@@ -733,10 +737,72 @@ def filter_cases():
     yield files, filter_header([b"a\\"], []), 1, b"E:glob:1\n"
 
 
+def by_page(files, rules, start, count):
+    keys = sorted(files)
+    end = min(len(keys), start + count)
+    page = {k: files[k] for k in keys[start:end]}
+    rows = set_answer(page, rules, capture=True)
+    header = set_answer({}, rules)
+    return rows[len(header):] + b"P:%d:%d:%d\n" % (start, end, len(keys))
+
+
+def read_exact(pipe, count):
+    deadline = time.monotonic() + 90
+    result = bytearray()
+    while len(result) < count:
+        if not select.select([pipe], [], [], max(0, deadline - time.monotonic()))[0]:
+            raise AssertionError(("missing page", count, len(result)))
+        data = os.read(pipe.fileno(), count - len(result))
+        if not data:
+            raise AssertionError(("short page", count, bytes(result)))
+        result.extend(data)
+    return bytes(result)
+
+
+def held_pages(ir, engine, width):
+    files = {"a": b"ab\n", "b": b"", "sub/n": b"ab\nac", "z": b"no match"}
+    header = filter_header([], [b"ignore"], b"pages") + pattern_file(TIE, 1, width).split(b"\n", 1)[1]
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, dict(files, ignore=b"ab"))
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                   "--grant", "out", "--grant", f"threads={width}", "--grant", f"root={work}"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C")) as proc:
+            try:
+                proc.stdin.write(header + b"0\n1\n")
+                proc.stdin.flush()
+                first = set_answer({}, TIE) + b"H:4\n" + by_page(files, TIE, 0, 1)
+                compare("first page", read_exact(proc.stdout, len(first)), first)
+                # Replace directory entries. Never write to an original inode.
+                (root / "later").write_bytes(b"changed\n")
+                (root / "later").replace(root / "sub/n")
+                (root / "a").unlink()
+                (root / "new").write_bytes(b"ac")
+                requests = [(1, 2), (3, 1), (4, 1), (1, 2), (0, 128)]
+                data = b"".join(b"%d\n%d\n" % request for request in requests) + b"\n"
+                expected = b"".join(by_page(files, TIE, *request) for request in requests)
+                remaining, err = proc.communicate(data, timeout=90)
+                assert proc.returncode == 0, (proc.returncode, err)
+                compare(("held pages", width), remaining, expected)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+
+def page_errors():
+    header = filter_header([], [], b"pages") + pattern_file(TIE).split(b"\n", 1)[1]
+    names = set_answer({}, TIE) + b"H:0\n"
+    for request, result in [(b"1\n1\n", b"E:position:1\n"), (b"0\n0\n", b"E:page:0\n"),
+                            (b"0\n129\n", b"E:page:129\n"), (b"0\n1\n\n", b"P:0:0:0\n")]:
+        yield {}, header + request, 1, names + result
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -757,6 +823,9 @@ def main():
         sets.extend(capture_cases())
     if args.through >= 11:
         sets.extend(filter_cases())
+    if args.through >= 12:
+        sets.extend(page_errors())
+        total += 2
     if sets:
         total += len(sets) + 6
     trees = list(directories()) if args.through >= 5 else []
@@ -768,6 +837,11 @@ def main():
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
         if trees:
             directory_ir = emit(HERE, "forest", "forest.vva")
+            if args.through >= 12:
+                for width in (1, 2):
+                    held_pages(directory_ir, args.engine, width)
+                    done += 1
+                print("retained page requests and replay passed at both widths")
             if sets:
                 authority(args.engine)
                 done += 2

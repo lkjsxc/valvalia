@@ -9,6 +9,7 @@ mod history;
 mod expand;
 mod piece;
 mod paths;
+mod pages;
 mod many;
 mod winners;
 mod diagnostics;
@@ -61,13 +62,17 @@ fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(
     if &mode[..] == b"piece" {
         return piece::send(root, src, out);
     }
-    let filtered = &mode[..] == b"filter";
+    let resume = &mode[..] == b"pages";
+    let filtered = resume || &mode[..] == b"filter";
     let filter = if filtered { paths::read(src)? } else { paths::all() };
     let capture = filtered || &mode[..] == b"capture";
     if capture || &mode[..] == b"set" {
         let plan = rules::read(src, capture)?;
         let held = snapshot::hold(root, &filter)?;
         rules::names(out, &plan);
+        if resume {
+            return pages::session(&held, &plan, src, out);
+        }
         for file in &held.files {
             header(out, file);
             many::search(many::Delivery::Report(out), &plan, file)?;
