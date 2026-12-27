@@ -1,0 +1,30 @@
+use crate::error::Error;
+use crate::{wire, inflate, window};
+
+pub struct RegionError {
+    pub cause: Error,
+    pub offset: usize,
+}
+
+impl From<inflate::Failure> for RegionError {
+    fn from(problem: inflate::Failure) -> RegionError {
+        RegionError { cause: problem.cause, offset: problem.offset }
+    }
+}
+
+impl From<wire::ChunkFailure> for RegionError {
+    fn from(problem: wire::ChunkFailure) -> RegionError {
+        let offset = problem.cause.position;
+        RegionError { cause: problem.cause, offset }
+    }
+}
+
+impl From<RegionError> for Error {
+    fn from(problem: RegionError) -> Error { problem.cause }
+}
+
+pub fn check(cursor: &mut wire::Cursor, output: &mut window::Output) -> Result<(), RegionError> {
+    inflate::read(cursor, output)?;
+    cursor.finish()?;
+    Ok(())
+}

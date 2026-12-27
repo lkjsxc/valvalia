@@ -1931,6 +1931,22 @@ def resumed_samples(run):
         yield label
 
 
+def file_offsets(run):
+    read = Runner(run.engine, entry="stream.vva")
+    args = ["locate", 1, 0, 1, 1, 1]
+    png = source(2, 1, 0, 8, b"\0ab", cuts=True)
+    assert read(png, *args) == b"b"
+    yield "valid"
+    for pos, label in [(41+1, "idat"), (len(png)-4, "iend")]:
+        corrupt = png[:pos] + bytes([png[pos]^1]) + png[pos+1:]
+        read(corrupt, *args, error=f"chunk.crc {pos}")
+        yield label
+    short = source(2, 1, 0, 8, b"\0a", cuts=True)
+    assert inflate_exact(b"".join(d for _, t, d in unpack(short) if t == b"IDAT")) == b"\0a"
+    read(short, *args, error=f"rows.short {len(short)-16}")
+    yield "short"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1970,7 +1986,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (borrowed_samples, 3),
           (common_budget, 4),
           (adaptive_rows, 3),
-          (resumed_samples, 3)]
+          (resumed_samples, 3),
+          (file_offsets, 4)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

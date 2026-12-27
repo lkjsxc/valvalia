@@ -417,3 +417,10 @@ size and staging limits are unchanged.
 Stage 32 stores an iterator over the held grayscale pass row in a crop
 reader. A first sample and a separate continuation share a bit cursor,
 including at an unaligned origin and across a byte boundary.
+
+Stage 33 adds locate X Y WIDTH HEIGHT [READ] to stream.vva with the same
+output as crop. For inflation failures it reports the consumed file offset
+(the next byte), even across split IDATs. Chunk CRC errors report the
+first checksum byte. Other envelope and argument errors keep their usual
+positions. The ordinary crop path still reports logical row or stream
+positions through the same [conversions](validation.vva).

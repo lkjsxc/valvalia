@@ -180,7 +180,14 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    pub fn finish(&mut self) -> Result<(), Error> {
+    pub fn offset(&self) -> usize { self.offset }
+
+    pub fn finish(&mut self) -> Result<(), ChunkFailure> {
+        self.trailer()?;
+        Ok(())
+    }
+
+    fn trailer(&mut self) -> Result<(), Error> {
         while !self.order.ended {
             self.skip()?;
             if !self.available()? {
@@ -210,4 +217,12 @@ impl<'a> Input for Cursor<'a> {
         }
         Ok(Some(self.payload()?))
     }
+}
+
+pub struct ChunkFailure {
+    pub cause: Error,
+}
+
+impl From<Error> for ChunkFailure {
+    fn from(cause: Error) -> ChunkFailure { ChunkFailure { cause } }
 }

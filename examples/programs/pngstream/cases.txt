@@ -364,3 +364,7 @@ adaptive_rows weight
 resumed_samples one
 resumed_samples two
 resumed_samples four
+file_offsets valid
+file_offsets idat
+file_offsets iend
+file_offsets short
