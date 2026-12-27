@@ -1,3 +1,5 @@
+mod journal;
+mod storage;
 mod constraints;
 mod coordinates;
 mod fields;
@@ -45,6 +47,8 @@ fn session(
     pack: &pack::Pack, root: &mut Directory, ready: &mut Readiness,
     clock: &mut Clock, mut a: Seat, mut b: Seat,
 ) -> Result<(), Problem> {
+    let mut memory = journal::Memory { snapshot: String::new() };
+    let mut lock: Option<File> = None;
     let mut id = 0;
     let mut active: Option<round::Round> = None;
     let mut frames = 0;
@@ -102,6 +106,13 @@ fn session(
                     } else {
                         round::receive(m, game, seat.id, &row)
                     };
+                    if result.is_ok() && (row[0] == "order" || row[0] == "rewind") {
+                        if lock.is_some() {
+                            journal::save(root, pack, id, game)?;
+                        } else {
+                            journal::save(&mut memory, pack, id, game)?;
+                        }
+                    }
                     let answer = match result {
                         Ok(s) => s,
                         Err(e) => format!("E {} {} {}", e.op, e.field, e.reason),
@@ -111,12 +122,32 @@ fn session(
                         until = now + 30000000000usize;
                     }
                 } else {
-                    if row.is_empty() || row[0] != "join" || token != 0 {
+                    if row.is_empty() || (row[0] != "join" && row[0] != "host" && row[0] != "resume") || token != 0 {
                         return Err(bad("join", 0, "start"));
                     }
                     arity(&row, 2)?;
                     id = number(&row, 1, 9999)?;
-                    let game = round::start(&pack::find(pack, id)?.mission)?;
+                    let mission = &pack::find(pack, id)?.mission;
+                    if row[0] != "join" {
+                        let mut file = storage::io(root.open_append("turn.lock"), "lock")?;
+                        storage::io(file.lock_exclusive(), "busy")?;
+                        lock = Some(file);
+                    }
+                    let game = if row[0] == "resume" {
+                        journal::restore(root, pack, id)?
+                    } else {
+                        let fresh = round::start(mission)?;
+                        if row[0] == "host" {
+                            match root.open_regular("turn") {
+                                Err(2) => {},
+                                _ => return Err(bad("host", 0, "exists")),
+                            }
+                            journal::save(root, pack, id, &fresh)?;
+                        } else {
+                            journal::save(&mut memory, pack, id, &fresh)?;
+                        }
+                        fresh
+                    };
                     send(&mut seat.peer, &round::status(&game))?;
                     active = Some(game);
                 }

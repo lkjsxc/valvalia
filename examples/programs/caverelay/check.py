@@ -237,10 +237,13 @@ def brand(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 15))
     args = parser.parse_args()
     print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
     TARGET.mkdir(parents=True, exist_ok=True)
+    if args.through >= 14:
+        from journal_check import journal
+        journal(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
     if args.through >= 13:
         from duo_check import races
         races(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)

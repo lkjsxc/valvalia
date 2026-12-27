@@ -388,3 +388,25 @@ socket was ready earlier. Partial data, reconnect and a same-tick rewind
 do not extend the deadline. A tick change starts 30 seconds from that
 sample. Stage 13 substitutes only the completion clock in a scratch copy
 and drives both private sockets across the boundary by one nanosecond.
+
+### Recovering a session
+
+With the same duo grants, A may start with `host ID` in a fresh private
+links directory, or `resume ID` after either peer loses its reply.
+Keep the campaign in a separate directory. One server holds an exclusive
+advisory lock on `turn.lock` until exit. A fresh host refuses an existing
+turn file. Ordinary `join` keeps the snapshot in memory.
+
+The [turn journal](journal.vva) replaces `turn` before replying to an
+accepted order or rewind. The turn1 header binds ID, pack length and
+exact pack bytes. The pending record stores A and B (12 means absent),
+rewind tick and complete sync record. Resume replays the tracks and
+compares the entire canonical file (16384 bytes maximum). The deadline
+starts anew. A timeout ends the connection and leaves saved orders
+available to the next session. Neither mode authenticates the peers.
+
+After losing a T reply, send `receipt attempt robot tick action` for
+your own committed order on this attempt after its rewind tick.
+The reply repeats T without advancing. Ordinary stale orders still fail.
+A rewind at attempt 257 refuses further increments. Stage 14 checks
+process restarts and a one-line mutation that forgets pending A.
