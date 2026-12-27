@@ -156,3 +156,77 @@ def late(here, s, engine, command, emit, wire):
     result = invoke(command, broken, engine, s.root, [line], 3)
     assert result == "!\tordinal\t10\trun=3\tordinal=2\n", result
     print("complete 2/2 late errors without cursors plus clean first page")
+
+
+def observe_tasks(binary, expected):
+    import os
+    import subprocess
+    import time
+    peak = 0
+    # The executable has exactly one par call. Sample only this child,
+    # never the compiler. Repeat to tolerate a missed short-lived worker.
+    for attempt in range(8):
+        with subprocess.Popen([binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            deadline = time.monotonic() + 15
+            try:
+                while child.poll() is None:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("parallel entry")
+                    try:
+                        peak = max(peak, len(os.listdir(f"/proc/{child.pid}/task")))
+                    except FileNotFoundError:
+                        break
+                    if peak >= 2:
+                        break
+                out, error = child.communicate(timeout=15)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
+        assert child.returncode == 0 and out.decode() == expected, (error, out[:100])
+        if peak >= 2:
+            break
+    print("native child peak tasks", peak, "attempts", attempt+1, flush=True)
+    assert peak >= 2, "no second native task observed"
+
+
+def parallel(here, s, engine, command, emit, wire):
+    bad = s.root / "overlap"
+    bad.mkdir()
+    for src in here.glob("*.vva"):
+        shutil.copy(src, bad)
+    path = bad / "ranges.vva"
+    code = path.read_text()
+    assert code.count("ix, cut, right") == 1
+    path.write_text(code.replace("ix, cut, right", "ix, cut, left"))
+    refusal = command("check", path, reject=True)
+    assert "ranges.vva:63:63: E_BORROW left.* conflicts with exclusive borrow" in refusal, refusal
+    program = emit(here / "ranges.vva", s.root / "ranges.vvair")
+    for name, size in [("cross", 81), ("overflows", 10), ("observe", 512)]:
+        if name == "observe" and engine != "native":
+            continue
+        data = [(int(i >= size-3), i//3, None if i%7 == 0 else i%9-3) for i in range(size)]
+        if name == "overflows":
+            data = [(i//5, i, v) for i, v in enumerate([0, 2**63-1, 1, 0, 0, -2**63, -1, 0, 0, 0])]
+        s.dataset(name, T=("k:i64 score:i64 v:i64", data))
+        if name == "overflows":
+            invalid = [i for i in range(size) if not -2**63 <= sum(v for k, _, v in data[:i+1]
+                                                                  if k == data[i][0]) < 2**63]
+            assert invalid == [2, 3, 4, 6, 7, 8, 9]
+            expected = f"!overflow {invalid[0]}\n"
+        else:
+            sql = ("select rank() over (partition by k order by score),sum(v) over "
+                   "(partition by k order by score,rowid rows between 63 preceding and current row) "
+                   "from T order by rowid")
+            expected = "".join(f"{rank} {total if total is not None else 'NULL'}\n"
+                               for rank, total in s.db[name].execute(sql))
+        for width in [1, 2]:
+            grants = ["--grant", f"tables={s.root/name}", "--grant", "out", "--grant", f"threads={width}"]
+            if name == "observe" and width == 2:
+                binary = s.root / "workers"
+                command("build", program, "--no-store", *grants, "-o", binary)
+                observe_tasks(binary, expected)
+            else:
+                actual = command("run", program, "--engine", engine, *grants)
+                assert actual == expected, (name, width, actual[:100])
+    print("complete 2/2 widths, 81 ranks and sums, overflow ordinal 2, overlap refused")

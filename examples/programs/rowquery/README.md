@@ -495,3 +495,13 @@ invalid spill ordinals. CSV run means table index, spill run means
 the first source ordinal covered by that run. The ordinal is relative
 to the run. The external reader drains the remaining heads before it
 publishes a page. Failure produces only the error record.
+
+## Frozen range evaluation
+
+[The range entry](ranges.vva) takes `--grant tables=PATH --grant out
+--grant threads=2`. Grant a single-table dataset with three i64 columns
+in ascending partition then score order, NULL first. The third column
+contributes to a 63-preceding sum. At most 512 rows are admitted. Each
+line gives rank and sum in input order. Bad input, table count or order
+and the first overflow fail before any output rows. Checkpoint 33 checks
+both widths against SQLite and observes the native child via Linux procfs.
