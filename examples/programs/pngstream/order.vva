@@ -10,6 +10,7 @@ pub const ALPHA: usize = 4;
 pub const GROUPS: usize = 5;
 
 pub struct Order {
+    pub kind: u8,
     header: bool,
     entries: usize,
     alpha: bool,
@@ -20,11 +21,11 @@ pub struct Order {
 
 impl Order {
     pub fn new() -> Order {
-        Order { header: false, entries: 0, alpha: false, data: false, closed: false, ended: false }
+        Order { kind: 0, header: false, entries: 0, alpha: false, data: false, closed: false, ended: false }
     }
 
     fn palette(&mut self, len: usize, at: usize) -> Result<usize, Error> {
-        if self.data {
+        if self.data || self.alpha {
             return Err(fail("plte.order", at));
         }
         if self.entries != 0 {
@@ -38,13 +39,19 @@ impl Order {
     }
 
     fn transparency(&mut self, len: usize, at: usize) -> Result<usize, Error> {
-        if self.data || self.entries == 0 {
+        if self.data || (self.kind == 3 && self.entries == 0) {
             return Err(fail("trns.order", at));
         }
         if self.alpha {
             return Err(fail("trns.duplicate", at));
         }
-        if len == 0 || len > self.entries {
+        let valid = match self.kind {
+            0 => len == 2,
+            2 => len == 6,
+            3 => len != 0 && len <= self.entries,
+            _ => return Err(fail("trns.color", at)),
+        };
+        if !valid {
             return Err(fail("trns.size", at));
         }
         self.alpha = true;

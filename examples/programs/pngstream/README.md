@@ -28,7 +28,7 @@ cmp target/pair.rgb target/decoded.rgb
 
 ## Formats
 
-- `encode rgb WIDTH HEIGHT` or `encode rgba WIDTH HEIGHT` reads exactly
+- `encode MODE WIDTH HEIGHT` (rgb, rgba, rgb16 or rgba16) reads exactly
   width × height packed pixels, top to bottom, in the specified channel order.
   It emits filter zero and stored DEFLATE blocks of at most 65,535 bytes.
 - `decode [FRAGMENT]` emits packed RGB or straight RGBA. No row padding,
@@ -48,9 +48,9 @@ cmp target/pair.rgb target/decoded.rgb
   the reader must traverse separately, including across lengths and CRCs.
   Omit it for a contiguous borrow. Both modes buffer the bounded input.
 
-Input is limited to 256 KiB, each dimension to 1..128, depth to 8 or (for types 0 and 3) 1, 2 or 4, interlace
+Input is limited to 256 KiB, each dimension to 1..128, depth to 8, 16 (except indexed) or 1, 2 or 4 (types 0 and 3), interlace
 to none, compression and filter methods to zero. The largest filtered stream
-is 65,664 bytes. The zlib window must be 32 KiB with no preset dictionary.
+is 131,200 bytes. The zlib window must be 32 KiB with no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
 iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
 Grayscale (type 0) expands to RGB with values scaled to 0..255. Each
@@ -72,12 +72,25 @@ pngstream decode 1 < "$p/fixtures/indices.png" > target/indices.rgba
 cmp target/indices.rgba "$p/fixtures/samples.rgba"
 ```
 
+## Sample precision
+
+Raw output uses one byte per channel at depths through 8. Depth 16 uses
+two bytes per channel, most significant byte first. The output has three
+channels (RGB) for grayscale or truecolor without a key, four (RGBA) otherwise.
+Grayscale with alpha (type 4) repeats the gray channel three times and
+copies the alpha channel. For types 0 and 2, tRNS contains one or three
+big-endian 16-bit values within the source depth. The exact unscaled
+sample tuple must match the key for alpha zero. Alpha otherwise takes
+the maximum channel value. An explicit alpha channel excludes tRNS.
+Repacking preserves every expanded byte even at alpha zero. Use the
+IHDR depth and color type and the presence of tRNS to interpret raw output.
+
 ## Determinism
 
 [The workers](candidates.vva) write five sets of residuals per row at
-constant strides 3 and 4. They read original samples on both sides of the
+constant strides 3, 4, 6 and 8. They read original samples on both sides of the
 join. Each returns borrowed candidates from its own part of a buffer of
-at most 327,680 bytes. [The scoring rule](costs.vva) captures a table of
+at most 655,360 bytes. [The scoring rule](costs.vva) captures a table of
 256 weights in an owned closure. It runs after the join and sums absolute
 signed byte values widened before taking the magnitude. The lowest filter
 number wins ties. The resulting rows go through the same stored-block
@@ -113,12 +126,12 @@ From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 the grants above, repeating small repacks with `threads=2`.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 5 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 5 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 6 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 6 --controls
 ```
 
 `--through` selects encoding (1), reading (2), palettes and failures (3)
-deterministic repacking (4) or packed rows (5), cumulatively.
+deterministic repacking (4), packed rows (5) or sample precision (6), cumulatively.
 The native harness builds once per source and thread width in each run.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
 while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,

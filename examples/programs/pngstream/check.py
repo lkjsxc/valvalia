@@ -317,7 +317,7 @@ def malformed():
     yield base + text + body + end, f"idat.order {len(base + text)}"
     yield first + body[:-1] + bytes([body[-1] ^ 1]) + end, f"chunk.crc {len(base) - 4}"
     yield first + body[:4] + b"tEXt" + body[8:] + end, f"chunk.crc {len(base) - 4}"
-    for i, v, error in [(8, 16, "depth"), (9, 1, "color"), (10, 1, "compression"),
+    for i, v, error in [(8, 12, "depth"), (9, 1, "color"), (10, 1, "compression"),
                         (11, 1, "filter"), (12, 1, "interlace")]:
         payload = bytearray(rgb[8:-4])
         payload[i] = v
@@ -349,7 +349,7 @@ def malformed():
     yield fixture(1, 1, 3, [indexed], plte + alpha * 2), "trns.duplicate 61"
     for n in [0, 2]:
         yield fixture(1, 1, 3, [indexed], plte + chunk(b"tRNS", bytes(n))), "trns.size 48"
-    yield fixture(1, 1, 2, [stream], plte + alpha), "trns.color 48"
+    yield fixture(1, 1, 2, [stream], plte + alpha), "trns.size 48"
     yield fixture(1, 1, 2, [stream], after=plte), f"plte.order {len(base)}"
     yield fixture(1, 1, 3, [indexed], plte, alpha), f"trns.order {60 + len(indexed)}"
     yield fixture(2, 1, 3, [zlib.compress(b"\0\0\1")], plte), "palette.index 1"
@@ -565,7 +565,90 @@ pub fn probe() -> u32 {
         yield "helper fills original draft"
 
 
-STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22)]
+def stream_bytes(png):
+    pieces = list(unpack(png))
+    assert pieces[0][1] == b"IHDR" and pieces[-1][1:] == (b"IEND", b"")
+    assert all(t == b"IDAT" for _, t, _ in pieces[1:-1])
+    body = b"".join(p for _, _, p in pieces[1:-1])
+    reader = zlib.decompressobj()
+    data = reader.decompress(body) + reader.flush()
+    assert reader.eof and reader.unused_data == reader.unconsumed_tail == b""
+    assert body[-4:] == struct.pack(">I", zlib.adler32(data))
+    return pieces[0][2], body, data
+
+
+def verify_samples(png, w, h, channels, depth, raw, plain=False):
+    ihdr, body, rows = stream_bytes(png)
+    color = 2 if channels == 3 else 6
+    assert ihdr == struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, 0)
+    n = channels * depth // 8
+    want = force(raw, w*n, n, [0]*h) if plain else choose(raw, w, "x"*n)[0]
+    assert rows == want and body == stored(want)
+    if depth == 8:
+        assert pillow(png, "RGB" if channels == 3 else "RGBA") == raw
+
+
+def precision(run):
+    for depth in (8, 16):
+        size = depth // 8
+        white = (1 << depth) - 1
+        base = 0xab31 if depth == 16 else 0x31
+        for kind, count in [(0, 1), (2, 3), (4, 2), (6, 4)]:
+            for keyed in ([False, True] if kind in (0, 2) else [False]):
+                values = [[base + c + (i % 3 if c == 0 else 0) for c in range(count)]
+                          for i in range(6)]
+                if kind >= 4:
+                    for i, p in enumerate(values):
+                        p[-1] = [0, white, base][i % 3]
+                key = values[0] if keyed else None
+                out = []
+                for pixel in values:
+                    rgb = pixel[:1]*3 if kind in (0, 4) else pixel[:3]
+                    if keyed:
+                        rgb.append(0 if pixel == key else white)
+                    if kind >= 4:
+                        rgb.append(pixel[-1])
+                    out.append(rgb)
+                channels = len(out[0])
+                def serialize(pixels):
+                    return b"".join(v.to_bytes(size, "big") for pixel in pixels for v in pixel)
+                raw = serialize(out)
+                before = chunk(b"tRNS", struct.pack(">" + "H"*count, *key)) if keyed else b""
+                rows = force(serialize(values), 3*count*size, count*size, [1, 4])
+                png = source(3, 2, kind, depth, rows, before)
+                assert run(png, "decode") == raw
+                if depth == 8:
+                    mode = "RGBA" if channels == 4 else "RGB"
+                    assert Image.open(io.BytesIO(png)).convert(mode).tobytes() == raw
+                repacked = run(png, "repack", 5, threads=2)
+                verify_samples(repacked, 3, 2, channels, depth, raw)
+                assert run(repacked, "decode") == raw
+                if depth == 16 and kind in (2, 6) and not keyed:
+                    assert run(png, "repack", 5) == repacked
+                    encoded = run(raw, "encode", "rgb16" if channels == 3 else "rgba16", 3, 2)
+                    verify_samples(encoded, 3, 2, channels, depth, raw, True)
+                    assert run(encoded, "decode") == raw
+                yield f"exact {kind=} {depth=} {keyed=}"
+    for depth in (1, 2, 4):
+        samples = [0, 1, 0, (1 << depth)-1]
+        raw = b"".join(bytes([v * 255 // ((1 << depth)-1)]*3 + [0 if v == 1 else 255])
+                       for v in samples)
+        png = source(4, 1, 0, depth, b"\0"+pack_row(samples, depth), chunk(b"tRNS", b"\0\1"))
+        assert run(png, "decode") == raw
+        verify_samples(run(png, "repack"), 4, 1, 4, 8, raw)
+        yield f"key before expansion {depth=}"
+    for kind, depth, payload, error in [
+        (0, 1, b"\0\2", "trns.range 41"), (0, 16, b"\0", "trns.size 33"),
+        (2, 8, bytes(4)+b"\1\0", "trns.range 45"), (2, 16, bytes(7), "trns.size 33"),
+        (4, 8, bytes(2), "trns.color 33"), (6, 16, bytes(6), "trns.color 33"),
+        (3, 16, None, "ihdr.depth 24"), (4, 4, None, "ihdr.depth 24")]:
+        png = source(1, 1, kind, depth, bytes(9), chunk(b"tRNS", payload) if payload else b"")
+        run(png, "decode", error=error)
+        yield error
+
+
+STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
+          (precision, 23)]
 
 
 def main():

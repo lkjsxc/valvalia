@@ -3,8 +3,8 @@ use crate::error::{Error, fail};
 
 pub const MAX_INPUT: usize = 262144;
 pub const MAX_DIMENSION: usize = 128;
-pub const MAX_RAW: usize = 65536;
-pub const MAX_FILTERED: usize = 65664;
+pub const MAX_RAW: usize = 131072;
+pub const MAX_FILTERED: usize = 131200;
 
 #[derive(Clone, Copy)]
 pub struct Layout {
@@ -20,8 +20,9 @@ pub struct Layout {
 
 impl Layout {
     pub fn new(width: usize, height: usize, stride: usize) -> Result<Layout, Error> {
-        let kind = if stride == 3 { 2 } else { 6 };
-        Layout::source(width, height, kind, 8)
+        let kind = if stride == 3 || stride == 6 { 2 } else { 6 };
+        let depth = if stride > 4 { 16 } else { 8 };
+        Layout::source(width, height, kind, depth)
     }
 
     pub fn source(width: usize, height: usize, kind: u8, depth: usize) -> Result<Layout, Error> {
@@ -33,11 +34,13 @@ impl Layout {
         }
         let channels = match kind {
             0 | 3 => 1,
+            4 => 2,
             2 => 3,
             6 => 4,
             _ => return Err(fail("ihdr.color", 25)),
         };
-        if depth != 8 && (channels != 1 || (depth != 1 && depth != 2 && depth != 4)) {
+        let narrow = channels == 1 && (depth == 1 || depth == 2 || depth == 4);
+        if !narrow && depth != 8 && !(depth == 16 && kind != 3) {
             return Err(fail("ihdr.depth", 24));
         }
         let bits = channels * depth;

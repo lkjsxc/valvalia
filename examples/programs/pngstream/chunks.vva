@@ -83,6 +83,9 @@ pub fn read<'a, S: Source<'a, u8>>(source: &S) -> Result<Index<'a>, Error> {
         let group = order.accept(&name, len, at)?;
         let span = Span { offset: at, name, len };
         payload(source, &span, &crc, group, &mut index)?;
+        if group == crate::order::HEADER {
+            order.kind = source.suffix(at + 17)[0];
+        }
         index.spans.push(span);
         at += 12 + len;
     }

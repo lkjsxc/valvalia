@@ -29,13 +29,3 @@ pub fn unpack(layout: Layout, bytes: Vec<u8>) -> Vec<u8> {
     }
     samples
 }
-
-pub fn gray(layout: Layout, samples: &[u8]) -> Vec<u8> {
-    let scale = 255 / ((1usize << layout.depth) - 1);
-    let mut out = Vec::with_capacity(3 * samples.len());
-    for sample in samples {
-        let level = (*sample as usize * scale) as u8;
-        out.extend_from_slice(&[level, level, level]);
-    }
-    out
-}

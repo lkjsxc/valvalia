@@ -12,13 +12,8 @@ fn unpack<'a, S: Source<'a, u8>>(source: &S, listing: bool) -> Result<Image, Err
     let index = chunks::read(source)?;
     let source_layout = fields::header(&index.join(order::HEADER))?;
     let palette = palette::read(&index, source_layout)?;
-    let target = if source_layout.kind == 0 {
-        Layout::new(source_layout.width, source_layout.height, 3)?
-    } else if source_layout.kind == 3 {
-        Layout::new(source_layout.width, source_layout.height, 4)?
-    } else {
-        source_layout
-    };
+    let key = crate::samples::key(&index, source_layout)?;
+    let target = crate::samples::target(source_layout, !key.is_empty())?;
     let stream = index.join(order::DATA);
     let filtered = zlib::expand(&stream, source_layout.filtered)?;
     let rows = scanlines::restore(source_layout, &filtered)?;
@@ -28,13 +23,9 @@ fn unpack<'a, S: Source<'a, u8>>(source: &S, listing: bool) -> Result<Image, Err
         Vec::new()
     };
     let samples = packed::unpack(source_layout, rows.samples);
-    let pixels = if source_layout.kind == 0 {
-        packed::gray(source_layout, &samples)
-    } else {
-        match palette {
-            Some(table) => table.expand(&samples, target)?,
-            None => samples,
-        }
+    let pixels = match palette {
+        Some(table) => table.expand(&samples, target)?,
+        None => crate::samples::convert(source_layout, target, samples, &key),
     };
     let frame = Frame::new(target, pixels)?;
     Ok(Image { frame, report })
