@@ -39,7 +39,12 @@ pub fn rectangle(book: &Book, rect: Rect, typed: bool, out: &mut String) {
         } else if i % rect.width != 0 {
             out.push(',');
         }
-        csv::write(out, &displayed(book, id, value));
+        let text = displayed(book, id, value);
+        if !typed && rect.width == 1 && text.is_empty() {
+            out.push_str("\"\"");
+        } else {
+            csv::write(out, &text);
+        }
         if typed || (i + 1) % rect.width == 0 { out.push('\n'); }
     }
 }

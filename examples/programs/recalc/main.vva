@@ -17,6 +17,10 @@ mod transactions;
 mod explain;
 mod copying;
 mod trace;
+mod batch;
+mod history;
+mod workbook;
+mod verify;
 
 use address::{HEIGHT, WIDTH};
 use book::Book;
@@ -49,6 +53,69 @@ fn import(lines: &[&str]) -> Result<Book, String> {
     Ok(next)
 }
 
+fn response(out: &mut String, version: usize, result: Result<(), String>) {
+    match result {
+        Ok(()) => out.push_str(&format!("OK,{}\n", version)),
+        Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+    }
+}
+
+fn reset(book: &mut Book, result: Result<Book, String>, out: &mut String) {
+    match result {
+        Ok(next) => {
+            *book = next;
+            out.push_str("OK,0\n");
+        }
+        Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+    }
+}
+
+fn command(book: &mut Book, args: &[String], out: &mut String) {
+    let op = args[0].as_str();
+    let result = match op {
+        "COPY" if args.len() == 4 => copying::copy(book, args),
+        "SET" if args.len() == 4 => transactions::set(book, args),
+        "UNDO" if args.len() == 2 => history::undo(book, &args[1]),
+        "REDO" if args.len() == 2 => history::redo(book, &args[1]),
+        "VERIFY" if args.len() == 1 => verify::audit(book),
+        _ => {
+            query(book, args, out);
+            return;
+        }
+    };
+    response(out, book.version, result);
+}
+
+fn query(book: &Book, args: &[String], out: &mut String) {
+    let op = args[0].as_str();
+    match op {
+        "SAVE" if args.len() == 1 => workbook::save(book, out),
+        "USERS" if args.len() == 2 => explain::users(book, &args[1], out),
+        "PATH" if args.len() == 3 => explain::path(book, &args[1], &args[2], out),
+        "VISITS" if args.len() == 1 => explain::list(out, "VISITS", &book.visits),
+        "CYCLES" if args.len() == 1 => explain::cycles(book, out),
+        "DEPS" if args.len() == 2 => explain::dependencies(book, &args[1], out),
+        "DUMP" | "CSV" if args.len() == 2 => {
+            match ranges::parse(&args[1]) {
+                Some(rect) => export::rectangle(book, rect, op == "DUMP", out),
+                None => out.push_str("ERR,RECT\n"),
+            }
+        }
+        _ => out.push_str("ERR,COMMAND\n"),
+    }
+}
+
+fn frame(book: &mut Book, args: &[String], body: &[&str], out: &mut String) {
+    match args[0].as_str() {
+        "IMPORT" => reset(book, import(body), out),
+        "WORKBOOK" => reset(book, workbook::open(args, body), out),
+        _ => {
+            let result = batch::apply(book, &args[1], body);
+            response(out, book.version, result);
+        }
+    }
+}
+
 #[authority()]
 fn session(text: &str) -> String {
     let mut out = String::new();
@@ -63,52 +130,32 @@ fn session(text: &str) -> String {
             out.push_str("ERR,CSV\n");
             continue;
         };
-        let command = args[0].as_str();
-        if command == "IMPORT" && args.len() == 2 {
-            let Ok(count) = args[1].parse::<usize>() else {
-                out.push_str("ERR,FRAME\n");
-                break;
-            };
-            if count > lines.len() - at {
-                out.push_str("ERR,FRAME\n");
-                break;
-            }
-            match import(&lines[at..at + count]) {
-                Ok(next) => {
-                    book = next;
-                    out.push_str("OK,0\n");
-                }
-                Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
-            }
-            at += count;
-        } else if command == "COPY" && args.len() == 4 {
-            match copying::copy(&mut book, &args) {
-                Ok(()) => out.push_str(&format!("OK,{}\n", book.version)),
-                Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
-            }
-        } else if command == "USERS" && args.len() == 2 {
-            explain::users(&book, &args[1], &mut out);
-        } else if command == "PATH" && args.len() == 3 {
-            explain::path(&book, &args[1], &args[2], &mut out);
-        } else if command == "SET" && args.len() == 4 {
-            match transactions::set(&mut book, &args) {
-                Ok(()) => out.push_str(&format!("OK,{}\n", book.version)),
-                Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
-            }
-        } else if command == "VISITS" && args.len() == 1 {
-            explain::list(&mut out, "VISITS", &book.visits);
-        } else if command == "CYCLES" && args.len() == 1 {
-            explain::cycles(&book, &mut out);
-        } else if command == "DEPS" && args.len() == 2 {
-            explain::dependencies(&book, &args[1], &mut out);
-        } else if (command == "DUMP" || command == "CSV") && args.len() == 2 {
-            match ranges::parse(&args[1]) {
-                Some(rect) => export::rectangle(&book, rect, command == "DUMP", &mut out),
-                None => out.push_str("ERR,RECT\n"),
-            }
-        } else {
-            out.push_str("ERR,COMMAND\n");
+        let op = args[0].as_str();
+        let required = match op {
+            "IMPORT" => 2usize,
+            "BATCH" => 3usize,
+            "WORKBOOK" => 4usize,
+            _ => 0usize,
+        };
+        if required == 0 {
+            command(&mut book, &args, &mut out);
+            continue;
         }
+        if args.len() != required {
+            out.push_str("ERR,FRAME\n");
+            break;
+        }
+        let index = if op == "IMPORT" { 1usize } else { 2usize };
+        let Ok(count) = args[index].parse::<usize>() else {
+            out.push_str("ERR,FRAME\n");
+            break;
+        };
+        if count > lines.len() - at {
+            out.push_str("ERR,FRAME\n");
+            break;
+        }
+        frame(&mut book, &args, &lines[at..at + count], &mut out);
+        at += count;
     }
     out
 }

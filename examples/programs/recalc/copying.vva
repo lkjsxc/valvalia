@@ -68,6 +68,7 @@ fn translate_area<R: Reader<String>>(
 pub fn copy(book: &mut Book, args: &[String]) -> Result<(), String> {
     transactions::version(book, &args[1])?;
     let area = ranges::parse(&args[2]).ok_or(String::from("RECT"))?;
+    if area.len() > 128 { return Err(String::from("BATCH_SIZE")); }
     let first = reference(&args[3], 0).ok_or(String::from("ADDRESS"))?.id;
     if col(first) + area.width > WIDTH || row(first) + area.height > HEIGHT {
         return Err(String::from("BOUNDS"));
@@ -75,5 +76,5 @@ pub fn copy(book: &mut Book, args: &[String]) -> Result<(), String> {
     let destination = Rect { first, width: area.width, height: area.height };
     let frozen = freeze(book, area);
     let edits = translate_area(&frozen, area, destination)?;
-    transactions::install(book, edits)
+    crate::history::commit(book, edits)
 }

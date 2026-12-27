@@ -1,22 +1,148 @@
 # Recalc
 
-From the repository root, point VALVALIA_COMPILER at a built valvalia binary.
+Recalc reads a UTF-8 command stream and writes records to stdout. The
+[inventory demo](demo.txt) multiplies quantities by prices and totals the
+cost column. The [revision demo](fixtures/revise.txt) changes a price, traces
+the new total across sheets, undoes and redoes the change and saves the result.
+
+## Run
+
+From the repository root, set `VALVALIA_COMPILER` to a built valvalia
+executable. A compiler with the embedded library is sufficient.
+The program uses only `input` (Stdin) and `out` (Stdout).
 
 ```sh
-"$VALVALIA_COMPILER" run examples/programs/recalc/main.vva --engine interpreter --grant input --grant out < examples/programs/recalc/demo.txt
-python3 -B examples/programs/recalc/check.py interpreter --through 3
-python3 -B examples/programs/recalc/check.py native --through 3
+p=examples/programs/recalc
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out < "$p/demo.txt"
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out < "$p/fixtures/revise.txt"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
 ```
 
-IMPORT,n reads n physical CSV records into a fresh workbook. DUMP,A1:D4
-returns one address, tag (N number, T text, B blank, E error) and value per
-record. CSV,A1:D4 returns the displayed rectangle. Commands are CSV too.
+## Records and cells
 
-SET,version,A1,field changes or clears a cell and returns OK,new-version.
-VISITS lists the last recalculation, CYCLES reports groups, and DEPS,A1
-lists direct inputs including blanks. A failed edit leaves the version intact.
+Each command and each body row is one CSV record. Use LF or CRLF, with no
+embedded line breaks. A field containing a comma or double quote needs
+surrounding double quotes. Double an internal quote. Preserve all spaces
+outside formulas. A quote must start a field and its closing quote must
+immediately precede a comma or the end of the record. CSV quoting is
+independent of cell type.
 
-Names are STOCK (default) and PLAN. COPY,version,A1:B2,PLAN!B2 uses a frozen
-source. A1 shifts on both axes, $A1 fixes its column, A$1 its row, and $A$1
-both. USERS,A1 lists transitive dependants excluding A1. PATH,PLAN!B2,A1
-returns a shortest precedent path with ties in sheet and row order.
+An empty field clears the cell. A sequence of decimal digits, optionally
+preceded by a minus sign, is an integer. A leading `=` starts a formula.
+Everything else is text. A single leading apostrophe forces text and is
+removed on display, so `'001`, `'=A1`, and `'` give text values `001`,
+`=A1`, and the empty string. Use DUMP to distinguish empty text from a blank.
+
+The two sheets are STOCK and PLAN. Each has A1 through Z64. Commands default
+to STOCK, which also prints without its prefix. References inside a formula
+default to the containing sheet. In a rectangle the second endpoint inherits
+the first endpoint's sheet. Use inclusive top-left to bottom-right rectangles
+on one sheet. A single address is a one-cell rectangle for commands.
+
+## Requests
+
+Start with an empty workbook at revision zero. Successful edits return
+`OK,revision` with the new revision. Substitute the current revision for
+`v` in the table. Errors start with `ERR` and preserve the previous state,
+including history and VISITS. A stale write returns `ERR,VERSION,current`.
+
+| Input | Result |
+| --- | --- |
+| `IMPORT,n` | Consume n CSV rows into STOCK, clear PLAN and reset history and revision. |
+| `SET,v,B2,7` | Set B2. Use an empty last field to clear it. |
+| `BATCH,v,n` | Consume n records of the form `address,field` as one edit. Repeated destinations are errors, including aliases. |
+| `COPY,v,A1:B2,PLAN!C3` | Freeze the entire source and paste with the given top-left destination, including blanks. |
+| `UNDO,v` or `REDO,v` | Restore one whole edit as a new revision. A new edit after undo discards redo history. |
+| `DUMP,A1:D4` | Emit `address,tag,value` per cell in row order. Tags N, T, B and E mean number, text, blank and error. |
+| `CSV,PLAN!A1:B2` | Emit just the displayed rectangle with minimal CSV quoting and LF. A single empty field prints as `""`. |
+| `DEPS,B1` | List direct precedents, including empty cells and every range member, once each. |
+| `USERS,A1` | List transitive dependants excluding A1. |
+| `PATH,PLAN!B1,A2` | Follow direct precedents to A2 by a shortest path. Break ties in sheet and row order. |
+| `CYCLES` | Emit `CYCLES,n` followed by n `GROUP` records for cyclic components, including self references. |
+| `VISITS` | List the last recalculated cells including erased roots. |
+| `VERIFY` | Audit live roots, edge pairs, cycle labels and duplicate visits. Return OK and the unchanged revision on success. |
+| `SAVE` | Emit one portable WORKBOOK frame. |
+
+Lists begin with the command name, followed by addresses in sheet and row
+order (path order for PATH). An empty list consists of the command name
+alone. CSV and DUMP have exactly the requested dimensions, with no header.
+Offsets in token and parse errors count UTF-8 bytes from zero in the decoded
+field, including `=`. CSV errors use byte offsets in the row. Batch and load
+record numbers start at one. A rejected frame consumes the declared rows.
+An invalid count, wrong header arity or truncated body ends the script with
+`ERR,FRAME`. An unparseable command record produces `ERR,CSV`.
+
+## Calculation
+
+Names are uppercase. Space and tab separate formula tokens. Parentheses
+group expressions. Unary minus binds more tightly than multiplication and
+division, which bind more tightly than addition and subtraction. Binary
+operators associate left to right. The literal `-9223372036854775808`
+is valid. Arithmetic checks every signed 64-bit operation and division
+truncates toward zero. CLAMP takes one expression and restricts its value
+to 0 through 100. SUM, MIN and MAX take one rectangle, for example
+`=SUM(STOCK!C2:C4)`.
+
+Evaluate both operands left to right. The first operand error wins.
+Ranges fold in row order and stop on the first error. References coerce
+blanks to zero and text to `#TYPE`. Division by zero returns `#DIV0`.
+An unrepresentable integer or calculation returns `#OVERFLOW`. Members of
+a cyclic component receive `#CYCLE`. Reading an error produces `#DEP`.
+Malformed expressions reject the whole request.
+
+On copy, A1 shifts on both axes, $A1 fixes its column, A$1 fixes its row,
+and $A$1 fixes both. Explicit sheet names stay fixed. An endpoint shifted
+outside the sheet becomes the permanent token `#REF!`, which evaluates to
+`#REF`. A paste rectangle outside the sheet rejects the edit.
+
+## Saving and reopening
+
+SAVE writes `WORKBOOK,1,n,checksum` followed by n nonempty
+`address,original-field` records in canonical sheet and row order.
+Checksum is the unsigned decimal Adler-32 of the body including each LF.
+It detects accidental corruption. Loading still validates every field,
+count, address and ordering rule. Send the frame itself as input followed
+by any commands. A successful open returns `OK,0` and rebuilds the graph
+and values in a new arena. Revisions, caches and undo history are local to
+the session. A script may load several frames.
+
+## Limits and checks
+
+The workbook holds 256 populated cells across both sheets. Each import
+allows up to 64 rows of 26 fields. A cell holds up to 1,024 decoded bytes.
+A formula allows 128 tokens and at most 24 recursive Pratt steps below the
+outer expression. There are at most 128 edit revisions per import or open,
+including undo and redo. One batch or paste changes 1 to 128 targets.
+The program buffers the script and response in memory. Keep streams small
+enough for the host. A load or edit validation failure has no partial effects.
+
+The [checker](check.py) uses Python's CSV writer, unbounded integers with
+explicit range checks, expression trees, reachability and a fresh graph
+after each generated edit. Seed 422030 fixes the trees and 24 random edits.
+The cumulative stages cover calculation, incremental updates, copying and
+tracing, then persistence and revisions. Seven states are saved and reopened
+twice in fresh processes. Scratch sources and compiler-and-source keyed
+valvalia IR go under `target/recalc`. Run checks sequentially.
+
+The [last-member control](fixtures/last.txt) distinguishes a missed reverse
+edge from bad arithmetic. Its direct reference follows A2 even in the broken
+version. The harness also passes a foreign handle to the real expression
+lookup and requires E_BRAND alongside a running same-owner twin.
+
+## Implementation paths
+
+- [CSV spans](csv.vva) flow through nested borrowed vectors and an iterator
+  in [import](main.vva). [Token](tokens.vva) failures convert through
+  `From` and `?` in the [parser](parser.vva).
+- The [generic reader](reader.vva) serves the [live book](book.vva) and a
+  [frozen copy](copying.vva). [Evaluation](evaluate.vva) calls a boxed
+  closure with owned lower and upper limits. The session and evaluator
+  declare empty authority ceilings.
+- [Transactions](transactions.vva) retain a predicate over affected IDs
+  while replacing cells through disjoint sheet borrows. Retired arena
+  handles are checked before and after insertion. The [dirty queue](dirty.vva)
+  consumes borrowed reverse lists and also drives [precedent traversal](trace.vva).
+  New incoming edges end at edited roots, so walking the old reverse graph
+  before installation covers all affected cells. [Tarjan traversal](schedule.vva)
+  then schedules the changed components in prerequisite order.

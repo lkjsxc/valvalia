@@ -1,0 +1,34 @@
+//! A whole frame is consumed on rejection. No writes or invalidations until
+//! all targets and expressions have been checked against the same version.
+use crate::address::{name, reference};
+use crate::book::Book;
+use crate::csv;
+use crate::history;
+use crate::marks;
+use crate::transactions::{self, Edit};
+
+pub fn apply(book: &mut Book, version: &str, lines: &[&str]) -> Result<(), String> {
+    transactions::version(book, version)?;
+    if lines.is_empty() || lines.len() > 128 { return Err(String::from("BATCH_SIZE")); }
+    let mut targets = marks::empty();
+    let mut edits: Vec<Edit> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let n = index + 1;
+        let fields = match csv::record(line) {
+            Ok(fields) => fields,
+            Err(error) => return Err(format!("BATCH,{},CSV,{}", n, error.at)),
+        };
+        if fields.len() != 2 { return Err(format!("BATCH,{},FIELDS", n)); }
+        let Some(addr) = reference(&fields[0], 0) else {
+            return Err(format!("BATCH,{},ADDRESS", n));
+        };
+        if !targets.add(addr.id) {
+            return Err(format!("BATCH,{},DUP,{}", n, name(addr.id)));
+        }
+        match transactions::prepare(addr.id, fields[1].clone()) {
+            Ok(edit) => edits.push(edit),
+            Err(reason) => return Err(format!("BATCH,{},{}", n, reason)),
+        }
+    }
+    history::commit(book, edits)
+}

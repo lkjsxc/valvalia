@@ -6,6 +6,9 @@ pub struct Invalid {
 
 pub fn fields(line: &str) -> Result<Vec<&str>, Invalid> {
     let bytes = line.as_bytes();
+    if let Some(at) = bytes.iter().position(|b| *b == b'\r') {
+        return Err(Invalid { at });
+    }
     let mut result: Vec<&str> = Vec::new();
     let mut at = 0usize;
     loop {

@@ -22,6 +22,7 @@ pub struct Book {
     pub reverse: Reverse,
     pub functions: Functions,
     pub version: usize,
+    pub history: crate::history::History,
     pub visits: Vec<usize>,
     pub cycles: Vec<Vec<usize>>,
 }
@@ -33,6 +34,7 @@ pub fn new() -> Book {
         reverse: HashMap::new(),
         functions: evaluate::functions(0, 100),
         version: 0,
+        history: crate::history::empty(),
         visits: Vec::new(),
         cycles: Vec::new(),
     }

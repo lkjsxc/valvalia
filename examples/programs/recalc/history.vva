@@ -1,0 +1,75 @@
+//! History owns only field spellings. The old and new expressions can
+//! outlive neither an arena replacement nor a workbook load.
+use crate::book::Book;
+use crate::reader::fetch;
+use crate::transactions::{self, Edit};
+
+struct Change {
+    id: usize,
+    before: String,
+    after: String,
+}
+
+struct Revision {
+    changes: Vec<Change>,
+}
+
+pub struct History {
+    past: Vec<Revision>,
+    future: Vec<Revision>,
+}
+
+pub fn empty() -> History {
+    History { past: Vec::new(), future: Vec::new() }
+}
+
+fn remember(book: &Book, edits: &[Edit]) -> Revision {
+    let mut changes: Vec<Change> = Vec::new();
+    for edit in edits {
+        let before: String = fetch(book, edit.id);
+        changes.push(Change {
+            id: edit.id,
+            before,
+            after: edit.raw.clone(),
+        });
+    }
+    Revision { changes }
+}
+
+pub fn commit(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
+    let revision = remember(book, &edits);
+    transactions::install(book, edits)?;
+    book.history.future.clear();
+    book.history.past.push(revision);
+    Ok(())
+}
+
+fn replay(revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
+    let mut edits: Vec<Edit> = Vec::new();
+    for change in &revision.changes {
+        let value = if forward { change.after.clone() } else { change.before.clone() };
+        edits.push(transactions::prepare(change.id, value)?);
+    }
+    Ok(edits)
+}
+
+/// Move the cursor only after successful validation and installation.
+pub fn undo(book: &mut Book, version: &str) -> Result<(), String> {
+    transactions::version(book, version)?;
+    let entry = book.history.past.last().ok_or(String::from("NO_UNDO"))?;
+    let edits = replay(entry, false)?;
+    transactions::install(book, edits)?;
+    let revision = book.history.past.pop().unwrap();
+    book.history.future.push(revision);
+    Ok(())
+}
+
+pub fn redo(book: &mut Book, version: &str) -> Result<(), String> {
+    transactions::version(book, version)?;
+    let entry = book.history.future.last().ok_or(String::from("NO_REDO"))?;
+    let edits = replay(entry, true)?;
+    transactions::install(book, edits)?;
+    let revision = book.history.future.pop().unwrap();
+    book.history.past.push(revision);
+    Ok(())
+}

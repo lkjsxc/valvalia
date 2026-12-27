@@ -1,0 +1,87 @@
+//! Read-only graph audit for scripts. In particular, checking the output
+//! values alone cannot expose an obsolete edge between equal-valued cells.
+use crate::address::{name, sheet, AREA};
+use crate::book::{Book, Cell};
+use crate::dependencies::precedents;
+use crate::expression::Value;
+use crate::marks;
+
+fn forward(book: &Book, cell: &Cell) -> Result<(), String> {
+    let Some(node) = book.store.get(&cell.root) else {
+        return Err(format!("STALE,{}", name(cell.id)));
+    };
+    let expected = precedents(node);
+    if expected != cell.deps {
+        return Err(format!("INPUTS,{}", name(cell.id)));
+    }
+    for id in &cell.deps {
+        let found = match book.reverse.get(id) {
+            None => false,
+            Some(users) => users.contains(&cell.id),
+        };
+        if !found {
+            return Err(format!("MISSING,{},{}", name(*id), name(cell.id)));
+        }
+    }
+    Ok(())
+}
+
+fn reverse(book: &Book) -> Result<(), String> {
+    for (id, users) in &book.reverse {
+        if *id >= 2 * AREA || users.is_empty() {
+            return Err(String::from("INDEX"));
+        }
+        let mut unique = marks::empty();
+        for user in users {
+            if !unique.add(*user) {
+                return Err(format!("DUPLICATE,{},{}", name(*id), name(*user)));
+            }
+            let Some(cell) = book.cell(*user) else {
+                return Err(format!("ERASED,{}", name(*user)));
+            };
+            if !cell.deps.contains(id) {
+                return Err(format!("OBSOLETE,{},{}", name(*id), name(*user)));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn components(book: &Book) -> Result<(), String> {
+    let mut members = marks::empty();
+    for group in &book.cycles {
+        if group.is_empty() { return Err(String::from("EMPTY_GROUP")); }
+        for id in group {
+            if !members.add(*id) || book.cell(*id).is_none() {
+                return Err(format!("MEMBER,{}", name(*id)));
+            }
+        }
+    }
+    for page in &book.pages {
+        for cell in page {
+            let cyclic = matches!(cell.value, Value::Cycle);
+            if cyclic != members.contains(cell.id) {
+                return Err(format!("CYCLE,{}", name(cell.id)));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn audit(book: &Book) -> Result<(), String> {
+    let mut slots = marks::empty();
+    for (page, cells) in book.pages.iter().enumerate() {
+        for cell in cells {
+            if sheet(cell.id) != page || !slots.add(cell.id) {
+                return Err(format!("SLOT,{}", name(cell.id)));
+            }
+            forward(book, cell)?;
+        }
+    }
+    let mut seen = marks::empty();
+    for id in &book.visits {
+        if !seen.add(*id) { return Err(format!("REVISIT,{}", name(*id))); }
+    }
+    reverse(book)?;
+    components(book)
+}
