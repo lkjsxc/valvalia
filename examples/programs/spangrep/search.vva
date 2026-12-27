@@ -17,6 +17,7 @@ mod named;
 mod paths;
 mod rank;
 mod proposal;
+mod script;
 mod binding;
 mod slices;
 mod scan;
@@ -104,7 +105,7 @@ fn render(plan: &Plan, line: &Line, hit: Range) -> Vec<u8> {
 
 fn run(src: &mut Stream, out: &mut Stdout, threads: &Threads) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
-    if &mode[..] == b"offer" || &mode[..] == b"verify" {
+    if &mode[..] == b"offer" || &mode[..] == b"verify" || &mode[..] == b"release" {
         proposal::request(src, out, &mode);
         return Ok(());
     }

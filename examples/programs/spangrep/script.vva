@@ -1,0 +1,7 @@
+use crate::diagnostics::Fault;
+use crate::proposal::Token;
+use crate::stream::Stream;
+
+pub fn release(token: Token, src: &mut Stream) -> Result<Vec<u8>, Fault> {
+    token.apply(src)
+}

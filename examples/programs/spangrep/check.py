@@ -1698,6 +1698,28 @@ def shared_groups(_, engine):
             assert peak >= 2, "no second task observed"
 
 
+def sealed_review(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    fields, token, batch = offer(GROUP_TIE, HEADS)
+    request = b"release\n"+fields+blob(token)
+    compare("member", search(ir, engine, request+documents(HEADS)), batch)
+    for version, data in [(3, b"zab"), (2, b"zax")]:
+        fresh = [HEADS[0], (2, version, data)]
+        compare("changed head", search(ir, engine, request+documents(fresh)), b"E:fresh:0:2\n")
+    root = BUILD / "forge"
+    root.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, root/path.name)
+    path = root/"script.vva"
+    twin = path.read_text()
+    assert twin.count("    token.apply(") == 1
+    fake = "    let token = Token { heads: vec![crate::proposal::Head { id: 1, version: 99, text: Vec::new() }], batch: Vec::new() };\n"
+    path.write_text(twin.replace("    token.apply(", fake+"    token.apply("))
+    refusal = invoke([COMPILER, "check", root/"search.vva"], codes=(1,)).stderr
+    assert b"script.vva:6:17: E_SEAL only the defining unit" in refusal, refusal
+    assert b"declared member of proposal::Token in script::release" in refusal, refusal
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1762,8 +1784,9 @@ EXTRA = {
     33: held_iterators,
     34: review_errors,
     35: shared_groups,
+    36: sealed_review,
 }
-STANDALONE = {35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

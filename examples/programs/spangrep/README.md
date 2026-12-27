@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 35
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 36
 done
 ```
 
@@ -683,3 +683,10 @@ precedes the row and LF, then its M, G and R rows with record-local offsets.
 Checkpoint 35 checks grants threads=1 and threads=2 and uses Linux procfs
 to observe a second task in the private width-two native executable.
 The runtime can fall back to serial scheduling. No speedup is assumed.
+
+Mode release takes verify's fields followed by the freshly read document
+count and heads (ID, version and blob for each). The script writer receives
+a [sealed token](proposal.vva) only after exact review comparison. Its apply
+method consumes the token and compares all versions and bytes before
+returning any batch. A stale second document gives E:fresh:0:2 for ID 2.
+The caller supplies fresh reads and keeps source data stable through use.
