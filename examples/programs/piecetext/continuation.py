@@ -35,3 +35,50 @@ def sparse(suite, tree):
         out.mkdir()
         suite.run(root, out, script(["workspace/1", "open a", "sparse 1 0 0"]),
                   ["ok 1", "err sparse band 266019"])
+
+
+def budget(suite, tree):
+    import shutil
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, root)
+        path = root / "multi.vva"
+        source = path.read_text()
+        assert source.count("total += count;") == 1
+        path.write_text(source.replace("total += count;", "if seen.len() == 1 { total += count; }"))
+        wrong = emit(root)
+        for wrap in (False, True):
+            op = "wrap" if wrap else "multi"
+            for count in (32, 33):
+                f = Family(tree, {"a": "a"*32, "b": "b"*count})
+                f.open("a")
+                f.open("b")
+                cmd = "wrap x28 x29" if wrap else "multi"
+                for i, size in [(1, 32), (2, count)]:
+                    cmd += f" {i} 0 {size}"
+                    for j in range(size):
+                        cmd += f" 0 {j} 0 {j+1}" + ("" if wrap else " x7a")
+                total = (32 + count) * (3 if wrap else 1)
+                if count == 33:
+                    f.check(cmd, f"{op} ranges 65", True)
+                    f.run(suite)
+                    try:
+                        f.run(suite, ir=wrong)
+                    except AssertionError as exc:
+                        assert exc.args == ((4, cmd.encode()[:100], f"err {op} ranges 65", f"ok {total}"),), exc
+                    else:
+                        raise AssertionError("second head uncharged")
+                    f.commands = f.commands[:-2]
+                    f.expected = f.expected[:-2]
+                for i, doc in f.docs.items():
+                    doc.batch([(j, j+1, f"({c})" if wrap else "z") for j, c in enumerate(doc.text)])
+                    f.version[i] += 1
+                f.check(cmd, total)
+                for i, doc in f.docs.items():
+                    doc.travel()
+                    f.update(i)
+                if count == 32:
+                    f.run(suite)
+                f.run(suite, ir=wrong)
+                print(op, count+32, "both heads checked")
