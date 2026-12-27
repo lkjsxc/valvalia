@@ -4601,11 +4601,27 @@ function never calls an operation that takes an exclusive view, match that view
 several exclusive arguments of one type and passes one of them to an operation,
 its turns can be refused, above all in a loop.
 
+A [recursive parser](../tests/conformance/suspend/parser.vva) can ask for one
+token at a time, even when the next token determines how deep it will go.
+A direct call to the same instance of `f` saves its return site and live
+scalars on a private `Vec`. A return restores the last caller. Only a return
+with no caller left produces `Done`. A request moves the vector into the
+continuation, so dropping it cancels all the callers too. Suspended recursion
+can exhaust the heap (R0006 at the push). Ordinary calls still use the
+[call stack](#stack-ceiling).
+
+Apart from the operations, the parameters, result, request arguments, replies
+and values kept across a recursive call or request must be scalars (including
+`()`). [Keeping a loan](../tests/conformance/suspend/recursive_loan.vva) across
+the call is refused. [Copy the scalar](../tests/conformance/suspend/recursive_scalar.vva)
+before the call instead. The private frame has no `Clone`, comparison or
+`Hash` implementation.
+
 `f` can pass its operations on to [helpers](../tests/conformance/suspend/helpers.vva),
 which take them as `f` does, in any argument position. A helper becomes part of
 the body of `f`, so its requests are requests of `f`, and a local that `f` lends
 to it with `&` or `&mut` can wait in the continuation with everything else. A
-function that reaches itself this way
+function that reaches itself through a helper
 [is refused](../tests/conformance/suspend/helper_recursive.vva), and so is a
 helper with a contract. A `String` lent as `&str`
 [can wait too](../tests/conformance/suspend/helper_text.vva). A helper cannot

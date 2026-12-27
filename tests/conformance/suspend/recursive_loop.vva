@@ -1,0 +1,30 @@
+// expect: value 7
+// A call from inside a loop must leave that loop and rejoin the right iteration.
+trait Ask { fn leaf(&mut self, depth: usize) -> bool; fn read(&mut self) -> usize; }
+fn count<A: Ask>(a: &mut A, depth: usize) -> usize {
+    if a.leaf(depth) { return a.read(); }
+    let mut i = 0usize;
+    let mut sum = 1usize;
+    while i < 2 {
+        sum += count(a, depth + 1);
+        i += 1;
+    }
+    sum
+}
+fn main() -> usize {
+    let mut turn = suspend count(_, 0);
+    let order = [0usize, 1, 2, 2, 1, 2, 2];
+    let mut at = 0usize;
+    let mut reads = 0usize;
+    loop {
+        turn = match turn {
+            Ask::leaf(d, k) => {
+                assert_eq!(order[at], d);
+                at += 1;
+                k.resume(d == 2)
+            }
+            Ask::read(k) => { reads += 1; k.resume(1) }
+            Done(n) => { assert_eq!(at, 7); assert_eq!(reads, 4); return n; }
+        };
+    }
+}

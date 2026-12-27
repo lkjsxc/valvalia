@@ -1,0 +1,14 @@
+// expect: value 12
+trait Ask { fn value(&mut self) -> i32; }
+fn sum<A: Ask>(a: &mut A, n: i32) -> i32 {
+    if n == 0 { return a.value(); }
+    let saved = *&n;
+    let rest = sum(a, n - 1);
+    rest + saved
+}
+fn main() -> i32 {
+    match suspend sum(_, 4) {
+        Ask::value(k) => match k.resume(2) { Done(n) => n, _ => 0 },
+        Done(_) => 0,
+    }
+}

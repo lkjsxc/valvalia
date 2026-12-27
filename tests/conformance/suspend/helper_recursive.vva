@@ -1,5 +1,5 @@
 // expect: reject E_SUSPEND
-// A turn has a fixed size, so a helper cannot come back to itself.
+// Only direct self calls can use the suspended function’s stack.
 trait Ask { fn number(&mut self) -> i32; }
 fn even<A: Ask>(ops: &mut A, n: i32) -> i32 { if n == 0 { ops.number() } else { odd(ops, n - 1) } }
 fn odd<A: Ask>(ops: &mut A, n: i32) -> i32 { if n == 0 { 0 } else { even(ops, n - 1) } }
