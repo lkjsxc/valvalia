@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 8
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 9
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -182,3 +182,28 @@ authority ceilings. The [trait control](fixtures/twin.vva) adds a transitive
 output write only in a scratch copy. No erased call enters either arm.
 Threads widths 1 and 2 permit different schedules. These runs measure
 functional equivalence and make no claim about observed overlap.
+
+## Reader lifetime and reclamation
+
+Use [pin.vva](pin.vva) for a reader that must outlive another publication.
+With `b` and `work` from the demo, run the following in a second terminal
+with stdin open. Wait for its generation number, read that `filesN` tree
+and only then send one byte or close stdin.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/pin.vva" --engine native \
+  --grant work="$work" --grant input --grant out
+```
+
+Acquisition takes the same writer lock, opens and locks the selected seal
+and releases the writer lock. One reader per generation can pin. A busy
+seal refuses a second reader. Process exit also releases the kernel lock.
+A pin requires a Directory for coordination, so use trusted local readers.
+
+At most eight generation numbers can occupy the root at once. When a build
+needs space it collects the oldest unlocked sealed generation older than
+the selector. Unsealed reservations consume quota. A pin, uncertain owner,
+interrupted reservation or unknown name cannot authorize deletion.
+Collection unlinks the seal first, so interruption during cleanup can
+strand space. Manual recovery requires stopping all clients and identifying
+the owner of each incomplete directory. The selector always remains protected.

@@ -1,0 +1,86 @@
+use crate::error::{Fault, fault};
+use crate::publication::{lock, selected};
+
+const QUOTA: usize = 8;
+
+// One live reader per generation. The marker is also its lease inode.
+// A crashed holder loses the kernel lock. A malformed seal is never a lease.
+fn lease(work: &mut Directory, id: u8) -> Result<File, Fault> {
+    let name = format!("sealed{}", id);
+    let mut file = work.open_regular(name.as_str()).map_err(|_| fault("lease", id as usize))?;
+    let mut bytes = [0u8; 2];
+    let n = file.read(&mut bytes).map_err(|_| fault("lease", id as usize))?;
+    if n != 1 || bytes[0] != id { return Err(fault("lease", id as usize)); }
+    Ok(file)
+}
+
+pub fn pin(work: &mut Directory) -> Result<(u8, File), Fault> {
+    let writer = lock(work)?;
+    let id = selected(work)?;
+    if id == 0 { return Err(fault("empty", 0)); }
+    let mut file = lease(work, id)?;
+    file.lock_exclusive().map_err(|_| fault("pinned", id as usize))?;
+    drop(writer);
+    Ok((id, file))
+}
+
+fn clear(work: &mut Directory, name: &str) -> Result<(), Fault> {
+    let mut dir = work.open_directory(name).map_err(|_| fault("directory", 0))?;
+    let names = dir.list().map_err(|_| fault("list", 0))?;
+    for raw in names {
+        let leaf = String::from_utf8(raw).map_err(|_| fault("leaf", 0))?;
+        dir.remove(leaf.as_str()).map_err(|_| fault("remove", 0))?;
+    }
+    work.remove_directory(name).map_err(|_| fault("rmdir", 0))
+}
+
+// The writer already holds the stable lock. Count interrupted reservations
+// against quota. Only a valid seal on an older generation authorizes deletion.
+pub fn reserve(work: &mut Directory, current: u8) -> Result<(), Fault> {
+    let entries = work.list().map_err(|_| fault("list", 0))?;
+    let mut occupied = [false; 256];
+    let mut sealed = [false; 256];
+    let mut count = 0usize;
+    for raw in entries {
+        let name = String::from_utf8(raw).map_err(|_| fault("ownership", 0))?;
+        if name == "current" || name == "pending" || name == "writer" { continue; }
+        let (prefix, number) = if name.starts_with("sealed") {
+            ("sealed", &name[6..])
+        } else if name.starts_with("files") {
+            ("files", &name[5..])
+        } else if name.starts_with("cache") {
+            ("cache", &name[5..])
+        } else {
+            return Err(fault("ownership", 0));
+        };
+        let id = number.parse::<usize>().map_err(|_| fault("ownership", 0))?;
+        if id == 0 || id > 255 || name != format!("{}{}", prefix, id) {
+            return Err(fault("ownership", 0));
+        }
+        if !occupied[id] { count += 1; }
+        occupied[id] = true;
+        if prefix == "sealed" { sealed[id] = true; }
+    }
+    if count < QUOTA { return Ok(()); }
+    if count == QUOTA {
+        for i in 1..current as usize {
+            if !sealed[i] { continue; }
+            let mut file = lease(work, i as u8)?;
+            match file.lock_exclusive() {
+                Ok(()) => (),
+                Err(11) => continue,
+                Err(_) => return Err(fault("lease", i)),
+            }
+            // Remove the seal first. Interruption can only leave an
+            // unsealed reservation, never another valid deletion candidate.
+            work.remove(format!("sealed{}", i).as_str()).map_err(|_| fault("retire", i))?;
+            work.sync().map_err(|_| fault("retire", i))?;
+            clear(work, format!("files{}", i).as_str())?;
+            clear(work, format!("cache{}", i).as_str())?;
+            work.sync().map_err(|_| fault("retire", i))?;
+            drop(file);
+            return Ok(());
+        }
+    }
+    Err(fault("quota", 0))
+}

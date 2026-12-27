@@ -1,0 +1,17 @@
+mod error;
+mod publication;
+mod retention;
+
+pub fn main(mut work: Directory, mut input: Stdin, mut out: Stdout) {
+    match retention::pin(&mut work) {
+        Ok((id, lease)) => {
+            out.write(format!("generation {}\n", id).as_bytes());
+            let mut end = [0u8; 1];
+            let _ = input.read(&mut end);
+            drop(lease);
+        }
+        Err(problem) => {
+            out.write(format!("error {} {}\n", problem.op, problem.at).as_bytes());
+        }
+    }
+}

@@ -1,6 +1,7 @@
 """Independent clean builder and observable history checks for Build Mill."""
 
 import argparse
+import select
 import os
 from pathlib import Path
 import shutil
@@ -326,6 +327,81 @@ class Suite:
         self.run(volumes, reasons={f"v{i}": "absent" for i in range(4)})
         self.run(volumes + "z excess copy - letter\n", error="source-total 5")
 
+    def retention(self):
+        self.reset()
+        one = "build *\nx out copy - item\n"
+        self.put("item", b"A")
+        self.run(one)
+        reader = emit(HERE / "pin.vva", self.root)
+        argv = [COMPILER, "run", reader, "--engine", self.engine,
+                "--grant", f"work={self.work}", "--grant", "input", "--grant", "out"]
+        with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as pin:
+            try:
+                assert select.select([pin.stdout], [], [], TIMEOUT)[0]
+                assert pin.stdout.readline() == b"generation 1\n"
+                self.count += 1
+                # A partially staged reservation must count but never be deleted.
+                interrupted = self.work / "files2"
+                interrupted.mkdir()
+                (interrupted / "partial").write_bytes(b"untouched")
+                for i in range(3, 10):
+                    self.put("item", bytes([i]))
+                    self.run(one, reasons={"x": "inputs"})
+                assert (self.work / "files1/out").read_bytes() == b"A"
+                assert not (self.work / "files3").exists()
+                assert (interrupted / "partial").read_bytes() == b"untouched"
+                pin.kill()  # stale reader, no orderly release
+                pin.wait(timeout=TIMEOUT)
+            finally:
+                if pin.poll() is None:
+                    pin.kill()
+                    pin.wait(timeout=TIMEOUT)
+        self.put("item", b"released")
+        self.run(one, reasons={"x": "inputs"})
+        assert not (self.work / "files1").exists()
+        assert (interrupted / "partial").read_bytes() == b"untouched"
+        # In a private copy, take the normal writer lock just before reading
+        # stdin, and pass it into execute. This gives us a deterministic
+        # rendezvous after acquisition and before the first cache read.
+        race = self.root / "race"
+        race.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, race / source.name)
+        main = race / "main.vva"
+        driver = main.read_text().replace("    let batch =", """
+    let writer = publication::lock(&mut work).unwrap();
+    out.write(b"held\\n");
+    let batch =""").replace("for text in batch {", "if let Some(text) = batch.first() {")
+        main.write_text(driver.replace("text.as_str(), &mut engine", "text.as_str(), &mut engine, writer"))
+        build = race / "build.vva"
+        source = build.read_text().replace("text: &str, engine: &mut E)", "text: &str, engine: &mut E, writer: File)")
+        build.write_text(source.replace("    let writer = crate::publication::lock(work)?;", ""))
+        program = emit(main, race)
+        argv = [COMPILER, "run", program, "--engine", self.engine, "--grant", f"src={self.src}",
+                "--grant", f"work={self.work}", "--grant", "input", "--grant", "out"]
+        self.put("item", b"after")
+        with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as contender:
+            try:
+                assert select.select([contender.stdout], [], [], TIMEOUT)[0]
+                assert contender.stdout.readline() == b"held\n"
+                self.run(one, error="busy 0")
+                out, _ = contender.communicate(one.encode(), timeout=TIMEOUT)
+                assert contender.returncode == 0 and out == b"run x inputs\ngeneration 11\n", out
+                assert snapshot(self.active("files")) == clean(one, snapshot(self.src))[1]
+                self.count += 1
+            finally:
+                if contender.poll() is None:
+                    contender.kill()
+                    contender.wait(timeout=TIMEOUT)
+        self.reset()
+        for i in range(1, 9):
+            (self.work / f"files{i}").mkdir()
+        self.run(one, error="quota 0")
+        (self.work / "unknown").touch()
+        self.run(one, error="ownership 0")
+        self.reset()
+        self.run(one)
+
     def generations(self):
         self.reset()
         text = "build *\na result copy - data\n"
@@ -633,9 +709,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 9))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 10))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -645,6 +721,8 @@ def main():
             suite.stage = args.through
             if args.through >= 8:
                 suite.generations()
+                if args.through >= 9:
+                    suite.retention()
                 suite.reset()
             if args.through >= 6:
                 pool = root / "pool"

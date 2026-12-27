@@ -65,6 +65,7 @@ fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
 
 pub fn publish(work: &mut Directory, current: u8, outputs: &[Artifact]) -> Result<u8, Fault> {
     let next = allocate(work, current)?;
+    crate::retention::reserve(work, current)?;
     let mut tree = fresh(work, format!("files{}", next).as_str())?;
     let mut cache = fresh(work, format!("cache{}", next).as_str())?;
     for item in outputs {
