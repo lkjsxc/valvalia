@@ -1,0 +1,53 @@
+use crate::legal::target;
+use crate::model::{Mission, Orders, Robot, State, Turn, EXIT, ORE};
+use crate::orders::{step, TAKE, DROP};
+use crate::objectives::finish;
+
+// If only one robot aims at a square, its occupant must actually leave.
+// With two robots a blocked departure then forces both to stay.
+fn destinations(a: usize, b: usize, x: usize, y: usize) -> (usize, usize) {
+    if x == y || (x == b && y == a) {
+        return (a, b);
+    }
+    (x, y)
+}
+
+fn apply(m: &Mission, s: &mut State, mut bot: Robot, order: usize, to: usize) -> Robot {
+    if step(order) {
+        bot.charge -= 1;
+        bot.at = to;
+    } else if order == TAKE {
+        bot.loaded = true;
+        s.overlay[bot.at] -= ORE;
+    } else if order == DROP {
+        bot.loaded = false;
+        if m.tiles[bot.at] == EXIT {
+            s.delivered += 1;
+        } else {
+            s.overlay[bot.at] += ORE;
+        }
+    }
+    bot
+}
+
+#[authority()]
+pub fn resolve(m: &Mission, s: &State, orders: Orders) -> Turn {
+    let a = target(m, s, s.a, orders.a);
+    let b = target(m, s, s.b, orders.b);
+    let (x, y) = destinations(s.a.at, s.b.at, a.unwrap_or(s.a.at), b.unwrap_or(s.b.at));
+    let mut next = s.clone();
+    let mut accepted = 0;
+    if a.is_some() && (!step(orders.a) || x != s.a.at) {
+        let bot = apply(m, &mut next, s.a, orders.a, x);
+        next.a = bot;
+        accepted += 1;
+    }
+    if b.is_some() && (!step(orders.b) || y != s.b.at) {
+        let bot = apply(m, &mut next, s.b, orders.b, y);
+        next.b = bot;
+        accepted += 2;
+    }
+    next.tick += 1;
+    next.status = finish(m, &next);
+    Turn { next, accepted }
+}

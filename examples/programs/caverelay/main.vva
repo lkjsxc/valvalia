@@ -1,0 +1,108 @@
+// Cave Relay command stream. Each nonempty line is one transaction.
+mod fields;
+mod scenario;
+mod coordinates;
+mod model;
+mod orders;
+mod legal;
+mod moves;
+mod objectives;
+mod records;
+
+use fields::{Problem, arity, bad};
+use model::{Mission, State};
+use objectives::LIVE;
+
+struct Session {
+    mission: Mission,
+    state: State,
+}
+
+fn command(game: &mut Option<Session>, words: &[&str]) -> Result<String, Problem> {
+    let op = words[0];
+    if op == "M" {
+        let mission = scenario::parse(words)?;
+        let state = mission.initial.clone();
+        let record = records::state(&state);
+        *game = Some(Session { mission, state });
+        return Ok(record);
+    }
+    let current = match game.as_mut() {
+        Some(active) => active,
+        None => return Err(bad(op, 0, "mission")),
+    };
+    if op == "S" {
+        arity(words, 1)?;
+        return Ok(records::state(&current.state));
+    }
+    if current.state.status != LIVE {
+        return Err(bad(op, 0, "terminal"));
+    }
+    if op == "L" {
+        arity(words, 1)?;
+        return Ok(records::legal(&current.mission, &current.state));
+    }
+    if op == "T" {
+        let pair = orders::parse(words)?;
+        let turn = moves::resolve(&current.mission, &current.state, pair);
+        current.state = turn.next;
+        return Ok(format!("T {} {} {} {}", pair.a, pair.b, turn.accepted,
+            records::state(&current.state)));
+    }
+    Err(bad(op, 0, "command"))
+}
+
+fn dispatch(game: &mut Option<Session>, bytes: &[u8], out: &mut Stdout) {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(line) => line,
+        Err(_) => {
+            out.write(b"E - 0 encoding\n");
+            return;
+        }
+    };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return;
+    }
+    let reply = match command(game, &words) {
+        Ok(record) => record,
+        Err(error) => format!("E {} {} {}", error.op, error.field, error.reason),
+    };
+    out.write(reply.as_bytes());
+    out.write(b"\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut game: Option<Session> = None;
+    let mut buf = [0u8; 1024];
+    let mut line = Vec::new();
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(count) => count,
+            Err(_) => {
+                out.write(b"E - 0 input\n");
+                return;
+            }
+        };
+        for i in 0..n {
+            if buf[i] == b'\n' {
+                if line.len() > 1024 {
+                    out.write(b"E - 0 length\n");
+                } else {
+                    dispatch(&mut game, &line, &mut out);
+                }
+                line.clear();
+            } else if line.len() <= 1024 {
+                line.push(buf[i]);
+            }
+        }
+        if n == 0 {
+            if line.len() > 1024 {
+                out.write(b"E - 0 length\n");
+            } else {
+                dispatch(&mut game, &line, &mut out);
+            }
+            return;
+        }
+    }
+}

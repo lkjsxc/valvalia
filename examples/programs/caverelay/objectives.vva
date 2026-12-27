@@ -1,0 +1,15 @@
+use crate::model::{Mission, State};
+
+pub const LIVE: usize = 0;
+pub const WON: usize = 1;
+pub const EXPIRED: usize = 2;
+
+pub fn finish(m: &Mission, s: &State) -> usize {
+    if s.delivered == m.cargo {
+        return WON;
+    }
+    if s.tick == m.limit {
+        return EXPIRED;
+    }
+    LIVE
+}

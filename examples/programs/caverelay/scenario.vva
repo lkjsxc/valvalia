@@ -1,0 +1,74 @@
+use crate::fields::{arity, bad, number, Problem};
+use crate::model::{Mission, Robot, State, EXIT, WALL, ORE};
+
+// M width height limit startA chargeA startB chargeB tiles cargo
+pub fn parse(words: &[&str]) -> Result<Mission, Problem> {
+    arity(words, 10)?;
+    let width = number(words, 1, 10)?;
+    let height = number(words, 2, 10)?;
+    let limit = number(words, 3, 40)?;
+    if width == 0 {
+        return Err(bad("M", 1, "width"));
+    }
+    if height == 0 || width * height < 2 {
+        return Err(bad("M", 2, "size"));
+    }
+    if limit == 0 {
+        return Err(bad("M", 3, "limit"));
+    }
+    let size = width * height;
+    let a = Robot {
+        at: number(words, 4, size - 1)?,
+        charge: number(words, 5, 12)?,
+        loaded: false,
+    };
+    let b = Robot {
+        at: number(words, 6, size - 1)?,
+        charge: number(words, 7, 12)?,
+        loaded: false,
+    };
+    if a.at == b.at {
+        return Err(bad("M", 6, "occupied"));
+    }
+    let mut tiles = Vec::new();
+    let mut overlay = Vec::new();
+    let mut cargo = 0;
+    let mut exits = 0;
+    let ground = words[8].as_bytes();
+    let loose = words[9].as_bytes();
+    if ground.len() != size {
+        return Err(bad("M", 8, "size"));
+    }
+    if loose.len() != size {
+        return Err(bad("M", 9, "size"));
+    }
+    for i in 0..size {
+        if ground[i] < b'0' || ground[i] > b'2' {
+            return Err(bad("M", 8, "tile"));
+        }
+        let tile = ground[i] - b'0';
+        if tile == WALL && (a.at == i || b.at == i) {
+            return Err(bad("M", 8, "wall"));
+        }
+        if tile == EXIT {
+            exits += 1;
+        }
+        tiles.push(tile);
+        match loose[i] {
+            b'0' => overlay.push(0u8),
+            b'1' if tile != WALL => {
+                overlay.push(ORE);
+                cargo += 1;
+            }
+            _ => return Err(bad("M", 9, "ore")),
+        }
+    }
+    if exits == 0 {
+        return Err(bad("M", 8, "exit"));
+    }
+    if cargo == 0 {
+        return Err(bad("M", 9, "empty"));
+    }
+    let initial = State { a, b, overlay, delivered: 0, tick: 0, status: 0 };
+    Ok(Mission { width, limit, tiles, cargo, initial })
+}

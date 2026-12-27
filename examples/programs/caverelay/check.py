@@ -1,0 +1,153 @@
+"""Run from the repository root. Use one fresh IR per unique source graph."""
+import argparse
+import hashlib
+import os
+from itertools import permutations, product
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from oracle import Board
+
+HERE = Path(__file__).resolve().parent
+TARGET = Path("target/caverelay")
+COMPILER = os.environ["VALVALIA_COMPILER"]
+
+
+def compiler(*argv, data=""):
+    proc = subprocess.run([COMPILER, *argv], input=data, capture_output=True,
+                          timeout=45, text=True)
+    if proc.returncode:
+        raise RuntimeError((argv, proc.returncode, proc.stderr, proc.stdout[-200:]))
+    return proc.stdout
+
+
+def emit(root):
+    digest = hashlib.sha256(Path(COMPILER).read_bytes())
+    for source in sorted(root.glob("*.vva")):
+        digest.update(source.name.encode() + b'\0' + source.read_bytes() + b'\0')
+    path = TARGET / (digest.hexdigest() + ".vvair")
+    if not path.exists():
+        with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
+            fresh = Path(tmp) / "main.vvair"
+            compiler("ir", root / "main.vva", "-o", fresh)
+            fresh.replace(path)
+    return path
+
+
+def run(ir, engine, commands, width=1):
+    return compiler("run", ir, "--engine", engine, "--grant", "input", "--grant", "out",
+                    "--grant", f"threads={width}", data="\n".join(commands) + "\n").splitlines()
+
+
+class Batch:
+    def __init__(self):
+        self.commands = []
+        self.expected = []
+        self.turns = 0
+
+    def add(self, cmd, record):
+        self.commands.append(cmd)
+        self.expected.append(record)
+
+    def start(self, line):
+        self.board = Board(line)
+        self.add(line, self.board.record())
+
+    def tick(self, a, b):
+        self.board, mask = self.board.advance((a, b))
+        self.add(f"T {a} {b}", f"T {a} {b} {mask} {self.board.record()}")
+        self.turns += 1
+
+    def fixture(self, name):
+        for cmd in (HERE / "fixtures" / name).read_text().splitlines():
+            if cmd.startswith("M "):
+                self.start(cmd)
+            elif cmd == "L":
+                self.add(cmd, self.board.legal())
+            else:
+                assert cmd.startswith("T ")
+                self.tick(*map(int, cmd.split()[1:]))
+
+    def verify(self, results):
+        assert len(results) == len(self.expected), (len(results), len(self.expected), results[-3:])
+        for row, (want, got) in enumerate(zip(self.expected, results)):
+            if want != got:
+                raise AssertionError(row, self.commands[row], want, got)
+
+
+def rescue(batch):
+    batch.add("S", "E S 0 mission")
+    batch.fixture("demo.txt")
+    assert batch.board.status == 1 and batch.board.time == 5
+    batch.add("T 0 0", "E T 0 terminal")
+    count = 0
+    for a, b in permutations(range(4), 2):
+        for pair in product(range(5), repeat=2):
+            batch.start(f"M 4 1 2 {a} 4 {b} 4 0002 0001")
+            batch.tick(*pair)
+            count += 1
+    assert count == 300
+    batch.start("M 3 2 4 0 0 5 1 010200 100001")
+    for pair in [(2, 1), (5, 4), (6, 3), (6, 6)]:
+        batch.add("L", batch.board.legal())
+        batch.tick(*pair)
+    assert batch.board.status == 2
+    batch.start("M 2 1 40 0 12 1 0 02 10")
+    for cmd, detail in [
+        ("T 0 -1", "T 2 number"), ("T 12 0", "T 1 number"), ("T 0", "T 2 arity"),
+        ("M 11 1 4 0 1 1 1 02 10", "M 1 number"), ("M 2 1 41 0 1 1 1 02 10", "M 3 number"),
+        ("M 2 1 1 0 1 0 2 02 10", "M 6 occupied"), ("M 2 1 1 0 13 1 2 02 10", "M 5 number"),
+        ("M 2 1 1 0 1 1 2 12 10", "M 8 wall"), ("M 2 1 1 0 1 1 2 02 00", "M 9 empty"),
+        ("M 2 1 1 0 1 1 2 00 01", "M 8 exit"), ("x" * 1025, "- 0 length"),
+    ]:
+        batch.add(cmd, "E " + detail)
+    batch.add("S", batch.board.record())
+    batch.start("M 10 10 40 0 12 99 1 " + "0" * 99 + "2 " + "0" * 99 + "1")
+    batch.tick(3, 1)
+
+
+def wrong_version(ir, engine):
+    sample = Batch()
+    sample.start("M 4 1 4 0 4 1 4 0002 0001")
+    sample.tick(2, 2)
+    sample.verify(run(ir, engine, sample.commands))
+    with tempfile.TemporaryDirectory(dir=TARGET) as scratch:
+        root = Path(scratch)
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, root / source.name)
+        moves = root / "moves.vva"
+        text = moves.read_text()
+        marker = "    (x, y)\n"
+        assert text.count(marker) == 1
+        moves.write_text(text.replace(marker,
+            "    (if x == b { a } else { x }, if y == a { b } else { y })\n"))
+        actual = run(emit(root), engine, sample.commands)
+    try:
+        sample.verify(actual)
+    except AssertionError as error:
+        assert error.args == (1, "T 2 2", "T 2 2 3 S 1 0 0 1 3 0 2 3 0 0001 6",
+                              "T 2 2 2 S 1 0 0 0 4 0 2 3 0 0001 7"), error
+        print("follow control", error.args)
+        return
+    raise AssertionError("mutant survived")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = parser.parse_args()
+    TARGET.mkdir(parents=True, exist_ok=True)
+    ir = emit(HERE)
+    batch = Batch()
+    rescue(batch)
+    batch.verify(run(ir, args.engine, batch.commands))
+    wrong_version(ir, args.engine)
+    print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
+          batch.turns, "ticks including 300 strip cases")
+
+
+if __name__ == "__main__":
+    main()

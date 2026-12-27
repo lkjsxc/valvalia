@@ -1,0 +1,30 @@
+use crate::coordinates::neighbor;
+use crate::model::{Mission, Robot, State, WALL, EXIT, ORE};
+use crate::orders::{step, WAIT, TAKE, DROP, LAST};
+
+// Orders are local intents. The destination may be occupied until the join.
+pub fn target(m: &Mission, s: &State, bot: Robot, order: usize) -> Option<usize> {
+    if step(order) && bot.charge > 0 {
+        let to = neighbor(m, bot.at, order)?;
+        if m.tiles[to] != WALL {
+            return Some(to);
+        }
+    }
+    let loose = s.overlay[bot.at] & ORE != 0;
+    match order {
+        WAIT => Some(bot.at),
+        TAKE if !bot.loaded && loose => Some(bot.at),
+        DROP if bot.loaded && (!loose || m.tiles[bot.at] == EXIT) => Some(bot.at),
+        _ => None,
+    }
+}
+
+pub fn choices(m: &Mission, s: &State, bot: Robot) -> Vec<usize> {
+    let mut list = Vec::new();
+    for order in 0..LAST + 1 {
+        if target(m, s, bot, order).is_some() {
+            list.push(order);
+        }
+    }
+    list
+}

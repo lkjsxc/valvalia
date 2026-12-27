@@ -1,0 +1,24 @@
+use crate::model::{Mission, State};
+use crate::legal::choices;
+
+pub fn state(s: &State) -> String {
+    let mut layer = String::new();
+    for bits in &s.overlay {
+        layer.push((b'0' + *bits) as char);
+    }
+    format!("S {} {} {} {} {} {} {} {} {} {} {}",
+        s.tick, s.status, s.delivered, s.a.at, s.a.charge, s.a.loaded as usize,
+        s.b.at, s.b.charge, s.b.loaded as usize, layer, s.a.charge + s.b.charge)
+}
+
+pub fn legal(m: &Mission, s: &State) -> String {
+    let mut record = String::from("L");
+    for order in choices(m, s, s.a) {
+        record.push_str(&format!(" {order}"));
+    }
+    record.push_str(" /");
+    for order in choices(m, s, s.b) {
+        record.push_str(&format!(" {order}"));
+    }
+    record
+}
