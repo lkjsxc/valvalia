@@ -1131,6 +1131,15 @@ A shared container class can also gain sources at a backedge. Its first
 store can introduce the class even if the sequence was empty on entry. The
 checker repeats the body and checks earlier conflicts against the union.
 
+A direct indexed read of a local vector of views has no normal successor
+when the checker proves that the vector is still empty. The index and access
+must be valid, and the ordinary runtime bounds trap remains. Only `vec_new`
+establishes this proof. A whole move between locals transfers it. A mutable
+borrow, a possible write or a move into a call or aggregate ends it. Every
+incoming edge must agree, including loop backedges. A push therefore causes
+the loop to be checked again with the sources of the stored views. An empty
+class alone proves nothing about the length.
+
 Enum payload access requires a tag witness that still identifies the same
 storage. Replacing an enum or its witness invalidates that fact, as does replacing
 a pointer that the witness reads on its way, even when the new pointer has the same
