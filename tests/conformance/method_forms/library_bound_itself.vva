@@ -1,7 +1,7 @@
-// expect: reject E_TRAIT 9
-// witness: {"rustAccept":true}
-// Every type has TryFrom of itself in Rust, a type parameter too, and the library
-// does not declare it. The method behind the Deref bound must not answer instead.
+// expect: value 1
+// witness: {}
+// Every type has TryFrom of itself, a type parameter too. The method behind the
+// Deref bound must not answer instead.
 struct Card;
 impl Card { fn mark(&self) -> i32 { 2 } }
 trait Mark { fn mark(&self) -> i32; }
