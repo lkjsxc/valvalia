@@ -1761,18 +1761,18 @@ impl Parser {
             diagnostic: span, conditional: false, input, parentheses, arguments, value,
         })
     }
-    fn attribute_payload(&mut self, end: usize, depth: usize, disabled: &mut bool, output: &mut Vec<AttributeInput>) -> Result<(), Diagnostic> {
+    fn attribute_payload(&mut self, end: usize, disabled: &mut bool, output: &mut Vec<AttributeInput>) -> Result<(), Diagnostic> {
         while self.at < end {
-            let input = self.attribute_meta()?;
+            let mut input = self.attribute_meta()?;
             if self.at > end { return Err(self.err("attribute payload exceeds cfg_attr parentheses")); }
-            self.expand_attribute(input, depth, disabled, output)?;
+            input.conditional = true;
+            self.expand_attribute(input, disabled, output)?;
             if self.at == end { break; }
             self.expect(",")?;
         }
         Ok(())
     }
-    fn expand_attribute(&mut self, mut input: AttributeInput, depth: usize, disabled: &mut bool, output: &mut Vec<AttributeInput>) -> Result<(), Diagnostic> {
-        input.conditional = depth > 0usize;
+    fn expand_attribute(&mut self, input: AttributeInput, disabled: &mut bool, output: &mut Vec<AttributeInput>) -> Result<(), Diagnostic> {
         // Inactive nested meta lists are opaque Rust attribute syntax. Their
         // predicates, semantic admission and expression producers must not run.
         if self.probing || *disabled {
@@ -1790,10 +1790,6 @@ impl Parser {
             output.push(input);
             return Ok(());
         }
-        // This is a parser recursion bound, not a limit on emitted attributes.
-        if depth >= 64usize {
-            return Err(Diagnostic::new(span, "E_UNSUPPORTED", "cfg_attr nesting exceeds the supported depth of 64"));
-        }
         if !input.parentheses {
             return Err(Diagnostic::new(span, "E_PARSE", "cfg_attr attributes require parentheses"));
         }
@@ -1806,12 +1802,12 @@ impl Parser {
         let after = self.at;
         self.at = start + predicate_end + 1usize;
         let result = if selected {
-            self.attribute_payload(end, depth + 1usize, disabled, output)
+            self.attribute_payload(end, disabled, output)
         } else {
             let saved = ParserCheckpoint::new(self);
             self.probing = true;
             let mut discarded = Vec::new();
-            let result = self.attribute_payload(end, depth + 1usize, disabled, &mut discarded);
+            let result = self.attribute_payload(end, disabled, &mut discarded);
             let problem = self.diagnostics.get(saved.diagnostics).cloned();
             saved.restore(self);
             match result {
@@ -2046,8 +2042,8 @@ impl Parser {
             // declaration whose preceding outer cfg may already have excluded it.
             if inner {
                 let mut inner_disabled = false;
-                self.expand_attribute(input, 0usize, &mut inner_disabled, &mut expanded)?;
-            } else { self.expand_attribute(input, 0usize, &mut disabled, &mut expanded)?; }
+                self.expand_attribute(input, &mut inner_disabled, &mut expanded)?;
+            } else { self.expand_attribute(input, &mut disabled, &mut expanded)?; }
             for mut input in expanded {
                 // Exact partial replay must start at the authored wrapper, not at
                 // a payload name inside cfg_attr. All token provenance is unchanged.

@@ -26,20 +26,19 @@ pub(crate) struct Use {
 pub(crate) fn expression(source: &Program, id: ExprId) -> Option<String> {
     let mut code = String::new();
     let mut arguments = Vec::new();
-    arithmetic_operand(source, id, 0usize, &mut code, &mut arguments)?;
+    arithmetic_operand(source, id, &mut code, &mut arguments)?;
     Some(crate::dimension_syntax::expression_text(&code, &arguments))
 }
 
-fn arithmetic_operand(source: &Program, id: ExprId, depth: usize, code: &mut String, arguments: &mut Vec<String>) -> Option<()> {
-    if depth >= 64usize { return None; }
+fn arithmetic_operand(source: &Program, id: ExprId, code: &mut String, arguments: &mut Vec<String>) -> Option<()> {
     match &source.exprs[id].kind {
         Expr::Int(text) => arguments.push(text.clone()),
         Expr::Path(path) if path.qualification.is_none() && path.args.is_empty() =>
             arguments.push(crate::ast::macros::source_name(&path.name).to_string()),
         Expr::Binary { op, left, right } => {
             let (operation, _) = crate::dimension_syntax::operation(op)?;
-            arithmetic_operand(source, *left, depth + 1usize, code, arguments)?;
-            arithmetic_operand(source, *right, depth + 1usize, code, arguments)?;
+            arithmetic_operand(source, *left, code, arguments)?;
+            arithmetic_operand(source, *right, code, arguments)?;
             code.push(operation);
             return Some(());
         }

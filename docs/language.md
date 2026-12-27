@@ -660,8 +660,8 @@ Only structs have fields to visit. A loop can also name a concrete record, as in
 `Header.fields()`, and loops nest under distinct names. `break` and `continue`
 cannot leave a field loop, whose copies are not iterations, even by naming an
 outer label; `return` can leave the function. Methods cannot take compile-time types yet. One program is limited
-to 4,096 copied functions, 1,048,576 copied expressions and type arguments 64
-levels deep.
+to 4,096 copied functions and 1,048,576 copied expressions. The full type
+argument participates in the identity of each instance.
 
 The [worker protocol](../library/workers.vva) uses these operations to encode
 and decode little-endian fields without padding, and an
@@ -995,8 +995,8 @@ select zero or more attributes through the ordinary attribute parser and impleme
 attribute processing. Conditional outputs have stricter unknown-head admission than
 legacy ordinary bare metadata: selecting an unknown payload refuses rather than
 silently accepting it. A comma after the predicate is required; an empty payload and a trailing
-comma are accepted. Selected nested cfg_attr expands in authored order, with a
-located refusal beyond 64 selected nesting levels. An earlier cfg exclusion stops
+comma are accepted. Selected nested cfg_attr expands in authored order at
+any nesting depth. An earlier cfg exclusion stops
 later cfg_attr predicate evaluation. Attribute admission and documentation producers
 wait until the complete owner is selected, so excluded owners perform no include
 reads or macro expansion. Inactive payloads still validate generic attribute syntax

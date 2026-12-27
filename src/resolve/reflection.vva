@@ -15,7 +15,6 @@ pub(crate) const INSTANCE: &str = "$instance:";
 const RECORD: &str = "$record:";
 const INSTANCE_LIMIT: usize = 4096;
 const NODE_LIMIT: usize = 1048576;
-const TYPE_DEPTH: usize = 64;
 /// Shared type nodes for an omitted type and unit.
 const SHARED_TYPES: usize = 2;
 
@@ -577,7 +576,7 @@ impl Expansion<'_> {
         let mut label = String::new();
         for (name, _) in &function.comptime {
             if !label.is_empty() { label.push(','); }
-            label.push_str(&self.text(*types.get(name).unwrap(), 0usize)?);
+            label.push_str(&self.text(*types.get(name).unwrap())?);
         }
         let key = (template, label.clone());
         if let Some(index) = self.instances.get(&key) { return Ok(Some((*index, rest))); }
@@ -664,9 +663,8 @@ impl Expansion<'_> {
 
     /// Canonical source identity of a closed type. Types that mention an
     /// ordinary parameter have no declaration to inspect.
-    fn text(&self, id: TypeId, depth: usize) -> Result<String> {
+    fn text(&self, id: TypeId) -> Result<String> {
         let site = self.type_site(id);
-        if depth > TYPE_DEPTH { return Err(problem(site.span, "a compile-time type argument nests more than 64 levels")); }
         match &self.p.types[id].kind {
             Type::Path(path) if path.qualification.is_none() && path.bindings.is_empty() => {
                 if path.name.starts_with('\'') { return Ok(path.name.clone()); }
@@ -681,21 +679,21 @@ impl Expansion<'_> {
                 let mut out = resolved.name;
                 for (at, argument) in path.args.iter().enumerate() {
                     out.push(if at == 0usize { '<' } else { ',' });
-                    out.push_str(&self.text(*argument, depth + 1usize)?);
+                    out.push_str(&self.text(*argument)?);
                 }
                 if !path.args.is_empty() { out.push('>'); }
                 Ok(out)
             }
             Type::Ref { mutable, lifetime, inner } => {
-                let inner = self.text(*inner, depth + 1usize)?;
+                let inner = self.text(*inner)?;
                 let space = if lifetime.is_empty() { "" } else { " " };
                 Ok(format!("&{lifetime}{space}{}{inner}", if *mutable { "mut " } else { "" }))
             }
-            Type::Slice(inner) => Ok(format!("[{}]", self.text(*inner, depth + 1usize)?)),
-            Type::Array { inner, len } => Ok(format!("[{};{}]", self.text(*inner, depth + 1usize)?, self.length_text(len, site)?)),
+            Type::Slice(inner) => Ok(format!("[{}]", self.text(*inner)?)),
+            Type::Array { inner, len } => Ok(format!("[{};{}]", self.text(*inner)?, self.length_text(len, site)?)),
             Type::Tuple(parts) => {
                 let mut out = "(".to_string();
-                for part in parts { out.push_str(&self.text(*part, depth + 1usize)?); out.push(','); }
+                for part in parts { out.push_str(&self.text(*part)?); out.push(','); }
                 out.push(')');
                 Ok(out)
             }
