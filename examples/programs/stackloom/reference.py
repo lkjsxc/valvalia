@@ -59,7 +59,18 @@ def evaluate(source):
 
     def expr(t):
         nonlocal env
+        if isinstance(t, ast.List):
+            return [expr(x) for x in t.elts]
+        if isinstance(t, ast.Subscript):
+            obj, key = expr(t.value), expr(t.slice)
+            return obj.get(key) if isinstance(obj, dict) else obj[key]
         if isinstance(t, ast.Call):
+            if isinstance(t.func, ast.Name) and t.func.id == "map":
+                return {}
+            if isinstance(t.func, ast.Name) and t.func.id == "put":
+                obj, key, value = map(expr, t.args)
+                obj[key] = value
+                return value
             params, nodes, captured = expr(t.func)
             args = [expr(x) for x in t.args]
             if len(args) != len(params):

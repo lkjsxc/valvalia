@@ -4,6 +4,7 @@ mod code;
 mod compile;
 mod machine;
 mod heap;
+mod items;
 
 fn run(source: &str) -> Result<String, error::Fault> {
     let program = compile::compile(source)?;
@@ -16,6 +17,10 @@ pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout) {
             Ok(name) => name,
             Err(_) => { out.write(b"1:1: invalid path\n"); continue; }
         };
+        if path == "--audit" {
+            if heap::audit() { out.write(b"stale rejected\n"); }
+            continue;
+        }
         let mut file = match files.open(path) {
             Ok(f) => f,
             Err(_) => { out.write(b"1:1: cannot open script\n"); continue; }

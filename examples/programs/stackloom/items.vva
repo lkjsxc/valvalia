@@ -1,0 +1,84 @@
+use crate::code::Value;
+use crate::error::{Fault, Site};
+use crate::heap::{Handle, Heap, Object};
+
+pub fn handle(v: Value, at: Site) -> Result<Handle, Fault> {
+    match v {
+        Value::Ref(h) => Ok(h),
+        _ => Err(at.error("expected object")),
+    }
+}
+
+fn offset(v: Value, len: usize, at: Site) -> Result<usize, Fault> {
+    match v {
+        Value::Number(n) if n >= 0 && (n as usize) < len => Ok(n as usize),
+        _ => Err(at.error("bad index")),
+    }
+}
+
+impl Heap {
+    pub fn text(&self, h: Handle, at: Site) -> Result<&str, Fault> {
+        match self.get(h, at)? {
+            Object::Text(s) => Ok(s.as_str()),
+            _ => Err(at.error("expected string")),
+        }
+    }
+
+    pub fn display(&self, v: Value, at: Site) -> Result<String, Fault> {
+        Ok(match v {
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            Value::Nil => "nil".to_string(),
+            Value::Ref(h) => match self.get(h, at)? {
+                Object::Text(s) => s.clone(),
+                Object::List(_) => "<list>".to_string(),
+                Object::Map(_) => "<map>".to_string(),
+                Object::Closure(_, _) => "<fn>".to_string(),
+                Object::Cell(_) => "<cell>".to_string(),
+            },
+        })
+    }
+
+    fn find(&self, pairs: &[(Handle, Value)], key: Handle, at: Site) -> Result<usize, Fault> {
+        let text = self.text(key, at)?;
+        for i in 0..pairs.len() {
+            if self.text(pairs[i].0, at)? == text {
+                return Ok(i);
+            }
+        }
+        Ok(pairs.len())
+    }
+
+    pub fn lookup(&self, obj: Value, key: Value, at: Site) -> Result<Value, Fault> {
+        let h = handle(obj, at)?;
+        match self.get(h, at)? {
+            Object::List(values) => Ok(values[offset(key, values.len(), at)?]),
+            Object::Map(pairs) => {
+                let i = self.find(pairs, handle(key, at)?, at)?;
+                if i == pairs.len() { Ok(Value::Nil) } else { Ok(pairs[i].1) }
+            }
+            _ => Err(at.error("expected list or map")),
+        }
+    }
+
+    pub fn update(&mut self, obj: Value, key: Value, v: Value, at: Site) -> Result<(), Fault> {
+        let h = handle(obj, at)?;
+        let i = match self.get(h, at)? {
+            Object::List(values) => offset(key, values.len(), at)?,
+            Object::Map(pairs) => self.find(pairs, handle(key, at)?, at)?,
+            _ => return Err(at.error("expected list or map")),
+        };
+        match self.get_mut(h, at)? {
+            Object::List(values) => values[i] = v,
+            Object::Map(pairs) => {
+                if i == pairs.len() {
+                    pairs.push((handle(key, at)?, v));
+                } else {
+                    pairs[i].1 = v;
+                }
+            }
+            _ => return Err(at.error("expected list or map")),
+        }
+        Ok(())
+    }
+}

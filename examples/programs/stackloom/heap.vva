@@ -4,33 +4,69 @@ use crate::error::{Fault, Site};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Handle {
     pub index: usize,
+    pub generation: usize,
 }
 
 pub enum Object {
+    Text(String),
+    List(Vec<Value>),
+    Map(Vec<(Handle, Value)>),
     Cell(Value),
     Closure(usize, Vec<Handle>),
 }
 
+pub struct Slot {
+    pub generation: usize,
+    pub object: Option<Object>,
+}
+
 pub struct Heap {
-    slots: Vec<Object>,
+    pub slots: Vec<Slot>,
+    free: Vec<usize>,
 }
 
 pub fn empty() -> Heap {
-    Heap { slots: Vec::new() }
+    Heap { slots: Vec::new(), free: Vec::new() }
 }
 
 impl Heap {
     pub fn allocate(&mut self, obj: Object) -> Handle {
+        if let Some(index) = self.free.pop() {
+            let slot = &mut self.slots[index];
+            slot.object = Some(obj);
+            return Handle { index, generation: slot.generation };
+        }
         let index = self.slots.len();
-        self.slots.push(obj);
-        Handle { index }
+        self.slots.push(Slot { generation: 0, object: Some(obj) });
+        Handle { index, generation: 0 }
+    }
+
+    pub fn release(&mut self, index: usize) {
+        let slot = &mut self.slots[index];
+        slot.object = None;
+        // A wrapped generation would make the oldest handle valid again.
+        if slot.generation < usize::MAX {
+            slot.generation += 1;
+            self.free.push(index);
+        }
+    }
+
+    pub fn live(&self, h: Handle) -> bool {
+        h.index < self.slots.len()
+            && self.slots[h.index].generation == h.generation
+            && self.slots[h.index].object.is_some()
+    }
+
+    pub fn get_mut(&mut self, h: Handle, at: Site) -> Result<&mut Object, Fault> {
+        if !self.live(h) { return Err(at.error("stale handle")); }
+        Ok(self.slots[h.index].object.as_mut().unwrap())
     }
 
     pub fn get(&self, h: Handle, at: Site) -> Result<&Object, Fault> {
-        if h.index >= self.slots.len() {
+        if !self.live(h) {
             return Err(at.error("stale handle"));
         }
-        Ok(&self.slots[h.index])
+        Ok(self.slots[h.index].object.as_ref().unwrap())
     }
 
     pub fn read(&self, h: Handle, at: Site) -> Result<Value, Fault> {
@@ -42,7 +78,7 @@ impl Heap {
 
     pub fn write(&mut self, h: Handle, v: Value, at: Site) -> Result<(), Fault> {
         self.read(h, at)?;
-        self.slots[h.index] = Object::Cell(v);
+        self.slots[h.index].object = Some(Object::Cell(v));
         Ok(())
     }
 
@@ -52,4 +88,13 @@ impl Heap {
             _ => Err(at.error("expected closure")),
         }
     }
+}
+
+pub fn audit() -> bool {
+    let mut heap = empty();
+    let old = heap.allocate(Object::Cell(Value::Nil));
+    heap.release(old.index);
+    let fresh = heap.allocate(Object::Cell(Value::Bool(true)));
+    let at = Site { line: 1, col: 1 };
+    old.index == fresh.index && heap.get(old, at).is_err() && heap.get(fresh, at).is_ok()
 }

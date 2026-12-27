@@ -188,11 +188,40 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    fn arguments(&mut self, end: &str) -> Result<usize, Fault> {
+        let mut count = 0;
+        if !self.eat(end)? {
+            loop {
+                self.expression(1)?;
+                count += 1;
+                if self.eat(end)? { break; }
+                self.expect(",")?;
+            }
+        }
+        Ok(count)
+    }
+
     fn expression(&mut self, min: u8) -> Result<(), Fault> {
         self.enter()?;
         let t = self.take()?;
         let at = t.at;
         match t.text {
+            "[" => {
+                let n = self.arguments("]")?;
+                self.emit(at, Op::List(n));
+            }
+            "map" => {
+                self.expect("(")?;
+                self.expect(")")?;
+                self.emit(at, Op::Map);
+            }
+            "put" => {
+                self.expect("(")?;
+                if self.arguments(")")? != 3 {
+                    return Err(at.error("put expects three arguments"));
+                }
+                self.emit(at, Op::Update);
+            }
             "(" => {
                 self.expression(1)?;
                 self.expect(")")?;
@@ -208,6 +237,10 @@ impl<'a> Compiler<'a> {
                 self.emit(at, Op::Literal(Value::Nil));
             }
             _ => match t.kind {
+                Kind::Quoted => {
+                    let id = self.program.symbol(&t.text[1..t.text.len() - 1]);
+                    self.emit(at, Op::String(id));
+                }
                 Kind::Number => {
                     let n = match t.text.parse::<i64>() {
                         Ok(n) => n,
@@ -223,18 +256,16 @@ impl<'a> Compiler<'a> {
                 _ => return Err(at.error("expected expression")),
             },
         }
-        while self.current.text == "(" {
+        while self.current.text == "(" || self.current.text == "[" {
             let call = self.take()?;
-            let mut count = 0;
-            if !self.eat(")")? {
-                loop {
-                    self.expression(1)?;
-                    count += 1;
-                    if self.eat(")")? { break; }
-                    self.expect(",")?;
-                }
+            if call.text == "[" {
+                self.expression(1)?;
+                self.expect("]")?;
+                self.emit(call.at, Op::Index);
+            } else {
+                let count = self.arguments(")")?;
+                self.emit(call.at, Op::Call(count));
             }
-            self.emit(call.at, Op::Call(count));
         }
         while let Some((level, op)) = infix(self.current.text) {
             if level < min {

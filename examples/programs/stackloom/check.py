@@ -31,6 +31,10 @@ def check(engine, stage):
         ir = Path(tmp) / "loom.vvair"
         invoke("ir", ROOT / "main.vva", "--no-store", "-o", ir)
         grants = ["--grant", "args", "--grant", "out", "--grant", f"files={ROOT}/fixtures"]
+        if stage >= 4:
+            audit = invoke("run", ir, "--engine", engine, *grants, "--", "--audit")
+            if audit != b"stale rejected\n":
+                raise AssertionError(audit)
         result = invoke("run", ir, "--engine", engine, *grants, "--",
                         *(f.name for f in scripts))
         if result != expected:
@@ -41,6 +45,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     check(args.engine, args.through)

@@ -27,6 +27,11 @@ pub enum Binary {
 #[derive(Clone, Copy)]
 pub enum Op {
     Literal(Value),
+    String(usize),
+    List(usize),
+    Map,
+    Index,
+    Update,
     Load(usize),
     Define(usize),
     Store(usize),

@@ -14,6 +14,7 @@ impl From<BadByte> for Fault {
 pub enum Kind {
     Word,
     Number,
+    Quoted,
     Symbol,
     End,
 }
@@ -81,7 +82,19 @@ impl<'a> Scanner<'a> {
                 self.i += 1;
             }
             Kind::Word
-        } else if b"+-*/%(){};,=!<>".contains(&b) {
+        } else if b == b'"' {
+            while self.i < bytes.len() && bytes[self.i] != b'"' {
+                if bytes[self.i] == b'\n' {
+                    return Err(BadByte { at });
+                }
+                self.i += 1;
+            }
+            if self.i == bytes.len() {
+                return Err(BadByte { at });
+            }
+            self.i += 1;
+            Kind::Quoted
+        } else if b"+-*/%(){}[];,=!<>".contains(&b) {
             if b"=!<>".contains(&b) && self.i < bytes.len() && bytes[self.i] == b'=' {
                 self.i += 1;
             }

@@ -2,15 +2,6 @@ use crate::code::{Binary, Op, Program, Source, Value};
 use crate::heap::{empty, Handle, Heap, Object};
 use crate::error::{Fault, Site};
 
-pub fn render(value: Value) -> String {
-    match value {
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Ref(_) => "<fn>".to_string(),
-        Value::Nil => "nil".to_string(),
-    }
-}
-
 fn truth(value: Value) -> bool {
     match value {
         Value::Bool(b) => b,
@@ -177,12 +168,60 @@ impl Machine {
         Ok(())
     }
 
+    fn binary(&mut self, op: Binary, at: Site) -> Result<(), Fault> {
+        let rhs = self.pop();
+        let lhs = self.pop();
+        if let (Value::Ref(a), Value::Ref(b)) = (lhs, rhs) {
+            if let (Object::Text(x), Object::Text(y)) = (self.heap.get(a, at)?, self.heap.get(b, at)?) {
+                if op == Binary::Add {
+                    let mut text = x.clone();
+                    text.push_str(y);
+                    let h = self.heap.allocate(Object::Text(text));
+                    self.stack.push(Value::Ref(h));
+                    return Ok(());
+                }
+                if op == Binary::Eq || op == Binary::Ne {
+                    self.stack.push(Value::Bool((x == y) == (op == Binary::Eq)));
+                    return Ok(());
+                }
+            }
+        }
+        self.stack.push(apply(op, lhs, rhs, at)?);
+        Ok(())
+    }
+
     fn run(&mut self, p: &Program) -> Result<(), Fault> {
         while self.pc < p.code.len() {
             let inst = p.code[self.pc];
             let at = inst.at;
             self.pc += 1;
             match inst.op {
+                Op::String(id) => {
+                    let h = self.heap.allocate(Object::Text(p.names[id].clone()));
+                    self.stack.push(Value::Ref(h));
+                }
+                Op::List(n) => {
+                    let base = self.stack.len() - n;
+                    let values = self.stack.split_off(base);
+                    let h = self.heap.allocate(Object::List(values));
+                    self.stack.push(Value::Ref(h));
+                }
+                Op::Map => {
+                    let h = self.heap.allocate(Object::Map(Vec::new()));
+                    self.stack.push(Value::Ref(h));
+                }
+                Op::Index => {
+                    let key = self.pop();
+                    let obj = self.pop();
+                    self.stack.push(self.heap.lookup(obj, key, at)?);
+                }
+                Op::Update => {
+                    let v = self.pop();
+                    let key = self.pop();
+                    let obj = self.pop();
+                    self.heap.update(obj, key, v, at)?;
+                    self.stack.push(v);
+                }
                 Op::Literal(value) => self.stack.push(value),
                 Op::Load(i) => match self.globals[i] {
                     Some(v) => self.stack.push(v),
@@ -242,11 +281,7 @@ impl Machine {
                     let b = !truth(self.pop());
                     self.stack.push(Value::Bool(b));
                 }
-                Op::Apply(op) => {
-                    let rhs = self.pop();
-                    let lhs = self.pop();
-                    self.stack.push(apply(op, lhs, rhs, at)?);
-                }
+                Op::Apply(op) => self.binary(op, at)?,
                 Op::Jump(pc) => self.pc = pc,
                 Op::Branch(pc) => {
                     if !truth(self.pop()) {
@@ -254,7 +289,8 @@ impl Machine {
                     }
                 }
                 Op::Print => {
-                    let line = render(self.pop());
+                    let v = self.pop();
+                    let line = self.heap.display(v, at)?;
                     self.output.push_str(&line);
                     self.output.push('\n');
                 }
