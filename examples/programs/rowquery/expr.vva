@@ -13,10 +13,10 @@ pub struct Instruction {
     pub action: u8,
     pub left: Operand,
     pub right: Operand,
-    pub accept: Box<dyn Fn(i32) -> bool>,
+    pub bits: u8,
+    pub accept: Box<dyn Fn(&Cell, &Cell) -> u8>,
 }
 
-// Capture only the range of orderings accepted by this comparison.
 // A bit for each of less, equal, greater also covers inequality.
 pub fn mask(symbol: &str) -> u8 {
     match symbol {
@@ -44,13 +44,41 @@ fn truth(b: bool) -> u8 {
     if b { YES } else { NO }
 }
 
+pub fn comparison(bits: u8, left: Option<Cell>, right: Option<Cell>) -> Box<dyn Fn(&Cell, &Cell) -> u8> {
+    Box::new(move |a, b| {
+        let x = left.as_ref().unwrap_or(a);
+        let y = right.as_ref().unwrap_or(b);
+        if x.kind == NULL || y.kind == NULL {
+            UNKNOWN
+        } else {
+            let ordering = value::compare(x, y);
+            truth((bits & (1u8 << ((ordering + 1) as u32))) != 0)
+        }
+    })
+}
+
+// Rebuild only instructions with bindings. A stored closure must never
+// borrow a request's argument array or any part of the current tables.
+pub fn rebind(code: &mut [Instruction], params: &[Cell]) {
+    let first = crate::parameter::FIRST;
+    for inst in code {
+        if inst.action != TEST { continue; }
+        if inst.left.slot >= first {
+            let value = params[inst.left.slot - first].clone();
+            inst.accept = comparison(inst.bits, Some(value), None);
+        } else if inst.right.slot >= first {
+            let value = params[inst.right.slot - first].clone();
+            inst.accept = comparison(inst.bits, None, Some(value));
+        }
+    }
+}
+
 fn test(inst: &Instruction, row: &[&Cell], params: &[Cell]) -> u8 {
     let a = read(&inst.left, row, params);
     if inst.action == IS_NULL { return truth(a.kind == NULL); }
     if inst.action == PRESENT { return truth(a.kind != NULL); }
     let b = read(&inst.right, row, params);
-    if a.kind == NULL || b.kind == NULL { return UNKNOWN; }
-    truth((inst.accept)(value::compare(a, b)))
+    (inst.accept)(a, b)
 }
 
 pub fn keep(code: &[Instruction], row: &[&Cell], params: &[Cell]) -> bool {

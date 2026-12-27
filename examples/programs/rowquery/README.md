@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–15. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–16. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -294,3 +294,9 @@ borrowed cells. It retains first occurrences using a local set and owned
 decisions. The view witness keeps columns across a second projection and
 deduplication. Stage 15 checks duplicate text across runs, empty strings,
 NULL column values and missing LEFT matches.
+
+On cache hits Row Query pins the selected generation and validates its
+schema, mode and parameter types before opening any table. It replaces
+the plan's bound comparison closures for each request, including NULLs
+and both UNION arms. A cached predicate owns its arguments until the next
+binding or eviction. No data rows survive in the cache.

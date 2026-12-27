@@ -70,7 +70,7 @@ pub fn dataset(root: &mut ReadDirectory, name: &str, large: bool) -> Result<Vec<
     contents(&mut dir, large)
 }
 
-fn child(root: &mut ReadDirectory, name: &str) -> Result<ReadDirectory, Error> {
+pub fn child(root: &mut ReadDirectory, name: &str) -> Result<ReadDirectory, Error> {
     match root.open_directory(name) {
         Ok(dir) => Ok(dir),
         Err(_) => Err(fail("open", 0)),
@@ -90,17 +90,35 @@ pub fn pin(root: &mut ReadDirectory, name: &str) -> Result<(String, ReadDirector
 }
 
 pub fn contents(root: &mut ReadDirectory, large: bool) -> Result<Vec<Table>, Error> {
+    let (mut tables, kinds) = describe(root)?;
+    populate(root, large, &mut tables, &kinds)?;
+    Ok(tables)
+}
+
+pub fn describe(root: &mut ReadDirectory) -> Result<(Vec<Table>, Vec<bool>), Error> {
+    let mut kinds: Vec<bool> = Vec::new();
     let source = read(root, "schema", 4096)?;
     let mut tables: Vec<Table> = Vec::new();
     for (at, line) in source.lines().enumerate() {
         if tables.len() == 4 { return Err(fail("tables", at)); }
         let dump = line.starts_with("@dump ");
-        let mut table = schema(line.strip_prefix("@dump ").unwrap_or(line), at)?;
+        let table = schema(line.strip_prefix("@dump ").unwrap_or(line), at)?;
         for old in &tables {
             if old.name.eq_ignore_ascii_case(&table.name) {
                 return Err(fail("duplicate", at));
             }
         }
+        tables.push(table);
+        kinds.push(dump);
+    }
+    if tables.is_empty() { return Err(fail("schema", 0)); }
+    Ok((tables, kinds))
+}
+
+pub fn populate(root: &mut ReadDirectory, large: bool, tables: &mut [Table], kinds: &[bool]) -> Result<(), Error> {
+    for at in 0..tables.len() {
+        let table = &mut tables[at];
+        let dump = kinds[at];
         let suffix = if dump { "dump" } else { "csv" };
         let path = format!("{}.{}", table.name, suffix);
         let raw = crate::workbook::fields();
@@ -125,12 +143,10 @@ pub fn contents(root: &mut ReadDirectory, large: bool) -> Result<Vec<Table>, Err
         }
         let records = reader.finish(fields)?;
         table.rows = if dump {
-            crate::workbook::inventory(&table, &records)?
+            crate::workbook::inventory(table, &records)?
         } else {
             records
         };
-        tables.push(table);
     }
-    if tables.is_empty() { return Err(fail("schema", 0)); }
-    Ok(tables)
+    Ok(())
 }

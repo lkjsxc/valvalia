@@ -45,7 +45,18 @@ pub struct Prepared {
     schema: Vec<Shape>,
 }
 
+fn bind_values(plan: &mut Plan, values: &[Cell]) {
+    crate::expr::rebind(&mut plan.filter, values);
+    crate::expr::rebind(&mut plan.reduction.having, values);
+}
+
 impl Prepared {
+    pub fn rebind(&mut self, values: &[Cell]) {
+        let cut = self.plan.params.len();
+        bind_values(&mut self.plan, &values[..cut]);
+        if let Some(other) = &mut self.union { bind_values(other, &values[cut..]); }
+    }
+
     pub fn validate(&self, tables: &[Table], mode: &str, values: &[Cell]) -> Result<(), Error> {
         if self.mode != mode { return Err(fail("mode", 0)); }
         if self.schema.len() != tables.len() { return Err(fail("schema_change", 0)); }

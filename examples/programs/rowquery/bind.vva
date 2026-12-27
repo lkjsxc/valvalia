@@ -123,7 +123,7 @@ fn compile(table: &Scope, pred: &Predicate, mut left: Operand, params: &mut Vec<
     let bits = expr::mask(&pred.op.text);
     Ok(Instruction {
         action, left, right,
-        accept: Box::new(move |ordering| (bits & (1u8 << ((ordering + 1) as u32))) != 0),
+        bits, accept: expr::comparison(bits, None, None),
     })
 }
 

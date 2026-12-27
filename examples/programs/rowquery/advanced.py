@@ -161,3 +161,27 @@ def check_borrowed(root, engine, command, check_frame, cases):
         assert next(lines, None) is None
         assert raw.count(f"group_runs={(8+size-1)//size}\tgroup_bytes=16") == 2
     print("complete 8/8 distinct joined pages and cross-run sets")
+
+
+def predicates(s, wire):
+    sql = "select id from T where tag=? and ?<=id order by id"
+    for name, base in [("early", 0), ("later", 5)]:
+        s.dataset(name, T=("id:i64 tag:text", [(base, "a"), (base+1, "b"), (base+2, "a"), (8, None)]))
+        catalog = s.root / ("plan" + name)
+        catalog.mkdir()
+        shutil.copytree(s.root / name, catalog / name)
+        publish(catalog, name)
+    bad = s.root / "badplan"
+    (bad / "broken").mkdir(parents=True)
+    (bad / "broken/schema").write_text("T id:i64 tag:i64\n")
+    publish(bad, "broken")  # No CSV. Schema change must win over open failure.
+    for i, (name, tag, bound) in enumerate([("early", "a", 0), ("early", "b", 1),
+                                           ("later", "a", 6), ("later", None, 5),
+                                           ("later", "b", None), ("early", "a", 2)]):
+        s.query(name, sql, "split-scan", True, (tag, bound))
+        case = s.cases[-1]
+        statement = ":owned" + ("" if i else " " + sql)
+        case.line = "\t".join(["@plan" + name, "split-scan", statement, wire(tag), wire(bound)])
+        case.meta = dict(reuse=str(int(i > 0)), generation="plan" + name + "/" + name)
+        if i == 2:
+            s.refuse("@badplan", ":owned\tta\ti0", "schema_change", "split-scan")

@@ -25,18 +25,22 @@ fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &st
     let physical = mode;
     let large = mode.starts_with("large-");
     let mut generation = String::new();
-    let tables = if let Some(catalog) = dataset.strip_prefix('@') {
-        let (id, mut dir) = load::pin(root, catalog)?;
+    let mut dir = if let Some(catalog) = dataset.strip_prefix('@') {
+        let (id, dir) = load::pin(root, catalog)?;
         generation = id;
-        load::contents(&mut dir, large)?
+        dir
     } else {
-        load::dataset(root, dataset, large)?
+        if !load::identifier(dataset) { return Err(fail("dataset", 0)); }
+        load::child(root, dataset)?
     };
     let mode = mode.strip_prefix("large-").unwrap_or(mode);
     let reused = sql == "=";
+    let (mut tables, kinds) = load::describe(&mut dir)?;
+    if reused { cache.get(name)?.validate(&tables, mode, &params)?; }
+    load::populate(&mut dir, large, &mut tables, &kinds)?;
     if !reused { cache.install(name, sql, mode, &tables, &params)?; }
     let query = cache.get(name)?;
-    query.validate(&tables, mode, &params)?;
+    query.rebind(&params);
     let mut binding = String::new();
     let mut resume = None;
     if paging {
