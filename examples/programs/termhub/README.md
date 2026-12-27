@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 15.
+[The check](check.py) accepts a cumulative stage from 1 to 16.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -90,6 +90,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
 15. Reject an earlier [receipt](delivery.vva) after label reuse in live
     and stored hubs. Compare the [ack lookup](fixtures/ack.vva) with
     its same-typed foreign arena control.
+
+16. Decode filtered THR1 pages across the index boundary, lose nine
+    frames and check the unresolved gap through rotation and restart.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -330,3 +333,9 @@ for each successful registration, even after removing every reader. Stored
 readers keep the counter and outstanding epochs through restart. A live
 reader epoch is scoped to its original control connection. Exhaustion
 refuses registration. Receipts are trusted control records, not secrets.
+
+`preview READER FIRST` [selects](preview.vva) frames matching the current
+predicate without offering or confirming them. Read the THR1 range reply
+and repeat at NEXT (the first qualifying frame that did not fit). FIRST
+must be in 1..latest. Missing ranges include all unknown sequences, even
+those that would have failed the filter. A gap can grow as frames expire.

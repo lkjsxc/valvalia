@@ -194,3 +194,40 @@ def epochs(engine):
             other.position(c)
             current.confirm(c)
     print('live and stored epoch reuse, stale 1 and 3 rejected, other advanced', flush=True)
+
+
+def preview(c, label, first, next_seq, *rows):
+    from journal_check import decode_range
+    [(head, data)] = c.run(f'preview {label} {first}')
+    assert head == f'range docs {first} {next_seq}'
+    expected = [('frame', i, 1, i, item(i)[1]) if isinstance(i, int) else ('gap', *i) for i in rows]
+    assert decode_range(data) == expected
+
+
+def gaps(engine):
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        grant = ['--grant', f'store={d}']
+        mixed = Reader('mixed', 12, 0)
+        empty = Reader('empty', 99, 0, 2)
+        with channels(engine, ir, grant) as (c, _, _):
+            mixed.start(c)
+            empty.start(c)
+            c.expect('replay docs', ['open docs 1'])
+            publish(c, 1, 17)
+            c.expect('preview mixed 0', ['reject'])
+            c.expect('preview mixed 18', ['reject'])
+            preview(c, 'mixed', 1, 16, (1, 9), 12, 13, 14, 15)
+            preview(c, 'mixed', 16, 0, 16, 17)
+            preview(c, 'empty', 4, 0, (4, 9))
+            mixed.position(c)
+            mixed.pull(c, 17)
+            empty.pull(c, 17)
+            publish(c, 18, 18)
+        with channels(engine, ir, grant) as (c, _, _):
+            preview(c, 'mixed', 3, 16, (3, 10), 12, 13, 14, 15)
+            for reader in (mixed, empty):
+                reader.pull(c, 18)
+                reader.confirm(c)
+                reader.pull(c, 18)
+    print('9 lost including nonmatches, mixed views through gap, rollover to 10, gap-only ack', flush=True)

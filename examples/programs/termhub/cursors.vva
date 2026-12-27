@@ -90,6 +90,16 @@ impl Readers {
         None
     }
 
+    pub fn preview(&self, label: &str, first: usize, book: &Book, logs: &[History],
+                   out: &mut Records) -> Option<()> {
+        for c in &self.cursors {
+            if c.label.as_str() != label { continue; }
+            let session = book.session(c.key);
+            return super::preview::page(&session.name, &logs[session.slot], first, &*c.accepts, out);
+        }
+        None
+    }
+
     pub fn next(&mut self, label: &str, book: &Book, logs: &[History], out: &mut Records) -> Option<()> {
         for cursor in &mut self.cursors {
             if cursor.label.as_str() != label { continue; }
