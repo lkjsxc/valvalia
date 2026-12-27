@@ -1,0 +1,6 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: subtracting durations should not be negative
+use std::time::Duration;
+pub fn main(_world: World) { let _ = Duration::ZERO - Duration::from_secs(1); }
