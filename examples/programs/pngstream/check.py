@@ -2150,6 +2150,30 @@ def race_recovery(run):
         yield "foreign"
 
 
+def slot_names(run):
+    args, good, _, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        args[1] = "b"
+        pair_oracle(cmd, work, args, good, expected)
+        yield "export"
+        (work/"b.part").write_bytes(b"old")
+        (work/"a.part").write_bytes(b"held")
+        assert staged(cmd, ["cleanup", "b"], b"") == b""
+        assert not (work/"b.part").exists() and (work/"a.part").read_bytes() == b"held"
+        yield "cleanup"
+        staged(cmd, ["cleanup", "image.png"], b"", "export.slot 1")
+        assert (work/"image.png").read_bytes() == expected
+        yield "invalid"
+
+
+def forged_slot(run):
+    start = "pub fn cleanup(root: &mut Directory, slot: Slot) -> Result<(), Error> {"
+    reject_edit(run, "spool.vva", start, start + '\n    let slot = Slot { name: "image.png" };',
+                "spool.vva:102:16: E_SEAL only the defining unit may access a sealed "
+                "representation through a declared member of spool::Slot in spool::cleanup")
+    yield "destination"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2195,7 +2219,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (sealed_crop, 3),
           (sample_end, 2),
           (sparse_indices, 5),
-          (race_recovery, 5)]
+          (race_recovery, 5),
+          (slot_names, 3)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
@@ -2204,7 +2229,8 @@ CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
             (29, issuer_control, 1),
             (34, overlap_control, 1),
             (35, seal_control, 1),
-            (36, clauses, 3)]
+            (36, clauses, 3),
+            (39, forged_slot, 1)]
 
 
 def selection(number, focused, controls_enabled):

@@ -390,3 +390,7 @@ race_recovery blocked
 race_recovery cleanup
 race_recovery retry
 race_recovery foreign
+slot_names export
+slot_names cleanup
+slot_names invalid
+forged_slot destination

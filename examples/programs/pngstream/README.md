@@ -457,3 +457,7 @@ even on a repeated request. Retry cleanup.sync after regaining exclusive
 control. An existing image.png always remains in place. The test kills
 one ready crop writer while both wait before rename, checks both files,
 then exercises cleanup and no-replace retry in fresh processes.
+
+Stage 39 passes a sealed slot to the export and cleanup helpers.
+Only the slot parser constructs it. Trying to construct a slot for
+image.png inside the cleanup function must fail with E_SEAL.

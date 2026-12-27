@@ -65,9 +65,25 @@ pub fn publish(mut file: File, length: usize, out: &mut Stdout) -> Result<(), Er
     Ok(())
 }
 
+/// Only these two names can be exported or removed by recovery.
+pub sealed struct Slot {
+    name: &'static str,
+}
+
+impl Slot {
+    pub fn parse(value: &[u8]) -> Result<Slot, Error> {
+        if value == b"a" { return Ok(Slot { name: "a.part" }); }
+        if value == b"b" { return Ok(Slot { name: "b.part" }); }
+        Err(fail("export.slot", 1))
+    }
+
+    fn name(self) -> &'static str { self.name }
+}
+
 /// Under a cooperating-writers contract each live writer owns one slot.
 /// Only the successful rename can make image.png visible to readers.
-pub fn export(root: &mut Directory, name: &str, data: &[u8]) -> Result<(), Error> {
+pub fn export(root: &mut Directory, slot: Slot, data: &[u8]) -> Result<(), Error> {
+    let name = slot.name();
     let _verified = stage(root, name, data)?;
     if let Err(errno) = root.rename_new(name, "image.png") {
         let _ = root.remove(name);
@@ -82,7 +98,8 @@ pub fn export(root: &mut Directory, name: &str, data: &[u8]) -> Result<(), Error
 
 /// Only the owner of an idle slot may discard it. Sync even when a
 /// previous cleanup removed the name but its sync result was lost.
-pub fn cleanup(root: &mut Directory, name: &str) -> Result<(), Error> {
+pub fn cleanup(root: &mut Directory, slot: Slot) -> Result<(), Error> {
+    let name = slot.name();
     if let Err(errno) = root.remove(name) {
         if errno != 2 {
             return Err(fail("cleanup.remove", errno as usize));
