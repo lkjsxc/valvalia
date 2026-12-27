@@ -20,7 +20,9 @@ pub fn plan(review: &Review, marks: &[usize]) -> Result<Vec<Edit>, SelectionErro
             Err(SelectionError { index: *index })
         } else { Ok(*index + 1) }
     })?;
-    let edits = marks.iter().map(|i| review.changes[*i]).map(|h| Edit {
+    let rows: Vec<crate::hunks::Hunk> = marks.iter().map(|i| review.changes[*i]).collect();
+    let batch = crate::ordered::ordered(rows).map_err(|index| SelectionError { index })?;
+    let edits = batch.items.iter().map(|h| Edit {
         start: review.old.offsets[h.a],
         end: review.old.offsets[h.b],
         data: review.new.slice(h.x, h.y).to_vec(),

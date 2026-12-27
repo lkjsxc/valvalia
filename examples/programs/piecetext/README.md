@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 40
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 40
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -134,6 +134,8 @@ printf 'edited.vva\nline 2\nexport\n' | \
 ```
 
 ## Checks
+
+Use `--stage N` instead of `--through N` for one checkpoint plus the mixed file, empty file and invalid UTF-8 cases. Checkpoint 27 checks exact selection and deliberately omits one control to exercise accounting.
 
 [check.py](check.py) keeps compiler- and source-keyed valvalia IR under
 `target/piecetext`. It checks each script against a whole-string Python model,
@@ -524,3 +526,86 @@ or expanding any replacement. A repeated valid key reports `duplicate`
 immediately, even if its group is incomplete. At most one plan per open
 document is retained. The common publication check also enforces distinct
 destinations for the paired, search and LSP commands.
+
+## Sparse review
+
+`sparse ID VERSION REVISION` returns the same hunks as the dense comparison
+for up to eight inserted or deleted lines in total. Equal rows match first.
+An old row is dropped first on a tie. Distance 9 means the budget was
+exceeded. The 19-column table refuses more than 262144 cells with `band`.
+
+`multi` and `wrap` admit at most 64 ranges across all destinations.
+They scan keys and counts before expanding text. `ranges N` gives the
+first excessive running total. Refusal publishes no revisions.
+
+Checkpoint 31 stages [ordered.vva](ordered.vva) and [adapter.txt](adapter.txt)
+beside a Git archive of Span Grep at a67a792b5e8cd623a29c1bf0458aae39fd8f7ab5.
+Run `check.py ENGINE --stage 31` with the pinned object available.
+The adapter needs only stdout. Both consumers order half-open spans by
+start then end and reject intersections. A seam admits an empty insertion.
+
+`prefer ID VERSION left|right|stop` stores a per-document choice for
+`merge ID VERSION BASE LEFT RIGHT`. An explicit final choice overrides it
+for one merge. Preferences last until close or reopen and are never saved.
+
+`cursor ID VERSION N` pauses a borrowed iterator after N piece runs,
+then resumes it. Both positions are absolute byte and UTF-16 unit counts,
+including line endings. A missing run reports `run N`.
+
+`alternatives ID VERSION LEFT RIGHT` compares two revisions with the live
+base in one thread scope. Both arms borrow the document store. Results
+give both complete hunk lists and the number of differing intersecting
+pairs. The dense matrix limit applies per arm. Checkpoint 35 uses thread
+grants 1 and 2 and samples its own native child's tasks on Linux.
+
+`window ID VERSION REVISION START END` validates byte endpoints against a
+retained revision and requires that revision still to be current. It
+returns width and hex bytes. The seal protects even public fields against
+construction or retargeting outside declared members.
+
+A reversed window returns `order END` before calling [width](width.vva).
+The checker requires ordered offsets and enforces the exact difference
+on return. Checkpoint 37 tests a reversed call and a wrong returned width.
+
+## Moving a reviewed document
+
+`moveoffer FILE NEW ID VERSION HEAD [ID VERSION HEAD ...]` emits a
+WorkspaceEdit starting with one RenameFile. The first document's edits
+use its new URI. Other edits use their current URIs. Names in this subset
+are 1–255 ASCII letters, digits, dots, underscores or hyphens, excluding
+`.` and `..`. The target must be free in the open workspace. The JSON
+is capped at 131072 bytes. No source file is renamed by the exporter.
+
+`accept FILE NEW ID VERSION HEAD ...` regenerates the exact proposal and
+compares the saved bytes under the destination grant. Any changed proposal,
+stale version or invalid plan leaves every open head unchanged. Acceptance
+updates the workspace name and advances each edited version once. Undo
+restores text and keeps the new name. Use `checkpoint` for persistence.
+
+Checkpoint 39 kills a private child before and after the synced generation
+is renamed. On reopen, retry acceptance only on the old generation. A
+second acceptance on the new generation fails its version check. The
+separate loss model allows either generation after rename until directory
+sync. The publication assumptions under Checked generations apply here.
+
+Rename offers and acceptance share a total limit of 64 hunks. Each
+document contributes separately, even if two head numbers match.
+Checkpoint 40 covers 64 and 65 hunks and a changed offer file.
+
+### Reproduce the interrupted review
+
+From the repository root with the compiler path set, run
+
+```sh
+p=examples/programs/piecetext
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --stage 39
+done
+```
+
+The fixture opens two UTF-8 files, prepares alternate revisions, undoes
+both and exports `moveoffer review.json moved.txt 1 2 1 2 2 1`. It saves
+the old workspace, runs `accept review.json moved.txt 1 2 1 2 2 1` and
+interrupts the next checkpoint at each barrier in a private directory.
+Both retries reopen, compare names, versions, history and bytes, then
+check that each document can undo its edit.

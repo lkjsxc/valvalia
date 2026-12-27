@@ -265,7 +265,7 @@ impl<'a> Input<'a> {
         let name = self.name(false)?;
         let store = self.store()?;
         let history = self.history(&store)?;
-        Ok(Document { id, version, name, store, history })
+        Ok(Document { resolver: None, id, version, name, store, history })
     }
 }
 

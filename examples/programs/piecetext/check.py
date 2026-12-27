@@ -255,9 +255,9 @@ class Suite:
         self.runs = 0
         self.rows = 0
 
-    def run(self, source, dest, script, expected, ir=None, width=1):
+    def run(self, source, dest, script, expected, ir=None, width=1, retired=()):
         before = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
-        existing = {p.name: p.read_bytes() for p in dest.iterdir()}
+        existing = {p.name: p.read_bytes() for p in dest.iterdir() if p.name not in retired}
         reply = invoke("run", ir or self.ir, "--engine", self.engine,
                        "--grant", f"source={source}", "--grant", f"dest={dest}",
                        "--grant", "input", "--grant", "out", "--grant", f"threads={width}", data=script)
@@ -637,139 +637,141 @@ class Suite:
         self.run(HERE / "fixtures", dest, script, session.expected)
         assert (dest / saved).read_bytes() == session.text.encode()
 
-    def read(self):
-        for text in [(HERE / "fixtures/mixed.txt").read_bytes().decode(), "", "\0𐐀\r\r\n\n界\r"]:
-            s = Session(text)
-            s.inspect()
-            self.case(text, s)
-        source = self.root / "invalid"
-        source.mkdir()
-        dest = self.root / "unused"
-        dest.mkdir()
-        (source / "bad").write_bytes(b"\xed\xa0\x80")
-        (source / "large").write_bytes(b"b" * 131073)
-        (source / "dir").mkdir()
-        for name, reason in [("bad", "utf8"), ("dir", "open"), ("large", "size"), ("../bad", "name")]:
+    def read(self, name):
+        if name in ("mixed", "empty", "unicode"):
+            text = {"mixed": lambda: (HERE / "fixtures/mixed.txt").read_bytes().decode(),
+                    "empty": lambda: "", "unicode": lambda: "\0𐐀\r\r\n\n界\r"}[name]()
+            session = Session(text)
+            session.inspect()
+            self.case(text, session)
+            return
+        with tempfile.TemporaryDirectory(dir=self.root) as temp:
+            source, dest = Path(temp) / "input", Path(temp) / "output"
+            source.mkdir()
+            dest.mkdir()
+            if name == "bad":
+                (source / "bad").write_bytes(b"\xed\xa0\x80")
+            if name == "large":
+                (source / "large").write_bytes(b"b" * 131073)
+            if name == "dir":
+                (source / "dir").mkdir()
+            reason = {"bad": "utf8", "dir": "open", "large": "size", "../bad": "name"}[name]
             self.run(source, dest, (name + "\n").encode(), ["err " + reason])
+
+
+def brand_control(engine, root):
+    brand = root / "brand"
+    brand.mkdir()
+    twin = (HERE / "brand.txt").read_text()
+    path = brand / "main.vva"
+    path.write_text(twin)
+    invoke("run", emit(brand), "--engine", engine)
+    path.write_text(twin.replace("read(&a, local)", "read(&a, foreign)"))
+    diagnostic = invoke("check", path, success=False)
+    assert "main.vva:12:16: E_BRAND foreign arena handle" in diagnostic, diagnostic
+    print(engine, diagnostic.splitlines()[0])
+
+
+# Each ID owns one case or one indivisible scenario with its controls.
+CASES = [
+    "contracts read.mixed read.empty read.unicode read.bad read.dir read.large read.parent",
+    "pieces correction", "changes", "sharing compact integration seeded save examples limits",
+    "large", "brand family.documents", "family.notifications", "peer.check_peer",
+    "family.reclaim", "restart.reopen", "family.multi", "restart.diff",
+    "review.hunk_checks", "review.borrowed", "review.subsets", "review.merges",
+    "review.paired", "review.patches", "review.budgets", "review.generations",
+    "review.writers", "review.search", "review.resume_review", "review.workspace_edits",
+    "review.offer", "review.bounded_plans", "inventory",
+    "continuation.sparse",
+    "continuation.budget",
+    "continuation.projection",
+    "continuation.shared",
+    "continuation.resolvers",
+    "continuation.cursor",
+    "continuation.conversion",
+    "continuation.alternatives",
+    "continuation.sealed",
+    "continuation.contracts",
+    "continuation.rename",
+    "continuation.recover_move",
+    "continuation.move_budget",
+]
+SAMPLE = ("read.mixed", "read.empty", "read.bad")
+
+
+def selected(stage, through):
+    if stage:
+        return list(dict.fromkeys([*SAMPLE, *CASES[stage - 1].split()]))
+    return " ".join(CASES[:through]).split()
+
+
+def account(expected, done):
+    if set(expected) != set(done) or len(set(done)) != len(done):
+        raise AssertionError((set(expected) - set(done), set(done) - set(expected), len(done)))
+
+
+def inventory():
+    # Freeze the inherited and continuation inventory independently of selection.
+    assert hashlib.sha256("\n".join(CASES[:40]).encode()).hexdigest() == (
+        "a84d1bfb3122903fd5c5e6403e01c5b628234658d7d81101834cde2f12f84c61")
+    full = selected(None, len(CASES))
+    assert len(full) == len(set(full)) and set(SAMPLE) <= set(full)
+    prior = []
+    for n, group in enumerate(CASES, 1):
+        ids = group.split()
+        assert ids
+        account([*SAMPLE, *ids], selected(n, None))
+        prior.extend(ids)
+        account(prior, selected(None, n))
+    try:
+        account(full, full[1:])
+    except AssertionError as exc:
+        assert exc.args[0][0] == {"contracts"}
+    else:
+        raise AssertionError("missing control escaped accounting")
+
+
+def run_case(case, suite):
+    if case == "contracts":
+        contracts(suite.engine, suite.root)
+    elif case == "brand":
+        brand_control(suite.engine, suite.root)
+    elif case == "inventory":
+        inventory()
+    elif case.startswith("read."):
+        suite.read("../bad" if case == "read.parent" else case[5:])
+    elif "." in case:
+        module, name = case.split(".")
+        getattr(__import__(module), name)(suite, Tree)
+    else:
+        getattr(suite, case)()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 27))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for flag in ["--stage", "--through"]:
+        mode.add_argument(flag, type=int, choices=range(1, len(CASES) + 1))
     args = parser.parse_args()
+    expected = selected(args.stage, args.through)
+    done = []
+    scope = f"{args.engine} " + (f"stage {args.stage}" if args.stage else f"through {args.through}")
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
-        root = Path(temp)
         suite = None
-        complete = 0
         try:
-            contracts(args.engine, root)
-            suite = Suite(root, args.engine)
-            suite.read()
-            complete = 1
-            if args.through >= 2:
-                suite.pieces()
-                suite.correction()
-                complete = 2
-            if args.through >= 3:
-                suite.changes()
-                complete = 3
-            if args.through >= 4:
-                suite.sharing()
-                suite.compact()
-                suite.integration()
-                suite.seeded()
-                suite.save()
-                suite.examples()
-                suite.limits()
-                complete = 4
-            if args.through >= 5:
-                suite.large()
-                complete = 5
-            if args.through >= 6:
-                import family
-                brand = root / "brand"
-                brand.mkdir()
-                twin = (HERE / "brand.txt").read_text()
-                path = brand / "main.vva"
-                path.write_text(twin)
-                invoke("run", emit(brand), "--engine", args.engine)
-                path.write_text(twin.replace("read(&a, local)", "read(&a, foreign)"))
-                diagnostic = invoke("check", path, success=False)
-                assert "main.vva:12:16: E_BRAND foreign arena handle" in diagnostic, diagnostic
-                print(args.engine, diagnostic.splitlines()[0])
-                family.documents(suite, Tree)
-                complete = 6
-            if args.through >= 7:
-                family.notifications(suite, Tree)
-                complete = 7
-            if args.through >= 8:
-                import peer
-                peer.check_peer(suite, Tree)
-                complete = 8
-            if args.through >= 9:
-                family.reclaim(suite, Tree)
-                complete = 9
-            if args.through >= 10:
-                import restart
-                restart.reopen(suite, Tree)
-                complete = 10
-            if args.through >= 11:
-                family.multi(suite, Tree)
-                complete = 11
-            if args.through >= 12:
-                restart.diff(suite, Tree)
-                complete = 12
-            if args.through >= 13:
-                import review
-                review.hunk_checks(suite, Tree)
-                complete = 13
-            if args.through >= 14:
-                review.borrowed(suite, Tree)
-                complete = 14
-            if args.through >= 15:
-                review.subsets(suite, Tree)
-                complete = 15
-            if args.through >= 16:
-                review.merges(suite, Tree)
-                complete = 16
-            if args.through >= 17:
-                review.paired(suite, Tree)
-                complete = 17
-            if args.through >= 18:
-                review.patches(suite, Tree)
-                complete = 18
-            if args.through >= 19:
-                review.budgets(suite, Tree)
-                complete = 19
-            if args.through >= 20:
-                review.generations(suite, Tree)
-                complete = 20
-            if args.through >= 21:
-                review.writers(suite, Tree)
-                complete = 21
-            if args.through >= 22:
-                review.search(suite, Tree)
-                complete = 22
-            if args.through >= 23:
-                review.resume_review(suite, Tree)
-                complete = 23
-            if args.through >= 24:
-                review.workspace_edits(suite, Tree)
-                complete = 24
-            if args.through >= 25:
-                review.offer(suite, Tree)
-                complete = 25
-            if args.through >= 26:
-                review.bounded_plans(suite, Tree)
-                complete = 26
+            suite = Suite(Path(temp), args.engine)
+            for case in expected:
+                run_case(case, suite)
+                done.append(case)
+            account(expected, done)
         except Exception as exc:
-            runs, rows = (suite.runs, suite.rows) if suite else (0, 0)
-            print(f"FAILED {args.engine} through {args.through}, completed {complete} stages, "
-                  f"{runs} sessions, {rows} replies, {type(exc).__name__} {exc}", flush=True)
+            print(f"FAILED {scope}, completed {len(done)}/{len(expected)}, "
+                  f"{suite.rows if suite else 0} replies, missing {set(expected)-set(done)}, {exc}", flush=True)
             raise
-        print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies, complete 1..{complete}")
+        print(f"PASS {scope}, complete {len(done)}/{len(expected)} IDs {','.join(done)}, "
+              f"{suite.runs} sessions, {suite.rows} replies")
 
 
 if __name__ == "__main__":

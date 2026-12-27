@@ -14,3 +14,9 @@ impl From<Invalid> for Fault {
 pub fn syntax(at: usize) -> Fault {
     Fault { reason: "syntax", at }
 }
+
+impl From<crate::notification::Stale> for Fault {
+    fn from(err: crate::notification::Stale) -> Fault {
+        Fault { reason: "version", at: err.supplied }
+    }
+}

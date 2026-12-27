@@ -17,9 +17,7 @@ pub fn execute(space: &mut Space, source: &mut ReadDirectory, name: &str) -> Res
         let Some(i) = space.docs.iter().position(|doc| event.uri == format!("file:///{}", doc.name))
             else { return Err(Fault { reason: "uri", at: plans.len() }); };
         let doc = &space.docs[i];
-        if doc.version != event.version {
-            return Err(Fault { reason: "version", at: event.version });
-        }
+        event.against(doc.version)?;
         let mut edits = Vec::new();
         for item in event.changes {
             edits.push(change::resolve(doc.history.text(), &doc.store, item)?);

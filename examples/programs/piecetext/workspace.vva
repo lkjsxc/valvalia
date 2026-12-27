@@ -12,6 +12,7 @@ pub const OPEN: usize = 4;
 pub const TOTAL: usize = 196608;
 
 pub struct Document {
+    pub resolver: Option<crate::merge::Merger>,
     pub id: usize,
     pub version: usize,
     pub name: String,
@@ -98,7 +99,7 @@ impl Space {
         if size > self.budget.live { return Err(Fault { reason: "aggregate", at: size }); }
         let id = self.next;
         self.next += 1;
-        self.docs.push(Document { id, version: 0, name: name.to_string(), store, history });
+        self.docs.push(Document { resolver: None, id, version: 0, name: name.to_string(), store, history });
         Ok(id.to_string())
     }
 
@@ -146,7 +147,8 @@ impl Space {
     }
 
     pub fn request(&mut self, source: &mut ReadDirectory, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
-        if w[0] == "offer" { return crate::offer::write(self, dest, w); }
+        if w[0] == "accept" { return crate::offer::accept(self, dest, w); }
+        if w[0] == "offer" || w[0] == "moveoffer" { return crate::offer::write(self, dest, w); }
         if w[0] == "lsp" && w.len() == 2 { return crate::lsp::execute(self, source, w[1]); }
         if w[0] == "matches2" && w.len() == 10 { return crate::peer::both(self, source, w); }
         if w[0] == "pair" && w.len() == 11 { return crate::paired::execute(self, w); }
@@ -190,11 +192,15 @@ impl Space {
             "notify" if n >= 4 => crate::change::notify(&mut self.docs[i], w),
             "receive" if n == 4 => crate::change::receive(&mut self.docs[i], source, w[3]),
             "stage" if n >= 5 => crate::stage::execute(&mut self.docs[i], w),
-            "merge" if n == 7 => crate::merge::execute(&mut self.docs[i], w),
+            "prefer" if n == 4 => crate::merge::set(&mut self.docs[i], w[3]),
+            "merge" if n == 6 || n == 7 => crate::merge::execute(&mut self.docs[i], w),
             "patch" if n == 5 => crate::patch::write(&self.docs[i], dest, w),
             "import" if n == 4 => crate::patch::read(&mut self.docs[i], source, w[3]),
             "pause" if n >= 5 => crate::ticket::pause(&self.docs[i], dest, w),
             "continue" if n == 4 => crate::ticket::resume(&mut self.docs[i], dest, w[3]),
+            "window" if n == 6 => self.docs[i].window(w),
+            "cursor" if n == 4 => crate::runs::inspect(&self.docs[i], number(w, 3)?),
+            "sparse" if n == 4 => crate::hunks::review(&self.docs[i], dest, w),
             "hunks" if n == 4 || n == 5 => crate::hunks::review(&self.docs[i], dest, w),
             "preview" if n == 6 => crate::hunks::review(&self.docs[i], dest, w),
             "delta" if n == 4 => crate::line_diff::delta(&self.docs[i], number(w, 3)?),
@@ -220,5 +226,24 @@ impl Space {
             "join" if n == 13 => self.join(i, w),
             _ => Err(syntax(0)),
         }
+    }
+}
+
+impl Document {
+    fn window(&self, w: &[&str]) -> Result<String, Fault> {
+        let rev = number(w, 3)?;
+        if !self.history.live(rev) { return Err(Fault { reason: "revision", at: rev }); }
+        let root = &self.history.roots[self.history.at(rev).root];
+        let start = number(w, 4)?;
+        let end = number(w, 5)?;
+        positions::boundary(root, &self.store, start)?;
+        positions::boundary(root, &self.store, end)?;
+        let Some(span) = crate::window::Window::checked(rev, root.total.bytes, start, end)
+            else { return Err(Fault { reason: "order", at: end }); };
+        let Some((a, b)) = span.at(self.history.current)
+            else { return Err(Fault { reason: "stale", at: rev }); };
+        let mut reply = format!("{} x", crate::width::width(a, b));
+        for part in views::project(self, a, b) { protocol::hex(&mut reply, part); }
+        Ok(reply)
     }
 }

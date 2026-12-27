@@ -7,16 +7,25 @@ use crate::workspace::Document;
 
 // Reject or select a preferred head for overlapping changes. Resolve
 // priorities once for the pair, so a longer hunk has one consistent owner.
-struct Merger {
+pub struct Merger {
     prefer: Box<dyn Fn(usize) -> Option<bool>>,
 }
 
-fn policy(choice: String) -> Result<Merger, Fault> {
-    if choice != "stop" && choice != "left" && choice != "right" { return Err(syntax(6)); }
-    Ok(Merger { prefer: Box::new(move |_line| {
+fn resolver(choice: String) -> Box<dyn Fn(usize) -> Option<bool>> {
+    Box::new(move |_line| {
         if choice == "stop" { return None; }
         Some(choice == "right")
-    }) })
+    })
+}
+
+fn policy(choice: String, at: usize) -> Result<Merger, Fault> {
+    if choice != "stop" && choice != "left" && choice != "right" { return Err(syntax(at)); }
+    Ok(Merger { prefer: resolver(choice) })
+}
+
+pub fn set(doc: &mut Document, choice: &str) -> Result<String, Fault> {
+    doc.resolver = Some(policy(choice.to_string(), 3)?);
+    Ok(choice.to_string())
 }
 
 pub fn overlap(a: Hunk, b: Hunk) -> bool {
@@ -76,6 +85,9 @@ pub fn execute(doc: &mut Document, w: &[&str]) -> Result<String, Fault> {
     let base = number(w, 3)?;
     let left = branch(doc, base, number(w, 4)?)?;
     let right = branch(doc, base, number(w, 5)?)?;
-    let merger = policy(w[6].to_string())?;
-    stage::apply(doc, merger.resolve(&left, &right)?)
+    let edits = if w.len() == 6 {
+        let Some(merger) = &doc.resolver else { return Err(syntax(6)); };
+        merger.resolve(&left, &right)?
+    } else { policy(w[6].to_string(), 6)?.resolve(&left, &right)? };
+    stage::apply(doc, edits)
 }

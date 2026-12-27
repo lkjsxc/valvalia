@@ -1,0 +1,5 @@
+fn write(out: &mut [usize]) { out[0] = 1; }
+pub fn main() {
+    let mut slots = [0usize, 0];
+    par { write(&mut slots), write(&mut slots) };
+}

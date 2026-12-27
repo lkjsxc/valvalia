@@ -39,17 +39,10 @@ fn endpoint(doc: &Document, w: &[&str], i: usize) -> Result<usize, Fault> {
     Ok(positions::offset(doc.history.text(), &doc.store, number(w, i)?, number(w, i + 1)?)?)
 }
 
-fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>,
-        prior: &[Plan]) -> Result<Plan, Fault> {
+fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>) -> Result<Plan, Fault> {
     let slot = space.slot(number(w, *cursor)?, number(w, *cursor + 1)?)?;
     let doc = &space.docs[slot];
-    // A short repeated key must not expand the same wrapper many times.
-    // At most one plan per open document can be retained by this parser.
-    if prior.iter().any(|p| p.slot == slot) {
-        return Err(Fault { reason: "duplicate", at: doc.id });
-    }
     let count = number(w, *cursor + 2)?;
-    if count == 0 || count > 64 { return Err(syntax(*cursor + 2)); }
     *cursor += 3;
     let mut edits = Vec::new();
     let mut added = 0;
@@ -87,8 +80,28 @@ pub fn validated(space: &Space, slot: usize, edits: Vec<Edit>) -> Result<Plan, F
     Ok(Plan { slot, edits, size })
 }
 
+// Inspect the compact range headers before allocating any expanded text.
+// Resolve keys first, preserving duplicate-key errors even for a short tail.
+fn charge(space: &Space, w: &[&str], mut at: usize, stride: usize) -> Result<(), Fault> {
+    let mut seen = Vec::new();
+    let mut total = 0;
+    while at < w.len() {
+        let id = number(w, at)?;
+        let slot = space.slot(id, number(w, at + 1)?)?;
+        if seen.contains(&slot) { return Err(Fault { reason: "duplicate", at: id }); }
+        seen.push(slot);
+        let count = number(w, at + 2)?;
+        if count == 0 || count > 64 { return Err(syntax(at + 2)); }
+        total += count;
+        if total > 64 { return Err(Fault { reason: "ranges", at: total }); }
+        at += 3 + stride * count;
+    }
+    Ok(())
+}
+
 #[authority()]
 pub fn execute(space: &mut Space, w: &[&str]) -> Result<String, Fault> {
+    if w[0] == "wrap" { charge(space, w, 3, 4)?; } else { charge(space, w, 1, 5)?; }
     let mut cursor = 1;
     let wrap = if w[0] == "wrap" {
         cursor = 3;
@@ -96,7 +109,7 @@ pub fn execute(space: &mut Space, w: &[&str]) -> Result<String, Fault> {
     } else { None };
     let mut plans: Vec<Plan> = Vec::new();
     while cursor < w.len() {
-        let next = plan(space, w, &mut cursor, &wrap, &plans)?;
+        let next = plan(space, w, &mut cursor, &wrap)?;
         plans.push(next);
     }
     if plans.is_empty() { return Err(syntax(cursor)); }
