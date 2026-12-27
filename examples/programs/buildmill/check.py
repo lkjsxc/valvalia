@@ -577,6 +577,33 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def depfiles(self):
+        program = emit(HERE / "imports.vva", self.root)
+        def parse(data):
+            return command("run", program, "--engine", self.engine, "--grant", "input",
+                           "--grant", "out", data=data)
+        assert parse((HERE / "fixtures/sample.d").read_bytes()) == b"out.o\troot.c\tpath/one two.h\tother.h\troot.c\n"
+        self.count += 1
+        for data in (b"a: ../b", b"a: /b", b"a: c//d", b"a: b:c", b"a: x#y", b"a: $(b)",
+                     b"a: b\nc: d", b"a b: c", b"a: b\\", b"a: b\\\n", b"a:" + b" b"*65):
+            assert parse(data).startswith(b"error dep-syntax "), data
+            self.count += 1
+        assert parse(b"a:" + b" b"*64) == b"a" + b"\tb"*64 + b"\n"
+        assert parse(b"a: b".ljust(8192)) == b"a\tb\n"
+        assert parse(b"a: b".ljust(8193)) == b"error dep-size 0\n"
+        self.count += 3
+        if shutil.which("cc"):
+            root = self.root / "headers"
+            root.mkdir()
+            (root / "one two.h").write_text("#define VAL 7\n")
+            (root / "root.c").write_text('#include "one two.h"\nint x = VAL;\n')
+            subprocess.run(["cc", "-MMD", "-c", "root.c", "-o", "out.o"], cwd=root,
+                           timeout=TIMEOUT, check=True)
+            assert parse((root / "out.d").read_bytes()) == b"out.o\troot.c\tone two.h\n"
+            print("cc -MMD dependencies matched")
+        else:
+            print("cc unavailable, checked static depfile only")
+
     def resume(self):
         manifest = (HERE / "fixtures/resume").read_text()
         self.put("build.mill", manifest.encode())
@@ -928,9 +955,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 15))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 16))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -938,6 +965,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 15:
+                suite.depfiles()
             if args.through >= 14:
                 suite.resume()
             if args.through >= 13:

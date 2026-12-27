@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 14
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 15
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -278,3 +278,17 @@ Each tick rechecks the files against the selected records. A replacement
 from xy to xz changes the copy, both branches and their join exactly once.
 The checker also runs a scratch length-only comparison against the same
 cold oracle and requires a stale xy,xy result.
+
+## Importing dependencies
+
+Run [imports.vva](imports.vva) with --grant input --grant out and
+[one rule](fixtures/sample.d) on stdin. Output is the decoded target then
+ordered prerequisites separated by tabs, with LF at the end. Repeats stay.
+The Make reader accepts 8192 bytes, one target immediately followed by a
+colon, and 1–64 prerequisites. Paths use up to 128 ASCII letters, digits,
+hyphens, underscores, dots, slashes and backslash-escaped interior spaces.
+Backslash LF separates prerequisites. A final LF is optional. Empty, dot,
+dot-dot and absolute components, variables, comments, additional rules,
+ambiguous escapes and unfinished continuations fail with dep-syntax at
+the byte count consumed. Oversize input fails with dep-size. No path is
+opened. The checker compares a local cc -MMD fixture when cc is installed.
