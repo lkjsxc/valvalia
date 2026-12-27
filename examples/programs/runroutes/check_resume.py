@@ -48,3 +48,87 @@ def membership(c, engine):
             c.fetch(port, path, full)
             c.verify(get(c, port, tools, []), expected(3, b"", 404))
         c.mark("legacy")
+
+
+def variant(c, root, file, before, after):
+    for path in c.HERE.glob("*.vva"):
+        shutil.copy(path, root)
+    path = root/file
+    text = path.read_text()
+    assert text.count(before) == 1, before
+    path.write_text(text.replace(before, after))
+    return root
+
+
+def race(c, engine):
+    import contextlib
+    import http.client
+    import check_cache as cache
+    from check_feed import receive, frame
+
+    archive = c.emit(c.HERE, function="cached_download")
+    builds = {n: sample(n) for n in (1, 2, 3)}
+    data = {n: bytes([n, 0, 255]) for n in builds}
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp, tempfile.TemporaryDirectory(dir=c.WORK) as scratch:
+        root = Path(tmp)
+        for n, runs in builds.items():
+            c.generation(root, n, runs)
+        (root/"HISTORY").write_bytes(pub.history(2))
+        c.publish(root, 2)
+        with cache.proxy() as listener, c.server(archive, engine, root, download=True,
+                peer=listener.getsockname()[1]) as port, c.connect(port) as conn, conn.makefile("rb") as stream:
+            conn.sendall(b"GET /events?subscriber=p HTTP/1.1\r\nHost: localhost\r\nLast-Event-ID: 1\r\n\r\n")
+            c.verify([stream.readline(100) for _ in range(4)], [b"HTTP/1.1 200 OK\r\n", b"Connection: close\r\n",
+                     b"Content-Type: text/event-stream\r\n", b"\r\n"])
+            pin, event = receive(stream)
+            c.verify((pin, event), (2, frame(2, builds)))
+        c.mark("replay")
+        copy = variant(c, Path(scratch), "dispatch.vva", "artifact(runs, &hit.captures)",
+                       "artifact(&store.current.runs, &hit.captures)")
+        mutant = c.emit(copy, function="cached_download")
+        want = [expected(pin, data[pin], 206, (0, 2)), expected(3, data[3], 206, (0, 2)),
+                expected(1, b"", 404), expected(3, b"", 409)]
+        for ir in (archive, mutant):
+            c.publish(root, pin)
+            with cache.proxy() as listener, c.server(ir, engine, root, download=True,
+                    peer=listener.getsockname()[1], publishing=True) as port, contextlib.ExitStack() as stack:
+                # Hold all readers at the final CRLF. Publish while none can dispatch.
+                readers = []
+                for generation, cursor in [(pin, pin), (3, 3), (1, 1), (3, pin)]:
+                    sock = stack.enter_context(c.connect(port))
+                    sock.sendall((f"GET {LOG}?generation={generation} HTTP/1.1\r\nHost: localhost\r\n"
+                                  f"Last-Event-ID: {cursor}\r\nRange: bytes=0-1\r\n").encode())
+                    readers.append(sock)
+                c.publish(root, 3)
+                c.fetch(port, "/refresh", {"generation": 3}, "POST")
+                for sock in readers:
+                    sock.sendall(b"\r\n")
+                actual = []
+                for sock in readers:
+                    with http.client.HTTPResponse(sock) as resp:
+                        resp.begin()
+                        actual.append((resp.status, dict(resp.getheaders()), resp.read()))
+                for request, reply in [(cache.command(b"GET", b"3/r7/log"), cache.NULL),
+                                       (cache.command(b"SET", b"3/r7/log", data[3]), b"-ERR full\r\n")]:
+                    with listener.accept()[0] as peer:
+                        peer.settimeout(c.TIMEOUT)
+                        c.verify(cache.read_command(peer), request)
+                        peer.sendall(reply)
+                import time
+                end = time.monotonic()+c.TIMEOUT
+                counts = cache.stats(c, port)["cache"]
+                while counts["pending"] and time.monotonic() < end:
+                    time.sleep(.02)
+                    counts = cache.stats(c, port)["cache"]
+                c.verify((counts["bypass"], counts["pending"], counts["fills"]), (1, 0, 0))
+                wrong = [i for i in range(4) if actual[i] != want[i]]
+                c.verify(actual[1:], want[1:])
+                if ir == archive:
+                    c.verify(wrong, [])
+                    c.mark("joined")
+                    c.mark("bypass")
+                else:
+                    c.verify(wrong, [0])
+                    c.verify(actual[0], (*want[0][:2], data[3][:2]))
+                    print(engine, "pin 2 expected 0200, mutant 0300 with tag 2, control 0300 with tag 3")
+                    c.mark("mutant")

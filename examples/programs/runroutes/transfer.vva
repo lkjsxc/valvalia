@@ -44,6 +44,14 @@ impl Server {
             return ranges::error("400 Bad Request");
         };
         let current = self.store.current.number;
+        if matches!(hit.route.id, Action::Artifact) {
+            if let Some(cursor) = &request.last_event_id {
+                let id = admission::pin(&request.query).unwrap_or(current);
+                if crate::names::number(cursor) != Some(id) {
+                    return ranges::error("409 Conflict");
+                }
+            }
+        }
         let answer = match hit.route.id {
             Action::Cache => {
                 let Some(cache) = &self.cache else { return ranges::error("404 Not Found"); };

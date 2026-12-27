@@ -985,6 +985,7 @@ OLD_TOTALS = (0, 18, 296, 383, 465, 522, 542, 569, 584, 602, 638, 667, 705,
 SAMPLE = {35: "runs/r7", 40: "runs/r8/artifacts/café", 44: "runs//artifacts/name"}
 EXTRA = {26: ("selection", "omission", "inventory")}
 EXTRA[27] = ('publish', 'retired', 'filtered', 'damage', 'unfiltered', 'legacy')
+EXTRA[28] = ('replay', 'joined', 'bypass', 'mutant')
 
 
 def identity(stage, number):
@@ -1050,6 +1051,9 @@ def checkpoint(c, engine, stage, writer):
     if stage == 27:
         import check_resume
         return check_resume.membership(c, engine)
+    if stage == 28:
+        import check_resume
+        return check_resume.race(c, engine)
     if stage == 26:
         return selection()
     if stage == 8:

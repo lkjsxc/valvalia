@@ -22,7 +22,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 27 for snapshots, routing, comparison, publication,
+stage number from 1 to 28 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
 publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
@@ -31,8 +31,8 @@ route cases (ordinary capture, UTF-8 basename and empty segment).
 Checkpoint 26 checks inventory and the missing-case control.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 27
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 27
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 28
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 28
 ```
 
 ## Snapshot
@@ -483,3 +483,11 @@ history available. A filtered page crossing unknown membership returns
 404. A valid summary remains selectable even after removing its object
 directory. An interruption before journal replacement can leave an index
 ahead of the old window. Readers discard that index.
+
+Checkpoint 28 joins replay to a read. Send the delivered ID both as
+`Last-Event-ID: N` and as `?generation=N` on an artifact GET. A cursor
+that disagrees with the chosen generation gets 409. Missing views still
+give 404. The [race](check_resume.py) stops the archive after replay,
+reopens the selected build and holds four requests at their final CRLF
+across a selector swap. Its local peer refuses the current fill as full.
+The single-change control substitutes current bytes under the old tag.
