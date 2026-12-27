@@ -15,6 +15,9 @@ mod linker;
 mod named;
 mod paths;
 mod rank;
+mod proposal;
+mod binding;
+mod slices;
 mod scan;
 mod rules;
 mod selection;
@@ -96,6 +99,10 @@ fn render(plan: &Plan, line: &Line, hit: Range) -> Vec<u8> {
 
 fn run(src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"offer" || &mode[..] == b"verify" {
+        proposal::request(src, out, &mode);
+        return Ok(());
+    }
     let plan = rules::read(src, true)?;
     let line = record(src)?;
     let all = candidates(&plan, &line)?;

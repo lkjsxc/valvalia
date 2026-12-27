@@ -1600,6 +1600,39 @@ def held_iterators(_, engine):
         compare("stored cursors and repeated exhaustion", search(ir, engine, request), expected)
 
 
+def documents(docs):
+    return b"%d\n" % len(docs) + b"".join(b"%d\n%d\n" % (i, v)+blob(data) for i, v, data in docs)
+
+
+def offer(rules, docs):
+    spec = pattern_file(rules).split(b"\n", 1)[1]
+    fields = blob(spec)+documents(docs)
+    batch = b""
+    for i, version, data in docs:
+        hits = list(priority(matches(rules, data)))
+        batch += b"B:%d:%d:%d\n" % (i, version, len(hits)) + b"".join(map(match_row, hits))
+    token = b"SG5\n" + fields + blob(batch)
+    return fields, token, batch
+
+
+HEADS = [(1, 1, b"abx"), (2, 2, b"zab")]
+
+
+def review_errors(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    fields, token, batch = offer(GROUP_TIE, HEADS)
+    run = lambda request: search(ir, engine, request)
+    compare("review", run(b"offer\n"+fields), b"V:"+blob(token))
+    compare("exact", run(b"verify\n"+fields+blob(token)), batch)
+    bad = GROUP_TIE + [(b"late", b"ab[", b"")]
+    request = blob(pattern_file(bad).split(b"\n", 1)[1])+documents(HEADS)
+    compare("third pattern", run(b"verify\n"+request+blob(token)), b"E:bracket:3:2\n")
+    for at in (0, token.index(b"zab")+1, len(token)-1, len(token)):
+        wrong = token[:at]+b"?"+token[at+1:]
+        compare("checkpoint byte", run(b"verify\n"+fields+blob(wrong)), b"E:stale:0:%d\n" % at)
+    compare("bad last document", run(b"verify\n"+fields[:-1]+b"\xff"+blob(token)), b"E:record:0:2\n")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1662,8 +1695,9 @@ EXTRA = {
     31: shared_selection,
     32: stored_priority,
     33: held_iterators,
+    34: review_errors,
 }
-STANDALONE = {33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

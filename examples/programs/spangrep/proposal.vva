@@ -1,0 +1,72 @@
+use crate::binding::{self, Invalid, Stale};
+use crate::diagnostics::{Fault, fault};
+use crate::stream::Stream;
+use crate::wire::{self, number};
+
+struct Failure {
+    rule: usize,
+    reason: Fault,
+}
+
+impl From<Invalid> for Failure {
+    fn from(err: Invalid) -> Failure {
+        Failure { rule: err.rule, reason: err.reason }
+    }
+}
+
+impl From<Stale> for Failure {
+    fn from(err: Stale) -> Failure {
+        Failure { rule: 0, reason: fault("stale", err.offset) }
+    }
+}
+
+impl From<Fault> for Failure {
+    fn from(reason: Fault) -> Failure { Failure { rule: 0, reason } }
+}
+
+fn review(src: &mut Stream, mode: &[u8]) -> Result<Vec<u8>, Failure> {
+    let spec = wire::blob(src, 20000)?;
+    let plan = binding::parse(&spec)?;
+    let count = number(src)?;
+    if count == 0 || count > 4 { return Err(fault("documents", count).into()); }
+    let mut token = b"SG5\n".to_vec();
+    wire::append(&mut token, &spec);
+    token.extend_from_slice(format!("{}\n", count).as_bytes());
+    let mut batch = Vec::new();
+    let mut previous = 0;
+    for _ in 0..count {
+        let id = number(src)?;
+        let version = number(src)?;
+        if id <= previous { return Err(fault("document", id).into()); }
+        previous = id;
+        let line = crate::record(src)?;
+        token.extend_from_slice(format!("{}\n{}\n", id, version).as_bytes());
+        wire::append(&mut token, &line.text);
+        let all = crate::candidates(&plan, &line)?;
+        let hits = crate::selection::select(all).winners;
+        if hits.len() > 64 { return Err(fault("edits", id).into()); }
+        batch.extend_from_slice(format!("B:{}:{}:{}\n", id, version, hits.len()).as_bytes());
+        for hit in hits {
+            let row = crate::render(&plan, &line, hit);
+            if batch.len()+row.len() > 1048576 { return Err(fault("batch", id).into()); }
+            batch.extend_from_slice(&row);
+        }
+    }
+    wire::append(&mut token, &batch);
+    if mode == b"offer" {
+        let mut reply = b"V:".to_vec();
+        wire::append(&mut reply, &token);
+        return Ok(reply);
+    }
+    let saved = wire::blob(src, 1200000)?;
+    binding::compare(&token, &saved)?;
+    Ok(batch)
+}
+
+pub fn request(src: &mut Stream, out: &mut Stdout, mode: &[u8]) {
+    match review(src, mode) {
+        Ok(bytes) => out.write(&bytes),
+        Err(error) => out.write(format!("E:{}:{}:{}\n",
+            error.reason.operation, error.rule, error.reason.at).as_bytes()),
+    }
+}

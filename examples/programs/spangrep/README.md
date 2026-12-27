@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 33
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 34
 done
 ```
 
@@ -660,3 +660,16 @@ Use scan with a step count (0–32774) and one direction per step instead
 of page requests. Two independent iterators borrow the winners. Each
 step returns M:id:start:end or D on exhaustion. A zero-width winner
 consumes one step even at the end of an empty record.
+
+## Record review
+
+Search mode offer reads a blob of capture declarations (without mode,
+at most 20000 bytes), then 1–4 documents. Supply the count then each
+positive increasing ID, version and single-record blob. V: and a private
+SG5 blob bind exact declarations, canonical decimal document fields, all
+source bytes and the batch blob. Mode verify takes the same fields then
+the returned blob. Exact agreement releases the batch. B:id:version:count
+introduces each document's M, G and R rows. Limit 64 edits per document,
+1 MiB of rows and 1200000 token bytes. Errors emit only E:reason:rule:offset.
+Pattern IDs start at one. Other faults use rule zero. A stale offset is the
+first differing byte of the token. This protocol assumes trusted callers.
