@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 20
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 21
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -444,3 +444,13 @@ The old log remains complete until that switch is durable. An uncertain
 append may be absent, torn or complete. Reopen and retry the same ONCE
 bytes. The tests reopen each image twice. They neither power-cycle a
 host nor cover reordered sectors or a device that ignores sync.
+
+## Rejoin checks
+
+A replacement snapshot must preserve all previously seen receipt identities
+and tracked versions. Counters cannot regress. Equal receipt numbers require
+identical request and reply bytes. A [scripted link](rejoin.py) cuts real
+leader responses during a batch and at the last byte after compaction.
+Readers keep the previous pair until complete publication. A jump to a
+higher receipt number cannot prove ancestry of discarded intermediate
+records. Keep the one-writer, trusted-stream assumption.

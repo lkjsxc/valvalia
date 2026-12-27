@@ -821,6 +821,11 @@ def persistence(suite):
     exercise(suite)
 
 
+def rejoin(suite):
+    from rejoin import rejoin as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -832,6 +837,7 @@ STAGES = [
     paired,
     fencing,
     persistence,
+    rejoin,
 ]
 
 

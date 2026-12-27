@@ -137,6 +137,25 @@ impl Book {
         self.entries.push(ticket);
     }
 
+    // A checkpoint may skip many requests, but cannot forget a known
+    // identity, lower its number, or change bytes at the same number.
+    pub fn continues(&self, previous: &Book) -> bool {
+        for old in &previous.entries {
+            let mut found = false;
+            for next in &self.entries {
+                if next.client != old.client { continue; }
+                if next.number < old.number { return false; }
+                if next.number == old.number && (next.raw != old.raw || next.reply != old.reply) {
+                    return false;
+                }
+                found = true;
+                break;
+            }
+            if !found { return false; }
+        }
+        true
+    }
+
     pub fn write(&self, bytes: &mut Vec<u8>) {
         bytes.push(self.entries.len() as u8);
         for ticket in &self.entries { bytes.extend_from_slice(&ticket.encode()); }
