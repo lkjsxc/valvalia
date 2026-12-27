@@ -31,6 +31,13 @@ pub fn probe() -> i64 {
     branch(&log, true);
     branch(&log, false);
     if read(&log) != 2731873218 { return 7; }
+    let inside = |all: [Note<'_>; 3]| { let [_, middle, _] = all; drop(middle); };
+    inside(three(&log, 1));
+    if read(&log) != 231 { return 8; }
+    let held = row(&log);
+    let once = move || { let row = held; let [_, middle, _] = row.items; drop(middle); };
+    once();
+    if read(&log) != 27318 { return 9; }
     { let mut row = row(&log); let [_, middle, _] = row.items; drop(middle); row.items = three(&log, 4); }
     if read(&log) != 23174568 { return 9; }
     match (three(&log, 1), 0) { ([_, middle, _], _) => drop(middle) }
