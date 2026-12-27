@@ -1,0 +1,15 @@
+// expect: value 3
+fn last<'a>(values: &[&'a str]) -> usize {
+    let mut rows = Vec::<&str>::new();
+    for value in values {
+        if rows.len() == 1usize {
+            let saved = rows[0usize];
+            return saved.len();
+        }
+        rows.push(*value);
+    }
+    0usize
+}
+pub fn probe() -> usize {
+    last(&["abc", "x"])
+}

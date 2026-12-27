@@ -1091,6 +1091,11 @@ fn widen_loop(types: &[Type], function: &Function, control: &mut Control, back: 
     let entry = &mut control.entry;
     if widen_exact(entry, back) { return true; }
     let mut changed = classes::widen(entry, back) || renamed || shorter;
+    // A first push can make an earlier read reachable. Replay even when
+    // the element carried no loans and the class itself did not change.
+    let empty = entry.empty_view_vectors.len();
+    entry.empty_view_vectors.retain(|local| back.empty_view_vectors.contains(local));
+    changed |= empty != entry.empty_view_vectors.len();
     changed |= slots::widen(types, function, entry, back, &parts);
     let mut widened = Vec::new();
     let mut covered = Vec::new();
@@ -1332,6 +1337,9 @@ struct State {
     tags: Vec<Tag>,
     predicates: BTreeMap<usize, Tag>,
     empty_vectors: Vec<Origin>,
+    // A fresh Vec of views, tracked only as a whole local. Never derive
+    // emptiness from an absent loan: even a populated Vec can have none.
+    empty_view_vectors: Vec<usize>,
     pop_results: BTreeMap<usize, Origin>,
     absent_obligations: Vec<Place>,
     reachable: bool,
@@ -1800,7 +1808,14 @@ fn local_tag(local: usize, variant: usize) -> Tag {
 fn indexed(path: &[Projection]) -> bool {
     path.iter().any(|step| matches!(step, Projection::Index(_)))
 }
+// A mutable borrow can escape to a holder we cannot track by local number.
+// Forget emptiness at creation, even when no write has happened yet.
+fn lend_vectors(state: &mut State, resolved: &ResolvedOrigin) {
+    state.empty_view_vectors.retain(|local| !resolved.sources.iter().any(|source|
+        source.origin.root == Root::Local(*local)));
+}
 fn invalidate(state: &mut State, targets: &[Origin]) {
+    state.empty_view_vectors.retain(|local| !targets.iter().any(|target| target.root == Root::Local(*local)));
     state
         .tags
         .retain(|tag| !targets.iter().any(|target| affects_tag(target, tag)));
@@ -3238,6 +3253,7 @@ fn merge(mut a: State, mut b: State, linear: bool, site: usize) -> State {
     slots::merge(&mut a, &b);
     a.effects.join(&b.effects);
     let _ = join_lent(&mut a, &b);
+    a.empty_view_vectors.retain(|local| b.empty_view_vectors.contains(local));
     a.tags.retain(|tag| b.tags.contains(tag));
     a.predicates
         .retain(|local: &usize, tag: &mut Tag| b.predicates.get(local) == Some(&*tag));
@@ -4586,6 +4602,7 @@ fn check_function_body(
         tags: Vec::new(),
         predicates: BTreeMap::new(),
         empty_vectors: Vec::new(),
+        empty_view_vectors: Vec::new(),
         pop_results: BTreeMap::new(),
         absent_obligations: Vec::new(),
         reachable: true,
@@ -4858,6 +4875,15 @@ fn check_function_body(
             Op::Read { dst, place, moving } => {
                 access(&state, types, function, place, *moving, 0, line)?;
                 let target = origin(&state, place).0;
+                // The checked index traps before it produces a value. Only
+                // this pass ends here. A backedge may establish a loan.
+                let empty_views = state.empty_view_vectors.contains(&place.local);
+                if empty_views && place.projections.len() == 1usize
+                    && matches!(place.projections.first(), Some(Projection::Index(_))) {
+                    put(&mut state, *dst, line)?;
+                    state.reachable = false;
+                    continue;
+                }
                 let empty_vector = target.len() == 1usize && state.empty_vectors.contains(&target[0usize]);
                 let pop_owner = if place.projections.is_empty() { state.pop_results.get(&place.local).cloned() } else { None };
                 let known_tag = tag_at(&state, &target, place);
@@ -4883,6 +4909,7 @@ fn check_function_body(
                 }
                 put(&mut state, *dst, line)?;
                 if empty_vector { state.empty_vectors.push(Origin::local(*dst)); }
+                if empty_views && *moving && place.projections.is_empty() { state.empty_view_vectors.push(*dst); }
                 if let Some(owner) = pop_owner { state.pop_results.insert(*dst, owner); }
                 if let Some(tag) = predicate {
                     state.predicates.insert(*dst, tag);
@@ -4908,6 +4935,7 @@ fn check_function_body(
                 } else {
                     resolve_shared_borrow(&state, types, function, place, line)?
                 };
+                if *mutable { lend_vectors(&mut state, &resolved); }
                 // The value has no index step, so a path through the view
                 // names no part of it. The view bounds the whole value.
                 if matches!(instruction.op, Op::SliceBorrow { .. }) && views_one_value(types,
@@ -4946,6 +4974,7 @@ fn check_function_body(
                 } else {
                     resolve_shared_borrow(&state, types, function, place, line)?
                 };
+                if *mutable { lend_vectors(&mut state, &resolved); }
                 consume(&mut state, types, function, *start, line)?;
                 consume(&mut state, types, function, *end, line)?;
                 put(&mut state, *dst, line)?;
@@ -5019,6 +5048,7 @@ fn check_function_body(
                 }
                 let source = Place::local(*src);
                 let empty_vector = state.empty_vectors.contains(&Origin::local(*src));
+                let empty_views = place.projections.is_empty() && state.empty_view_vectors.contains(src);
                 let pop_owner = state.pop_results.get(src).cloned();
                 let destination = resolved.storage(place);
                 // Retire the old destination before copying the incoming
@@ -5069,6 +5099,7 @@ fn check_function_body(
                     if let Some(owner) = pop_owner { state.pop_results.insert(place.local, owner); }
                 }
                 if empty_vector && resolved.exact() && !indexed(&targets[0usize].projections) { state.empty_vectors.push(targets[0usize].clone()); }
+                if empty_views { state.empty_view_vectors.push(place.local); }
                 if let Some(variant) = known_tag {
                     let tag = new_tag(&state, targets.clone(), place.clone(), variant);
                     set_tag(&mut state, tag);
@@ -5681,6 +5712,9 @@ fn check_function_body(
                     consume_all(&mut state, types, function, args, line)?;
                     put(&mut state, *dst, line)?;
                     if let Some(owner) = popped { state.pop_results.insert(*dst, owner); }
+                    if *name == IntrinsicOp::VecNew && state.views.at(function.locals[*dst].ty) {
+                        state.empty_view_vectors.push(*dst);
+                    }
                     if *name == IntrinsicOp::VecNew && facts.linear.at(function.locals[*dst].ty) {
                         state.empty_vectors.push(Origin::local(*dst));
                     }
