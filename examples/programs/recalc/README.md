@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 41
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 41
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 42
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 42
 ```
 
 ## Records and cells
@@ -498,7 +498,7 @@ declared units.
 
 ## Focused checks
 
-Replace `--through 41` with `--stage 29` to exercise selection alone.
+Replace `--through 42` with `--stage 29` to exercise selection alone.
 Use exactly one option. Each focused run adds first:03 (arithmetic),
 first:11 (53 columns) and first:04 (unfinished sum), numbered from one.
 The full run includes every earlier case and control once. Counts include
@@ -601,3 +601,18 @@ survives. It also injects a mixed image. Assume atomic same-directory
 rename and working file and directory sync. A sync error after rename
 leaves uncertain durability. The separate session model at checkpoint 24
 drops unsynced bytes and names. Neither test simulates physical power loss.
+
+Inspect a selection with `ORIGIN,jan,1` without replacing a working
+book or its undo history. A callback receives each opening balance,
+including blanks. Each CSV row names the archive, source revision,
+destination quantity cell, key and signed total. A different name or
+revision returns ERR,STALE. Missing selection returns ERR,EMPTY.
+
+To reproduce a stale carry and the fresh close, use the setup above
+and a new private directory. Expect one ERR,STALE after the correction,
+then A with 2 units and B with a blank quantity.
+
+```sh
+carry=$(mktemp -d target/recalc-carry.XXXXXXXX)
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$carry" --grant threads=1 < "$p/fixtures/carry.txt"
+```

@@ -43,3 +43,27 @@ pub fn restore(root: &mut Directory) -> Result<(Book, String), String> {
     if image(&next, &args[1], &args[2]) != data { return Err(String::from("IMAGE")); }
     Ok((next, header.to_string()))
 }
+
+// Opening sheets are dense in column A and may have holes in B.
+fn visit<F: FnMut(usize, String, String)>(book: &Book, mut row: F) {
+    let mut id = 0usize;
+    while book.cell(id).is_some() {
+        let sku = crate::export::displayed(book, id, crate::reader::fetch(book, id));
+        let amount = crate::export::displayed(book, id+1, crate::reader::fetch(book, id+1));
+        row(id+1, sku, amount);
+        id += crate::address::WIDTH;
+    }
+}
+
+pub fn origin(root: &mut Directory, name: &str, revision: &str) -> Result<String, String> {
+    let (book, header) = restore(root)?;
+    if header != format!("OPENING,{},{}", name, revision) { return Err(String::from("STALE")); }
+    let mut data = String::new();
+    visit(&book, |id: usize, sku: String, amount: String| {
+        let dest = crate::address::name(&book.labels, id);
+        data.push_str(&format!("ORIGIN,{},{},{},", name, revision, dest));
+        crate::csv::write(&mut data, &sku);
+        data.push_str(&format!(",{}\n", amount));
+    });
+    Ok(data)
+}

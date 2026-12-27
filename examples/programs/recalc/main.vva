@@ -299,6 +299,12 @@ fn session(threads: Threads, root: &mut Directory, input: &mut Stdin, output: &m
                     Err(reason) => response(&mut out, book.version, Err(reason)),
                 }
             }
+            "ORIGIN" if args.len() == 3 => {
+                out = match selection::origin(root, &args[1], &args[2]) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
             "RULE" | "RULES" | "EXCEPTIONS" => {
                 out = match exceptions::run(&book, &mut rules, &args) {
                     Ok(data) => data,

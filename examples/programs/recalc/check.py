@@ -1785,14 +1785,15 @@ def restart_feed(ir, engine):
         data = request + request.replace("feb,2", "feb,3") + "FEED,202601\n"
         count += assert_equal("OK,0\nERR,ARCHIVE\n" + feed, execute(ir, engine, data, root))
         for path in ["feb/Differences.csv", "mar/schema"]:
+            original = (root/path).read_bytes()
             if path.endswith("csv"):
                 (root/path).write_bytes((root/"jan/Differences.csv").read_bytes())
             else:
-                (root/"feb/Differences.csv").write_text(
-                    "bolt,4,5,MISMATCH\ncap,\\N,\\N,MISSING\nnut,4,5,MISMATCH\npin,\\N,1,EXTRA\n")
                 (root/path).unlink()
             count += assert_equal("ERR,ARCHIVE\n", execute(ir, engine, request, root))
+            (root/path).write_bytes(original)
         return count
+
 
 def files_at(folder):
     return {file.name: file.read_bytes() for file in folder.iterdir()}
@@ -1829,6 +1830,7 @@ def opening(ir, engine):
                     assert sum(amounts) == 2
             assert files_at(root/"jan") == old
     return count
+
 
 def range_delta(ir, engine):
     data = (f"IMPORT,2\nA,{MIN}\nB,0\nNAME,0,*,QTY,B1:B2\nROWS,PLAN,QTY\n"
@@ -1870,6 +1872,7 @@ def shared_groups(ir, engine):
                                                    "--grant", "input", "--grant", "out", data=data))
         return count
 
+
 def period_rules(ir, engine):
     request = ("IMPORT,1\nA,-2,,A,1\nTOLERANCE,jan,2\nTOLERANCE,feb,3\n"
                "ASSESS,jan,A1:C1,D1:E1\nASSESS,feb,A1:C1,D1:E1\n"
@@ -1877,12 +1880,14 @@ def period_rules(ir, engine):
     return compare(ir, engine, [(request, "OK,0\nPERIODS,1\nPERIODS,2\nBLOCKED,1\nBLOCKED,0\n"
                                           "ERR,TOLERANCE\nBLOCKED,1\n")])
 
+
 def resume_cells(ir, engine):
     request = "CONTRIBUTIONS,A1:C3,PLAN!A1:B1,A\n"
     page = "B1,4\nB3,-1\nDECLARATION\nPLAN!B1,3\n"
     data = ("IMPORT,3\nA,4\nB,3\nA,-1\nBATCH,0,2\nPLAN!A1,A\nPLAN!B1,=STOCK!B1-1\n"
             + request + "BATCH,1,2\nB1,9\nB1,10\n" + request + "VERIFY\n")
     return compare(ir, engine, [(data, "OK,0\nOK,1\n" + page + "ERR,BATCH,2,DUP,B1\n" + page + "OK,1\n")])
+
 
 def close_errors(ir, engine):
     with tempfile.TemporaryDirectory(dir=TARGET) as folder:
@@ -1894,6 +1899,7 @@ def close_errors(ir, engine):
                 "SET,1,PLAN!B5,-1\nBALANCES,ok,PLAN!B4:B5\n")
         return assert_equal("OK,0\nOK,1\nERR,STOCK,2,LEDGER,5,NUMBER\nERR,FORMULA,PLAN!B5,#DIV0\n"
                             "7\nOK,1\nOK,2\nBALANCES,2,2,2\n", execute(ir, engine, data, root))
+
 
 def observe_workers(ir, root, request, answer):
     import select
@@ -1974,6 +1980,7 @@ def refuse(root, path, anchor, code, reason):
                                 for s in error.splitlines()), error
     print(error.splitlines()[0], flush=True)
 
+
 def seal(ir, engine):
     data = ("IMPORT,1\nA,=D1*2,,3,A,6\nARCHIVE,apr,A1:C1,E1:F1\n"
             "SET,0,D1,5\nCARRY,apr,0\nCSV,B1\nARCHIVE,amended,A1:C1,E1:F1\n"
@@ -1989,6 +1996,7 @@ def seal(ir, engine):
         path.write_text(original.replace("    balance.materialize(period, version)", "    "+code+"\n    balance.materialize(period, version)"))
         refuse(root, path, anchor, "E_SEAL", "Balance")
     return count
+
 
 def contracts(ir, engine):
     count = compare(ir, engine, [("IMPORT,1\nA,7,,A,7\nRECONCILE,A1:C1,D1:E1\n"
@@ -2016,6 +2024,7 @@ def contracts(ir, engine):
         print(trap.stderr.decode().strip())
     return count
 
+
 def allocations(ir, engine):
     data = "IMPORT,1\n9,8,7\n"
     expected = "OK,0\n"
@@ -2033,6 +2042,7 @@ def allocations(ir, engine):
     data += "CHECKPOINT,18\nRESUME,18\nCSV,A1:C1\n"
     expected += "OK,18\nOK,18\n" + line(*prior)
     return compare(ir, engine, [(data, expected)])
+
 
 def interrupt_selection(ir, engine):
     start = ("IMPORT,2\nA,7\nB,8\nSET,0,PLAN!A1,A\nARCHIVE,jan,A1:C2,PLAN!A1:B1\n"
@@ -2071,6 +2081,35 @@ def interrupt_selection(ir, engine):
     print("two interrupted selections and mixed-revision injection")
     return count
 
+
+def origins(ir, engine):
+    import sqlite3
+
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        rows = [('z,1', -7), (r"\N", None), ("A", 0), ('z,1', 3)]
+        data = "IMPORT,4\n" + "".join(line(*row) for row in rows)
+        data += ("SET,0,PLAN!A1,extra\nARCHIVE,jan,A1:C4,PLAN!A1:B1\n"
+                 "SELECT,jan,1\nPREPARE,jan,1\nSELECT,jan,1\n")
+        count = assert_equal("OK,0\nOK,1\nOK,1\nERR,STALE\nOK,1\nOK,1\n",
+                             execute(ir, engine, data, root))
+        with (root/"jan/Inventory.csv").open() as source:
+            actual = [(sku, None if n == r"\N" else int(n)) for sku, n, _ in csv.reader(source)]
+        assert actual == rows
+        db = sqlite3.connect(":memory:")
+        try:
+            db.execute("CREATE TABLE stock(sku TEXT, qty INTEGER)")
+            db.executemany("INSERT INTO stock VALUES (?,?)", actual)
+            totals = list(db.execute("SELECT sku, SUM(qty) FROM stock GROUP BY sku ORDER BY sku"))
+        finally:
+            db.close()
+        out = "".join(line("ORIGIN", "jan", 1, f"B{i}", *row) for i, row in enumerate(totals, 1))
+        data = ("IMPORT,1\n99\nSET,0,A1,88\nORIGIN,jan,2\nORIGIN,feb,1\n"
+                "ORIGIN,jan,1\nCSV,A1\nUNDO,1\nCSV,A1\n")
+        expected = "OK,0\nOK,1\nERR,STALE\nERR,STALE\n" + out + "88\nOK,2\n99\n"
+        return count + assert_equal(expected, execute(ir, engine, data, root))
+
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -2105,7 +2144,10 @@ def inventory(stages):
 def selection(ir, engine):
     old = inventory(range(1, 29))
     assert len(old) == 93 + 19
-    assert inventory(range(1, LAST + 1)) == old | {fn.__name__ for n, fn in CONTROLS if n >= 29}
+    expected = ("selection restart_feed opening range_delta shared_groups period_rules "
+                "resume_cells close_errors workers seal contracts allocations interrupt_selection origins").split()
+    assert [(n, fn.__name__) for n, fn in CONTROLS if n >= 29] == list(enumerate(expected, 29))
+    assert inventory(range(1, LAST + 1)) == old | set(expected)
     before = list(first())
     assert sample() == [before[i-1] for i in (3, 11, 4)]
     try:
@@ -2137,8 +2179,9 @@ CONTROLS = [
     (39, contracts),
     (40, allocations),
     (41, interrupt_selection),
+    (42, origins),
 ]
-LAST = 41
+LAST = 42
 
 
 def batches(stages, focused):
