@@ -3,6 +3,7 @@ mod budget;
 mod adaptive;
 mod sink;
 mod region;
+mod bounds;
 mod checksum;
 mod error;
 mod fields;
@@ -117,7 +118,8 @@ fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
         if second.width != area.width {
             return Err(fail("crop.width", second.width));
         }
-        if second.x < area.x + area.width && area.x < second.x + second.width &&
+        if second.x < bounds::end(area.x, area.width, source.width) &&
+           area.x < bounds::end(second.x, second.width, source.width) &&
            second.y < area.y + area.height && area.y < second.y + second.height {
             return Err(fail("crop.overlap", 8));
         }

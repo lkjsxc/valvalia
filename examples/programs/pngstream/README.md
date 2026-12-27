@@ -436,3 +436,9 @@ Stage 35 requires a sealed Validated region for staged rendering.
 Its constructor checks the inflated length, checksums, IEND and EOF.
 Even a free function alongside it cannot construct this value from
 provisional pixels. A malformed source returns an ordinary input error.
+
+Stage 36 checks [exclusive ends](bounds.vva) in source samples,
+before scaling or packing. Left plus width must fit the source stride.
+The result must be the same sum. Invalid requests still report crop.x
+before reaching the checked operation. Isolated calls in the checker
+exercise the located precondition and a byte-rounded result.

@@ -91,21 +91,22 @@ fn gray(pass: Pass, row: &[u8], area: &Rect, dest: &mut [u8]) {
 }
 
 pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
-                        area: &Rect, pixels: &mut [u8]) {
+                        width: usize, area: &Rect, pixels: &mut [u8]) {
     let layout = pass.layout;
     let y = pass.y + pass.dy * line;
     if y < area.y || y >= area.y + area.height {
         return;
     }
     let start = (y - area.y) * area.width;
+    let right = crate::bounds::end(area.x, area.width, width);
     if layout.depth < 8 {
-        gray(pass, current, area, &mut pixels[start..start+area.width]);
+        gray(pass, current, area, &mut pixels[start..start+(right - area.x)]);
         return;
     }
     let size = sink.size();
     for i in 0..layout.width {
         let x = pass.x + i * pass.dx;
-        if x >= area.x && x < area.x + area.width {
+        if x >= area.x && x < right {
             let dest = (start + x - area.x) * layout.stride;
             for channel in 0..layout.stride / size {
                 let offset = channel * size;
@@ -121,6 +122,7 @@ pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8
                area: &Rect, pixels: &mut [u8]) -> Result<(), crate::error::Error> {
     let y = pass.y + pass.dy * line;
     let depth = pass.layout.depth;
+    let right = crate::bounds::end(area.x, area.width, width);
     let mask = 255u8 >> (8 - depth);
     for (i, index) in (0..pass.layout.width).map(|i| {
         let bit = i * depth;
@@ -130,7 +132,7 @@ pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8
         if index >= palette.len() {
             return Err(crate::error::fail("palette.index", y * width + x));
         }
-        if y >= area.y && y < area.y + area.height && x >= area.x && x < area.x + area.width {
+        if y >= area.y && y < area.y + area.height && x >= area.x && x < right {
             let at = ((y - area.y) * area.width + x - area.x) * 4;
             pixels[at..at+4].copy_from_slice(&palette[index]);
         }

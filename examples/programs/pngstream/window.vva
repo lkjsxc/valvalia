@@ -54,9 +54,9 @@ impl Output {
             if layout.kind == 3 {
                 sink::indexed(pass, line, self.plan.image.width, rows.current, &self.palette, area, target)?;
             } else if layout.depth == 16 {
-                sink::deliver(&sink::Words {}, pass, line, rows.current, area, target);
+                sink::deliver(&sink::Words {}, pass, line, rows.current, self.plan.image.width, area, target);
             } else {
-                sink::deliver(&sink::Bytes {}, pass, line, rows.current, area, target);
+                sink::deliver(&sink::Bytes {}, pass, line, rows.current, self.plan.image.width, area, target);
             }
             at = end;
         }

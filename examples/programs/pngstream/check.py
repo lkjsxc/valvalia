@@ -2047,6 +2047,36 @@ def seal_control(run):
     yield "provisional"
 
 
+def sample_end(run):
+    read = Runner(run.engine, entry="stream.vva")
+    png = source(8, 1, 0, 1, b"\0\1")
+    assert read(png, "crop", 7, 0, 1, 1) == b"\xff"
+    yield "last"
+    read(png, "crop", 7, 0, 2, 1, error="crop.x 2")
+    yield "outside"
+
+
+def clauses(run):
+    function = (HERE/"bounds.vva").read_text()
+    rounded = function.replace("    left + width\n", "    (left + width) / 8 * 8\n")
+    assert rounded != function
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        path = Path(tmp)/"contract.vva"
+        for body, left, width, reason, label in [
+                (function, 7, 1, "", "exact"),
+                (function, 7, 2, "1: R0009 precondition failed", "pre"),
+                (rounded, 6, 1, "2: R0010 postcondition failed", "post")]:
+            path.write_text(body + f"pub fn probe() -> usize {{ end({left}, {width}, 8) }}\n")
+            p = subprocess.run([run.compiler, "run", path, "--engine", run.engine],
+                               capture_output=True, text=True, timeout=60)
+            if reason:
+                assert p.returncode and not p.stdout and p.stderr.strip().endswith(
+                    f"contract.vva:{reason}"), p
+            else:
+                assert (p.returncode, p.stdout, p.stderr) == (0, "8\n", ""), p
+            yield label
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2089,7 +2119,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (resumed_samples, 3),
           (file_offsets, 4),
           (shared_rows, 2),
-          (sealed_crop, 3)]
+          (sealed_crop, 3),
+          (sample_end, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
@@ -2097,7 +2128,8 @@ CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
             (28, tail_control, 2),
             (29, issuer_control, 1),
             (34, overlap_control, 1),
-            (35, seal_control, 1)]
+            (35, seal_control, 1),
+            (36, clauses, 3)]
 
 
 def selection(number, focused, controls_enabled):

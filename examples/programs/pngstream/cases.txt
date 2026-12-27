@@ -375,3 +375,8 @@ sealed_crop row
 sealed_crop iend
 sealed_crop valid
 seal_control provisional
+sample_end last
+sample_end outside
+clauses exact
+clauses pre
+clauses post

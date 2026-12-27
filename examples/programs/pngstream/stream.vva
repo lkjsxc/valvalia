@@ -1,6 +1,7 @@
 //! Live PNG decoder. The cursor is the only reader of the granted stream.
 mod sink;
 mod region;
+mod bounds;
 mod checksum;
 mod error;
 mod fields;
