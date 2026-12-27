@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+// A trait's path finds a bound with a reference argument, as a dot call does.
+use std::ops::{Add, Index};
+struct Key { row: usize }
+struct Shelf { rows: [usize; 2] }
+trait Lookup<K> { fn lookup(&self, key: K) -> usize; }
+impl Lookup<&Key> for Shelf { fn lookup(&self, key: &Key) -> usize { self.rows[key.row] } }
+impl Index<&Key> for Shelf { type Output = usize; fn index(&self, key: &Key) -> &usize { &self.rows[key.row] } }
+impl Add<&Key> for Shelf { type Output = usize; fn add(self, key: &Key) -> usize { self.rows[key.row] } }
+
+fn short<T: for<'a> Lookup<&'a Key>>(shelf: &T) -> usize { let key = Key { row: 0 }; Lookup::lookup(shelf, &key) }
+fn full<T: for<'a> Lookup<&'a Key>>(shelf: &T) -> usize { let key = Key { row: 1 }; <T as Lookup<&Key>>::lookup(shelf, &key) }
+fn open<T: for<'a> Lookup<&'a Key>>(shelf: &T) -> usize { let key = Key { row: 0 }; <T as Lookup<_>>::lookup(shelf, &key) }
+fn named<'q, T: Lookup<&'q Key>>(shelf: &T, key: &'q Key) -> usize {
+    <T as Lookup<&'q Key>>::lookup(shelf, key) + <T as Lookup<_>>::lookup(shelf, key) + Lookup::lookup(shelf, key)
+}
+fn chosen<'a, T>(shelf: &'a T, key: &Key) -> &'a usize where T: for<'q> Index<&'q Key, Output = usize> { Index::index(shelf, key) }
+fn fixed<'a, 'q, T: Index<&'q Key, Output = usize>>(shelf: &'a T, key: &'q Key) -> &'a usize {
+    <T as Index<&'q Key>>::index(shelf, key)
+}
+fn sum<T: for<'a> Add<&'a Key, Output = usize>>(shelf: T) -> usize { let key = Key { row: 1 }; Add::add(shelf, &key) }
+pub fn probe() -> i64 {
+    let shelf = Shelf { rows: [3, 5] };
+    let kept = { let key = Key { row: 1 }; chosen(&shelf, &key) };
+    let last = Key { row: 1 };
+    let total = short(&shelf) + full(&shelf) + open(&shelf) + named(&shelf, &last) + *kept + *fixed(&shelf, &last);
+    (total + sum(shelf) + 1) as i64
+}

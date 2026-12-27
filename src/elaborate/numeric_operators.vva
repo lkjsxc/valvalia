@@ -141,18 +141,8 @@ impl Builder<'_, '_> {
         if operation.unary() || !self.operator_arguments_have_regions(&arguments) {
             return Ok(ordinary);
         }
-        let mut selected = None;
-        if let Some(contracts) = &self.compiler.contracts {
-            for (base, identity) in contracts.traits.keys() {
-                if *base != receiver || identity.declaration() != Some(owner)
-                    || identity.arguments() != arguments { continue; }
-                if selected.is_some() {
-                    return Err(err(span, "E_TRAIT", "ambiguous operator RHS region contract"));
-                }
-                selected = Some(identity.clone());
-            }
-        }
-        if let Some(identity) = selected { return Ok(identity); }
+        let declared = self.compiler.declared_application(receiver, &ordinary, span)?;
+        if let Some(identity) = declared { return Ok(identity); }
         if self.compiler.satisfies_identity(receiver, &ordinary) { return Ok(ordinary); }
         let region = crate::generics::trait_regions::Argument { position: 0, region: a::TraitRegion::Fresh };
         let identity = TraitIdentity::Applied(owner, arguments.clone(), Some(region));

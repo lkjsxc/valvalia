@@ -253,6 +253,23 @@ fn holds_for_every(source: &Program, implementation: &Impl, header: TypeId, argu
     })
 }
 
+/// The function whose text holds this place. Copies of one function share their
+/// text, and then none of them is meant.
+fn enclosing(source: &Program, place: Span) -> Option<usize> {
+    let mut found = None;
+    let mut width = 0usize;
+    for (index, function) in source.functions.iter().enumerate() {
+        let span = function.span;
+        if !super::in_span(span, place) { continue; }
+        let size = span.end - span.start;
+        if width == 0usize || size < width {
+            found = Some(index);
+            width = size;
+        } else if size == width { found = None; }
+    }
+    found
+}
+
 pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
     let mut function_bounds = BTreeMap::new();
     for (index, function) in source.functions.iter().enumerate() {
@@ -323,7 +340,8 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                     "regional trait arguments require an exact positional trait application"));
             }
             let header = headers.get(&id).copied();
-            let function = function_bounds.get(&id).copied();
+            let mut function = function_bounds.get(&id).copied();
+            if calls.contains(&id) { function = enclosing(source, argument.span); }
             let region = if lifetime == "'static" {
                 TraitRegion::Static
             } else if let Some(binder) = &node.higher_ranked {

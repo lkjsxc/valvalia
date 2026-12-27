@@ -2498,6 +2498,11 @@ parameter used only in the corresponding impl argument also permits every
 input region. Fixed arguments consumed by trait calls still need their
 ordinary reference origins to outlive the selected region. Both execution
 routes run the resulting ordinary checked calls.
+A call by the trait's path, such as `Trait::member(x, &key)` or
+`<T as Trait<&'q X>>::member(x, key)`, finds the bound
+[as a method call does](../tests/conformance/trait_paths/bound_reference_argument.vva).
+An argument without a written lifetime takes the one of the bound, and
+[a shorter reference is refused](../tests/conformance/trait_paths/reject_bound_reference_path.vva).
 
 An argument of an implementation may also be a value that holds views, as in
 `impl<'a> From<Line<'a>> for Size`, `From<Option<&str>>` or `Take<&Vec<&str>>`
