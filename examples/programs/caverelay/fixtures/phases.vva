@@ -1,0 +1,15 @@
+// Inserted in a private copy of work.vva, replacing its single cut loop.
+// All checks and output follow the four intervals.
+    let cut = lines[1].parse::<usize>().unwrap();
+    for batch in 0..4 {
+        let start = clock.nanoseconds().unwrap();
+        let rows = decode(&lines[2..]);
+        let decoded = clock.nanoseconds().unwrap();
+        let scores = replay(&cave, &rows, cut);
+        let played = clock.nanoseconds().unwrap();
+        let (slots, winners) = lookup(&rows);
+        let found = clock.nanoseconds().unwrap();
+        let ranks = rank(&scores, &winners);
+        let ranked = clock.nanoseconds().unwrap();
+        out.write(format!("ns {} {} {} {} {}\n", batch, decoded - start, played - decoded,
+                          found - played, ranked - found).as_bytes());

@@ -256,6 +256,18 @@ CASES = {
     35: ("rejoin",),
     36: ("rebuild",),
     37: ("award",),
+    38: ("origins",),
+    39: ("lost_reply",),
+    40: ("views",),
+    41: ("windows",),
+    42: ("branch_loans",),
+    43: ("frames",),
+    44: ("batches",),
+    45: ("split_replay",),
+    46: ("scale",),
+    47: ("phases",),
+    48: ("reduction",),
+    49: ("overlay",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -275,10 +287,11 @@ def selection():
         partners history audit edits challenges full_season races journal slices policies duet
         segments writers recovery exchange league brackets transfers""".split()
     continuation = """selection sync_errors interrupted_delivery ranked_pages roster expansion
-        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award""".split()
+        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award
+        origins lost_reply views windows branch_loans frames batches split_replay scale phases reduction overlay""".split()
     inventory = SAMPLE + tuple(legacy + continuation)
-    account(inventory, selected(37, True))
-    assert list(CASES) == list(range(1, 38))
+    account(inventory, selected(max(CASES), True))
+    assert list(CASES) == list(range(1, max(CASES) + 1))
     for stage in CASES:
         own = CASES[stage] if stage < 25 else (continuation[stage - 25],)
         account(SAMPLE + own, selected(stage, False))
@@ -379,6 +392,42 @@ def execute(stage, name, engine):
     elif name == "award":
         from sync_check import award
         award(*common)
+    elif name == "origins":
+        from transfer_check import origins
+        origins(*common, invoke)
+    elif name == "lost_reply":
+        from transfer_check import lost_reply
+        lost_reply(*common, invoke)
+    elif name == "views":
+        from view_check import views
+        views(*common, invoke)
+    elif name == "windows":
+        from view_check import windows
+        windows(*common, invoke)
+    elif name == "branch_loans":
+        from view_check import branch_loans
+        branch_loans(*common, invoke)
+    elif name == "frames":
+        from frame_check import frames
+        frames(*common, invoke)
+    elif name == "batches":
+        from frame_check import batches
+        batches(*common, invoke)
+    elif name == "split_replay":
+        from work_check import split_replay
+        split_replay(*common, invoke)
+    elif name == "scale":
+        from measure_check import scale
+        scale(*common, invoke)
+    elif name == "phases":
+        from measure_check import phases
+        phases(*common, invoke)
+    elif name == "reduction":
+        from measure_check import reduction
+        reduction(*common, invoke)
+    elif name == "overlay":
+        from measure_check import overlay
+        overlay(*common, invoke)
     elif name == "selection":
         selection()
     else:

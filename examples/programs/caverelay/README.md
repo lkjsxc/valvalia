@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 37` with `--stage N`. Each stage includes the three frozen
+replace `--through 49` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 37
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 49
 done
 ```
 
@@ -639,11 +639,19 @@ inode, exact journal bytes, receipt and charge.
 
 Start a new season with `begin`. In the store place a stable copy of a
 recovered season as `guest.campaign`, made with the same pack. Use
-`rebuild slot attempt` to replay a win into the next local slot (1–32).
-Keep the same slot on retry. A matching level and both identical tracks
-return duplicate after directory sync. A different history in that slot
-conflicts, even at the same score. Keep the source-to-slot mapping
-outside the store. Stage 36 recovers two final turns after different
+`rebuild slot attempt campaign` to replay a win into the next local slot
+(1–32). Assign a stable campaign number (1–999999) to each independent
+source before the first import. Preserve that number even when the source
+appends more rows. The number is supplied by a cooperating publisher and
+is unauthenticated. Never recycle it within a league.
+
+The winning row includes a suffix `source campaign attempt`. A retry in
+the original slot or any free slot returns `duplicate originalSlot` after
+directory sync if level and both tracks match. Changed content for that
+key or a slot occupied by another key gives `E rebuild 1 conflict`.
+Only a new key may append. Stage 38 checks identical wins across campaigns,
+multiple attempts in one campaign and invalid source suffixes.
+Stage 36 recovers two final turns after different
 sync errors, confirms both, creates their campaigns and checks league
 ranks before and after duplicate imports with SQLite.
 
@@ -666,3 +674,88 @@ The sealed value binds both tracks and the score to one validated read.
 Pending, empty and unfinished games cannot earn awards. Stage 37 fails
 directory sync at publication and again at reopen, checks that the peer
 receives no status or award, and reopens successfully to verify the win.
+
+### Lost import reply
+
+Run the focused check with `--stage 39` on both engines. It stops a private
+season process at a Unix socket barrier after rename and before directory
+sync. A new process reads the row, retries at another free slot and
+checks the original slot and unchanged standings. A slot-only lookup
+writes two rows in this test. The test also changes one track without
+changing the score. On actual storage loss before directory sync either
+complete image may survive. If the old one survives, use its next free
+slot. After a sync error reopen and retry before relying on the reply.
+The separate loss model in stage 20 covers disappearing names and bytes.
+
+### Borrowed recordings
+
+The [selection fixture](fixtures/pick.vva) expects canonical campaign
+bytes from a successful recovery. Stage 40 gives it three winning rows
+and queries four source keys in a different order. The index drops before
+either track is read. The outer loop and inferred inner collect allow the
+data to outlive the plan. The check separately tries a nested map, a named
+collect argument and a premature drop of the data owner.
+
+Stage 41 sends those same slices through a [sealed window](fixtures/window.vva)
+and a concrete callable. It checks an empty selection, an empty track
+and the full results. Explicit matching transfers the whole value.
+The probes try an erased callable, conversion with Result::ok and
+direct field access from another module.
+
+Stage 42 [reuses a row buffer](fixtures/exit.vva) after a miss. It reads
+a borrowed field and exits on the second and third rows, then checks
+a missing key. Conditional exit and explicit scopes must agree. Clearing
+the buffer before reading that field must fail.
+
+### Moving scores
+
+Stage 43 requires local Git object
+`40cb3efbd5e0877609a0f0009494f28df9aebe4b` and tar. The [checker](frame_check.py)
+extracts Row Query with LICENSE and NOTICE, verifies all three input files
+against the pin and uses its unmodified frame.vva alongside ranked.vva.
+The [entry](fixtures/frames.vva) reads at most 4096 bytes of trusted score
+fixtures with input and out grants. It compares every score and energy
+window of width three across two leagues, including ties and eviction.
+
+Stage 44 keeps a [lazy iterator](fixtures/adapter.vva) across a page cut
+and checks empty and partial pages. The last invalid slot must surface on
+the second page through From and `?`. Changing only the required partition
+key type must fail at the generic boundary.
+
+### Shared mission replay
+
+Stage 45 uses [a bounded entry](fixtures/work.vva) with input, out and
+threads grants. It takes a trusted mission, a list of split offsets and
+up to 32 known winning attempts (campaign, attempt and both tracks) in
+32768 bytes. Both halves share one mission and the same immutable input.
+The checker compares every assigned slot, score and rank at widths 1 and
+2 against sequential Python replay. It tries both empty halves, two
+uneven cuts and a deliberate overlap. On Linux a separate width-two run
+samples the native child's task directory during 128 batches.
+
+Stage 46 grows seed 422030 from three to thirty rows. Each triple contains
+two separate campaigns tied on score and an exact retry. Each answer
+contains all input assignments and the stable unique league. The checker
+uses Linux wait4 on the interpreter running checked IR or on the native
+executable. It records wall seconds for three launches after
+one warmup, including process startup and I/O. IR preparation is outside
+the timer. Native build is measured separately. Width is one.
+A further checked run under GNU `/usr/bin/time -f %M` records peak KiB
+without inheriting the Python driver’s memory at fork. A reading of zero
+means the host did not report a measurable peak.
+
+Stage 47 adds a clock grant to a private [timed loop](fixtures/phases.vva)
+over the thirty rows. It measures decode, replay, slot lookup and ranking
+in nanoseconds within one process. All four batches must print every
+expected answer. The first warms up. The other three give the median.
+Validation and printing follow the last clock read.
+
+Stage 48 [clones four cells](fixtures/clone.vva) 1200 times per batch
+with clock and out. Removing the vector constructor makes a fixed array.
+Both versions must give the same sum and final cells in every batch.
+The clock includes clone, update, accumulation and replacement.
+
+Stage 49 repeats all four intervals at 10×, then adds one wait for
+both robots at the start of every attempt. Compare the product with
+a private four-cell array variant for both shapes. Only this test
+specializes the overlay. Real caves have 2 to 100 cells.

@@ -1,0 +1,38 @@
+use crate::frame::{Frame, Ordered};
+
+pub trait Record {
+    fn slot(&self) -> usize;
+    fn render(&self) -> String;
+}
+
+struct Invalid { at: usize }
+pub struct Failure { pub league: usize }
+
+impl From<Invalid> for Failure {
+    fn from(e: Invalid) -> Self { Self { league: e.at } }
+}
+
+fn check(slot: usize, league: usize) -> Result<(), Invalid> {
+    if slot == 0 { return Err(Invalid { at: league }); }
+    Ok(())
+}
+
+fn advance<T: Ordered<Key = usize> + Record>(
+    frame: &mut Frame<T>, rank: usize, item: T,
+) -> Result<String, Failure> {
+    let league = item.key();
+    check(item.slot(), league)?;
+    frame.push(item, 2);
+    let mut line = format!("{} {}", league, rank);
+    for row in &frame.items {
+        line.push_str(&row.render());
+    }
+    Ok(line)
+}
+
+pub fn windows<T: Ordered<Key = usize> + Record>(
+    rows: Vec<(usize, T)>,
+) -> impl Iterator<Item = Result<String, Failure>> {
+    let mut frame: Frame<T> = Frame { items: Vec::new() };
+    rows.into_iter().map(move |pair| advance(&mut frame, pair.0, pair.1))
+}
