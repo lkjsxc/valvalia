@@ -1,0 +1,85 @@
+use crate::expression::{Aggregate, Expression, Op, Value};
+use crate::ranges::Rect;
+use crate::reader::{Reader, fetch};
+
+pub struct Functions {
+    pub clamp: Box<dyn Fn(i64) -> i64>,
+}
+
+pub fn functions(low: i64, high: i64) -> Functions {
+    Functions { clamp: Box::new(move |n| n.max(low).min(high)) }
+}
+
+fn checked(result: Option<i64>) -> Value {
+    match result {
+        Some(n) => Value::Number(n),
+        None => Value::Overflow,
+    }
+}
+
+fn binary(op: u8, left: Value, right: Value) -> Value {
+    let Value::Number(a) = left else { return left };
+    let Value::Number(b) = right else { return right };
+    match op {
+        b'+' => checked(a.checked_add(b)),
+        b'-' => checked(a.checked_sub(b)),
+        b'*' => checked(a.checked_mul(b)),
+        _ if b == 0 => Value::Division,
+        _ => checked(a.checked_div(b)),
+    }
+}
+
+fn operand<R: Reader<Value>>(source: &R, id: usize) -> Value {
+    let value: Value = fetch(source, id);
+    match value {
+        Value::Empty => Value::Number(0),
+        Value::Number(_) => value,
+        Value::Text => Value::Type,
+        _ => Value::Dependency,
+    }
+}
+
+fn fold<R: Reader<Value>>(source: &R, kind: Aggregate, rect: Rect) -> Value {
+    let mut total = 0i64;
+    for i in 0..rect.len() {
+        let value = operand(source, rect.member(i));
+        let Value::Number(n) = value else { return value };
+        total = match kind {
+            Aggregate::Min if i > 0 => total.min(n),
+            Aggregate::Max if i > 0 => total.max(n),
+            Aggregate::Sum => {
+                let Some(next) = total.checked_add(n) else { return Value::Overflow };
+                next
+            }
+            _ => n,
+        };
+    }
+    Value::Number(total)
+}
+
+#[authority()]
+pub fn run<R: Reader<Value>>(source: &R, expr: &Expression, functions: &Functions) -> Value {
+    let mut stack: Vec<Value> = Vec::new();
+    for op in &expr.code {
+        let result = match *op {
+            Op::Literal(value) => value,
+            Op::Read(id) => operand(source, id),
+            Op::Fold(kind, rect) => fold(source, kind, rect),
+            Op::Negate => match stack.pop().unwrap() {
+                Value::Number(n) => checked(n.checked_neg()),
+                error => error,
+            },
+            Op::Clamp => match stack.pop().unwrap() {
+                Value::Number(n) => Value::Number((functions.clamp)(n)),
+                error => error,
+            },
+            Op::Binary(symbol) => {
+                let right = stack.pop().unwrap();
+                let left = stack.pop().unwrap();
+                binary(symbol, left, right)
+            }
+        };
+        stack.push(result);
+    }
+    stack.pop().unwrap()
+}

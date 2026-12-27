@@ -1,0 +1,40 @@
+//! Locations count bytes in the decoded field, including the leading '='.
+#[derive(Clone, Copy)]
+pub struct Token<'a> {
+    pub text: &'a str,
+    pub at: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct LexError {
+    pub at: usize,
+}
+
+fn letter(b: u8) -> bool {
+    b.is_ascii_uppercase()
+}
+
+pub fn scan(text: &str) -> Result<Vec<Token<'_>>, LexError> {
+    let mut result: Vec<Token> = Vec::new();
+    let bytes = text.as_bytes();
+    let mut at = 1usize;
+    while at < bytes.len() {
+        let start = at;
+        let b = bytes[at];
+        at += 1;
+        if b == b' ' || b == b'\t' { continue; }
+        if letter(b) {
+            while at < bytes.len() && (letter(bytes[at]) || bytes[at].is_ascii_digit()) {
+                at += 1;
+            }
+        } else if b.is_ascii_digit() {
+            while at < bytes.len() && bytes[at].is_ascii_digit() { at += 1; }
+        } else if !b"()+-*/:".contains(&b) {
+            return Err(LexError { at: start });
+        }
+        if result.len() >= 128 { return Err(LexError { at: start }); }
+        result.push(Token { text: &text[start..at], at: start });
+    }
+    result.push(Token { text: "", at: text.len() });
+    Ok(result)
+}

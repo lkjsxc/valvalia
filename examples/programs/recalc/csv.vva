@@ -1,0 +1,61 @@
+//! A record occupies exactly one physical line. Retain spans until decoding.
+#[derive(Clone, Copy)]
+pub struct Invalid {
+    pub at: usize,
+}
+
+pub fn fields(line: &str) -> Result<Vec<&str>, Invalid> {
+    let bytes = line.as_bytes();
+    let mut result: Vec<&str> = Vec::new();
+    let mut at = 0usize;
+    loop {
+        let start = at;
+        if bytes.get(at) == Some(&b'"') {
+            at += 1;
+            loop {
+                if at == bytes.len() { return Err(Invalid { at }); }
+                let b = bytes[at];
+                at += 1;
+                if b == b'"' {
+                    if bytes.get(at) != Some(&b'"') { break; }
+                    at += 1;
+                }
+            }
+        } else {
+            while at < bytes.len() && bytes[at] != b',' {
+                if bytes[at] == b'"' { return Err(Invalid { at }); }
+                at += 1;
+            }
+        }
+        result.push(&line[start..at]);
+        if at == bytes.len() { break; }
+        if bytes[at] != b',' { return Err(Invalid { at }); }
+        at += 1;
+    }
+    Ok(result)
+}
+
+pub fn decode(field: &str) -> String {
+    if field.starts_with('"') {
+        return field[1..field.len()-1].replace("\"\"", "\"");
+    }
+    field.to_string()
+}
+
+pub fn record(line: &str) -> Result<Vec<String>, Invalid> {
+    let parts = fields(line)?;
+    Ok(parts.iter().map(|s| decode(s)).collect())
+}
+
+pub fn write(out: &mut String, value: &str) {
+    if value.contains(',') || value.contains('"') {
+        out.push('"');
+        for c in value.chars() {
+            if c == '"' { out.push('"'); }
+            out.push(c);
+        }
+        out.push('"');
+    } else {
+        out.push_str(value);
+    }
+}

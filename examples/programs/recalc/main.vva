@@ -1,0 +1,95 @@
+//! One input stream holds a sequence of framed requests.
+mod address;
+mod book;
+mod csv;
+mod dependencies;
+mod evaluate;
+mod expression;
+mod export;
+mod parser;
+mod ranges;
+mod reader;
+mod tokens;
+
+use address::{HEIGHT, WIDTH};
+use book::Book;
+
+fn import(lines: &[&str]) -> Result<Book, String> {
+    if lines.len() > HEIGHT { return Err(String::from("HEIGHT")); }
+    let mut next = book::new();
+    let mut rows: Vec<Vec<&str>> = Vec::new();
+    for line in lines {
+        match csv::fields(line) {
+            Ok(row) => rows.push(row),
+            Err(e) => return Err(format!("CSV,{},{}", rows.len() + 1, e.at)),
+        }
+    }
+    for (y, row) in rows.iter().enumerate() {
+        if row.len() > WIDTH { return Err(String::from("WIDTH")); }
+        for (x, text) in row.iter().map(|part: &&str| csv::decode(*part)).enumerate() {
+            if text.is_empty() { continue; }
+            if next.length() == 256 { return Err(String::from("FULL")); }
+            let id = y * WIDTH + x;
+            if text.len() > 1024 { return Err(format!("SIZE,{}", address::name(id))); }
+            let expr = match parser::compile(&text, 0) {
+                Ok(expr) => expr,
+                Err(e) => return Err(format!("{},{},{}", e.phase, address::name(id), e.at)),
+            };
+            next.insert(id, text, expr);
+        }
+    }
+    next.calculate();
+    Ok(next)
+}
+
+#[authority()]
+fn session(text: &str) -> String {
+    let mut out = String::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut at = 0usize;
+    let mut book = book::new();
+    while at < lines.len() {
+        let line = lines[at];
+        at += 1;
+        if line.is_empty() { continue; }
+        let Ok(args) = csv::record(line) else {
+            out.push_str("ERR,CSV\n");
+            continue;
+        };
+        let command = args[0].as_str();
+        if command == "IMPORT" && args.len() == 2 {
+            let Ok(count) = args[1].parse::<usize>() else {
+                out.push_str("ERR,FRAME\n");
+                break;
+            };
+            if count > lines.len() - at {
+                out.push_str("ERR,FRAME\n");
+                break;
+            }
+            match import(&lines[at..at + count]) {
+                Ok(next) => {
+                    book = next;
+                    out.push_str("OK,0\n");
+                }
+                Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+            }
+            at += count;
+        } else if (command == "DUMP" || command == "CSV") && args.len() == 2 {
+            match ranges::parse(&args[1]) {
+                Some(rect) => export::rectangle(&book, rect, command == "DUMP", &mut out),
+                None => out.push_str("ERR,RECT\n"),
+            }
+        } else {
+            out.push_str("ERR,COMMAND\n");
+        }
+    }
+    out
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => out.write(session(text).as_bytes()),
+        Err(_) => out.write(b"ERR,UTF8\n"),
+    }
+}

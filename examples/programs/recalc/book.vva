@@ -1,0 +1,84 @@
+use std::arena::Arena;
+use crate::address::sheet;
+use crate::dependencies::precedents;
+use crate::evaluate::{self, Functions};
+use crate::expression::{Expression, Root, Store, Value, lookup};
+use crate::reader::Reader;
+
+pub struct Cell {
+    pub id: usize,
+    pub raw: String,
+    pub root: Root,
+    pub deps: Vec<usize>,
+    pub value: Value,
+    pub ready: bool,
+}
+
+pub struct Book {
+    pub store: Store,
+    pub pages: Vec<Vec<Cell>>,
+    pub functions: Functions,
+}
+
+pub fn new() -> Book {
+    Book {
+        store: Arena::new(),
+        pages: vec![Vec::new(), Vec::new()],
+        functions: evaluate::functions(0, 100),
+    }
+}
+
+impl Book {
+    pub fn cell(&self, id: usize) -> Option<&Cell> {
+        self.pages[sheet(id)].iter().find(|cell| cell.id == id)
+    }
+
+    pub fn insert(&mut self, id: usize, raw: String, expr: Expression) {
+        let deps = precedents(&expr);
+        let root = self.store.insert(expr);
+        self.pages[sheet(id)].push(Cell {
+            id, raw, root, deps,
+            value: Value::Empty,
+            ready: false,
+        });
+    }
+
+    pub fn length(&self) -> usize {
+        self.pages[0].len() + self.pages[1].len()
+    }
+
+    pub fn calculate(&mut self) {
+        loop {
+            let mut progress = false;
+            for page in 0..2 {
+                for index in 0..self.pages[page].len() {
+                    let cell = &self.pages[page][index];
+                    if cell.ready { continue; }
+                    let mut pending = false;
+                    for dep in &cell.deps {
+                        if let Some(other) = self.cell(*dep) {
+                            if !other.ready { pending = true; break; }
+                        }
+                    }
+                    if pending { continue; }
+                    let expr = lookup(&self.store, cell.root);
+                    let result = evaluate::run(self, expr, &self.functions);
+                    self.pages[page][index].value = result;
+                    self.pages[page][index].ready = true;
+                    progress = true;
+                }
+            }
+            if !progress { break; }
+        }
+    }
+}
+
+impl Reader<Value> for Book {
+    fn read(&self, id: usize) -> Value {
+        match self.cell(id) {
+            None => Value::Empty,
+            Some(cell) if cell.ready => cell.value,
+            Some(_) => Value::Cycle,
+        }
+    }
+}

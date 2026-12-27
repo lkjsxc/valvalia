@@ -1,0 +1,30 @@
+//! Row-major identifiers stay stable across insertion, deletion and arena reuse.
+pub const WIDTH: usize = 26;
+pub const HEIGHT: usize = 64;
+pub const AREA: usize = WIDTH * HEIGHT;
+
+pub fn sheet(id: usize) -> usize { id / AREA }
+pub fn row(id: usize) -> usize { id % AREA / WIDTH }
+pub fn col(id: usize) -> usize { id % WIDTH }
+
+pub fn name(id: usize) -> String {
+    let letter = (b'A' + col(id) as u8) as char;
+    format!("{}{}", letter, row(id) + 1)
+}
+
+#[derive(Clone, Copy)]
+pub struct Reference {
+    pub id: usize,
+}
+
+pub fn reference(text: &str, page: usize) -> Option<Reference> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 2 || bytes.len() > 3 { return None; }
+    let first = bytes[0];
+    if first < b'A' || first > b'Z' || bytes[1] == b'0' { return None; }
+    if !bytes[1..].iter().all(|n| n.is_ascii_digit()) { return None; }
+    let y = text[1..].parse::<usize>().ok()?;
+    if y > HEIGHT { return None; }
+    let id = page * AREA + (y - 1) * WIDTH + (first - b'A') as usize;
+    Some(Reference { id })
+}

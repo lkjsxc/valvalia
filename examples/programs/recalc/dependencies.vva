@@ -1,0 +1,30 @@
+use crate::expression::{Expression, Op};
+use crate::address::AREA;
+
+/// Set membership is independent of how many occurrences evaluation needs.
+pub fn precedents(expr: &Expression) -> Vec<usize> {
+    let mut result: Vec<usize> = Vec::new();
+    let mut seen = vec![false; AREA * 2];
+    for op in &expr.code {
+        match *op {
+            Op::Read(id) => {
+                if !seen[id] {
+                    result.push(id);
+                    seen[id] = true;
+                }
+            }
+            Op::Fold(_, rect) => {
+                for i in 0..rect.len() {
+                    let id = rect.member(i);
+                    if !seen[id] {
+                        result.push(id);
+                        seen[id] = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    result.sort();
+    result
+}
