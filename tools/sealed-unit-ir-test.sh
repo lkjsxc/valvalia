@@ -35,9 +35,13 @@ refused even foreign_construct 12:11
 refused sealed_pair foreign_split 7:1
 refused obligation foreign_extract 21:2
 pair views whole_view_relay
+pair view_text view_text_forward
 # A bounded whole-input contract still must establish provenance in the body.
 if "$compiler" check "$fixtures/wrong_view_root.vvair" --unit-provider "$fixtures/views.vvair" > "$work/wrong-root" 2>&1; then exit 1; fi
 grep -F 'E_BORROW' "$work/wrong-root"
+# So must a claim that a borrow comes from behind a private field.
+if "$compiler" check "$fixtures/wrong_view_leaf.vvair" --unit-provider "$fixtures/views.vvair" > "$work/wrong-leaf" 2>&1; then exit 1; fi
+grep -F 'E_BORROW' "$work/wrong-leaf"
 # Optimizer re-admission must preserve the definition owning each opening.
 member="$fixtures/membership.vvair"
 test "$("$compiler" run "$member" --engine native --inline-limit 64 --no-store)" = 42

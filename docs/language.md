@@ -2745,6 +2745,9 @@ A [local or closure parameter](../tests/conformance/signature_sources/member_loc
 can name that lifetime on the item. This [does not extend another borrow](../tests/conformance/signature_sources/reject_member_local.vva).
 A [different lifetime](../tests/conformance/signature_sources/reject_member_lifetime.vva)
 still needs its own source.
+A function outside a sealed type can [forward its views](../tests/conformance/signature_sources/sealed_forwarded.vva), since
+naming a borrow behind a private field [reads nothing](../tests/conformance/signature_sources/reject_sealed_read.vva). The views
+[keep borrowing the source](../tests/conformance/signature_sources/reject_sealed_outlives.vva).
 When a direct call returns an exclusive reference, or a value whose references include an exclusive one
 and all name one lifetime, it [keeps a shared argument](../tests/conformance/signature_sources/reject_shared_argument.vva)
 of that lifetime borrowed through the result's [last use](../tests/conformance/signature_sources/shared_argument.vva).

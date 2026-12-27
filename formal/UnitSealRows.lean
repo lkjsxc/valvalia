@@ -156,36 +156,17 @@ private def viewPaths (ts : List Decl) : Nat → Nat → Option (List (List Segm
       return (← viewPaths ts fuel t).map (segment :: ·)
     return paths.flatten
 
-/-- Each explicit selector keeps the actual metadata spelling. Header
-shorthand expands to the same input and output structural paths. Production
-reports the function's default line (1) for both forms. -/
-private def contractPaths (ts : List Decl) (params : List Nat) (result : Nat)
-    (header : String) (origin : List String) (leaves : List String) :
-    Option (List (String × Place)) := do
-  if origin.isEmpty then
-    let groups ← leaves.mapM fun line => do
-      let ["return-leaf","0",mode,idx,"field",k] := words line | none
-      guard (mode == "exact" || mode == "bound")
-      let t ← params[← n idx]?
-      return [(line,(⟨result,[]⟩ : Place)),(line,⟨t,[.field (← n k)]⟩)]
-    return groups.flatten
-  guard leaves.isEmpty
-  let results ← viewPaths ts (ts.length+1) result
-  let inputs : List Place ← match origin with
-    | ["from","static"] => pure []
-    | ["from",slot] => do
-      let t ← params[← n slot]?
-      pure ((← viewPaths ts (ts.length+1) t).map (fun ps => ⟨t,ps⟩))
-    | _ => none
-  return results.flatMap fun resultPath =>
-    ((⟨result,resultPath⟩ : Place) :: inputs).map (fun p => (header,p))
-
-/-- A bounded, unprojected parameter origin returning exactly the same imported
-nominal relates whole values. Ordinary loan checking still validates its body. -/
-private def wholeOrigin (ts : List Decl) (params : List Nat) (result : Nat) (origin : List String) : Bool :=
-  match origin, ts[result]? with
-  | ["from",i], some ⟨_,.imported _⟩ => ((n i).bind (fun j => params[j]?)) == some result
-  | _, _ => false
+/-- A returned-view contract gives no access, so it adds no row. This only refuses
+spellings outside the controls. Ordinary loan checking proves the contract. -/
+private def contractSpelled (params : List Nat) (origin leaves : List String) : Bool :=
+  match origin with
+  | [] => leaves.all fun line => match words line with
+    | ["return-leaf","0",mode,i,"field",k] => (mode == "exact" || mode == "bound")
+      && ((n i).any (· < params.length)) && (n k).isSome
+    | _ => false
+  | ["from","static"] => leaves.isEmpty
+  | ["from",i] => leaves.isEmpty && (n i).any (· < params.length)
+  | _ => false
 
 private structure Func where
   signature : List String × List Nat
@@ -215,11 +196,8 @@ private def function (types : List Decl) (id : Nat) (chunk : List String) : Opti
   guard (!ops.isEmpty || ls.length == params)
   let sig := (header :: leaves,ls.take params)
   if ops.isEmpty then return ⟨sig,⟨id,[]⟩⟩
-  let paths ← if leaves.isEmpty && wholeOrigin types sig.2 result origin then pure []
-    else contractPaths types sig.2 result header origin leaves
-  let selectors := paths.zipIdx.map fun ((text,p),i) =>
-    (⟨⟨id,i,text⟩,.place .contract p⟩ : Row)
-  return ⟨sig,⟨id,selectors ++ ops⟩⟩
+  guard (contractSpelled sig.2 origin leaves)
+  return ⟨sig,⟨id,ops⟩⟩
 
 private structure RawFile where
   declarations : List (List String)

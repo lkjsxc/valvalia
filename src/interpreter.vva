@@ -902,67 +902,6 @@ impl<H: Host> Interpreter<'_, H> {
         }
         Ok(())
     }
-    fn check_origin_projection(&self, function: usize, mut ty: usize, path: &[Projection]) -> Result<(), RunError> {
-        for step in path {
-            if matches!(step, Projection::Field(_) | Projection::VariantField(_, _)) {
-                self.require_representation(function, ty)?;
-            }
-            ty = match (step, self.kind(ty)?) {
-                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => *inner,
-                (Projection::Each, TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. }) => *inner,
-                (Projection::Knot(exit), _) => { self.kind(*exit)?; *exit }
-                (Projection::Field(index), TypeKind::Struct { fields, .. }) =>
-                    fields.get(*index).ok_or_else(|| self.invalid("invalid origin field"))?.ty,
-                (Projection::Field(0), TypeKind::Guard { reference, .. }) => *reference,
-                (Projection::VariantField(tag, index), TypeKind::Enum { variants, .. }) =>
-                    variants.get(*tag).and_then(|v| v.fields.get(*index)).ok_or_else(|| self.invalid("invalid origin variant field"))?.ty,
-                _ => return Err(self.invalid("invalid origin projection")),
-            };
-        }
-        Ok(())
-    }
-    fn seal_return_origin(&self, id: usize, result: usize, params: &[usize],
-        source: &ir::ReturnSource) -> Result<(), RunError> {
-        match source {
-            ir::ReturnSource::Leaves(leaves) => {
-                for leaf in leaves {
-                    if let Some(index) = leaf.store {
-                        let ty = params.get(index).ok_or_else(|| self.invalid("invalid store parameter"))?;
-                        self.check_origin_projection(id, *ty, &leaf.projections)?;
-                    } else if self.seal_permitted(id, result)? {
-                        self.check_origin_projection(id, result, &leaf.projections)?;
-                    }
-                    let inputs = match &leaf.origin {
-                        ir::LeafOrigin::Inputs { inputs, .. } => inputs.clone(),
-                        ir::LeafOrigin::Taken(input) => vec![input.clone()],
-                        ir::LeafOrigin::Static => Vec::new(),
-                    };
-                    for input in &inputs {
-                        let ty = params.get(input.index).ok_or_else(|| self.invalid("invalid origin parameter"))?;
-                        self.check_origin_projection(id, *ty, &input.projections)?;
-                    }
-                }
-            }
-            ir::ReturnSource::Parameter { index, projections } => {
-                let mut ty = *params.get(*index).ok_or_else(|| self.invalid("invalid origin parameter"))?;
-                if projections.is_empty() && ty == result && !self.seal_permitted(id, result)? { return Ok(()); }
-                for step in projections {
-                    if *step != Projection::Deref { return Err(self.invalid("invalid parameter origin dereference")); }
-                    ty = self.reference_type(ty)?.0;
-                }
-                for (path, _) in self.dyn_leaves(ty)? { self.check_origin_projection(id, ty, &path)?; }
-                if self.seal_permitted(id, result)? {
-                    for (path, _) in self.dyn_leaves(result)? { self.check_origin_projection(id, result, &path)?; }
-                }
-            }
-            ir::ReturnSource::Static => {
-                if self.seal_permitted(id, result)? {
-                    for (path, _) in self.dyn_leaves(result)? { self.check_origin_projection(id, result, &path)?; }
-                }
-            }
-        }
-        Ok(())
-    }
     fn validate_unit_origins(&mut self) -> Result<(), RunError> {
         let Some(origins) = &self.origins else { return Ok(()); };
         if origins.functions.len() != self.program.functions.len() || origins.types.len() != self.program.types.len()
@@ -986,21 +925,6 @@ impl<H: Host> Interpreter<'_, H> {
                 }
             }
         }
-        Ok(())
-    }
-    fn validate_seal_contracts(&mut self) -> Result<(), RunError> {
-        if !self.has_seals && self.origins.is_none() { return Ok(()); }
-        let entry = self.site;
-        for (id, function) in self.program.functions.iter().enumerate() {
-            if let Some(source) = &function.return_source {
-                self.site = Site { function: id, file: function.file, line: 1 };
-                let mut params = Vec::new();
-                if function.params > function.locals.len() { return Err(self.invalid("missing origin parameters")); }
-                for local in &function.locals[..function.params] { params.push(local.ty); }
-                self.seal_return_origin(id, function.result, &params, source)?;
-            }
-        }
-        self.site = entry;
         Ok(())
     }
     fn trap(&self, code: u64, message: &str) -> RunError {
@@ -3538,17 +3462,6 @@ impl<H: Host> Interpreter<'_, H> {
                     return Err(self.invalid("dynamic invocation target is not a reference"));
                 };
                 self.reference_access(&reference)?;
-                if self.origins.is_some() {
-                    let TypeKind::Dyn { slots, .. } = self.kind(reference.referent)? else {
-                        return Err(self.invalid("dynamic call receiver lacks slots"));
-                    };
-                    let formal = slots.get(slot).ok_or_else(|| self.invalid("missing dynamic slot"))?;
-                    if let Some(source) = &formal.return_source {
-                        let mut params = vec![self.local(&frame, callee)?.ty];
-                        params.extend_from_slice(&formal.params);
-                        self.seal_return_origin(frame.function, formal.result, &params, source)?;
-                    }
-                }
                 let function = self.dyn_target(&reference, slot)?;
                 let declaration = &self.program.functions[function];
                 if declaration.result != self.local(&frame, dst)?.ty || declaration.params != args.len() + 1usize {
@@ -3902,7 +3815,6 @@ fn run_inner<'a, H: Host>(
         result: None,
     };
     interpreter.validate_unit_origins()?;
-    interpreter.validate_seal_contracts()?;
     interpreter.validate_specifications()?;
     interpreter.validate_dyn_objects()?;
     let function = program

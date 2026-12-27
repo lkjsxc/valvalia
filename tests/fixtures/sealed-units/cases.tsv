@@ -18,8 +18,9 @@ choices	choice_construct	85
 choices	choice_tag	89
 choices	choice_test	93
 choices	choice_intrinsic	99
-views origin_leaves 1
-views origin_shorthand 1
+views origin_leaves 20
+views origin_shorthand 20
 views whole_view_relay 0
+view_text view_text_forward 0
 views whole_view_repack 30
 recursive_views	recursive_views_client	0

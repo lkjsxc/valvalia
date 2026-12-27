@@ -23,13 +23,12 @@ private def observed (manifest : List String) (files : List (String × List Stri
     let b ← files.lookup client
     let result := verdict owner "client" a b
     match result with
-    | .malformed => none
+    -- Recursive types are outside the decoder. `expected` names each such pair.
+    | .malformed => guard (sourceLine == 0)
     | .admitted => guard (sourceLine == 0 && checked owner "client" a b)
-    | .denied site use _ =>
-      if use.action == .contract then guard (sourceLine == 1)
-      else
-        let '@' :: pos := site.token.toList | none
-        guard (sourceLine > 0 && decimal (← (splitChar ':' (String.mk pos)).head?).toList == some sourceLine)
+    | .denied site _ _ =>
+      let '@' :: pos := site.token.toList | none
+      guard (sourceLine > 0 && decimal (← (splitChar ':' (String.mk pos)).head?).toList == some sourceLine)
       guard (!checked owner "client" a b)
     findings := ⟨owner,client,result⟩ :: findings
   return findings
@@ -54,10 +53,12 @@ private def expected : List Expected := [
   ⟨"choices","choice_tag",.denied ⟨2,1,"@89"⟩ ⟨.matchTag,9⟩ ⟨"choices",9⟩⟩,
   ⟨"choices","choice_test",.denied ⟨2,2,"@93"⟩ ⟨.matchTag,9⟩ ⟨"choices",9⟩⟩,
   ⟨"choices","choice_intrinsic",.denied ⟨2,1,"@99"⟩ ⟨.intrinsic,9⟩ ⟨"choices",9⟩⟩,
-  ⟨"views","origin_leaves",.denied ⟨1,1,"return-leaf 0 exact 0 field 0"⟩ ⟨.contract,9⟩ ⟨"views",9⟩⟩,
-  ⟨"views","origin_shorthand",.denied ⟨1,1,"fn \"hidden\" 1 8 from 0"⟩ ⟨.contract,9⟩ ⟨"views",9⟩⟩,
+  ⟨"views","origin_leaves",.denied ⟨1,0,"@20"⟩ ⟨.project,9⟩ ⟨"views",9⟩⟩,
+  ⟨"views","origin_shorthand",.denied ⟨1,0,"@20"⟩ ⟨.project,9⟩ ⟨"views",9⟩⟩,
   ⟨"views","whole_view_relay",.admitted⟩,
-  ⟨"views","whole_view_repack",.denied ⟨3,0,"@30"⟩ ⟨.project,9⟩ ⟨"views",9⟩⟩]
+  ⟨"view_text","view_text_forward",.admitted⟩,
+  ⟨"views","whole_view_repack",.denied ⟨3,0,"@30"⟩ ⟨.project,9⟩ ⟨"views",9⟩⟩,
+  ⟨"recursive_views","recursive_views_client",.malformed⟩]
 
 /-- Any omitted, extra, stale, duplicated or differently located case fails the equality.
 Permuting manifest rows preserves the certificate. -/

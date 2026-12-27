@@ -1,6 +1,6 @@
-// expect: reject E_SEAL
-// Only the defining unit can name what a sealed view holds, so a method of
-// another type that keeps it has no contract.
+// expect: reject E_BORROW
+// A method of another type may keep what a sealed view lends it. Its contract names
+// the borrow behind the private field, so the caller cannot outlive the source.
 mod select {
     pub sealed struct View<'d> { source: &'d Vec<i64> }
     impl<'d> View<'d> {

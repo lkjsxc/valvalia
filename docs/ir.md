@@ -1218,9 +1218,15 @@ require a member definition of the defining principal. Every field step in a pla
 enclosing type. The same rule applies inside image initializers and to
 intrinsics that synthesize records from data. An indirect call checks the
 selected callee's membership. Admission reports `E_SEAL` and the independent
-interpreter traps with `M_SEAL` at unauthorized operations. A function returning an intact sealed
-value may carry its checked result loan metadata. It still needs owner access
-to select a hidden input reference leaf.
+interpreter traps with `M_SEAL` at unauthorized operations.
+
+A returned-view contract is no access. Any function, in the defining unit or a
+client, may name a reference leaf behind a sealed field as the origin of a result
+or of a store. This names a borrow and reads no value. The borrow check proves the
+contract against the body, and without membership the body can only meet it by
+calling members. The cost is that a client's signature can name the position of a
+provider's private view field, so reordering those fields invalidates the client's
+admission.
 
 The checker reports `E_SEAL` even for unexecuted body rows. The interpreter
 checks accesses as they execute and reports `M_SEAL`. The following commands
