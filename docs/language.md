@@ -3332,7 +3332,7 @@ the same loop ([case](../tests/conformance/map_loops/converted.vva)).
 These cursors do not implement `Iterator` or `IntoIterator`, so a function that takes
 an `IntoIterator` refuses `&mut map`, and adapters such as
 `enumerate` refuse them: use `for`, `while let` or their consuming `for_each`
-methods. HashMap's `for_each` takes separate key and value arguments.
+methods.
 [Cases](../tests/conformance/map_loops/). Explicit
 entry, drain and mutable-cursor type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.

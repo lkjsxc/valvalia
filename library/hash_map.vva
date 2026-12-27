@@ -466,10 +466,10 @@ impl<'a, K, V, S> IterMut<'a, K, V, S> {
         }
         None
     }
-    pub fn for_each<F: FnMut(&K, &mut V)>(mut self, mut function: F) {
+    pub fn for_each<F: FnMut((&K, &mut V))>(mut self, mut function: F) {
         while self.index < self.map.slots.len() {
             let index = self.index; self.index += 1;
-            if let Some(entry) = &mut self.map.slots[index].entry { function(&entry.key, &mut entry.value); }
+            if let Some(entry) = &mut self.map.slots[index].entry { function((&entry.key, &mut entry.value)); }
         }
     }
 }
