@@ -87,3 +87,19 @@ pub fn cached_download(output: Stdout, root: ReadDirectory, listener: Listener,
     clock: Clock, ready: Readiness, stop: Stop, peer: Connector, timer: Clock) {
     transfer::serve(output, root, listener, clock, ready, stop, Some(cache::open(peer, timer)));
 }
+
+mod planner;
+
+pub fn plan(threads: Threads, root: ReadDirectory, mut args: Arguments, mut output: Stdout) {
+    let Ok(store) = generations::open(root) else { return; };
+    let fields = args.args();
+    if fields.len() != 4usize { return; }
+    let mut parts = Vec::<String>::new();
+    for field in fields {
+        let Ok(value) = String::from_utf8(field) else { return; };
+        parts.push(value);
+    }
+    output.write(b"planning\n");
+    let replies = threads.run(|| planner::pair(&store.current, &parts));
+    for reply in replies { output.write(&reply); }
+}

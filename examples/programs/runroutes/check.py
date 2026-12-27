@@ -991,6 +991,7 @@ EXTRA[30] = ('publications', 'identical', 'receipts')
 EXTRA[31] = ('stale', 'current')
 EXTRA[32] = ('short', 'crossing', 'empty')
 EXTRA[33] = ('syntax', 'expired', 'untouched')
+EXTRA[34] = ('width1', 'width2', 'overlap')
 
 
 def identity(stage, number):
@@ -1074,6 +1075,9 @@ def checkpoint(c, engine, stage, writer):
     if stage == 33:
         import check_resume
         return check_resume.errors(c, engine)
+    if stage == 34:
+        import check_resume
+        return check_resume.threads(c, engine)
     if stage == 26:
         return selection()
     if stage == 8:

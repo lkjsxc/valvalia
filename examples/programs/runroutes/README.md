@@ -530,3 +530,20 @@ a controlled short write, with a separate loopback range check.
 Checkpoint 33 converts header syntax and missing archive views into
 one request error with separate 400 and 404 responses. Duplicate fields,
 reversed unconditional ranges and expired pins leave the cache idle.
+
+## Paired range plans
+
+Checkpoint 34 runs the offline `plan` entry with `--grant threads=1`
+and `--grant threads=2`. For example, use the checked fixture as follows.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry plan --engine native \
+  --grant "root=$D/fixture" --grant output --grant args --grant threads=2 \
+  -- r7 log bytes=0-2 bytes=-0
+```
+
+The output is a planning marker and two HTTP frames in argument order.
+Both arms read one view and write separate slots. The Linux check samples
+the native child's tasks under /proc and requires a second task during at
+least one width-two plan. Scheduling fallback or missing the sample fails
+that check. The interpreter supplies serial reference semantics.

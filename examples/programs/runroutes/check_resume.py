@@ -261,3 +261,66 @@ def errors(c, engine):
             c.verify(cache.stats(c, port), before)
             c.verify(select.select([listener], [], [], 0)[0], [])
             c.mark("untouched")
+
+
+def threads(c, engine):
+    import os
+    import select
+    import signal
+    import subprocess
+    import time
+    ir = c.emit(c.HERE, function="plan")
+    data = bytes(range(256))*400
+
+    def reply(span):
+        if span:
+            start, end = span
+            status = "206 Partial Content"
+            interval = f"{start}-{end-1}"
+            body = data[start:end]
+        else:
+            status, interval, body = "416 Range Not Satisfiable", "*", b""
+        return (f"HTTP/1.1 {status}\r\nConnection: close\r\nX-Generation: 5\r\n"
+                f"Content-Range: bytes {interval}/{len(data)}\r\nContent-Length: {len(body)}\r\n\r\n").encode()+body
+
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        c.generation(root, 5, {"r7": ("core", 5, "success", {"log": data})})
+        c.publish(root, 5)
+        for width in (1, 2):
+            peak = 1
+            for right, span in [("bytes=3000-", (3000, len(data))), ("bytes=-0", None)]:
+                args = [c.COMPILER, "run", ir, "--entry", "plan", "--engine", engine,
+                        "--grant", "output", "--grant", "args", "--grant", f"root={root}",
+                        "--grant", f"threads={width}", "--", "r7", "log", "bytes=1-99999", right]
+                with subprocess.Popen(args, stdout=subprocess.PIPE, start_new_session=True) as proc:
+                    try:
+                        assert select.select([proc.stdout], [], [], c.TIMEOUT)[0]
+                        c.verify(os.read(proc.stdout.fileno(), 9), b"planning\n")
+                        if engine == "native":
+                            until = time.monotonic()+2
+                            while time.monotonic() < until and not select.select([proc.stdout], [], [], 0)[0]:
+                                tasks = Path(f"/proc/{proc.pid}/task")
+                                children = (tasks/str(proc.pid)/"children").read_text().split()
+                                for pid in [proc.pid, *children]:
+                                    peak = max(peak, len(list(Path(f"/proc/{pid}/task").glob("[0-9]*"))))
+                        result = proc.communicate(timeout=c.TIMEOUT)[0]
+                        c.verify(proc.returncode, 0)
+                        want = reply((1, 100000))+reply(span)
+                        assert result == want, (result[:150], len(result), len(want))
+                    finally:
+                        if proc.poll() is None:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                            proc.wait(timeout=c.TIMEOUT)
+            if engine == "native":
+                print(f"threads={width} observed_tasks={peak}", flush=True)
+                c.verify(peak, width)
+            c.mark(f"width{width}")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        copy = variant(c, Path(tmp), "planner.vva", "3usize, right)", "3usize, left)")
+        bad = subprocess.run([c.COMPILER, "check", copy/"main.vva", "--entry", "plan", "--no-store"],
+                             timeout=120, capture_output=True)
+        text = bad.stderr.decode()
+        print(text[:500], flush=True)
+        assert bad.returncode and "planner.vva:" in text and "E_BORROW" in text, text
+        c.mark("overlap")
