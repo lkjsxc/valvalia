@@ -1,0 +1,65 @@
+//! Replay a bounded build history with only input and output authority.
+mod graph;
+mod log;
+mod protocol;
+mod registry;
+mod rank;
+mod report;
+
+use protocol::{Action, Error, History};
+use registry::Registry;
+
+fn replay(history: &History, out: &mut Stdout) -> Result<(), Error> {
+    let count = history.graph.tasks.len();
+    let mut registry = Registry::new(count);
+    for (index, event) in history.events.iter().enumerate() {
+        let number = index + 1;
+        let mut inspect = false;
+        let mut selected = None;
+        let task = event.task;
+        let id = event.id;
+        match event.action {
+            Action::Start(retry) => {
+                if let Err(reason) = registry.start(&history.graph, task, id, retry) {
+                    return Err(Error { line: count + 1 + number, reason });
+                }
+            }
+            Action::Line(record) => registry.line(task, id, &history.records, record),
+            Action::Exit(code) => registry.exit(task, id, code, number),
+            Action::Inspect => inspect = true,
+            Action::Next => selected = rank::next(&history.graph, &mut registry),
+        }
+        report::snapshot(history, &registry, number, selected, out);
+        if inspect { report::inspect(history, &registry, out); }
+    }
+    Ok(())
+}
+
+fn process(text: &str, out: &mut Stdout) -> Result<(), Error> {
+    let history = protocol::parse(text)?;
+    replay(&history, out)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    // 16 declarations, separator, 256 events. Allow CRLF and probe one
+    // byte past the largest permitted stream so no prefix is accepted.
+    let mut bytes = [0u8; 273 * 258 + 1];
+    let mut used = 0usize;
+    while used < bytes.len() {
+        let read = input.read(&mut bytes[used..]).unwrap();
+        if read == 0 { break; }
+        used += read;
+    }
+    if used == bytes.len() {
+        out.write(b"error 0 input_limit\n");
+        return;
+    }
+    match std::str::from_utf8(&bytes[..used]) {
+        Ok(text) => {
+            if let Err(error) = process(text, &mut out) {
+                out.write(format!("error {} {}\n", error.line, error.reason).as_bytes());
+            }
+        }
+        Err(_) => out.write(b"error 0 utf8\n"),
+    }
+}

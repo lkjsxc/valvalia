@@ -1,0 +1,98 @@
+// Tasks use declaration indices internally. A bit at that index represents
+// membership in a task set. The low 16 bits are sufficient for every set.
+pub const LIMIT: usize = 16;
+
+pub fn bit(id: usize) -> u32 { 1u32 << id }
+
+pub struct Task {
+    pub name: String,
+    pub needs: u32,
+    pub downstream: u32,
+    pub path: usize,
+}
+
+pub struct Graph {
+    pub tasks: Vec<Task>,
+}
+
+impl Graph {
+    pub fn new() -> Graph { Graph { tasks: Vec::new() } }
+
+    pub fn lookup(&self, name: &str) -> Option<usize> {
+        self.tasks.iter().position(|task| task.name.as_str() == name)
+    }
+
+    pub fn declare(&mut self, line: &str) -> Result<(), &'static str> {
+        if self.tasks.len() == LIMIT { return Err("task_limit"); }
+        let mut fields = line.split_ascii_whitespace();
+        let name = fields.next().ok_or("name")?;
+        if name.len() > 24 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err("name");
+        }
+        if self.lookup(name).is_some() { return Err("duplicate_task"); }
+        let raw = fields.next().ok_or("duration")?;
+        let duration = raw.parse::<usize>().map_err(|_| "duration")?;
+        if duration == 0 || duration > 1_000_000 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("duration");
+        }
+
+        // Lookup sees only earlier declarations, excluding self and cycles.
+        let mut needs = 0u32;
+        for parent in fields {
+            let id = self.lookup(parent).ok_or("dependency")?;
+            if needs & bit(id) != 0 { return Err("duplicate_dependency"); }
+            needs |= bit(id);
+        }
+        self.tasks.push(Task {
+            name: name.to_string(),
+            needs,
+            downstream: 0,
+            path: duration,
+        });
+        Ok(())
+    }
+
+    // Each child already knows all reachable leaves when its parent visits it.
+    // Union counts a shared descendant once even across multiple paths.
+    pub fn finish(&mut self) {
+        for id in (0..self.tasks.len()).rev() {
+            let mut suffix = 0usize;
+            let mut downstream = 0u32;
+            for child in id + 1..self.tasks.len() {
+                let task = &self.tasks[child];
+                if task.needs & bit(id) != 0 {
+                    suffix = suffix.max(task.path);
+                    downstream |= task.downstream | bit(child);
+                }
+            }
+            self.tasks[id].path += suffix;
+            self.tasks[id].downstream = downstream;
+        }
+    }
+
+    // The failed task must be the only missing direct prerequisite.
+    pub fn releases(&self, failed: usize, waiting: u32, succeeded: u32) -> u32 {
+        let mut ready = 0u32;
+        for (id, task) in self.tasks.iter().enumerate() {
+            if waiting & bit(id) != 0 && task.needs & !succeeded == bit(failed) {
+                ready |= bit(id);
+            }
+        }
+        ready
+    }
+}
+
+impl Graph {
+    // A replacement can fail after a dependent already ran. That dependent
+    // no longer waits on the new attempt, so stop propagation along its edge.
+    pub fn blocked(&self, failed: usize, waiting: u32) -> u32 {
+        let mut blocked = 0u32;
+        for id in failed + 1..self.tasks.len() {
+            let causes = blocked | bit(failed);
+            if waiting & bit(id) != 0 && self.tasks[id].needs & causes != 0 {
+                blocked |= bit(id);
+            }
+        }
+        blocked
+    }
+}

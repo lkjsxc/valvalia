@@ -1,0 +1,17 @@
+compile 2
+link 3 compile
+--
+start compile 8
+line compile 8 old 2 3 E42 old text
+start compile 2
+exit compile 8 1
+line compile 8 old 2 3 E42 old text
+exit compile 2 1
+retry compile 42
+exit compile 42 2
+retry compile 17
+exit compile 17 3
+next
+next
+inspect
+start compile 8
