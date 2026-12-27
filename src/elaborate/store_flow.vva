@@ -195,7 +195,7 @@ impl Compiler<'_> {
                 if self.lends_storage(ty) && self.exchanges_regions(*source, parameter.ty, ty) { declared.push(index); }
             }
             if declared.is_empty() { continue; }
-            let moves: BTreeSet<ViewMove> = self.class_moves(*id);
+            let moves: BTreeSet<ViewMove> = self.class_moves(*id, &BTreeMap::new());
             for ((parameter, path), from) in moves {
                 if from.0 != parameter || from.1 != path || !recurs(&path) || !declared.contains(&parameter) { continue; }
                 let leaves = self.region_leaves(*source, authored.params[parameter].ty, function.locals[parameter].ty);
@@ -218,7 +218,10 @@ impl Compiler<'_> {
             if let Some(owner) = form.result { hiding.insert(owner); }
         }
         if hiding.is_empty() { return problems; }
-        for (source, id) in &self.authored_bodies() {
+        let bodies = self.authored_bodies();
+        let mut declarations: BTreeMap<usize, usize> = BTreeMap::new();
+        for (source, id) in &bodies { declarations.insert(*id, *source); }
+        for (source, id) in &bodies {
             if !hiding.contains(source) { continue; }
             let function = &self.functions[*id];
             let authored = &self.source.functions[*source];
@@ -228,7 +231,7 @@ impl Compiler<'_> {
             for (index, parameter) in authored.params.iter().enumerate() {
                 leaves.push(self.region_leaves(*source, parameter.ty, function.locals[index].ty));
             }
-            for (to, from) in self.class_moves(*id) {
+            for (to, from) in self.class_moves(*id, &declarations) {
                 let Some(short) = region_label(&leaves[to.0], &to.1) else { continue; };
                 // A view also outlives every reference that it lies behind.
                 let mut known = false;
@@ -254,13 +257,14 @@ impl Compiler<'_> {
 
     /// The views that a body moves between its parameters, itself, through a
     /// callee or in a closure that it writes. Two parameters of a callee, or two
-    /// captures, can be places of one recursive class in the caller.
-    fn class_moves(&self, root: usize) -> BTreeSet<ViewMove> {
+    /// captures, can be places of one recursive class in the caller. The
+    /// declarations of callees tell which inputs only stand in for others.
+    fn class_moves(&self, root: usize, declarations: &BTreeMap<usize, usize>) -> BTreeSet<ViewMove> {
         let mut moves: BTreeMap<usize, BTreeSet<ViewMove>> = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
             if moves.contains_key(&id) { continue; }
-            moves.insert(id, self.own_moves(id));
+            moves.insert(id, self.own_moves(id, declarations));
             for (callee, _, _) in self.inner_bodies(id) { pending.push(callee); }
         }
         let mut bodies: Vec<usize> = Vec::new();
@@ -269,7 +273,8 @@ impl Compiler<'_> {
         while changed {
             changed = false;
             for id in &bodies {
-                let flow = Flow::new(&self.types, &self.functions, &self.functions[*id]);
+                let mut flow = Flow::new(&self.types, &self.functions, &self.functions[*id]);
+                flow.standing = self.standing_inputs(*id, declarations);
                 for (callee, args, built) in self.inner_bodies(*id) {
                     let entering: BTreeSet<ViewMove> = moves.get(&callee).unwrap().clone();
                     for (to, from) in entering {
@@ -297,6 +302,35 @@ impl Compiler<'_> {
         moves.remove(&root).unwrap()
     }
 
+    /// The inputs in the contracts of a body's callees that only stand in for
+    /// views which a type argument hides. A caller names T before the call, so
+    /// the omitted lifetime of `&T` is no region of T, and no view moves from it.
+    fn standing_inputs(&self, id: usize, declarations: &BTreeMap<usize, usize>) -> BTreeSet<StandIn> {
+        let mut result: BTreeSet<StandIn> = BTreeSet::new();
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        for (callee, _, built) in self.inner_bodies(id) {
+            if built || !self.return_inference.contains(&callee) || !seen.insert(callee) { continue; }
+            let Some(source) = declarations.get(&callee) else { continue; };
+            let function = &self.functions[callee];
+            let Some(ir::ReturnSource::Leaves(contract)) = &function.return_source else { continue; };
+            let authored = &self.source.functions[*source];
+            let mut fresh: Vec<ir::InputLeaf> = Vec::new();
+            for (index, parameter) in authored.params.iter().enumerate() {
+                for leaf in self.region_leaves(*source, parameter.ty, function.locals[index].ty) {
+                    if matches!(leaf.label, Label::Elided { .. }) { fresh.push(ir::InputLeaf { index, projections: leaf.path }); }
+                }
+            }
+            if fresh.is_empty() { continue; }
+            let produced = self.region_leaves(*source, authored.result, function.result);
+            for leaf in contract {
+                if leaf.store.is_some() || !produced.iter().any(|output| output.path == leaf.projections
+                    && matches!(output.label, Label::Parameter(..))) { continue; }
+                for input in &fresh { result.insert((callee, leaf.projections.clone(), input.clone())); }
+            }
+        }
+        result
+    }
+
     /// The callees of a body with their arguments, and the closures it builds
     /// with the local that holds each one.
     fn inner_bodies(&self, id: usize) -> Vec<(usize, Vec<usize>, bool)> {
@@ -315,12 +349,13 @@ impl Compiler<'_> {
     }
 
     /// The places of its parameters that a body's own writes move a view between.
-    fn own_moves(&self, id: usize) -> BTreeSet<ViewMove> {
+    fn own_moves(&self, id: usize, declarations: &BTreeMap<usize, usize>) -> BTreeSet<ViewMove> {
         let mut result: BTreeSet<ViewMove> = BTreeSet::new();
         let function = &self.functions[id];
         let writes = self.view_writes(function);
         if writes.is_empty() { return result; }
-        let flow = Flow::new(&self.types, &self.functions, function);
+        let mut flow = Flow::new(&self.types, &self.functions, function);
+        flow.standing = self.standing_inputs(id, declarations);
         for (target, path, value) in writes {
             for (leaf, _) in crate::check::reference_paths(&self.types, function.locals[value].ty) {
                 let mut destination = path.clone();
@@ -529,6 +564,10 @@ type Exchange = (usize, Vec<ir::Projection>, Vec<ir::Projection>);
 /// A place of a parameter that takes a view, and the one that it comes from.
 type ViewMove = ((usize, Vec<ir::Projection>), (usize, Vec<ir::Projection>));
 
+/// A callee, a view in its result, and an input that its contract names for it
+/// only because the referent can hide views.
+type StandIn = (usize, Vec<ir::Projection>, ir::InputLeaf);
+
 /// A place as an origin selector: every slot of a sequence is one element.
 pub(super) fn selector(types: &[ir::Type], function: &ir::Function, place: &ir::Place) -> Vec<ir::Projection> {
     let mut result = Vec::new();
@@ -552,6 +591,7 @@ pub(super) struct Flow<'a> {
     functions: &'a [ir::Function],
     function: &'a ir::Function,
     pub(super) definitions: BTreeMap<usize, Vec<usize>>,
+    standing: BTreeSet<StandIn>,
 }
 impl<'a> Flow<'a> {
     pub(super) fn new(types: &'a [ir::Type], functions: &'a [ir::Function], function: &'a ir::Function) -> Self {
@@ -564,7 +604,7 @@ impl<'a> Flow<'a> {
             if !definitions.contains_key(&local) { definitions.insert(local, Vec::<usize>::new()); }
             definitions.get_mut(&local).unwrap().push(index);
         }
-        Flow { types, functions, function, definitions }
+        Flow { types, functions, function, definitions, standing: BTreeSet::new() }
     }
 
     /// Record where one stored view moves between two leaves of one parameter.
@@ -641,7 +681,10 @@ impl<'a> Flow<'a> {
                         for leaf in leaves {
                             if leaf.store.is_some() || leaf.projections.as_slice() != class { continue; }
                             let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
-                            for input in inputs { pending.push((args[input.index], input.projections.clone())); }
+                            for input in inputs {
+                                if self.standing.contains(&(*function, leaf.projections.clone(), input.clone())) { continue; }
+                                pending.push((args[input.index], input.projections.clone()));
+                            }
                         }
                     }
                     Some(ir::ReturnSource::Parameter { index, projections }) => {

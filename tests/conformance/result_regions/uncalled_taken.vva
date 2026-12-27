@@ -1,0 +1,11 @@
+// expect: value 7
+// witness: {}
+// The borrow that a callee takes for its call is no region of the value it returns,
+// also where that value is generic and nobody calls the definition.
+struct Slots<'a, T> { now: Option<&'a T>, old: Option<&'a T> }
+impl<'a, T> Slots<'a, T> { fn shift<'x>(&'x mut self) -> impl FnMut() + 'x { move || { self.old = self.now.take(); } } }
+fn copied<U: Copy>(u: &U) -> U { *u }
+fn copy<'x, 'a, T>(a: &'x mut Option<&'a T>, b: &'x mut Option<&'a T>) -> impl FnMut() + 'x { move || { *b = copied(a); } }
+fn collect<'x, 'a, T>(a: &'x mut Option<&'a T>, b: &'x mut Vec<Option<&'a T>>) -> impl FnMut() + 'x { move || b.push(a.take()) }
+fn take<'x, 'a, T>(a: &'x mut Option<&'a T>, b: &'x mut Option<&'a T>) -> impl FnMut() + 'x { move || { *b = a.take(); } }
+pub fn probe() -> i64 { 7 }

@@ -2404,6 +2404,11 @@ Where a view moves in a way this does not follow, such as through a closure, a f
 with type parameters needs one exact storage for each descriptor. A function without them
 is then accepted, and each call checks what its result borrows.
 
+A returned closure that stores a view answers for the lifetimes of its function in the same
+way, [also where nobody calls it](../tests/conformance/result_regions/reject_uncalled_store.vva).
+A callee's own borrow of a generic value [is no lifetime of the value](../tests/conformance/result_regions/uncalled_taken.vva)
+that it returns.
+
 A parameter and an annotated local keep the lifetimes of their types for the whole body.
 `fn f<'a, 'b>(mut v: Vec<&'a str>, s: &'b str) { v.push(s); }` is refused, as in Rust, and so is
 [an assignment](../tests/conformance/declared_lifetimes/reject_assign.vva) between two omitted

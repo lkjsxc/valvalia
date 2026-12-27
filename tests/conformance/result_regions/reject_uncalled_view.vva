@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A callee that returns its borrow does lend it to the stored view.
+fn view<U>(u: &U) -> Option<&U> { Some(u) }
+fn store<'x, 'a, T>(a: &'x T, b: &'x mut Option<&'a T>) -> impl FnMut() + 'x { move || { *b = view(a); } }
+pub fn probe() -> i64 { 1 }
