@@ -413,3 +413,7 @@ penalizes Up by one eighth of the preceding raw row’s sum of absolute
 signed bytes, rounded down. Ties prefer None, Sub, then Up. The first
 row of each rectangle starts independently with None or Sub. The output
 size and staging limits are unchanged.
+
+Stage 32 stores an iterator over the held grayscale pass row in a crop
+reader. A first sample and a separate continuation share a bit cursor,
+including at an unaligned origin and across a byte boundary.

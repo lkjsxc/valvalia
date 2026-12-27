@@ -42,6 +42,54 @@ pub struct Rows<'a> {
     pub current: &'a mut [u8],
 }
 
+struct Packed<'a> {
+    row: &'a [u8],
+    bit: usize,
+    end: usize,
+    depth: usize,
+}
+
+fn samples<'a>(row: &'a [u8], layout: crate::raw::Layout, i: usize) -> Packed<'a> {
+    let bit = i * layout.depth;
+    Packed { row, bit, end: layout.width * layout.depth, depth: layout.depth }
+}
+
+impl<'a> Iterator for Packed<'a> {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8> {
+        if self.bit >= self.end { return None; }
+        let mask = (1u8 << self.depth) - 1;
+        let shift = 8 - self.depth - self.bit % 8;
+        let sample = (self.row[self.bit / 8] >> shift) & mask;
+        self.bit += self.depth;
+        Some(sample * (255 / mask))
+    }
+}
+
+struct CropReader<'a> {
+    levels: Packed<'a>,
+}
+
+impl<'a> CropReader<'a> {
+    fn write(&mut self, dest: &mut [u8], x: usize, dx: usize, count: usize) {
+        for i in 0..count {
+            dest[x + i * dx] = self.levels.next().unwrap();
+        }
+    }
+}
+
+fn gray(pass: Pass, row: &[u8], area: &Rect, dest: &mut [u8]) {
+    let delta = area.x.saturating_sub(pass.x);
+    let first = (delta + pass.dx - 1) / pass.dx;
+    let x = pass.x + first * pass.dx - area.x;
+    if first >= pass.layout.width || x >= area.width { return; }
+    let count = (1 + (area.width - 1 - x) / pass.dx).min(pass.layout.width - first);
+    let mut reader = CropReader { levels: samples(row, pass.layout, first) };
+    // A one-sample head can end inside a packed byte. Resume at the next bit.
+    reader.write(dest, x, pass.dx, 1);
+    reader.write(dest, x + pass.dx, pass.dx, count - 1);
+}
+
 pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
                         area: &Rect, pixels: &mut [u8]) {
     let layout = pass.layout;
@@ -50,22 +98,19 @@ pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
         return;
     }
     let start = (y - area.y) * area.width;
+    if layout.depth < 8 {
+        gray(pass, current, area, &mut pixels[start..start+area.width]);
+        return;
+    }
     let size = sink.size();
     for i in 0..layout.width {
         let x = pass.x + i * pass.dx;
         if x >= area.x && x < area.x + area.width {
             let dest = (start + x - area.x) * layout.stride;
-            if layout.depth < 8 {
-                let bit = i * layout.depth;
-                let shift = 8 - layout.depth - bit % 8;
-                let mask = (1u8 << layout.depth) - 1;
-                pixels[dest] = ((current[bit / 8] >> shift) & mask) * (255 / mask);
-            } else {
-                for channel in 0..layout.stride / size {
-                    let offset = channel * size;
-                    let sample = sink.load(current, i * layout.stride + offset);
-                    sink.store(pixels, dest + offset, sample);
-                }
+            for channel in 0..layout.stride / size {
+                let offset = channel * size;
+                let sample = sink.load(current, i * layout.stride + offset);
+                sink.store(pixels, dest + offset, sample);
             }
         }
     }

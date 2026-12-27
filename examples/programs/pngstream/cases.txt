@@ -361,3 +361,6 @@ common_budget peer
 adaptive_rows reset
 adaptive_rows tie
 adaptive_rows weight
+resumed_samples one
+resumed_samples two
+resumed_samples four

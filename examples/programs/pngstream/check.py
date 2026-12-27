@@ -1169,7 +1169,7 @@ def region_control(run):
         text = path.read_text()
         line = "let bit = i * layout.depth;"
         assert text.count(line) == 1
-        path.write_text(text.replace(line, "let bit = i * layout.depth - area.x * layout.depth % 8;"))
+        path.write_text(text.replace(line, "let bit = i * layout.depth / 8 * 8;"))
         mutant = Runner(run.engine, root, "stream.vva")
         oracle(mutant, 0)
         try:
@@ -1920,6 +1920,17 @@ def adaptive_rows(run):
             yield label
 
 
+def resumed_samples(run):
+    read = Runner(run.engine, entry="stream.vva")
+    for depth, label in [(1, "one"), (2, "two"), (4, "four")]:
+        values = [(i*3 + i//4) % (1 << depth) for i in range(17)]
+        png = source(17, 1, 0, depth, b"\0" + pack_row(values, depth))
+        start = 8//depth-2
+        expected = bytes(x*(255//((1 << depth)-1)) for x in values[start:start+7])
+        assert read(png, "crop", start, 0, 7, 1, 1) == expected
+        yield label
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1958,7 +1969,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (two_crops, 9),
           (borrowed_samples, 3),
           (common_budget, 4),
-          (adaptive_rows, 3)]
+          (adaptive_rows, 3),
+          (resumed_samples, 3)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
