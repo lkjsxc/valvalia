@@ -138,6 +138,8 @@ def check_frame(case, lines):
         keys.add("generation")
     if case.line.split("\t")[2].startswith(":"):
         keys.add("statement")
+    if " union all " in case.line.lower() or "union_rows" in counters:
+        keys.add("union_rows")
     assert set(counters) == keys and len(record) == len(keys) + 1, (case.line, counters)
     assert int(counters["emitted"]) == len(case.rows), counters
     mode = case.line.split("\t")[1].removeprefix("large-")
@@ -434,7 +436,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 12), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -468,6 +470,8 @@ def main(progress):
         if opt.through >= 10:
             import peer
             peer.workbook(suite, opt.engine, command, more.snapshot)
+        if opt.through >= 11:
+            more.unions(suite)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "

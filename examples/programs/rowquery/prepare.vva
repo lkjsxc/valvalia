@@ -1,4 +1,4 @@
-//! One reusable plan per input batch. The shape includes table/column
+//! Reusable structure only. The shape includes table/column
 //! order and exact spelling because result names and ordinals depend on it.
 use crate::error::{Error, fail};
 use crate::table::Table;
@@ -37,6 +37,7 @@ fn matches(shape: &Shape, table: &Table) -> bool {
 }
 
 pub struct Prepared {
+    pub union: Option<Plan>,
     pub plan: Plan,
     pub split: bool,
     mode: String,
@@ -52,17 +53,37 @@ impl Prepared {
                 return Err(fail("schema_change", i));
             }
         }
+        if let Some(other) = &self.union {
+            let cut = self.plan.params.len();
+            if values.len() < cut { return Err(fail("arity", values.len())); }
+            parameter::check(&self.plan.params, &values[..cut])?;
+            return parameter::check(&other.params, &values[cut..]);
+        }
         parameter::check(&self.plan.params, values)
     }
 }
 
 pub fn prepare(sql: &str, mode: &str, tables: &[Table], values: &[Cell]) -> Result<Prepared, Error> {
-    let query = parse::parse(sql)?;
+    let (query, tail) = parse::parse(sql)?;
     let physical = mode.strip_prefix("split-").unwrap_or(mode);
     let plan = bind::bind(&query, tables, physical, values)?;
-    parameter::check(&plan.params, values)?;
+    let mut union = None;
+    if let Some(next) = tail {
+        let cut = plan.params.len();
+        if values.len() < cut { return Err(fail("arity", values.len())); }
+        parameter::check(&plan.params, &values[..cut])?;
+        let other = bind::bind(&next, tables, physical, &values[cut..])?;
+        parameter::check(&other.params, &values[cut..])?;
+        if plan.kinds.len() != other.kinds.len() { return Err(fail("union_width", other.kinds.len())); }
+        for i in 0..plan.kinds.len() {
+            if plan.kinds[i] != other.kinds[i] { return Err(fail("union_type", i)); }
+        }
+        union = Some(other);
+    } else {
+        parameter::check(&plan.params, values)?;
+    }
     Ok(Prepared {
-        plan,
+        plan, union,
         split: physical != mode,
         mode: String::from(mode),
         schema: snapshot(tables),

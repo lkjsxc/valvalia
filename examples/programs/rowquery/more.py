@@ -279,3 +279,36 @@ def switch(here, root, engine):
             path.write_text("red\n")
     assert before == snapshot(root)
     print("complete selector switch, all three sources pinned, next load changed")
+
+
+def unions(s):
+    for mode in ("scan", "split-scan"):
+        for sql in [
+            "select label as first from T union all select label as second from T",
+            "select distinct label from T union all select label from T where label is null",
+            "select count(distinct score) from T union all select count(*) from T",
+            "select score,label from T where label='union' union all select id,label from T",
+        ]:
+            s.query("one", sql, mode)
+        sql = "select id from T where id>? union all select score from T where id=?"
+        s.query("one", sql, mode, params=(6, 2))
+        s.query("one", sql, mode, params=(3, 4), reuse=True)
+        s.refuse("one", "=\ti2\tt1", "parameter_type", mode)
+    for sql, op in [
+        ("select label from T union all select id from T", "union_type"),
+        ("select id,score from T union all select score from T", "union_width"),
+        ("select id from T union select id from T", "syntax"),
+        ("select id from T union all select id from T union all select id from T", "syntax"),
+        ("select id from T union all select id from T order by id", "compound_order"),
+    ]:
+        s.refuse("empty", sql, op)
+    s.query("full", "select k from T union all select k from T")
+    s.refuse("many", "select id from T where id<256 union all select id from T where id=0", "union_rows", "large-scan")
+    s.cases[-1].offset = 256
+    # Arm order and original ordinals are stronger than SQL multiset equality.
+    s.query("one", "select id from T where id>=7 union all select id from T where id<3", "split-scan")
+    case = s.cases[-1]
+    expected = [(f"i{i}",) for i in (7, 8, 1, 2)]
+    assert case.rows == expected
+    case.ordered = True
+    case.meta = dict(union_rows="2", visible="4", emitted="4")

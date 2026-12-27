@@ -24,13 +24,15 @@ fn encode(out: &mut String, cell: &Cell) {
     }
 }
 
-pub fn render(plan: &Plan, rows: &Rows, indices: &[usize], params: &[Cell]) -> Result<String, Error> {
-    let mut result = String::from("C");
-    for name in &plan.names {
-        result.push('\t');
-        result.push_str(name);
+pub fn append(result: &mut String, plan: &Plan, rows: &Rows, indices: &[usize], params: &[Cell]) -> Result<(), Error> {
+    if result.is_empty() {
+        result.push('C');
+        for name in &plan.names {
+            result.push('\t');
+            result.push_str(name);
+        }
+        result.push('\n');
     }
-    result.push('\n');
     for index in indices {
         let row = &rows[*index];
         result.push('R');
@@ -45,10 +47,10 @@ pub fn render(plan: &Plan, rows: &Rows, indices: &[usize], params: &[Cell]) -> R
         );
         for i in 0..plan.names.len() {
             result.push('\t');
-            encode(&mut result, project::ordered(layout, &view, i));
+            encode(result, project::ordered(layout, &view, i));
             if result.len() > 1048576 { return Err(fail("output", result.len())); }
         }
         result.push('\n');
     }
-    Ok(result)
+    Ok(())
 }

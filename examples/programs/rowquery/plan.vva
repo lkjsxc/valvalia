@@ -41,6 +41,7 @@ pub struct Plan {
     pub reduction: Reduction,
     pub joins: Vec<Join>,
     pub table: usize,
+    pub kinds: Vec<u8>,
     pub names: Vec<String>,
     pub layout: crate::project::Layout,
     pub filter: Vec<Instruction>,

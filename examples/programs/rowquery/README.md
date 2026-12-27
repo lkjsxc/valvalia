@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -53,9 +53,10 @@ fields in this order.
 4. Zero or more positional bindings, one field per `?` from left to right.
 
 Each new preparation replaces the unnamed plan after binding and
-type checks succeed. Reuse requires the same mode and exactly the same
+type checks succeed. Reuse requires the same scan and join modes and exactly the same
 ordered table and column names and types. Row counts and contents can
-change. Each execution rebuilds scans, hash buckets and group state.
+change. The input budget applies to each load independently. Each execution
+rebuilds scans, hash buckets and group state.
 
 A typed value is `n` for NULL, `i` followed by a signed decimal integer,
 or `t` followed by text. Text escapes are `\\`, `\t`, `\r` and `\n`.
@@ -129,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–10. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–11. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -234,3 +235,14 @@ engine with only input and out grants, and sends price, undo, empty text
 and error edits. The demo joins the initial dump to independent vendor
 and release exports. The bolt costs 14 with two distinct versions,
 then 22 after editing its price, then 14 after undo.
+
+## UNION ALL
+
+Two SELECT arms can share a mode and dataset with `UNION ALL` between
+them. The compound form excludes ORDER BY and LIMIT. Each position must
+match in declared type, including on empty tables. Names come from the
+first arm. Bindings run left to right across both arms. The result keeps
+duplicates in arm order and rejects a combined count above 256 before
+publication. The explanation describes the first arm's operators,
+`union_rows` gives the second arm's contribution, and `visible` and
+`emitted` count the compound result.

@@ -261,6 +261,17 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Res
         // A projected parameter is constant for the entire execution.
         if slot < parameter::FIRST { keys.push(SortKey { slot, desc: sort.desc }); }
     }
+    let mut kinds: Vec<u8> = Vec::new();
+    for slot in &slots {
+        let kind = if *slot >= parameter::FIRST {
+            params[*slot - parameter::FIRST].kind
+        } else if *slot >= reduction.width {
+            reduction.measures[*slot - reduction.width].kind
+        } else {
+            table.columns[*slot].kind
+        };
+        kinds.push(kind);
+    }
     let layout = crate::project::layout(&slots, tables[index].columns.len(), third, reduction.width);
-    Ok(Plan { distinct: query.distinct, slots, table: index, params, reduction, joins, names, layout, filter, keys, limit: query.limit, offset: query.offset })
+    Ok(Plan { distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
 }
