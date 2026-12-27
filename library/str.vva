@@ -1322,7 +1322,8 @@ impl TextView for str {
         let mut start = 0usize;
         while let Option::Some(matched) = pattern.match_at(bytes, start) { start += matched; }
         let mut end = bytes.len();
-        while end > start {
+        // The forward search already rejected the scalar at start.
+        while end > start && scalar_start(bytes, end) > start {
             let Option::Some(matched) = pattern.match_before(bytes, end) else { break; };
             end -= matched;
         }

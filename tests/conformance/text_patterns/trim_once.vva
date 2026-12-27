@@ -1,0 +1,15 @@
+// expect: value 0
+// witness: {}
+pub fn probe() -> i32 {
+    let mut calls = 0usize;
+    let kept = "x".trim_matches(|_: char| { calls += 1; calls > 1 });
+    if kept != "x" || calls != 1 { return 1; }
+
+    let mut seen = String::new();
+    let middle = "-🦀--".trim_matches(|c| { seen.push(c); c == '-' });
+    if middle != "🦀" || seen != "-🦀--" { return 2; }
+    let mut both = String::new();
+    let text = "abécd".trim_matches(|c| { both.push(c); c == 'a' || c == 'd' });
+    if text != "béc" || both != "abdc" { return 3; }
+    0
+}
