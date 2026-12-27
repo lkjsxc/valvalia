@@ -634,3 +634,15 @@ cursor and pending commits), then the CLS3 version section. Zero overlap
 proves no agreement. At most 32 recent records per file are compared.
 Checkpoint 35 observes Linux task IDs in its own native child and checks
 that overlapping writes are refused. Scheduling depends on host capacity.
+
+## Confirm a stored receipt
+
+[confirm.vva](confirm.vva) takes a stopped follower Directory (root),
+input, out and status. Supply a RESP bulk containing an observed packet.
+Its client ID selects a stored receipt. The [sealed result](durable.vva)
+can be issued only by the member that locks, validates and syncs the file
+and directory. Output is the eight-byte cursor then the exact stored packet,
+possibly older than the observation. Absence, contention and corruption
+fail. Use a trusted root with a stable lock and stream, local Linux sync
+semantics and cooperating writers. Checksums detect accidents. They do
+not authenticate a hostile file. Use RECEIPT for live readers.

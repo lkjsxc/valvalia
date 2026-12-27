@@ -1,0 +1,35 @@
+//! For a stopped follower. The file and its name must both survive reopen.
+use crate::failure::{Failure, invalid, io};
+use crate::{files, replica, storage};
+
+pub sealed struct Durable {
+    pub cursor: u64,
+    pub packet: Vec<u8>,
+}
+
+impl Durable {
+    pub fn reopen(root: &mut Directory, client: &[u8]) -> Result<Durable, Failure> {
+        let mut lock = io(root.open("lock"), "lock-open", 0)?;
+        io(lock.lock_exclusive(), "lock", 0)?;
+        let bytes = files::load(root, "stream", 8)?.ok_or(invalid("stream", 0))?;
+        let mut at = 0usize;
+        let stream = crate::binary::wide(&bytes, &mut at)?;
+        if stream == 0 { return Err(invalid("stream", 0)); }
+        let mut file = io(root.open("replica"), "open", 0)?;
+        let data = storage::read(&mut file, replica::LIMIT)?;
+        let state = replica::parse(&data, stream)?;
+        for ticket in &state.table.book.entries {
+            if ticket.client.as_slice() == client {
+                io(file.sync(), "file-sync", 0)?;
+                io(root.sync(), "directory-sync", 0)?;
+                return Ok(Durable { cursor: state.cursor, packet: ticket.encode() });
+            }
+        }
+        Err(invalid("absent", 0))
+    }
+
+    pub fn write(&self, out: &mut Stdout) {
+        out.write(&self.cursor.to_be_bytes());
+        out.write(&self.packet);
+    }
+}

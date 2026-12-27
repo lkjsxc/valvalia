@@ -25,6 +25,7 @@ mod replication;
 mod inspect;
 mod offline;
 mod network;
+mod durable;
 
 use network::RespError;
 use failure::{Failure, invalid};

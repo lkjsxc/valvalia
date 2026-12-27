@@ -917,6 +917,11 @@ def overlap(suite):
     exercise(suite)
 
 
+def sealed_ticket(suite):
+    from sealed_ticket import sealed_ticket as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -954,6 +959,7 @@ CASES = [
     "iterator",  # 33
     "errors",  # 34
     "workers alias",  # 35
+    "reopen seal",  # 36
 ]
 
 
@@ -1014,6 +1020,7 @@ STAGES = [
     paused,
     preflight,
     overlap,
+    sealed_ticket,
 ]
 
 

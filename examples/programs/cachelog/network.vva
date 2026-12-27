@@ -23,3 +23,9 @@ pub fn bulk(data: &[u8]) -> Result<&[u8], RespError> {
     if span(data, &mut at, 2)? != b"\r\n" || at != data.len() { return Err(RespError::Syntax); }
     Ok(payload)
 }
+
+// A network observation identifies the client. It cannot certify a commit.
+pub fn confirm(root: &mut Directory, observed: &crate::receipt::Receipt)
+    -> Result<crate::durable::Durable, crate::failure::Failure> {
+    crate::durable::Durable::reopen(root, &observed.client)
+}
