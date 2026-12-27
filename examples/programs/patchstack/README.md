@@ -1,20 +1,24 @@
 # Patch Stack
 
 Patch Stack keeps checked file edits, branch tips and action receipts in
-one private directory. It operates on bytes. It makes no claim of compiler
-admission, Git compatibility, authenticity or crash recovery.
+one private directory. It operates on bytes. A narrow Git patch format
+supports text review.
+The history tracks file bytes independently of compiler admission. Use a
+trusted store and cooperating writers. Authentication and power-loss
+recovery are outside the model.
 
 ## Run
 
 From the worktree root, set `VALVALIA_COMPILER` to the absolute path of
 the valvalia executable. The [demo](demo.sh) creates disposable stores
 under `target/`, picks a splice onto a branch with a local file, reverts
-it, transfers the history and compares both results after reopening.
+it and reopens both results. It also previews text, merges changes,
+transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 13
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -37,7 +41,7 @@ printf 'show 1 a\n' | stack_request
 The final command returns exactly `aQde`, without a newline. The store
 remains in `$store`. Use separate roots, a stable source and cooperating writers.
 The entry takes a `ReadDirectory` for source, a `Directory` for the
-store, `Stdin`, `Stdout` and `Threads`. Only init reads the source. Freeze it for
+store, `Stdin`, `Stdout` and `Threads`. Init and audit read the source. Freeze it for
 the full walk. Each file is read to EOF on one regular descriptor.
 The scan cannot detect concurrent changes across files.
 
@@ -64,8 +68,8 @@ replaces them with one byte `Q`.
 | `import` | Follow with a complete bundle for a new store |
 
 A new revision gets a store-wide, increasing number. A fork returns
-`forked NEW TIP`. Other writes except import return `written REV`.
-Import returns the verify summary. All actions with IDs share
+`forked NEW TIP`. A new revision returns `written REV`.
+Import and receive return the verify summary. All actions with IDs share
 one namespace. An exact retry returns the original reply before checking
 the tip, even after import. Different request bytes under a known ID
 give `action-conflict`. A fresh request requires the exact current tip.
@@ -120,7 +124,7 @@ Pass `--entry materialize --grant store=PATH --grant dest=EMPTY --grant input --
 and send `materialize REV`. This entry needs its own empty private Directory
 apart from the store. It preflights 96 file and directory names, 32 files,
 four components and 128 × 256 bytes including page rounding. It charges
-zero pages in full. A failure can leave `pending` in the destination.
+all-zero pages in full. A failure can leave `pending` in the destination.
 Only the final `tree` directory is published and it never replaces a name.
 
 [Peer checks](peer.py) require local Git object
@@ -129,6 +133,27 @@ Image program and license files with git archive and run `pack`, `check`,
 `list` and one `get` per file with separate source and dest grants. Validate
 path, inode, link count and size before comparing raw payloads. An error-like
 prefix can be ordinary file content.
+
+After running the requests above, use the same store and
+a fresh export directory. The copy appears under `$offline/tree`.
+
+```sh
+offline=$(mktemp -d "$PWD/target/patchstack-copy.XXXXXXXX")
+printf 'materialize 1\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run \
+    examples/programs/patchstack/main.vva --engine native --entry materialize \
+    --grant "store=$store" --grant "dest=$offline" \
+    --grant input --grant out --grant threads=2
+printf 'audit 1\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run \
+    examples/programs/patchstack/main.vva --engine native \
+    --grant "source=$offline/tree" --grant "store=$store" \
+    --grant input --grant out --grant threads=2
+```
+
+For the pinned peer, pass `--grant source=$offline/tree --grant dest=IMAGE
+--grant input --grant out` with `pack` on stdin. Use an empty IMAGE directory.
+For `check`, `list` and `get PATH`, pass `--grant source=IMAGE --grant dest=EMPTY
+--grant input --grant out` with another fresh directory. Use absolute paths.
+The stage 10 test runs this sequence with the selected engine.
 
 ### Incremental exchange
 
@@ -155,7 +180,21 @@ One `review` file stores the exact partial resolve request. The same store
 lock covers updates via synced `review-next` and rename. Unfinished decisions
 are local and excluded from bundles. Reopen recalculates conflicts and
 rejects stale tips. A later review requires discarding the previous review,
-even after finish.
+even after finish. Until discard, a repeated finish or resume returns the
+original receipt when already committed. The review is limited to 32 KiB.
+
+### Check an offline copy
+
+Bind the frozen copy to the ordinary source grant and send `audit REV`.
+The [comparison](audit.vva) returns `audit REV EQUAL MISSING EXTRA CHANGED`
+with file counts. Each difference in path order has a header
+`missing PATH SIZE`, `extra PATH SIZE` or `changed PATH OLD NEW OFFSET`.
+The offset is the first differing byte or the length of a shared prefix
+when one file ends there. Then `patch N` and N bytes describe the edit
+from REV to the copy. The final `inverse M` and M bytes restore REV.
+An exact copy returns zero lengths. Metadata and empty directories are
+outside the archive. Audit creates no receipt and moves no branch.
+Send a nonempty batch explicitly with `commit BRANCH REV ID` to accept it.
 
 ### Edits
 
@@ -288,24 +327,34 @@ a functioning filesystem. They make no prediction about power loss.
   capped at 81,920 bytes. Headers allow 512 bytes before LF. Action and
   inverse frames allow 200,000 bytes apiece.
 - At most 80 revisions including init, eight branches including main and
-  86 actions. The complete bundle must fit in 32 MiB. The file limit is 32 MiB and the input limit adds 512 bytes.
+  86 actions. The complete bundle and history file each have a 32 MiB
+  limit. Requests allow an additional 512 bytes for framing.
   Cold opens replay the whole history. Stream reads can reuse a checked
-  history only after comparing metadata and every referenced body under lock. Mutations evict it. Heap needs include temporary
+  history only after comparing metadata and every referenced body under
+  lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–12 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–13 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
   comparison to length alone in a scratch copy and requires the exact
   erroneous transition from `abcde` to `aQde` for the false claim `XX`.
+  Another scratch copy makes absence equal to a present empty file in
+  [merge](merge.vva). Both programs must agree on two deletions. Only
+  the mutant advances main on deletion versus replacement with empty.
+- [Unified](unified.vva) indexes pairs of line tables and
+  [transfer](transfer.vva) computes two bundle digests under a Threads
+  permit. Both widths are checked. [Queue](queue.vva) takes views into
+  nested choice rows and matches a path with a boxed owned capture.
 - [Reader](objects.vva) has implementations for a borrowed table and an
   owned pending tree in [revision.vva](revision.vva). [Validation](validate.vva)
   groups references through filter and collect and retains a base slice
   after dropping the draft. [Log queries](log.vva) own a boxed path
   capture. [Wire errors](wire.vva) cross modules through From and `?`.
   The empty authority ceilings cover pure replay and validation.
-- The linear transaction passes through a generic `?Drop` identity before
-  publication or cancellation. [Forgetting it](controls/forget.vva) on
+- The linear transaction passes through generic `?Drop` lock, object
+  and reference helpers before publication, cancellation or uncertainty.
+  [Forgetting it](controls/forget.vva) on
   an ordinary error return must fail with `E_OBLIGATION`.
   [Cancellation](controls/cancel.vva) runs on both engines. This checks
   consumption only. Content checks and file ordering remain application code.

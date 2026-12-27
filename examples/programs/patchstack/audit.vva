@@ -1,0 +1,107 @@
+// Compare a frozen external tree to one specific revision. The proposed
+// change and its inverse are ordinary byte batches. No action is recorded.
+use crate::error::{at, Fault};
+use crate::objects::{Entry, Reader};
+use crate::revision::{History, Pending, Table};
+use crate::{edit, inverse, diff, scan, wire};
+
+struct Summary {
+    details: Vec<u8>,
+    equal: usize,
+    missing: usize,
+    extra: usize,
+    changed: usize,
+}
+
+fn mismatch(old: &[u8], new: &[u8]) -> usize {
+    let mut offset = 0usize;
+    while offset < old.len() && offset < new.len() && old[offset] == new[offset] {
+        offset += 1;
+    }
+    offset
+}
+
+impl Summary {
+    fn missing(&mut self, row: &Entry) {
+        self.missing += 1;
+        self.details.extend_from_slice(
+            format!("missing {} {}\n", row.name, row.data.len()).as_bytes());
+    }
+
+    fn extra(&mut self, row: &Entry) {
+        self.extra += 1;
+        self.details.extend_from_slice(
+            format!("extra {} {}\n", row.name, row.data.len()).as_bytes());
+    }
+
+    fn matched(&mut self, a: &Entry, b: &Entry) {
+        let old = a.data.as_slice();
+        let new = b.data.as_slice();
+        if old == new {
+            self.equal += 1;
+            return;
+        }
+        self.changed += 1;
+        let site = mismatch(old, new);
+        let line = format!("changed {} {} {} {site}\n", a.name, old.len(), new.len());
+        self.details.extend_from_slice(line.as_bytes());
+    }
+
+    fn encode(&self, id: usize, forward: &[u8], backward: &[u8]) -> Vec<u8> {
+        let mut out = format!("audit {id} {} {} {} {}\n", self.equal, self.missing,
+            self.extra, self.changed).into_bytes();
+        out.extend_from_slice(&self.details);
+        out.extend_from_slice(format!("patch {}\n", forward.len()).as_bytes());
+        out.extend_from_slice(forward);
+        out.extend_from_slice(format!("inverse {}\n", backward.len()).as_bytes());
+        out.extend_from_slice(backward);
+        out
+    }
+}
+
+// Keep path order across both reports, including when a file is replaced
+// by a directory. A zero-length entry still consumes a slot on its side.
+fn compare<A: Reader<Entry>, B: Reader<Entry>>(old: &A, current: &B) -> Summary {
+    let left = old.rows();
+    let right = current.rows();
+    let mut result = Summary {
+        equal: 0, missing: 0, extra: 0, changed: 0, details: Vec::new(),
+    };
+    let mut a = 0usize;
+    let mut b = 0usize;
+    while a < left.len() || b < right.len() {
+        if b == right.len() || (a < left.len() && left[a].name < right[b].name) {
+            result.missing(&left[a]);
+            a += 1;
+        } else if a == left.len() || right[b].name < left[a].name {
+            result.extra(&right[b]);
+            b += 1;
+        } else {
+            result.matched(&left[a], &right[b]);
+            a += 1;
+            b += 1;
+        }
+    }
+    result
+}
+
+fn review(id: usize, expected: &[Entry], current: &Pending) -> Result<Vec<u8>, Fault> {
+    let summary = compare(&Table { files: expected }, current);
+    let delta = diff::between(expected, &current.files)?;
+    if delta.is_empty() {
+        if summary.equal != expected.len() || summary.equal != current.files.len() {
+            return Err(at("audit", id));
+        }
+        return Ok(summary.encode(id, &[], &[]));
+    }
+    let changes = edit::parse(&delta, 0)?;
+    let undo = inverse::checked(expected, current, &changes)?;
+    Ok(summary.encode(id, &delta, &edit::encode(&undo)))
+}
+
+pub fn inspect(history: &History, source: &mut ReadDirectory, number: &str)
+    -> Result<Vec<u8>, Fault> {
+    let id = wire::number(number, history.revisions.len() - 1, 0)?;
+    let current = scan::scan(source)?;
+    review(id, &history.revisions[id].files, &current)
+}

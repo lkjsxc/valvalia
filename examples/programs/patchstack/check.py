@@ -1007,6 +1007,12 @@ class Test:
         comparison = peer.roundtrip(self, COMPILER, ir, dest / "tree", files)
         assert walk(comparison) == files and walk(self.store) == before
         self.expect(b"export 1\n", archive(walk(comparison)))
+        # Audit the files extracted from the image under a fresh read grant.
+        self.close()
+        self.source = comparison
+        self.expect(b"audit 1\n", b"audit 1 4 0 0 0\npatch 0\ninverse 0\n")
+        self.close()
+        assert walk(self.store) == before
         # Components are individually legal. The directory prefixes put
         # the second revision one entry over the peer's complete name table.
         at_limit = {f"d{i}/a/b/f": b"" for i in range(24)}
@@ -1118,10 +1124,61 @@ class Test:
         self.expect(b"discard other\n", b"discarded\n")
 
 
+    def stage13(self):
+        old = {"a": b"", "b": b"same\nlast", "k/q": b"error range 256 0\n",
+               "r": b"\x80\x00", "z": b"gone"}
+        model = Oracle(self, old)
+        clean = b"audit 0 5 0 0 0\npatch 0\ninverse 0\n"
+        self.expect(b"audit 0\n", clean)
+        frozen = walk(self.store)
+        current = {"b": b"same\nlast\n", "c": b"", "k/q": old["k/q"],
+                   "r": b"\x80\xff", "zz": b""}
+        for name in old.keys() - current.keys():
+            (self.source / name).unlink()
+        for name, data in current.items():
+            (self.source / name).write_bytes(data)
+        forward = (record("remove", "a") + record("splice", "b", b"last", b"last\n", 5)
+                   + record("splice", "r", old["r"], current["r"])
+                   + record("remove", "z", b"gone") + record("create", "c")
+                   + record("create", "zz"))
+        back = reverse_patch(old, current, forward)
+        report = (b"audit 0 1 2 2 2\nmissing a 0\nchanged b 9 10 9\nextra c 0\n"
+                  b"changed r 2 2 1\nmissing z 4\nextra zz 0\n"
+                  + f"patch {len(forward)}\n".encode() + forward
+                  + f"inverse {len(back)}\n".encode() + back)
+        self.expect(b"audit 0\n", report)
+        (self.source / "invalid name").touch()
+        self.expect(b"audit 0\n", b"error path 1\n")
+        (self.source / "invalid name").unlink()
+        assert walk(self.store) == frozen
+        model.change("accept", "main", current, forward)
+        self.expect(b"audit 1\n", clean.replace(b"audit 0", b"audit 1"))
+        self.expect(b"audit 0\n", report)
+        self.expect(b"inverse 1\n", back)
+        before = walk(self.store)
+        self.expect(b"commit main 0 stale\n" + forward, b"error stale 1\n")
+        assert before == walk(self.store) and walk(self.source) == current
+        model.change("restore", "main", old, back)
+        model.reopened()
+        # A reference cannot skip the first-use ordinal or name a missing slot.
+        index = self.store / "history"
+        image = index.read_bytes()
+        for invalid in (b"a 1\n", b"a 7\n"):
+            damaged = image.replace(b"a 0\n", invalid, 1)
+            assert damaged != image
+            index.write_bytes(damaged)
+            frozen = walk(self.store)
+            self.expect(b"gc\n", b"error reference " + invalid[2:])
+            assert frozen == walk(self.store)
+        index.write_bytes(image)
+        self.expect(b"bundle\n", model.bundle())
+        self.rejected_bundle(b"stack 1 87\n", b"number")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

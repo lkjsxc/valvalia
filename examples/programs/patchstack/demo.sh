@@ -56,3 +56,10 @@ printf 'aQde' | cmp - "$work/offline/tree/a"
 printf 'save' | cmp - "$work/offline/tree/note"
 cmp "$base/fixture/nested/copy" "$work/offline/tree/nested/copy"
 cmp "$base/fixture/empty" "$work/offline/tree/empty"
+
+printf 'audit 6\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run \
+    "$work/main.vvair" --engine "${ENGINE:-native}" \
+    --grant "source=$work/offline/tree" --grant "store=$work/imported" \
+    --grant input --grant out --grant threads=2 > "$work/audit"
+printf 'audit 6 4 0 0 0\npatch 0\ninverse 0\n' | cmp - "$work/audit"
+cat "$work/audit"
