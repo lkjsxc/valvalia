@@ -60,13 +60,15 @@ fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
     area.validate(plan.image)?;
     let mut areas = Vec::new();
     areas.push(area);
-    let mut output = window::Output::new(plan, areas, palette);
-    if let Err(problem) = validation::check(&mut cursor, &mut output) {
-        let mut cause = problem.cause;
-        if located { cause.position = problem.offset; }
-        return Err(cause);
+    let output = window::Output::new(plan, areas, palette);
+    match validation::check(&mut cursor, output) {
+        Ok(checked) => Ok(checked.pixels()),
+        Err(problem) => {
+            let mut cause = problem.cause;
+            if located { cause.position = problem.offset; }
+            Err(cause)
+        }
     }
-    Ok(output.pixels)
 }
 
 pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,

@@ -2026,6 +2026,27 @@ def overlap_control(run):
     yield "refused"
 
 
+def sealed_crop(run):
+    args, good, bad, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        pair_oracle(cmd, work, args, bad, expected, "row.filter 18")
+        yield "row"
+        pair_oracle(cmd, work, args, good[:-12], expected, f"iend.missing {len(good)-12}")
+        yield "iend"
+        pair_oracle(cmd, work, args, good, expected)
+        yield "valid"
+
+
+def seal_control(run):
+    # The free function in the very same module may not issue the proof.
+    reject_edit(run, "validation.vva", "Validated::finish(cursor, output)",
+                "let mut draft = output;\n    inflate::read(cursor, &mut draft)?;\n"
+                "    Ok(Validated { pixels: draft.pixels })",
+                "validation.vva:43:8: E_SEAL only the defining unit may access a sealed "
+                "representation through a declared member of validation::Validated in validation::check")
+    yield "provisional"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2067,14 +2088,16 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (adaptive_rows, 3),
           (resumed_samples, 3),
           (file_offsets, 4),
-          (shared_rows, 2)]
+          (shared_rows, 2),
+          (sealed_crop, 3)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
             (7, reuse_control, 1), (13, region_control, 1), (13, generic_control, 2),
             (28, tail_control, 2),
             (29, issuer_control, 1),
-            (34, overlap_control, 1)]
+            (34, overlap_control, 1),
+            (35, seal_control, 1)]
 
 
 def selection(number, focused, controls_enabled):

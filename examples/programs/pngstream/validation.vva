@@ -23,8 +23,20 @@ impl From<RegionError> for Error {
     fn from(problem: RegionError) -> Error { problem.cause }
 }
 
-pub fn check(cursor: &mut wire::Cursor, output: &mut window::Output) -> Result<(), RegionError> {
-    inflate::read(cursor, output)?;
-    cursor.finish()?;
-    Ok(())
+pub sealed struct Validated {
+    pixels: Vec<u8>,
+}
+
+impl Validated {
+    fn finish(cursor: &mut wire::Cursor, mut output: window::Output) -> Result<Validated, RegionError> {
+        inflate::read(cursor, &mut output)?;
+        cursor.finish()?;
+        Ok(Validated { pixels: output.pixels })
+    }
+
+    pub fn pixels(self) -> Vec<u8> { self.pixels }
+}
+
+pub fn check(cursor: &mut wire::Cursor, output: window::Output) -> Result<Validated, RegionError> {
+    Validated::finish(cursor, output)
 }

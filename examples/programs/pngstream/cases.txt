@@ -371,3 +371,7 @@ file_offsets short
 shared_rows serial
 shared_rows parallel
 overlap_control refused
+sealed_crop row
+sealed_crop iend
+sealed_crop valid
+seal_control provisional

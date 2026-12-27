@@ -431,3 +431,8 @@ including a shared row at the split, and write disjoint cost slices.
 The stored scoring closures run after the join. The test compares exact
 rows at both grants and samples Linux /proc tasks on a larger native
 case. A second task is evidence of scheduling, without a speed claim.
+
+Stage 35 requires a sealed Validated region for staged rendering.
+Its constructor checks the inflated length, checksums, IEND and EOF.
+Even a free function alongside it cannot construct this value from
+provisional pixels. A malformed source returns an ordinary input error.
