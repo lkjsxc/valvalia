@@ -525,6 +525,10 @@ fn constant_expression(program: &mut a::Program, index: usize, mut parts: Vec<cr
 /// The caller removes these functions before any later stage sees the program.
 fn entry(program: &mut a::Program, index: usize) {
     let constant = program.constants[index].clone();
+    expression_entry(program, index, constant);
+}
+
+fn expression_entry(program: &mut a::Program, index: usize, constant: a::Constant) {
     let node = &program.exprs[constant.value];
     let scope = crate::resolve::module_scope(program, node.scope);
     let block = a::Block { scope, parent: node.block, statements: Vec::new(), tail: Some(constant.value), span: node.span };
@@ -710,5 +714,94 @@ impl Compiler<'_> {
             }
         }
         Ok(())
+    }
+}
+
+// Numeric discriminants are a property of the declaration. IR tags stay dense
+// variant indices so matches, field projections and layouts are unchanged.
+impl Compiler<'_> {
+    // Like integer_bits, the pair is (high, low), sign extended to 128 bits.
+    pub(super) fn enum_discriminants(&self, ty: usize, span: a::Span) -> Result<(usize, Vec<(u64, u64)>)> {
+        let Some(declaration) = self.nominal_declaration(ty) else {
+            return Err(err(span, "E_TYPE", "expected a nominal enum"));
+        };
+        let a::Item::Enum(index) = self.source.declarations[declaration].item else {
+            return Err(err(span, "E_TYPE", "expected an enum"));
+        };
+        let definition = &self.source.enums[index];
+        let mut repr = *self.type_names.get(&"isize".to_string()).unwrap();
+        for attribute in &definition.attrs {
+            if attribute.name != "repr" { continue; }
+            for argument in &attribute.args {
+                if let Some(id) = self.type_names.get(argument) {
+                    if matches!(self.types[*id].kind, ir::TypeKind::Int { .. }) { repr = *id; }
+                }
+            }
+        }
+        let ir::TypeKind::Int { bits, signed } = self.types[repr].kind else { unreachable!(); };
+        let magnitude_bits = bits - signed as u8;
+        let maximum = if magnitude_bits == 128 { (!0u64, !0u64) } else if magnitude_bits >= 64 {
+            ((1u64 << (magnitude_bits - 64)) - 1, !0u64)
+        } else { (0u64, (1u64 << magnitude_bits) - 1) };
+        let mut previous = (0u64, 0u64);
+        let mut values = Vec::new();
+        let mut seen: std::collections::BTreeSet<(u64, u64)> = std::collections::BTreeSet::new();
+        let explicit = definition.variants.iter().any(|v| v.discriminant.is_some());
+        for variant in &definition.variants {
+            let value = if let Some(id) = variant.discriminant {
+                self.discriminant_expression(id, repr, &definition.module)?
+            } else if values.is_empty() {
+                (0u64, 0u64)
+            } else if previous == maximum {
+                return Err(err(variant.span, "E_CONST_EVAL", "enum discriminant exceeds its representation"));
+            } else {
+                let low = previous.1.wrapping_add(1u64);
+                (previous.0.wrapping_add((low == 0) as u64), low)
+            };
+            if explicit && !seen.insert(value) {
+                return Err(err(variant.span, "E_CONST_EVAL", "duplicate enum discriminant"));
+            }
+            values.push(value);
+            previous = value;
+        }
+        Ok((repr, values))
+    }
+
+    fn discriminant_expression(&self, id: a::ExprId, repr: usize, module: &str) -> Result<(u64, u64)> {
+        let node = &self.source.exprs[id];
+        let (operand, negative) = match &node.kind {
+            a::Expr::Unary { op, value } if op == "-" => (*value, true),
+            _ => (id, false),
+        };
+        if let a::Expr::Int(text) = &self.source.exprs[operand].kind {
+            let (value, _) = super::integers::literal_bits(&self.types, &self.type_names,
+                text, Some(repr), negative, node.span)?;
+            return Ok(value);
+        }
+
+        // Other expressions run in the same disposable, checked const arena as
+        // scalar initializers, with the repr as their expected result type.
+        let mut program = (*self.source).clone();
+        let ty = program.types.len();
+        program.types.push(a::TypeNode { scope: node.scope, block: node.block, span: node.span,
+            kind: a::Type::Path(a::Path { name: self.types[repr].name.clone(), declaration: None,
+                qualification: None, args: Vec::new(), bindings: Vec::new() }),
+            higher_ranked: None, lending_input: None, trait_region: None });
+        let index = program.functions.len();
+        expression_entry(&mut program, index, a::Constant { name: "$discriminant".to_string(),
+            ty, value: id, module: module.to_string(), owner: None, image_storage: false,
+            public: a::Visibility::Private, span: node.span });
+        let mut compiler = Compiler::new_with_capture(&program, false)?;
+        compiler.evaluating = self.evaluating.clone();
+        let mut parts = compiler.interpret(index, &[0usize; 0], node.span, Purpose::Constant)?;
+        match parts.pop() {
+            Some(crate::interpreter::Scalar::WideInt { low, high, .. }) => Ok((high, low)),
+            Some(crate::interpreter::Scalar::Int { value, bits, signed }) => {
+                if signed && value & (1u64 << (bits - 1)) != 0 {
+                    Ok((!0u64, value | (!0u64 << (bits - 1))))
+                } else { Ok((0u64, value)) }
+            }
+            _ => Err(err(node.span, "E_TYPE", "enum discriminant must be an integer")),
+        }
     }
 }
