@@ -3622,8 +3622,10 @@ after it returns `None`.
 [`flat_map`](../tests/conformance/library_slice3/flat_map_pages.vva) and
 [`flatten`](../tests/conformance/library_slice3/flatten_peekable.vva) are lazy:
 the next outer item is requested only after the current inner sequence ends and
-has been destroyed. After its first `None` the outer iterator is
-[not asked again](../tests/conformance/library_slice4/flatten_ended.vva).
+has been destroyed. At its first `None` the outer iterator is
+[dropped](../tests/conformance/library_slice4/flatten_drops_source.vva), with the function
+of `flat_map`, and [not asked again](../tests/conformance/library_slice4/flatten_ended.vva);
+a `FusedIterator` stays, as with `fuse`.
 The inner sequence may
 [borrow the outer item](../tests/conformance/library_slice3/flat_map_borrowed.vva)
 or the closure's captures. `peekable` remembers one item, including the end, for
@@ -3631,7 +3633,7 @@ or the closure's captures. `peekable` remembers one item, including the end, for
 references. `FlatMap`, `Flatten` and `Peekable` take Rust's type parameters as
 aliases, because a field cannot yet name `I::Item`.
 From the back, `flat_map` and `flatten` keep a second inner sequence, and the two
-meet when the outer iterator ends; it is not asked again after its first `None`.
+meet when the outer iterator ends.
 `&mut I` is an iterator when `I` is one, so `by_ref` lends an iterator to an
 adapter and the rest stays with its owner. A method that takes `self` by value,
 from a trait implemented for every type with some bound, consumes such a

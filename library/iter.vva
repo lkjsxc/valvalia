@@ -915,15 +915,14 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> Iterator for FilterMap<I, F
 /// item is requested only after the current inner sequence ends. Each end keeps
 /// its own inner sequence; the two meet when the outer iterator is used up.
 pub struct FlattenState<I, J> {
-    iterator: I,
-    // The outer iterator is not asked again after its first None.
-    ended: bool,
+    // At its first None the outer iterator is dropped, or asked again, as `fuse` says.
+    iterator: Fuse<I>,
     front: Option<J>,
     back: Option<J>,
 }
 pub type Flatten<I> = FlattenState<I, <<I as Iterator>::Item as IntoIterator>::IntoIter>;
 fn flatten_state<I: Iterator, J>(iterator: I) -> FlattenState<I, J> {
-    FlattenState { iterator, ended: false, front: None, back: None }
+    FlattenState { iterator: Fuse { iterator: Some(iterator) }, front: None, back: None }
 }
 fn inner_hint<J: Iterator>(inner: &Option<J>) -> (usize, Option<usize>) {
     match inner { Some(items) => items.size_hint(), None => exact(0) }
@@ -938,10 +937,9 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
                 if let Some(value) = inner.next() { return Some(value); }
             }
             self.front = None;
-            if self.ended { break; }
             match self.iterator.next() {
                 Some(outer) => self.front = Some(outer.into_iter()),
-                None => self.ended = true,
+                None => break,
             }
         }
         if let Some(inner) = &mut self.back {
@@ -952,7 +950,6 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let inner = add_hints(inner_hint(&self.front), inner_hint(&self.back));
-        if self.ended { return inner; }
         add_hints(inner, times_hint(self.iterator.size_hint(), <U as IntoIterator>::__valvalia_sizes()))
     }
 }
@@ -965,10 +962,9 @@ impl<U: IntoIterator, I: DoubleEndedIterator + Iterator<Item = U>, J: DoubleEnde
                 if let Some(value) = inner.next_back() { return Some(value); }
             }
             self.back = None;
-            if self.ended { break; }
             match self.iterator.next_back() {
                 Some(outer) => self.back = Some(outer.into_iter()),
-                None => self.ended = true,
+                None => break,
             }
         }
         if let Some(inner) = &mut self.front {
@@ -985,10 +981,9 @@ impl<U: IntoIterator, I: DoubleEndedIterator + Iterator<Item = U>, J: DoubleEnde
                 if passed == count { return passed; }
             }
             self.back = None;
-            if self.ended { break; }
             match self.iterator.next_back() {
                 Some(outer) => self.back = Some(outer.into_iter()),
-                None => self.ended = true,
+                None => break,
             }
         }
         if let Some(inner) = &mut self.front {
@@ -999,92 +994,14 @@ impl<U: IntoIterator, I: DoubleEndedIterator + Iterator<Item = U>, J: DoubleEnde
         passed
     }
 }
-/// `flatten` over the sequences that a function makes from each item.
-pub struct FlatMapState<I, F, J> {
-    iterator: I,
-    function: F,
-    // The outer iterator is not asked again after its first None.
-    ended: bool,
-    front: Option<J>,
-    back: Option<J>,
-}
-pub type FlatMap<I, U, F> = FlatMapState<I, F, <U as IntoIterator>::IntoIter>;
+/// `flatten` over the sequences that a function makes from each item. The function
+/// goes with the outer iterator.
+pub type FlatMap<I, U, F> = FlattenState<Map<I, F>, <U as IntoIterator>::IntoIter>;
 pub fn flat_map<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U>(
     iterator: I,
     function: F,
 ) -> FlatMap<I, U, F> {
-    FlatMapState { iterator, function, ended: false, front: None, back: None }
-}
-impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Iterator for FlatMapState<I, F, J>
-    where U: IntoIterator<IntoIter = J>
-{
-    type Item = J::Item;
-    fn next(&mut self) -> Option<J::Item> {
-        loop {
-            if let Some(inner) = &mut self.front {
-                if let Some(value) = inner.next() { return Some(value); }
-            }
-            self.front = None;
-            if self.ended { break; }
-            match self.iterator.next() {
-                Some(outer) => self.front = Some((self.function)(outer).into_iter()),
-                None => self.ended = true,
-            }
-        }
-        if let Some(inner) = &mut self.back {
-            if let Some(value) = inner.next() { return Some(value); }
-        }
-        self.back = None;
-        None
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let inner = add_hints(inner_hint(&self.front), inner_hint(&self.back));
-        if self.ended { return inner; }
-        add_hints(inner, times_hint(self.iterator.size_hint(), <U as IntoIterator>::__valvalia_sizes()))
-    }
-}
-impl<I: DoubleEndedIterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: DoubleEndedIterator> DoubleEndedIterator for FlatMapState<I, F, J>
-    where U: IntoIterator<IntoIter = J>
-{
-    fn next_back(&mut self) -> Option<J::Item> {
-        loop {
-            if let Some(inner) = &mut self.back {
-                if let Some(value) = inner.next_back() { return Some(value); }
-            }
-            self.back = None;
-            if self.ended { break; }
-            match self.iterator.next_back() {
-                Some(outer) => self.back = Some((self.function)(outer).into_iter()),
-                None => self.ended = true,
-            }
-        }
-        if let Some(inner) = &mut self.front {
-            if let Some(value) = inner.next_back() { return Some(value); }
-        }
-        self.front = None;
-        None
-    }
-    fn __valvalia_advance_back(&mut self, count: usize) -> usize {
-        let mut passed = 0usize;
-        loop {
-            if let Some(inner) = &mut self.back {
-                passed += inner.__valvalia_advance_back(count - passed);
-                if passed == count { return passed; }
-            }
-            self.back = None;
-            if self.ended { break; }
-            match self.iterator.next_back() {
-                Some(outer) => self.back = Some((self.function)(outer).into_iter()),
-                None => self.ended = true,
-            }
-        }
-        if let Some(inner) = &mut self.front {
-            passed += inner.__valvalia_advance_back(count - passed);
-            if passed == count { return passed; }
-        }
-        self.front = None;
-        passed
-    }
+    flatten_state(map(iterator, function))
 }
 
 /// Look at the next item without consuming it. The end is remembered too, so
@@ -1969,8 +1886,6 @@ impl<I: FusedIterator, F: FnMut(&I::Item) -> bool> FusedIterator for TakeWhile<I
 impl<I: FusedIterator, F: FnMut(&I::Item) -> bool> FusedIterator for SkipWhile<I, F> {}
 impl<I: FusedIterator, F: FnMut(&I::Item)> FusedIterator for Inspect<I, F> {}
 impl<U: IntoIterator, I: FusedIterator + Iterator<Item = U>, J: Iterator> FusedIterator for FlattenState<I, J>
-    where U: IntoIterator<IntoIter = J> {}
-impl<I: FusedIterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> FusedIterator for FlatMapState<I, F, J>
     where U: IntoIterator<IntoIter = J> {}
 
 /// `std::iter::Sum`: build a value from every item of an iterator.
