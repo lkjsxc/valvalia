@@ -1,5 +1,5 @@
-// expect: reject E_BORROW 7
-// Rust accepts this. The first loop copies the key, which works here too.
+// expect: value 10
+// witness: {}
 use std::collections::BTreeMap;
 pub fn probe() -> i32 {
     let mut map: BTreeMap<&str, i32> = BTreeMap::new(); map.insert("hey", 4);

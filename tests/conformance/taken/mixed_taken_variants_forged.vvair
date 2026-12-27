@@ -1,0 +1,73 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The two returns produce different variants. The two leaves never coexist.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Row" struct move "left" 4 "right" 4
+type "&mut Row" ref mut 7
+type "Rest" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "Reader" struct move "next" 9
+type "&mut Reader" ref mut 10
+type "&mut Rest" ref mut 9
+type "&mut usize" ref mut 4
+type "&usize" ref shared 4
+type "Item" enum move
+variant "Key" "key" 14
+variant "Value" "pad" 4 "value" 13
+endtype
+fn "step" 1 15
+return-leaf 0 variant 0 0 taken 0 deref field 0 variant 1 0
+return-leaf 0 variant 1 1 taken 0 deref field 0 variant 1 0
+local "self" 11 let
+local "slot" 12 let
+local "none" 9 let
+local "old" 9 let
+local "some" 1 let
+local "row" 8 let
+local "key" 14 let
+local "value" 13 let
+local "pair" 15 let
+local "zero" 4 let
+local "x" 4 let
+local "which" 1 let
+@1 borrow 1 mut 0 deref field 0
+@2 variant 2 0
+@3 intrinsic 3 "replace" 1 2
+@4 tag-test-place 4 1 3
+@5 if 4
+@6 read 5 move 3 variant 1 0
+@7 drop 3
+@8 int 9 0
+@9 read 10 copy 5 deref field 0
+@10 binary 11 "==" 10 9
+@11 if 11
+@12 borrow 6 shared 5 deref field 0
+@13 drop 5
+@14 variant 8 0 6
+@15 drop 0
+@16 return 8
+@17 else
+@18 borrow 7 mut 5 deref field 1
+@19 drop 5
+@20 variant 8 1 9 7
+@21 drop 0
+@22 return 8
+@23 end
+@24 else
+@25 trap "empty slot"
+@26 end
+endfn
+fn "probe" 0 4
+local "n" 4 let
+@1 int 0 0
+@2 return 0
+endfn
+# diagnostic: 1:1: E_BORROW invalid returned-view source contract

@@ -200,6 +200,7 @@ impl<H: Host> Interpreter<'_, H> {
         if expected.len() != actual.len() { return false; }
         for actual in actual {
             let Some(expected) = expected.iter().find(|leaf| leaf.projections == actual.projections) else { return false; };
+            if expected.separated && !actual.separated { return false; }
             let valid = match (&expected.origin, &actual.origin) {
                 (ir::LeafOrigin::Static, ir::LeafOrigin::Static) => true,
                 (ir::LeafOrigin::Inputs { exact: false, .. }, ir::LeafOrigin::Static) => true,

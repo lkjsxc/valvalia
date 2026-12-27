@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 11
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+use std::cell::Cell;
+struct Row { key: Cell<usize>, value: usize }
+fn parts(row: &mut Row) -> (&Cell<usize>, &mut usize) { (&row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> { type Item = (&'a Cell<usize>, &'a mut usize);
+    fn next(&mut self) -> Option<(&'a Cell<usize>, &'a mut usize)> { Some(parts(self.rest.next()?)) } }
+fn data3() -> [Row; 3] { [Row { key: Cell::new(2), value: 30 }, Row { key: Cell::new(12), value: 31 }, Row { key: Cell::new(3), value: 8 }] }
+pub fn probe() -> usize { let mut data = data3(); let mut rows = Rows { rest: data.iter_mut() };
+    let (k, v) = rows.next().unwrap(); *v += 1; drop(rows); let before = k.get(); data[0].key.set(44); k.get() - before }
+// diagnostic: 11:83: E_BORROW data[$].key conflicts with shared borrow held by k (created at 11:18)

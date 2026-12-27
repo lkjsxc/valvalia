@@ -1,0 +1,13 @@
+// expect: reject E_BORROW 11
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+fn table() -> BTreeMap<usize, usize> { let mut m = BTreeMap::new(); m.insert(1, 2); m.insert(2, 4); m.insert(3, 1); m }
+pub fn probe() -> usize {
+    let c = RefCell::new(table()); let mut g = c.borrow_mut(); let mut it = g.iter_mut();
+    let (mut first, _) = it.next().unwrap(); let mut s = 0;
+    while let Some((k, v)) = it.next() { *v += 1; s += *first; if *v > 4 { first = k; } }
+    drop(it);
+    drop(g);
+    s + *first
+}

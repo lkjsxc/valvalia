@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+// Keep the best pair while advancing, including a tie won by the later row.
+struct Row { key: usize, value: usize }
+fn parts(row: &mut Row) -> (&usize, &mut usize) { (&row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> {
+    type Item = (&'a usize, &'a mut usize);
+    fn next(&mut self) -> Option<(&'a usize, &'a mut usize)> {
+        Some(parts(self.rest.next()?))
+    }
+}
+pub fn probe() -> usize {
+    let mut data = [Row { key: 2, value: 30 }, Row { key: 12, value: 30 }, Row { key: 3, value: 8 }];
+    let (key, value) = (Rows { rest: data.iter_mut() }).max_by_key(|e| *e.1).unwrap();
+    *value += *key;
+    *value
+}

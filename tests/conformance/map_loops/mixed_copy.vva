@@ -1,0 +1,9 @@
+// expect: value 1
+// witness: {}
+use std::collections::BTreeMap;
+fn table() -> BTreeMap<usize, usize> { let mut m = BTreeMap::new(); m.insert(1, 2); m.insert(2, 4); m.insert(3, 1); m }
+pub fn probe() -> usize {
+    let mut m = table(); let mut it = m.iter_mut(); let (k, v) = it.next().unwrap(); let saved = k; *v += 1; drop(it);
+
+    *saved
+}

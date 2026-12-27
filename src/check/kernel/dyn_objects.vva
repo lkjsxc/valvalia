@@ -159,9 +159,8 @@ pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             let Some(leaves) = contract(&formals, &formal, false) else {
                 return Err(error(1, "E_DYN", "dynamic slot has no complete returned-loan contract"));
             };
-            if leaves.iter().any(|leaf| leaf.separated) {
-                return Err(error(1, "E_SEPARATION", "disjoint return contracts require direct function calls"));
-            }
+            // Check the entire group on the erased signature. Every witness
+            // must supply the same separation at each path (compatible).
             if !valid_leaf_contract(&formals, &formal, &leaves) {
                 return Err(error(1, "E_DYN", "invalid dynamic slot returned-loan contract"));
             }

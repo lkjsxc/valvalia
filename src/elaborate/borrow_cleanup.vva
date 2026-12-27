@@ -206,6 +206,21 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// These shared loans accompany the result until its last use. They
+    /// affect the release order alone. The return contract still supplies
+    /// every actual origin of the value.
+    pub(super) fn lifetime_flows(&self, operation: &ir::Op, ties: &BTreeMap<usize, Vec<usize>>) -> Vec<Flow> {
+        let mut flows = self.flows(operation);
+        if let ir::Op::Call { dst, .. } = operation {
+            if let Some(held) = ties.get(dst) {
+                let mut sources = Vec::new();
+                for local in held { sources.push(Source::Storage { place: ir::Place::local(*local), exclusive: false }); }
+                flows.push(Flow { target: ir::Place::local(*dst), sources, wider: Vec::new() });
+            }
+        }
+        flows
+    }
+
     /// Every reference that an operation copies into other storage.
     pub(super) fn flows(&self, operation: &ir::Op) -> Vec<Flow> {
         let mut flows = Vec::new();
@@ -363,7 +378,8 @@ impl Builder<'_, '_> {
     /// What each of these tuples can point into through the fields that are not
     /// listed with it, over the whole body. A tuple made or moved whole and a
     /// write to a listed field are followed by field. Any other write counts whole.
-    pub(super) fn kept_dependencies(&self, references: &BTreeMap<usize, Vec<usize>>) -> Dependencies {
+    pub(super) fn kept_dependencies(&self, references: &BTreeMap<usize, Vec<usize>>,
+        ties: &BTreeMap<usize, Vec<usize>>) -> Dependencies {
         let mut kept: Dependencies = BTreeMap::new();
         for (local, _) in references { kept.insert(*local, BTreeSet::new()); }
         let mut moves = Vec::new();
@@ -390,7 +406,7 @@ impl Builder<'_, '_> {
                     continue;
                 }
             }
-            for flow in self.flows(&instruction.op) {
+            for flow in self.lifetime_flows(&instruction.op, ties) {
                 let (targets, found) = self.resolve_flow(&flow);
                 for target in &targets {
                     let Some(listed) = references.get(target) else { continue; };

@@ -1,0 +1,68 @@
+// Appended only in the loan-index test. Local 7 of guarded_split is a RefMut.
+// Exercise the checker directly so that a refusal earlier in IR checking
+// cannot stand in for one of the conditions on a backedge.
+fn loop_view_cases(types: &[Type], function: &Function) {
+    let part = SourceBound {
+        origin: Origin::local(7), partitions: vec![(1, 0)], cut: 0, exact: false,
+    };
+    let parts = vec![part.clone()];
+    let link = Parent {
+        holder: Place::local(7), definite: true, only: parts.clone(), below: None,
+        retired: Some(RetiredLoan { instruction: Some(2), mutable: true, sources: parts.clone() }),
+    };
+    let key = Loan {
+        holder: Place::local(11), sources: parts.clone(), mutable: false, parents: vec![link],
+        created: Vec::new(), effects: BTreeSet::new(),
+    };
+    assert!(classes::guarded(types, function, &key));
+    let shared = loop_view(types, function, None, &key, &parts).unwrap();
+    let kept = &shared.parents[0];
+    assert!(!kept.definite && kept.only.is_empty());
+    assert!(kept.retired.as_ref().unwrap().instruction.is_none());
+    assert!(conflicts(&shared, &key.parents, &parts, false));
+
+    // Equal footprints in these first two cases are already covered and
+    // pruned. Skip just that shortcut in a copy to test the two checks alone.
+    assert!(unpruned_view(types, function, None, &key, &parts).is_some());
+    let mut exclusive = key.clone();
+    exclusive.mutable = true;
+    assert!(covered_retired(&exclusive, &exclusive.parents[0]));
+    assert!(unpruned_view(types, function, None, &exclusive, &parts).is_none());
+    let mut copied = key.clone();
+    copied.parents[0].retired.as_mut().unwrap().mutable = false;
+    assert!(covered_retired(&copied, &copied.parents[0]));
+    assert!(unpruned_view(types, function, None, &copied, &parts).is_none());
+
+    let mut path = key.clone();
+    path.parents[0].below = Some(vec![Projection::Field(0)]);
+    assert!(loop_view(types, function, None, &path, &parts).is_none());
+    let mut empty = key.clone();
+    empty.sources.clear();
+    empty.parents[0].retired.as_mut().unwrap().sources.clear();
+    assert!(loop_view(types, function, None, &empty, &parts).is_none());
+    let mut other = part.clone();
+    other.partitions = vec![(1, 1)];
+    let mut different = key.clone();
+    different.parents[0].retired.as_mut().unwrap().sources = vec![other.clone()];
+    assert!(loop_view(types, function, None, &different, &[part.clone(), other]).is_none());
+    // The entry names the same source, but it is not a part minted at the join.
+    let absent: Vec<SourceBound> = Vec::new();
+    assert!(loop_view(types, function, Some(&shared), &key, &absent).is_none());
+
+    // Split the header part again. Without the old.mutable line the guarded
+    // footprint loses its partition and this backedge is refused.
+    let mut child = shared.clone();
+    child.sources[0].partitions.push((3, 0));
+    let narrower = child.sources.clone();
+    child.parents[0].retired.as_mut().unwrap().sources = narrower;
+    let mut sibling = part.clone();
+    sibling.partitions.push((3, 1));
+    let access = vec![sibling];
+    let none: Vec<Parent> = Vec::new();
+    assert!(!conflicts(&child, &none, &access, false));
+    assert!(prior_view(types, function, None, &child, &parts).is_none());
+    let wide = loop_view(types, function, None, &child, &parts).unwrap();
+    assert!(wide == shared);
+    assert!(conflicts(&wide, &none, &access, false));
+    assert!(conflicts(&wide, &none, &access, true));
+}

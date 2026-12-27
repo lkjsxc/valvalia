@@ -1,0 +1,34 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# Two shared leaves cannot claim the sides of an exclusive split.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Row" struct move "left" 4 "right" 4
+type "&mut Row" ref mut 7
+type "Rest" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "Reader" struct move "next" 9
+type "&mut Reader" ref mut 10
+type "&mut Rest" ref mut 9
+type "&mut usize" ref mut 4
+type "&usize" ref shared 4
+type "Item" struct move "key" 14 "value" 14
+fn "step" 1 15
+return-leaf 0 field 0 taken 0 deref field 0 variant 1 0
+return-leaf 0 field 1 taken 0 deref field 0 variant 1 0
+local "self" 11 let
+@1 trap "no pair"
+endfn
+fn "probe" 0 4
+local "n" 4 let
+@1 int 0 0
+@2 return 0
+endfn
+# diagnostic: 1:1: E_BORROW invalid returned-view source contract

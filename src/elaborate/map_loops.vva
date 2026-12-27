@@ -1,9 +1,7 @@
-//! `for` over the exclusive entries of a HashMap or BTreeMap, and over the
-//! exclusive groups of a slice.
-//! No `Iterator` can return a shared key and an exclusive value of one entry:
-//! a call result keeps one loan of its receiver. The library cursor therefore
-//! gives only the position of the next entry, and the loop's own `next` step
-//! borrows that entry's key and value here, as ordinary checked places.
+//! Direct loops over map values, bounded tree ranges and slice groups.
+//! Full entry traversal uses the ordinary Iterator implementations.
+//! A range cursor gives the next position. The loop borrows that
+//! entry's key and value as ordinary checked places.
 //! Slice groups are Iterators, but an item that `next` split off keeps the whole
 //! slice lent. A direct loop borrows each group in place, so such loops nest.
 use super::{Builder, Compiler, Result, Snapshot, a, err, ir, place_type};
@@ -11,16 +9,14 @@ use std::collections::BTreeMap;
 
 /// What a declaration of a map module means to a loop.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Role { Map, Entries, Range, Values }
+pub(super) enum Role { Map, Range, Values }
 
 /// The map module and role of a library declaration. Source text cannot spell `$std`.
 pub(super) fn role(source: &a::Program, declaration: a::DeclarationId) -> Option<(&'static str, Role)> {
     match source.declarations[declaration].name.as_str() {
         "$std::hash_map::HashMap" => Some(("hash_map", Role::Map)),
-        "$std::hash_map::IterMut" => Some(("hash_map", Role::Entries)),
         "$std::hash_map::ValuesMut" => Some(("hash_map", Role::Values)),
         "$std::ordered_map::BTreeMap" => Some(("ordered_map", Role::Map)),
-        "$std::ordered_map::IterMut" => Some(("ordered_map", Role::Entries)),
         "$std::ordered_map::RangeMut" => Some(("ordered_map", Role::Range)),
         "$std::ordered_map::ValuesMut" => Some(("ordered_map", Role::Values)),
         _ => None,
@@ -51,16 +47,8 @@ impl Builder<'_, '_> {
         let Some(ty) = self.known_type(args[0usize]) else { return Ok(None); };
         // Their conversion is the identity.
         if self.group_cursor(ty) { return Ok(Some(self.expr(args[0usize], None)?)); }
-        if let ir::TypeKind::Ref { inner, mutable: true } = self.compiler.types[ty].kind {
-            let Some((module, Role::Map)) = self.compiler.map_role(inner) else { return Ok(None); };
-            let Some(cursor) = self.known_type(expression) else { return Ok(None); };
-            if !matches!(self.compiler.map_role(cursor), Some((_, Role::Entries))) { return Ok(None); }
-            // As over `&mut` Vec, a variable that holds the reference is moved.
-            let map = self.expr(args[0usize], None)?;
-            return Ok(Some(self.map_call(module, "__valvalia_entries", inner, map.0, span)?));
-        }
         match self.compiler.map_role(ty) {
-            Some((_, Role::Entries | Role::Range)) => Ok(Some(self.expr(args[0usize], None)?)),
+            Some((_, Role::Range)) => Ok(Some(self.expr(args[0usize], None)?)),
             Some((_, Role::Values)) => {
                 let outer = std::mem::replace(&mut self.lent_call, Some(args[0usize]));
                 let value = self.expr(args[0usize], None);
@@ -229,8 +217,7 @@ impl Builder<'_, '_> {
         let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
         let item = variants[some].fields[0usize].ty;
         let line = span.line;
-        let mut cursor = self.project_addressable(iterator, true, true)?;
-        if role != Role::Entries { self.map_field(&mut cursor, "inner", span)?; }
+        let cursor = self.project_addressable(iterator, true, true)?;
         let entries = place_type(&self.compiler.types, self.function, &cursor)
             .ok_or_else(|| err(span, "E_TYPE", "invalid map iterator"))?;
         let receiver = self.borrow(cursor.clone(), true, line)?.0;
