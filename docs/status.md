@@ -244,6 +244,11 @@ Extend the callable input proof to bounded type parameters and multiple inputs.
 
 Llama-2 inference: [`examples/llama`](../examples/README.md#llama-2-inference) matches llama2.c token for token at temperature 0 on stories260K and stories15M (128 tokens) natively, and on stories260K in the interpreter; four authority-free units including the [checked byte cursor](../examples/llama/README.md), suite `llama`. Native decode is about 5x slower than llama2.c `-O3` ([ledger](optimization-ledger.md#llama-example-kernels-2026-12-18)).
 
+[puff](../examples/puff/README.md) decodes DEFLATE with an explicit output
+limit or scans without retaining bytes. Its [external check](../examples/puff/check.py)
+compares both engines with C puff on eight gzip files and 24 raw streams,
+including damaged inputs for every negative return code.
+
 History revisions: `examples/history/revision.vva` admits a revision to the guarded history only after its own tree passes `valvalia test --engine interpreter` under ForeignCommand ([section](../examples/README.md#history-revisions-and-the-candidate-gate), suite `history-revision`).
 
 Authenticated `components`/`app` document: native/whole-interpreter output
