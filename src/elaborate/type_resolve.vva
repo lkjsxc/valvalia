@@ -77,6 +77,13 @@ enum Work {
     Alias {
         key: TypeKey,
     },
+    /// Predicates that name a declared type, checked once the type `id` is complete.
+    Where {
+        id: usize,
+        predicates: Vec<a::WherePredicate>,
+        environment: usize,
+        span: a::Span,
+    },
 }
 
 struct Resolution {
@@ -621,6 +628,14 @@ impl Compiler<'_> {
                     let id = *work.values.last().expect("alias target");
                     self.type_keys.insert(key, id);
                 }
+                Work::Where { id, predicates, environment, span } => {
+                    let checked = self.check_where_predicates(&predicates, &work.environments[environment]);
+                    if let Err(problem) = checked {
+                        // No later use may find a type that its own predicates refuse.
+                        self.forget_types_from(id);
+                        return Err(super::at_use_site(problem, span));
+                    }
+                }
             }
         }
         Ok(work.values.pop().expect("resolved type"))
@@ -654,6 +669,30 @@ impl Compiler<'_> {
         }
         let Some(identity) = selected else { return Ok(None); };
         Ok(Some(self.associated_family_for_identity(receiver, &identity, &member, &[0usize; 0], span)?))
+    }
+
+    /// Whether a predicate names a struct, an enum or an alias in its target or bounds.
+    fn names_declared_type(&self, predicate: &a::WherePredicate) -> bool {
+        let mut pending: Vec<a::TypeId> = vec![predicate.target];
+        pending.extend_from_slice(&predicate.bounds);
+        while let Some(ty) = pending.pop() {
+            if let a::Type::Path(path) = &self.source.types[ty].kind {
+                if let Some(id) = path.declaration {
+                    if matches!(self.source.declarations[id].item, a::Item::Struct(_) | a::Item::Enum(_) | a::Item::Alias(_)) { return true; }
+                }
+            }
+            pending.extend_from_slice(&crate::ast::walk::type_children(self.source, ty));
+        }
+        false
+    }
+
+    /// Forget the nominal types reserved since `first`, which may hold it.
+    fn forget_types_from(&mut self, first: usize) {
+        let mut stale: Vec<TypeKey> = Vec::new();
+        for (key, ty) in &self.type_keys {
+            if *ty >= first && matches!(key, TypeKey::Nominal(..)) { stale.push(key.clone()); }
+        }
+        for key in stale { self.type_keys.remove(&key); }
     }
 
     fn apply_named_type(
@@ -865,7 +904,15 @@ impl Compiler<'_> {
             Some(a::Item::Alias(index)) => self.source.aliases[index].predicates.clone(),
             _ => Vec::new(),
         };
-        self.check_where_predicates(&predicates, &bindings)
+        // `struct B<T> where B<T>: Sized` names the type that is being applied, itself
+        // or through another type. Such a predicate waits until the type is complete.
+        let mut immediate: Vec<a::WherePredicate> = Vec::new();
+        let mut waiting: Vec<a::WherePredicate> = Vec::new();
+        for predicate in predicates {
+            if !matches!(item, Some(a::Item::Alias(_))) && self.names_declared_type(&predicate) { waiting.push(predicate); }
+            else { immediate.push(predicate); }
+        }
+        self.check_where_predicates(&immediate, &bindings)
             .map_err(|problem| super::at_use_site(problem, span))?;
         if self.has_type_families() {
             self.prepare_parameter_associated(&parameters, &mut bindings)?;
@@ -914,6 +961,7 @@ impl Compiler<'_> {
         };
         self.applications.insert(id, (owner, args.clone()));
         work.reserved.push(id);
+        if !waiting.is_empty() { work.pending.push(Work::Where { id, predicates: waiting, environment, span }); }
         match item {
             Some(a::Item::Struct(index)) => {
                 work.pending.push(Work::Struct {

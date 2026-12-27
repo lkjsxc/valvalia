@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// The where clause still holds for each use, also where only a reference names the type.
+trait Tag { fn tag(&self) -> usize; }
+struct Named<T> where Named<T>: Tag { v: T }
+impl Tag for Named<usize> { fn tag(&self) -> usize { self.v } }
+fn count(named: Option<&Named<bool>>) -> usize { if named.is_some() { 1 } else { 0 } }
+pub fn main() -> usize { count(None) }
