@@ -1857,7 +1857,7 @@ this is the referent named by the slot, with the cut after its last dereference.
   parent, and is separate from the slot's content and from other taken leaves.
   The checker requires a loan or proof of absence. With no declared stores,
   [writing the key through the value](../tests/conformance/taken/mixed_store_key.vvair)
-  fails at the write. The body can still [restore the same reference](../tests/conformance/taken/mixed_restore_value.vvair).
+  fails at the write. The body can [store `None`](../tests/conformance/taken/mixed_clear_value.vvair) through the same value.
 - **Call.** The input must resolve to one exact holder: a local leaf or a slot of
   the caller. The holder's loan is divided at the call's instruction position.
   The holder keeps side zero, and each taken leaf gets a side of its own. For
