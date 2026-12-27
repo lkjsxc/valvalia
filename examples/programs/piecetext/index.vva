@@ -19,17 +19,99 @@ pub struct Index {
     pub count: usize,
 }
 
+pub const WIDTH: usize = 16;
+
 pub fn initial(store: &Store) -> Index {
-    let mut blocks = Vec::new();
-    let total = breaks::scan(&store.data[0]);
-    let mut count = 0;
-    if total.bytes > 0 {
-        let span = Span { source: 0, start: 0, end: total.bytes };
-        let piece = Piece { span, metrics: total };
-        blocks.push(Block { before: breaks::empty(), items: vec![piece] });
-        count = 1;
+    let span = Span { source: 0, start: 0, end: store.data[0].len() };
+    let mut next = Builder::new();
+    next.append(store, span);
+    next.finish()
+}
+
+// Build a new root in document order. Only split endpoints need fresh
+// scans. Merging contiguous runs also works when the join completes CRLF.
+pub struct Builder {
+    pieces: Vec<Piece>,
+}
+
+impl Builder {
+    pub fn new() -> Builder {
+        Builder { pieces: Vec::new() }
     }
-    Index { blocks, total, count }
+
+    fn push(&mut self, piece: Piece) {
+        let n = self.pieces.len();
+        if n > 0 {
+            let last = self.pieces[n - 1];
+            if last.span.source == piece.span.source && last.span.end == piece.span.start {
+                self.pieces[n - 1].span.end = piece.span.end;
+                self.pieces[n - 1].metrics = breaks::join(last.metrics, piece.metrics);
+                return;
+            }
+        }
+        self.pieces.push(piece);
+    }
+
+    pub fn append(&mut self, store: &Store, span: Span) {
+        if span.start == span.end { return; }
+        let metrics = breaks::scan(store.lend(span));
+        self.push(Piece { span, metrics });
+    }
+
+    pub fn retain(&mut self, store: &Store, old: &Index, start: usize, end: usize) {
+        if start == end { return; }
+        let first = old.block_at(start);
+        for block in &old.blocks[first..] {
+            let mut at = block.before.bytes;
+            for piece in &block.items {
+                if at >= end { return; }
+                let next = at + piece.metrics.bytes;
+                if at >= start && next <= end {
+                    self.push(*piece);
+                } else if next > start {
+                    self.append(store, clip(*piece, at, start, end));
+                }
+                at = next;
+            }
+        }
+    }
+
+    // Pack from left to right. When a split would leave a short tail,
+    // share the last two blocks evenly. Each non-root block is half full
+    // or better. The old root remains unchanged for history.
+    pub fn finish(self) -> Index {
+        let mut total = breaks::empty();
+        let mut blocks = Vec::new();
+        let count = self.pieces.len();
+        let mut i = 0;
+        while i < count {
+            let before = total;
+            let left = count - i;
+            let width = if left > WIDTH && left < WIDTH + WIDTH / 2 {
+                left / 2
+            } else {
+                left.min(WIDTH)
+            };
+            let mut items = Vec::with_capacity(width);
+            for piece in &self.pieces[i..i + width] {
+                items.push(*piece);
+                total = breaks::join(total, piece.metrics);
+            }
+            blocks.push(Block { before, items });
+            i += width;
+        }
+        Index { blocks, total, count }
+    }
+}
+
+fn clip(piece: Piece, at: usize, start: usize, end: usize) -> Span {
+    let span = piece.span;
+    let next = at + piece.metrics.bytes;
+    Span {
+        source: span.source,
+        start: span.start + (start.max(at) - at),
+        end: span.start + (end.min(next) - at),
+    }
 }
 
 impl Index {
@@ -58,10 +140,7 @@ impl Index {
                 if at >= end { return ranges; }
                 let next = at + piece.metrics.bytes;
                 if next > start {
-                    let span = piece.span;
-                    let from = span.start + (start.max(at) - at);
-                    let to = span.start + (end.min(next) - at);
-                    ranges.push(Span { source: span.source, start: from, end: to });
+                    ranges.push(clip(*piece, at, start, end));
                 }
                 at = next;
             }

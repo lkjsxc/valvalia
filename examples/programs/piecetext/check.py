@@ -91,6 +91,22 @@ class Session:
     def export(self):
         self.add("export", encoded(self.text.encode()))
 
+    def edit(self, a, b, text):
+        raw = self.text.encode()
+        assert a in positions(self.text) and b in positions(self.text) and a <= b
+        result = raw[:a] + text.encode() + raw[b:]
+        self.text = result.decode()
+        self.add(f"edit {a} {b} {encoded(text.encode())}", len(result))
+
+    def find(self, needle, window=None):
+        raw = self.text.encode()
+        command = "find " + encoded(needle.encode())
+        if window:
+            command += " %d %d" % window
+        low, high = window or (0, len(raw))
+        hits = [str(i) for i in range(low, high) if raw.startswith(needle.encode(), i, high)]
+        self.add(command, ",".join(hits) or "-")
+
     def inspect(self):
         raw = self.text.encode()
         points = positions(self.text)
@@ -154,6 +170,75 @@ class Suite:
             self.run(source, dest, script, session.expected)
             assert not list(dest.iterdir())
 
+    def correction(self):
+        folder = self.root / "wrong"
+        folder.mkdir()
+        for file in HERE.glob("*.vva"):
+            shutil.copy(file, folder)
+        breaks = folder / "breaks.vva"
+        text = breaks.read_text()
+        line = "let paired = left.ends_cr && right.starts_lf;"
+        assert text.count(line) == 1
+        breaks.write_text(text.replace(line, "let paired = false;"))
+        mutant = emit(folder)
+        source, dest = folder / "input", folder / "output"
+        source.mkdir()
+        dest.mkdir()
+        (source / "sample").write_bytes(b"a\rb")
+        script = b"sample\nedit 2 2 x0a\nstats\npos 3\nexport\n"
+        oracle = ["ok 4", "ok 4 4 1 3 1", "ok 1 0", "ok x610d0a62"]
+        self.run(source, dest, script, oracle)
+        try:
+            self.run(source, dest, script, oracle, mutant)
+        except AssertionError as exc:
+            assert exc.args == ((1, b"stats", "ok 4 4 1 3 1", "ok 4 4 2 3 1"),), exc
+            print(self.engine, "before compaction, CRLF mutation caught", exc)
+        else:
+            raise AssertionError("mutant survived")
+
+    def pieces(self):
+        s = Session("ab")
+        s.edit(1, 1, "😀")
+        s.find("a😀b")
+        s.add("select 0 6 1 6", "x61f09f988062,xf09f988062")
+        s.reject("edit 2 5 x", "position", 2)
+        s.reject("edit 5 1 x", "order", 1)
+        s.reject("edit 1 1 xc080", "utf8", 3)
+        s.reject("find x", "empty", 1)
+        s.inspect()
+        s.edit(1, 5, "")
+        s.add("stats", "2 2 0 1 1")
+        s.edit(0, 2, "aaaaa")
+        s.find("aaa")
+        s.find("aaa", (1, 4))
+        s.find("b")
+        s.export()
+        self.case("ab", s)
+        initial = "abcdef" * 6
+        s = Session(initial)
+        for i in range(1, 34, 2):
+            s.edit(i, i, "Z")
+            s.export()
+            s.find("Z")
+        s.add("stats", "53 53 0 35 3")
+        for i in reversed(range(1, 34, 2)):
+            s.edit(i, i + 1, "")
+            s.export()
+            s.find("Z")
+        s.add("stats", "36 36 0 1 1")
+        self.case(initial, s)
+        s = Session("a\rb")
+        s.edit(2, 2, "\n")
+        s.inspect()
+        s.reject("edit 2 2 x61", "position", 2)
+        s.edit(1, 3, "é\0")
+        s.inspect()
+        self.case("a\rb", s)
+        s = Session("a" * 65536)
+        s.reject("edit 0 0 x61", "size", 65537)
+        s.add("stats", "65536 65536 0 1 1")
+        self.case(s.text, s)
+
     def read(self):
         for text in [(HERE / "fixtures/mixed.txt").read_bytes().decode(), "", "\0𐐀\r\r\n\n界\r"]:
             s = Session(text)
@@ -173,7 +258,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -181,6 +266,9 @@ def main():
         contracts(args.engine, root)
         suite = Suite(root, args.engine)
         suite.read()
+        if args.through >= 2:
+            suite.pieces()
+            suite.correction()
         print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies")
 
 

@@ -1,3 +1,6 @@
+mod edits;
+mod search;
+mod literal;
 mod breaks;
 mod chunks;
 mod errors;
@@ -25,8 +28,8 @@ pub fn main(mut source: ReadDirectory, dest: Directory, mut input: Stdin, mut ou
             return;
         }
     };
-    let store = chunks::original(data);
-    let index = index::initial(&store);
+    let mut store = chunks::original(data);
+    let mut index = index::initial(&store);
     for (i, line) in lines.enumerate() {
         if i == 256 {
             out.write(b"err limit\n");
@@ -37,7 +40,7 @@ pub fn main(mut source: ReadDirectory, dest: Directory, mut input: Stdin, mut ou
             out.write(b"err empty\n");
             continue;
         }
-        let reply = match protocol::query(&index, &store, &words) {
+        let reply = match protocol::execute(&mut index, &mut store, &words) {
             Ok(value) => format!("ok {value}\n"),
             Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
         };

@@ -79,3 +79,32 @@ pub fn query(index: &Index, store: &Store, words: &[&str]) -> Result<String, Fau
         _ => Err(syntax(0)),
     }
 }
+
+#[authority()]
+pub fn execute(index: &mut Index, store: &mut Store, words: &[&str]) -> Result<String, Fault> {
+    match words[0] {
+        "edit" => {
+            let changes = crate::edits::parse(words)?;
+            crate::edits::validate(index, store, &changes)?;
+            let next = crate::edits::apply(index, store, changes);
+            *index = next;
+            Ok(index.total.bytes.to_string())
+        }
+        "find" if words.len() == 2 || words.len() == 4 => {
+            let pattern = crate::literal::decode(words, 1)?;
+            let mut low = 0;
+            let mut high = index.total.bytes;
+            if words.len() == 4 {
+                low = number(words, 2)?;
+                high = number(words, 3)?;
+                positions::boundary(index, store, low)?;
+                positions::boundary(index, store, high)?;
+                if high < low { return Err(Fault { reason: "order", at: high }); }
+            }
+            let filter = crate::search::window(low, high);
+            let hits = crate::search::find(index, store, &pattern, &filter)?;
+            if hits.is_empty() { Ok(String::from("-")) } else { Ok(list(&hits)) }
+        }
+        _ => query(index, store, words),
+    }
+}

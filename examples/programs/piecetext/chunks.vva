@@ -6,10 +6,11 @@ pub const DOCUMENT: usize = 65536;
 // Slot zero is the frozen file. Source IDs are stable across revisions.
 pub struct Store {
     pub data: Vec<Vec<u8>>,
+    pub retained: usize,
 }
 
 pub fn original(data: Vec<u8>) -> Store {
-    Store { data: vec![data] }
+    Store { data: vec![data], retained: 0 }
 }
 
 impl Reader<Span> for Store {
@@ -18,5 +19,18 @@ impl Reader<Span> for Store {
         let count = key.end - key.start;
         if count > tail.len() { panic!("piece outside chunk"); }
         utf8::take(tail, count)
+    }
+}
+
+pub const POOL: usize = 131072;
+
+impl Store {
+    // Retain insertion buffers even if a later edit removes their last
+    // live reference. An older revision may still address any byte.
+    pub fn append(&mut self, data: Vec<u8>) -> Span {
+        self.retained += data.len();
+        let span = Span { source: self.data.len(), start: 0, end: data.len() };
+        self.data.push(data);
+        span
     }
 }

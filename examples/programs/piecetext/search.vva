@@ -1,0 +1,59 @@
+use crate::chunks::Store;
+use crate::errors::Fault;
+use crate::index::Index;
+use crate::views::Reader;
+
+pub struct Hit {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub struct Filter {
+    keep: Box<dyn Fn(&Hit) -> bool>,
+}
+
+pub fn window(low: usize, high: usize) -> Filter {
+    Filter { keep: Box::new(move |hit| hit.start >= low && hit.end <= high) }
+}
+
+// Each entry gives the longest proper prefix which is also a suffix
+// of the pattern through that byte. Reusing it after a hit admits overlap.
+fn borders(pattern: &[u8]) -> Vec<usize> {
+    let mut links = vec![0usize; pattern.len()];
+    let mut length = 0;
+    for i in 1..pattern.len() {
+        while length > 0 && pattern[i] != pattern[length] {
+            length = links[length - 1];
+        }
+        if pattern[i] == pattern[length] {
+            length += 1;
+        }
+        links[i] = length;
+    }
+    links
+}
+
+pub fn find(index: &Index, store: &Store, pattern: &[u8], filter: &Filter) -> Result<Vec<usize>, Fault> {
+    if pattern.is_empty() { return Err(Fault { reason: "empty", at: 1 }); }
+    let links = borders(pattern);
+    let mut hits = Vec::new();
+    let mut matched = 0;
+    let mut end = 0;
+    for block in &index.blocks {
+        for piece in &block.items {
+            for b in store.lend(piece.span) {
+                end += 1;
+                while matched > 0 && *b != pattern[matched] {
+                    matched = links[matched - 1];
+                }
+                if *b == pattern[matched] { matched += 1; }
+                if matched == pattern.len() {
+                    let hit = Hit { start: end - matched, end };
+                    if (filter.keep)(&hit) { hits.push(hit.start); }
+                    matched = links[matched - 1];
+                }
+            }
+        }
+    }
+    Ok(hits)
+}
