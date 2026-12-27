@@ -140,3 +140,11 @@ impl Store {
         Ok(history)
     }
 }
+
+pub struct Expired {}
+
+impl Store {
+    pub fn require(&self, id: usize) -> Result<&View, Expired> {
+        self.get(id).ok_or(Expired {})
+    }
+}

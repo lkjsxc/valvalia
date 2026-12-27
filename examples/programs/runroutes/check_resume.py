@@ -240,3 +240,24 @@ def chunks(c, engine):
             c.verify(get(c, port, LOG.replace("log", "empty"), [("Range", "bytes=0-")]),
                      expected(1, b"", 416, name="empty"))
             c.mark("empty")
+
+
+def errors(c, engine):
+    import select
+    import check_cache as cache
+    ir = c.emit(c.HERE, function="cached_download")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp, cache.proxy() as listener:
+        root = Path(tmp)
+        c.generation(root, 2, sample(2))
+        c.publish(root, 2)
+        with c.server(ir, engine, root, download=True, peer=listener.getsockname()[1]) as port:
+            before = cache.stats(c, port)
+            for path, fields in [(LOG, [("Range", "bytes=7-3")]), (LOG, [("Range", "bytes=1-")]*2),
+                                 (LOG+"?generation=1", [("Range", "bytes=no")])]:
+                c.verify(get(c, port, path, fields), expected(2, b"", 400))
+            c.mark("syntax")
+            c.verify(get(c, port, LOG+"?generation=1", [("Range", "bytes=0-")]), expected(1, b"", 404))
+            c.mark("expired")
+            c.verify(cache.stats(c, port), before)
+            c.verify(select.select([listener], [], [], 0)[0], [])
+            c.mark("untouched")

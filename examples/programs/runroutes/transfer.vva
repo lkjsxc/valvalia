@@ -7,6 +7,26 @@ use crate::routes::Table;
 use crate::answer::Answer;
 use crate::{admission, dispatch, generations, ranges, registry};
 
+enum RequestError {
+    Syntax,
+    Missing,
+}
+
+impl From<ranges::Syntax> for RequestError {
+    fn from(_: ranges::Syntax) -> Self { RequestError::Syntax }
+}
+
+impl From<generations::Expired> for RequestError {
+    fn from(_: generations::Expired) -> Self { RequestError::Missing }
+}
+
+fn conditions<'a>(text: &'a str, store: &Store, query: &str, head: bool)
+    -> Result<ranges::Conditions<'a>, RequestError> {
+    let parsed = ranges::parse(text, head)?;
+    if let Some(id) = admission::pin(query) { store.require(id)?; }
+    Ok(parsed)
+}
+
 struct Server {
     cache: Option<crate::cache::Cache>,
     in_flight: usize,
@@ -23,7 +43,11 @@ impl Server {
             return ranges::error("400 Bad Request");
         };
         let Ok(text) = std::str::from_utf8(bytes) else { return ranges::error("400 Bad Request"); };
-        let Some(conditions) = ranges::headers(text) else { return ranges::error("400 Bad Request"); };
+        let conditions = match conditions(text, &self.store, &request.query, request.head) {
+            Ok(value) => value,
+            Err(RequestError::Syntax) => return ranges::error("400 Bad Request"),
+            Err(RequestError::Missing) => return ranges::error("404 Not Found"),
+        };
         if request.body != 0usize { return ranges::error("400 Bad Request"); }
         if request.raw_path == "/events" && request.method == "GET" {
             let Some(name) = self.windows.join(&request.query, &request.last_event_id) else {

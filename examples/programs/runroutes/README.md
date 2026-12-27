@@ -526,3 +526,7 @@ object. A short write advances the current slice only by bytes accepted.
 The [probe](sender_probe.vva) accepts 1021, 2 and 1 bytes before the
 next 1024-byte chunk starts. It also checks an empty sender. This is
 a controlled short write, with a separate loopback range check.
+
+Checkpoint 33 converts header syntax and missing archive views into
+one request error with separate 400 and 404 responses. Duplicate fields,
+reversed unconditional ranges and expired pins leave the cache idle.

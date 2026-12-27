@@ -15,7 +15,7 @@ fn single<'a>(fields: &[(&'a str, &'a str)], key: &str) -> Option<Option<&'a str
     Some(Some(first.1))
 }
 
-pub fn headers(text: &str) -> Option<Conditions<'_>> {
+fn headers(text: &str) -> Option<Conditions<'_>> {
     let mut fields = Vec::<(&str, &str)>::new();
     let mut lines = text.lines();
     if !lines.next()?.ends_with(" HTTP/1.1") { return None; }
@@ -136,4 +136,17 @@ impl Transfer {
             }
         }
     }
+}
+
+pub struct Syntax {}
+
+pub fn parse(text: &str, head: bool) -> Result<Conditions<'_>, Syntax> {
+    let fields = headers(text).ok_or(Syntax {})?;
+    // Ignore Range for HEAD. Conditional decisions retain their precedence.
+    if !head && fields.resume.is_none() && fields.validator.is_none() {
+        if let Some(value) = fields.range {
+            interval(value, 0usize).ok_or(Syntax {})?;
+        }
+    }
+    Ok(fields)
 }
