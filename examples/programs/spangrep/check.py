@@ -1818,6 +1818,33 @@ def versioned_edits(_, engine):
     editor_apply(engine, script, heads)
 
 
+def reopen_batch(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    run = lambda request: search(ir, engine, request)
+    fields, token, _ = offer(GROUP_TIE, HEADS)
+    full = run(b"offer\n"+fields)
+    compare("full", full, b"V:"+blob(token))
+    prefix = offer(GROUP_TIE, HEADS[:1])[2]
+    identity = b"SG6\n" + blob(b"SG5\n"+fields)
+    checkpoint = identity + blob(prefix)
+    paused = run(b"pause\n"+fields)
+    compare("checkpoint with winning capture", paused, b"K:"+blob(checkpoint))
+    # Separate processes. Only the emitted checkpoint crosses the boundary.
+    compare("reopen", run(b"retry\n"+fields+paused[2:]), full)
+    for rules, records in [(GROUP_TIE[::-1], HEADS), (GROUP_TIE, [HEADS[0], (2, 2, b"yab")])]:
+        changed = offer(rules, records)[0]
+        expected = b"SG6\n" + blob(b"SG5\n"+changed)
+        at = next(i for i, pair in enumerate(zip(expected, identity)) if pair[0] != pair[1])
+        compare("stale plan", run(b"retry\n"+changed+paused[2:]), b"E:stale:0:%d\n" % at)
+    # A damaged private prefix can only produce an offer. Even byte-for-byte
+    # matching fresh heads cannot promote it to an approved script.
+    bad = checkpoint.replace(b"<a>", b"<b>")
+    altered = run(b"retry\n"+fields+blob(bad))
+    compare("reused prefix", altered, full.replace(b"<a>", b"<b>", 1))
+    compare("recheck", run(b"multi\n"+fields+altered[2:]+documents(HEADS)),
+            b"E:stale:0:%d\n" % (token.index(b"<a>")+1))
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1885,8 +1912,9 @@ EXTRA = {
     36: sealed_review,
     37: span_contracts,
     38: versioned_edits,
+    39: reopen_batch,
 }
-STANDALONE = {38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

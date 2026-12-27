@@ -1,4 +1,5 @@
 use crate::binding::{self, Invalid, Stale};
+use crate::cursor::Cursor;
 use crate::diagnostics::{Fault, fault};
 use crate::stream::Stream;
 use crate::wire::{self, number};
@@ -50,6 +51,18 @@ fn edit(command: &mut Vec<u8>, hit: crate::winners::Range, bytes: &[u8]) -> Resu
     Ok(())
 }
 
+// A private, caller-held continuation. Even a modified prefix must pass
+// a new whole-plan review before the script writer can receive a Token.
+fn reopen(src: &mut Stream, identity: &[u8]) -> Result<Vec<u8>, Failure> {
+    let saved = wire::blob(src, 1200000)?;
+    let n = identity.len().min(saved.len());
+    binding::compare(identity, &saved[..n])?;
+    let mut input = crate::slices::cursor(&saved[n..]);
+    let rows = wire::blob(&mut input, 1048576)?;
+    if let Some(_) = input.next_byte()? { return Err(fault("trailing", saved.len()).into()); }
+    Ok(rows)
+}
+
 impl Token {
     pub fn apply(self, src: &mut Stream) -> Result<Vec<u8>, Fault> {
         if number(src)? != self.heads.len() { return Err(fault("fresh", 0)); }
@@ -76,6 +89,7 @@ impl Token {
         let mut command = b"multi".to_vec();
         let mut batch = Vec::new();
         let mut heads = Vec::new();
+        let mut records = Vec::new();
         let mut previous = 0;
         for _ in 0..count {
             let id = number(src)?;
@@ -85,9 +99,25 @@ impl Token {
             let line = crate::record(src)?;
             token.extend_from_slice(format!("{}\n{}\n", id, version).as_bytes());
             wire::append(&mut token, &line.text);
+            records.push((id, version, line));
+        }
+        let mut checkpoint = Vec::new();
+        if mode == b"pause" || mode == b"retry" {
+            if count < 2 { return Err(fault("documents", count).into()); }
+            checkpoint.extend_from_slice(b"SG6\n");
+            wire::append(&mut checkpoint, &token);
+        }
+        let mut first = true;
+        for (id, version, line) in records {
+            if first && mode == b"retry" {
+                batch = reopen(src, &checkpoint)?;
+                first = false;
+                continue;
+            }
             let all = crate::candidates(&plan, &line)?;
             let hits = crate::selection::select(all).winners;
             if hits.len() > 64 { return Err(fault("edits", id).into()); }
+            if mode == b"pause" && hits.is_empty() { return Err(fault("empty", id).into()); }
             if multi && !hits.is_empty() {
                 for byte in &line.text {
                     if *byte == 13 { return Err(fault("carriage", id).into()); }
@@ -101,10 +131,17 @@ impl Token {
                 if batch.len()+row.len() > 1048576 { return Err(fault("batch", id).into()); }
                 batch.extend_from_slice(&row);
             }
+            if mode == b"pause" {
+                wire::append(&mut checkpoint, &batch);
+                let mut reply = b"K:".to_vec();
+                wire::append(&mut reply, &checkpoint);
+                return Ok(reply);
+            }
+            first = false;
             heads.push(Head { id, version, text: line.text });
         }
         wire::append(&mut token, &batch);
-        if mode == b"offer" {
+        if mode == b"offer" || mode == b"retry" {
             let mut reply = b"V:".to_vec();
             wire::append(&mut reply, &token);
             return Ok(reply);

@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 38
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 39
 done
 ```
 
@@ -706,3 +706,13 @@ opens two buffers at the shared pin, builds revisions 1 and 2, and checks
 both family histories after success and after a later version conflict.
 Keep the workspace stable between review and use. The editor checks
 versions in that workspace. There is no disk transaction.
+
+Use pause on offer fields with at least two documents and a first document
+with winners. K: carries a private SG6 blob after rendering those winners.
+In a new process retry takes the offer fields followed by that blob. It
+compares the complete plan and all heads, retains the first document's
+rows and scans the rest. Reordering two tied patterns makes the checkpoint
+stale. Keep the blob intact. A damaged prefix can alter the returned V:
+offer, which verify, release and multi independently regenerate before
+acceptance. This is a caller-managed stop between documents. The separate
+SG4 walk tests interruption around a filesystem rename.
