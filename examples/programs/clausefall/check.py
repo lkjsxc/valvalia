@@ -12,11 +12,12 @@ HERE = Path(__file__).parent
 COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
-def run(engine, cases):
+def run(engine, cases, parallel=False):
+    grants = ["--grant", "threads=4"] if parallel else []
     start = time.monotonic()
     proc = subprocess.run(
         [COMPILER, "run", HERE / "main.vva", "--engine", engine,
-         "--grant", "input", "--grant", "out"],
+         "--grant", "input", "--grant", "out", *grants],
         input="\n%\n".join(cases), text=True, stdout=subprocess.PIPE, check=True)
     answers = proc.stdout.splitlines()
     assert len(answers) == len(cases), (len(answers), len(cases))
@@ -244,17 +245,36 @@ def main():
         large = [(*speed.pigeons(7), False), (*speed.incomplete(), True),
                  (*speed.random3(422105), True)]
     records = cases + puzzles + graphs + [cnf(n, c) for n, c, _ in large]
-    answers, elapsed = run(args.engine, records + bad)
-    for p, truth, answer in zip(problems, expected, answers):
-        verify(answer, *p, truth)
-    assert int(answers[39].split("|")[1].split()[-1]) > 0
-    for i, grid in enumerate(grids):
-        sudoku(grid, answers[len(cases) + i])
-    for i, text in enumerate(graphs):
-        graph(text, answers[len(cases) + len(puzzles) + i])
-    for i, (n, clauses, truth) in enumerate(large):
-        verify(answers[len(records) - len(large) + i], n, clauses, truth)
-    assert answers[-len(bad):] == ["ERROR"] * len(bad)
+
+    def validate(answers, parallel):
+        for p, truth, answer in zip(problems, expected, answers):
+            verify(answer, *p, truth)
+        if not parallel:
+            assert int(answers[39].split("|")[1].split()[-1]) > 0
+        for i, grid in enumerate(grids):
+            sudoku(grid, answers[len(cases) + i])
+        for i, text in enumerate(graphs):
+            graph(text, answers[len(cases) + len(puzzles) + i])
+        for i, (n, clauses, truth) in enumerate(large):
+            verify(answers[len(records) - len(large) + i], n, clauses, truth)
+        assert answers[-len(bad):] == ["ERROR"] * len(bad)
+
+    batch = records + bad
+    answers, elapsed = run(args.engine, batch)
+    validate(answers, False)
+    if args.through >= 13:
+        def portfolio(text):
+            if text.startswith("@"):
+                return "@portfolio " + text[1:]
+            return "@portfolio\n" + text
+
+        raced, duration = run(args.engine, list(map(portfolio, batch)), parallel=True)
+        validate(raced, True)
+        assert [a.split()[0] for a in answers] == [a.split()[0] for a in raced]
+        # Confirm that the portfolio does choose a different search on
+        # this conflict-heavy input, even if scheduling is sequential.
+        assert raced[39] != answers[39]
+        print(f"PASS {args.engine} portfolio {len(raced)} records {duration:.3f}s", flush=True)
     print(f"PASS {args.engine} through {args.through} 40 CNF {sum(expected)} SAT "
           f"5 invalid {len(grids)} sudoku {len(graphs)} graphs {len(large)} large {elapsed:.3f}s")
 

@@ -4,8 +4,8 @@ Set VALVALIA_COMPILER to the valvalia executable. From the repository root run
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/clausefall/main.vva --engine native --grant input --grant out < examples/programs/clausefall/fixtures/pigeon4.cnf
-python3 -B examples/programs/clausefall/check.py interpreter --through 12
-python3 -B examples/programs/clausefall/check.py native --through 12
+python3 -B examples/programs/clausefall/check.py interpreter --through 13
+python3 -B examples/programs/clausefall/check.py native --through 13
 ```
 
 Supply UTF-8 DIMACS CNF on stdin, optionally separating problems with %.
@@ -24,7 +24,7 @@ digits with a dot for each unknown. A model is followed by = and the grid.
 
 ## Checking an answer
 
-Only stdin and stdout are used. Split one record on pipes. For SAT, check
+Single search uses stdin and stdout. Split one record on pipes. For SAT, check
 each clause against the signed model before the first pipe. For each
 zero-terminated clause after the second pipe, assume its negation and apply
 unit propagation to the original formula plus all earlier steps. A conflict
@@ -103,3 +103,32 @@ before arena growth, split watch storage into disjoint halves, move a
 budget into a policy, transfer model ownership beyond the solver scope,
 and copy a model before moving the solver into a paired call. Only the
 thread twin requests a width grant (threads=2).
+
+## Parallel search
+
+Use @portfolio on the options line and grant a width of four.
+
+```sh
+{ echo '@portfolio'; cat examples/programs/clausefall/fixtures/pigeon4.cnf; } |
+  "$VALVALIA_COMPILER" run examples/programs/clausefall/main.vva --engine native --grant input --grant out --grant threads=4
+```
+
+Four independent searches use seeds 0 through 3. Seed zero follows the
+ordinary search, the others vary initial heap scores. Odd seeds reverse
+the selected initial polarity. Nested paired calls advance all four
+by a propagation pass and a conflict or decision. The first round
+with an answer wins. Ties go to the lower seed. Only the winning
+search returns its proof or model for checking.
+
+[Paired calls](../../../docs/language.md#paired-calls) cannot observe
+scheduling or share mutable state. The parent writes the winner flag
+after the join and shares it read-only for collection. Workers cannot
+cancel their siblings mid-round. The parent also evaluates the boxed
+policies, since paired calls cannot invoke erased interfaces. The width
+is a ceiling. Sequential scheduling produces the same answer. The
+portfolio uses up to four copies of the search data and may do more
+work than a single search.
+
+The final check compares verdicts on the entire input batch, validates
+both sets of proofs and models, and checks that the winning search on
+the small pigeonhole instance differs from the ordinary search.

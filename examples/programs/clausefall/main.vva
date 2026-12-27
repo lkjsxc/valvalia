@@ -1,3 +1,4 @@
+mod portfolio;
 mod hall;
 mod iter;
 mod graph;
@@ -21,6 +22,7 @@ impl From<dimacs::Syntax> for Error {
 fn run(text: &str) -> Result<String, Error> {
     let text = text.trim();
     let mut fixed = false;
+    let mut parallel = false;
     let mut negative = false;
     let mut body = text;
     if text.starts_with("@") {
@@ -28,6 +30,7 @@ fn run(text: &str) -> Result<String, Error> {
         for option in options[1..].split_whitespace() {
             match option {
                 "fixed" => fixed = true,
+                "portfolio" => parallel = true,
                 "negative" => negative = true,
                 _ => return Err(Error::Input(dimacs::Syntax::Header)),
             }
@@ -47,18 +50,14 @@ fn run(text: &str) -> Result<String, Error> {
     } else {
         dimacs::parse(body)?
     };
-    if let Some(cert) = hall::certificate(&f) {
-        if !proof::hinted(&f, &cert.steps, &cert.hints, true) {
-            return Ok(String::from("INVALID PROOF"));
-        }
-        let mut answer = String::from("UNSAT | 0 0 0 0 0");
-        proof::append(&mut answer, &cert.steps);
-        return Ok(answer);
-    }
     let policy = restart::Solver::new(f.vars, fixed, negative);
-    let mut stats = solver::Stats::new();
-    let result = solver::solve(&f, &mut stats, &policy);
-    if result.is_none() { stats.proof.push(Vec::new()); }
+    let answer = if parallel {
+        portfolio::solve(&f, &policy)
+    } else {
+        solver::solve(&f, &policy)
+    };
+    let stats = answer.stats;
+    let result = answer.model;
     let checked = if f.vars >= 20 && !stats.hints.is_empty() {
         proof::hinted(&f, &stats.proof, &stats.hints, result.is_none())
     } else {
@@ -90,7 +89,7 @@ fn run(text: &str) -> Result<String, Error> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let data = String::from_utf8(input.read_to_end().unwrap()).unwrap();
     for item in data.split('%') {
         match run(item) {

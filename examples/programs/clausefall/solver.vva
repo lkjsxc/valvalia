@@ -20,48 +20,122 @@ impl Stats {
     }
 }
 
-pub fn solve(f: &Formula, stats: &mut Stats, policy: &crate::restart::Solver) -> Option<Vec<i32>> {
-    let mut t = Trail::new(f.vars);
-    let mut order = Order::new(f.vars);
-    let mut arena = Arena::new(f, &mut t)?;
-    let mut budget = (policy.restart)(1);
-    loop {
-        if let Some(id) = arena.propagate(&mut t) {
-            stats.conflicts += 1;
-            let mut hints = Vec::new();
-            for &lit in crate::iter::level(&t, 0) {
-                hints.push(t.reason[crate::dimacs::var(lit)].unwrap());
-            }
-            if t.limits.is_empty() {
-                hints.push(id);
-                stats.hints.push(hints);
-                return None;
-            }
-            let cut = analyze(&mut arena, &t, id, &mut order);
-            for &reason in cut.reasons.iter().rev() { hints.push(reason); }
-            stats.hints.push(hints);
-            order.decay();
-            stats.skipped += t.limits.len() - cut.jump - 1;
-            t.undo(cut.jump, &mut order);
-            let unit = cut.clause[0];
-            stats.proof.push(cut.clause.clone());
-            let reason = arena.add(cut.clause);
-            if f.vars >= 20 { arena.activity[reason] = 32; }
-            assert!(t.assign(unit, Some(reason)));
-            budget -= 1;
-            if budget == 0 {
-                stats.restarts += 1;
-                if !t.limits.is_empty() { t.undo(0, &mut order); }
-                stats.deleted += arena.reduce(&t, f.clauses.len());
-                budget = (policy.restart)(stats.restarts + 1);
-            }
+pub struct Answer {
+    pub model: Option<Vec<i32>>,
+    pub stats: Stats,
+}
+
+// Each lane owns all mutable search state. Initialization may already
+// produce a contradiction, including a full counting certificate.
+pub struct Search {
+    arena: Option<Arena>,
+    original: usize,
+    t: Trail,
+    order: Order,
+    pub stats: Stats,
+    budget: usize,
+    outcome: Option<bool>,
+}
+
+impl Search {
+    pub fn new(f: &Formula, seed: usize) -> Self {
+        let mut t = Trail::new(f.vars);
+        let mut order = Order::new(f.vars);
+        order.seed(seed);
+        let mut stats = Stats::new();
+        let arena = if let Some(cert) = crate::hall::certificate(f) {
+            stats.proof = cert.steps;
+            stats.hints = cert.hints;
+            None
         } else {
-            if let Some(lit) = order.choose(&t.values, policy) {
-                stats.decisions += 1;
-                t.decide(lit);
-            } else {
-                return Some(t.values);
-            }
+            Arena::new(f, &mut t)
+        };
+        let outcome = if arena.is_none() { Some(false) } else { None };
+        Search {
+            arena,
+            original: f.clauses.len(),
+            t,
+            order,
+            stats,
+            budget: 0,
+            outcome,
         }
+    }
+
+    // Resolve erased calls in the parent. A new interval is only
+    // requested at startup and after a restart.
+    pub fn prepare(&mut self, policy: &crate::restart::Solver) {
+        if self.budget == 0 {
+            self.budget = (policy.restart)(self.stats.restarts + 1);
+        }
+    }
+
+    fn conflict(&mut self, id: usize) {
+        self.stats.conflicts += 1;
+        let mut hints = Vec::new();
+        for &lit in crate::iter::level(&self.t, 0) {
+            hints.push(self.t.reason[crate::dimacs::var(lit)].unwrap());
+        }
+        if self.t.limits.is_empty() {
+            hints.push(id);
+            self.stats.hints.push(hints);
+            self.outcome = Some(false);
+            return;
+        }
+
+        let arena = self.arena.as_mut().unwrap();
+        let cut = analyze(arena, &self.t, id, &mut self.order);
+        for &reason in cut.reasons.iter().rev() { hints.push(reason); }
+        self.stats.hints.push(hints);
+        self.order.decay();
+        self.stats.skipped += self.t.limits.len() - cut.jump - 1;
+        self.t.undo(cut.jump, &mut self.order);
+        let unit = cut.clause[0];
+        self.stats.proof.push(cut.clause.clone());
+        let reason = arena.add(cut.clause);
+        if self.t.values.len() > 20 { arena.activity[reason] = 32; }
+        assert!(self.t.assign(unit, Some(reason)));
+
+        self.budget -= 1;
+        if self.budget == 0 {
+            self.stats.restarts += 1;
+            if !self.t.limits.is_empty() { self.t.undo(0, &mut self.order); }
+            self.stats.deleted += arena.reduce(&self.t, self.original);
+        }
+    }
+
+    pub fn step(&mut self, sign: i32) -> bool {
+        if self.outcome.is_some() { return true; }
+        let conflict = self.arena.as_mut().unwrap().propagate(&mut self.t);
+        if let Some(id) = conflict {
+            self.conflict(id);
+        } else if let Some(lit) = self.order.choose(&self.t.values, sign) {
+            self.stats.decisions += 1;
+            self.t.decide(lit);
+        } else {
+            self.outcome = Some(true);
+        }
+        self.outcome.is_some()
+    }
+
+    pub fn finish(mut self) -> Answer {
+        let model = if self.outcome.unwrap() {
+            Some(self.t.values)
+        } else {
+            // The counting certificate already includes its empty clause.
+            if self.arena.is_some() || self.stats.proof.is_empty() {
+                self.stats.proof.push(Vec::new());
+            }
+            None
+        };
+        Answer { model, stats: self.stats }
+    }
+}
+
+pub fn solve(f: &Formula, policy: &crate::restart::Solver) -> Answer {
+    let mut search = Search::new(f, 0);
+    loop {
+        search.prepare(policy);
+        if search.step((policy.decide)(1)) { return search.finish(); }
     }
 }

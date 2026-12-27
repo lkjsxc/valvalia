@@ -100,13 +100,27 @@ impl Order {
         self.heap.restore(&self.score, v);
     }
 
-    pub fn choose(&mut self, values: &[i32], solver: &crate::restart::Solver) -> Option<i32> {
+    pub fn choose(&mut self, values: &[i32], sign: i32) -> Option<i32> {
         while let Some(v) = self.heap.pop(&self.score) {
             if values[v] == 0 {
                 let saved = self.phase[v];
-                return Some(if saved == 0 { (solver.decide)(v as i32) } else { saved });
+                return Some(if saved == 0 { sign * v as i32 } else { saved });
             }
         }
         None
+    }
+}
+
+impl Order {
+    // Diversify initial tie order. Seed zero preserves the ordinary
+    // single solver ordering, keeping one bounded baseline in the race.
+    pub fn seed(&mut self, seed: usize) {
+        if seed == 0 { return; }
+        let mut x = seed;
+        for v in 1..self.score.len() {
+            x = (x * 48271) % 2147483647;
+            self.score[v] = x % 16;
+            self.heap.raise(&self.score, v);
+        }
     }
 }
