@@ -1,0 +1,42 @@
+// expect: value 0
+// witness: {}
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Level { High = 80, Higher, Low = 1, Next }
+
+#[repr(i8)]
+#[derive(PartialEq, PartialOrd)]
+enum Signed { Positive = 5, Bottom = -128, Above }
+
+#[repr(u8)]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Data { Upper(u8) = 200, Lower(u8) = 100 }
+
+const BASE: isize = 9;
+#[derive(PartialEq, PartialOrd)]
+enum Computed { A = BASE * 3, B = 2 - 3, C }
+
+#[repr(u128)]
+#[derive(PartialEq, PartialOrd)]
+enum Wide { A = 18446744073709551615, B, C = 1 }
+
+pub fn probe() -> i32 {
+    if !(Level::Next < Level::High && Level::High < Level::Higher) { return 1; }
+    if Level::Low.cmp(&Level::High) != Ordering::Less { return 2; }
+    if Level::High.max(Level::Low) != Level::High { return 3; }
+    if !(Signed::Bottom < Signed::Above && Signed::Above < Signed::Positive) { return 4; }
+    if !(Data::Lower(255) < Data::Upper(0)) { return 5; }
+    if Data::Upper(3).cmp(&Data::Upper(2)) != Ordering::Greater { return 6; }
+    let mut sorted = vec![Level::Higher, Level::Next, Level::Low, Level::High];
+    sorted.sort();
+    if sorted != vec![Level::Low, Level::Next, Level::High, Level::Higher] { return 7; }
+    let mut levels = BTreeSet::new();
+    levels.insert(Level::High);
+    levels.insert(Level::Next);
+    if *levels.first().unwrap() != Level::Next { return 8; }
+    if !(Computed::B < Computed::C && Computed::C < Computed::A) { return 9; }
+    if !(Wide::A < Wide::B && Wide::C < Wide::A) { return 10; }
+    0
+}

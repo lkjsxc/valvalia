@@ -769,10 +769,28 @@ impl Generated<'_, '_> {
         Ok(())
     }
 
-    fn enum_rank(&mut self, parameter: usize, variants: usize) -> usize {
-        let rank = self.index(0);
+    // Rank the numeric discriminants once. The two comparisons can then use
+    // usize even for signed or wide representations, without changing IR tags.
+    fn enum_ranks(&self, ty: usize) -> Result<Vec<usize>> {
+        let (repr, values) = self.compiler.enum_discriminants(ty, self.span)?;
+        let sign = if matches!(self.compiler.types[repr].kind, ir::TypeKind::Int { signed: true, .. }) {
+            1u64 << 63
+        } else { 0u64 };
+        let mut ordered = Vec::new();
+        let mut ranks = Vec::new();
+        for (index, value) in values.iter().enumerate() {
+            ordered.push((value.0 ^ sign, value.1, index));
+            ranks.push(index);
+        }
+        ordered.sort();
+        for (rank, entry) in ordered.iter().enumerate() { ranks[entry.2] = rank; }
+        Ok(ranks)
+    }
+
+    fn enum_rank(&mut self, parameter: usize, ranks: &[usize]) -> usize {
+        let rank = self.index(if ranks.is_empty() { 0 } else { ranks[0] });
         self.function.locals[rank].mutable = true;
-        for variant in 1..variants {
+        for variant in 1..ranks.len() {
             let condition = self.local(ir::BOOL);
             self.emit(ir::Op::TagTest {
                 dst: condition,
@@ -781,7 +799,7 @@ impl Generated<'_, '_> {
             });
             self.emit(ir::Op::If { condition });
             let entry = self.live.clone();
-            let value = self.index(variant);
+            let value = self.index(ranks[variant]);
             self.emit(ir::Op::Assign {
                 place: ir::Place::local(rank),
                 src: value,
@@ -823,8 +841,9 @@ impl Generated<'_, '_> {
                 self.finish_order(0);
             }
             ir::TypeKind::Enum { variants, .. } => {
-                let left = self.enum_rank(0, variants.len());
-                let right = self.enum_rank(1, variants.len());
+                let ranks = self.enum_ranks(ty)?;
+                let left = self.enum_rank(0, &ranks);
+                let right = self.enum_rank(1, &ranks);
                 for ordering in 0..2 {
                     let operation = if ordering == 0 { "<" } else { ">" };
                     let value = if ordering == 0 { -1 } else { 1 };
