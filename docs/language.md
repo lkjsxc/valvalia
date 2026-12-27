@@ -807,6 +807,8 @@ maximum endpoint does not overflow. Struct update evaluates explicit fields in
 written order, then its base once, transferring only the remaining fields.
 
 Integer/byte/character patterns accept inclusive, half-open and open literal ranges.
+[Float ranges](../tests/conformance/float_ranges/ranges.vva) are the same comparisons; they never
+match a NaN, so they never make a match exhaustive.
 Empty/reversed ranges reject. Exhaustiveness unions intervals over the concrete
 domain, including signed minima, u64::MAX and the Unicode surrogate gap; it never
 enumerates the domain. Runtime/named endpoints need ordinary guards instead.
