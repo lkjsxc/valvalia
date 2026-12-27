@@ -39,6 +39,13 @@ impl<T> Cell<T> {
     pub fn into_inner(self) -> T { __valvalia_cell_into_inner(self) }
 }
 impl<T: Copy> Cell<T> {
+    /// Rust needs no Copy here. Without it one payload would have to leave its
+    /// cell before the other could enter.
+    pub fn swap(&self, other: &Cell<T>) {
+        let value = self.get();
+        self.set(other.get());
+        other.set(value);
+    }
     pub fn get(&self) -> T { __valvalia_cell_get(self) }
     pub fn update<F: FnOnce(T) -> T>(&self, change: F) {
         let next = change(self.get());
@@ -110,6 +117,14 @@ impl<T> RefCell<T> {
         let mut guard = self.borrow_mut();
         let replacement = update(&mut *guard);
         crate::mem::replace(&mut *guard, replacement)
+    }
+}
+impl<T> RefCell<T> {
+    /// Both cells must be free, so swapping a cell with itself traps.
+    pub fn swap(&self, other: &RefCell<T>) {
+        let mut left = self.borrow_mut();
+        let mut right = other.borrow_mut();
+        crate::mem::swap(&mut *left, &mut *right);
     }
 }
 impl<T: Default> RefCell<T> {

@@ -1046,6 +1046,16 @@ impl<T, I: Iterator<Item = T>> PeekableState<I, T> {
             _ => None,
         }
     }
+    /// The same with exclusive access; `next` then gives the changed item.
+    pub fn peek_mut<'a>(&'a mut self) -> Option<&'a mut T> {
+        if self.peeked.is_none() {
+            self.peeked = Some(self.iterator.next());
+        }
+        match &mut self.peeked {
+            Some(Some(value)) => Some(value),
+            _ => None,
+        }
+    }
     /// Consume the next item only when it satisfies the predicate.
     pub fn next_if<F: FnOnce(&T) -> bool>(&mut self, predicate: F) -> Option<T> {
         let accept = match self.peek() {
@@ -1554,6 +1564,7 @@ impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Rev<I> {
 pub trait DoubleEndedIteratorExt<I: DoubleEndedIterator> {
     fn rev(self) -> Rev<I>;
     fn rfold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B;
+    fn try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R;
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item>;
     fn rposition<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> where I: ExactSizeIterator;
     fn nth_back(&mut self, index: usize) -> Option<I::Item>;
@@ -1566,6 +1577,17 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
         let mut accumulator = initial;
         while let Some(value) = iterator.next_back() { accumulator = function(accumulator, value); }
         accumulator
+    }
+    fn try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R {
+        let mut function = function;
+        let mut accumulator = initial;
+        while let Some(value) = self.next_back() {
+            match function(accumulator, value).branch() {
+                Result::Ok(next) => accumulator = next,
+                Result::Err(stopped) => return stopped,
+            }
+        }
+        R::from_output(accumulator)
     }
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item> {
         let mut predicate = predicate;

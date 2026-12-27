@@ -1,0 +1,4 @@
+// expect: trap R0004
+// witness: {}
+use std::collections::VecDeque;
+pub fn main(_world: World) { let mut queue = VecDeque::from([1]); let _tail = queue.split_off(2); }

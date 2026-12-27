@@ -1296,8 +1296,9 @@ They also share `split`, `split_inclusive`, `rsplit`, `rsplitn` and
 splits and `chunk_by` run from both ends, and the ones of a fixed size have a
 `len`. `chunks_mut`, `split_mut`, `split_inclusive_mut` and `chunk_by_mut` give
 `&mut [T]` groups as [Iterators](../tests/conformance/group_loops/iterator.vva),
-with the limits of [`iter_mut`](../tests/conformance/taken/); `chunks_mut` also has
-`rev` and `len`. A `for` directly over one borrows each group in place, so such
+with the limits of [`iter_mut`](../tests/conformance/taken/); `chunks_mut` and `rchunks_mut`
+also have `rev` and `len`. `chunks_exact_mut` has `len` and `into_remainder` but no `rev`
+([cases](../tests/conformance/group_loops/sized_groups.vva)). A `for` directly over one borrows each group in place, so such
 [loops nest](../tests/conformance/group_loops/loops.vva). Views of a
 slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
 not available: no IR operation changes a slice view into an array view.
@@ -1311,8 +1312,7 @@ the unstable names) moves elements by exchanging slots, so it needs no `Clone`
 ([cases](../tests/conformance/library_slice5/slice_permute_owners.vva)).
 `copy_within` (for `T: Copy`, with overlap), `clone_from_slice` and `swap_with_slice`
 work on Vec, arrays and subslices and panic on the lengths and ranges that Rust
-rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). `chunks_exact_mut` remains
-unavailable. Fixed arrays offer
+rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). Fixed arrays offer
 `contains` and `iter` through their whole-array slice.
 [Cases](../tests/conformance/library_slice2/).
 
@@ -3126,7 +3126,7 @@ satisfy a Send requirement.
 | Payloads | Any sized owned value, including Vec, String, Box and nominal types with destructors. Each owned payload is moved out or destroyed once, including custom cleanup during replacement and cell destruction. | A cell cannot store a view, including `Cell<&T>` and a guard: `E_BORROW`. Store an owned value or an owner index. |
 | Guards in storage | Locals, parameters, results and view aggregates. | Guards are views, so `Vec<Ref<T>>` and `Box<RefMut<T>>` refuse with `E_BORROW`. Keep each guard in a local. |
 | Tail expressions | A temporary guard in a block's tail expression is released before the block's locals, so `cell.borrow().len()` may end a function that owns `cell`. | Rust 2021 refuses that form (E0597); bind the value to a local first for a program both accept. |
-| Other cell forms | None. | `get_mut`, `swap`, `Ref::map`, `Ref::clone` and `Ref::leak` are not implemented. `UnsafeCell`, `OnceCell`, `LazyCell` and interior-mutable statics keep `E_CAPABILITY` or the static refusal. Unsized payloads refuse. |
+| Other cell forms | None. | `swap` exchanges two RefCells, or two Cells of a Copy type ([case](../tests/conformance/cells/swapped.vva)). `Cell::swap` without Copy, `get_mut`, `Cell::from_mut`, `Ref::map`, `Ref::clone` and `Ref::leak` are not implemented. `UnsafeCell`, `OnceCell`, `LazyCell` and interior-mutable statics keep `E_CAPABILITY` or the static refusal. Unsized payloads refuse. |
 
 Cases: [cells](../tests/conformance/cells/cell_values.vva),
 [aliasing writes](../tests/conformance/cells/cell_shared_alias.vva),

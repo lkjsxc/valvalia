@@ -96,6 +96,7 @@ impl Builder<'_, '_> {
     fn group_cursor(&self, ty: usize) -> bool {
         let Some(declaration) = self.compiler.nominal_declaration(ty) else { return false; };
         matches!(self.compiler.source.declarations[declaration].name.as_str(), "$std::sequence::ChunksMut"
+            | "$std::sequence::ChunksExactMut" | "$std::sequence::RChunksMut"
             | "$std::sequence::SplitMut" | "$std::sequence::SplitInclusiveMut" | "$std::sequence::ChunkByMut")
     }
 
