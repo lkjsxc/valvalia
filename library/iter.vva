@@ -1196,7 +1196,11 @@ impl<I: Iterator> Iterator for StepBy<I> {
     }
 }
 
+/// True exactly for a FusedIterator, whose instance the compiler supplies.
+fn __valvalia_fused<I>() -> bool { false }
+
 /// End for good at the first None. The source is then dropped, not asked again.
+/// A FusedIterator promises that end itself: as in Rust, it stays and is asked.
 #[derive(Clone)]
 pub struct Fuse<I> {
     iterator: Option<I>,
@@ -1207,6 +1211,7 @@ impl<I: Iterator> Iterator for Fuse<I> {
     fn next(&mut self) -> Option<I::Item> {
         if let Some(iterator) = &mut self.iterator {
             if let Some(value) = iterator.next() { return Some(value); }
+            if __valvalia_fused::<I>() { return None; }
         }
         self.iterator = None;
         None
@@ -1912,6 +1917,7 @@ impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Fuse<I> {
     fn next_back(&mut self) -> Option<I::Item> {
         if let Some(iterator) = &mut self.iterator {
             if let Some(value) = iterator.next_back() { return Some(value); }
+            if __valvalia_fused::<I>() { return None; }
         }
         self.iterator = None;
         None
@@ -1920,7 +1926,7 @@ impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Fuse<I> {
         let mut passed = 0usize;
         if let Some(iterator) = &mut self.iterator {
             passed = iterator.__valvalia_advance_back(count);
-            if passed == count { return passed; }
+            if passed == count || __valvalia_fused::<I>() { return passed; }
         }
         self.iterator = None;
         passed
@@ -1931,7 +1937,8 @@ impl<I: ExactSizeIterator> ExactSizeIterator for Fuse<I> {
 }
 
 /// After the first None, every subsequent call to next returns None.
-/// An ordinary Iterator may resume. Fuse remembers the end for any source.
+/// An ordinary Iterator may resume. Fuse remembers the end for such a source and
+/// passes a FusedIterator through.
 pub trait FusedIterator: Iterator {}
 
 impl<I: Iterator> FusedIterator for Fuse<I> {}

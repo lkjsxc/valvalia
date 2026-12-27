@@ -1902,7 +1902,11 @@ impl Compiler<'_> {
     }
     #[allow(clippy::mem_replace_with_default)]
     fn compile_function_body(&mut self, index: usize, instance: &Instance) -> Result<ir::Function> {
-        if let Some(function) = self.library_primitive(index, instance) {
+        let primitive = match self.fused_answer(index, instance) {
+            Some(function) => Some(function),
+            None => self.library_primitive(index, instance),
+        };
+        if let Some(function) = primitive {
             container_replay::record_primitive(&mut self.container_evidence, index, instance.source);
             return Ok(function);
         }

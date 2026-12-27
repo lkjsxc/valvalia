@@ -1,0 +1,42 @@
+// expect: value 42
+// witness: {}
+// `fuse` keeps a FusedIterator and asks it again after its None, from both ends. It
+// drops any other source at its first None.
+use std::cell::Cell;
+use std::iter::FusedIterator;
+
+struct Blink<'a> { asked: &'a Cell<usize>, gone: &'a Cell<usize> }
+impl<'a> Iterator for Blink<'a> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.asked.set(self.asked.get() + 1);
+        if self.asked.get() % 2 == 0 { None } else { Some(self.asked.get()) }
+    }
+}
+impl<'a> DoubleEndedIterator for Blink<'a> { fn next_back(&mut self) -> Option<usize> { self.next() } }
+impl<'a> Drop for Blink<'a> { fn drop(&mut self) { self.gone.set(self.gone.get() + 1); } }
+
+struct Sure<'a>(Blink<'a>);
+impl<'a> Iterator for Sure<'a> { type Item = usize; fn next(&mut self) -> Option<usize> { self.0.next() } }
+impl<'a> DoubleEndedIterator for Sure<'a> { fn next_back(&mut self) -> Option<usize> { self.0.next_back() } }
+impl<'a> FusedIterator for Sure<'a> {}
+
+fn four<I: DoubleEndedIterator<Item = usize>>(source: I) -> usize {
+    let mut fused = source.fuse();
+    let front = fused.next().unwrap_or(0) * 10 + fused.next().unwrap_or(0);
+    front * 100 + fused.next_back().unwrap_or(0) * 10 + fused.next().unwrap_or(0)
+}
+
+pub fn probe() -> usize {
+    let (asked, gone) = (Cell::new(0usize), Cell::new(0usize));
+    assert!(four(Sure(Blink { asked: &asked, gone: &gone })) == 1030);
+    assert!(asked.get() == 4 && gone.get() == 1);
+    asked.set(0);
+    let mut plain = Blink { asked: &asked, gone: &gone }.fuse();
+    assert!(plain.next() == Some(1) && plain.next().is_none());
+    assert!(gone.get() == 2 && plain.next_back().is_none() && asked.get() == 2);
+    let mut text = "ab".chars();
+    { let mut pairs = text.by_ref().zip(std::iter::empty::<u8>()).fuse(); pairs.next(); pairs.next(); }
+    assert!(text.next().is_none());
+    42
+}
