@@ -1,0 +1,7 @@
+mod window;
+use window::Window;
+pub fn main() {
+    let Some(mut item) = Window::checked(1, 6, 2, 5) else { panic!("range"); };
+    assert!(item.at(2).is_none());
+    assert!(item.at(1).is_some());
+}

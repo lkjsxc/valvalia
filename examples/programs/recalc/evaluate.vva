@@ -71,6 +71,13 @@ fn fold<R: Reader<Value>>(source: &R, kind: Aggregate, rect: Rect) -> Value {
 
 #[authority()]
 pub fn run<R: Reader<Value>, C: Clamp>(source: &R, expr: &Expression, functions: &C, active: &mut Vec<Op>) -> Value {
+    walk(source, expr, functions, active, None)
+}
+
+/// Record the actual needles of executed lookup instructions only.
+#[authority()]
+pub fn walk<R: Reader<Value>, C: Clamp>(source: &R, expr: &Expression, functions: &C,
+    active: &mut Vec<Op>, mut searches: Option<&mut Vec<(i64, Rect)>>) -> Value {
     let mut stack: Vec<Value> = Vec::new();
     let mut cursor = 0usize;
     while cursor < expr.code.len() {
@@ -99,7 +106,13 @@ pub fn run<R: Reader<Value>, C: Clamp>(source: &R, expr: &Expression, functions:
         if matches!(op, Op::Read(_) | Op::Fold(_, _) | Op::Lookup(_, _)) { active.push(op); }
         let result = match op {
             Op::Choose(_, _) | Op::Skip(_) | Op::Recover(_) => unreachable!(),
-            Op::Lookup(rect, policy) => crate::index::lookup(source, stack.pop().unwrap(), rect, policy),
+            Op::Lookup(rect, policy) => {
+                let key = stack.pop().unwrap();
+                if let Value::Number(n) = key {
+                    if let Some(log) = &mut searches { log.push((n, rect)); }
+                }
+                crate::index::lookup(source, key, rect, policy)
+            }
             Op::BrokenLookup => {
                 stack.pop();
                 Value::Reference

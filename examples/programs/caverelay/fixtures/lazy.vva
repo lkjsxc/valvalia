@@ -1,0 +1,61 @@
+mod adapter;
+mod frame;
+mod finish;
+mod ranked;
+use finish::Finish;
+
+impl adapter::Record for Finish {
+    fn slot(&self) -> usize { self.slot }
+    fn render(&self) -> String {
+        let (d, t, e) = self.score;
+        format!(" {}:{}:{}:{}", self.slot, d, t, e)
+    }
+}
+
+fn page<I: Iterator<Item = Result<String, adapter::Failure>>>(
+    rows: &mut I, count: usize, out: &mut Stdout,
+) {
+    for _ in 0..count {
+        match rows.next() {
+            Some(Ok(line)) => out.write(format!("{}\n", line).as_bytes()),
+            Some(Err(e)) => out.write(format!("error {}\n", e.league).as_bytes()),
+            None => break,
+        }
+    }
+    out.write(b".\n");
+}
+
+fn report(rows: Vec<Finish>, out: &mut Stdout) {
+    let mut sorted = Vec::new();
+    for league in 1..=2 {
+        let mut entries = Vec::new();
+        for row in &rows {
+            if row.league == league { entries.push(*row); }
+        }
+        let table = ranked::group(entries);
+        for (rank, ordinal) in table.page(0, 32) {
+            sorted.push((rank, table.rows[ordinal]));
+        }
+    }
+    let mut feed = adapter::windows(sorted);
+    page(&mut feed, 4, out);
+    page(&mut feed, 8, out);
+    page(&mut feed, 1, out);
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = input.read(&mut buf).unwrap();
+        if n == 0 { break; }
+        assert!(data.len() + n <= 4096);
+        data.extend_from_slice(&buf[..n]);
+    }
+    let mut rows = Vec::new();
+    for line in std::str::from_utf8(&data).unwrap().lines() {
+        let f: Vec<usize> = line.split_whitespace().map(|x| x.parse::<usize>().unwrap()).collect();
+        rows.push(Finish { league: f[0], slot: f[1], score: (f[2], f[3], f[4]) });
+    }
+    report(rows, &mut out);
+}

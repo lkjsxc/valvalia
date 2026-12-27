@@ -4,14 +4,14 @@ use crate::error::{Fault, at};
 use crate::objects::Entry;
 use crate::{edit, path, wire, objects};
 
-fn text(bytes: &[u8]) -> Result<(), Fault> {
+pub fn text(bytes: &[u8]) -> Result<(), Fault> {
     if bytes.contains(&0u8) || String::from_utf8(bytes.to_vec()).is_err() {
         return Err(at("binary", 0));
     }
     Ok(())
 }
 
-fn split(bytes: &[u8]) -> Vec<&[u8]> {
+pub fn split(bytes: &[u8]) -> Vec<&[u8]> {
     let mut rows = Vec::new();
     let mut start = 0usize;
     for i in 0..bytes.len() {
@@ -33,7 +33,7 @@ fn body<'a>(files: &'a [Entry], name: &str) -> Result<&'a [u8], Fault> {
 
 const MARKER: &[u8] = b"\\ No newline at end of file\n";
 
-fn emit(out: &mut Vec<u8>, side: u8, rows: &[&[u8]]) {
+pub fn emit(out: &mut Vec<u8>, side: u8, rows: &[&[u8]]) {
     for &line in rows {
         out.push(side);
         out.extend_from_slice(line);
@@ -77,7 +77,7 @@ fn coordinate(raw: &str, sign: u8, site: usize) -> Result<(usize, usize), Fault>
     Ok((n - 1, count))
 }
 
-fn header(data: &[u8], pos: &mut usize) -> Result<String, Fault> {
+pub fn header(data: &[u8], pos: &mut usize) -> Result<String, Fault> {
     let row = wire::fields(data, pos)?;
     if row.len() != 4 || row[0] != "diff" || row[1] != "--git" || !row[2].starts_with("a/") {
         return Err(at("metadata", 0));
@@ -86,9 +86,14 @@ fn header(data: &[u8], pos: &mut usize) -> Result<String, Fault> {
     if !path::valid(&name) || row[3] != format!("b/{name}") {
         return Err(at("path", 0));
     }
+    Ok(name)
+}
+
+pub fn metadata(data: &[u8], pos: &mut usize, existing: bool) -> Result<(), Fault> {
     if data[*pos..].starts_with(b"index ") {
         let index = wire::fields(data, pos)?;
-        if index.len() != 3 || index[2] != "100644" {
+        if (existing && (index.len() != 3 || index[2] != "100644"))
+            || (!existing && index.len() != 2) {
             return Err(at("metadata", *pos));
         }
         let ids: Vec<&str> = index[1].split("..").collect();
@@ -99,6 +104,12 @@ fn header(data: &[u8], pos: &mut usize) -> Result<String, Fault> {
             }
         }
     }
+    Ok(())
+}
+
+fn existing(data: &[u8], pos: &mut usize) -> Result<String, Fault> {
+    let name = header(data, pos)?;
+    metadata(data, pos, true)?;
     let prefix = format!("--- a/{name}\n+++ b/{name}\n");
     if !data[*pos..].starts_with(prefix.as_bytes()) { return Err(at("metadata", *pos)); }
     *pos += prefix.len();
@@ -175,9 +186,15 @@ fn hunk(lines: &[&[u8]], pos: &mut usize, source: &[&[u8]], cursor: &mut Cursor)
 pub fn parse(files: &[Entry], data: &[u8]) -> Result<Vec<edit::Edit>, Fault> {
     text(data)?;
     let mut offset = 0usize;
-    let name = header(data, &mut offset)?;
+    let name = existing(data, &mut offset)?;
     let old = body(files, &name)?;
     text(old)?;
+    let after = transform(old, data, offset)?;
+    Ok(vec![edit::Edit { kind: edit::SPLICE, path: name, dest: String::new(),
+        offset: 0, before: old.to_vec(), after }])
+}
+
+pub fn transform(old: &[u8], data: &[u8], offset: usize) -> Result<Vec<u8>, Fault> {
     if offset == data.len() || !data.ends_with(b"\n") { return Err(at("hunk", 0)); }
     let remainder = &data[offset..];
     let (lines, source) = par { split(remainder), split(old) };
@@ -195,6 +212,5 @@ pub fn parse(files: &[Entry], data: &[u8]) -> Result<Vec<edit::Edit>, Fault> {
         cursor.old += 1;
     }
     if cursor.bytes.as_slice() == old { return Err(at("unchanged", 0)); }
-    Ok(vec![edit::Edit { kind: edit::SPLICE, path: name, dest: String::new(),
-        offset: 0, before: old.to_vec(), after: cursor.bytes }])
+    Ok(cursor.bytes)
 }

@@ -1,0 +1,63 @@
+// A reviewer supplies the pairing. Equal bytes alone establish no identity.
+// Check both endpoints in the original trees before factoring out moves.
+use crate::error::{Fault, at};
+use crate::objects::{Entry, find, same};
+use crate::revision::{History, Table};
+use crate::{edit, export, groups, inverse, validate, wire};
+
+fn others(files: &[Entry], omitted: &[String]) -> Vec<Entry> {
+    let mut rest = Vec::new();
+    for row in files {
+        if !omitted.contains(&row.name) { rest.push(row.clone()); }
+    }
+    rest
+}
+
+pub fn review(history: &History, head: &[String], body: &[u8]) -> Result<Vec<u8>, Fault> {
+    if head.len() != 4 { return Err(at("moves", 0)); }
+    let a = wire::number(&head[1], history.revisions.len() - 1, 0)?;
+    let b = wire::number(&head[2], history.revisions.len() - 1, 0)?;
+    let n = wire::number(&head[3], 32, 0)?;
+    if n == 0 { return Err(at("moves", 0)); }
+    let old = Table { files: &history.revisions[a].files };
+    let new = Table { files: &history.revisions[b].files };
+    let mut from = Vec::new();
+    let mut to = Vec::new();
+    let mut edits = Vec::new();
+    let mut pos = 0usize;
+    for i in 0..n {
+        let pair = wire::fields(body, &mut pos)?;
+        if pair.len() != 2 || from.contains(&pair[0]) || to.contains(&pair[1])
+            || find(&new, &pair[0]).is_some() || find(&old, &pair[1]).is_some() {
+            return Err(at("pair", i));
+        }
+        let source = match find(&old, &pair[0]) {
+            Some(row) => row,
+            None => return Err(at("pair", i)),
+        };
+        let dest = match find(&new, &pair[1]) {
+            Some(row) => row,
+            None => return Err(at("pair", i)),
+        };
+        if source.data.as_slice() != dest.data.as_slice() { return Err(at("content", i)); }
+        from.push(source.name.clone());
+        to.push(dest.name.clone());
+        edits.push(edit::Edit { kind: edit::RENAME, path: source.name.clone(),
+            dest: dest.name.clone(), offset: 0, before: source.data.as_slice().to_vec(),
+            after: Vec::new() });
+    }
+    if pos != body.len() { return Err(at("tail", pos)); }
+    let rest = groups::difference(&others(old.files, &from), &others(new.files, &to))?;
+    for change in rest { edits.push(change); }
+    let forward = edit::encode(&edits);
+    let applied = validate::apply(old.files, &edit::parse(&forward, 0)?)?;
+    if !same(&applied.files, new.files) { return Err(at("moves", n)); }
+    let undo = edit::encode(&inverse::checked(old.files, &applied, &edits)?);
+    let mut out = format!("patch {}\n", forward.len()).into_bytes();
+    out.extend_from_slice(&forward);
+    out.extend_from_slice(format!("inverse {}\n", undo.len()).as_bytes());
+    out.extend_from_slice(&undo);
+    out.extend_from_slice(&export::listing(&old, true));
+    out.extend_from_slice(&export::listing(&new, true));
+    Ok(out)
+}

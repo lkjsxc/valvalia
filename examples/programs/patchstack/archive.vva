@@ -52,7 +52,8 @@ pub fn extract(store: &mut Directory, dest: &mut Directory, data: &[u8])
     -> Result<Vec<u8>, Fault> {
     let mut pos = 0usize;
     let words = wire::fields(data, &mut pos)?;
-    if words.len() != 2 || words[0] != "materialize" || pos != data.len() {
+    let reviewed = words.len() == 3 && words[0] == "reviewed" && pos + 32 == data.len();
+    if !reviewed && (words.len() != 2 || words[0] != "materialize" || pos != data.len()) {
         return Err(at("command", 0));
     }
     let held = lock::acquire(store)?;
@@ -61,7 +62,16 @@ pub fn extract(store: &mut Directory, dest: &mut Directory, data: &[u8])
         None => return Err(at("missing", 0)),
     };
     let (history, _) = content::reopen(store, &bytes)?;
-    let id = wire::number(&words[1], history.revisions.len() - 1, 0)?;
+    let id = if reviewed {
+        let tip = crate::branches::tip(&history, &words[1])?;
+        if wire::number(&words[2], 79, 0)? != tip { return Err(at("stale", tip)); }
+        if &data[pos..] != crate::branches::lease(&history, &words[1], tip).as_slice() {
+            return Err(at("review-token", tip));
+        }
+        tip
+    } else {
+        wire::number(&words[1], history.revisions.len() - 1, 0)?
+    };
     drop(held);
     publish(dest, &history.revisions[id].files)
 }

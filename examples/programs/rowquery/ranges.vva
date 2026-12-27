@@ -1,0 +1,86 @@
+//! Evaluate rank and SUM on a frozen, already ordered export.
+//! Only scalar positions and read-only references enter the workers.
+mod error;
+mod source;
+mod table;
+mod csv;
+mod value;
+mod load;
+mod workbook;
+mod span;
+
+use table::Table;
+use value::{INT, NULL};
+
+struct Index {
+    start: Vec<usize>,
+    peer: Vec<usize>,
+}
+
+fn index(t: &Table) -> Option<Index> {
+    if t.columns.len() != 3 { return None; }
+    for col in &t.columns { if col.kind != INT { return None; } }
+    let mut start = Vec::new();
+    let mut peer = Vec::new();
+    let mut base = 0usize;
+    let mut tie = 0usize;
+    for i in 0..t.rows.len() {
+        if i > 0 {
+            let group = value::compare(&t.rows[i-1][0], &t.rows[i][0]);
+            let order = value::compare(&t.rows[i-1][1], &t.rows[i][1]);
+            if group > 0 || (group == 0 && order > 0) { return None; }
+            if group != 0 { base = i; }
+            if group != 0 || order != 0 { tie = i; }
+        }
+        start.push(base);
+        peer.push(tie);
+    }
+    Some(Index { start, peer })
+}
+
+#[derive(Clone)]
+struct Answer { rank: usize, sum: Option<i64> }
+
+fn fill(t: &Table, ix: &Index, base: usize, out: &mut [Answer]) -> usize {
+    for j in 0..out.len() {
+        let i = base + j;
+        let first = ix.start[i].max(i.saturating_sub(63));
+        let mut sum: Option<i64> = None;
+        let width = span::count(first, i+1);
+        for p in first..first+width {
+            let v = &t.rows[p][2];
+            if v.kind != NULL {
+                let Some(n) = sum.unwrap_or(0).checked_add(v.number) else { return i; };
+                sum = Some(n);
+            }
+        }
+        out[j] = Answer { rank: ix.peer[i] - ix.start[i] + 1, sum };
+    }
+    t.rows.len()
+}
+
+fn calculate(t: &Table, ix: &Index, rows: &mut [Answer]) -> usize {
+    let cut = rows.len() / 2;
+    let (left, right) = rows.split_at_mut(cut);
+    let (a, b) = par { fill(t, ix, 0, left), fill(t, ix, cut, right) };
+    a.min(b)
+}
+
+pub fn main(mut tables: ReadDirectory, mut out: Stdout, threads: Threads) {
+    let Ok(data) = load::contents(&mut tables, true) else { out.write(b"!input\n"); return; };
+    if data.len() != 1 { out.write(b"!table\n"); return; }
+    let t = &data[0];
+    let Some(ix) = index(t) else { out.write(b"!order\n"); return; };
+    let mut rows = vec![Answer { rank: 0, sum: None }; t.rows.len()];
+    let bad = threads.run(|| calculate(t, &ix, &mut rows));
+    if bad < rows.len() {
+        out.write(format!("!overflow {}\n", bad).as_bytes());
+        return;
+    }
+    for row in rows {
+        match row.sum {
+            Some(n) => out.write(format!("{} {}\n", row.rank, n).as_bytes()),
+            None => out.write(format!("{} NULL\n", row.rank).as_bytes()),
+        }
+    }
+}

@@ -1,0 +1,24 @@
+use crate::budget::{Budget, Measured};
+
+struct Full { used: usize, amount: usize }
+pub struct Failure { pub before: usize, pub requested: usize }
+impl From<Full> for Failure {
+    fn from(e: Full) -> Failure { Failure { before: e.used, requested: e.amount } }
+}
+
+fn reserve<T: Measured<Unit = usize>>(budget: &mut Budget<T>, item: T) -> Result<usize, Full> {
+    let amount: T::Unit = item.measure();
+    if !budget.reserve(item) { return Err(Full { used: budget.used(), amount }); }
+    Ok(budget.used())
+}
+
+fn next_charge<T: Measured<Unit = usize>>(budget: &mut Budget<T>, item: T) -> Result<usize, Failure> {
+    let used = reserve(budget, item)?;
+    Ok(used)
+}
+
+pub fn stream<T: Measured<Unit = usize>>(items: Vec<T>, limit: usize)
+    -> impl Iterator<Item = Result<usize, Failure>> {
+    let mut budget = Budget::<T>::new(limit);
+    items.into_iter().map(move |item| next_charge(&mut budget, item))
+}

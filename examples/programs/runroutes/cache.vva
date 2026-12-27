@@ -11,11 +11,17 @@ struct Object {
     bytes: Vec<u8>,
 }
 
+enum Phase {
+    Lookup,
+    Fill,
+    Verify,
+}
+
 struct Pending {
     object: Object,
     job: Job,
     deadline: usize,
-    filling: bool,
+    phase: Phase,
 }
 
 pub struct Cache {
@@ -31,6 +37,7 @@ pub struct Cache {
     failed: usize,
     bypass: usize,
     cancelled: usize,
+    abandoned: usize,
 }
 
 pub fn open(peer: Connector, clock: Clock) -> Cache {
@@ -46,6 +53,7 @@ pub fn open(peer: Connector, clock: Clock) -> Cache {
         failed: 0usize,
         bypass: 0usize,
         cancelled: 0usize,
+        abandoned: 0usize,
     }
 }
 
@@ -75,7 +83,7 @@ impl Cache {
         let deadline = self.clock.nanoseconds()?.saturating_add(TIMEOUT);
         let job = resp::start(key, None, deadline)?;
         let object = Object { key: key.to_string(), generation, bytes: bytes.to_vec() };
-        self.pending.push(Pending { object, job, deadline, filling: false });
+        self.pending.push(Pending { object, job, deadline, phase: Phase::Lookup });
         Ok(())
     }
 
@@ -97,7 +105,13 @@ impl Cache {
         bytes
     }
 
+    pub fn abandoned_fills(&self) -> usize { self.abandoned }
+
     pub fn invalidate(&mut self) {
+        // A remote SET may still commit. This counts discarded local work.
+        for item in &self.pending {
+            if matches!(item.phase, Phase::Fill) { self.abandoned = self.abandoned.saturating_add(1usize); }
+        }
         self.cancelled = self.cancelled.saturating_add(self.pending.len());
         self.pending.clear();
         self.verified = None;
@@ -108,13 +122,19 @@ impl Cache {
             None => self.pending.push(item),
             Some(Reply::Null) => {
                 self.misses = self.misses.saturating_add(1usize);
-                if item.filling { return Err(71i64); }
+                if !matches!(item.phase, Phase::Lookup) { return Err(71i64); }
                 item.job = resp::start(&item.object.key, Some(&item.object.bytes), item.deadline)?;
-                item.filling = true;
+                item.phase = Phase::Fill;
                 self.pending.push(item);
+            }
+            // Capacity is a normal refusal. Keep the authoritative bytes
+            // and let later GETs find records that already fit.
+            Some(Reply::Full) => {
+                self.bypass = self.bypass.saturating_add(1usize);
             }
             Some(Reply::Stored) => {
                 self.fills = self.fills.saturating_add(1usize);
+                item.phase = Phase::Verify;
                 // Read back the stored record on a fresh connection.
                 item.job = resp::start(&item.object.key, None, item.deadline)?;
                 self.pending.push(item);

@@ -1,0 +1,52 @@
+use crate::chunks::Store;
+use crate::errors::Fault;
+use crate::hunks::{self, Review};
+use crate::protocol::number;
+use crate::views::{Reader, Span};
+use crate::workspace::{Document, Space};
+
+fn pieces(doc: &Document, id: usize) -> Result<Vec<Span>, Fault> {
+    let h = &doc.history;
+    if !h.live(id) { return Err(Fault { reason: "revision", at: id }); }
+    let index = &h.roots[h.at(id).root];
+    Ok(index.spans(0, index.total.bytes))
+}
+
+fn snapshot(store: &Store, runs: &[Span]) -> hunks::Text {
+    let mut data = Vec::new();
+    for run in runs { data.extend_from_slice(store.lend(*run)); }
+    hunks::rows(data)
+}
+
+#[authority()]
+fn fill(store: &Store, original: &[Span], target: &[Span], slot: &mut [Option<Review>]) -> Result<(), Fault> {
+    slot[0] = Some(hunks::compare(snapshot(store, original), snapshot(store, target))?);
+    Ok(())
+}
+
+fn compare(store: &Store, base: &[Span], a: &[Span], b: &[Span]) -> Result<String, Fault> {
+    let mut results: Vec<Option<Review>> = vec![None, None];
+    let (left, right) = results.split_at_mut(1);
+    let (x, y) = par { fill(store, base, a, left), fill(store, base, b, right) };
+    x?;
+    y?;
+    let Some(first) = &results[0] else { panic!("missing left"); };
+    let Some(second) = &results[1] else { panic!("missing right"); };
+    let mut conflicts = 0;
+    for p in &first.changes {
+        for q in &second.changes {
+            if crate::merge::overlap(*p, *q) && (p.a != q.a || p.b != q.b ||
+                first.new.slice(p.x, p.y) != second.new.slice(q.x, q.y)) { conflicts += 1; }
+        }
+    }
+    Ok(format!("{} / {} / {conflicts}", first.describe(), second.describe()))
+}
+
+pub fn inspect(space: &Space, w: &[&str]) -> Result<String, Fault> {
+    let slot = space.slot(number(w, 1)?, number(w, 2)?)?;
+    let doc = &space.docs[slot];
+    let base = pieces(doc, doc.history.current)?;
+    let a = pieces(doc, number(w, 3)?)?;
+    let b = pieces(doc, number(w, 4)?)?;
+    compare(&doc.store, &base, &a, &b)
+}

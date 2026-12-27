@@ -1,0 +1,5 @@
+mod credit;
+pub fn main() {
+    let remaining = credit::outstanding(1, 1);
+    assert_eq!(remaining, 0);
+}

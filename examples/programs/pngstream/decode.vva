@@ -10,17 +10,21 @@ pub struct Image {
 
 fn unpack<'a, S: Source<'a, u8>>(source: &S, listing: bool) -> Result<Image, Error> {
     let index = chunks::read(source)?;
+    from_index(&index, listing)
+}
+
+pub fn from_index(index: &chunks::Index, listing: bool) -> Result<Image, Error> {
     let header = index.join(order::HEADER);
     let source_layout = fields::header(&header)?;
     let plan = passes::plan(source_layout, header[12] == 1)?;
-    let palette = palette::read(&index, source_layout)?;
-    let key = crate::samples::key(&index, source_layout)?;
+    let palette = palette::read(index, source_layout)?;
+    let key = crate::samples::key(index, source_layout)?;
     let target = crate::samples::target(source_layout, !key.is_empty())?;
     let stream = index.join(order::DATA);
     let filtered = zlib::expand(&stream, plan.length)?;
     let rows = scanlines::restore(&plan, &filtered)?;
     let report = if listing {
-        inspect::report(&index, &plan, stream.len(), &rows)
+        inspect::report(index, &plan, stream.len(), &rows)
     } else {
         Vec::new()
     };

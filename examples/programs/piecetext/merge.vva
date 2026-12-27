@@ -1,0 +1,93 @@
+use crate::edits::Edit;
+use crate::errors::{syntax, Fault};
+use crate::hunks::{Hunk, Review};
+use crate::protocol::number;
+use crate::stage;
+use crate::workspace::Document;
+
+// Reject or select a preferred head for overlapping changes. Resolve
+// priorities once for the pair, so a longer hunk has one consistent owner.
+pub struct Merger {
+    prefer: Box<dyn Fn(usize) -> Option<bool>>,
+}
+
+fn resolver(choice: String) -> Box<dyn Fn(usize) -> Option<bool>> {
+    Box::new(move |_line| {
+        if choice == "stop" { return None; }
+        Some(choice == "right")
+    })
+}
+
+fn policy(choice: String, at: usize) -> Result<Merger, Fault> {
+    if choice != "stop" && choice != "left" && choice != "right" { return Err(syntax(at)); }
+    Ok(Merger { prefer: resolver(choice) })
+}
+
+pub fn set(doc: &mut Document, choice: &str) -> Result<String, Fault> {
+    doc.resolver = Some(policy(choice.to_string(), 3)?);
+    Ok(choice.to_string())
+}
+
+pub fn overlap(a: Hunk, b: Hunk) -> bool {
+    a.a == b.a || (a.a < b.b && b.a < a.b)
+}
+
+fn same(a: Hunk, left: &Review, b: Hunk, right: &Review) -> bool {
+    a.a == b.a && a.b == b.b && left.new.slice(a.x, a.y) == right.new.slice(b.x, b.y)
+}
+
+fn edit(plan: &Review, h: Hunk) -> Edit {
+    Edit {
+        start: plan.old.offsets[h.a],
+        end: plan.old.offsets[h.b],
+        data: plan.new.slice(h.x, h.y).to_vec(),
+    }
+}
+
+fn combine(first: &Review, other: &Review) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    for h in &first.changes { edits.push(edit(first, *h)); }
+    for h in &other.changes {
+        if !first.changes.iter().any(|k| overlap(*h, *k)) { edits.push(edit(other, *h)); }
+    }
+    edits.sort_by_key(|e| e.start);
+    edits
+}
+
+impl Merger {
+    fn resolve(&self, left: &Review, right: &Review) -> Result<Vec<Edit>, Fault> {
+        for a in &left.changes {
+            for b in &right.changes {
+                if overlap(*a, *b) && !same(*a, left, *b, right) {
+                    let line = a.a.max(b.a);
+                    let Some(take_right) = (self.prefer)(line) else {
+                        return Err(Fault { reason: "conflict", at: line });
+                    };
+                    if take_right { return Ok(combine(right, left)); }
+                    return Ok(combine(left, right));
+                }
+            }
+        }
+        Ok(combine(left, right))
+    }
+}
+
+fn branch(doc: &Document, base: usize, id: usize) -> Result<Review, Fault> {
+    let h = &doc.history;
+    if !h.live(id) { return Err(Fault { reason: "revision", at: id }); }
+    let mut cursor = id;
+    while cursor > base { cursor = h.at(cursor).parent; }
+    if cursor != base { return Err(Fault { reason: "branch", at: id }); }
+    stage::between(doc, base, id)
+}
+
+pub fn execute(doc: &mut Document, w: &[&str]) -> Result<String, Fault> {
+    let base = number(w, 3)?;
+    let left = branch(doc, base, number(w, 4)?)?;
+    let right = branch(doc, base, number(w, 5)?)?;
+    let edits = if w.len() == 6 {
+        let Some(merger) = &doc.resolver else { return Err(syntax(6)); };
+        merger.resolve(&left, &right)?
+    } else { policy(w[6].to_string(), 6)?.resolve(&left, &right)? };
+    stage::apply(doc, edits)
+}

@@ -1,3 +1,13 @@
+mod charge;
+mod ranked;
+mod transfer;
+mod bracket;
+mod archive;
+mod exchange;
+mod segments;
+mod paired;
+mod round;
+mod slices;
 mod history;
 mod standings;
 mod editor;
@@ -45,12 +55,32 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
 }
 
 fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    // Hold a stable inode across the entire read, validation and replace.
+    // The campaign inode itself changes with every successful append.
+    let mut lock = storage::io(store.open_append("season.lock"), "lock")?;
+    storage::io(lock.lock_exclusive(), "busy")?;
     match row[0] {
+        "generation" | "recover" => {
+            arity(row, 1)?;
+            let current = history::load(pack, store)?;
+            if row[0] == "recover" {
+                storage::discard(store)?;
+            }
+            Ok(format!("generation {}", current.rows.len()))
+        }
+        "expand" => planner::expand_page(pack, row),
+        "slice" => slices::command(pack, row),
+        "duet" | "serial" | "race" => paired::command(pack, row),
+        "bundle" | "admit" => exchange::command(store, row),
         "challenge" => challenge::generate(row),
         "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
+        "bracket" | "redraw" => bracket::command(pack, store, row),
+        "rebuild" => transfer::rebuild(pack, store, row),
+        "import" => transfer::command(pack, store, row),
+        "league" => standings::league(pack, store, row),
         "export" => standings::export(pack, store, row),
         "begin" | "record" | "show" | "audit" => history::command(pack, store, row),
-        "plan" | "pause" | "resume" => planner::command(pack, store, row),
+        "plan" | "pause" | "resume" | "segment" | "continue" => planner::command(pack, store, row),
         "play" => {
             arity(row, 4)?;
             let level = pack::find(pack, number(row, 1, 9999)?)?;
@@ -96,7 +126,7 @@ fn execute(pack: &Pack, store: &mut Directory, input: &mut Stdin, out: &mut Stdo
 
 pub fn main(mut store: Directory, mut levels: ReadDirectory, mut input: Stdin, mut out: Stdout, threads: Threads) {
     let result = match pack::load(&mut levels) {
-        Ok(pack) => execute(&pack, &mut store, &mut input, &mut out),
+        Ok(pack) => threads.run(|| execute(&pack, &mut store, &mut input, &mut out)),
         Err(e) => Err(e),
     };
     if let Err(e) = result {

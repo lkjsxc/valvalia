@@ -1,36 +1,35 @@
-use std::antivalue::{Be, Draft, Hole};
+use std::antivalue::{Be, Draft};
 use crate::checksum::Crc;
 use crate::error::{Error, fail};
 use crate::raw::{Layout, MAX_INPUT};
 use crate::zlib;
 
-fn header(layout: Layout) -> [u8; 13] {
+fn header(layout: Layout, interlace: bool) -> [u8; 13] {
     let mut payload = [0u8; 13];
     payload[..4].copy_from_slice(&(layout.width as u32).to_be_bytes());
     payload[4..8].copy_from_slice(&(layout.height as u32).to_be_bytes());
     payload[8] = layout.depth as u8;
     payload[9] = layout.color();
+    payload[12] = interlace as u8;
     payload
 }
 
-/// The length excludes both the type and its CRC. Keep the measured sizes
-/// in the same order as their holes so the caller can settle them together.
-fn chunk(out: &mut Draft, crc: &Crc, holes: &mut Vec<Hole<Be<u32>>>,
-         sizes: &mut Vec<u32>, name: &[u8], payload: &[u8]) {
+/// Settle each length on its issuing draft immediately after the payload.
+fn chunk(out: &mut Draft, crc: &Crc, name: &[u8], payload: &[u8]) {
     let (length, hole) = out.later::<Be<u32>>();
     out.place(length);
-    holes.push(hole);
     out.write(name);
     let start = out.len();
     out.write(payload);
-    sizes.push((out.len() - start) as u32);
+    let size = (out.len() - start) as u32;
+    hole.fill(out, Be(size));
     out.put(Be(crc.chunk(name, payload)));
 }
 
 pub struct Plan {
     split: usize,
     stream: usize,
-    total: usize,
+    pub total: usize,
 }
 
 /// Check the output limit before reserving any lengths. A successful repack
@@ -43,11 +42,15 @@ pub fn plan(layout: Layout, split: usize) -> Result<Plan, Error> {
 }
 
 pub fn sized(stream: usize, split: usize) -> Result<Plan, Error> {
+    bounded(stream, split, MAX_INPUT)
+}
+
+pub fn bounded(stream: usize, split: usize, limit: usize) -> Result<Plan, Error> {
     let count = 1 + (stream - 1) / split;
     // 8-byte signature, 25-byte IHDR and 12-byte IEND. There are at most
     // 131221 IDATs, so 12 * count fits before the size comparison.
     let total = 45 + stream + 12 * count;
-    if total > MAX_INPUT {
+    if total > limit {
         return Err(fail("output.limit", total));
     }
     Ok(Plan { split, stream, total })
@@ -58,47 +61,42 @@ pub fn file(layout: Layout, rows: &[u8], plan: Plan) -> Vec<u8> {
 }
 
 pub fn container(layout: Layout, stream: &[u8], plan: Plan) -> Vec<u8> {
-    emit(layout, stream, plan, b"", b"")
+    emit(layout, stream, plan, b"", b"", false)
 }
 
-pub fn indexed(layout: Layout, stream: &[u8], rgb: &[u8], alpha: &[u8])
+pub fn with_passes(layout: Layout, stream: &[u8], rgb: &[u8], alpha: &[u8], interlace: bool)
     -> Result<Vec<u8>, Error>
 {
     let mut plan = sized(stream.len(), 32768)?;
-    plan.total += 12 + rgb.len();
+    if !rgb.is_empty() { plan.total += 12 + rgb.len(); }
     if !alpha.is_empty() {
         plan.total += 12 + alpha.len();
     }
     if plan.total > MAX_INPUT {
         return Err(fail("output.limit", plan.total));
     }
-    Ok(emit(layout, stream, plan, rgb, alpha))
+    Ok(emit(layout, stream, plan, rgb, alpha, interlace))
 }
 
-fn emit(layout: Layout, stream: &[u8], plan: Plan, rgb: &[u8], alpha: &[u8]) -> Vec<u8> {
+fn emit(layout: Layout, stream: &[u8], plan: Plan, rgb: &[u8], alpha: &[u8], interlace: bool) -> Vec<u8> {
     let crc = Crc::new();
     assert!(stream.len() == plan.stream);
     let mut out = Draft::after(Vec::with_capacity(plan.total));
-    let mut holes: Vec<Hole<Be<u32>>> = Vec::new();
-    let mut sizes = Vec::new();
     out.write(b"\x89PNG\r\n\x1a\n");
-    chunk(&mut out, &crc, &mut holes, &mut sizes, b"IHDR", &header(layout));
+    chunk(&mut out, &crc, b"IHDR", &header(layout, interlace));
     if !rgb.is_empty() {
-        chunk(&mut out, &crc, &mut holes, &mut sizes, b"PLTE", rgb);
+        chunk(&mut out, &crc, b"PLTE", rgb);
     }
     if !alpha.is_empty() {
-        chunk(&mut out, &crc, &mut holes, &mut sizes, b"tRNS", alpha);
+        chunk(&mut out, &crc, b"tRNS", alpha);
     }
     let mut at = 0;
     while at < stream.len() {
         let end = (at + plan.split).min(stream.len());
-        chunk(&mut out, &crc, &mut holes, &mut sizes, b"IDAT", &stream[at..end]);
+        chunk(&mut out, &crc, b"IDAT", &stream[at..end]);
         at = end;
     }
-    chunk(&mut out, &crc, &mut holes, &mut sizes, b"IEND", b"");
-    while let Some(hole) = holes.pop() {
-        hole.fill(&mut out, Be(sizes.pop().unwrap()));
-    }
+    chunk(&mut out, &crc, b"IEND", b"");
     assert!(out.len() == plan.total);
     out.finish().unwrap()
 }

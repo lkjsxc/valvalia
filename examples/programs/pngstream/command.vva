@@ -8,7 +8,11 @@ pub enum Command {
     Repack(usize),
     Compress(bool),
     Archive,
-    Indexed,
+    Bundle(Vec<usize>),
+    Squared,
+    Metadata,
+    Bands(usize),
+    Indexed(usize, bool),
     Crop(crate::crop::Rect),
 }
 
@@ -23,6 +27,16 @@ fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
 }
 
 pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
+    if args.len() == 2 && args[0].as_slice() == b"bands" {
+        return Ok(Command::Bands(number(&args[1], 1)?));
+    }
+    if args.len() >= 2 && args.len() <= 65 && args[0].as_slice() == b"bundle" {
+        let mut selection = Vec::new();
+        for i in 1..args.len() {
+            selection.push(number(&args[i], i)?);
+        }
+        return Ok(Command::Bundle(selection));
+    }
     if args.len() == 5 && args[0].as_slice() == b"crop" {
         return Ok(Command::Crop(crate::crop::Rect {
             x: number(&args[1], 1)?,
@@ -31,9 +45,22 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
             height: number(&args[4], 4)?,
         }));
     }
+    if (args.len() == 1 || args.len() == 2) && args[0].as_slice() == b"indexed" {
+        let limit = if args.len() == 2 { number(&args[1], 1)? } else { 256 };
+        if limit == 0 || limit > 256 {
+            return Err(fail("indexed.limit", limit));
+        }
+        return Ok(Command::Indexed(limit, false));
+    }
     if args.len() == 1 {
-        if args[0].as_slice() == b"indexed" {
-            return Ok(Command::Indexed);
+        if args[0].as_slice() == b"adam7" {
+            return Ok(Command::Indexed(256, true));
+        }
+        if args[0].as_slice() == b"metadata" {
+            return Ok(Command::Metadata);
+        }
+        if args[0].as_slice() == b"squared" {
+            return Ok(Command::Squared);
         }
         if args[0].as_slice() == b"archive" {
             return Ok(Command::Archive);
@@ -88,7 +115,11 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
 pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     match task {
         Command::Crop(area) => crate::crop::file(bytes, area),
-        Command::Indexed => crate::indexed::file(bytes),
+        Command::Indexed(limit, adam) => crate::indexed::file(bytes, limit, adam),
+        Command::Bands(split) => crate::repack::bands(bytes, split),
+        Command::Metadata => crate::metadata::read(bytes),
+        Command::Squared => crate::repack::squared(bytes),
+        Command::Bundle(selection) => crate::archive::repack(bytes, &selection),
         Command::Archive => crate::archive::decode(bytes),
         Command::Compress(stats) => crate::repack::compress(bytes, stats),
         Command::Repack(split) => crate::repack::file(bytes, split),

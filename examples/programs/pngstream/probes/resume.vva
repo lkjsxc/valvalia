@@ -1,0 +1,24 @@
+mod ready;
+mod jobs;
+mod batch;
+
+fn take<I: Iterator<Item = Result<usize, batch::Late>>>(it: &mut I) -> u8 {
+    match it.next() {
+        None => 255,
+        Some(Ok(id)) => id as u8,
+        Some(Err(error)) => 128 + error.id as u8,
+    }
+}
+
+pub fn main(mut out: Stdout) {
+    let mut q = ready::queue::<jobs::Crop>();
+    for id in [3usize, 9, 5] { q.push(jobs::Crop { id, needs: 5 }); }
+    for width in 0..4 {
+        let mut rows = batch::rows(&q, 5, width);
+        for _ in 0..4 { out.write(&[take(&mut rows)]); }
+    }
+    let mut bands = ready::queue::<jobs::Band>();
+    bands.push(jobs::Band { pass: 2 });
+    let ids: Vec<u8> = batch::tickets(&bands, 4, 1);
+    out.write(&[ids[0] as u8]);
+}

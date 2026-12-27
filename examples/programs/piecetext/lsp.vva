@@ -1,0 +1,29 @@
+// WorkspaceEdit documentChanges uses simultaneous text edits and exact
+// input versions. didChange notifications use sequential positions.
+use crate::errors::Fault;
+use crate::workspace::Space;
+use crate::{change, files, multi, notification};
+
+pub fn execute(space: &mut Space, source: &mut ReadDirectory, name: &str) -> Result<String, Fault> {
+    let parts = match files::load(source, name) {
+        Ok(parts) => parts,
+        Err(reason) => return Err(Fault { reason, at: 1 }),
+    };
+    let mut bytes = Vec::new();
+    for part in &parts { bytes.extend_from_slice(part); }
+    let events = notification::workspace(&bytes)?;
+    let mut plans = Vec::new();
+    for event in events {
+        let Some(i) = space.docs.iter().position(|doc| event.uri == format!("file:///{}", doc.name))
+            else { return Err(Fault { reason: "uri", at: plans.len() }); };
+        let doc = &space.docs[i];
+        event.against(doc.version)?;
+        let mut edits = Vec::new();
+        for item in event.changes {
+            edits.push(change::resolve(doc.history.text(), &doc.store, item)?);
+        }
+        edits.sort_by_key(|item| item.start);
+        plans.push(multi::validated(space, i, edits)?);
+    }
+    multi::publish(space, plans)
+}

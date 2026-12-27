@@ -4,7 +4,7 @@ use crate::failure::{Failure, invalid, io};
 use crate::resp;
 
 pub struct Link {
-    socket: File,
+    pub socket: File,
     until: usize,
 }
 
@@ -18,7 +18,7 @@ pub fn connect(
 }
 
 impl Link {
-    fn wait(&mut self, ready: &mut Readiness, clock: &mut Clock, at: usize) -> Result<(), Failure> {
+    pub fn wait(&mut self, ready: &mut Readiness, clock: &mut Clock, at: usize) -> Result<(), Failure> {
         loop {
             if io(clock.nanoseconds(), "clock", at)? >= self.until {
                 return Err(invalid("timeout", at));
@@ -39,6 +39,31 @@ impl Link {
         let mut bytes = b"*3\r\n$3\r\nSET\r\n".to_vec();
         resp::bulk(&mut bytes, key);
         resp::bulk(&mut bytes, value);
+        self.send(&bytes, ready, clock)?;
+        self.expect(b"+OK\r\n", ready, clock)
+    }
+
+    pub fn expect(
+        &mut self, expected: &[u8], ready: &mut Readiness, clock: &mut Clock,
+    ) -> Result<(), Failure> {
+        let mut ack = vec![0u8; expected.len()];
+        let mut at = 0usize;
+        while at < ack.len() {
+            self.wait(ready, clock, at)?;
+            match self.socket.read(&mut ack[at..]) {
+                Ok(0) => return Err(invalid("short-reply", at)),
+                Ok(n) => at += n,
+                Err(4i64) | Err(11i64) => {}
+                Err(errno) => return Err(Failure { op: "receive", errno, at }),
+            }
+            if &ack[..at] != &expected[..at] { return Err(invalid("ack", at)); }
+        }
+        Ok(())
+    }
+
+    pub fn send(
+        &mut self, bytes: &[u8], ready: &mut Readiness, clock: &mut Clock,
+    ) -> Result<(), Failure> {
         io(ready.watch_file(&mut self.socket, 1, 2u8), "send-watch", 0)?;
         let mut sent = 0usize;
         while sent < bytes.len() {
@@ -51,18 +76,6 @@ impl Link {
             }
         }
         io(ready.watch_file(&mut self.socket, 1, 1u8), "reply-watch", 0)?;
-        let mut ack = [0u8; 5];
-        let mut at = 0usize;
-        while at < ack.len() {
-            self.wait(ready, clock, at)?;
-            match self.socket.read(&mut ack[at..]) {
-                Ok(0) => return Err(invalid("short-reply", at)),
-                Ok(n) => at += n,
-                Err(4i64) | Err(11i64) => {}
-                Err(errno) => return Err(Failure { op: "receive", errno, at }),
-            }
-            if &ack[..at] != &b"+OK\r\n"[..at] { return Err(invalid("ack", at)); }
-        }
         Ok(())
     }
 }

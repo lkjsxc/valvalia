@@ -1,0 +1,40 @@
+// Preview keeps views from both sides of the index boundary until the
+// last row has been serialized. No page is retained across a seal.
+use super::{export, frame::Snapshot, history::History, sinks::Records};
+
+pub struct Row<'a> {
+    pub seq: usize,
+    pub generation: usize,
+    pub frame: &'a Snapshot,
+}
+
+fn select<'a>(log: &'a History, first: usize, accept: &dyn Fn(&Snapshot) -> bool) -> Vec<Vec<Row<'a>>> {
+    let base = log.count - log.entries.len() - log.cold.len();
+    let cold: Vec<Row<'a>> = log.cold.iter().enumerate()
+        .filter(|pair| base + pair.0 + 1 >= first && accept(&pair.1.frame))
+        .map(|pair| Row { seq: base + pair.0 + 1, generation: pair.1.generation, frame: &pair.1.frame })
+        .collect();
+    let hot: Vec<Row<'a>> = log.entries.iter()
+        .filter(|e| e.seq >= first && accept(&e.frame))
+        .map(|e| Row { seq: e.seq, generation: e.generation, frame: &e.frame })
+        .collect();
+    vec![cold, hot]
+}
+
+pub fn page(name: &str, log: &History, first: usize, accept: &dyn Fn(&Snapshot) -> bool,
+            out: &mut Records) -> Option<()> {
+    if first == 0 || first > log.count { return None; }
+    let rows = select(log, first, accept);
+    let omitted = log.count - log.entries.len() - log.cold.len();
+    let mut page = export::begin(first, omitted);
+    for batch in &rows {
+        for row in batch {
+            if !page.try_row(row.seq, row.generation, row.frame) {
+                page.emit(name, first, row.seq, out);
+                return Some(());
+            }
+        }
+    }
+    page.emit(name, first, 0, out);
+    Some(())
+}

@@ -1,0 +1,30 @@
+//! A position denotes immutable bytes within one stream and query.
+pub trait Cursor {
+    type Position;
+    #[authority()]
+    fn position(&self) -> Self::Position;
+    #[authority()]
+    fn payload(&self) -> &[u8];
+}
+
+pub struct ReceiptSet<T> {
+    rows: Vec<T>,
+}
+
+impl<T: Cursor<Position = u64>> ReceiptSet<T> {
+    pub fn empty() -> ReceiptSet<T> { ReceiptSet { rows: Vec::new() } }
+
+    pub fn rows(&self) -> &[T] { &self.rows }
+
+    // Some(false) is an exact replay. Neither replay nor conflict writes.
+    pub fn insert(&mut self, item: T) -> Option<bool> {
+        for row in &self.rows {
+            if row.position() == item.position() {
+                if row.payload() == item.payload() { return Some(false); }
+                return None;
+            }
+        }
+        self.rows.push(item);
+        Some(true)
+    }
+}

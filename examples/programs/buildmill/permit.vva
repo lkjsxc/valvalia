@@ -1,0 +1,16 @@
+// A grant belongs to the revision on which readiness was computed.
+pub sealed struct Dispatch {
+    pub revision: usize,
+    pub id: usize,
+}
+
+impl Dispatch {
+    pub fn issue(revision: usize, id: usize, mask: usize) -> Option<Dispatch> {
+        if revision == 0 || id >= 8 || mask & (1usize << id) == 0 { return None; }
+        Some(Dispatch { revision, id })
+    }
+
+    pub fn accept(&self, live: usize) -> Option<usize> {
+        if self.revision == live { Some(self.id) } else { None }
+    }
+}

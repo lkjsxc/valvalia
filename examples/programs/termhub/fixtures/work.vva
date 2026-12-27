@@ -1,0 +1,60 @@
+// Bounded offline transcript. First two bytes choose width and phase.
+mod receipt_set;
+mod page;
+use page::Page;
+use receipt_set::ReceiptSet;
+
+fn locate(data: &[u8], width: usize) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let mut start = 0usize;
+    for row in data.chunks(width) {
+        offsets.push(start);
+        start += row.len();
+    }
+    offsets
+}
+
+fn clip(data: &[u8], offsets: &[usize], width: usize) -> Vec<usize> {
+    let mut stops = Vec::new();
+    for &pos in offsets { stops.push((pos + width + 1).min(data.len())); }
+    stops
+}
+
+fn copy_pages(data: &[u8], offsets: &[usize], stops: &[usize]) -> Vec<Page> {
+    let mut pages = Vec::new();
+    for i in 0..offsets.len() {
+        let pos = offsets[i] + 1;
+        pages.push(Page { pos: pos as u64, data: data[pos..stops[i]].to_vec() });
+    }
+    pages
+}
+
+fn insert(pages: Vec<Page>) -> ReceiptSet<Page> {
+    let mut set = ReceiptSet::<Page>::empty();
+    for row in pages { assert_eq!(set.insert(row), Some(true)); }
+    set
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut buf = [0u8; 8192];
+    let mut n = 0usize;
+    while n < buf.len() {
+        let got = input.read(&mut buf[n..]).unwrap();
+        if got == 0 { break; }
+        n += got;
+    }
+    if n < 3 || n == buf.len() { return; }
+    let width = buf[0] as usize;
+    let data = &buf[2..n];
+    if width < 2 || data.len() % width != 0 || data.len()/width > 320 { return; }
+    let offsets = locate(data, width);
+    let stops = clip(data, &offsets, width);
+    let pages = copy_pages(data, &offsets, &stops);
+    let set = insert(pages);
+    let mut bytes = Vec::new();
+    for row in set.rows() {
+        bytes.extend_from_slice(&row.pos.to_le_bytes());
+        bytes.extend_from_slice(&row.data);
+    }
+    out.write(&bytes);
+}

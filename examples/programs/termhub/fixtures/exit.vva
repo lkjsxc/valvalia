@@ -1,0 +1,14 @@
+fn pick(out: &mut Stdout, stop: bool) {
+    let mut buf = Vec::new();
+    for bytes in [b"abc", b"def", b"ghi"] {
+        buf.extend_from_slice(bytes);
+        let row = &buf[1..];
+        if stop && row[0] == b'e' { out.write(row); return; }
+        out.write(row);
+        buf.clear();
+    }
+}
+pub fn main(mut out: Stdout) {
+    pick(&mut out, true);
+    pick(&mut out, false);
+}

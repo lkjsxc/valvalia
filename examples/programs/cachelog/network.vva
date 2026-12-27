@@ -1,0 +1,31 @@
+use crate::source::{Fault, span};
+
+pub enum RespError { Short, Syntax }
+
+impl From<Fault> for RespError {
+    fn from(e: Fault) -> RespError {
+        match e { Fault::Short(_) => RespError::Short, Fault::Invalid(_) => RespError::Syntax }
+    }
+}
+
+pub fn bulk(data: &[u8]) -> Result<&[u8], RespError> {
+    let mut at = 0usize;
+    if span(data, &mut at, 1)?[0] != b'$' { return Err(RespError::Syntax); }
+    let mut size = 0usize;
+    loop {
+        let ch = span(data, &mut at, 1)?[0];
+        if ch == 13 && at > 2 { break; }
+        if at > 8 || !ch.is_ascii_digit() { return Err(RespError::Syntax); }
+        size = size * 10 + (ch - 48) as usize;
+    }
+    if span(data, &mut at, 1)?[0] != 10 { return Err(RespError::Syntax); }
+    let payload = span(data, &mut at, size)?;
+    if span(data, &mut at, 2)? != b"\r\n" || at != data.len() { return Err(RespError::Syntax); }
+    Ok(payload)
+}
+
+// A network observation identifies the client. It cannot certify a commit.
+pub fn confirm(root: &mut Directory, observed: &crate::receipt::Receipt)
+    -> Result<crate::durable::Durable, crate::failure::Failure> {
+    crate::durable::Durable::reopen(root, &observed.client)
+}

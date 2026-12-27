@@ -1,0 +1,71 @@
+use crate::fields::{arity, bad, number, Problem};
+use crate::round::Round;
+use crate::{journal, pack, playback, round, tracks};
+
+pub struct TurnError {
+    operation: String,
+    issue: Problem,
+    uncertain: bool,
+    attempt: usize,
+    tick: usize,
+}
+
+impl From<tracks::DecodeError> for TurnError {
+    fn from(e: tracks::DecodeError) -> TurnError {
+        TurnError { operation: String::from("decode"), issue: e.issue,
+            uncertain: false, attempt: e.attempt, tick: e.tick }
+    }
+}
+
+impl From<journal::SaveError> for TurnError {
+    fn from(e: journal::SaveError) -> TurnError {
+        let uncertain = e.issue.reason == "uncertain";
+        TurnError { operation: String::from("save"), issue: e.issue,
+            uncertain, attempt: e.attempt, tick: e.tick }
+    }
+}
+
+fn finish(root: &mut Directory, pack: &pack::Pack, id: usize, game: &mut Round,
+          seat: usize, row: &[&str], attempt: usize, tick: usize) -> Result<String, TurnError> {
+    let pairs = tracks::retry(row, attempt, tick)?;
+    let conflict = |reason: &str| TurnError { operation: String::from("verify"),
+        issue: bad("resolve", 3, reason), uncertain: false, attempt, tick };
+    if game.attempt != attempt || tick <= game.origin || pairs.len() != tick {
+        return Err(conflict("stale"));
+    }
+    if tick == game.log.state.tick {
+        // A lost reply after a synced retry. Compare both complete tracks,
+        // including the other seat and all orders before this tick.
+        if game.slots[0].is_some() || game.slots[1].is_some()
+            || tracks::encode(&pairs) != tracks::encode(&game.log.pairs) {
+            return Err(conflict("conflict"));
+        }
+        return Ok(format!("resolved {}", round::status(game)));
+    }
+    if tick != game.log.state.tick + 1 {
+        return Err(conflict("stale"));
+    }
+    let pair = pairs[tick - 1];
+    let other = if seat == 0 { pair.b } else { pair.a };
+    if game.slots[1 - seat] != Some(other) || game.slots[seat].is_some()
+        || tracks::encode(&pairs[..tick - 1]) != tracks::encode(&game.log.pairs) {
+        return Err(conflict("conflict"));
+    }
+    let level = pack::find(pack, id).map_err(|_| conflict("level"))?;
+    game.log = playback::replay(&level.mission, &pairs, "resolve", 3)
+        .map_err(|_| conflict("replay"))?;
+    game.slots = [None, None];
+    journal::publish_retry(root, pack, id, game)?;
+    Ok(format!("resolved {}", round::status(game)))
+}
+
+// A failure terminates the session. No speculative log remains reachable.
+pub fn resolve(root: &mut Directory, pack: &pack::Pack, id: usize, game: &mut Round,
+               seat: usize, row: &[&str]) -> Result<String, Problem> {
+    arity(row, 5)?;
+    let attempt = number(row, 1, 257)?;
+    let tick = number(row, 2, 40)?;
+    finish(root, pack, id, game, seat, row, attempt, tick).map_err(|e|
+        bad("resolve", e.issue.field, &format!("{} {} {} {} {}", e.operation, e.issue.reason,
+            e.uncertain as usize, e.attempt, e.tick)))
+}

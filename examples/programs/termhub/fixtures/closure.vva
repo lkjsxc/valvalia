@@ -1,0 +1,11 @@
+pub sealed struct View<'a> { pub value: &'a usize }
+impl<'a> View<'a> {
+    fn new(value: &'a usize) -> Result<Self, ()> { Ok(Self { value }) }
+    fn read(&self) -> usize { *self.value }
+}
+pub fn main(mut out: Stdout) {
+    let n = 42usize;
+    let f = || View::new(&n);
+    let v = match f() { Ok(v) => v, Err(_) => return };
+    out.write(format!("{}\n", v.read()).as_bytes());
+}

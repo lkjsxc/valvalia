@@ -1,0 +1,94 @@
+// One canonical image per game. The pack and derived status are checked
+// against the supplied mission before exposing either pending action.
+use crate::fields::{bad, number, Problem};
+use crate::pack::{self, Pack};
+use crate::round::{self, Round};
+use crate::{objectives, playback, storage, tracks};
+
+pub trait Store {
+    type Receipt;
+    fn publish(&mut self, text: String) -> Result<Self::Receipt, Problem>;
+}
+
+pub struct Memory {
+    pub snapshot: String,
+}
+
+impl Store for Memory {
+    type Receipt = usize;
+    fn publish(&mut self, text: String) -> Result<usize, Problem> {
+        self.snapshot = text;
+        Ok(self.snapshot.len())
+    }
+}
+
+impl Store for Directory {
+    type Receipt = ();
+    fn publish(&mut self, text: String) -> Result<(), Problem> {
+        storage::replace(self, "turn", &text)
+    }
+}
+
+fn header(pack: &Pack, id: usize) -> String {
+    format!("turn1 {} {}\n{}\n", id, pack.source.len(), pack.source)
+}
+
+fn image(pack: &Pack, id: usize, game: &Round) -> String {
+    format!("{}pending {} {} {} {}\n", header(pack, id), game.slots[0].unwrap_or(12),
+        game.slots[1].unwrap_or(12), game.origin, round::status(game))
+}
+
+pub fn save<S: Store>(store: &mut S, pack: &Pack, id: usize, game: &Round)
+    -> Result<S::Receipt, Problem> {
+    store.publish(image(pack, id, game))
+}
+
+fn pending(row: &[&str], index: usize) -> Result<Option<usize>, Problem> {
+    let action = number(row, index, 12)?;
+    Ok(if action == 12 { None } else { Some(action) })
+}
+
+pub fn restore(store: &mut Directory, pack: &Pack, id: usize) -> Result<Round, Problem> {
+    let text = storage::read(store, "turn", 16384)?;
+    let head = header(pack, id);
+    let line = match text.strip_prefix(head.as_str()) {
+        Some(s) => s,
+        None => return Err(bad("turn", 0, "pack")),
+    };
+    let row: Vec<&str> = line.split_whitespace().collect();
+    if row.len() < 8 || row[0] != "pending" {
+        return Err(bad("turn", 0, "format"));
+    }
+    let m = &pack::find(pack, id)?.mission;
+    let orders = tracks::parse(&row, 6)?;
+    let log = playback::replay(m, &orders, "turn", 6)?;
+    let a = pending(&row, 1)?;
+    let b = pending(&row, 2)?;
+    let origin = number(&row, 3, log.state.tick)?;
+    let attempt = number(&row, 4, 257)?;
+    if attempt == 0 || (attempt == 1 && origin != 0) || (a.is_some() && b.is_some())
+        || (log.state.status != objectives::LIVE && (a.is_some() || b.is_some())) {
+        return Err(bad("turn", 0, "state"));
+    }
+    let mut game = Round { log, attempt, origin, slots: [a, b] };
+    if image(pack, id, &game) != text {
+        return Err(bad("turn", 0, "mismatch"));
+    }
+    storage::discard(store)?;
+    // A previous rename may be visible even though its directory sync failed.
+    storage::io(store.sync(), "uncertain")?;
+    Ok(game)
+}
+
+pub struct SaveError {
+    pub issue: Problem,
+    pub attempt: usize,
+    pub tick: usize,
+}
+
+pub fn publish_retry(root: &mut Directory, pack: &Pack, id: usize, game: &Round)
+    -> Result<(), SaveError> {
+    save(root, pack, id, game).map_err(|issue| SaveError {
+        issue, attempt: game.attempt, tick: game.log.state.tick,
+    })
+}

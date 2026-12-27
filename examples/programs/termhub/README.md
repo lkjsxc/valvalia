@@ -18,11 +18,14 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 51
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 51
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 13.
+[The check](check.py) accepts either `--through N` for all stages up to N or
+`--stage N` for one stage (1 to 51). Both run three fixed cases first,
+`brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
+selection, including the refusal of an incomplete result set.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -83,6 +86,71 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
 13. Roll two sessions through partial and complete replacement of cold
     frames. Corrupt a cold record while the hub is idle and check that
     the next export detects the damage without overwriting it.
+
+14. Kill the stored hub after delivery. Redeliver 7 with ack 6 and resume
+    at 8 with ack 7. The [mutant](delivery_check.py) advances on send.
+
+15. Reject an earlier [receipt](delivery.vva) after label reuse in live
+    and stored hubs. Compare the [ack lookup](fixtures/ack.vva) with
+    its same-typed foreign arena control.
+
+16. Decode filtered THR1 pages across the index boundary, lose nine
+    frames and check the unresolved gap through rotation and restart.
+
+17. Change one of two overlapping [predicates](predicate.vva) during
+    delivery and repeat both offers across two process replacements.
+
+18. Compare old and indexed checksums at both scheduling widths, including
+    a damaged final sum inside a valid envelope. Reopen before pulling.
+
+19. Race a second hub against the active writer, check byte stability
+    on refusal and resume the same journal after killing its owner.
+
+20. Interrupt four publication steps. Compare fresh-process recovery
+    with an independent projection that drops unsynced changes.
+
+21. Stall an observer beside 16 readers. Check the exact prefix, turn
+    count and unsent bytes at eviction and time out a split confirmation.
+
+22. Decode every [asciicast](cast.vva) line, compare millisecond timing,
+    split escapes and all C0 bytes and reject invalid UTF-8.
+
+23. Reattach to Build Mill through a stored hub replacement. Read the
+    slow subscriber's original bytes and audit exactly two manifests.
+
+24. Resume a byte-limited page across eviction and restart. Check
+    gap-only and exact frame floors, maximum and first excluded sizes.
+
+25. Load three viewer sockets before the first read. Compare eligible
+    batches, actual grants and the longest consecutive wait per slot.
+
+26. Verify the complete case inventory and reject a missing result.
+27. Replace a member at the same count. A deliberately unchecked cursor
+    reads the wrong member's bytes at offset two.
+28. Select across cold and hot frames of two labels at equal offsets.
+29. Page hub frames and Build Mill events through one generic window.
+30. Change one stored filter while another reader retains its offer.
+31. Pause a lazy transfer within one frame and resume across NUL.
+32. Distinguish malformed receipts from expired identities.
+33. Compare two parallel scans and refuse overlapping output slices.
+34. Reject a forged sealed range in the dispatcher.
+35. Check the remaining length at the end, beyond it and at offset one.
+36. Evict frames while a reader holds a reply.
+37. Interrupt retirement and registration at each publication barrier.
+38. Resume independent byte positions across restart and reader reuse.
+39. Issue the last member ID and check exhaustion across restart.
+40. Freeze two independent byte exports while the same member appends.
+41. Restart a frozen transfer after rename and reject the live-end mutant.
+42. Return borrowed frame intervals after dropping the index plan.
+43. Select sealed intervals through stored callables and test representation access.
+44. Exercise early exits and continued reuse of the frame buffer.
+45. Compare page duplicates and conflicts through the pinned Cache Log library.
+46. Pause the joined iterator, convert a late error and reject a wrong position type.
+47. Compute ordered spans on one shared transcript at both thread widths.
+48. Measure fixed width transcript exports at 32 and 320 frames.
+49. Time lookup, clipping, copying and receipt insertion with the clock grant.
+50. Compare linear receipt scans with a monotone stream check.
+51. Retime increasing page starts on both scales and on shorter frames.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -146,7 +214,7 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 
 ## Machine records and limits
 
-Stdout uses LF-terminated records with space-separated fields. Four records
+Stdout uses LF-terminated records with space-separated fields. Five records
 have a final byte count followed immediately after LF by that many bytes,
 without an extra separator. Each command ends in `done`. Live records can
 arrive between commands. The controller should synchronize on stream name,
@@ -157,6 +225,7 @@ frame NAME GEN SEQ PTY_BYTES LENGTH
 tx NAME GEN LENGTH
 excerpt ID NAME SEQ LENGTH
 range NAME FIRST NEXT LENGTH
+cast EVENTS LENGTH
 open NAME GEN
 closed NAME GEN
 exit NAME GEN STATUS
@@ -256,14 +325,14 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB3 and two u32 words for payload
+A [segment](segment.vva) starts with HUBA and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
-All fields are little endian. One sealed and one pending segment of at most
-9 MiB each fit the eight slots. A checked checkpoint is synced before
-rename replaces the old one. A torn pending file is disposable. A short
+All fields are little endian. Three segments of at most 9 MiB each cover the eight slots. A file sync,
+rename and directory sync publish `sealed`, then the same operations
+publish identical bytes as `standby`. Only then can a reply leave the hub. A torn pending file is disposable. A short
 trailing record after a sealed checksum is ignored. Invalid complete records
-stop startup with `store read 22`. No authentication, power-loss or concurrent
+stop startup with `store read 22`. No authentication, power-loss or uncooperative
 writer claim. The synchronous checkpoint can delay the event loop.
 
 `archive GROUP [SKIP]` takes the same literal as find. Four indexed frames
@@ -291,12 +360,17 @@ and unacknowledged input are equally ineligible for replay.
 `follow READER NAME MIN AFTER` creates one of 16 distinct readers, with
 group-style labels. Start after the given sequence (zero for the beginning).
 `pull READER` reports any lost range, skips frames below MIN consumed bytes
-and emits at most one qualifying snapshot. The cursor record gives the last
-examined sequence. Each reader advances independently. `unfollow READER`
-or retiring the member removes it. Stored hubs checkpoint these cursors
-before writing replies. An interrupted pull can advance before delivery.
-A reader that needs repeat delivery can reopen at its last received sequence
-while the relevant frames remain retained.
+and emits at most one qualifying snapshot. The cursor record gives the sequence offered,
+or the last scanned sequence if there is nothing to deliver. A gap alone
+offers its end. Use `confirm READER EPOCH SEQ` to acknowledge a pending frame
+and any preceding gap. Repeating the last positive acknowledgement is
+harmless. Other sequences are rejected. `position READER` returns the
+label, reader epoch, last confirmed (initially AFTER), scanned through nonmatches,
+and pending sequence (zero for none). The journal saves all three before
+publishing replies. Retry a lost reply with the same command. Pull repeats
+an outstanding frame while retained. Eviction turns it into a gap.
+`unfollow READER` or retiring the member removes the reader.
+The private journal has no migration from earlier formats.
 
 ## Frame ranges
 
@@ -312,3 +386,232 @@ payload, using little endian integers. A u8 tag of zero precedes an
 inclusive pair of u64 missing sequence numbers. A tag of one precedes
 u64 sequence, u64 connection generation, u32 consumed PTY bytes, u32
 length and the exact UTF-8 snapshot bytes. Embedded zeros are data.
+
+Read the epoch from `position` on follow. Its positive counter increments
+for each successful registration, even after removing every reader. Stored
+readers keep the counter and outstanding epochs through restart. A live
+reader epoch is scoped to its original control connection. Exhaustion
+refuses registration. Receipts are trusted control records, not secrets.
+
+`preview READER FIRST` [selects](preview.vva) frames matching the current
+predicate without offering or confirming them. Read the THR1 range reply
+and repeat at NEXT (the first qualifying frame that did not fit). FIRST
+must be in 1..latest. Missing ranges include all unknown sequences, even
+those that would have failed the filter. A gap can grow as frames expire.
+
+`filter READER MIN` replaces the threshold and an optional literal UTF-8
+payload of up to 256 bytes. The literal matches raw snapshot text including
+line markers. Empty payload clears the literal. The predicate takes effect
+on previews and new offers. It cannot withdraw a pending delivery or
+recover skipped frames. Journal access also exposes saved filter text.
+
+The stored entry accepts `--grant threads=1` (default) or a larger width.
+After each session's serialized frames come two u64 words containing
+Adler-32 over the older records and over the newest four, respectively.
+[Paired calls](segment.vva) compute both on write, restore and cold fetch.
+No host calls, dynamic predicates or inter-worker queues run inside these
+arms. Width two permits concurrent scheduling. The check compares bytes
+against serial execution without measuring overlap.
+
+All writers must cooperate on one stable, private Linux filesystem.
+The stored hub opens `writer` for append and takes a nonblocking exclusive
+advisory lock before recovery. Contention returns `store lock 11` and
+ends that invocation. Retry after the owner exits. Never remove or replace
+the lock file. The lock does not protect viewer sockets, child processes
+or storage accessed by other software.
+
+On startup an absent primary permits loading `standby` with full checks.
+An invalid primary stops recovery to avoid silent rollback. Never restore
+from `pending`, a guessed filename or an unrelated journal. With neither
+committed name present the store starts empty. Protect the directory from
+external changes. A failed sync stops publication and leaves the result
+uncertain. Reopen and inspect the reader position before retrying.
+
+The [interruption check](recovery_check.py) blocks a scratch publisher
+after its pending header, file sync, rename and directory sync, then kills
+that process. The separate loss model assumes atomic same-directory rename,
+file sync preserving bytes and directory sync preserving names on a local
+filesystem. It drops pending bytes and unsynced names. After rename and
+before directory sync either old or new primary can survive. A committed
+standby covers a missing primary. These are model and process tests.
+Physical power loss, failed storage and noncooperating writers are outside
+the guarantees.
+
+`budget MS` also sets the future progress allowance for partial control
+records (including confirmations) and each queued sink. Receiving bytes
+renews the control deadline. Only a positive write renews a sink deadline.
+A stalled partial command ends the connection before dispatch. A stalled
+output closes independently. On the paired entries `flows` reports
+`flow TOKEN ACTIVE TURNS SENT QUEUED REFUSED` for reply 1 and observer 2.
+TURNS counts writable batches with work. QUEUED includes framing and
+freezes immediately before closure. REFUSED gives the size of the first
+whole turn excluded by overflow, zero otherwise. The 16 logical filters
+share these two physical output streams.
+
+## Synthetic recordings
+
+The cast command takes ROWS then COLS in 1..65535. Its payload repeats
+u32 elapsed milliseconds, u32 length and that many synthetic terminal
+output bytes within the control limit. Time must be nondecreasing.
+A cast reply contains asciicast v2 JSON lines with a dimensions header
+and output events in seconds. Each event must be valid UTF-8. Invalid
+input yields “invalid utf8 OFFSET” relative to the payload and no partial
+file. Incomplete records or decreasing time yield reject. Terminal escapes
+may span events. This does not recover original child bytes from snapshots.
+
+For the same fixed request as `mill`, `buildonce TICKET` accepts a strictly
+increasing positive number scoped to this hub or journal. The stored entry
+reserves it before a later flush. Reusing an old ticket after detach,
+cancellation or replacement is rejected. A lost command may never execute.
+Check the artifact before issuing a new ticket. This guards only ticketed
+requests. Ordinary send and mill commands have no deduplication.
+
+`chunk NAME FIRST LAST BYTES` bounds a range payload including its THR1
+header to 21..147456 bytes. A page never splits a record. If the first
+snapshot cannot fit, `needed NAME FIRST BYTES` gives the exact minimum.
+Otherwise use NEXT with the original LAST. This continuation is a sequence
+in one logical session and survives resealing and process restart. Do not
+reuse it after retiring the name. Recheck gaps on each page.
+
+`wait NAME` returns the name, total eligible batches, grants, current
+consecutive skips and maximum consecutive skips for that socket slot.
+A grant or absence from a batch ends the streak. Only scheduler batches
+count, excluding manual poll. These counters span connection changes and
+reset on hub restart. They measure eligibility, not elapsed time.
+
+## Member byte cursors
+
+Run checkpoint 27 for a restart and same-name replacement demo.
+`member NAME` returns `memberid NAME ID COUNT TOTAL` where TOTAL counts
+snapshot text bytes including markers since registration. Keep the ID
+and your own next offset. `bytes NAME ID OFFSET LIMIT` returns
+`bytes NAME ID NEXT LENGTH` and LENGTH bytes. Start at zero, allow
+1..131072 bytes per call and expect an empty reply at the end. An
+offset above TOTAL or a missing name gives reject. A replaced member
+gives `expired NAME ID`. A trimmed prefix gives `bytegap NAME OFFSET BASE`
+with BASE the first available byte. This is raw data, so a split UTF-8
+sequence or NUL can occur inside a reply.
+
+HUBA adds a high-water mark and unique live member IDs to the name
+table and byte totals to the histories. Start a fresh private store.
+IDs are scoped to a single journal timeline (one process without store).
+Registration refuses counter exhaustion. Byte access stops at a saturated
+total. IDs grant no authority. The original range and chunk formats
+remain available for clients that already track membership.
+
+`frames NAME FIRST WIDTH` pages the THR1 sequence starting at FIRST
+with width 1..4 and the existing payload cap. Request one past the last
+frame for the empty end page (NEXT zero). Checkpoint 29 exports Build
+Mill at `dc77774c968d35aba175f7cec28a14cb5dccde5a` with LICENSE and NOTICE.
+[Its adapter](mill_pages.vva) pages real build events through an identical
+copy of [the library](window.vva). Run `--stage 29` to reproduce both.
+
+A reader registered by `follow` may persist a separate confirmed byte
+(initially zero). `atbyte READER` returns the reader label, member ID,
+reader epoch and confirmed byte. Send `ackbytes READER` with exactly
+three little-endian u64 words for ID, epoch and next byte. Trusted
+clients may advance up to TOTAL or repeat a receipt. A shorter or longer
+record gives `badlength N`, a changed ID or epoch gives `expired receipt`,
+and a missing reader, regression or excess gives reject. No such failure
+advances the stored position. The byte watermark is independent of
+sequence delivery and does not guarantee retention.
+
+## Two-reader index
+
+[scan.vva](scan.vva) scans frame lengths for two readers. Give it stdin
+with two zero-based starts followed by 1..65536 snapshot lengths
+(1..131072, zero for a gap), all u32 little endian. Each start may reach
+the end. Stdout contains little-endian u64 words for each reader in
+order, one cumulative sum for every sequence from the start to the end,
+then the first missing one-based sequence or zero. Invalid input gives
+empty output. Use `--grant input --grant out --grant threads=2`.
+Checkpoint 33 runs grants 1 and 2 and samples only its own native
+child's task directory on Linux. Thread width limits concurrency.
+
+`hold READER` saves one reply at the confirmed byte, up to 131072 bytes,
+or reports the current byte gap. `finish READER` takes the saved reply
+exactly once, even if newer frames have since replaced that segment.
+A second hold before finish or a finish without a pin gives reject.
+Pins are private in-memory copies, at most one for each of 16 readers.
+Retiring, unfollowing or restarting drops them. Neither operation confirms
+delivery. Checkpoint 36 interleaves a hold and finish with actual eviction.
+
+Use `retireif NAME ID` to retire an inactive member after an uncertain
+reply. A missing or replaced name gives reject, so retrying cannot
+remove a replacement. Inspect `member` before registering again.
+Checkpoint 37 interrupts the publisher during retirement and again during
+registration, each after header, file sync, rename and directory sync.
+Restart accepts only the old or new complete primary. Process death
+preserves a visible rename. The separate loss model discards pending data
+and rolls back a rename until directory sync. A failed pending-file
+creation leaves the old primary intact. These are local filesystem
+assumptions, with no physical power-loss claim.
+
+`resume READER EPOCH LIMIT` reads from the confirmed byte without
+advancing it. It uses the same bound, gap and data replies as `bytes`.
+Reusing a reader name with a new epoch invalidates an old request.
+Checkpoint 38 reopens two readers mid-transfer. The workspace demo
+acknowledges two bytes, resumes, then tries the prior ID on another label.
+
+`memberspace` reports how many new IDs remain in this store's u64
+counter. The number of vacant session slots separately limits registration.
+Issuing the final ID is allowed. After that, retiring a member frees a
+slot but registration still fails, including after restart.
+
+## Fixed byte exports
+
+Run the workspace demo with `python3 -B "$p/demo.py" native --workspace`.
+Use `freeze READER EPOCH` after follow. The reply is
+`frozen READER MEMBER_ID EPOCH CONFIRMED END`. A retry returns the same
+exclusive end and current confirmed position. A stale epoch gives
+`expired receipt`. A missing reader or saturated byte count gives reject.
+Resume and hold stop at END, including an empty reply at completion.
+Ackbytes cannot advance beyond END. Freeze does not retain frames.
+Use unfollow and a new reader epoch for a new export. Unfrozen readers
+continue following live data. HUBA stores member ID and end after each
+byte position as little-endian u64 words. The maximum end denotes live
+mode. Start with a fresh store. Checkpoint 40 uses the stored grants above.
+
+Checkpoint 41 kills the publisher after primary rename during a byte
+acknowledgement. Process restart sees the new position. A separate loss
+model restores the old name before directory sync. Failed pending creation
+leaves the old position. Both positions use the same end. The live-length
+mutation must leak only the new sentinel to the older reader. Eviction
+before completion gives the normal byte gap with the actual retained floor.
+
+## Receipt checks
+
+Checkpoint 45 uses Cache Log at `b3ee8cd78201b627bdcc2246d4b6aebe2f804587`.
+[The checker](specimen_check.py) extracts the peer tree, LICENSE and NOTICE
+with Git and tar into private scratch and compares receipt_set.vva with
+the pinned blob. The [adapter](fixtures/page.vva) scopes each set to one
+member and end. Equal positions require identical bytes. Run with
+`--stage 45` from the repository root with this Git object available.
+
+## Timing the offline checks
+
+Run the two engines sequentially with `--stage 48`. The private
+[workload](fixtures/work.vva) uses input and out. It reads a width byte,
+a reserved zero and at most 320 equal-width frames (2..255 bytes,
+whole input below 8192). The checker uses 32 and 320 frames of width 16
+with seed 17. Every frame begins with NUL. Pages start one byte in and
+cross into the next frame. The last is short. It compares every position
+and byte. Empty, partial and over-count inputs give empty output.
+Times are nanoseconds and peak RSS is KiB from Linux wait4. Run zero
+warms the filesystem, followed by three independent processes. Emit
+and build are separate. Execution includes startup, I/O and output
+encoding. The interpreter also loads and checks IR.
+
+Checkpoint 49 adds clock to the two stream grants. The first four u64
+words are elapsed nanoseconds for locating starts, clipping ends, copying
+pages and inserting receipts. Widths 16 and 4 use 320 frames. The
+[reduction](fixtures/linear.vva) at 50 takes a two-byte little-endian
+count from 1 to 320 and writes elapsed nanoseconds and every u64 position.
+The checker compares a scan with a last-position check for strictly
+increasing inputs only. These are offline fixtures. Keep the full peer
+lookup for duplicate and changed bytes at arbitrary positions.
+
+Checkpoint 51 repeats the phase clocks at both scales and with 320
+short frames. Its local [ordered variant](fixtures/ordered.vva) accepts
+only increasing page starts. It is valid for this traversal. It cannot
+classify replayed requests. No change to the peer or live hub is needed.

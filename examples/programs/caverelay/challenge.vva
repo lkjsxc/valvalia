@@ -6,7 +6,7 @@ use crate::planner::Answer;
 use crate::records;
 use crate::{checkpoint, objectives, planner, playback, scenario, tracks};
 
-fn candidate(seed: usize) -> String {
+pub fn candidate(seed: usize) -> String {
     let distance = seed % 3 + 2;
     let width = distance + 3;
     let reversed = seed / 3 % 2 == 1;

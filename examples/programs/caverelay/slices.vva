@@ -1,0 +1,37 @@
+// Take two valid playbacks. The same split of each need not be valid
+// together, even when it preserves length and both source scores.
+use crate::fields::{arity, bad, number, Problem};
+use crate::model::Orders;
+use crate::{pack, playback, round, scoring, tracks};
+
+fn difference(old: &[Orders], first: &[Orders], last: &[Orders]) -> usize {
+    let next = first.iter().chain(last.iter());
+    for (i, (a, b)) in old.iter().zip(next).enumerate() {
+        if a.a != b.a || a.b != b.b {
+            return i + 1;
+        }
+    }
+    let n = first.len() + last.len();
+    if old.len() == n { 0 } else { old.len().min(n) + 1 }
+}
+
+pub fn command(pack: &pack::Pack, row: &[&str]) -> Result<String, Problem> {
+    arity(row, 8)?;
+    let m = &pack::find(pack, number(row, 1, 9999)?)?.mission;
+    let left = tracks::parse(row, 2)?;
+    let right = tracks::parse(row, 4)?;
+    playback::replay(m, &left, "slice", 2)?;
+    playback::replay(m, &right, "slice", 4)?;
+    let first = &left[..number(row, 6, left.len())?];
+    let last = &right[number(row, 7, right.len())?..];
+    if first.len() + last.len() > 40 {
+        return Err(bad("slice", 6, "length"));
+    }
+    let combined: Vec<Orders> = first.iter().chain(last.iter()).copied().collect();
+    let mut game = round::start(m)?;
+    game.log = playback::replay(m, &combined, "slice", 7)?;
+    let score = scoring::record(scoring::measure(&game.log.state));
+    let status = round::status(&game);
+    let split = difference(&left, first, last);
+    Ok(format!("slice {} {}\n{}", split, score, status))
+}

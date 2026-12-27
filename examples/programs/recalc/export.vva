@@ -53,3 +53,7 @@ pub fn tag(value: Value) -> &'static str {
         _ => "E",
     }
 }
+
+pub fn opening(balance: crate::carry::Balance, period: &str, version: &str) -> Result<Book, String> {
+    balance.materialize(period, version)
+}

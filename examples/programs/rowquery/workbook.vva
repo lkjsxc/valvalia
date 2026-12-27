@@ -64,3 +64,25 @@ pub fn inventory(table: &Table, records: &[Vec<Cell>]) -> Result<Vec<Vec<Cell>>,
     }
     Ok(rows)
 }
+
+// The optional inventory audit checks the two line products and total.
+// Ordinary DUMP input may instead contain unrelated formulas or blanks.
+pub fn audit(rows: &[Vec<Cell>]) -> Result<(), Error> {
+    let mut sum = 0i64;
+    for i in 0..2 {
+        let row = &rows[i];
+        let at = 7 + 4 * i;
+        if row[0].kind != TEXT || row[1].kind != INT || row[2].kind != INT || row[3].kind != INT
+            || row[1].number.checked_mul(row[2].number) != Some(row[3].number) {
+            return Err(fail("audit", at));
+        }
+        let Some(next) = sum.checked_add(row[3].number) else { return Err(fail("audit", 15)); };
+        sum = next;
+    }
+    let total = &rows[2];
+    if total[0].text != "Total" || total[1].kind != value::NULL || total[2].kind != value::NULL
+        || total[3].kind != INT || total[3].number != sum {
+        return Err(fail("audit", 15));
+    }
+    Ok(())
+}

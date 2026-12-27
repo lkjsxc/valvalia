@@ -1,0 +1,64 @@
+//! Both columns start from one common balance. Freeze only numeric inputs.
+//! The live workbook also owns erased functions which cannot cross par.
+use crate::book::Book;
+use crate::expression::Value;
+use crate::{address, ranges, reader};
+
+struct Frozen {
+    opening: i64,
+    amounts: Vec<i64>,
+}
+
+fn amount(book: &Book, id: usize) -> Result<i64, String> {
+    let value: Value = reader::fetch(book, id);
+    match value {
+        Value::Number(n) => Ok(n),
+        Value::Empty => Ok(0),
+        _ => Err(format!("CELL,{}", address::name(&book.labels, id))),
+    }
+}
+
+fn running(sheet: &Frozen, offset: usize, results: &mut [i64]) -> Option<usize> {
+    let mut sum = sheet.opening;
+    for i in 0..results.len() {
+        let Some(next) = sum.checked_add(sheet.amounts[offset+i]) else { return Some(i) };
+        sum = next;
+        results[i] = sum;
+    }
+    None
+}
+
+fn compute(sheet: &Frozen, split: usize, results: &mut [i64]) -> (Option<usize>, Option<usize>) {
+    let (left, right) = results.split_at_mut(split);
+    par { running(sheet, 0, left), running(sheet, split, right) }
+}
+
+pub fn paired(book: &Book, args: &[String]) -> Result<String, String> {
+    let first = address::reference(&book.labels, &args[1], 0).ok_or(String::from("ADDRESS"))?.id;
+    let mut sheet = Frozen { opening: amount(book, first)?, amounts: Vec::new() };
+    let mut ids = Vec::new();
+    let mut split = 0usize;
+    for range in &args[2..] {
+        split = ids.len();
+        let rect = ranges::parse(&book.labels, range).ok_or(String::from("RECT"))?;
+        if rect.len() > 512 { return Err(String::from("SHAPE")); }
+        for n in 0..rect.len() {
+            let id = rect.member(n);
+            ids.push(id);
+            sheet.amounts.push(amount(book, id)?);
+        }
+    }
+    let mut results = vec![0i64; ids.len()];
+    let (a, b) = compute(&sheet, split, &mut results);
+    if let Some(i) = a.or_else(|| b.map(|j| j + split)) {
+        return Err(format!("OVERFLOW,{}", address::name(&book.labels, ids[i])));
+    }
+    let mut data = String::new();
+    for i in 0..ids.len() {
+        if i == 0 || i == split {
+            data.push_str(&format!("BASE,{},{}\n", address::name(&book.labels, first), sheet.opening));
+        }
+        data.push_str(&format!("ADD,{},{}\n", address::name(&book.labels, ids[i]), results[i]));
+    }
+    Ok(data)
+}

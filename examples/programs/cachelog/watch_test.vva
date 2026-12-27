@@ -1,0 +1,10 @@
+mod watcher;
+pub fn main(mut out: Stdout) {
+    let old = watcher::prefixes(7, &[&b"k"[..]]).unwrap();
+    let next = watcher::prefixes(8, &[&b"k"[..]]).unwrap();
+    for id in [7u64, 8u64, 7u64] {
+        for key in [&b""[..], &b"k\0"[..], &b"other"[..]] {
+            out.write(&[(old.matches)(id, key) as u8, (next.matches)(id, key) as u8]);
+        }
+    }
+}

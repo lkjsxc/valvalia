@@ -1,0 +1,14 @@
+mod readers;
+mod delivery;
+use std::arena::Arena;
+use delivery::Stamp;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Reader;
+
+pub fn main(mut out: Stdout) {
+    let mut local: Arena<Stamp, Reader> = Arena::new();
+    let mut foreign: Arena<Stamp, Reader> = Arena::new();
+    let key = local.insert(Stamp { epoch: 3, seq: 7 });
+    let ack = readers::lookup(&local, key).unwrap();
+    out.write(format!("{} {}\n", ack.epoch, ack.seq).as_bytes());
+}

@@ -1,0 +1,46 @@
+//! Offline consumer of canonical build frames. Arguments alternate
+//! archive name and one complete event as delivered by GET /events.
+mod ledger;
+mod names;
+use ledger::{Versioned, Ledger};
+
+struct Publication {
+    archive: String,
+    generation: usize,
+    runs: usize,
+}
+
+impl Versioned for Publication {
+    type Key = String;
+    fn key(&self) -> String { self.archive.clone() }
+    fn version(&self) -> usize { self.generation }
+    fn same(&self, other: &Self) -> bool { self.runs == other.runs }
+}
+
+fn parse(source: &[u8], raw: &[u8]) -> Option<Publication> {
+    if raw.len() > 256usize { return None; }
+    let archive = std::str::from_utf8(source).ok()?;
+    if !names::token(archive) { return None; }
+    let text = std::str::from_utf8(raw).ok()?;
+    let (id, data) = text.strip_prefix("id: ")?.split_once("\nevent: build\ndata: ")?;
+    let generation = names::number(id)?;
+    let prefix = format!("{{\"generation\":{id},\"runs\":");
+    let runs = names::number(data.strip_prefix(&prefix)?.strip_suffix("}\n\n")?)?;
+    if runs == 0usize || runs > 64usize { return None; }
+    Some(Publication { archive: archive.to_string(), generation, runs })
+}
+
+pub fn main(mut args: Arguments, mut output: Stdout) {
+    let values = args.args();
+    let mut ledger = Ledger::<Publication>::new();
+    let mut i = 0usize;
+    while i < values.len() {
+        if i + 1usize == values.len() { output.write(b"invalid\n"); return; }
+        let decision = match parse(&values[i], &values[i+1usize]) {
+            Some(event) => ledger.accept(event),
+            None => "invalid",
+        };
+        output.write(format!("{decision}\n").as_bytes());
+        i += 2usize;
+    }
+}

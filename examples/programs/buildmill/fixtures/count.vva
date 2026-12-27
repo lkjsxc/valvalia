@@ -1,0 +1,9 @@
+mod credit;
+pub fn main(mut input: Stdin) {
+    let mut buf = [0u8; 2];
+    let settled = input.read(&mut buf).unwrap();
+    if settled > 0 {
+        let remaining = credit::outstanding(1, settled);
+        assert_eq!(remaining, 0);
+    }
+}

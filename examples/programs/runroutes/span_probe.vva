@@ -1,0 +1,5 @@
+mod span;
+
+pub fn main() -> usize {
+    span::length(7usize, 8usize)
+}

@@ -226,7 +226,7 @@ The stage 6 check also substitutes a foreign arena at the generic
 
 ### Planning checkpoints
 
-Use a private, single-writer Directory as `store` separate from the pack.
+Use a private Directory as `store` separate from the pack.
 Replace `plan` by `pause` and append an expansion count (0–4096).
 If a live frontier remains there, `paused expanded visited` confirms
 atomic publication of `frontier`. Otherwise return the search result,
@@ -272,7 +272,7 @@ Either sends `quit` for `closed`. EOF drops any incomplete frame and
 reconnects the same seat with `connected`. Use sync to recover accepted
 orders. Four reconnects and 256 messages total. A 30-second monotonic
 deadline from start or last tick change cancels the session, as do transport
-errors including blocked writes. Silence never supplies a wait.
+errors including blocked writes. Both seats start in manual mode.
 
 ## Persistent season
 
@@ -296,7 +296,7 @@ The canonical UTF-8 `campaign` file (at most 32768 bytes) begins with
 is followed on the same line by S and Q. The last line lists open IDs.
 Every command, state, score and unlock is regenerated before acceptance.
 The file detects inconsistent edits but carries no proof of authorship.
-The single writer stages a private file named `pending`, syncs, renames
+The lock holder stages a private file named `pending`, syncs, renames
 and syncs the directory. An abandoned pending file is ignored and
 replaced on the next write. A final sync failure means the new name may
 already be visible. Stage 9 checks restoration, staging failures, alternate
@@ -379,3 +379,383 @@ game=examples/programs/caverelay
 store=$(mktemp -d target/season.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine native --grant levels="$game/fixtures" --grant store="$store" --grant threads=2 --grant input --grant out < "$game/fixtures/full.txt"
 ```
+
+### Deadline order
+
+A complete frame takes effect at the monotonic sample on its LF.
+A sample at or beyond the deadline cancels before parsing, even if the
+socket was ready earlier. Partial data, reconnect and a same-tick rewind
+do not extend the deadline. A tick change starts 30 seconds from that
+sample. Stage 13 substitutes only the completion clock in a scratch copy
+and drives both private sockets across the boundary by one nanosecond.
+
+### Recovering a session
+
+With the same duo grants, A may start with `host ID` in a fresh private
+links directory, or `resume ID` after either peer loses its reply.
+Keep the campaign in a separate directory. One server holds an exclusive
+advisory lock on `turn.lock` until exit. A fresh host refuses an existing
+turn file. Ordinary `join` keeps the snapshot in memory.
+
+The [turn journal](journal.vva) replaces `turn` before replying to an
+accepted order or rewind. The turn1 header binds ID, pack length and
+exact pack bytes. The pending record stores A and B (12 means absent),
+rewind tick and complete sync record. Resume replays the tracks and
+compares the entire canonical file (16384 bytes maximum). The deadline
+starts anew. A timeout ends the connection and leaves saved orders
+available to the next session. Neither mode authenticates the peers.
+
+After losing a T reply, send `receipt attempt robot tick action` for
+your own committed order on this attempt after its rewind tick.
+The reply repeats T without advancing. Ordinary stale orders still fail.
+A rewind at attempt 257 refuses further increments. Stage 14 checks
+process restarts and a one-line mutation that forgets pending A.
+
+### Preview a splice
+
+In season, `slice ID A B C D keep skip` checks both supplied pairs of
+tracks in full. Keep the first `keep` turns of A/B, append C/D after
+`skip` turns and replay again. A suffix after victory fails even if
+each input is valid. The result gives the first one-based order difference
+from A/B (zero for identical, first missing tick for truncation), Q and
+a fresh partner sync record. Nothing is saved. Stage 15 covers six
+valid combinations and six refusals.
+
+### Explicit fallback
+
+A peer can send `delegate attempt robot ranks` for itself. Supply 12
+symbols in action order, each a priority (0 best through b worst) or
+x to exclude. The reply is `armed`. A dash clears it and returns
+`manual`. The policy lasts through reconnects until rewind or exit.
+
+At timeout the connection still ends. With exactly one pending order
+and permission from the missing seat, the server tries only pairs with
+both acceptance bits set. Lowest rank wins, then lowest action. Success
+emits `fallback T ...` on server stdout and persists the turn for
+a hosted game. Otherwise timeout leaves the pending order alone.
+Stage 16 checks a human arriving one nanosecond early and at expiry.
+
+### Paired search
+
+Use the season `plan` fields with `duet` or `serial`. Alternate the
+first available pairs between two independent breadth-first searches,
+each with the full supplied limits. A cutoff on either side yields
+`cut`. Two exhausted sides give `none`. Otherwise choose the shortest
+win and break ties by numeric (A, B) order at the first differing turn.
+Each arm returns one bounded result at the join. No work passes between
+arms. Stage 17 compares serial execution and both permitted widths with
+the joint-action oracle.
+
+### Larger checkpoints
+
+`segment` and `continue` use the pause and resume fields with frontier
+up to 2048, visited and expansion count up to 8192, file up to 2 MiB.
+They share the same frontier filename. The frontier2 header names relay1
+rules and a page size of 16. Each subsequent page starts with its index.
+Parent offsets remain global. Continue compares every byte after rebuilding
+the entire prefix and reports `repeated count` before the answer.
+All pages stay in memory. Stage 18 changes an earlier parent, page, rule,
+budget and same-size pack independently and checks the enlarged limits.
+
+### Campaign writers
+
+Every season command takes a nonblocking exclusive lock on the same
+`season.lock` inode before reading or publishing. Keep this file in place.
+A busy lock gives `E disk 0 busy`. After a process exits its lock is
+released. `generation` validates the campaign and returns the number of
+immutable attempts. A writer that observed generation g must submit
+attempt g+1. After a stale sequence rejection, read the new history
+before explicitly choosing another number. Stage 19 stops a process
+while it owns the lock and checks contention, recovery and both scores.
+
+### Interrupted publication
+
+`recover` validates the campaign, discards an abandoned staging file
+under the writer lock and returns the generation. Duo `resume` also
+cleans staging after validation. Keep the stores private and separate.
+Assume a local filesystem with advisory locks, atomic same-directory
+rename, durable file sync and durable directory sync. A reader sees
+the old name until rename, then the new one. Before directory sync a
+crash can lose the rename. A failed final sync leaves durability unknown.
+Reopen and verify before retrying.
+
+Stage 20 uses real process stops in a scratch build at all eight
+boundaries from before cleanup through successful directory sync.
+A second model discards unsynced bytes and name changes, starting
+from a durable old file. These two outcomes do not cover media damage,
+filesystem bugs or physical power-loss testing.
+
+### Challenge exchange
+
+Season `bundle 6 10 35` writes `relay.zip` with one generated mission
+and verified R per seed. Give 1–8 distinct feasible seeds. `admit` checks
+the entire archive before publishing `challenges` and returning the play
+commands. Use a copy of challenges as the pack in a fresh levels directory.
+A failed validation leaves an earlier admission intact.
+
+Only canonical ZIP_STORED is accepted (8192 bytes total). Each
+`sN.txt` holds `seed N`, M and R with LF, at most 512 bytes. Use ZIP
+version 20, Unix creator, date 1980-01-01 at midnight, external attributes
+0600 shifted left 16, no extras, comments or flags. Both header sets and
+the end record must match a fresh encoding. Names never become paths.
+CRC-32 checks accidental damage. Stage 21 uses Python zipfile both ways
+and tests truncation, duplicate names, damage and a late losing witness.
+
+### Resumed league
+
+`league` ranks all attempts by Q across missions. More deliveries,
+then fewer ticks, then more energy win. Equal scores share a place
+and appear by attempt number. The next place skips the tied entries.
+Stage 22 gets the first win from two private peers across a timeout,
+resume and receipt replay. It compares all ranks and score groups with
+SQLite and the pinned Row Query.
+
+Run the [league batch](fixtures/league.txt) in a fresh store after
+admitting the three seeds. Keep the generated pack separate from store.
+
+```sh
+mkdir -p target
+game=examples/programs/caverelay
+store=$(mktemp -d target/league.XXXXXXXX)
+levels=$(mktemp -d target/levels.XXXXXXXX)
+season_run() {
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine native --grant levels="$1" --grant store="$store" --grant threads=2 --grant input --grant out
+}
+printf 'bundle 6 10 35\nadmit\n' | season_run "$game/fixtures"
+cp "$store/challenges" "$levels/pack"
+season_run "$levels" < "$game/fixtures/league.txt"
+```
+
+### Replay a bracket
+
+`bracket seed IDs...` rotates 2, 4, 8 or 16 distinct saved attempt
+numbers to the left by seed modulo field size (seed 0–65535). Pair
+neighbors and advance the Q winner. A tie advances the smaller ID.
+Each match records round, both IDs, lead (0 tie, 1 left, 2 right)
+and winner. `redraw` recomputes the latest draw and requires the
+entire draw1 file including the campaign to agree. A later append
+therefore needs a new draw. Stage 23 reopens three sizes and tests
+a changed champion.
+
+### Partial campaign transfer
+
+Place a stable copy of another season's pack and history in store as
+`guest.pack` and `guest.campaign`. Use `import generation attempt ID ...`
+with one to eight distinct guest attempts, each followed by its
+destination mission ID. The full guest file must validate. Names, IDs
+and prerequisites can differ. Effective board, starts, cargo and turn
+budget must match. Each new attempt must unlock in the given order.
+A single publication commits the batch. The reply maps guest attempts
+to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
+to test remapping, mismatched terrain and late refusal.
+
+Run every stage on both engines from the repository root. For a focused check
+replace `--through 49` with `--stage N`. Each stage includes the three frozen
+rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
+plus its own groups and controls. Stage 25 checks exact inventories and
+deliberately omits journal to verify that accounting rejects the run.
+
+```sh
+for engine in interpreter native; do
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 49
+done
+```
+
+### Resolving failed sync
+
+A failed file sync returns `E disk 0 sync` and leaves the old turn in
+place. A failed directory sync after rename returns `E disk 0 uncertain`.
+Neither sends a receipt. Resume validates the visible image, removes stale
+staging and syncs the directory again before reporting status. Retry the
+missing order only if its tick is still pending. Otherwise request its
+receipt. Stage 26 substitutes an I/O error at each sync call in a private
+build and catches a premature reply before reopening. This simulates
+errors separately from the stage 20 interruption and loss model.
+
+Stage 27 cuts the second turn before delivery using a direct return
+conditional on the borrowed order row. The unconditional substitution
+still causes E_BORROW at the earlier shared read. Both the cut and the
+normal path must reopen the same turn and return the same receipt.
+
+### Ties across pages
+
+Season `league offset count` accepts 0–32 for each argument and keeps the
+whole league size in its header. Equal scores share a competition rank
+and retain source order. Stage 28 exports nine attempts, runs a winning
+rows query through Row Query at `394a50339cc6136dc472e6f3316dfa807c227b21`
+and compares both consumers with SQLite on one-row pages. The checker
+archives the peer, LICENSE and NOTICE locally, adds a [second entry](fixtures/query_rank.vva)
+with only a read grant on the export and stdout, and verifies the shared
+[ranking module](ranked.vva) byte for byte. The earlier peer pin stays in use.
+
+A fifth `delegate` field optionally sets a reserve of 0–12. Each stored
+choice checks the robot's charge after resolution, including transfers
+and pad gain. With no reserve the floor is zero. Stage 29 arms both
+partners and checks a tie, a last-unit rescue and a blocked transfer.
+
+Season `expand 11 - - 2` borrows the replayed board and stops after two
+legal intent pairs. A planner holds the iterator across calls. It returns
+`page A B rest A B` in numeric pair order, using `- -` for an empty part.
+The cutoff is 0–144. Stage 30 compares interrupted and full lists on
+three boards, including an exhausted iterator. Local intents can collide.
+
+In a durable session the missing seat may send `resolve attempt tick A B`
+with both complete tracks through that tick. The prefix and pending
+partner order must match. Failure ends the session before a peer reply.
+A turn error on stdout includes the field, operation, reason, uncertainty
+bit, attempt and tick. Reopen before retrying. Stage 31 tests two decoding
+failures, a conflicting partner, both sync errors and successful replay.
+
+Season `race 11 52 00 2 128 512 ?? ??` takes duet arguments and prefixes
+a winning path with its cost in turns. The board and complete first
+frontier are shared. Workers explore alternating openings and write to
+separate slots. Ties use numeric pair order. Stage 32 compares six paths
+at widths 1 and 2 with Python breadth-first search, rejects an overlapping
+write and samples the native child's Linux task directory during 60
+bounded searches. A second task shows concurrency, without measuring speedup.
+
+The durable peer command `confirm` reopens, replays and syncs the turn.
+Only a nonempty history with both slots clear produces a confirmed Q
+record. Stage 33 refuses pending and corrupted images. It also checks
+E_SEAL when scoring tries to construct the sealed value directly from
+a pending game. The seal restricts representation access to declared
+members even with public fields. Replay and sync remain their responsibility.
+
+[Spending](charge.vva) requires cost at most charge and ensures the exact
+difference. Steps, props and transfers use it after acceptance. Stage 34
+checks exact exhaustion and a refused fourth transfer. A direct cost of
+six against five fails at the call with E_CONTRACT. Returning five after
+spending one traps at the postcondition with R0010. A malformed order
+remains an ordinary input error.
+
+After a lost `resolve` reply, reconnect with `resume` and resend both
+tracks. The latest completed tick after the rewind origin returns its
+status only on an exact match, with no new pending action. A changed
+prefix or either changed last order fails with conflict. Stage 35 drops
+a successful retry's reply and checks five reconnects against the same
+inode, exact journal bytes, receipt and charge.
+
+### Rebuilding a league
+
+Start a new season with `begin`. In the store place a stable copy of a
+recovered season as `guest.campaign`, made with the same pack. Use
+`rebuild slot attempt campaign` to replay a win into the next local slot
+(1–32). Assign a stable campaign number (1–999999) to each independent
+source before the first import. Preserve that number even when the source
+appends more rows. The number is supplied by a cooperating publisher and
+is unauthenticated. Never recycle it within a league.
+
+The winning row includes a suffix `source campaign attempt`. A retry in
+the original slot or any free slot returns `duplicate originalSlot` after
+directory sync if level and both tracks match. Changed content for that
+key or a slot occupied by another key gives `E rebuild 1 conflict`.
+Only a new key may append. Stage 38 checks identical wins across campaigns,
+multiple attempts in one campaign and invalid source suffixes.
+Stage 36 recovers two final turns after different
+sync errors, confirms both, creates their campaigns and checks league
+ranks before and after duplicate imports with SQLite.
+
+Run the complete recovery demonstration using local temporary stores and
+Unix peers under `target/caverelay`. The driver supplies the entry grants
+listed above, including a private writable directory for each session.
+The pack and both tracks come from the checked fixtures and Python oracle.
+
+```sh
+for engine in interpreter native; do
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --stage 36
+done
+```
+
+### Awarding a confirmed win
+
+In a durable session `award 2` gives the season record for slot 2 followed
+by Q on the same line. Forward only the five record fields to the season.
+The sealed value binds both tracks and the score to one validated read.
+Pending, empty and unfinished games cannot earn awards. Stage 37 fails
+directory sync at publication and again at reopen, checks that the peer
+receives no status or award, and reopens successfully to verify the win.
+
+### Lost import reply
+
+Run the focused check with `--stage 39` on both engines. It stops a private
+season process at a Unix socket barrier after rename and before directory
+sync. A new process reads the row, retries at another free slot and
+checks the original slot and unchanged standings. A slot-only lookup
+writes two rows in this test. The test also changes one track without
+changing the score. On actual storage loss before directory sync either
+complete image may survive. If the old one survives, use its next free
+slot. After a sync error reopen and retry before relying on the reply.
+The separate loss model in stage 20 covers disappearing names and bytes.
+
+### Borrowed recordings
+
+The [selection fixture](fixtures/pick.vva) expects canonical campaign
+bytes from a successful recovery. Stage 40 gives it three winning rows
+and queries four source keys in a different order. The index drops before
+either track is read. The outer loop and inferred inner collect allow the
+data to outlive the plan. The check separately tries a nested map, a named
+collect argument and a premature drop of the data owner.
+
+Stage 41 sends those same slices through a [sealed window](fixtures/window.vva)
+and a concrete callable. It checks an empty selection, an empty track
+and the full results. Explicit matching transfers the whole value.
+The probes try an erased callable, conversion with Result::ok and
+direct field access from another module.
+
+Stage 42 [reuses a row buffer](fixtures/exit.vva) after a miss. It reads
+a borrowed field and exits on the second and third rows, then checks
+a missing key. Conditional exit and explicit scopes must agree. Clearing
+the buffer before reading that field must fail.
+
+### Moving scores
+
+Stage 43 requires local Git object
+`40cb3efbd5e0877609a0f0009494f28df9aebe4b` and tar. The [checker](frame_check.py)
+extracts Row Query with LICENSE and NOTICE, verifies all three input files
+against the pin and uses its unmodified frame.vva alongside ranked.vva.
+The [entry](fixtures/frames.vva) reads at most 4096 bytes of trusted score
+fixtures with input and out grants. It compares every score and energy
+window of width three across two leagues, including ties and eviction.
+
+Stage 44 keeps a [lazy iterator](fixtures/adapter.vva) across a page cut
+and checks empty and partial pages. The last invalid slot must surface on
+the second page through From and `?`. Changing only the required partition
+key type must fail at the generic boundary.
+
+### Shared mission replay
+
+Stage 45 uses [a bounded entry](fixtures/work.vva) with input, out and
+threads grants. It takes a trusted mission, a list of split offsets and
+up to 32 known winning attempts (campaign, attempt and both tracks) in
+32768 bytes. Both halves share one mission and the same immutable input.
+The checker compares every assigned slot, score and rank at widths 1 and
+2 against sequential Python replay. It tries both empty halves, two
+uneven cuts and a deliberate overlap. On Linux a separate width-two run
+samples the native child's task directory during 128 batches.
+
+Stage 46 grows seed 422030 from three to thirty rows. Each triple contains
+two separate campaigns tied on score and an exact retry. Each answer
+contains all input assignments and the stable unique league. The checker
+uses Linux wait4 on the interpreter running checked IR or on the native
+executable. It records wall seconds for three launches after
+one warmup, including process startup and I/O. IR preparation is outside
+the timer. Native build is measured separately. Width is one.
+A further checked run under GNU `/usr/bin/time -f %M` records peak KiB
+without inheriting the Python driver’s memory at fork. A reading of zero
+means the host did not report a measurable peak.
+
+Stage 47 adds a clock grant to a private [timed loop](fixtures/phases.vva)
+over the thirty rows. It measures decode, replay, slot lookup and ranking
+in nanoseconds within one process. All four batches must print every
+expected answer. The first warms up. The other three give the median.
+Validation and printing follow the last clock read.
+
+Stage 48 [clones four cells](fixtures/clone.vva) 1200 times per batch
+with clock and out. Removing the vector constructor makes a fixed array.
+Both versions must give the same sum and final cells in every batch.
+The clock includes clone, update, accumulation and replacement.
+
+Stage 49 repeats all four intervals at 10×, then adds one wait for
+both robots at the start of every attempt. Compare the product with
+a private four-cell array variant for both shapes. Only this test
+specializes the overlay. Real caves have 2 to 100 cells.

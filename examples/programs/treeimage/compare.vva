@@ -1,0 +1,85 @@
+use crate::blocks::Store;
+use crate::error::{error, Error};
+use crate::inodes::{Catalog, BLOCK, HOLE};
+use crate::reader::{Family, project};
+use crate::{snapshots, sparse};
+use std::fmt::Write;
+
+struct Dense<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Family for Dense<'a> {
+    type Extent = &'a [u8];
+
+    fn extent(&self, page: usize) -> &'a [u8] {
+        let start = page * BLOCK;
+        let bytes = self.bytes;
+        &bytes[start..(start + BLOCK).min(bytes.len())]
+    }
+}
+
+struct Sparse<'a> {
+    ranges: Vec<Vec<sparse::Extent<'a>>>,
+}
+
+impl<'a> Family for Sparse<'a> {
+    type Extent = (bool, &'a [u8]);
+
+    fn extent(&self, page: usize) -> (bool, &'a [u8]) {
+        let part = &self.ranges[page / 8][page % 8];
+        (part.physical == HOLE, part.bytes)
+    }
+}
+
+fn capture<'a>(catalog: &Catalog, store: &'a Store<'a>, label: &str, path: &str,
+               start: usize, count: usize) -> Result<Vec<(bool, &'a [u8])>, Error> {
+    let root = snapshots::select(catalog, label)?;
+    let ranges = sparse::range(root, store, path, start, count)?;
+    let pages = if count == 0 { 0 } else { crate::inodes::blocks(start % BLOCK + count) };
+    Ok(project(&Sparse { ranges }, pages))
+}
+
+pub fn dense(catalog: &Catalog, store: &Store, label: &str,
+             path: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let root = snapshots::select(catalog, label)?;
+    let size = root.files[root.file_index(path)?].length;
+    if size != bytes.len() {
+        return Err(error("dense-length", size));
+    }
+    let parts = capture(catalog, store, label, path, 0, size)?;
+    let family = Dense { bytes };
+    let pages = project(&family, crate::inodes::blocks(size));
+    let mut holes = 0usize;
+    for i in 0..pages.len() {
+        if !crate::reader::equal(parts[i].1, pages[i]) {
+            return Err(error("dense-page", i));
+        }
+        if parts[i].0 {
+            holes += 1;
+        }
+    }
+    Ok(format!("equal {size} {holes}\n").into_bytes())
+}
+
+pub fn ranges(catalog: &Catalog, store: &Store, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let start = crate::export::number(args[3])?;
+    let count = crate::export::number(args[4])?;
+    let left = capture(catalog, store, args[0], args[2], start, count)?;
+    let right = capture(catalog, store, args[1], args[2], start, count)?;
+    if left.len() != right.len() {
+        return Err(error("fragments", start));
+    }
+    let mut text = String::new();
+    let mut at = start;
+    for i in 0..left.len() {
+        let a = left[i].1;
+        let b = right[i].1;
+        let l = if left[i].0 { "hole" } else { "data" };
+        let r = if right[i].0 { "hole" } else { "data" };
+        let same = if crate::reader::equal(a, b) { "same" } else { "different" };
+        writeln!(text, "{at} {} {l} {r} {same}", a.len()).unwrap();
+        at += a.len();
+    }
+    Ok(text.into_bytes())
+}

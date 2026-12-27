@@ -47,7 +47,7 @@ fn parse_level(row: &[&str]) -> Result<Level, Problem> {
     Ok(Level { id, name: String::from(row[1]), needs, mission })
 }
 
-fn parse(text: &str) -> Result<Pack, Problem> {
+pub fn parse(text: &str) -> Result<Pack, Problem> {
     let mut pack = Pack { levels: Vec::new(), source: String::from(text) };
     let mut lines = text.lines();
     if lines.next() != Some("relay1") {

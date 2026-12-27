@@ -26,7 +26,7 @@ pub fn number(word: &str) -> Result<usize, Error> {
     }
 }
 
-pub fn read(root: &Root, store: &Store, words: &[&str]) -> Result<Vec<u8>, Error> {
+pub fn read(version: usize, root: &Root, store: &Store, words: &[&str]) -> Result<Vec<u8>, Error> {
     if words.len() != 2 && words.len() != 4 {
         return Err(error("syntax", 0));
     }
@@ -44,7 +44,10 @@ pub fn read(root: &Root, store: &Store, words: &[&str]) -> Result<Vec<u8>, Error
         if words[0] == "get" {
             result.extend_from_slice(extent.bytes);
         } else {
-            let row = format!("{} {} {}\n", extent.logical, extent.physical, extent.bytes.len());
+            let slot = if version == 1 && extent.physical == crate::inodes::HOLE {
+                255
+            } else { extent.physical };
+            let row = format!("{} {} {}\n", extent.logical, slot, extent.bytes.len());
             result.extend_from_slice(row.as_bytes());
         }
     }
@@ -64,14 +67,14 @@ pub fn query(catalog: &Catalog, store: &Store, words: &[&str]) -> Result<Vec<u8>
             return listing(saved);
         }
         if words[2] == "get" || words[2] == "extents" {
-            return read(saved, store, &words[2..]);
+            return read(catalog.version, saved, store, &words[2..]);
         }
         return Err(error("syntax", 0));
     }
     let root = &catalog.roots[0];
     match words[0] {
         "list" if words.len() == 1 => listing(root),
-        "get" | "extents" => read(root, store, words),
+        "get" | "extents" => read(catalog.version, root, store, words),
         "check" if words.len() == 1 => Ok(format!("ok {}\n", catalog.generation).into_bytes()),
         _ => Err(error("syntax", 0)),
     }

@@ -1,0 +1,40 @@
+mod binary;
+mod checkpoint;
+mod command;
+mod failure;
+mod files;
+mod identity;
+mod journal;
+mod keyspace;
+mod groups;
+mod revision;
+mod manifest;
+mod packet;
+mod quota;
+mod receipt;
+mod resp;
+mod rotation;
+mod sequence;
+mod source;
+mod storage;
+mod replica;
+mod durable;
+mod network;
+
+fn confirm(root: &mut Directory, input: &mut Stdin) -> Result<durable::Durable, failure::Failure> {
+    let data = image_input::read(input)?;
+    let observed = network::bulk(&data).map_err(|_| failure::invalid("bulk", 0))?;
+    let mut at = 0usize;
+    let packet = receipt::decode(observed, &mut at)?;
+    if at != observed.len() { return Err(failure::invalid("trailing", at)); }
+    network::confirm(root, &packet.ticket)
+}
+
+mod image_input;
+
+pub fn main(mut root: Directory, mut input: Stdin, mut out: Stdout, mut status: ExitStatus) {
+    match confirm(&mut root, &mut input) {
+        Ok(proof) => proof.write(&mut out),
+        Err(e) => { failure::report(&mut out, e); status.set_status(1); }
+    }
+}

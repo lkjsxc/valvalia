@@ -1,0 +1,78 @@
+use crate::views::Reader;
+use crate::chunks::Store;
+use crate::index::Index;
+
+#[derive(Clone, Copy)]
+struct Proposal { start: usize, end: usize, byte: u8 }
+
+fn original(n: usize) -> Store {
+    let mut pieces = Vec::new();
+    for i in 0..n {
+        let mut row = Vec::new();
+        for j in 0..8 { row.push(b'a' + ((17 + 8*i + j) % 26) as u8); }
+        pieces.push(row);
+    }
+    chunks::original(pieces)
+}
+
+fn proposals(n: usize) -> Vec<Proposal> {
+    let mut items: Vec<Proposal> = Vec::new();
+    for i in (0..n).rev() {
+        let seam = i*8;
+        let side = i%2;
+        items.push(Proposal { start: seam-side, end: seam+side, byte: b'X'+side as u8 });
+    }
+    items
+}
+
+fn order(mut items: Vec<Proposal>) -> Vec<Proposal> {
+    items.sort_by_key(|p| p.start);
+    items
+}
+
+fn coordinates(store: &Store, index: &Index, items: &[Proposal]) -> Vec<usize> {
+    let mut cols = Vec::new();
+    for p in items {
+        let Ok((line, col)) = positions::locate(index, store, p.start) else { panic!("range"); };
+        assert_eq!(line, 0usize);
+        cols.push(col);
+    }
+    cols
+}
+
+fn sliced(index: &Index, items: &[Proposal]) -> Vec<Vec<views::Span>> {
+    let mut ranges = Vec::new();
+    let mut at = 0;
+    for p in items {
+        ranges.push(index.spans(at, p.start));
+        at = p.end;
+    }
+    ranges.push(index.spans(at, index.total.bytes));
+    ranges
+}
+
+fn assemble(store: &Store, items: &[Proposal], ranges: &[Vec<views::Span>]) -> Vec<u8> {
+    let mut text = Vec::new();
+    for (i, row) in ranges.iter().enumerate() {
+        for span in row { text.extend_from_slice(store.lend(*span)); }
+        if i < items.len() { text.push(items[i].byte); }
+    }
+    text
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut token = [0u8; 1];
+    assert_eq!(input.read(&mut token).unwrap(), 1usize);
+    let n = token[0] as usize;
+    assert!(n == 16 || n == 160);
+    let store = original(n);
+    let index = index::initial(&store);
+    assert_eq!(index.count, n);
+    let items = order(proposals(n));
+    let columns = coordinates(&store, &index, &items);
+    let spans = sliced(&index, &items);
+    let text = assemble(&store, &items, &spans);
+    for col in &columns { out.write(format!("{col} ").as_bytes()); }
+    out.write(b"\n");
+    out.write(&text);
+}

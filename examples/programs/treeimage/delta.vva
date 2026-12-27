@@ -1,0 +1,112 @@
+// Exact-base transfer. Prefix and allocation changes travel even if
+// the logical edit affects only holes. Runs carry physical bytes once.
+use crate::error::{error, Error};
+use crate::fields::Cursor;
+use crate::inodes::{BLOCK, LIMIT};
+use crate::{decode, layout, update};
+
+pub const IMAGE_MAX: usize = layout::HEADER + layout::MAX_METADATA + LIMIT;
+pub const MAX: usize = IMAGE_MAX * 2 + 16 + 8 * crate::inodes::POOL;
+
+struct Run {
+    start: usize,
+    end: usize,
+}
+
+fn runs(base: &[u8], target: &[u8], bits: &[u8]) -> Vec<Run> {
+    let mut result: Vec<Run> = Vec::new();
+    // Include freed slots so that stale data cannot survive replay.
+    let changed = bits.iter().enumerate()
+        .flat_map(|(i, _)| i * 8..i * 8 + 8)
+        .filter(|&slot| {
+            let at = slot * BLOCK;
+            base[at..at+BLOCK] != target[at..at+BLOCK]
+        });
+    for slot in changed {
+        if let Some(last) = result.last_mut() {
+            if slot == last.end {
+                last.end += 1;
+                continue;
+            }
+        }
+        result.push(Run { start: slot, end: slot + 1 });
+    }
+    result
+}
+
+fn compatible(a: &decode::Image, b: &decode::Image) -> Result<(), Error> {
+    if b.catalog.generation != a.catalog.generation + 1 ||
+        a.catalog.slots() != b.catalog.slots() || a.catalog.version != b.catalog.version {
+        return Err(error("delta-target", b.catalog.generation));
+    }
+    Ok(())
+}
+
+fn word(bytes: &mut Vec<u8>, n: usize) {
+    bytes.extend_from_slice(&(n as u32).to_le_bytes());
+}
+
+pub fn send(base: &[u8], a: &decode::Image, target: &[u8]) -> Result<Vec<u8>, Error> {
+    let b = update::verify(target)?;
+    compatible(a, &b)?;
+    let pool = &target[b.data..];
+    let changes = runs(&base[a.data..], pool, &b.catalog.bits);
+    let mut bytes = b"RUN1".to_vec();
+    word(&mut bytes, base.len());
+    word(&mut bytes, b.data);
+    word(&mut bytes, changes.len());
+    bytes.extend_from_slice(base);
+    bytes.extend_from_slice(&target[..b.data]);
+    for run in changes {
+        word(&mut bytes, run.start);
+        word(&mut bytes, run.end);
+        bytes.extend_from_slice(&pool[run.start * BLOCK..run.end * BLOCK]);
+    }
+    Ok(bytes)
+}
+
+pub fn apply(base: &[u8], a: &decode::Image, stream: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut c = Cursor { bytes: stream, at: 0 };
+    if c.word()? != u32::from_le_bytes(*b"RUN1") as usize {
+        return Err(error("delta-magic", 0));
+    }
+    let old = c.word()?;
+    let prefix = c.word()?;
+    let count = c.word()?;
+    if old != base.len() || c.vector(old)? != base.to_vec() {
+        return Err(error("delta-base", 4));
+    }
+    if prefix > layout::HEADER + layout::MAX_METADATA || count > a.catalog.slots() {
+        return Err(error("delta-size", 8));
+    }
+    let mut target = c.vector(prefix)?;
+    let b = decode::prefix(&target)?;
+    if !b.intact || b.data != prefix {
+        return Err(error("delta-prefix", 8));
+    }
+    compatible(a, &b)?;
+    target.extend_from_slice(&base[a.data..]);
+    let mut previous = 0usize;
+    for i in 0..count {
+        let start = c.word()?;
+        let end = c.word()?;
+        if (i > 0 && start <= previous) || end <= start || end > a.catalog.slots() {
+            return Err(error("delta-run", i));
+        }
+        let body = c.vector((end - start) * BLOCK)?;
+        for page in start..end {
+            let from = prefix + page * BLOCK;
+            let offset = (page - start) * BLOCK;
+            if target[from..from+BLOCK] == body[offset..offset+BLOCK] {
+                return Err(error("delta-unchanged", page));
+            }
+        }
+        target[prefix + start * BLOCK..prefix + end * BLOCK].copy_from_slice(&body);
+        previous = end;
+    }
+    if c.at != stream.len() {
+        return Err(error("delta-trailing", c.at));
+    }
+    update::verify(&target)?;
+    Ok(target)
+}

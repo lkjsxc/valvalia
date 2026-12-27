@@ -1,0 +1,18 @@
+pub sealed struct Name<'a> { pub bytes: &'a [u8] }
+
+impl<'a> Name<'a> {
+    pub fn pick(data: &'a [u8], index: usize) -> Result<Self, usize> {
+        let mut pos = 0usize;
+        let mut count = 0usize;
+        while pos < data.len() {
+            let start = pos;
+            while pos < data.len() && data[pos] != b' ' { pos += 1; }
+            if count == index { return Ok(Self { bytes: &data[start..pos] }); }
+            count += 1;
+            pos += 1;
+        }
+        Err(count)
+    }
+
+    pub fn read(&self) -> &'a [u8] { self.bytes }
+}

@@ -15,10 +15,10 @@ fn destinations(a: usize, b: usize, x: usize, y: usize) -> (usize, usize) {
 
 fn apply(m: &Mission, s: &mut State, mut bot: Robot, order: usize, to: usize) -> Robot {
     if step(order) {
-        bot.charge -= 1;
+        bot.charge = crate::charge::spend(bot.charge, 1);
         bot.at = to;
     } else if prop(order) {
-        bot.charge -= 1;
+        bot.charge = crate::charge::spend(bot.charge, 1);
         s.overlay[to] |= crate::terrain::BRACED;
     } else if order == TAKE {
         bot.loaded = true;

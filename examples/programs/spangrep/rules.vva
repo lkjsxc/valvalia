@@ -22,6 +22,13 @@ fn number<C: Cursor<u8>>(src: &mut C) -> Result<usize, Fault> {
 }
 
 pub fn read<C: Cursor<u8>>(src: &mut C, capture: bool) -> Result<Plan, Fault> {
+    let mut index = 0;
+    indexed(src, capture, &mut index)
+}
+
+pub fn indexed<C: Cursor<u8>>(
+    src: &mut C, capture: bool, index: &mut usize,
+) -> Result<Plan, Fault> {
     let limit = number(src)?;
     let chunk = number(src)?;
     let count = number(src)?;
@@ -37,6 +44,7 @@ pub fn read<C: Cursor<u8>>(src: &mut C, capture: bool) -> Result<Plan, Fault> {
     let mut formats = Vec::new();
     let mut rules: Vec<Rule> = Vec::new();
     for i in 0..count {
+        *index = i+1;
         let name = cursor::field(src, 32)?;
         if name.is_empty() {
             return Err(fault("name", i + 1));

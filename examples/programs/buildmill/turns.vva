@@ -1,0 +1,78 @@
+mod error;
+mod dependency;
+mod manifest;
+mod graph;
+mod ready;
+mod permit;
+mod replies;
+mod pending;
+mod credit;
+
+use error::{Fault, fault};
+
+struct Action { id: usize }
+
+impl ready::Ready for Action {
+    type Ticket = usize;
+    fn ticket(&self, mask: usize) -> Option<usize> {
+        if mask & (1usize << self.id) == 0 { None } else { Some(self.id) }
+    }
+}
+
+fn schedule(input: &mut Stdin) -> Result<String, Fault> {
+    let bytes = dependency::load(input, 8192)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| fault("utf8", 0))?;
+    let (masks, rows) = text.split_once('\n').ok_or(fault("masks", 0))?;
+    let m = manifest::parse(rows)?;
+    if m.targets.len() > 8 { return Err(fault("width", 0)); }
+    let plan = graph::plan(&m)?;
+    let mut jobs = ready::queue();
+    for &id in &plan.order { jobs.push(Action { id }); }
+    let mut result = String::new();
+    let mut done = 0usize;
+    let mut revision = 1usize;
+    for (index, word) in masks.split_ascii_whitespace().enumerate() {
+        if index >= 32 { return Err(fault("turns", index)); }
+        let (bits, live) = match word.split_once('/') {
+            Some((bits, next)) => (bits, next.parse::<usize>().map_err(|_| fault("revision", index))?),
+            None => (word, revision),
+        };
+        if live < revision { return Err(fault("revision", index)); }
+        let mut mask = bits.parse::<u8>().map_err(|_| fault("mask", index))? as usize & !done;
+        for &id in &plan.order {
+            for other in 0..plan.nodes.len() {
+                if plan.nodes[id].depends(other) && done & (1usize << other) == 0 {
+                    mask &= !(1usize << id);
+                }
+            }
+        }
+        let (tickets, skipped) = jobs.grant(mask, 2);
+        result.push_str(format!("{}", skipped).as_str());
+        if live != revision { done = 0; }
+        let issued = tickets.len();
+        let mut settled = 0usize;
+        for id in tickets {
+            let ticket = permit::Dispatch::issue(revision, id, mask).ok_or(fault("grant", index))?;
+            let sent = pending::Pending::sent(ticket);
+            match sent.settle(live) {
+                Some(node) => {
+                    done |= 1usize << node;
+                    result.push_str(format!(" {}", plan.nodes[node].spec.name).as_str());
+                }
+                None => { result.push_str(" stale"); }
+            }
+            settled += 1;
+        }
+        if credit::outstanding(issued, settled) != 0 { return Err(fault("pending", index)); }
+        revision = live;
+        result.push_str("\n");
+    }
+    Ok(result)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match schedule(&mut input) {
+        Ok(text) => { out.write(text.as_bytes()); }
+        Err(e) => { out.write(format!("error {} {}\n", e.op, e.at).as_bytes()); }
+    }
+}

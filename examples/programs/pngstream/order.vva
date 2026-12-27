@@ -1,4 +1,4 @@
-//! Restrict the accepted ancillary vocabulary. Text is opaque and discarded.
+//! Restrict the accepted ancillary vocabulary. Text is opaque at this layer.
 //! No color interpretation or background compositing is performed.
 use crate::error::{Error, fail};
 
@@ -14,6 +14,7 @@ pub struct Order {
     header: bool,
     entries: usize,
     alpha: bool,
+    density: bool,
     data: bool,
     closed: bool,
     pub ended: bool,
@@ -21,7 +22,7 @@ pub struct Order {
 
 impl Order {
     pub fn new() -> Order {
-        Order { kind: 0, header: false, entries: 0, alpha: false, data: false, closed: false, ended: false }
+        Order { kind: 0, header: false, entries: 0, alpha: false, density: false, data: false, closed: false, ended: false }
     }
 
     fn palette(&mut self, len: usize, at: usize) -> Result<usize, Error> {
@@ -77,6 +78,16 @@ impl Order {
         }
         if name == b"tRNS" {
             return self.transparency(len, at);
+        }
+        if name == b"pHYs" {
+            if self.data || self.density {
+                return Err(fail("phys.order", at));
+            }
+            if len != 9 {
+                return Err(fail("phys.size", at));
+            }
+            self.density = true;
+            return Ok(OTHER);
         }
         if name == b"IDAT" {
             if self.closed {

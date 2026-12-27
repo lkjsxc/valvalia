@@ -6,7 +6,7 @@ use crate::keyspace::Table;
 use crate::manifest::{self, MAX_MANIFEST};
 use crate::storage::Storage;
 
-pub const MAX_SNAPSHOT: usize = 26 + 64 * 4164 + crate::receipt::CLIENTS * crate::receipt::MAX_BYTES;
+pub const MAX_SNAPSHOT: usize = 27 + crate::revision::LIMIT * 73 + 64 * 4164 + crate::receipt::CLIENTS * crate::receipt::MAX_BYTES;
 
 pub struct Image {
     pub table: Table,
@@ -22,6 +22,10 @@ pub fn encode(table: &Table, stream: u64, id: u64) -> Vec<u8> {
         bytes[3] = 2;
         table.book.write(&mut bytes);
     }
+    if !table.versions.is_empty() {
+        bytes[3] = 3;
+        table.write_versions(&mut bytes);
+    }
     manifest::write_rows(table, &mut bytes);
     seal(&mut bytes);
     bytes
@@ -29,7 +33,12 @@ pub fn encode(table: &Table, stream: u64, id: u64) -> Vec<u8> {
 
 #[authority()]
 pub fn decode(bytes: &[u8], stream: u64) -> Result<Image, Failure> {
-    if bytes.len() < 25 || bytes.len() > MAX_SNAPSHOT || (&bytes[..4] != b"CLS\x01" && &bytes[..4] != b"CLS\x02") {
+    verify(bytes, stream, true)
+}
+
+#[authority()]
+pub fn verify(bytes: &[u8], stream: u64, paired: bool) -> Result<Image, Failure> {
+    if bytes.len() < 25 || bytes.len() > MAX_SNAPSHOT || (&bytes[..4] != b"CLS\x01" && &bytes[..4] != b"CLS\x02" && &bytes[..4] != b"CLS\x03") {
         return Err(invalid("snapshot", 0));
     }
     let end = bytes.len() - 4;
@@ -40,11 +49,16 @@ pub fn decode(bytes: &[u8], stream: u64) -> Result<Image, Failure> {
     let mut at = 4usize;
     if wide(bytes, &mut at)? != stream { return Err(invalid("stream", 4)); }
     let id = wide(bytes, &mut at)?;
-    let book = if bytes[3] == 2 {
+    let book = if bytes[3] >= 2 {
         crate::receipt::Book::read(&bytes[..end], &mut at)?
     } else { crate::receipt::Book::new() };
-    let mut table = manifest::read_rows(&bytes[..end], at, false)?;
+    let versions = if bytes[3] == 3 {
+        if book.entries.is_empty() { return Err(invalid("version-book", at)); }
+        crate::revision::read(&bytes[..end], &mut at)?
+    } else { Vec::new() };
+    let mut table = manifest::read_rows(&bytes[..end], at, false, paired)?;
     table.book = book;
+    table.versions = versions;
     if id == 0 && (!table.rows.is_empty() || !table.book.entries.is_empty()) {
         return Err(invalid("initial", at));
     }
@@ -71,6 +85,7 @@ fn install(store: &mut Storage, table: &Table, id: u64) -> Result<(), Failure> {
     files::publish(&mut store.root, "snapshot", &bytes)?;
     io(store.log.truncate(0), "rotate", store.end)?;
     io(store.log.sync(), "rotate-sync", 0)?;
+    store.retain_rotation();
     store.records.clear();
     store.end = 0;
     store.base = id;

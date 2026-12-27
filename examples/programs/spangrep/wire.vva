@@ -1,0 +1,37 @@
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::snapshot::Snapshot;
+
+pub fn number<C: Cursor<u8>>(src: &mut C) -> Result<usize, Fault> {
+    cursor::decimal(&cursor::field(src, 10)?)
+}
+
+pub fn blob<C: Cursor<u8>>(src: &mut C, limit: usize) -> Result<Vec<u8>, Fault> {
+    let length = number(src)?;
+    if length > limit {
+        return Err(fault("length", limit));
+    }
+    let mut bytes = Vec::with_capacity(length);
+    for i in 0..length {
+        match src.next_byte()? {
+            Some(byte) => bytes.push(byte),
+            None => return Err(fault("short", i)),
+        }
+    }
+    Ok(bytes)
+}
+
+pub fn append(dst: &mut Vec<u8>, bytes: &[u8]) {
+    dst.extend_from_slice(format!("{}\n", bytes.len()).as_bytes());
+    dst.extend_from_slice(bytes);
+}
+
+pub fn identity(spec: &[u8], held: &Snapshot) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    append(&mut bytes, spec);
+    for file in &held.files {
+        append(&mut bytes, &file.name);
+        append(&mut bytes, &file.bytes);
+    }
+    bytes
+}

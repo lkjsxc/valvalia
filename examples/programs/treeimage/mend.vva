@@ -1,0 +1,61 @@
+// Repair a single damaged, allocated physical page. A clean sibling
+// supplies the exact prefix and every byte outside the damaged slot.
+use crate::error::{error, Error};
+use crate::inodes::BLOCK;
+use crate::reader::Reader;
+use crate::{blocks, decode, layout, ownership, validation};
+
+pub fn relocate<R: Reader<usize>>(bad: &[u8], good: &[u8], witness: &R,
+                                  expected: usize, slot: usize) -> Result<Vec<u8>, Error> {
+    let image = decode::prefix(bad)?;
+    let mut catalog = image.catalog;
+    if !image.intact {
+        return Err(error("metadata", 24));
+    }
+    if catalog.generation != expected {
+        return Err(error("stale", catalog.generation));
+    }
+    if bad.len() != image.data + catalog.slots() * BLOCK || slot >= catalog.slots() {
+        return Err(error("slot", slot));
+    }
+    let start = image.data + slot * BLOCK;
+    let end = start + BLOCK;
+    if bad.len() != good.len() || bad[..start] != good[..start] || bad[end..] != good[end..] {
+        return Err(error("sibling", slot));
+    }
+    if bad[start..end] == good[start..end] {
+        return Err(error("clean", slot));
+    }
+    validation::metadata(&catalog)?;
+    let owners = ownership::collect(&catalog)?;
+    if owners.counts[slot] == 0 {
+        return Err(error("unowned", slot));
+    }
+    // A full pool can keep its physical number. This still writes
+    // into a freshly staged image, never through an existing reader.
+    let next = match owners.free() {
+        Ok(number) => number,
+        Err(_) => slot,
+    };
+    let mut store = blocks::open(&bad[image.data..]);
+    store.stage.replacements[next] = witness.get_block(slot).to_vec();
+    let mut changed = 0usize;
+    for root in &mut catalog.roots {
+        for file in &mut root.files {
+            for number in &mut file.map {
+                if *number as usize == slot {
+                    *number = next as u16;
+                    changed += 1;
+                }
+            }
+        }
+    }
+    if changed == 0 {
+        return Err(error("unowned", slot));
+    }
+    catalog.generation += 1;
+    catalog.roots[0].generation = catalog.generation;
+    catalog.bits = ownership::collect(&catalog)?.bitmap();
+    validation::check(&catalog, &store)?;
+    layout::encode(&catalog, &store)
+}

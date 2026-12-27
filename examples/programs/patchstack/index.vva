@@ -1,0 +1,60 @@
+// Optional read-only shortcut for a trusted private store. Rebuilding always
+// requires full replay. No mutation or verification consults this file.
+use crate::{content, export, local, wire};
+use crate::error::{Fault, at};
+use crate::revision::{History, Table};
+
+fn seal(refs: &[u8], pool: &[content::Body], table: &[u8]) -> [u8; 32] {
+    let mut input = std::sha256::digest(refs).to_vec();
+    for body in pool {
+        input.extend_from_slice(&body.digest());
+    }
+    input.extend_from_slice(table);
+    std::sha256::digest(&input)
+}
+
+pub fn build(store: &mut Directory, history: &History, refs: &[u8]) -> Result<Vec<u8>, Fault> {
+    let plan = content::plan(history);
+    if plan.refs.as_slice() != refs { return Err(at("index-format", 0)); }
+    let n = plan.offsets.len();
+    let mut bytes = format!("index 1 {n}\n").into_bytes();
+    for offset in &plan.offsets {
+        bytes.extend_from_slice(format!("{}\n", *offset).as_bytes());
+    }
+    let digest = seal(refs, &plan.pool, &bytes);
+    bytes.extend_from_slice(&digest);
+    local::replace(store, "index", &bytes)?;
+    Ok(format!("indexed {n}\n").into_bytes())
+}
+
+pub fn lookup(store: &mut Directory, refs: &[u8], number: &str) -> Result<Vec<u8>, Fault> {
+    let bytes = local::read(store, "index", 1024)?;
+    if bytes.len() < 32 { return Err(at("index", 0)); }
+    let end = bytes.len() - 32;
+    let table = &bytes[..end];
+    let mut start = 0usize;
+    let (_, pool) = content::catalog(store, refs, &mut start)?;
+    if seal(refs, &pool, table).as_slice() != &bytes[end..] {
+        return Err(at("stale-index", 0));
+    }
+    let mut pos = 0usize;
+    let head = wire::fields(table, &mut pos)?;
+    if head.len() != 3 || head[0] != "index" || head[1] != "1" {
+        return Err(at("index", 0));
+    }
+    let n = wire::number(&head[2], 80, 0)?;
+    let id = wire::number(number, 79, 0)?;
+    if id >= n { return Err(at("index-revision", id)); }
+    let mut selected = 0usize;
+    for i in 0..n {
+        let line = wire::fields(table, &mut pos)?;
+        if line.len() != 1 { return Err(at("index", i)); }
+        let offset = wire::number(&line[0], refs.len(), i)?;
+        if offset < start { return Err(at("index", i)); }
+        if i == id { selected = offset; }
+    }
+    if pos != end { return Err(at("index", pos)); }
+    let mut seen = pool.len();
+    let files = content::resolve(&mut seen, refs, &mut selected, &pool)?;
+    Ok(export::listing(&Table { files: &files }, true))
+}

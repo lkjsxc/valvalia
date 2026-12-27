@@ -31,20 +31,18 @@ pub fn start<'a>(r: &Reduction, row: &[&'a Cell]) -> Group<'a> {
 }
 
 fn step(m: &Measure, total: &mut Cell, input: &Cell, bytes: &mut usize) -> Result<(), Error> {
-    if m.function == COUNT_ALL {
-        total.number += 1;
-        return Ok(());
-    }
-    if input.kind == NULL { return Ok(()); }
-    if m.function == COUNT {
-        total.number += 1;
+    use crate::aggregate::{apply, Count, Sum};
+    if m.function == COUNT_ALL || m.function == COUNT {
+        let mut count = Count { all: m.function == COUNT_ALL };
+        total.number = apply(&mut count, total.number, input)?;
     } else if m.function == SUM {
-        let Some(n) = total.number.checked_add(input.number) else {
-            return Err(fail("overflow", m.at));
-        };
-        total.kind = value::INT;
-        total.number = n;
-    } else {
+        let mut sum = Sum { at: m.at };
+        let state = if total.kind == NULL { None } else { Some(total.number) };
+        if let Some(n) = apply(&mut sum, state, input)? {
+            total.kind = value::INT;
+            total.number = n;
+        }
+    } else if input.kind != NULL {
         let cmp = value::compare(input, total);
         if total.kind == NULL || (m.function == MIN && cmp < 0) || (m.function == MAX && cmp > 0) {
             *bytes -= total.text.len();
@@ -151,16 +149,18 @@ pub fn summarize<'a>(r: &Reduction, input: &Rows<'a>, missing: &'a Cell, split: 
 // Bindings are constant over all rows. Omit them from the comparison.
 pub fn unique(rows: &mut Rows, slots: &[usize]) {
     let mut seen: HashSet<Vec<Key>> = HashSet::new();
-    let mut flags: Vec<bool> = Vec::new();
-    for row in &*rows {
-        let mut fields: Vec<Key> = Vec::new();
-        for slot in slots {
-            if *slot < crate::parameter::FIRST { fields.push(key(row[*slot])); }
+    // Borrow keys from the underlying stores, never from a row slot.
+    // Move the first occurrence into the live prefix as soon as it wins.
+    let mut live = 0usize;
+    for i in 0..rows.len() {
+        let cells = crate::project::columns(&rows[i], slots);
+        let fields: Vec<Key> = cells.into_iter().map(|cell| key(cell)).collect();
+        if seen.insert(fields) {
+            if live != i { rows.swap(live, i); }
+            live += 1;
         }
-        flags.push(seen.insert(fields));
     }
-    let mut keep = flags.into_iter();
-    rows.retain(|_| keep.next().unwrap());
+    rows.truncate(live);
 }
 
 pub fn visible<'a>(r: &Reduction, groups: &'a [Group<'a>], params: &[Cell]) -> Rows<'a> {

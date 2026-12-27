@@ -16,33 +16,6 @@ pub struct Plan {
     pub conflicts: Vec<Conflict>,
 }
 
-// IDs increase along both parent edges. Visit in reverse order and
-// use the newest shared ancestor to break criss-cross ties.
-fn ancestors(history: &History, tip: usize) -> Vec<bool> {
-    let mut seen = vec![false; history.revisions.len()];
-    seen[tip] = true;
-    let mut i = tip;
-    while i > 0 {
-        if seen[i] {
-            let row = &history.revisions[i];
-            seen[row.parent] = true;
-            if row.operation == "merge" || row.operation == "resolve" {
-                seen[row.source] = true;
-            }
-        }
-        i -= 1;
-    }
-    seen
-}
-
-fn common(history: &History, a: usize, b: usize) -> usize {
-    let left = ancestors(history, a);
-    let right = ancestors(history, b);
-    let mut i = a.min(b);
-    while i > 0 && !(left[i] && right[i]) { i -= 1; }
-    i
-}
-
 fn locate(files: &[Entry], name: &str) -> Option<Entry> {
     for row in files {
         if row.name.as_str() == name { return Some(row.clone()); }
@@ -106,7 +79,9 @@ pub fn plan(history: &History, head: &[String], dest: usize) -> Result<Plan, Fau
     if head.len() != 6 || head[1] == head[4] { return Err(at("merge", 0)); }
     let source = branches::tip(history, &head[4])?;
     if wire::number(&head[5], 79, 0)? != source { return Err(at("stale-source", source)); }
-    let base = common(history, dest, source);
+    let bases = crate::ancestry::best(history, dest, source);
+    if bases.len() != 1 { return Err(at("ambiguous", bases.len())); }
+    let base = bases[0];
     let old = &history.revisions[base].files;
     let a = &history.revisions[dest].files;
     let b = &history.revisions[source].files;

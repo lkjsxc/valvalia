@@ -1,0 +1,5 @@
+#[requires(start <= end)]
+#[ensures(result == end - start)]
+pub fn length(start: usize, end: usize) -> usize {
+    end - start
+}

@@ -1,0 +1,84 @@
+mod binary;
+mod checkpoint;
+mod command;
+mod failure;
+mod files;
+mod identity;
+mod journal;
+mod keyspace;
+mod groups;
+mod revision;
+mod manifest;
+mod packet;
+mod quota;
+mod receipt;
+mod resp;
+mod rotation;
+mod sequence;
+mod source;
+mod storage;
+mod replica;
+
+use failure::{Failure, invalid, io};
+
+fn number(bytes: &[u8]) -> Result<u64, Failure> {
+    std::str::from_utf8(bytes).ok().and_then(|s| s.parse::<u64>().ok()).ok_or(invalid("args", 0))
+}
+
+// External coordination must stop the old writer and supply its final
+// generation and cut. The local lock serializes only this directory.
+fn promote(root: &mut Directory, args: &[Vec<u8>]) -> Result<bool, Failure> {
+    if args.len() != 3 { return Err(invalid("args", 0)); }
+    let stream = number(&args[0])?;
+    let cursor = number(&args[1])?;
+    let prior = number(&args[2])?;
+    if prior == 0 || prior == u64::MAX { return Err(invalid("generation", 0)); }
+    let mut lock = io(root.open("lock"), "lock-open", 0)?;
+    io(lock.lock_exclusive(), "lock", 0)?;
+    let selected = files::load(root, "stream", 8)?.ok_or(invalid("stream", 0))?;
+    if stream == 0 || selected.as_slice() != &stream.to_be_bytes()[..] {
+        return Err(invalid("stream", 0));
+    }
+    let role = files::load(root, "identity", 17)?.ok_or(invalid("identity", 0))?;
+    let writer = identity::binding(stream, false);
+    let mut intent = selected;
+    intent.extend_from_slice(&cursor.to_be_bytes());
+    intent.extend_from_slice(&prior.to_be_bytes());
+    binary::seal(&mut intent);
+    let saved = files::load(root, "promotion", 28)?;
+    if role == writer {
+        if saved != Some(intent) { return Err(invalid("different-promotion", 0)); }
+        io(root.sync(), "role-sync", 0)?;
+        return Ok(false);
+    }
+    if role != identity::binding(stream, true) { return Err(invalid("identity", 0)); }
+    if let Some(old) = saved {
+        if old != intent { return Err(invalid("different-promotion", 0)); }
+    }
+    let tail = files::load(root, "tail", 0)?.ok_or(invalid("tail", 0))?;
+    if !tail.is_empty() { return Err(invalid("tail", 0)); }
+    let raw = files::load(root, "replica", replica::LIMIT)?.ok_or(invalid("missing", 0))?;
+    let state = replica::parse(&raw, stream)?;
+    if state.cursor != cursor { return Err(invalid("cursor", 0)); }
+    let image = checkpoint::encode(&state.table, stream, cursor);
+    let mut generation = prior.to_be_bytes().to_vec();
+    binary::seal(&mut generation);
+    if let Some(old) = files::load(root, "generation", 12)? {
+        if old != generation { return Err(invalid("generation", 0)); }
+    }
+    // The writer will advance this floor on every open. Earlier files
+    // are inert until identity selects the writer.
+    files::publish(root, "promotion", &intent)?;
+    files::publish(root, "generation", &generation)?;
+    files::publish(root, "snapshot", &image)?;
+    files::publish(root, "identity", &writer)?;
+    Ok(true)
+}
+
+pub fn main(mut root: Directory, mut args: Arguments, mut out: Stdout, mut status: ExitStatus) {
+    match promote(&mut root, &args.args()) {
+        Ok(true) => out.write(b"promoted\n"),
+        Ok(false) => out.write(b"already\n"),
+        Err(e) => { failure::report(&mut out, e); status.set_status(1); }
+    }
+}

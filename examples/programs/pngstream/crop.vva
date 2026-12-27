@@ -1,25 +1,10 @@
 //! Validate an entire image before taking a rectangle. Cropping cannot
 //! hide a malformed sample or filter below the requested rows.
 use crate::raw::{Frame, Layout};
-use crate::error::{fail, Error};
+use crate::error::Error;
 use crate::{decode, repack};
 
-pub struct Rect {
-    pub x: usize,
-    pub y: usize,
-    pub width: usize,
-    pub height: usize,
-}
-
-fn axis(origin: usize, extent: usize, size: usize, name: &str) -> Result<(), Error> {
-    if origin >= size {
-        return Err(fail(name, origin));
-    }
-    if extent == 0 || extent > size - origin {
-        return Err(fail(name, extent));
-    }
-    Ok(())
-}
+pub use crate::region::Rect;
 
 /// Retain whole scanline views in two bands. A band never contains
 /// bytes between two selected runs, even for interior rectangles.
@@ -30,8 +15,7 @@ struct Selection<'a> {
 
 fn select<'a>(frame: &'a Frame, area: &Rect) -> Result<Selection<'a>, Error> {
     let source = frame.layout;
-    axis(area.x, area.width, source.width, "crop.x")?;
-    axis(area.y, area.height, source.height, "crop.y")?;
+    area.validate(source)?;
     let layout = Layout::new(area.width, area.height, source.stride)?;
     let mut bands = Vec::new();
     let half = area.height / 2;

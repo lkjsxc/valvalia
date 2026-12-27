@@ -1,0 +1,50 @@
+//! JOIN borrows two complete RESP pipelines. Validate both before copying
+//! any mutation into a retry receipt. The two input buffers need not alias.
+use crate::command::{Change, Kind, valid_key};
+use crate::journal::Slice;
+use crate::receipt::Mutation;
+use crate::resp;
+
+fn view<'a>(fields: &[&'a [u8]]) -> Option<Change<'a>> {
+    if fields.len() < 2 || !valid_key(fields[1]) { return None; }
+    let kind = if fields[0] == b"SET" && fields.len() == 3 {
+        Kind::Set
+    } else if fields[0] == b"INCR" && fields.len() == 2 {
+        Kind::Increment
+    } else if fields[0] == b"DEL" && fields.len() == 2 {
+        Kind::Delete
+    } else {
+        return None;
+    };
+    let value: &[u8] = if fields.len() == 3 { fields[2] } else { &b""[..] };
+    Some(Change { key: fields[1], value, kind })
+}
+
+fn retain(change: Change) -> Mutation {
+    Mutation {
+        key: change.key.to_vec(), kind: change.kind, value: change.value.to_vec(), expected: None,
+    }
+}
+
+pub fn mutation(fields: &[&[u8]]) -> Option<Mutation> {
+    Some(retain(view(fields)?))
+}
+
+pub fn join(first: &[u8], second: &[u8]) -> Option<Vec<Mutation>> {
+    let a = Slice { data: first };
+    let b = Slice { data: second };
+    let left = resp::decode(&a);
+    let right = resp::decode(&b);
+    if left.used != first.len() || right.used != second.len() ||
+        left.requests.is_empty() || right.requests.is_empty() ||
+        left.requests.len() + right.requests.len() > 4 {
+        return None;
+    }
+    let mut borrowed = Vec::new();
+    for fields in left.requests.iter().chain(right.requests.iter()) {
+        borrowed.push(view(fields)?);
+    }
+    let mut owned = Vec::new();
+    for item in borrowed { owned.push(retain(item)); }
+    Some(owned)
+}

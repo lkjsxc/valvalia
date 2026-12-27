@@ -1,0 +1,36 @@
+use crate::frame::Ordered;
+use crate::ranked::Scored;
+
+#[derive(Clone, Copy)]
+pub struct Finish {
+    pub league: usize,
+    pub slot: usize,
+    pub score: (usize, usize, usize),
+}
+
+impl Ordered for Finish {
+    type Key = usize;
+    fn key(&self) -> usize { self.league }
+    fn belongs(&self, key: usize) -> bool { self.league == key }
+}
+
+impl Scored for Finish {
+    type Key = (usize, usize, usize);
+    fn key(&self) -> Self::Key { self.score }
+    fn better(&self, other: Self::Key) -> bool {
+        if self.score.0 != other.0 { return self.score.0 > other.0; }
+        if self.score.1 != other.1 { return self.score.1 < other.1; }
+        self.score.2 > other.2
+    }
+}
+
+pub struct Points {
+    pub league: u32,
+    pub energy: usize,
+}
+
+impl Ordered for Points {
+    type Key = u32;
+    fn key(&self) -> u32 { self.league }
+    fn belongs(&self, key: u32) -> bool { self.league == key }
+}

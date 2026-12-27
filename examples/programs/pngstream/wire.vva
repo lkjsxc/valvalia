@@ -21,6 +21,7 @@ pub struct Cursor<'a> {
     group: usize,
     left: usize,
     chunk: usize,
+    pub alpha_count: usize,
 }
 
 impl<'a> Cursor<'a> {
@@ -28,7 +29,7 @@ impl<'a> Cursor<'a> {
         Cursor {
             input, buffer: vec![0u8; size], at: 0, end: 0, offset: 0,
             crc: Crc::new(), state: 0, order: Order::new(), group: OTHER,
-            left: 0, chunk: 0,
+            left: 0, chunk: 0, alpha_count: 0,
         }
     }
 
@@ -72,6 +73,9 @@ impl<'a> Cursor<'a> {
         }
         let name = self.word("chunk.type")?;
         fields::check_name(&name, self.chunk + 4)?;
+        if &name == b"pHYs" {
+            return Err(fail("chunk.ancillary", self.chunk));
+        }
         self.group = self.order.accept(&name, length, self.chunk)?;
         if length + 4 > LIMIT - self.offset {
             return Err(fail("input.limit", LIMIT));
@@ -115,7 +119,7 @@ impl<'a> Cursor<'a> {
         self.close()
     }
 
-    pub fn start(&mut self) -> Result<Layout, Error> {
+    pub fn start(&mut self) -> Result<(crate::passes::Plan, Vec<[u8; 4]>, Vec<u8>), Error> {
         let a = self.word("signature.short")?;
         let b = self.word("signature.short")?;
         if &a != b"\x89PNG" || &b != b"\r\n\x1a\n" {
@@ -128,20 +132,69 @@ impl<'a> Cursor<'a> {
         }
         self.close()?;
         self.order.kind = header[9];
-        let layout = fields::live_header(&header)?;
+        let width = fields::be32(&header, 0) as usize;
+        let height = fields::be32(&header, 4) as usize;
+        if header[9] != 0 && header[9] != 2 && header[9] != 3 && header[9] != 4 && header[9] != 6 {
+            return Err(fail("ihdr.color", 25));
+        }
+        if header[10] != 0 {
+            return Err(fail("ihdr.compression", 26));
+        }
+        if header[11] != 0 {
+            return Err(fail("ihdr.filter", 27));
+        }
+        if header[12] > 1 {
+            return Err(fail("ihdr.interlace", 28));
+        }
+        let layout = Layout::scan(width, height, header[9], header[8] as usize)?;
+        let mut palette = Vec::new();
+        let mut key = Vec::new();
         loop {
             self.open()?;
             if self.group == DATA {
-                return Ok(layout);
+                if layout.kind == 3 && palette.is_empty() {
+                    return Err(fail("plte.missing", self.chunk));
+                }
+                return Ok((crate::passes::plan(layout, header[12] != 0)?, palette, key));
+            }
+            if layout.kind == 3 && self.group == crate::order::PALETTE {
+                if self.left / 3 > 1usize << layout.depth {
+                    return Err(fail("plte.depth", self.chunk));
+                }
+                while self.left > 0 {
+                    palette.push([self.payload()?, self.payload()?, self.payload()?, 255u8]);
+                }
+            }
+            if layout.kind == 3 && self.group == crate::order::ALPHA {
+                self.alpha_count = self.left;
+                for i in 0..self.left {
+                    palette[i][3] = self.payload()?;
+                }
+                self.close()?;
+                continue;
             }
             if self.group == crate::order::ALPHA {
-                return Err(fail("stream.key", self.chunk));
+                let mut bytes = Vec::new();
+                while self.left > 0 { bytes.push(self.payload()?); }
+                self.close()?;
+                key = crate::raw::key(layout, bytes, self.chunk + 8)?;
+                continue;
+            }
+            if self.group == crate::order::PALETTE && (layout.kind == 0 || layout.kind == 4) {
+                return Err(fail("plte.color", self.chunk));
             }
             self.skip()?;
         }
     }
 
-    pub fn finish(&mut self) -> Result<(), Error> {
+    pub fn offset(&self) -> usize { self.offset }
+
+    pub fn finish(&mut self) -> Result<(), ChunkFailure> {
+        self.trailer()?;
+        Ok(())
+    }
+
+    fn trailer(&mut self) -> Result<(), Error> {
         while !self.order.ended {
             self.skip()?;
             if !self.available()? {
@@ -171,4 +224,12 @@ impl<'a> Input for Cursor<'a> {
         }
         Ok(Some(self.payload()?))
     }
+}
+
+pub struct ChunkFailure {
+    pub cause: Error,
+}
+
+impl From<Error> for ChunkFailure {
+    fn from(cause: Error) -> ChunkFailure { ChunkFailure { cause } }
 }

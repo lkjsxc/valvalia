@@ -1,0 +1,24 @@
+trait Selector {
+    type Event;
+    #[authority()]
+    fn include(&self, event: &Self::Event, output: &mut Stdout) -> bool;
+}
+struct Recent {}
+fn trace(output: &mut Stdout) {
+    let _ = output;
+}
+impl Selector for Recent {
+    type Event = usize;
+    fn include(&self, event: &usize, output: &mut Stdout) -> bool {
+        trace(output);
+        *event > 3usize
+    }
+}
+#[authority()]
+fn select<S: Selector<Event = usize>>(selector: &S, event: usize, output: &mut Stdout) -> bool {
+    selector.include(&event, output)
+}
+pub fn main(mut output: Stdout) {
+    assert!(select(&Recent {}, 4usize, &mut output));
+    assert!(!select(&Recent {}, 3usize, &mut output));
+}

@@ -2,7 +2,7 @@ use super::{dispatch::Hub, segment, history, search, script::Command, sinks::Rec
 
 pub fn restore(dir: &mut Directory, hub: &mut Hub) -> Result<(), i64> {
     for log in &mut hub.logs { log.archive = true; }
-    if let Some(mut r) = segment::open(dir)? {
+    if let Some(mut r) = segment::recover(dir)? {
         if load(&mut r, hub).is_none() { return Err(22); }
     }
     hub.recovery.epoch = hub.recovery.epoch.checked_add(1).ok_or(75i64)?;
@@ -71,4 +71,12 @@ pub fn archive(hub: &mut Hub, c: &Command, out: &mut Records) -> Option<()> {
     }
     let skip = if c.args.len() == 2 { c.args[1].parse::<usize>().ok()? } else { 0 };
     search::run(&hub.book, &logs, &mut hub.page, label, c.data, false, skip, out)
+}
+
+// All cooperating writers keep this descriptor until the command loop
+// has stopped. Neither a seal nor recovery renames the lock inode.
+pub fn acquire(dir: &mut Directory) -> Result<File, i64> {
+    let mut file = dir.open_append("writer")?;
+    file.lock_exclusive()?;
+    Ok(file)
 }

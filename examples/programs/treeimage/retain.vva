@@ -1,0 +1,52 @@
+use crate::error::{error, Error};
+use crate::inodes::{Catalog, Root};
+use crate::{compact, export, ownership, snapshots};
+use std::fmt::Write;
+
+struct Policy {
+    keep: Box<dyn Fn(&Root) -> bool>,
+}
+
+fn policy(catalog: &Catalog, age: usize, labels: &[&str]) -> Result<Policy, Error> {
+    let mut pins: Vec<String> = Vec::new();
+    for &label in labels {
+        let index = snapshots::find(catalog, label)?;
+        if index == 0 || pins.iter().any(|p| p == label) {
+            return Err(error("pin", index));
+        }
+        pins.push(label.to_string());
+    }
+    let now = catalog.generation;
+    Ok(Policy {
+        keep: Box::new(move |root| {
+            now - root.generation <= age || pins.iter().any(|p| p == &root.label)
+        }),
+    })
+}
+
+// Convert the policy into plain labels before scheduling compaction.
+pub fn select(catalog: &Catalog, age: &str, pins: &[&str]) -> Result<Vec<String>, Error> {
+    let rules = policy(catalog, export::number(age)?, pins)?;
+    let mut names = Vec::new();
+    for root in &catalog.roots[1..] {
+        if (rules.keep)(root) {
+            names.push(root.label.clone());
+        }
+    }
+    Ok(names)
+}
+
+pub fn relocation(catalog: &Catalog, names: &[&str]) -> Result<Vec<u8>, Error> {
+    let selected = compact::retained(catalog, names)?;
+    let owners = ownership::collect(&selected)?;
+    let mut out = String::new();
+    let mut next = 0usize;
+    for i in 0..owners.counts.len() {
+        let count = owners.counts[i];
+        if count > 0 {
+            writeln!(out, "{i} {next} {count}").unwrap();
+            next += 1;
+        }
+    }
+    Ok(out.into_bytes())
+}

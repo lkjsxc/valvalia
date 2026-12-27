@@ -59,3 +59,36 @@ def roundtrip(test, compiler, ir, source, files):
         test.count += 1
     assert not list(out.iterdir())
     return comparison
+
+
+def restore(test, compiler, ir, source, files):
+    root = test.root / "saved"
+    root.mkdir()
+    packed, edited, restored, out, comparison = [root / name for name in ("a", "b", "c", "out", "copy")]
+    for directory in (packed, edited, restored, out, comparison):
+        directory.mkdir()
+
+    def expect(origin, target, command, expected):
+        payload = subprocess.run([compiler, "run", ir, "--engine", test.engine,
+                                  "--grant", f"source={origin}", "--grant", f"dest={target}",
+                                  "--grant", "input", "--grant", "out"],
+                                 input=command.encode() + b"\n", timeout=100, check=True,
+                                 stdout=subprocess.PIPE).stdout
+        assert payload == expected, (command, payload, expected)
+        test.count += 1
+        return payload
+
+    expect(source, packed, "pack", b"ok 1\n")
+    expect(packed, edited, "edit\nsnapshot before\nwrite a 0 ff", b"ok 2\n")
+    expect(edited, out, "get a", b"\xff" + files["a"][1:])
+    expect(edited, out, "at before get a", files["a"])
+    expect(edited, restored, "edit\nrestore before", b"ok 3\n")
+    expect(restored, out, "check", b"ok 3\n")
+    expect(restored, out, "list", b"f a 1 3 1\nd d\nf d/b 2 2 1\nf empty 3 0 1\n")
+    for name, body in files.items():
+        data = expect(restored, out, "get " + name, body)
+        path = comparison / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    assert not list(out.iterdir())
+    return comparison

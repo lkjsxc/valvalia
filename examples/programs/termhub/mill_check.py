@@ -18,10 +18,10 @@ def buildmill(directory):
     return compile_ir(directory/'examples/programs/buildmill/main.vva', 'mill')
 
 
-def trigger(c, job, serial, generation, action, left):
+def trigger(c, job, serial, generation, action, left, command='mill'):
     prefix = f'build {job.gen} {serial}'
     size = len(b'build all\nall joined join 00ff left right\n')
-    c.expect('mill', [f'queued {prefix} 0 {size}'])
+    c.expect(command, [f'queued {prefix} 0 {size}'])
     c.expect('flush', [])
     events(c, f'committed {prefix} {size+8}')
     remaining = len(b'BUILT\r\n')
@@ -74,3 +74,63 @@ def integration(engine, ir):
                 c.expect('back', ['focus test'])
                 test.finish(c, 6, 7)
     print('Build Mill generations 1 2 2, binary joins, exact hit, two PTY exits', flush=True)
+
+
+def reattach(engine):
+    from contextlib import ExitStack
+    import os
+    from sink_check import channels
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        base = Path(d)
+        store = base/'store'
+        store.mkdir()
+        grant = ['--grant', f'store={store}']
+        session, viewer = export(base)
+        mill = buildmill(base)
+        entry = [COMPILER, 'run', viewer, '--engine', engine, '--']
+        request = b'build all\nall joined join 00ff left right\n'
+        with ExitStack() as stack:
+            with channels(engine, ir, grant, crash=True) as (c, _, root):
+                c.expect('follow slow build 1 0', [])
+                c.expect('focus build', ['focus build'])
+                job = Child('build', base, session, entry, [HERE/'fixtures/mill_child.py',
+                                                           COMPILER, engine, mill])
+                (job.work/'work').mkdir()
+                src = job.work/'src'
+                src.mkdir()
+                (src/'left').write_bytes(b'first\0')
+                (src/'right').write_bytes(b'right\x80')
+                stack.enter_context(job)
+                os.link(base/'build', root/'build')
+                job.attach(c, (2, 16))
+                trigger(c, job, 1, 1, 'run all cold', b'first\0', 'buildonce 41')
+                job.detach(c)
+                pending = c.run('pull slow')
+                assert pending[-1] == 'cursor slow build 2'
+                assert (job.work/'requests').read_bytes() == request
+            (src/'left').write_bytes(b'next\xff')
+            with channels(engine, ir, grant) as (c, _, root):
+                os.link(base/'build', root/'build')
+                job.attach(c, (2, 16))
+                c.expect('focus build', ['focus build'])
+                c.expect('buildonce 41', ['reject'])
+                c.expect('flush', [])
+                trigger(c, job, 2, 2, 'run all inputs', b'next\xff', 'buildonce 42')
+                job.finish(c, 3, 0)
+                assert (job.work/'requests').read_bytes() == request*2
+                c.expect('pull slow', pending)
+                c.expect('confirm slow 1 2', [])
+                c.expect('prior 1', ['prior 1 lost'])
+                c.expect('join ci build', ['join ci build'])
+                result, total = c.run('collect ci')
+                assert result.startswith(f'result build 1 2 0 {job.count} ')
+                assert total == 'collected ci 1 1'
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('collect ci', [result, total])
+            c.expect('replay build', ['open build 3'])
+            c.expect('focus build', ['focus build'])
+            c.expect('buildonce 42', ['reject'])
+            c.expect('buildonce 0', ['reject'])
+            c.expect('flush', [])
+    print('Build Mill tickets 41/42, exactly two manifests, slow reader replay and exit 0', flush=True)

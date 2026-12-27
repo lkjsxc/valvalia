@@ -1,0 +1,36 @@
+// Wire receipts are scoped to one live process or one stored timeline.
+// The high-water mark survives even when no reader remains.
+pub trait Subscriber {
+    type Receipt;
+    fn resolve(&self, receipt: Self::Receipt) -> Option<usize>;
+}
+
+pub struct Live {
+    pub epoch: usize,
+}
+
+impl Subscriber for Live {
+    type Receipt = (usize, usize);
+    fn resolve(&self, receipt: (usize, usize)) -> Option<usize> {
+        if receipt.0 != self.epoch { return None; }
+        Some(receipt.1)
+    }
+}
+
+pub struct Stored {
+    pub epoch: usize,
+    pub count: usize,
+}
+
+pub struct Stamp {
+    pub epoch: usize,
+    pub seq: usize,
+}
+
+impl Subscriber for Stored {
+    type Receipt = Stamp;
+    fn resolve(&self, receipt: Stamp) -> Option<usize> {
+        if receipt.epoch != self.epoch || receipt.seq > self.count { return None; }
+        Some(receipt.seq)
+    }
+}

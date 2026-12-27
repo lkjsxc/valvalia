@@ -1,0 +1,52 @@
+// The canonical plan travels with each step, including in bundles.
+// A receipt fixes the next parent across process exits and interleaving
+// writes on other branches. Never predict a future revision number.
+use crate::error::{at, Fault};
+use crate::revision::History;
+use crate::{branches, path, wire};
+
+pub fn next(history: &History, plan: &[u8]) -> Result<Vec<u8>, Fault> {
+    let mut pos = 0usize;
+    let words = wire::fields(plan, &mut pos)?;
+    if words.len() < 5 || words.len() > 20 || words[0] != "series" || pos != plan.len() {
+        return Err(at("series", 0));
+    }
+    let branch = words[1].as_str();
+    let name = words[3].as_str();
+    if !path::component(name.as_bytes()) || name.len() > 45 {
+        return Err(at("series-name", 0));
+    }
+    let tip = branches::tip(history, branch)?;
+    let mut parent = wire::number(&words[2], history.revisions.len() - 1, 0)?;
+    let mut sources = Vec::new();
+    for text in &words[4..] {
+        let id = wire::number(text, history.revisions.len() - 1, 0)?;
+        if id == 0 || sources.contains(&id) { return Err(at("source", id)); }
+        sources.push(id);
+    }
+    for i in 0..sources.len() {
+        let key = format!("{name}-{}", i + 1);
+        let mut request = format!("step {branch} {parent} {key} {}\n", sources[i]).into_bytes();
+        request.extend_from_slice(plan);
+        let mut found = false;
+        for receipt in &history.actions {
+            if receipt.id == key {
+                if receipt.request != request { return Err(at("series-conflict", i + 1)); }
+                parent = receipt.result;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            if parent != tip { return Err(at("stale", tip)); }
+            return Ok(request);
+        }
+    }
+    Ok(format!("complete {} {parent}\n", sources.len()).into_bytes())
+}
+
+pub fn verify(history: &History, request: &[u8], offset: usize) -> Result<(), Fault> {
+    let expected = next(history, &request[offset..])?;
+    if expected.as_slice() != request { return Err(at("series-step", 0)); }
+    Ok(())
+}

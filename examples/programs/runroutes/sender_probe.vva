@@ -1,0 +1,17 @@
+mod sender;
+use sender::Sender;
+
+pub fn main(mut output: Stdout) {
+    let mut data = Vec::<u8>::new();
+    for n in 0usize..1100usize { data.push(n as u8); }
+    let mut tx = Sender::new(data, 3usize, 1050usize);
+    for n in [1021usize, 2usize, 1usize, 23usize] {
+        let slice = tx.window(4096usize);
+        output.write(format!("{}\n", slice.len()).as_bytes());
+        output.write(&slice[..n]);
+        tx.advance(n);
+    }
+    assert!(tx.window(4096usize).is_empty());
+    let mut empty = Sender::new(Vec::new(), 0usize, 0usize);
+    assert!(empty.window(64usize).is_empty());
+}

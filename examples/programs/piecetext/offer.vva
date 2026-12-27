@@ -1,0 +1,186 @@
+// Encode text from reviewed branches against each live version. Coordinates
+// come from the unchanged base, even when earlier hunks change line counts.
+use crate::errors::{Fault, syntax};
+use crate::protocol::number;
+use crate::hunks::Review;
+use crate::workspace::{Document, Space};
+use crate::{files, positions, stage};
+
+fn quoted(out: &mut Vec<u8>, data: &[u8]) {
+    out.push(34);
+    let digits = b"0123456789abcdef";
+    for b in data {
+        if *b < 32 {
+            out.extend_from_slice(b"\\u00");
+            out.push(digits[(*b / 16) as usize]);
+            out.push(digits[(*b % 16) as usize]);
+        } else {
+            if *b == 34 || *b == 92 { out.push(92); }
+            out.push(*b);
+        }
+    }
+    out.push(34);
+}
+
+fn position(out: &mut Vec<u8>, doc: &Document, at: usize) -> Result<(), Fault> {
+    let (line, column) = positions::locate(doc.history.text(), &doc.store, at)?;
+    out.extend_from_slice(b"{\"line\":");
+    out.extend_from_slice(line.to_string().as_bytes());
+    out.extend_from_slice(b",\"character\":");
+    out.extend_from_slice(column.to_string().as_bytes());
+    out.push(125);
+    Ok(())
+}
+
+fn document(out: &mut Vec<u8>, doc: &Document, name: &str, plan: &Review) -> Result<(), Fault> {
+    let count = plan.changes.len();
+    if count == 0 || count > 64 { return Err(Fault { reason: "count", at: count }); }
+    if doc.version > 2147483647 { return Err(Fault { reason: "version", at: doc.version }); }
+    out.extend_from_slice(b"{\"textDocument\":{\"uri\":");
+    quoted(out, format!("file:///{name}").as_bytes());
+    out.extend_from_slice(b",\"version\":");
+    out.extend_from_slice(doc.version.to_string().as_bytes());
+    out.extend_from_slice(b"},\"edits\":[");
+    for (i, h) in plan.changes.iter().enumerate() {
+        if i > 0 { out.push(44); }
+        out.extend_from_slice(b"{\"range\":{\"start\":");
+        position(out, doc, plan.old.offsets[h.a])?;
+        out.extend_from_slice(b",\"end\":");
+        position(out, doc, plan.old.offsets[h.b])?;
+        out.extend_from_slice(b"},\"newText\":");
+        quoted(out, plan.new.slice(h.x, h.y));
+        out.push(125);
+    }
+    out.extend_from_slice(b"]}");
+    Ok(())
+}
+
+fn portable(name: &str) -> bool {
+    files::basename(name) && name.len() <= 255 && name.as_bytes().iter().all(|b|
+        b.is_ascii_alphanumeric() || *b == 45 || *b == 46 || *b == 95)
+}
+
+struct Frozen {
+    slot: usize,
+    review: Review,
+}
+
+fn rename(out: &mut Vec<u8>, old: &str, new: &str) {
+    out.extend_from_slice(b"{\"kind\":\"rename\",\"oldUri\":");
+    quoted(out, format!("file:///{old}").as_bytes());
+    out.extend_from_slice(b",\"newUri\":");
+    quoted(out, format!("file:///{new}").as_bytes());
+    out.extend_from_slice(b"},");
+}
+
+// Reserve a logical basename only for the duration of the exported swap.
+// Both final destinations in this case are already open.
+fn moves(space: &Space, seen: &[Frozen], targets: &[&str], out: &mut Vec<u8>) -> Result<(), Fault> {
+    for (i, target) in targets.iter().enumerate() {
+        if !portable(*target) { return Err(Fault { reason: "name", at: 2 + i }); }
+        if i == 1 && *target == targets[0] { return Err(Fault { reason: "duplicate", at: 3 }); }
+        for (j, doc) in space.docs.iter().enumerate() {
+            if doc.name.as_str() == *target && (targets.len() == 1 || j != seen[1-i].slot) {
+                return Err(Fault { reason: "occupied", at: doc.id });
+            }
+        }
+    }
+    let a = space.docs[seen[0].slot].name.as_str();
+    if targets.len() == 1 {
+        rename(out, a, targets[0]);
+        return Ok(());
+    }
+    let b = space.docs[seen[1].slot].name.as_str();
+    if targets[0] == b && targets[1] == a {
+        let mut n = 0;
+        loop {
+            let temp = format!(".pt-move-{n}");
+            if !space.docs.iter().any(|d| d.name == temp) {
+                rename(out, a, &temp);
+                rename(out, b, a);
+                rename(out, &temp, b);
+                break;
+            }
+            n += 1;
+        }
+    } else if targets[0] == b {
+        rename(out, b, targets[1]);
+        rename(out, a, b);
+    } else {
+        rename(out, a, targets[0]);
+        rename(out, b, targets[1]);
+    }
+    Ok(())
+}
+
+// A head number is local to its document. Keep every frozen plan paired
+// with its slot through encoding, byte comparison and publication.
+fn prepare(space: &Space, w: &[&str]) -> Result<(Vec<u8>, Vec<Frozen>), Fault> {
+    let moving = w[0] != "offer";
+    let pair = w[0] == "moveoffer2" || w[0] == "accept2";
+    if pair && w.len() != 10 { return Err(syntax(4)); }
+    let first = if pair { 4 } else if moving { 3 } else { 2 };
+    if w.len() < first + 3 || (w.len() - first) % 3 != 0 { return Err(syntax(first)); }
+    let mut seen: Vec<Frozen> = Vec::new();
+    let mut out = b"{\"documentChanges\":[".to_vec();
+    let mut i = first;
+    while i < w.len() {
+        let id = number(w, i)?;
+        let slot = space.slot(id, number(w, i + 1)?)?;
+        if seen.iter().any(|prior| prior.slot == slot) { return Err(Fault { reason: "duplicate", at: id }); }
+        let doc = &space.docs[slot];
+        if moving && !portable(&doc.name) { return Err(Fault { reason: "name", at: i }); }
+        let review = stage::between(doc, doc.history.current, number(w, i + 2)?)?;
+        seen.push(Frozen { slot, review });
+        i += 3;
+    }
+    if moving {
+        seen.iter().try_fold(0usize, |sum, entry| {
+            let total = sum + entry.review.changes.len();
+            if total > 64 { Err(Fault { reason: "ranges", at: total }) }
+            else { Ok(total) }
+        })?;
+        moves(space, &seen, &w[2..first], &mut out)?;
+    }
+    for (index, entry) in seen.iter().enumerate() {
+        let doc = &space.docs[entry.slot];
+        let target = if index + 2 < first { w[index + 2] } else { doc.name.as_str() };
+        if index > 0 { out.push(44); }
+        document(&mut out, doc, target, &entry.review)?;
+        if out.len() + 2 > crate::chunks::DOCUMENT {
+            return Err(Fault { reason: "size", at: out.len() + 2 });
+        }
+    }
+    out.extend_from_slice(b"]}");
+    Ok((out, seen))
+}
+
+pub fn write(space: &Space, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    let (out, seen) = prepare(space, w)?;
+    files::publish(dest, w[1], &out)?;
+    Ok(seen.len().to_string())
+}
+
+// A saved offer is evidence of the exact operation being accepted. Rebuild
+// it from current versions before staging edits. After publication the
+// original key is stale, including across a generation reopen.
+pub fn accept(space: &mut Space, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    let (expected, slots) = prepare(space, w)?;
+    if files::read_saved(dest, w[1])? != expected {
+        return Err(Fault { reason: "offer", at: 1 });
+    }
+    let mut plans = Vec::new();
+    for entry in &slots {
+        let review = &entry.review;
+        let marks: Vec<usize> = (0..review.changes.len()).collect();
+        let edits = stage::plan(review, &marks)?;
+        plans.push(crate::multi::validated(space, entry.slot, edits)?);
+    }
+    let mut names = vec![w[2].to_string()];
+    if w[0] == "accept2" { names.push(w[3].to_string()); }
+    let total = crate::multi::publish(space, plans)?;
+    for (entry, name) in slots.iter().zip(names.into_iter()) {
+        space.docs[entry.slot].name = name;
+    }
+    Ok(total)
+}

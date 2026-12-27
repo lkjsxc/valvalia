@@ -1,0 +1,51 @@
+use crate::edits::Edit;
+use crate::errors::Fault;
+use crate::hunks::{self, Review};
+use crate::protocol::number;
+use crate::workspace::Document;
+
+pub struct SelectionError {
+    index: usize,
+}
+
+impl From<SelectionError> for Fault {
+    fn from(err: SelectionError) -> Fault { Fault { reason: "hunk", at: err.index } }
+}
+
+pub fn plan(review: &Review, marks: &[usize]) -> Result<Vec<Edit>, SelectionError> {
+    // Carry the smallest remaining legal index. Sorting here would conceal
+    // a backwards or repeated selection from the caller.
+    marks.iter().try_fold(0usize, |first, index| {
+        if *index < first || *index >= review.changes.len() {
+            Err(SelectionError { index: *index })
+        } else { Ok(*index + 1) }
+    })?;
+    let rows: Vec<crate::hunks::Hunk> = marks.iter().map(|i| review.changes[*i]).collect();
+    let batch = crate::ordered::ordered(rows).map_err(|index| SelectionError { index })?;
+    let edits = batch.items.iter().map(|h| Edit {
+        start: review.old.offsets[h.a],
+        end: review.old.offsets[h.b],
+        data: review.new.slice(h.x, h.y).to_vec(),
+    }).collect();
+    Ok(edits)
+}
+
+pub fn apply(doc: &mut Document, edits: Vec<Edit>) -> Result<String, Fault> {
+    let changed = !edits.is_empty();
+    doc.history.transaction(&mut doc.store, edits)?;
+    if changed { doc.version += 1; }
+    Ok(doc.size().to_string())
+}
+
+pub fn between(doc: &Document, base: usize, head: usize) -> Result<Review, Fault> {
+    if doc.history.current != base { return Err(Fault { reason: "base", at: base }); }
+    hunks::compare(hunks::current(doc), hunks::revision(doc, head)?)
+}
+
+pub fn execute(doc: &mut Document, words: &[&str]) -> Result<String, Fault> {
+    let review = between(doc, number(words, 3)?, number(words, 4)?)?;
+    let mut marks = Vec::new();
+    for i in 5..words.len() { marks.push(number(words, i)?); }
+    let edits = plan(&review, &marks)?;
+    apply(doc, edits)
+}

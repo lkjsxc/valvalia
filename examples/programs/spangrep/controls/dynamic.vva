@@ -1,0 +1,8 @@
+mod selection;
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let pair = input.read_to_end().unwrap();
+    if pair.len() == 2 {
+        let n = selection::width(pair[0] as usize, pair[1] as usize);
+        out.write(format!("{}\n", n).as_bytes());
+    }
+}

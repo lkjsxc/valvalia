@@ -1,0 +1,22 @@
+//! One coherent file per open. The operator keeps the stream binding fixed.
+use crate::failure::{Failure, io, invalid};
+
+pub fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<Vec<u8>, Failure> {
+    let mut file = io(root.open(path), "open", 0)?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = io(file.read(&mut chunk), "read", bytes.len())?;
+        if n == 0 { return Ok(bytes); }
+        if bytes.len() + n > limit { return Err(invalid("size", bytes.len())); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+}
+
+pub fn stream(root: &mut ReadDirectory) -> Result<u64, Failure> {
+    let bytes = read(root, "stream", 8)?;
+    let mut at = 0usize;
+    let id = crate::binary::wide(&bytes, &mut at)?;
+    if id == 0 { return Err(invalid("stream", 0)); }
+    Ok(id)
+}

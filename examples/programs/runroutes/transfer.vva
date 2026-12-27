@@ -1,0 +1,254 @@
+//! A close-after-response endpoint for immutable transfers. Keep the
+//! original header bytes until conditional selection has finished.
+use std::http_protocol;
+use crate::generations::Store;
+use crate::registry::Action;
+use crate::routes::Table;
+use crate::answer::Answer;
+use crate::{admission, dispatch, generations, ranges, registry};
+
+enum RequestError {
+    Syntax,
+    Missing,
+}
+
+impl From<ranges::Syntax> for RequestError {
+    fn from(_: ranges::Syntax) -> Self { RequestError::Syntax }
+}
+
+impl From<generations::Expired> for RequestError {
+    fn from(_: generations::Expired) -> Self { RequestError::Missing }
+}
+
+impl RequestError {
+    fn response(self) -> Vec<u8> {
+        match self {
+            RequestError::Syntax => ranges::error("400 Bad Request"),
+            RequestError::Missing => ranges::error("404 Not Found"),
+        }
+    }
+}
+
+fn select(store: &Store, id: usize, run: &str, name: &str)
+    -> Result<crate::selected::Selected, RequestError> {
+    Ok(crate::selected::Selected::select(store, id, run, name)?)
+}
+
+fn conditions<'a>(text: &'a str, head: bool)
+    -> Result<ranges::Conditions<'a>, RequestError> {
+    let parsed = ranges::parse(text, head)?;
+    Ok(parsed)
+}
+
+struct Server {
+    cache: Option<crate::cache::Cache>,
+    in_flight: usize,
+    reloads_during_write: usize,
+    windows: crate::windows::Windows,
+    store: Store,
+    table: Table<Action>,
+}
+
+impl Server {
+    fn answer(&mut self, bytes: &[u8], subscriber: &mut String,
+        pending: &mut Option<ranges::Transfer>) -> Vec<u8> {
+        let Ok(request) = http_protocol::parse_with_methods(bytes, "GET, HEAD, POST") else {
+            return ranges::error("400 Bad Request");
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else { return ranges::error("400 Bad Request"); };
+        let conditions = match conditions(text, request.head) {
+            Ok(value) => value,
+            Err(error) => return error.response(),
+        };
+        if request.body != 0usize { return ranges::error("400 Bad Request"); }
+        if request.raw_path == "/events" && request.method == "GET" {
+            let Some(name) = self.windows.join(&request.query, &request.last_event_id) else {
+                return ranges::error("400 Bad Request");
+            };
+            *subscriber = name;
+            let mut wire = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n".to_vec();
+            let initial = self.windows.after(subscriber, &self.store.feed, true).unwrap();
+            wire.extend_from_slice(&initial);
+            return wire;
+        }
+        if request.raw_path == "/ack" && request.method == "POST" {
+            return self.windows.acknowledge(&request.query).unwrap_or(ranges::error("400 Bad Request"));
+        }
+        if request.raw_path == "/drain" && request.method == "GET" {
+            if !request.query.is_empty() { return self.windows.progress(&request.query, &self.store); }
+            return self.windows.stats();
+        }
+        let Ok(hit) = admission::select(&self.table, &request) else {
+            return ranges::error("400 Bad Request");
+        };
+        let current = self.store.current.number;
+        let mut selected = None;
+        if matches!(hit.route.id, Action::Artifact) {
+            let id = admission::pin(&request.query).unwrap_or(current);
+            if let Some(cursor) = &request.last_event_id {
+                if crate::names::number(cursor) != Some(id) {
+                    return ranges::error("409 Conflict");
+                }
+            }
+            selected = match select(&self.store, id, hit.captures[0usize], hit.captures[1usize]) {
+                Ok(pair) => Some(pair),
+                Err(error) => return error.response(),
+            };
+        }
+        let answer = match hit.route.id {
+            Action::Cache => {
+                let Some(cache) = &self.cache else { return ranges::error("404 Not Found"); };
+                Answer::Json(format!("{{\"cache\":{},\"partial\":{},\"overlap\":{},\"abandoned_fills\":{}}}",
+                    cache.stats(), self.in_flight, self.reloads_during_write, cache.abandoned_fills()))
+            }
+            Action::Refresh => {
+                if self.store.prepare().is_err() || self.store.commit().is_err() {
+                    return ranges::error("400 Bad Request");
+                }
+                if let Some(cache) = self.cache.as_mut() { cache.invalidate(); }
+                if self.in_flight != 0usize {
+                    self.reloads_during_write = self.reloads_during_write.saturating_add(1usize);
+                }
+                Answer::Json(format!("{{\"generation\":{}}}", self.store.current.number))
+            }
+            Action::Generation => Answer::Json(format!("{{\"generation\":{current}}}")),
+            Action::Index | Action::Artifact | Action::List | Action::Detail | Action::History =>
+                dispatch::respond(&hit, &self.store, &request, b""),
+            _ => Answer::Error(404u16),
+        };
+        match answer {
+            Answer::Bytes(mut data) => {
+                let pair = selected.unwrap();
+                let id = pair.number();
+                if !request.head && id == current {
+                    if let Some(cache) = self.cache.as_mut() {
+                        data = cache.retrieve(id, hit.captures[0usize], hit.captures[1usize], data);
+                    }
+                }
+                ranges::artifact(pending, &conditions, pair, data, request.head)
+            }
+            Answer::Json(text) => ranges::message("200 OK", "Content-Type: application/json\r\n",
+                text.as_bytes(), request.head),
+            Answer::Error(404u16) => ranges::error("404 Not Found"),
+            _ => ranges::error("400 Bad Request"),
+        }
+    }
+}
+
+struct Client {
+    body: Option<crate::sender::Sender>,
+    pending: Option<ranges::Transfer>,
+    subscriber: String,
+    partial: bool,
+    socket: File,
+    request: Vec<u8>,
+    output: Vec<u8>,
+    sent: usize,
+    expires: usize,
+}
+
+impl Client {
+    fn advance(&mut self, server: &mut Server, now: usize) -> Result<bool, i64> {
+        if now >= self.expires { return Ok(false); }
+        if let Some(transfer) = self.pending.take() {
+            self.output = transfer.finish(&mut self.body);
+        }
+        if self.output.is_empty() && !self.subscriber.is_empty() {
+            let mut byte = [0u8; 1];
+            match self.socket.read(&mut byte) {
+                Err(11i64) => {}
+                _ => return Ok(false),
+            }
+            let Some(data) = server.windows.after(&self.subscriber, &server.store.feed, false) else {
+                return Ok(true);
+            };
+            self.output = data;
+            self.expires = now.saturating_add(15_000_000_000usize);
+        }
+        if self.output.is_empty() {
+            let mut buffer = [0u8; 1024];
+            let n = self.socket.read(&mut buffer)?;
+            if n == 0usize { return Ok(false); }
+            self.request.extend_from_slice(&buffer[..n]);
+            if self.request.len() > 8192usize {
+                self.output = ranges::error("400 Bad Request");
+            } else if let Some(end) = http_protocol::header_end(&self.request, 0usize) {
+                self.output = server.answer(&self.request[..end], &mut self.subscriber, &mut self.pending);
+                if self.pending.is_some() { return Ok(true); }
+            } else {
+                return Ok(true);
+            }
+            self.expires = now.saturating_add(15_000_000_000usize);
+        }
+        let quota = if !self.subscriber.is_empty() || (server.cache.is_some()
+            && self.output.starts_with(b"HTTP/1.1 206 ")) { 64usize } else { 4096usize };
+        if self.sent == self.output.len() {
+            if let Some(sender) = self.body.as_mut() {
+                let n = self.socket.write(sender.window(quota))?;
+                return Ok(n != 0usize && sender.advance(n));
+            }
+        }
+        let end = (self.sent + quota).min(self.output.len());
+        let n = self.socket.write(&self.output[self.sent..end])?;
+        self.sent += n;
+        if n == 0usize { return Ok(false); }
+        if self.sent != self.output.len() || self.body.is_some() {
+            if !self.partial && self.output.starts_with(b"HTTP/1.1 206 ") {
+                self.partial = true;
+                server.in_flight += 1usize;
+            }
+            return Ok(true);
+        }
+        if self.subscriber.is_empty() { return Ok(false); }
+        server.windows.written(&self.subscriber);
+        self.output.clear();
+        self.sent = 0usize;
+        self.expires = now.saturating_add(60_000_000_000usize);
+        Ok(true)
+    }
+}
+
+pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
+    mut clock: Clock, mut ready: Readiness, mut stop: Stop, cache: Option<crate::cache::Cache>) {
+    let Ok(store) = generations::open(root) else { return; };
+    if store.current.number == 0usize { return; }
+    let mut server = Server { store, cache, in_flight: 0usize, reloads_during_write: 0usize, windows: crate::windows::open(), table: registry::build().unwrap() };
+    listener.set_nonblocking(true).unwrap();
+    ready.watch_listener(&mut listener, 0usize).unwrap();
+    ready.watch_stop(&mut stop, 1usize).unwrap();
+    let port = listener.port().unwrap();
+    let target = stop.target().unwrap();
+    output.write(format!("port {port}\nstop-target {target}\n").as_bytes());
+    let mut clients = Vec::<Client>::new();
+    loop {
+        let now = clock.nanoseconds().unwrap();
+        if stop.requested().unwrap() {
+            output.write(format!("stopping {now}\nstopped\n").as_bytes());
+            return;
+        }
+        if let Some(cache) = server.cache.as_mut() {
+            cache.tick(server.store.current.number);
+        }
+        if let Ok(mut socket) = listener.accept_nodelay() {
+            if clients.len() < 8usize && socket.set_nonblocking(true).is_ok() {
+                clients.push(Client {
+                    pending: None, body: None,
+                    subscriber: String::new(), partial: false, socket, request: Vec::new(), output: Vec::new(), sent: 0usize,
+                    expires: now.saturating_add(15_000_000_000usize),
+                });
+            }
+        }
+        let mut i = 0usize;
+        while i < clients.len() {
+            match clients[i].advance(&mut server, now) {
+                Ok(true) | Err(11i64) => i += 1usize,
+                _ => {
+                    let gone = clients.remove(i);
+                    if gone.partial { server.in_flight -= 1usize; }
+                    server.windows.remove(&gone.subscriber);
+                }
+            }
+        }
+        let _ = ready.wait(&mut clock, now.saturating_add(5_000_000usize)).unwrap();
+    }
+}

@@ -1,0 +1,77 @@
+use crate::dependency::Reader;
+use crate::error::Syntax;
+
+pub struct Make;
+
+pub struct Rule {
+    pub target: String,
+    pub inputs: Vec<String>,
+}
+
+fn invalid(at: usize) -> Syntax {
+    Syntax { field: "dep-syntax", line: at }
+}
+
+fn take(word: &mut Vec<u8>, at: usize) -> Result<String, Syntax> {
+    // The scanner accepts only ASCII. Check path components after unescaping.
+    let text = String::from_utf8(word.clone()).map_err(|_| invalid(at))?;
+    word.clear();
+    if text.is_empty() || text.len() > 128 { return Err(invalid(at)); }
+    for part in text.split('/') {
+        if part.is_empty() || part == "." || part == ".." ||
+           part.starts_with(" ") || part.ends_with(" ") {
+            return Err(invalid(at));
+        }
+    }
+    Ok(text)
+}
+
+impl Reader for Make {
+    type Entry = Rule;
+
+    fn parse(&self, data: &[u8]) -> Result<Rule, Syntax> {
+        let mut target = String::new();
+        let mut word = Vec::new();
+        let mut inputs = Vec::new();
+        let mut pos = 0usize;
+        let mut continued = false;
+        while pos < data.len() {
+            let mut byte = data[pos];
+            pos += 1;
+            if byte == b'\\' {
+                if pos == data.len() { return Err(invalid(pos)); }
+                byte = data[pos];
+                pos += 1;
+                if byte == b' ' {
+                    word.push(byte);
+                    continue;
+                }
+                if byte != b'\n' || target.is_empty() { return Err(invalid(pos)); }
+                continued = true;
+                byte = b' ';
+            }
+            if byte == b':' {
+                if !target.is_empty() { return Err(invalid(pos)); }
+                target = take(&mut word, pos)?;
+            } else if byte == b' ' || byte == b'\t' || byte == b'\n' {
+                if byte == b'\n' && pos != data.len() { return Err(invalid(pos)); }
+                if !word.is_empty() {
+                    if target.is_empty() || inputs.len() == 64 { return Err(invalid(pos)); }
+                    inputs.push(take(&mut word, pos)?);
+                }
+            } else if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+                    || byte == b'.' || byte == b'/' {
+                continued = false;
+                word.push(byte);
+            } else {
+                return Err(invalid(pos));
+            }
+        }
+        if !word.is_empty() {
+            if inputs.len() == 64 { return Err(invalid(pos)); }
+            inputs.push(take(&mut word, pos)?);
+        }
+        if continued || target.is_empty() || inputs.is_empty() { return Err(invalid(pos)); }
+        Ok(Rule { target, inputs })
+    }
+}

@@ -1,0 +1,29 @@
+mod ready;
+mod rotation;
+
+struct Session { slot: usize }
+
+impl ready::Ready for Session {
+    type Ticket = usize;
+    fn ticket(&self, mask: usize) -> Option<usize> {
+        if mask & (1usize << self.slot) == 0 { None } else { Some(self.slot) }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut cursor = 0usize;
+    let mut byte = [0u8; 1];
+    for _ in 0..32 {
+        if input.read(&mut byte).unwrap() == 0 { break; }
+        let mask = byte[0] as usize;
+        let mut queue = ready::queue();
+        for k in 0..8 { queue.push(Session { slot: (cursor + k) % 8 }); }
+        let (tickets, skipped) = queue.grant(mask, 2);
+        let turn = rotation::select(mask, cursor);
+        assert_eq!(tickets, turn.slots);
+        cursor = turn.next;
+        out.write(format!("{}", skipped).as_bytes());
+        for slot in tickets { out.write(format!(" {}", slot).as_bytes()); }
+        out.write(b"\n");
+    }
+}

@@ -1,0 +1,233 @@
+// Strict ustar interchange. All fields and offsets are bytes.
+use crate::error::{Error, error};
+use crate::inodes::{Catalog, Root, ENTRIES};
+use crate::blocks::Store;
+use crate::{directory, pages, sparse, ownership, snapshots};
+
+const RECORD: usize = 512;
+pub const MAX: usize = 196608;
+
+fn zero(data: &[u8], offset: usize) -> Result<(), Error> {
+    for i in 0..data.len() {
+        if data[i] != 0 {
+            return Err(error("tar-padding", offset + i));
+        }
+    }
+    Ok(())
+}
+
+fn string(data: &[u8], offset: usize) -> Result<String, Error> {
+    let mut end = 0usize;
+    while end < data.len() && data[end] != 0 {
+        if data[end] < 33 || data[end] > 126 {
+            return Err(error("tar-name", offset + end));
+        }
+        end += 1;
+    }
+    zero(&data[end..], offset + end)?;
+    Ok(String::from_utf8(data[..end].to_vec()).unwrap())
+}
+
+// Only fixed-width octal digits and a NUL terminator. All fields have
+// at most eleven digits, which fit the target's 64-bit usize.
+fn octal(data: &[u8], offset: usize) -> Result<usize, Error> {
+    let mut value = 0usize;
+    for i in 0..data.len() - 1 {
+        let b = data[i];
+        if b < b'0' || b > b'7' {
+            return Err(error("tar-number", offset + i));
+        }
+        value = value * 8 + (b - b'0') as usize;
+    }
+    if data[data.len()-1] != 0 {
+        return Err(error("tar-number", offset + data.len() - 1));
+    }
+    Ok(value)
+}
+
+fn sum(header: &[u8]) -> usize {
+    let mut total = 8usize * 32;
+    for i in 0..RECORD {
+        if i < 148 || i >= 156 {
+            total += header[i] as usize;
+        }
+    }
+    total
+}
+
+struct Member {
+    name: String,
+    link: String,
+    kind: u8,
+    size: usize,
+}
+
+fn member(h: &[u8], at: usize) -> Result<Member, Error> {
+    if h[155] != 32 || octal(&h[148..155], at + 148)? != sum(h) {
+        return Err(error("tar-checksum", at + 148));
+    }
+    if &h[257..265] != b"ustar\x0000" {
+        return Err(error("tar-format", at + 257));
+    }
+    let kind = h[156];
+    if kind != b'0' && kind != b'1' && kind != b'5' {
+        return Err(error("tar-type", at + 156));
+    }
+    let size = octal(&h[124..136], at + 124)?;
+    if size > crate::inodes::limit(2) || (kind != b'0' && size != 0) {
+        return Err(error("tar-size", at + 124));
+    }
+    let mut name = string(&h[..100], at)?;
+    let link = string(&h[157..257], at + 157)?;
+    let prefix = string(&h[345..500], at + 345)?;
+    zero(&h[500..], at + 500)?;
+    if !prefix.is_empty() {
+        if name.is_empty() || name.starts_with('/') || prefix.ends_with('/') {
+            return Err(error("tar-name", at));
+        }
+        name = format!("{prefix}/{name}");
+    }
+    if kind == b'5' && name.ends_with('/') {
+        name.pop();
+    }
+    if name.is_empty() || (kind == b'1') != !link.is_empty() {
+        return Err(error("tar-name", at));
+    }
+    Ok(Member { name, link, kind, size })
+}
+
+pub fn unpack(bytes: &[u8], catalog: &mut Catalog, store: &mut Store) -> Result<(), Error> {
+    let mut at = 0usize;
+    let mut members = 0usize;
+    while bytes.len() - at >= RECORD {
+        let header = &bytes[at..at + RECORD];
+        if header[0] == 0 {
+            if bytes.len() - at < 2 * RECORD || bytes.len() % RECORD != 0 {
+                return Err(error("tar-end", at));
+            }
+            zero(&bytes[at..], at)?;
+            catalog.bits = ownership::collect(catalog)?.bitmap();
+            return Ok(());
+        }
+        members += 1;
+        if members > ENTRIES {
+            return Err(error("entries", ENTRIES));
+        }
+        let m = member(header, at)?;
+        at += RECORD;
+        let padded = (m.size + RECORD - 1) / RECORD * RECORD;
+        if padded > bytes.len() - at {
+            return Err(error("tar-short", at));
+        }
+        zero(&bytes[at + m.size..at + padded], at + m.size)?;
+        if m.kind == b'5' {
+            directory::mkdir(&mut catalog.roots[0], &m.name)?;
+        } else if m.kind == b'1' {
+            directory::link(&mut catalog.roots[0], &m.link, &m.name)?;
+        } else {
+            directory::create(catalog, &m.name)?;
+            pages::write(catalog, store, &m.name, 0, &bytes[at..at + m.size])?;
+        }
+        at += padded;
+    }
+    Err(error("tar-end", at))
+}
+
+fn digits(field: &mut [u8], mut value: usize) {
+    let mut i = field.len() - 1;
+    field[i] = 0;
+    while i != 0 {
+        i -= 1;
+        field[i] = b'0' + (value % 8) as u8;
+        value /= 8;
+    }
+    assert!(value == 0);
+}
+
+fn header(name: &str, kind: u8, target: &str, size: usize) -> Result<Vec<u8>, Error> {
+    let mut h = vec![0u8; RECORD];
+    let mut start = 0usize;
+    if name.len() > 100 {
+        for i in 1..name.len() {
+            if name.as_bytes()[i] == b'/' && i <= 155 && name.len() - i - 1 <= 100 {
+                start = i + 1;
+                break;
+            }
+        }
+        if start == 0 {
+            return Err(error("tar-path", name.len()));
+        }
+        h[345..345+start-1].copy_from_slice(&name.as_bytes()[..start-1]);
+    }
+    if target.len() > 100 {
+        return Err(error("tar-link", target.len()));
+    }
+    h[..name.len()-start].copy_from_slice(&name.as_bytes()[start..]);
+    digits(&mut h[100..108], if kind == b'5' { 493 } else { 420 });
+    digits(&mut h[108..116], 0);
+    digits(&mut h[116..124], 0);
+    digits(&mut h[124..136], size);
+    digits(&mut h[136..148], 0);
+    h[155] = 32;
+    h[156] = kind;
+    h[157..157+target.len()].copy_from_slice(target.as_bytes());
+    h[257..265].copy_from_slice(b"ustar\x0000");
+    let check = sum(&h);
+    digits(&mut h[148..155], check);
+    Ok(h)
+}
+
+// Sorting puts each explicit parent before its children, even if the
+// editor moved an earlier entry under a newly created directory.
+pub fn paths(root: &Root) -> Result<Vec<String>, Error> {
+    let mut names = Vec::new();
+    for i in 0..root.entries.len() {
+        names.push(root.path(i + 1)?);
+    }
+    names.sort();
+    Ok(names)
+}
+
+pub fn contents(root: &Root, store: &Store, name: &str, size: usize,
+                output: &mut Vec<u8>) -> Result<(), Error> {
+    let groups = sparse::range(root, store, name, 0, size)?;
+    for span in groups.into_iter().flatten() {
+        output.extend_from_slice(span.bytes);
+    }
+    Ok(())
+}
+
+pub fn pack(catalog: &Catalog, store: &Store, label: &str) -> Result<Vec<u8>, Error> {
+    let root = snapshots::select(catalog, label)?;
+    let mut first = vec![String::new(); root.files.len()];
+    let mut out = Vec::new();
+    for name in paths(root)? {
+        let number = root.lookup(&name)?;
+        let id = root.entries[number - 1].inode;
+        if id == 0 {
+            out.extend_from_slice(&header(&name, b'5', "", 0)?);
+        } else {
+            let i = root.find(id)?;
+            if !first[i].is_empty() {
+                out.extend_from_slice(&header(&name, b'1', &first[i], 0)?);
+            } else {
+                let n = root.files[i].length;
+                let padded = (n + RECORD - 1) / RECORD * RECORD;
+                if out.len() + padded + 3 * RECORD > MAX {
+                    return Err(error("tar-limit", MAX));
+                }
+                out.extend_from_slice(&header(&name, b'0', "", n)?);
+                contents(root, store, &name, n, &mut out)?;
+                let end = out.len() + padded - n;
+                out.resize(end, 0u8);
+                first[i] = name;
+            }
+        }
+        if out.len() + 2 * RECORD > MAX {
+            return Err(error("tar-limit", MAX));
+        }
+    }
+    let end = out.len() + 2 * RECORD;
+    out.resize(end, 0u8);
+    Ok(out)
+}

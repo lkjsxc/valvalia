@@ -1,0 +1,16 @@
+mod view;
+use view::Row;
+
+pub fn main() {
+    let data: &'static [u8] = b"\x1b\x7f\xe4\xbf";
+    let pick = move |i: usize| view::slice(data, i);
+    let Ok(selected) = pick(2) else { panic!("selection"); };
+    assert_eq!(selected, b"\xe4\xbf");
+    let Ok(empty) = pick(4) else { panic!("empty"); };
+    assert!(empty.is_empty());
+    let Err(index) = pick(5) else { panic!("past end"); };
+    assert_eq!(index, 5usize);
+    assert_eq!(view::read(data, 2), Some(2usize));
+    assert_eq!(view::read(data, 4), Some(0usize));
+    assert!(view::read(data, 5).is_none());
+}

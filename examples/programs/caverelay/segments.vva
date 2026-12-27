@@ -1,0 +1,32 @@
+// Parent addresses on disk are logical offsets. Changing pages never
+// changes an offset, or moves the corresponding arena node.
+use crate::route::Key;
+
+pub const SIZE: usize = 16;
+
+pub struct Queue {
+    pages: Vec<Vec<Key>>,
+    count: usize,
+}
+
+pub fn empty() -> Queue {
+    Queue { pages: Vec::new(), count: 0 }
+}
+
+impl Queue {
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn push(&mut self, key: Key) {
+        if self.count % SIZE == 0 {
+            self.pages.push(Vec::new());
+        }
+        self.pages[self.count / SIZE].push(key);
+        self.count += 1;
+    }
+
+    pub fn key(&self, index: usize) -> Key {
+        self.pages[index / SIZE][index % SIZE]
+    }
+}

@@ -1,0 +1,198 @@
+// Two alternating names preserve the previous complete generation until
+// the new private file has been synced and atomically renamed.
+use crate::archive;
+use crate::errors::Fault;
+use crate::workspace::Space;
+
+const FIRST: &str = ".pt-odd";
+const SECOND: &str = ".pt-even";
+const STAGING: &str = ".pt-staging";
+const MAX: usize = 2147483647;
+
+pub fn reserved(name: &str) -> bool {
+    name == FIRST || name == SECOND || name == STAGING || name == ".pt-lock"
+}
+
+fn slot(id: usize) -> &'static str { if id % 2 == 1 { FIRST } else { SECOND } }
+
+fn corrupt(at: usize) -> Fault { Fault { reason: "generation", at } }
+
+pub fn field(data: &[u8], i: usize) -> usize {
+    u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize
+}
+
+// Adler-32 detects accidental damage. The directory is private and trusted.
+pub fn checksum(bytes: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for byte in bytes {
+        a = (a + *byte as u32) % 65521;
+        b = (a + b) % 65521;
+    }
+    b * 65536 + a
+}
+
+pub struct Session {
+    id: usize,
+    wire: Vec<u8>,
+}
+
+pub fn begin() -> Session { Session { id: 0, wire: Vec::new() } }
+
+fn encode(space: &Space, id: usize) -> Result<Session, Fault> {
+    if id > MAX { return Err(corrupt(id)); }
+    let bytes = archive::encode(space)?;
+    let mut wire = b"PTG1".to_vec();
+    wire.extend_from_slice(&(id as u32).to_le_bytes());
+    wire.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    wire.extend_from_slice(&bytes);
+    let sum = checksum(&wire);
+    wire.extend_from_slice(&sum.to_le_bytes());
+    Ok(Session { id, wire })
+}
+
+struct Complete {
+    session: Session,
+    space: Space,
+}
+
+fn decode(data: Vec<u8>, name: &str) -> Result<Complete, Fault> {
+    let n = data.len();
+    if n < 16 || !data.starts_with(b"PTG1") || field(&data, 8) != n - 16 { return Err(corrupt(n)); }
+    let id = field(&data, 4);
+    if id == 0 || id > MAX || slot(id) != name || checksum(&data[..n - 4]) as usize != field(&data, n - 4) {
+        return Err(corrupt(id));
+    }
+    let space = match archive::decode(&data[12..n - 4]) {
+        Ok(space) => space,
+        Err(_) => return Err(corrupt(id)),
+    };
+    Ok(Complete { session: Session { id, wire: data }, space })
+}
+
+fn read(dest: &mut Directory, name: &str) -> Result<Option<Complete>, Fault> {
+    let mut file = match dest.open_regular(name) {
+        Ok(file) => file,
+        Err(2) => return Ok(None),
+        Err(e) => return Err(Fault { reason: "open", at: e as usize }),
+    };
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = match file.read(&mut buffer) {
+            Ok(n) => n,
+            Err(e) => return Err(Fault { reason: "read", at: e as usize }),
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > archive::LIMIT + 16 { return Err(corrupt(bytes.len())); }
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+    Ok(Some(decode(bytes, name)?))
+}
+
+fn latest(dest: &mut Directory) -> Result<Option<Complete>, Fault> {
+    let mut best = None;
+    let mut number = 0;
+    let mut damaged = false;
+    for name in [FIRST, SECOND] {
+        match read(dest, name) {
+            Ok(Some(full)) => {
+                if full.session.id > number {
+                    number = full.session.id;
+                    best = Some(full);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                if e.reason != "generation" { return Err(e); }
+                damaged = true;
+            }
+        }
+    }
+    if damaged && number == 0 { return Err(corrupt(0)); }
+    Ok(best)
+}
+
+fn publish(dest: &mut Directory, next: &Session) -> Result<(), Fault> {
+    let mut file = match dest.create_private(STAGING) {
+        Ok(file) => file,
+        Err(e) => return Err(Fault { reason: "create", at: e as usize }),
+    };
+    if file.write_all(&next.wire).is_err() {
+        dest.remove(STAGING);
+        return Err(Fault { reason: "write", at: next.id });
+    }
+    if file.sync().is_err() {
+        dest.remove(STAGING);
+        return Err(Fault { reason: "sync", at: next.id });
+    }
+    drop(file);
+    if let Err(e) = dest.rename(STAGING, slot(next.id)) {
+        dest.remove(STAGING);
+        return Err(Fault { reason: "rename", at: e as usize });
+    }
+    if dest.sync().is_err() { return Err(Fault { reason: "uncertain", at: next.id }); }
+    Ok(())
+}
+
+impl Session {
+    fn lock(dest: &mut Directory) -> Result<File, Fault> {
+        let mut lock = match dest.open_append(".pt-lock") {
+            Ok(file) => file,
+            Err(e) => return Err(Fault { reason: "lock", at: e as usize }),
+        };
+        if let Err(e) = lock.lock_exclusive() {
+            return Err(Fault { reason: "lock", at: e as usize });
+        }
+        Ok(lock)
+    }
+
+    fn rebase(&mut self, space: &mut Space, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+        let lock = Session::lock(dest)?;
+        let Some(mut full) = latest(dest)? else { return Err(corrupt(0)); };
+        drop(lock);
+        if self.id == 0 || full.session.id <= self.id {
+            return Err(Fault { reason: "stale", at: full.session.id });
+        }
+        let opened = archive::decode(&self.wire[12..self.wire.len() - 4])?;
+        crate::rebase::apply(&opened, space, &mut full.space, w)?;
+        *space = full.space;
+        *self = full.session;
+        Ok(self.id.to_string())
+    }
+
+    fn save(&mut self, space: &Space, dest: &mut Directory) -> Result<String, Fault> {
+        let next = encode(space, self.id + 1)?;
+        let lock = Session::lock(dest)?;
+        match latest(dest)? {
+            Some(previous) => {
+                if previous.session.wire != self.wire {
+                    return Err(Fault { reason: "stale", at: previous.session.id });
+                }
+            }
+            None => { if self.id != 0 { return Err(Fault { reason: "stale", at: 0 }); } }
+        }
+        // The exclusive writer owns any leftover private file.
+        if let Err(e) = dest.remove(STAGING) {
+            if e != 2 { return Err(Fault { reason: "cleanup", at: e as usize }); }
+        }
+        publish(dest, &next)?;
+        drop(lock);
+        *self = next;
+        Ok(self.id.to_string())
+    }
+
+    pub fn request(&mut self, space: &mut Space, source: &mut ReadDirectory, dest: &mut Directory,
+                   w: &[&str]) -> Result<String, Fault> {
+        if w[0] == "rebase" && w.len() == 3 { return self.rebase(space, dest, w); }
+        if w[0] == "checkpoint" && w.len() == 1 { return self.save(space, dest); }
+        if w[0] == "recover" && w.len() == 1 {
+            if space.next != 1 { return Err(Fault { reason: "busy", at: space.docs.len() }); }
+            let Some(full) = latest(dest)? else { return Err(corrupt(0)); };
+            *space = full.space;
+            *self = full.session;
+            return Ok(self.id.to_string());
+        }
+        space.request(source, dest, w)
+    }
+}

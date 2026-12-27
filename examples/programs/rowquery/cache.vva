@@ -47,11 +47,11 @@ impl Cache {
         Ok(())
     }
 
-    pub fn get(&self, name: &str) -> Result<&Prepared, Error> {
+    pub fn get(&mut self, name: &str) -> Result<&mut Prepared, Error> {
         if name.is_empty() {
-            if let Some(query) = &self.last { return Ok(query); }
+            if let Some(query) = &mut self.last { return Ok(query); }
         } else if let Some(i) = self.find(name) {
-            return Ok(&self.named[i].query);
+            return Ok(&mut self.named[i].query);
         }
         Err(fail("unprepared", 0))
     }

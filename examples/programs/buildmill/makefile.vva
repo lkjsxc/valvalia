@@ -1,0 +1,67 @@
+mod error;
+mod manifest;
+mod graph;
+mod dependency;
+
+use error::{Fault, fault};
+
+fn project(text: &str) -> Result<String, Fault> {
+    let spec = manifest::parse(text)?;
+    let plan = graph::plan(&spec)?;
+    let mut file = String::from(".PHONY: all\nall:");
+    for &id in &plan.order {
+        file.push_str(" O_");
+        file.push_str(plan.nodes[id].spec.output.as_str());
+    }
+    file.push_str("\n");
+    for &id in &plan.order {
+        let node = &plan.nodes[id];
+        let target = node.spec;
+        if target.kind > 2 || !target.separator.is_empty() {
+            return Err(fault("make-recipe", target.line));
+        }
+        let mut args = String::new();
+        for edge in &node.inputs {
+            if let Some(index) = edge.dependency {
+                args.push_str(" O_");
+                args.push_str(plan.nodes[index].spec.output.as_str());
+            } else {
+                if !manifest::component(edge.identity) {
+                    return Err(fault("make-source", target.line));
+                }
+                args.push_str(" S_");
+                args.push_str(edge.identity);
+            }
+        }
+        file.push_str(format!("O_{}:{}", target.output.as_str(), args.as_str()).as_str());
+        if !target.prerequisites.is_empty() {
+            file.push_str(" |");
+            for name in &target.prerequisites {
+                for prior in &spec.targets {
+                    if prior.name == *name {
+                        file.push_str(" O_");
+                        file.push_str(prior.output.as_str());
+                    }
+                }
+            }
+        }
+        // Spell the inputs out. Make's $^ would erase duplicates.
+        file.push_str(format!("\n\tcat --{} > O_{}\n", args.as_str(), target.output.as_str()).as_str());
+    }
+    Ok(file)
+}
+
+fn export(input: &mut Stdin) -> Result<String, Fault> {
+    let data = dependency::load(input, 65536)?;
+    let text = String::from_utf8(data).map_err(|_| fault("utf8", 0))?;
+    project(text.as_str())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match export(&mut input) {
+        Ok(file) => { out.write(file.as_bytes()); }
+        Err(problem) => {
+            out.write(format!("error {} {}\n", problem.op, problem.at).as_bytes());
+        }
+    }
+}

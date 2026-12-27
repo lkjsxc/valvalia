@@ -1,4 +1,4 @@
-use crate::chunks::{Store, DOCUMENT};
+use crate::chunks::Store;
 use crate::edits::Edit;
 use crate::errors::{Fault, syntax};
 use crate::index::Index;
@@ -23,7 +23,7 @@ pub fn plan(index: &Index, store: &Store, words: &[&str]) -> Result<Vec<Edit>, F
     }
     let kept = index.total.bytes - starts.len() * pattern.len();
     let size = kept + starts.len() * replacement.len();
-    if size > DOCUMENT { return Err(Fault { reason: "size", at: size }); }
+    if size > store.limit { return Err(Fault { reason: "size", at: size }); }
     let mut changes = Vec::with_capacity(starts.len());
     for start in starts {
         let end = start + pattern.len();

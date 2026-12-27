@@ -31,7 +31,19 @@ pub fn main(mut channel: Channel) -> i64 {
         let bytes = recipe::evaluate(&job, next).unwrap();
         mode = bytes[0];
         if mode == b'E' || ((mode == b'Q' || mode == b'Z') && identity[0] == 1) { return 0; }
+        if mode == b'Y' || mode == b'H' || mode == b'J' || mode == b'K' || mode == b'W' {
+            let prefix: &[u8] = if mode == b'J' { b"!" } else { &bytes[..1] };
+            let preview = frame::bind(identity, prefix);
+            send(&mut channel, &frame::encode(frame::PREFIX, next, &preview));
+            if mode == b'Y' && identity[0] == 1 { return 0; }
+            if (mode == b'K' || mode == b'W') && identity[0] == 1 {
+                let mut hold = [0u8; 4];
+                let _ = channel.receive(&mut hold, !0usize);
+                return 1;
+            }
+        }
         let mut echo = identity.to_vec();
+        if mode == b'W' { echo[0] = 1; }
         if mode == b'Z' { echo[0] = 1; }
         if mode == b'O' { let end = echo.len() - 1; echo[end] ^= 1; }
         let bytes = frame::bind(&echo, &bytes);

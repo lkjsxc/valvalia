@@ -1,0 +1,112 @@
+//! No writer may modify the retained inode. Verify the staged file through
+//! a fresh read-only descriptor while the name is still private.
+use crate::error::{fail, Error};
+
+fn write(file: &mut File, data: &[u8]) -> Result<File, Error> {
+    let Ok(n) = file.write(data) else {
+        return Err(fail("stage.write", 0));
+    };
+    if n != data.len() {
+        return Err(fail("stage.short", n));
+    }
+    if file.sync().is_err() {
+        return Err(fail("stage.sync", n));
+    }
+    let Ok(mut reader) = file.readonly() else {
+        return Err(fail("stage.open", 0));
+    };
+    let mut block = [0u8; 4096];
+    let mut at = 0;
+    loop {
+        let Ok(got) = reader.read(&mut block) else {
+            return Err(fail("stage.read", at));
+        };
+        if got == 0 {
+            break;
+        }
+        if got > n - at || &data[at..at+got] != &block[..got] {
+            return Err(fail("stage.verify", at));
+        }
+        at += got;
+    }
+    if at != n || reader.rewind().is_err() {
+        return Err(fail("stage.verify", at));
+    }
+    Ok(reader)
+}
+
+pub fn stage(root: &mut Directory, name: &str, data: &[u8]) -> Result<File, Error> {
+    let Ok(mut file) = root.create_private(name) else {
+        return Err(fail("stage.create", 0));
+    };
+    match write(&mut file, data) {
+        Ok(reader) => Ok(reader),
+        Err(e) => {
+            let _ = root.remove(name);
+            Err(e)
+        }
+    }
+}
+
+pub fn publish(mut file: File, length: usize, out: &mut Stdout) -> Result<(), Error> {
+    let mut block = [0u8; 4096];
+    let mut sent = 0;
+    while sent < length {
+        let want = (length - sent).min(block.len());
+        let Ok(n) = file.read(&mut block[..want]) else {
+            return Err(fail("publish.read", sent));
+        };
+        if n == 0 {
+            return Err(fail("publish.short", sent));
+        }
+        out.write(&block[..n]);
+        sent += n;
+    }
+    Ok(())
+}
+
+/// Only these two names can be exported or removed by recovery.
+pub sealed struct Slot {
+    name: &'static str,
+}
+
+impl Slot {
+    pub fn parse(value: &[u8]) -> Result<Slot, Error> {
+        if value == b"a" { return Ok(Slot { name: "a.part" }); }
+        if value == b"b" { return Ok(Slot { name: "b.part" }); }
+        Err(fail("export.slot", 1))
+    }
+
+    fn name(self) -> &'static str { self.name }
+}
+
+/// Under a cooperating-writers contract each live writer owns one slot.
+/// Only the successful rename can make image.png visible to readers.
+pub fn export(root: &mut Directory, slot: Slot, data: &[u8]) -> Result<(), Error> {
+    let name = slot.name();
+    let _verified = stage(root, name, data)?;
+    if let Err(errno) = root.rename_new(name, "image.png") {
+        let _ = root.remove(name);
+        return Err(fail("export.rename", errno as usize));
+    }
+    if root.sync().is_err() {
+        // The rename is visible. Never roll back or remove a possible winner.
+        return Err(fail("export.uncertain", data.len()));
+    }
+    Ok(())
+}
+
+/// Only the owner of an idle slot may discard it. Sync even when a
+/// previous cleanup removed the name but its sync result was lost.
+pub fn cleanup(root: &mut Directory, slot: Slot) -> Result<(), Error> {
+    let name = slot.name();
+    if let Err(errno) = root.remove(name) {
+        if errno != 2 {
+            return Err(fail("cleanup.remove", errno as usize));
+        }
+    }
+    if let Err(errno) = root.sync() {
+        return Err(fail("cleanup.sync", errno as usize));
+    }
+    Ok(())
+}

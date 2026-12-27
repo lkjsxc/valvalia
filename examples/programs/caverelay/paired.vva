@@ -1,0 +1,120 @@
+// Split only the first ply. Each side then owns its own dominance table.
+// Merging early would lose the lexicographic winner of a transposition.
+use crate::fields::{arity, bad, number, Problem};
+use crate::model::{Mission, Orders, State};
+use crate::planner::Request;
+use crate::{objectives, pack, planner, playback, records, tracks};
+use std::collections::BTreeSet;
+
+enum ResultPath {
+    Win(Vec<Orders>, State),
+    Absent,
+    Cut,
+}
+
+#[authority()]
+fn frontier(m: &Mission, start: &State, request: &Request, opening: &[planner::Child], side: usize) -> ResultPath {
+    if request.frontier == 0 || request.visited == 0 {
+        return ResultPath::Cut;
+    }
+    let mut seen = BTreeSet::new();
+    seen.insert(records::state(start));
+    let mut queue = vec![start.clone()];
+    let mut paths: Vec<Vec<Orders>> = vec![Vec::new()];
+    let mut head = 0;
+    while head < queue.len() {
+        let depth = paths[head].len();
+        let next = if depth == 0 { Vec::new() } else { planner::expand(m, &queue[head], request, depth) };
+        let children = if depth == 0 { opening } else { &next[..] };
+        let mut index = 0;
+        for child in children {
+            let slot = index % 2;
+            index += 1;
+            if depth == 0 && slot != side {
+                continue;
+            }
+            if child.state.status == objectives::WON {
+                let mut path = paths[head].clone();
+                path.push(child.pair);
+                return ResultPath::Win(path, child.state.clone());
+            }
+            if child.state.status != objectives::LIVE || depth + 1 == request.depth {
+                continue;
+            }
+            if !seen.insert(records::state(&child.state)) {
+                continue;
+            }
+            if queue.len() >= request.visited || queue.len() - head - 1 >= request.frontier {
+                return ResultPath::Cut;
+            }
+            let mut path = paths[head].clone();
+            path.push(child.pair);
+            paths.push(path);
+            queue.push(child.state.clone());
+        }
+        head += 1;
+    }
+    ResultPath::Absent
+}
+
+#[authority()]
+fn candidate(m: &Mission, state: &State, req: &Request, opening: &[planner::Child],
+             side: usize, slot: &mut [ResultPath]) {
+    slot[0] = frontier(m, state, req, opening, side);
+}
+
+fn cheaper(left: &[Orders], right: &[Orders]) -> bool {
+    if left.len() != right.len() {
+        return left.len() < right.len();
+    }
+    for (x, y) in left.iter().zip(right.iter()) {
+        if x.a != y.a {
+            return x.a < y.a;
+        }
+        if x.b != y.b {
+            return x.b < y.b;
+        }
+    }
+    true
+}
+
+fn merge(first: ResultPath, second: ResultPath) -> ResultPath {
+    match (first, second) {
+        (ResultPath::Cut, _) | (_, ResultPath::Cut) => ResultPath::Cut,
+        (ResultPath::Absent, p) | (p, ResultPath::Absent) => p,
+        (ResultPath::Win(a, x), ResultPath::Win(b, y)) => {
+            if cheaper(&a, &b) { ResultPath::Win(a, x) } else { ResultPath::Win(b, y) }
+        }
+    }
+}
+
+pub fn command(pack: &pack::Pack, row: &[&str]) -> Result<String, Problem> {
+    arity(row, 9)?;
+    let m = &pack::find(pack, number(row, 1, 9999)?)?.mission;
+    let req = planner::parse(row)?;
+    let start = playback::replay(m, &req.prefix, "duet", 2)?.state;
+    if start.status != objectives::LIVE {
+        return Err(bad("duet", 2, "terminal"));
+    }
+    let opening = planner::expand(m, &start, &req, 0);
+    let mut slots = vec![ResultPath::Absent, ResultPath::Absent];
+    let (left, right) = slots.split_at_mut(1);
+    if row[0] == "serial" {
+        candidate(m, &start, &req, &opening, 0, left);
+        candidate(m, &start, &req, &opening, 1, right);
+    } else {
+        par {
+            candidate(m, &start, &req, &opening, 0, left),
+            candidate(m, &start, &req, &opening, 1, right)
+        };
+    }
+    let second = slots.pop().unwrap();
+    let first = slots.pop().unwrap();
+    Ok(match merge(first, second) {
+        ResultPath::Cut => String::from("cut"),
+        ResultPath::Absent => String::from("none"),
+        ResultPath::Win(path, state) if row[0] == "race" =>
+            format!("cost {} win {} {}", path.len(), tracks::encode(&path), records::state(&state)),
+        ResultPath::Win(path, state) => format!("win {} {}", tracks::encode(&path), records::state(&state)),
+    })
+}

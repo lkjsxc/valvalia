@@ -1,0 +1,32 @@
+mod reference_impl;
+use reference_impl::Hasher;
+
+// The public inputs and mode order follow test_vectors.json.
+pub fn main(mut output: Stdout) {
+    let lengths = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025,
+        2048, 2049, 3072, 3073, 4096, 4097, 5120, 5121, 6144, 6145, 7168, 7169,
+        8192, 8193, 16384, 31744, 102400,
+    ];
+    for len in lengths {
+        let input: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        for mut hasher in [
+            Hasher::new(),
+            Hasher::new_keyed(b"whats the Elvish word for friend"),
+            Hasher::new_derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context"),
+        ] {
+            for part in input.chunks(63) { hasher.update(part); }
+            let mut hash = [0u8; 32];
+            let mut extended = [0u8; 131];
+            hasher.finalize(&mut hash);
+            hasher.finalize(&mut extended);
+            output.write(&hash);
+            output.write(&extended);
+
+            // A faulty caller supplies only the first 32 bytes of a fresh buffer.
+            let mut short = [0u8; 131];
+            hasher.finalize(&mut short[..32]);
+            output.write(&short);
+        }
+    }
+}

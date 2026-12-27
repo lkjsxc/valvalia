@@ -17,22 +17,35 @@ pub fn lock(work: &mut Directory) -> Result<File, Fault> {
     Ok(writer)
 }
 
-pub fn selected(work: &mut Directory) -> Result<u8, Fault> {
+// Canonical little endian, one byte through 255 and two thereafter.
+pub fn encoded(id: usize) -> Vec<u8> {
+    let mut bytes = vec![(id % 256) as u8];
+    if id >= 256 { bytes.push((id / 256) as u8); }
+    bytes
+}
+
+pub fn marker(file: &mut File) -> Option<usize> {
+    let mut buf = [0u8; 3];
+    let mut used = 0usize;
+    while used < 3 {
+        let n = file.read(&mut buf[used..]).ok()?;
+        if n == 0 { break; }
+        used += n;
+    }
+    if used == 0 || used == 3 || buf[used - 1] == 0 { return None; }
+    Some(buf[0] as usize + 256 * buf[1] as usize)
+}
+
+pub fn selected(work: &mut Directory) -> Result<usize, Fault> {
     let mut file = match work.open_regular("current") {
         Ok(file) => file,
         Err(2) => return Ok(0),
         Err(_) => return Err(fault("current", 0)),
     };
-    let mut buf = [0u8; 2];
-    let n = file.read(&mut buf).map_err(|_| fault("current", 0))?;
-    if n != 1 || buf[0] == 0 {
-        return Err(fault("current", 0));
-    }
-    let id = buf[0];
+    let id = marker(&mut file).ok_or(fault("current", 0))?;
     let name = format!("sealed{}", id);
     let mut seal = work.open_regular(name.as_str()).map_err(|_| fault("unsealed", 0))?;
-    let n = seal.read(&mut buf).map_err(|_| fault("unsealed", 0))?;
-    if n != 1 || buf[0] != id { return Err(fault("unsealed", 0)); }
+    if marker(&mut seal) != Some(id) { return Err(fault("unsealed", 0)); }
     Ok(id)
 }
 
@@ -42,15 +55,17 @@ fn fresh(work: &mut Directory, name: &str) -> Result<Directory, Fault> {
 }
 
 // Never infer ownership of an interrupted generation or reuse its number.
-fn allocate(work: &mut Directory, current: u8) -> Result<u8, Fault> {
+fn allocate(work: &mut Directory, current: usize) -> Result<usize, Fault> {
     let names = work.list().map_err(|_| fault("list", 0))?;
     let mut next = current;
-    while next < 255 {
+    while next < 65535 {
         next += 1;
+        let claim = format!("claim{}", next);
         let files = format!("files{}", next);
         let cache = format!("cache{}", next);
         let seal = format!("sealed{}", next);
         if !names.iter().any(|raw| raw.as_slice() == files.as_bytes()
+                || raw.as_slice() == claim.as_bytes()
                 || raw.as_slice() == cache.as_bytes() || raw.as_slice() == seal.as_bytes()) {
             return Ok(next);
         }
@@ -58,32 +73,47 @@ fn allocate(work: &mut Directory, current: u8) -> Result<u8, Fault> {
     Err(fault("generation-limit", 0))
 }
 
-fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
+pub fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
     let mut file = dir.create_new(name).map_err(|_| fault("create", 0))?;
     file.write_all(bytes).map_err(|_| fault("write", 0))?;
     file.sync().map_err(|_| fault("sync", 0))
 }
 
-pub fn publish(work: &mut Directory, current: u8, outputs: &[Artifact]) -> Result<u8, Fault> {
+pub fn publish(work: &mut Directory, current: usize, outputs: &[Artifact],
+               history: Option<&str>) -> Result<usize, Fault> {
     let next = allocate(work, current)?;
     crate::retention::reserve(work, current)?;
+    let claim = format!("claim{}", next);
+    write(work, claim.as_str(), &encoded(next))?;
+    work.sync().map_err(|_| fault("claim-sync", next))?;
     let mut tree = fresh(work, format!("files{}", next).as_str())?;
     let mut cache = fresh(work, format!("cache{}", next).as_str())?;
     for item in outputs {
         write(&mut tree, item.name.as_str(), &item.bytes)?;
         write(&mut cache, item.target.as_str(), &item.record)?;
     }
+    // @ is outside the target namespace. Its lifetime follows the cache.
+    if let Some(log) = history { write(&mut cache, "@", log.as_bytes())?; }
     tree.sync().map_err(|_| fault("sync", 0))?;
     cache.sync().map_err(|_| fault("sync", 0))?;
-    write(work, format!("sealed{}", next).as_str(), &[next])?;
+    write(work, format!("sealed{}", next).as_str(), &encoded(next))?;
     work.sync().map_err(|_| fault("stage-sync", 0))?;
     match work.remove("pending") {
         Ok(()) => (),
         Err(2) => (),
         Err(_) => return Err(fault("pending", 0)),
     }
-    write(work, "pending", &[next])?;
+    write(work, "pending", &encoded(next))?;
+    Ok(next)
+}
+
+// The caller still holds writer. A failed recheck leaves a durable claim
+// for the next generated request to reclaim, without moving current.
+pub fn select(work: &mut Directory, next: usize) -> Result<usize, Fault> {
+    let claim = format!("claim{}", next);
     work.rename("pending", "current").map_err(|_| fault("commit", 0))?;
-    work.sync().map_err(|_| fault("commit-sync", next as usize))?;
+    work.sync().map_err(|_| fault("commit-sync", next))?;
+    work.remove(claim.as_str()).map_err(|_| fault("release", next))?;
+    work.sync().map_err(|_| fault("release-sync", next))?;
     Ok(next)
 }

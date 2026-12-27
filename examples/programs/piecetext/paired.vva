@@ -1,0 +1,37 @@
+use crate::edits::Edit;
+use crate::errors::Fault;
+use crate::hunks::{self, Text};
+use crate::multi;
+use crate::protocol::number;
+use crate::stage;
+use crate::workspace::Space;
+
+struct Input {
+    base: Text,
+    head: Text,
+    mark: usize,
+}
+
+fn freeze(space: &Space, w: &[&str], i: usize) -> Result<(usize, Input), Fault> {
+    let slot = space.slot(number(w, i)?, number(w, i + 1)?)?;
+    let doc = &space.docs[slot];
+    let base = number(w, i + 2)?;
+    if doc.history.current != base { return Err(Fault { reason: "base", at: base }); }
+    let head = hunks::revision(doc, number(w, i + 3)?)?;
+    Ok((slot, Input { base: hunks::current(doc), head, mark: number(w, i + 4)? }))
+}
+
+#[authority()]
+fn selected(input: Input) -> Result<Vec<Edit>, Fault> {
+    let review = hunks::compare(input.base, input.head)?;
+    Ok(stage::plan(&review, &[input.mark])?)
+}
+
+pub fn execute(space: &mut Space, w: &[&str]) -> Result<String, Fault> {
+    let (a, first) = freeze(space, w, 1)?;
+    let (b, second) = freeze(space, w, 6)?;
+    let (left, right) = par { selected(first), selected(second) };
+    let x = multi::validated(space, a, left?)?;
+    let y = multi::validated(space, b, right?)?;
+    multi::publish(space, vec![x, y])
+}

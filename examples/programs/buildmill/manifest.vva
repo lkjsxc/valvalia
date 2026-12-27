@@ -1,15 +1,19 @@
 use crate::error::{Fault, Syntax, fault};
 
 pub struct Target {
+    pub budget: usize,
     pub line: usize,
     pub name: String,
     pub output: String,
     pub kind: u8,
     pub separator: Vec<u8>,
     pub inputs: Vec<String>,
+    pub prerequisites: Vec<String>,
 }
 
 pub struct Manifest {
+    pub audit: bool,
+    pub guarded: bool,
     pub dry: bool,
     pub why: bool,
     pub goal: String,
@@ -61,18 +65,36 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
     if !component(name) || !component(output) {
         return Err(syntax("component", line));
     }
-    let kind = match words.next() {
-        Some("copy") => 1u8,
-        Some("join") => 2u8,
-        Some("archive") => 3u8,
-        Some("expand") => 4u8,
+    let recipe = words.next().ok_or(syntax("recipe", line))?;
+    let (name_kind, budget) = match recipe.strip_suffix(".once") {
+        Some(base) => (base, 1usize),
+        None => (recipe, 2usize),
+    };
+    let kind = match name_kind {
+        "copy" => 1u8,
+        "join" => 2u8,
+        "archive" => 3u8,
+        "expand" => 4u8,
         _ => return Err(syntax("recipe", line)),
     };
     let raw = words.next().ok_or(syntax("option", line))?;
     if kind != 2 && raw != "-" { return Err(syntax("option", line)); }
     let separator = decode(raw, line)?;
     let mut inputs = Vec::new();
+    let mut prerequisites = Vec::new();
+    let mut ordering = false;
     for word in words {
+        if word == "|" && !ordering {
+            ordering = true;
+            continue;
+        }
+        if ordering {
+            if !word.starts_with("@") || !component(&word[1..]) || prerequisites.len() == 64 {
+                return Err(syntax("order-only", line));
+            }
+            prerequisites.push(word[1..].to_string());
+            continue;
+        }
         if inputs.len() == 64 { return Err(syntax("arity", line)); }
         if word.starts_with("@") {
             if kind == 4 { return Err(syntax("fragment", line)); }
@@ -82,12 +104,14 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
         }
         inputs.push(word.to_string());
     }
+    if ordering && prerequisites.is_empty() { return Err(syntax("order-only", line)); }
     if inputs.is_empty() || ((kind == 1 || kind == 4) && inputs.len() != 1) {
         return Err(syntax("arity", line));
     }
     Ok(Target {
+        budget,
         line, name: name.to_string(), output: output.to_string(),
-        kind, separator, inputs,
+        kind, separator, inputs, prerequisites,
     })
 }
 
@@ -96,10 +120,10 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
     let head = rows.next().ok_or(fault("command", 0))?;
     let mut words = head.split_ascii_whitespace();
     let mode = words.next();
-    let why = mode == Some("why");
+    let why = mode == Some("why") || mode == Some("resume") || mode == Some("audit");
     let dry = match mode {
-        Some("build") => false,
-        Some("why") => true,
+        Some("build") | Some("resume") | Some("guarded") => false,
+        Some("why") | Some("audit") => true,
         Some("dry") => true,
         _ => return Err(fault("command", 0)),
     };
@@ -108,7 +132,7 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
     let mut targets: Vec<Target> = Vec::new();
     for row in rows {
         let line = targets.len() + 1;
-        if line > 64 { return Err(fault("target-limit", line)); }
+        if line > 128 { return Err(fault("target-limit", line)); }
         let target = declaration(row, line)?;
         for prev in &targets {
             if prev.name == target.name { return Err(fault("duplicate", line)); }
@@ -117,5 +141,5 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
         targets.push(target);
     }
     if targets.is_empty() { return Err(fault("empty", 0)); }
-    Ok(Manifest { dry, why, goal: goal.to_string(), targets })
+    Ok(Manifest { audit: mode == Some("audit"), guarded: mode == Some("guarded"), dry, why, goal: goal.to_string(), targets })
 }

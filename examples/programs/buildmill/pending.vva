@@ -1,0 +1,14 @@
+use crate::permit::Dispatch;
+
+pub linear struct Pending {
+    ticket: Dispatch,
+}
+
+impl Pending {
+    pub fn sent(ticket: Dispatch) -> Pending { Pending { ticket } }
+
+    pub fn settle(self, live: usize) -> Option<usize> {
+        let ticket = self.ticket;
+        crate::replies::complete(&ticket, live)
+    }
+}

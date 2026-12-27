@@ -1,0 +1,83 @@
+// Numeric IDs are local to a pack. Compare all effective mission inputs,
+// then replay selected actions under the destination's own prerequisites.
+use crate::fields::{bad, number, Problem};
+use crate::model::Mission;
+use crate::{history, pack, records, storage, tracks};
+
+fn same(a: &Mission, b: &Mission) -> bool {
+    a.width == b.width && a.limit == b.limit && a.cargo == b.cargo
+        && a.tiles == b.tiles && records::state(&a.initial) == records::state(&b.initial)
+}
+
+pub fn command(destination: &pack::Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    if row.len() < 4 || row.len() > 18 || row.len() % 2 != 0 {
+        return Err(bad("import", 0, "count"));
+    }
+    let mut saved = history::load(destination, store)?;
+    if saved.rows.len() != number(row, 1, 32)? {
+        return Err(bad("import", 1, "stale"));
+    }
+    let text = storage::read(store, "guest.pack", 8192)?;
+    let source = pack::parse(&text)?;
+    let guest = history::load_file(&source, store, "guest.campaign")?;
+    let mut seen = Vec::new();
+    let mut reply = String::from("import");
+    for i in 1..row.len() / 2 {
+        let pick = number(row, 2 * i, 32)?;
+        if seen.contains(&pick) {
+            return Err(bad("import", 2 * i, "duplicate"));
+        }
+        seen.push(pick);
+        let attempt = history::find(&guest, pick)?;
+        let from = pack::find(&source, attempt.level)?;
+        let to = pack::find(destination, number(row, 2 * i + 1, 9999)?)?;
+        if !same(&from.mission, &to.mission) {
+            return Err(bad("import", 2 * i + 1, "mission"));
+        }
+        let next = saved.rows.len() + 1;
+        let line = format!("record {} {} {}", next, to.id, tracks::encode(&attempt.log.pairs));
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        history::admit(destination, &mut saved, &fields)?;
+        reply.push_str(&format!(" {} {}", pick, next));
+    }
+    storage::replace(store, "campaign", &history::encode(destination, &saved))?;
+    Ok(reply)
+}
+
+// The requested slot is a placement hint on a retry. Never use the score
+// or the guest file contents as the identity of a campaign.
+pub fn rebuild(pack: &pack::Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    crate::fields::arity(row, 4)?;
+    let slot = number(row, 1, 32)?;
+    let pick = number(row, 2, 32)?;
+    let campaign = number(row, 3, 999999)?;
+    if slot == 0 { return Err(bad("rebuild", 1, "slot")); }
+    if campaign == 0 { return Err(bad("rebuild", 3, "campaign")); }
+    let guest = history::load_file(pack, store, "guest.campaign")?;
+    let source = history::find(&guest, pick)?;
+    let mut league = history::load(pack, store)?;
+    let key = (campaign, pick);
+    let orders = tracks::encode(&source.log.pairs);
+    for prior in &league.rows {
+        if prior.origin == Some(key) {
+            if (slot <= league.rows.len() && prior.id != slot)
+                || prior.level != source.level || tracks::encode(&prior.log.pairs) != orders {
+                return Err(bad("rebuild", 1, "conflict"));
+            }
+            storage::io(store.sync(), "uncertain")?;
+            return Ok(format!("duplicate {}", prior.id));
+        }
+    }
+    if slot <= league.rows.len() {
+        return Err(bad("rebuild", 1, "conflict"));
+    }
+    if source.log.state.status != crate::objectives::WON {
+        return Err(bad("rebuild", 2, "unfinished"));
+    }
+    let line = format!("record {} {} {}", slot, source.level, orders);
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    history::admit(pack, &mut league, &fields)?;
+    league.rows[slot - 1].origin = Some(key);
+    storage::replace(store, "campaign", &history::encode(pack, &league))?;
+    Ok(format!("rebuilt {}", slot))
+}

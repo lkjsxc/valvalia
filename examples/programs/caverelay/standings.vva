@@ -35,3 +35,28 @@ pub fn export(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String
     io(store.sync(), "uncertain")?;
     Ok(format!("export {} {} {}", name, pack.levels.len(), saved.rows.len()))
 }
+
+impl crate::ranked::Scored for scoring::Score {
+    type Key = scoring::Score;
+    fn key(&self) -> scoring::Score { *self }
+    fn better(&self, other: scoring::Score) -> bool { scoring::leader(*self, other) == 1 }
+}
+
+pub fn league(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    let (offset, count) = if row.len() == 3 {
+        (crate::fields::number(row, 1, 32)?, crate::fields::number(row, 2, 32)?)
+    } else {
+        arity(row, 1)?;
+        (0, 32)
+    };
+    let saved = history::load(pack, store)?;
+    let scores = saved.rows.iter().map(|entry| scoring::measure(&entry.log.state)).collect();
+    let ranks = crate::ranked::group(scores);
+    let mut result = format!("league {}", saved.rows.len());
+    for (rank, ordinal) in ranks.page(offset, count) {
+        let entry = &saved.rows[ordinal];
+        result.push_str(&format!("\nrank {} {} {} {} {}", rank, entry.id, entry.level,
+            entry.log.state.status, scoring::record(ranks.rows[ordinal])));
+    }
+    Ok(result)
+}

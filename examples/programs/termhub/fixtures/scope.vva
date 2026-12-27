@@ -1,0 +1,14 @@
+fn positions<'a>(set: &'a Vec<u64>) -> impl Iterator<Item = u64> + 'a {
+    set.iter().map(|x| *x)
+}
+fn read<I: Iterator<Item = u64>>(it: &mut I) -> u64 { it.next().unwrap() }
+pub fn main(mut out: Stdout) {
+    let mut set = vec![1u64, 2];
+    {
+    let mut it = positions(&set);
+    assert_eq!(read(&mut it), 1u64);
+    assert_eq!(read(&mut it), 2u64);
+    }
+    set.push(3);
+    out.write(b"ok");
+}

@@ -30,10 +30,10 @@ pub fn balance(m: &Mission, end: &mut State, pair: Orders, accepted: usize) {
     let send_a = pair.a == TRANSFER && accepted & 1 != 0;
     let send_b = pair.b == TRANSFER && accepted & 2 != 0;
     if send_a {
-        end.a.charge -= 1;
+        end.a.charge = crate::charge::spend(end.a.charge, 1);
     }
     if send_b {
-        end.b.charge -= 1;
+        end.b.charge = crate::charge::spend(end.b.charge, 1);
     }
     if send_a {
         end.b.charge += 1;

@@ -1,0 +1,5 @@
+#[requires(offset <= total)]
+#[ensures(result == total - offset)]
+pub fn remaining(total: usize, offset: usize) -> usize {
+    total - offset
+}

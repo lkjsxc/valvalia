@@ -1,0 +1,34 @@
+mod budget;
+mod charges;
+use charges::Failure;
+
+struct Blob { bytes: Vec<u8> }
+
+impl budget::Measured for Blob {
+    type Unit = usize;
+    fn measure(&self) -> Self::Unit { self.bytes.len() }
+}
+
+fn batch<I: Iterator<Item = Result<usize, Failure>>>(it: &mut I, out: &mut Stdout) {
+    for _ in 0..2 {
+        match it.next() {
+            None => break,
+            Some(Ok(used)) => { out.write(format!("+{}\n", used).as_bytes()); }
+            Some(Err(e)) => { out.write(format!("-{} {}\n", e.before, e.requested).as_bytes()); }
+        }
+    }
+    out.write(b"--\n");
+}
+
+pub fn main(mut out: Stdout) {
+    for count in [0usize, 1usize, 3usize, 4usize] {
+        let mut items = Vec::new();
+        for &size in &[2usize, 1usize, 3usize, 2usize][..count] {
+            items.push(Blob { bytes: vec![0u8; size] });
+        }
+        let mut stream = charges::stream(items, 5);
+        batch(&mut stream, &mut out);
+        batch(&mut stream, &mut out);
+        assert!(stream.next().is_none());
+    }
+}

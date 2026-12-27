@@ -7,9 +7,17 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
     let mut block = [0u8; 4096];
     let mut pos = 0usize;
     let mut n = 0usize;
+    let mut partial_until = 0usize;
     loop {
         let now = clock.nanoseconds().unwrap();
-        let next = service.deadline(now, ready, out);
+        let mut next = service.deadline(now, ready, out);
+        if partial_until != 0 {
+            if now >= partial_until {
+                out.write(format!("timeout control read {}\n", input.pending()).as_bytes());
+                return;
+            }
+            next = next.min(partial_until);
+        }
         if let Some(ref mut dir) = *store {
             if out.pending() {
                 if let Err(e) = super::journal::seal(dir, &mut service.hub) {
@@ -20,6 +28,8 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
             }
         }
         delivery.publish(out, ready);
+        let sampled = clock.nanoseconds().unwrap();
+        next = next.min(delivery.deadline(sampled, service.idle_ns, ready));
         let deadline = if pos < n || service.draining() { now }
             else { next };
         let batch = match ready.wait(clock, deadline) {
@@ -53,9 +63,10 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
         // One command per turn, even if several arrived in one read.
         match input.take(&block[..n], &mut pos) {
             Ok(Some(record)) => {
+                partial_until = 0;
                 match script::parse(&record) {
                     Ok(c) => {
-                        if c.verb == "archive" || c.verb == "pull" || c.verb == "range" {
+                        if c.verb == "resume" || c.verb == "hold" || c.verb == "frames" || c.verb == "bytes" || c.verb == "chunk" || c.verb == "preview" || c.verb == "archive" || c.verb == "pull" || c.verb == "range" {
                             if let Some(ref mut dir) = *store {
                                 if let Err(e) = super::journal::fetch(dir, &mut service.hub) {
                                     let _ = out.take();
@@ -83,7 +94,9 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
                                 }
                             }
                         }
-                        if service.execute(root, ready, &c, out).is_none() {
+                        if c.verb == "flows" {
+                            delivery.report(out);
+                        } else if service.execute(root, ready, &c, out).is_none() {
                             out.write(b"reject\n");
                         }
                     }
@@ -91,7 +104,9 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
                 }
                 out.write(b"done\n");
             }
-            Ok(None) => {}
+            Ok(None) => {
+                partial_until = clock.nanoseconds().unwrap().saturating_add(service.idle_ns);
+            }
             Err(len) => {
                 out.write(format!("control length {}\n", len).as_bytes());
                 return;
@@ -104,7 +119,17 @@ pub fn run(mut root: Directory, mut control: File, mut ready: Readiness,
             mut clock: Clock, mut store: Option<Directory>, mut delivery: sinks::Delivery) {
     let mut out = sinks::records();
     let mut service = scheduler::scheduler();
+    let mut owner: Option<File> = None;
     if let Some(ref mut dir) = store {
+        match super::journal::acquire(dir) {
+            Ok(lock) => owner = Some(lock),
+            Err(e) => {
+                out.write(format!("store lock {}\n", e).as_bytes());
+                delivery.publish(&mut out, &mut ready);
+                delivery.finish(&mut ready, &mut clock);
+                return;
+            }
+        }
         if let Err(e) = super::journal::restore(dir, &mut service.hub) {
             out.write(format!("store read {}\n", e).as_bytes());
             delivery.publish(&mut out, &mut ready);
@@ -119,4 +144,5 @@ pub fn run(mut root: Directory, mut control: File, mut ready: Readiness,
     service.shutdown(&mut ready, &mut out);
     delivery.publish(&mut out, &mut ready);
     delivery.finish(&mut ready, &mut clock);
+    drop(owner);
 }

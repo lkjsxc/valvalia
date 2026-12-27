@@ -1,0 +1,29 @@
+mod selection;
+use selection::Name;
+
+fn optional(data: &[u8], index: usize) -> Option<&[u8]> {
+    let name = match Name::pick(data, index) { Ok(v) => v, Err(_) => return None };
+    Some(name.read())
+}
+
+const INPUT: &[u8] = b"root.c shared.h shared.h";
+
+pub fn main(mut out: Stdout) {
+    let pick = |i: usize| match Name::pick(INPUT, i) {
+        Ok(v) => Ok(v.read()), Err(n) => Err(n)
+    };
+    for i in 0..4 {
+        match pick(i) {
+            Ok(name) => {
+                assert_eq!(optional(INPUT, i).unwrap(), name);
+                out.write(name);
+                out.write(b"\n");
+            }
+            Err(count) => {
+                assert!(optional(INPUT, i).is_none());
+                out.write(format!("end {}\n", count).as_bytes());
+            }
+        }
+    }
+    assert!(optional(b"", 0).is_none());
+}

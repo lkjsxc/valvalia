@@ -1,0 +1,127 @@
+mod charge;
+mod constraints;
+mod coordinates;
+mod fields;
+mod legal;
+mod model;
+mod moves;
+mod objectives;
+mod orders;
+mod path;
+mod playback;
+mod power;
+mod ranked;
+mod reason;
+mod rules;
+mod scenario;
+mod scoring;
+mod terrain;
+mod tracks;
+
+use model::{Mission, Orders};
+use scoring::Score;
+
+// Trusted, bounded replay fixture. The first line supplies one shared cave.
+struct Attempt {
+    key: (usize, usize),
+    pairs: Vec<Orders>,
+}
+
+impl ranked::Scored for Score {
+    type Key = Score;
+    fn key(&self) -> Score { *self }
+    fn better(&self, other: Score) -> bool { scoring::leader(*self, other) == 1 }
+}
+
+fn decode(lines: &[&str]) -> Vec<Attempt> {
+    let mut rows = Vec::new();
+    for line in lines {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(f.len(), 4);
+        let key = (f[0].parse::<usize>().unwrap(), f[1].parse::<usize>().unwrap());
+        let pairs = tracks::parse(&f, 2).ok().unwrap();
+        rows.push(Attempt { key, pairs });
+    }
+    rows
+}
+
+fn play(cave: &Mission, rows: &[Attempt], start: usize, slots: &mut [Score]) {
+    for i in 0..slots.len() {
+        let log = playback::replay(cave, &rows[start+i].pairs, "bench", 2).ok().unwrap();
+        assert_eq!(log.state.status, objectives::WON);
+        slots[i] = scoring::measure(&log.state);
+    }
+}
+
+fn replay(cave: &Mission, rows: &[Attempt], cut: usize) -> Vec<Score> {
+    let mut slots = vec![Score { loads: 0, turns: 0, energy: 0 }; rows.len()];
+    let (left, right) = slots.split_at_mut(cut);
+    par { play(cave, rows, 0, left), play(cave, rows, cut, right) };
+    slots
+}
+
+fn lookup(rows: &[Attempt]) -> (Vec<usize>, Vec<usize>) {
+    let mut winners: Vec<usize> = Vec::new();
+    let mut assigned = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let mut slot = 0;
+        for j in 0..winners.len() {
+            let prior = &rows[winners[j]];
+            if prior.key == row.key {
+                assert_eq!(prior.pairs.len(), row.pairs.len());
+                for k in 0..prior.pairs.len() {
+                    assert_eq!(prior.pairs[k].a, row.pairs[k].a);
+                    assert_eq!(prior.pairs[k].b, row.pairs[k].b);
+                }
+                slot = j + 1;
+                break;
+            }
+        }
+        if slot == 0 {
+            winners.push(i);
+            slot = winners.len();
+        }
+        assigned.push(slot);
+    }
+    (assigned, winners)
+}
+
+fn rank(scores: &[Score], winners: &[usize]) -> Vec<(usize, usize)> {
+    let mut unique = Vec::new();
+    for i in winners { unique.push(scores[*i]); }
+    ranked::group(unique).page(0, 32)
+}
+
+fn run(input: &mut Stdin, out: &mut Stdout) {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = input.read(&mut buf).unwrap();
+        if n == 0 { break; }
+        assert!(data.len() + n <= 32768);
+        data.extend_from_slice(&buf[..n]);
+    }
+    let lines: Vec<&str> = std::str::from_utf8(&data).unwrap().lines().collect();
+    let mission: Vec<&str> = lines[0].split_whitespace().collect();
+    let cave = scenario::parse(&mission).ok().unwrap();
+    let rows = decode(&lines[2..]);
+    assert!(rows.len() <= 32 && !rows.is_empty());
+    for field in lines[1].split_whitespace() {
+        let cut = field.parse::<usize>().unwrap();
+        let scores = replay(&cave, &rows, cut);
+        let (slots, winners) = lookup(&rows);
+        let ranks = rank(&scores, &winners);
+        for i in 0..rows.len() {
+            out.write(format!("slot {} {} {} {}\n", rows[i].key.0, rows[i].key.1,
+                              slots[i], scoring::record(scores[i])).as_bytes());
+        }
+        for (place, j) in ranks {
+            out.write(format!("rank {} {} {}\n", place, j+1,
+                              scoring::record(scores[winners[j]])).as_bytes());
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    threads.run(|| run(&mut input, &mut out));
+}

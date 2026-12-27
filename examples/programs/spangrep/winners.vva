@@ -20,7 +20,7 @@ impl Sink<usize> for Memory {
     }
 }
 
-fn precedes(a: Range, b: Range) -> bool {
+pub fn precedes(a: Range, b: Range) -> bool {
     if a.start != b.start {
         return a.start < b.start;
     }
@@ -33,6 +33,10 @@ fn precedes(a: Range, b: Range) -> bool {
 // The heads of the per-pattern grep streams are the only candidates.
 // Discard overlaps lazily, advancing each cursor at most once per span.
 pub fn choose(lists: &[Memory]) -> Vec<Range> {
+    ordered(lists, false)
+}
+
+pub fn ordered(lists: &[Memory], overlaps: bool) -> Vec<Range> {
     let mut heads = vec![0usize; lists.len()];
     let mut chosen = Vec::new();
     let mut cursor = 0;
@@ -56,7 +60,10 @@ pub fn choose(lists: &[Memory]) -> Vec<Range> {
         match best {
             Some(hit) => {
                 chosen.push(hit);
-                cursor = hit.end;
+                heads[hit.id - 1] += 1;
+                if !overlaps {
+                    cursor = hit.end;
+                }
             }
             None => return chosen,
         }

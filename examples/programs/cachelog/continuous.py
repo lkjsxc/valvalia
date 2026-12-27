@@ -83,7 +83,7 @@ def continuous(suite):
             b.get(b"n", b"41")
         same((root / "replica").read_bytes(),
              replica_bytes({b"n": b"41"}, 41, [frame(41, 3, b"n")]))
-    suite.passed("split view, stalled transfer, retry, unverified old ID refused, snapshot resumes")
+    suite.passed("8.stalled", "split view, stalled transfer, retry, unverified old ID refused, snapshot resumes")
 
     leader = replicated(suite)
     root = replicated(suite)
@@ -103,4 +103,4 @@ def continuous(suite):
     with suite.server(leader) as wp, suite.follow(root, wp) as rp, client(rp) as reader:
         status(reader, 3, 3)
         reader.get(b"x", b"1")
-    suite.passed("recurring pulls from real leader, receipt checkpoint, read-only restart")
+    suite.passed("8.real", "recurring pulls from real leader, receipt checkpoint, read-only restart")

@@ -1,0 +1,5 @@
+#[requires(cost <= charge)]
+#[ensures(result == charge - cost)]
+pub fn spend(charge: usize, cost: usize) -> usize {
+    charge - cost
+}

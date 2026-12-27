@@ -1,0 +1,194 @@
+//! Two alternating names and one atomically replaced index. Acknowledged
+//! offsets refer only to a completely checked and synced file.
+use crate::error::{Error, fail};
+
+pub struct Host {
+    pub input: Stdin,
+    pub out: Stdout,
+    pub gated: bool,
+}
+
+impl Host {
+    fn point(&mut self, label: &str) -> Result<(), Error> {
+        if self.gated {
+            self.out.write(format!("{}\n", label).as_bytes());
+            let mut byte = [0u8; 1];
+            if self.input.read(&mut byte).ok() != Some(1) || byte[0] != b'+' {
+                return Err(fail("cancel", 0));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn read(file: &mut File, limit: usize) -> Result<String, Error> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let Ok(n) = file.read(&mut chunk) else { return Err(fail("read", bytes.len())); };
+        if n == 0 { break; }
+        if bytes.len() + n > limit { return Err(fail("length", limit)); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    String::from_utf8(bytes).map_err(|_| fail("corrupt", 0))
+}
+
+// Accidental corruption check for a private store, not authentication.
+fn checksum(bytes: &[u8]) -> u64 {
+    let mut n = 1u64;
+    for byte in bytes { n = n.wrapping_mul(257).wrapping_add(*byte as u64); }
+    n
+}
+
+struct Index {
+    pending: bool,
+    slot: usize,
+    offset: usize,
+    len: usize,
+    sum: u64,
+    binding: String,
+}
+
+fn run(slot: usize) -> String { format!("run{}", slot) }
+
+fn load(dir: &mut Directory) -> Result<Option<Index>, Error> {
+    let mut file = match dir.open_regular("INDEX") {
+        Ok(f) => f,
+        Err(2) => return Ok(None),
+        Err(_) => return Err(fail("index", 0)),
+    };
+    let data = read(&mut file, 17000)?;
+    let Some((check, text)) = data.split_once('\n') else { return Err(fail("index", 0)); };
+    if check.parse::<u64>().ok() != Some(checksum(text.as_bytes())) { return Err(fail("index", 0)); }
+    let mut lines = text.lines();
+    let pending = match lines.next() {
+        Some("rq1") => false,
+        Some("offered") => true,
+        _ => return Err(fail("index", 0)),
+    };
+    let Ok(slot) = lines.next().unwrap_or("").parse::<usize>() else { return Err(fail("index", 0)); };
+    let Ok(offset) = lines.next().unwrap_or("").parse::<usize>() else { return Err(fail("index", 0)); };
+    let Ok(len) = lines.next().unwrap_or("").parse::<usize>() else { return Err(fail("index", 0)); };
+    let Ok(sum) = lines.next().unwrap_or("").parse::<u64>() else { return Err(fail("index", 0)); };
+    let binding = String::from(lines.next().unwrap_or(""));
+    if slot > 1 || offset > 4096 || len > 1052672 || lines.next().is_some() || binding.is_empty() {
+        return Err(fail("index", 0));
+    }
+    Ok(Some(Index { pending, slot, offset, len, sum, binding }))
+}
+
+fn remove(dir: &mut Directory, name: &str) -> Result<(), Error> {
+    match dir.remove(name) {
+        Ok(()) => Ok(()),
+        Err(2) => Ok(()),
+        Err(_) => Err(fail("cleanup", 0)),
+    }
+}
+
+fn commit(dir: &mut Directory, index: &Index, host: &mut Host) -> Result<(), Error> {
+    let tag = if index.pending { "offered" } else { "rq1" };
+    let text = format!("{}\n{}\n{}\n{}\n{}\n{}\n", tag, index.slot, index.offset, index.len, index.sum, index.binding);
+    let data = format!("{}\n{}", checksum(text.as_bytes()), text);
+    remove(dir, "pending")?;
+    let Ok(mut file) = dir.create_new("pending") else { return Err(fail("create", 1)); };
+    if file.write_all(data.as_bytes()).is_err() { return Err(fail("write", 1)); }
+    host.point("index-written")?;
+    if file.sync().is_err() { return Err(fail("sync", 1)); }
+    if dir.rename("pending", "INDEX").is_err() { return Err(fail("rename", 0)); }
+    host.point("renamed")?;
+    if dir.sync().is_err() { return Err(fail("uncertain", 0)); }
+    host.point("committed")?;
+    remove(dir, &run(1 - index.slot))
+}
+
+pub fn install(dir: &mut Directory, binding: &str, result: &str, host: &mut Host) -> Result<(), Error> {
+    let mut slot = 0usize;
+    if let Some(previous) = load(dir)? { slot = 1 - previous.slot; }
+    // A previous process may have died after rename. Persist the visible
+    // index before reusing the slot that the older index referenced.
+    if dir.sync().is_err() { return Err(fail("uncertain", 0)); }
+    let name = run(slot);
+    remove(dir, &name)?;
+    let Ok(mut file) = dir.create_new(&name) else { return Err(fail("create", 0)); };
+    if file.write_all(result.as_bytes()).is_err() { return Err(fail("write", 0)); }
+    host.point("run-written")?;
+    if file.sync().is_err() || dir.sync().is_err() { return Err(fail("sync", 0)); }
+    host.point("run-synced")?;
+    let index = Index { pending: false, slot, offset: 0, len: result.len(), sum: checksum(result.as_bytes()), binding: String::from(binding) };
+    commit(dir, &index, host)
+}
+
+pub enum Action { Advance, Status, Fetch, Ack }
+
+pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host, expected: Option<usize>, action: Action) -> Result<String, Error> {
+    let Some(mut index) = load(dir)? else { return Err(fail("empty", 0)); };
+    if index.binding.as_str() != binding { return Err(fail("stale", 0)); }
+    if let Some(position) = expected {
+        if index.offset != position { return Err(fail("offset", index.offset)); }
+    }
+    let inspect = matches!(action, Action::Status);
+    if index.pending && matches!(action, Action::Advance) { return Err(fail("pending", index.offset)); }
+    if !index.pending && matches!(action, Action::Ack) { return Err(fail("unissued", index.offset)); }
+    let Ok(file) = dir.open_regular(&run(index.slot)) else { return Err(fail("missing", 0)); };
+    let (mut page, n, count) = decode(file, &index, size, inspect)?;
+    if matches!(action, Action::Fetch) {
+        if n > 0 && !index.pending {
+            index.pending = true;
+            commit(dir, &index, host)?;
+        }
+    } else if !inspect {
+        index.pending = false;
+        index.offset += n;
+        commit(dir, &index, host)?;
+        if matches!(action, Action::Ack) { return Ok(format!("ack\t{}\n", index.offset)); }
+    }
+    page.push_str(&format!("E\temitted={}\toffset={}\ttotal={}\n", n, index.offset, count));
+    Ok(page)
+}
+
+
+// Take the descriptor and matching index under the same lock. Once
+// released, a writer can replace and unlink the run while this read waits.
+pub fn hold(dir: &mut Directory, binding: &str, size: usize, host: &mut Host) -> Result<String, Error> {
+    let (index, file) = {
+        let Ok(mut lock) = dir.open_append("lock") else { return Err(fail("lock", 0)); };
+        if lock.lock_wait().is_err() { return Err(fail("lock", 0)); }
+        let Some(index) = load(dir)? else { return Err(fail("empty", 0)); };
+        if index.binding.as_str() != binding { return Err(fail("stale", 0)); }
+        let Ok(file) = dir.open_regular(&run(index.slot)) else { return Err(fail("missing", 0)); };
+        (index, file)
+    };
+    host.gated = true;
+    host.point("held")?;
+    let (mut page, n, count) = decode(file, &index, size, false)?;
+    page.push_str(&format!("E\temitted={}\toffset={}\ttotal={}\n", n, index.offset, count));
+    Ok(page)
+}
+
+fn decode(mut file: File, index: &Index, size: usize, inspect: bool) -> Result<(String, usize, usize), Error> {
+    let result = read(&mut file, index.len)?;
+    if result.len() != index.len || checksum(result.as_bytes()) != index.sum { return Err(fail("corrupt", 0)); }
+    let mut lines = result.lines();
+    let header = lines.next().unwrap_or("");
+    if !header.starts_with("C\t") { return Err(fail("corrupt", 0)); }
+    let mut page = format!("{}\n", header);
+    let mut count = 0usize;
+    let mut n = 0usize;
+    let mut end = false;
+    for line in lines {
+        if end { return Err(fail("corrupt", count)); }
+        if line.starts_with("E\t") {
+            end = true;
+        } else {
+            if !line.starts_with("R\t") { return Err(fail("corrupt", count)); }
+            if !inspect && count >= index.offset && n < size {
+                page.push_str(line);
+                page.push('\n');
+                n += 1;
+            }
+            count += 1;
+        }
+    }
+    if !end || count < index.offset { return Err(fail("corrupt", count)); }
+    Ok((page, n, count))
+}

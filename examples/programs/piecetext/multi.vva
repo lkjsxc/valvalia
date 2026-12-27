@@ -5,9 +5,9 @@ use crate::errors::{syntax, Fault};
 use crate::positions;
 use crate::protocol::number;
 use crate::views;
-use crate::workspace::{Document, Space, TOTAL};
+use crate::workspace::{Document, Space};
 
-struct Plan {
+pub struct Plan {
     slot: usize,
     edits: Vec<Edit>,
     size: usize,
@@ -43,7 +43,6 @@ fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>) -
     let slot = space.slot(number(w, *cursor)?, number(w, *cursor + 1)?)?;
     let doc = &space.docs[slot];
     let count = number(w, *cursor + 2)?;
-    if count == 0 || count > 64 { return Err(syntax(*cursor + 2)); }
     *cursor += 3;
     let mut edits = Vec::new();
     let mut added = 0;
@@ -59,7 +58,7 @@ fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>) -
             }
             Some(rule) => {
                 let spans = doc.range(start, end)?;
-                if added + rule.extra + (end - start) > crate::chunks::DOCUMENT {
+                if added + rule.extra + (end - start) > doc.store.limit {
                     return Err(Fault { reason: "expansion", at: i });
                 }
                 let old = views::flatten(&views::select(&doc.store, &[spans]));
@@ -70,34 +69,68 @@ fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>) -
         edits.push(Edit { start, end, data });
     }
     edits.sort_by_key(|e| e.start);
+    validated(space, slot, edits)
+}
+
+pub fn validated(space: &Space, slot: usize, edits: Vec<Edit>) -> Result<Plan, Fault> {
+    let doc = &space.docs[slot];
     edits::validate(doc.history.text(), &doc.store, &edits)?;
-    let mut size = doc.size() + added;
-    for edit in &edits { size -= edit.end - edit.start; }
+    let mut size = doc.size();
+    for edit in &edits { size = size - (edit.end - edit.start) + edit.data.len(); }
     Ok(Plan { slot, edits, size })
+}
+
+// Inspect the compact range headers before allocating any expanded text.
+// Resolve keys first, preserving duplicate-key errors even for a short tail.
+fn charge(space: &Space, w: &[&str], mut at: usize, stride: usize) -> Result<(), Fault> {
+    let mut seen = Vec::new();
+    let mut total = 0;
+    while at < w.len() {
+        let id = number(w, at)?;
+        let slot = space.slot(id, number(w, at + 1)?)?;
+        if seen.contains(&slot) { return Err(Fault { reason: "duplicate", at: id }); }
+        seen.push(slot);
+        let count = number(w, at + 2)?;
+        if count == 0 || count > 64 { return Err(syntax(at + 2)); }
+        total += count;
+        if total > 64 { return Err(Fault { reason: "ranges", at: total }); }
+        at += 3 + stride * count;
+    }
+    Ok(())
 }
 
 #[authority()]
 pub fn execute(space: &mut Space, w: &[&str]) -> Result<String, Fault> {
+    if w[0] == "wrap" { charge(space, w, 3, 4)?; } else { charge(space, w, 1, 5)?; }
     let mut cursor = 1;
     let wrap = if w[0] == "wrap" {
         cursor = 3;
         Some(wrapper(w)?)
     } else { None };
     let mut plans: Vec<Plan> = Vec::new();
-    let mut total = space.total();
     while cursor < w.len() {
         let next = plan(space, w, &mut cursor, &wrap)?;
-        for existing in &plans {
-            if existing.slot == next.slot {
-                return Err(Fault { reason: "duplicate", at: space.docs[next.slot].id });
-            }
-        }
-        total = total - space.docs[next.slot].size() + next.size;
         plans.push(next);
     }
     if plans.is_empty() { return Err(syntax(cursor)); }
-    if total > TOTAL { return Err(Fault { reason: "aggregate", at: total }); }
+    publish(space, plans)
+}
+
+// All edits have passed local validation against the same immutable roots.
+// Reject repeated destinations before computing or publishing final sizes.
+pub fn publish(space: &mut Space, plans: Vec<Plan>) -> Result<String, Fault> {
+    let mut total = space.total();
+    let mut seen = Vec::new();
+    for next in &plans {
+        if seen.contains(&next.slot) {
+            return Err(Fault { reason: "duplicate", at: space.docs[next.slot].id });
+        }
+        seen.push(next.slot);
+        total = total - space.docs[next.slot].size() + next.size;
+    }
+    if total > space.budget.live { return Err(Fault { reason: "aggregate", at: total }); }
     for item in plans {
+        if item.edits.is_empty() { continue; }
         let doc = &mut space.docs[item.slot];
         doc.history.publish(&mut doc.store, item.edits);
         doc.version += 1;

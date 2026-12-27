@@ -9,6 +9,7 @@ pub const RESULT: u8 = 2;
 pub const TOO_LARGE: u8 = 3;
 pub const STOP: u8 = 4;
 pub const FINISHED: u8 = 5;
+pub const PREFIX: u8 = 6;
 
 pub struct Frame<'a> {
     pub tag: u8,

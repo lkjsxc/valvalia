@@ -1,0 +1,4 @@
+mod selection;
+pub fn main() -> usize {
+    selection::width(3, 2)
+}

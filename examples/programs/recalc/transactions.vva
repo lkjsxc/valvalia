@@ -85,3 +85,21 @@ pub fn set(book: &mut Book, args: &[String]) -> Result<(), String> {
     let edit = prepare(book, addr.id, args[3].clone())?;
     crate::history::commit(book, vec![edit])
 }
+
+/// Truncate toward zero. The earliest slots receive signed leftover units.
+pub fn allocate(book: &mut Book, args: &[String]) -> Result<(), String> {
+    version(book, &args[1])?;
+    let amount = args[2].parse::<i64>().map_err(|_| String::from("NUMBER"))?;
+    let rect = crate::ranges::parse(&book.labels, &args[3]).ok_or(String::from("RECT"))?;
+    if rect.len() > 128 { return Err(String::from("SHAPE")); }
+    let count = rect.len() as i64;
+    let base = amount / count;
+    let remainder = amount % count;
+    let mut edits = Vec::new();
+    for i in 0..rect.len() {
+        let rank = i as i64;
+        let extra = if rank < remainder { 1 } else if rank < -remainder { -1 } else { 0 };
+        edits.push(prepare(book, rect.member(i), (base + extra).to_string())?);
+    }
+    crate::history::commit(book, edits)
+}

@@ -1,0 +1,82 @@
+mod raw;
+mod error;
+mod passes;
+mod scanlines;
+mod predictors;
+mod packed;
+mod zlib;
+mod puff;
+mod checksum;
+mod fields;
+mod source;
+
+fn restore(plan: &passes::Plan, rows: &[u8]) -> Vec<u8> {
+    let mut result = vec![0u8; plan.length];
+    for pass in &plan.passes {
+        let n = pass.layout.row;
+        for y in 0..pass.layout.height {
+            let at = pass.start + y * (n + 1);
+            let (left, right) = result.split_at_mut(at);
+            let prev = if y == 0 { &left[..0] } else { &left[at-n-1..at-1] };
+            scanlines::restore_row(rows[at], 1, &rows[at+1..at+n+1], prev, &mut right[..n]);
+        }
+    }
+    result
+}
+
+fn scatter(plan: &passes::Plan, restored: &[u8]) -> Vec<u8> {
+    let mut pixels = vec![0u8; plan.image.width * plan.image.height];
+    for pass in &plan.passes {
+        let mut indices = vec![0u8; pass.layout.width];
+        for y in 0..pass.layout.height {
+            let at = pass.start + y * (pass.layout.row + 1);
+            packed::unpack(pass.layout, &restored[at..at + pass.layout.row], &mut indices);
+            let start = (pass.y + y * pass.dy) * plan.image.width + pass.x;
+            for x in 0..indices.len() { pixels[start + x * pass.dx] = indices[x]; }
+        }
+    }
+    pixels
+}
+
+fn crop(image: raw::Layout, pixels: &[u8]) -> Vec<u8> {
+    let shape = raw::Layout::scan(image.width-2, image.height, 3, 2).unwrap();
+    let mut selected = Vec::with_capacity(shape.width * shape.height);
+    for y in 0..shape.height {
+        let start = y * image.width + 1;
+        selected.extend_from_slice(&pixels[start..start+shape.width]);
+    }
+    packed::pack(shape, &selected, true).unwrap()
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut bytes = [0u8; 4096];
+    let mut n = 0usize;
+    loop {
+        let got = input.read(&mut bytes[n..]).unwrap();
+        if got == 0 { break; }
+        n += got;
+    }
+    let image = raw::Layout::scan(bytes[0] as usize, bytes[1] as usize, 3, 2).unwrap();
+    let count = bytes[2] as usize;
+    let plan = passes::plan(image, true).unwrap();
+    for _ in 0..6 {
+        let mut rows = Vec::new();
+        let mut restored = Vec::new();
+        let mut pixels = Vec::new();
+        let mut packed = Vec::new();
+        let a = clock.nanoseconds().unwrap();
+        for _ in 0..count { rows = zlib::expand(&bytes[3..n], plan.length).unwrap(); }
+        let b = clock.nanoseconds().unwrap();
+        for _ in 0..count { restored = restore(&plan, &rows); }
+        let c = clock.nanoseconds().unwrap();
+        for _ in 0..count { pixels = scatter(&plan, &restored); }
+        let d = clock.nanoseconds().unwrap();
+        for _ in 0..count { packed = crop(image, &pixels); }
+        let e = clock.nanoseconds().unwrap();
+        for time in [b-a, c-b, d-c, e-d] { out.write(&time.to_le_bytes()); }
+        out.write(&rows);
+        out.write(&restored);
+        out.write(&pixels);
+        out.write(&packed);
+    }
+}

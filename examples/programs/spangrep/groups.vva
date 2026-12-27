@@ -1,0 +1,73 @@
+use crate::diagnostics::{Fault, fault};
+use crate::rules::{Plan, Rule};
+use crate::stream::Stream;
+use crate::winners::Range;
+
+struct Row {
+    start: usize,
+    end: usize,
+    hits: Vec<Range>,
+}
+
+#[authority()]
+fn fill(text: &[u8], rules: &[Rule], rows: &mut [Row]) -> Result<(), Fault> {
+    let mut left = 1000000;
+    for row in rows {
+        let all = crate::scan_bytes(rules, &text[row.start..row.end], &mut left)?;
+        row.hits = crate::selection::select(all).winners;
+    }
+    Ok(())
+}
+
+fn both(text: &[u8], rules: &[Rule], rows: &mut [Row]) -> Result<(), Fault> {
+    let mid = rows.len()/2;
+    let (left, right) = rows.split_at_mut(mid);
+    let (a, b) = par {
+        fill(text, rules, left),
+        fill(text, rules, right)
+    };
+    a?;
+    b
+}
+
+pub fn run(src: &mut Stream, out: &mut Stdout, plan: &Plan, threads: &Threads) -> Result<(), Fault> {
+    let text = crate::wire::blob(src, 65536)?;
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for i in 0..text.len()+1 {
+        if i == text.len() && i == start { break; }
+        if i == text.len() || text[i] == 10 {
+            if i-start > 16384 { return Err(fault("line", start+16384)); }
+            rows.push(Row { start, end: i, hits: Vec::new() });
+            start = i+1;
+        } else if text[i] > 127 { return Err(fault("ascii", i)); }
+    }
+    let rules = &plan.rules;
+    threads.run(|| both(&text, rules, &mut rows))?;
+    // Fold half-open context bands in document order after joining.
+    let mut i = 0;
+    while i < rows.len() {
+        if rows[i].hits.is_empty() { i += 1; continue; }
+        let first = i.saturating_sub(1);
+        let mut end = (i+2).min(rows.len());
+        i += 1;
+        while i < rows.len() && i <= end+1 {
+            if !rows[i].hits.is_empty() { end = (i+2).min(rows.len()); }
+            i += 1;
+        }
+        out.write(format!("C:{}:{}\n", first, end).as_bytes());
+        for j in first..end {
+            let row = &rows[j];
+            let line = crate::lines::Line {
+                text: text[row.start..row.end].to_vec(), number: j+1, base: 0, terminated: row.end < text.len(),
+            };
+            out.write(format!("L:{}:{}:{}\n", j, row.start, row.hits.len()).as_bytes());
+            out.write(&line.text);
+            out.write(b"\n");
+            for h in &row.hits {
+                out.write(&crate::render(plan, &line, *h));
+            }
+        }
+    }
+    Ok(())
+}

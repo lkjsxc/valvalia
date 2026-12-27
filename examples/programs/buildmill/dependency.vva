@@ -1,0 +1,26 @@
+use crate::error::{Fault, Syntax, fault};
+
+pub trait Reader {
+    type Entry;
+    #[authority()]
+    fn parse(&self, bytes: &[u8]) -> Result<Self::Entry, Syntax>;
+}
+
+pub const LIMIT: usize = 8192;
+
+#[authority()]
+pub fn decode<R: Reader>(reader: &R, bytes: &[u8]) -> Result<R::Entry, Fault> {
+    if bytes.len() > LIMIT { return Err(fault("dep-size", 0)); }
+    Ok(reader.parse(bytes)?)
+}
+
+pub fn load(input: &mut Stdin, limit: usize) -> Result<Vec<u8>, Fault> {
+    let mut data = Vec::new();
+    let mut block = [0u8; 1024];
+    loop {
+        let n = input.read(&mut block).map_err(|_| fault("stdin", 0))?;
+        if n == 0 { return Ok(data); }
+        if n > limit - data.len() { return Err(fault("dep-size", 0)); }
+        data.extend_from_slice(&block[..n]);
+    }
+}

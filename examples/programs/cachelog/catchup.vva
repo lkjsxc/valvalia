@@ -15,6 +15,15 @@ pub fn apply_batch(state: &mut Replica, update: &Update, stream: u64) -> Result<
         if image.id <= state.cursor || image.id > update.through {
             return Err(invalid("snapshot-id", 12));
         }
+        if !image.table.book.continues(&state.table.book) {
+            return Err(invalid("receipt-history", 0));
+        }
+        for stamp in &state.table.versions {
+            match image.table.version(&stamp.key) {
+                Some(n) if n >= stamp.counter => {}
+                _ => return Err(invalid("version-history", 0)),
+            }
+        }
         state.table = image.table;
         state.cursor = image.id;
         state.history.clear();
