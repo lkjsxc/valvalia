@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 17 for snapshots, routing, comparison, publication,
+stage number from 1 to 18 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 17
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 18
 ```
 
 ## Snapshot
@@ -344,3 +344,30 @@ to local readers before commit. Each comparison lists changed
 and the first differing byte for modifications. Empty files participate.
 The two [independent calls](review.vva) share immutable inputs and
 return owned strings in source order. No worker messaging is required.
+
+## Durable publication
+
+Prepare and sync immutable `gN` files, their directories and the parent
+before publication. Grant the [publisher](publisher.vva) read and write
+access to the same private live root. Use one writer. For example,
+with generation 2 active and generation 3 prepared, run
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry publish --engine native \
+  --grant root="$ROOT" --grant state="$ROOT" --grant args --grant input --grant output -- 3
+```
+
+It validates the target, writes and syncs `.pending`, renames it to
+`HISTORY`, syncs the directory, then repeats for `CURRENT`. A gap
+starts a new history. The successful selector rename makes the new
+build visible. A failed sync leaves the outcome uncertain. Reopen the
+root before deciding whether to publish again. A private test argument
+`step` requires a plus byte on stdin after each reported operation.
+
+Assume stable, unique generation identities, trusted files, atomic
+same-directory rename and storage honoring file and directory sync.
+On restart the selected generation must agree with the final summary.
+A newer journal alongside the old selector forces a reset for older
+subscribers. [Tests](check_publish.py) kill the process at eight barriers
+and separately restore three possible durable states under a loss model.
+These checks simulate no device failures or physical power loss.

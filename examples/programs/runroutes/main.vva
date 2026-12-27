@@ -2,6 +2,7 @@
 mod generations;
 mod feed;
 mod replay;
+mod publisher;
 mod history;
 mod review;
 mod subscription;
@@ -62,4 +63,13 @@ fn serve(mut output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, liste
     };
     let archive = service::Archive { store, scratch, cache, table: registry::build().unwrap() };
     http_server::serve(output, listener, clock, ready, stop, policy, archive);
+}
+
+pub fn publish(root: ReadDirectory, mut state: Directory, mut args: Arguments,
+    mut input: Stdin, mut output: Stdout) {
+    let result = publisher::publish(root, &mut state, args.args(), &mut input, &mut output);
+    match result {
+        Ok(id) => output.write(format!("published {id}\n").as_bytes()),
+        Err(problem) => output.write(problem.message().as_bytes()),
+    }
 }
