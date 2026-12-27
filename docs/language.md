@@ -3429,7 +3429,7 @@ states the type of the operand ([case](../tests/conformance/map_loops/qualified.
 `IterMut` does not implement `Iterator` or `IntoIterator`, so a function that takes
 an `IntoIterator` refuses `&mut map`, and adapters such as
 `enumerate` refuse `iter_mut`: use `for`, `while let` or their consuming `for_each`
-method. HashMap's `for_each` takes separate key and value arguments.
+methods.
 [Cases](../tests/conformance/map_loops/). Explicit
 entry, drain and `IterMut` type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
