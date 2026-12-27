@@ -207,6 +207,12 @@ under a temporary target directory. It runs the unmodified direct
 `png bundle archive - z.png a.png last.png`. It verifies both generations
 after changing only the last input.
 
+Stage 22 adds `bundle INDEX...` on the buffered entry. Select 1..64 distinct
+zero-based member positions. It validates even unselected PNGs, compresses
+selected images as expanded RGB or RGBA and copies all remaining members
+byte for byte, in original order. Input and output have the same Build Mill
+bounds. The new bundle reaches stdout only after the final member passes.
+
 ## Exact palette
 
 `indexed [LIMIT]` maps expanded 8-bit pixels to the first occurrence of each
@@ -259,8 +265,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 21 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 21 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 22 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 22 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,

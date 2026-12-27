@@ -1546,6 +1546,49 @@ def atomic(run):
                 yield f"modeled restart {file_synced=} {renamed=} {dir_synced=} {keep=}"
 
 
+def bundles(run):
+    gray = wide_gray(13, 7, 2)[0]
+    word = source(1, 1, 6, 16, b"\0"+struct.pack(">4H", 65535, 0x807f, 1, 0))
+    parts = [indexed_fixture()[0], gray, word]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        export = subprocess.run(["git", "archive", MILL, "examples/programs/buildmill",
+                                 "LICENSE", "NOTICE"], capture_output=True, check=True, timeout=30)
+        subprocess.run(["tar", "-x", "-C", root], input=export.stdout, check=True, timeout=30)
+        src = root/"src"
+        work = root/"work"
+        src.mkdir()
+        work.mkdir()
+        for name, data in zip(["index", "gray", "word"], parts):
+            (src/name).write_bytes(data)
+        peer = root/"examples/programs/buildmill/main.vva"
+        cmd = [run.compiler, "run", peer, "--engine", run.engine, "--grant", f"src={src}",
+               "--grant", f"work={work}", "--grant", "input", "--grant", "out"]
+        proc = subprocess.run(cmd, input=b"build png\npng mixed archive - index gray word\n",
+                              capture_output=True, timeout=100, check=True)
+        assert proc.stdout == b"run png cold\ngeneration 1\n"
+        blob = (work/"files1/mixed").read_bytes()
+        assert mill_members(blob) == parts
+        result = run(blob, "bundle", 2, 0)
+        new = mill_members(result)
+        assert len(new) == 3 and new[1] == parts[1]
+        for i in (0, 2):
+            assert new[i] != parts[i] and new[i] == run(parts[i], "compress")
+        assert run(blob, "archive") == run(result, "archive")
+        assert pillow(new[0], "RGBA") == indexed_fixture()[1]
+        assert stream_bytes(new[2])[2] == b"\0"+struct.pack(">4H", 65535, 0x807f, 1, 0)
+        yield "real mixed Build Mill selection 2,0"
+        for selection in [(0,), (2,)]:
+            run(blob[:-1]+bytes([blob[-1]^1]), "bundle", *selection,
+                error=f"chunk.crc {len(word)-4}")
+            yield f"bad last member {selection}"
+        for seq in [(0, 0), (3,)]:
+            run(blob, "bundle", *seq, error=f"archive.selection {seq[-1]}")
+            yield f"bad selection {seq}"
+        run(blob[:-1], "bundle", 0, error=f"archive.payload {len(blob)-len(word)}")
+        yield "short final member"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1557,7 +1600,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (write_adam, 6),
           (metadata, 16),
           (spool, 8),
-          (atomic, 10)]
+          (atomic, 10),
+          (bundles, 6)]
 
 
 def main():

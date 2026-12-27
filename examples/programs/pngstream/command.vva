@@ -8,6 +8,7 @@ pub enum Command {
     Repack(usize),
     Compress(bool),
     Archive,
+    Bundle(Vec<usize>),
     Squared,
     Metadata,
     Bands(usize),
@@ -28,6 +29,13 @@ fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
 pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
     if args.len() == 2 && args[0].as_slice() == b"bands" {
         return Ok(Command::Bands(number(&args[1], 1)?));
+    }
+    if args.len() >= 2 && args.len() <= 65 && args[0].as_slice() == b"bundle" {
+        let mut selection = Vec::new();
+        for i in 1..args.len() {
+            selection.push(number(&args[i], i)?);
+        }
+        return Ok(Command::Bundle(selection));
     }
     if args.len() == 5 && args[0].as_slice() == b"crop" {
         return Ok(Command::Crop(crate::crop::Rect {
@@ -111,6 +119,7 @@ pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         Command::Bands(split) => crate::repack::bands(bytes, split),
         Command::Metadata => crate::metadata::read(bytes),
         Command::Squared => crate::repack::squared(bytes),
+        Command::Bundle(selection) => crate::archive::repack(bytes, &selection),
         Command::Archive => crate::archive::decode(bytes),
         Command::Compress(stats) => crate::repack::compress(bytes, stats),
         Command::Repack(split) => crate::repack::file(bytes, split),
