@@ -78,7 +78,21 @@ impl Runner {
 // are clear and acceptance has already been folded into best.
 impl Runner {
     pub fn freeze(&self) -> Vec<u8> {
-        let best = self.best.unwrap_or(0);
+        self.encode(self.best.unwrap_or(0))
+    }
+
+    // SG7 includes empty matches, so end zero needs its own encoding.
+    pub fn freeze_union(&self) -> Vec<u8> {
+        let code = match self.best { None => 0, Some(end) => end+1 };
+        self.encode(code)
+    }
+
+    pub fn resume_union(&mut self, start: usize, pos: usize, code: usize, active: Vec<usize>) {
+        self.resume(start, pos, 0, active);
+        if code != 0 { self.best = Some(code-1); }
+    }
+
+    fn encode(&self, best: usize) -> Vec<u8> {
         let mut saved = format!("{}\n{}\n{}\n{}\n", self.start, self.pos, best, self.current.active.len()).as_bytes().to_vec();
         for id in &self.current.active {
             saved.extend_from_slice(format!("{}\n", id).as_bytes());

@@ -1891,6 +1891,67 @@ def approve_pages(_, engine):
     compare("all omitted", run(request+b"0\n3\n1\n1\n3\n0\n"+suffix), b"E:empty:0:0\n")
 
 
+LATE = [(b"short", b"(a)b", rb"<\1>"), (b"long", b"a(b)c", rb"[\1]"),
+        (b"last", b"Z", b"!")]
+
+
+def enumerated(rules, text):
+    # Independent search at every byte, including end of input. Apply each
+    # expression's cursor before sorting across streams.
+    candidates = []
+    for i, (_, pattern, replacement) in enumerate(rules, 1):
+        rx = re.compile(pattern)
+        eligible = 0
+        for start in range(len(text)+1):
+            m = rx.match(text, start)
+            if m and start >= eligible:
+                candidates.append((start, -m.end(), i, m, replacement))
+                eligible = max(start+1, m.end())
+    return list(priority(sorted(candidates)))
+
+
+def saved_search(ir, engine, rules, docs, cut):
+    fields, token, _ = offer(rules, docs)
+    for _, _, text in docs:
+        compare("enumeration", list(map(match_row, enumerated(rules, text))),
+                list(map(match_row, priority(matches(rules, text)))))
+    saved = search(ir, engine, b"cut\n"+fields+b"%d\n" % cut)
+    assert saved.startswith(b"K:") and saved.split(b"\n", 1)[1].startswith(b"SG7\n"), saved
+    size, data = saved[2:].split(b"\n", 1)
+    assert len(data) == int(size)
+    return fields, saved[2:], b"V:"+blob(token)
+
+
+def pending_union(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    scratch = BUILD/"lost-pending"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch/path.name)
+    module = scratch/"pending.vva"
+    text = module.read_text()
+    site = "if hit.id != 0 {"
+    assert text.count(site) == 1
+    module.write_text(text.replace(site, "if false {"))
+    mutant = emit(scratch, "lost-pending", "search.vva")
+    for line in (b"abxZ", b"abcZ"):
+        docs = [(1, 0, line)]
+        for program in (ir, mutant):
+            fields, saved, want = saved_search(program, engine, LATE, docs, 2)
+            got = search(program, engine, b"resume\n"+fields+saved)
+            if program == mutant and line == b"abxZ":
+                last = enumerated(LATE, line)[1]
+                wrong = b"V:"+blob(b"SG5\n"+fields+blob(b"B:1:0:1\n"+match_row(last)))
+                assert got != want and b"M:3:3:4\n" in got
+                compare("missing completed ab", got, wrong)
+            else:
+                compare("late winner", got, want)
+    for cut, line in [(0, b"x"), (1, b"aaX"), (3, b"abca"), (5, b"")]:
+        fields, saved, want = saved_search(ir, engine, LATE+[(b"nullable", b"(a*)", rb"=\1")],
+                                           [(4, 2, line)], cut)
+        compare("nullable", search(ir, engine, b"resume\n"+fields+saved), want)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1961,8 +2022,9 @@ EXTRA = {
     39: reopen_batch,
     40: pick_winners,
     41: approve_pages,
+    42: pending_union,
 }
-STANDALONE = {41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

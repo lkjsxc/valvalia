@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 41
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 42
 done
 ```
 
@@ -181,6 +181,7 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 39 | Interrupted review, reordered plans and prefix revalidation |
 | 40 | Selected winner ordinals and zero-width edits |
 | 41 | Approve directional pages after reopening a review |
+| 42 | Per-expression restart and lost pending winner |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -753,3 +754,21 @@ the resulting command in Piece Text.
 p=examples/programs/spangrep
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/search.vva" --engine native --grant input --grant out --grant threads=1 <"$p/pagepick.txt"
 ```
+
+## Checkpoint an ordered union
+
+Use search mode cut with offer fields and a decimal transition allowance
+per expression (0–1000000). The first record shares its million transitions
+across the cut and restart. K: returns a private SG7 blob up to 1 MiB.
+It binds the complete SG5 header, ordered active lists, start, position,
+optional best end and remaining budget. Each completed start retains its
+longest hit with the lowest matching rule ID. Empty matches include end
+zero. A finished expression has an empty state.
+
+Use resume with the same offer fields and the SG7 blob in a new process.
+The first record continues from those lists and later records run normally.
+The result is a V: offer. A changed header gives E:stale:0:offset.
+Keep the checkpoint intact with the same build in trusted storage.
+This is a clean process stop. Only a newly recomputed review can approve
+edits. Run the cut, losing-candidate mutant and passing control with
+python3 -B examples/programs/spangrep/check.py interpreter --stage 42.
