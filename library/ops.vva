@@ -26,7 +26,8 @@ impl<'a, T: ?Sized> Deref for &'a mut T {
     fn deref(&self) -> &T { &**self }
 }
 impl<'a, T: ?Sized> DerefMut for &'a mut T {
-    fn deref_mut(&mut self) -> &mut T { &mut **self }
+    // The result borrows this reference, not what it refers to for all of 'a.
+    fn deref_mut<'s>(&'s mut self) -> &'s mut T { &mut **self }
 }
 impl<T> Deref for Vec<T> {
     type Target = [T];
