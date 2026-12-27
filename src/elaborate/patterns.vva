@@ -15,6 +15,11 @@ pub(super) struct IntegerRange {
     end: Option<(u64, u64)>,
     inclusive: bool,
 }
+#[derive(Clone, Copy)]
+enum RangeBound {
+    Integer((u64, u64)),
+    Float(usize),
+}
 #[derive(Clone)]
 pub(super) enum PatternKind {
     Any,
@@ -25,6 +30,11 @@ pub(super) enum PatternKind {
     },
     Literal(usize),
     Range(IntegerRange),
+    FloatRange {
+        start: Option<usize>,
+        end: Option<usize>,
+        inclusive: bool,
+    },
     Product(Vec<(ir::Projection, usize)>),
     At { binding: usize, inner: usize },
     Sequence {
@@ -148,7 +158,7 @@ impl PatternPlan {
         let mut pending = vec![(root, place)];
         while let Some((id, place)) = pending.pop() {
             match &self.nodes[id].kind {
-                PatternKind::Literal(_) | PatternKind::Range(_) => tested.push(place),
+                PatternKind::Literal(_) | PatternKind::Range(_) | PatternKind::FloatRange { .. } => tested.push(place),
                 PatternKind::At { inner, .. } => pending.push((*inner, place)),
                 PatternKind::Product(fields) | PatternKind::Variant { fields, .. }
                 | PatternKind::Sequence { fields, .. } => {
@@ -408,6 +418,31 @@ impl Builder<'_, '_> {
         }
         None
     }
+    /// Place a float endpoint among the others of its type. Both zeros are equal.
+    fn float_pattern(&self, expression: usize, ty: usize) -> Result<i64> {
+        let node = &self.compiler.source.exprs[expression];
+        let mut literal = expression;
+        let mut negative = false;
+        if let a::Expr::Unary { op, value } = &node.kind {
+            if op == "-" {
+                negative = true;
+                literal = *value;
+            }
+        }
+        let a::Expr::Float(text) = &self.compiler.source.exprs[literal].kind else {
+            return Err(err(node.span, "E_TYPE", "pattern endpoint requires a float literal"));
+        };
+        let single = matches!(self.compiler.types[ty].kind, ir::TypeKind::F32);
+        if text.ends_with(if single { "f64" } else { "f32" }) {
+            return Err(err(node.span, "E_TYPE", "literal pattern differs from scrutinee type"));
+        }
+        let mut end = text.len();
+        if text.ends_with("f32") || text.ends_with("f64") { end -= 3; }
+        match super::floats::decimal_bits(&text[..end].replace('_', ""), single) {
+            super::floats::Parsed::Finite(bits) => Ok(if negative { 0i64 - bits as i64 } else { bits as i64 }),
+            _ => Err(err(node.span, "E_TYPE", "invalid or overflowing float literal")),
+        }
+    }
     fn integer_pattern(&self, expression: usize, ty: usize) -> Result<(u64, u64)> {
         let node = &self.compiler.source.exprs[expression];
         if matches!(self.compiler.types[ty].kind, ir::TypeKind::Char) {
@@ -619,6 +654,26 @@ impl Builder<'_, '_> {
                 start,
                 end,
                 inclusive,
+            } if matches!(self.compiler.types[ty].kind, ir::TypeKind::F32 | ir::TypeKind::F64) => {
+                let first = match start {
+                    Some(id) => Some(self.float_pattern(id, ty)?),
+                    None => None,
+                };
+                let last = match end {
+                    Some(id) => Some(self.float_pattern(id, ty)?),
+                    None => None,
+                };
+                if let (Some(first), Some(last)) = (first, last) {
+                    if first > last || first == last && !inclusive {
+                        return Err(err(node.span, "E_TYPE", "range pattern is empty or reversed"));
+                    }
+                }
+                PatternKind::FloatRange { start, end, inclusive }
+            }
+            a::Pattern::Range {
+                start,
+                end,
+                inclusive,
             } => {
                 let domain: Domain = match Domain::new(&self.compiler.types[ty].kind) {
                     Some(domain) => domain,
@@ -626,7 +681,7 @@ impl Builder<'_, '_> {
                         return Err(err(
                             node.span,
                             "E_TYPE",
-                            "range pattern requires an integer scrutinee",
+                            "range pattern requires a number or character scrutinee",
                         ));
                     }
                 };
@@ -1058,7 +1113,20 @@ impl Builder<'_, '_> {
                 );
                 Ok(dst)
             }
-            PatternKind::Range(range) => self.range_condition(place, node.ty, *range, line),
+            PatternKind::Range(range) => {
+                let mut bounds = Vec::new();
+                if let Some(value) = range.start { bounds.push((RangeBound::Integer(value), ir::BinaryOp::Ge)); }
+                let last = if range.inclusive { ir::BinaryOp::Le } else { ir::BinaryOp::Lt };
+                if let Some(value) = range.end { bounds.push((RangeBound::Integer(value), last)); }
+                self.range_condition(place, node.ty, bounds, line)
+            }
+            PatternKind::FloatRange { start, end, inclusive } => {
+                let mut bounds = Vec::new();
+                if let Some(value) = start { bounds.push((RangeBound::Float(*value), ir::BinaryOp::Ge)); }
+                let last = if *inclusive { ir::BinaryOp::Le } else { ir::BinaryOp::Lt };
+                if let Some(value) = end { bounds.push((RangeBound::Float(*value), last)); }
+                self.range_condition(place, node.ty, bounds, line)
+            }
             PatternKind::At { inner, .. } => self.pattern_condition(plan, *inner, place),
             PatternKind::Sequence { fields, length, .. } => {
                 if length.is_some() { return self.product_condition(plan, fields, place, line); }
@@ -1579,38 +1647,27 @@ impl Builder<'_, '_> {
         &mut self,
         place: ir::Place,
         ty: usize,
-        range: IntegerRange,
+        bounds: Vec<(RangeBound, ir::BinaryOp)>,
         line: usize,
     ) -> Result<usize> {
         let mut conditions = Vec::new();
-        for index in 0..2 {
-            let (bound, op) = if index == 0 {
-                (range.start, ir::BinaryOp::Ge)
-            } else {
-                (
-                    range.end,
-                    if range.inclusive {
-                        ir::BinaryOp::Le
-                    } else {
-                        ir::BinaryOp::Lt
-                    },
-                )
+        for (bound, op) in bounds {
+            let left = self.read(place.clone(), line)?.0;
+            let right = match bound {
+                RangeBound::Integer(value) => self.integer_bits(value, ty, line),
+                RangeBound::Float(expression) => self.expr(expression, Some(ty))?.0,
             };
-            if let Some(value) = bound {
-                let left = self.read(place.clone(), line)?.0;
-                let right = self.integer_bits(value, ty, line);
-                let dst = self.temp(ir::BOOL);
-                self.emit(
-                    ir::Op::Binary {
-                        dst,
-                        op,
-                        left,
-                        right,
-                    },
-                    line,
-                );
-                conditions.push(dst);
-            }
+            let dst = self.temp(ir::BOOL);
+            self.emit(
+                ir::Op::Binary {
+                    dst,
+                    op,
+                    left,
+                    right,
+                },
+                line,
+            );
+            conditions.push(dst);
         }
         if conditions.len() == 2 {
             let dst = self.temp(ir::BOOL);

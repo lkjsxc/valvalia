@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0004"}
+pub fn probe() -> usize { match 1.5f64 { ..0.0 => 1, 0.0.. => 2 } }
