@@ -133,6 +133,30 @@ pngstream repack 13 < target/canonical.png > target/again.png
 cmp target/canonical.png target/again.png
 ```
 
+## Fixed compression
+
+`compress` uses the repack filters and one final fixed-Huffman DEFLATE
+block if that zlib stream is strictly smaller than the stored version.
+Otherwise it emits stored blocks. Both split IDAT at 32,768 bytes.
+The [matcher](fixed.vva) searches up to 16 recent candidates per triple,
+preferring the nearest equal-length match. It uses 4,096 bucket heads
+and up to 32,768 links. Overlapping copies have lengths 3..258 and
+distances 1..32768. A literal costs at most nine bits, and any match costs
+at most 31 bits. Filtered input is bounded to 131,200 bytes.
+
+`tokens` reports six decimal integers for that same search, in order of
+literal count, match count, longest match, greatest distance, fixed zlib
+bytes and stored zlib bytes. Counts describe the fixed candidate even
+on fallback. The independent checks rebuild codes and inflate each chosen
+stream with Python zlib.
+
+```sh
+pngstream tokens < target/canonical.png
+pngstream compress < target/canonical.png > target/small.png
+pngstream decode < target/small.png > target/small.rgba
+cmp target/small.rgba "$p/fixtures/samples.rgba"
+```
+
 ## Failure positions
 
 All positions start at zero. Container errors give file offsets, usually
@@ -151,12 +175,12 @@ From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 the grants above, repeating small repacks with `threads=2`.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 8 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 8 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 9 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 9 --controls
 ```
 
 `--through` selects encoding (1), reading (2), palettes and failures (3)
-deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7) or live input (8), cumulatively.
+deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7), live input (8) or compression (9), cumulatively.
 The native harness builds once per source and thread width in each run.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
 while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,

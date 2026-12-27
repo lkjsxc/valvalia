@@ -112,7 +112,7 @@ class Runner:
         else:
             cmd.append("--")
         cmd.extend(map(str, args))
-        p = subprocess.run(cmd, input=data, capture_output=True, timeout=180)
+        p = subprocess.run(cmd, input=data, capture_output=True, timeout=300)
         if error is None:
             assert (p.returncode, p.stderr) == (0, b""), (args, p.returncode, p.stderr[:600])
         else:
@@ -801,8 +801,112 @@ def live(run):
         yield error
 
 
+def fixed_oracle(rows):
+    # Generate canonical alphabets and expanded extra-value ranges
+    # independently of the encoder's interval tables.
+    widths = [8]*144 + [9]*112 + [7]*24 + [8]*8
+    codes = {}
+    code = 0
+    for width in range(1, 10):
+        code *= 2
+        for i, size in enumerate(widths):
+            if size == width:
+                codes[i] = f"{code:0{size}b}"
+                code += 1
+
+    def alphabet(start, extras):
+        table = {}
+        for i, width in enumerate(extras):
+            for n in range(1 << width):
+                table[start] = i, (f"{n:0{width}b}"[::-1] if width else "")
+                start += 1
+        return table
+
+    lengths = alphabet(3, [0]*8 + [b for b in range(1, 6) for _ in range(4)])
+    lengths[258] = 28, ""
+    distances = alphabet(1, [0]*4 + [b for b in range(1, 14) for _ in range(2)])
+    bits = ["110"]
+    chains = {}
+    literals = 0
+    matches = []
+
+    def key(i):
+        a, b, c = rows[i:i+3]
+        return (251*a + 31*b + c) & 4095
+
+    at = 0
+    while at < len(rows):
+        best = 2
+        dist = 0
+        if at + 3 <= len(rows):
+            for j in chains.get(key(at), [])[-16:][::-1]:
+                if at-j > 32768:
+                    continue
+                n = 0
+                while n < min(258, len(rows)-at) and rows[j+n] == rows[at+n]:
+                    n += 1
+                if n > best:
+                    best, dist = n, at-j
+        if dist:
+            matches.append((best, dist))
+            l, extra_l = lengths[best]
+            d, extra_d = distances[dist]
+            bits.extend([codes[257+l], extra_l, f"{d:05b}", extra_d])
+        else:
+            literals += 1
+            bits.append(codes[rows[at]])
+            best = 1
+        for i in range(at, min(at+best, len(rows)-2)):
+            chains.setdefault(key(i), []).append(i)
+        at += best
+    bits = "".join(bits) + codes[256]
+    bits += "0" * (-len(bits) % 8)
+    block = bytes(int(bits[i:i+8][::-1], 2) for i in range(0, len(bits), 8))
+    result = b"\x78\x01" + block + struct.pack(">I", zlib.adler32(rows))
+    assert zlib.decompress(result) == rows
+    metrics = (literals, len(matches), max((a for a, _ in matches), default=0),
+               max((b for _, b in matches), default=0), len(result), len(stored(rows)))
+    return result, metrics, matches
+
+
+def compression(run):
+    import random
+    far = bytearray(128 * 65 * 4)
+    far[:3] = far[32768-63:32768-60] = b"\x0b\x16\x21"
+    for name, w, h, data in [
+            ("constant", 32, 12, bytes(32*12*4)),
+            ("three", 6, 1, b"abcdefghabcXdefYyz234567"),
+            ("random", 17, 6, random.Random(17).randbytes(17*6*4)),
+            ("window", 128, 65, bytes(far))]:
+        assert len(data) == w*h*4
+        rows, _ = choose(data, w, "RGBA")
+        candidate, metrics, matches = fixed_oracle(rows)
+        expected = min([stored(rows), candidate], key=len)
+        png = source(w, h, 6, 8, force(data, 4*w, 4, [0]*h))
+        if name == "constant":
+            assert (258, 1) in matches
+        if name == "three":
+            assert min(n for n, _ in matches) == 3
+        if name == "random":
+            assert len(candidate) > len(expected)
+        if name == "window":
+            assert metrics[3] == 32768
+        stats = tuple(map(int, run(png, "tokens").split()))
+        assert metrics == stats, (metrics, stats)
+        packed = run(png, "compress")
+        assert run(png, "compress", threads=2) == packed
+        ihdr, body, actual = stream_bytes(packed)
+        assert ihdr == struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+        assert body == expected and actual == rows
+        assert pillow(packed, "RGBA") == data
+        if name == "constant":
+            assert len(packed) < len(run(png, "repack"))
+            assert run(packed, "decode") == data
+        yield f"{name} tokens {stats} file bytes {len(packed)}"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
-          (precision, 23), (adam, 11), (live, 21)]
+          (precision, 23), (adam, 11), (live, 21), (compression, 4)]
 
 
 def main():

@@ -39,7 +39,10 @@ pub fn plan(layout: Layout, split: usize) -> Result<Plan, Error> {
     if split == 0 || split > MAX_INPUT {
         return Err(fail("idat.split", split));
     }
-    let stream = zlib::stored_size(layout.filtered);
+    sized(zlib::stored_size(layout.filtered), split)
+}
+
+pub fn sized(stream: usize, split: usize) -> Result<Plan, Error> {
     let count = 1 + (stream - 1) / split;
     // 8-byte signature, 25-byte IHDR and 12-byte IEND. There are at most
     // 131221 IDATs, so 12 * count fits before the size comparison.
@@ -51,8 +54,11 @@ pub fn plan(layout: Layout, split: usize) -> Result<Plan, Error> {
 }
 
 pub fn file(layout: Layout, rows: &[u8], plan: Plan) -> Vec<u8> {
+    container(layout, &zlib::wrap(rows), plan)
+}
+
+pub fn container(layout: Layout, stream: &[u8], plan: Plan) -> Vec<u8> {
     let crc = Crc::new();
-    let stream = zlib::wrap(rows);
     assert!(stream.len() == plan.stream);
     let mut out = Draft::after(Vec::with_capacity(plan.total));
     let mut holes: Vec<Hole<Be<u32>>> = Vec::new();
