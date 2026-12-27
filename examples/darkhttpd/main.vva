@@ -1,0 +1,262 @@
+//! Static file subset translated from darkhttpd.c (see LICENSE).
+use std::foreign_session;
+use std::time::http_date;
+
+const TIMEOUT: usize = 30_000_000_000;
+const CHUNK: usize = 16384;
+const SERVER: &str = "darkhttpd/1.17.from.git";
+
+enum Source { Buffered(Vec<u8>), Positioned(ForeignSession) }
+struct Document { size: usize, modified: usize, source: Source }
+struct Tree { root: ReadDirectory, helper: Option<(ForeignCommand, NullDevice)> }
+
+fn word(b: &[u8]) -> usize {
+    u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) as usize
+}
+
+impl Tree {
+    fn open(&mut self, path: &str) -> Result<Document, i64> {
+        if let Some((tool, sink)) = &mut self.helper {
+            let args = vec![path.as_bytes().to_vec()];
+            let mut session = foreign_session::start(tool, &mut self.root, sink, &args, TIMEOUT)?;
+            let info = foreign_session::exchange(&mut session, b"?", 16usize, TIMEOUT)?;
+            let size = word(&info);
+            if size == usize::MAX { return Err(2); }
+            return Ok(Document { size, modified: word(&info[8..]), source: Source::Positioned(session) });
+        }
+        // Small-file control. Limit allocation even for a sparse file.
+        let mut file = self.root.open(path)?;
+        let modified = file.modified_nanoseconds()? / 1_000_000_000usize;
+        let mut data = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 { break; }
+            if data.len() + n > 65536 { return Err(27); }
+            data.extend_from_slice(&buf[..n]);
+        }
+        Ok(Document { size: data.len(), modified, source: Source::Buffered(data) })
+    }
+}
+
+impl Document {
+    fn read_at(&mut self, offset: usize, count: usize) -> Result<Vec<u8>, i64> {
+        if count > CHUNK || offset > self.size || count > self.size - offset { return Err(22); }
+        match &mut self.source {
+            Source::Buffered(data) => Ok(data[offset..offset + count].to_vec()),
+            Source::Positioned(session) => {
+                let mut request = (offset as u64).to_le_bytes()[..].to_vec();
+                request.extend_from_slice(&(count as u64).to_le_bytes());
+                foreign_session::exchange(session, &request, count, TIMEOUT)
+            }
+        }
+    }
+}
+
+struct Request { head: bool, path: String, range: String, since: String }
+
+// Strip the query before decoding. This profile accepts one file name.
+fn filename(url: &str) -> Option<String> {
+    let bytes = url.as_bytes();
+    let mut path = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i] != b'?' {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() { return None; }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            path.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            path.push(bytes[i]);
+            i += 1;
+        }
+    }
+    if !path.starts_with(b"/") || path.contains(&0u8) { return None; }
+    let text = String::from_utf8(path).ok()?;
+    let mut name = String::new();
+    for part in text.as_str().split('/') {
+        if !name.is_empty() || part == ".." { return None; }
+        if !part.is_empty() && part != "." { name = part.to_string(); }
+    }
+    if name.is_empty() { None } else { Some(name) }
+}
+
+fn parse(text: &str) -> Option<Request> {
+    let mut lines = text.lines();
+    let mut fields = lines.next()?.split(' ');
+    let method = fields.next()?;
+    let head = method.eq_ignore_ascii_case("HEAD");
+    if !head && !method.eq_ignore_ascii_case("GET") { return None; }
+    let path = filename(fields.next()?)?;
+    let version = fields.next()?;
+    if (version != "HTTP/1.0" && version != "HTTP/1.1") || fields.next().is_some() { return None; }
+    let mut range = None;
+    let mut since = None;
+    for line in lines {
+        if line.is_empty() { break; }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("range: bytes=") && range.is_none() {
+            range = Some(line[13..].to_string());
+        }
+        if lower.starts_with("if-modified-since: ") && since.is_none() {
+            since = Some(line[19..].to_string());
+        }
+    }
+    Some(Request { head, path, range: range.unwrap_or(String::new()), since: since.unwrap_or(String::new()) })
+}
+
+// parse_range_field uses the first range and saturates at signed off_t::MAX.
+fn number(digits: &[u8]) -> Option<usize> {
+    if digits.is_empty() { return None; }
+    let mut n = 0usize;
+    for b in digits {
+        if !b.is_ascii_digit() { return None; }
+        n = n.saturating_mul(10).saturating_add((*b - b'0') as usize);
+    }
+    Some(n.min(i64::MAX as usize))
+}
+
+fn interval(range: &str, size: usize) -> Result<Option<(usize, usize)>, &'static str> {
+    let Some((left, rest)) = range.split_once('-') else { return Ok(None); };
+    let right = rest.split_once(',').unwrap_or((rest, "")).0;
+    let begin = number(left.as_bytes());
+    if !left.is_empty() && begin.is_none() { return Ok(None); }
+    let end = number(right.as_bytes());
+    let from = match begin {
+        Some(n) => n,
+        None => match end {
+            Some(suffix) => size.saturating_sub(suffix),
+            None => return Ok(None),
+        }
+    };
+    if from >= size { return Err("You requested a range outside of the file."); }
+    let to = if begin.is_some() { end.unwrap_or(size - 1).min(size - 1) } else { size - 1 };
+    if to < from { return Err("You requested a backward range."); }
+    Ok(Some((from, to)))
+}
+
+fn mime(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".jpeg") || lower.ends_with(".jpg") { "image/jpeg" }
+    else if lower.ends_with(".txt") { "text/plain" }
+    else if lower.ends_with(".html") { "text/html" }
+    else { "application/octet-stream" }
+}
+
+struct Peer { clock: Clock, ready: Readiness, deadline: usize }
+impl Peer {
+    fn wait(&mut self, socket: &mut File, interest: u8) -> Result<(), i64> {
+        self.ready.watch_file(socket, 1usize, interest)?;
+        if self.ready.wait(&mut self.clock, self.deadline)?.is_empty() { return Err(110); }
+        Ok(())
+    }
+    fn receive(&mut self, socket: &mut File) -> Result<Vec<u8>, i64> {
+        let mut data = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            if self.clock.nanoseconds()? >= self.deadline { return Err(110); }
+            match socket.read(&mut buf) {
+                Err(11) => self.wait(socket, 1u8)?,
+                Err(e) => return Err(e),
+                Ok(0) => return Err(32),
+                Ok(n) => {
+                    data.extend_from_slice(&buf[..n]);
+                    if data.len() > 4000 { return Err(90); }
+                    if data.ends_with(b"\r\n\r\n") || data.ends_with(b"\n\n") { return Ok(data); }
+                }
+            }
+        }
+    }
+    fn send(&mut self, socket: &mut File, bytes: &[u8]) -> Result<(), i64> {
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            if self.clock.nanoseconds()? >= self.deadline { return Err(110); }
+            match socket.write(&bytes[pos..]) {
+                Err(11) => self.wait(socket, 2u8)?,
+                Err(e) => return Err(e),
+                Ok(0) => return Err(32),
+                Ok(n) => pos += n,
+            }
+        }
+        Ok(())
+    }
+}
+
+fn header(status: &str, date: &str) -> String {
+    format!("HTTP/1.1 {status}\r\nDate: {date}\r\nServer: {SERVER}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n")
+}
+
+fn error(peer: &mut Peer, socket: &mut File, date: &str, head: bool, code: u16, name: &str, reason: &str) -> Result<(), i64> {
+    let status = format!("{code} {name}");
+    let body = format!("<!DOCTYPE html><html><head><title>{status}</title></head><body>\n<h1>{name}</h1>\n{reason}\n<hr>\nGenerated by {SERVER} on {date}\n</body></html>\n");
+    let prefix = header(&status, date);
+    peer.send(socket, format!("{prefix}Content-Length: {}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n", body.len()).as_bytes())?;
+    if !head { peer.send(socket, body.as_bytes())?; }
+    Ok(())
+}
+
+fn process_get(peer: &mut Peer, socket: &mut File, tree: &mut Tree, request: Request, date: &str) -> Result<(), i64> {
+    let mut file = match tree.open(&request.path) {
+        Ok(doc) => doc,
+        Err(2) => return error(peer, socket, date, request.head, 404, "Not Found", "The URL you requested was not found."),
+        Err(_) => return error(peer, socket, date, request.head, 500, "Internal Server Error", "Cannot read file."),
+    };
+    let modified = http_date(file.modified as i64).map_err(|_| 75i64)?;
+    if request.since == modified {
+        return peer.send(socket, format!("{}\r\n", header("304 Not Modified", date)).as_bytes());
+    }
+    let size = file.size;
+    let (mut offset, mut count, mut headers) = match interval(&request.range, size) {
+        Err(reason) => return error(peer, socket, date, request.head, 416, "Requested Range Not Satisfiable", reason),
+        Ok(None) => (0usize, size, format!("{}Content-Length: {size}\r\n", header("200 OK", date))),
+        Ok(Some((from, to))) => {
+            let length = to - from + 1;
+            let prefix = header("206 Partial Content", date);
+            let fields = format!("{prefix}Content-Length: {length}\r\nContent-Range: bytes {from}-{to}/{size}\r\n");
+            (from, length, fields)
+        }
+    };
+    headers.push_str(&format!("Content-Type: {}\r\nLast-Modified: {modified}\r\n\r\n", mime(&request.path)));
+    peer.send(socket, headers.as_bytes())?;
+    if request.head { return Ok(()); }
+    while count != 0 {
+        let n = count.min(CHUNK);
+        let bytes = file.read_at(offset, n)?;
+        peer.send(socket, &bytes)?;
+        offset += n;
+        count -= n;
+    }
+    Ok(())
+}
+
+fn handle(peer: &mut Peer, socket: &mut File, tree: &mut Tree) -> Result<(), i64> {
+    socket.set_nonblocking(true)?;
+    peer.deadline = peer.clock.nanoseconds()?.saturating_add(TIMEOUT);
+    let bytes = peer.receive(socket)?;
+    peer.deadline = peer.clock.nanoseconds()?.saturating_add(TIMEOUT);
+    let date = http_date(peer.clock.unix_seconds()?).map_err(|_| 75i64)?;
+    let text = std::str::from_utf8(&bytes).unwrap_or("");
+    match parse(text) {
+        Some(request) => process_get(peer, socket, tree, request, &date),
+        None => error(peer, socket, &date, false, 400, "Bad Request", "You sent a request that the server couldn't understand."),
+    }
+}
+
+fn serve(mut tree: Tree, mut listener: Listener, clock: Clock, ready: Readiness, mut out: Stdout) {
+    let mut peer = Peer { clock, ready, deadline: 0 };
+    out.write(format!("port {}\n", listener.port().unwrap()).as_bytes());
+    while let Ok(mut socket) = listener.accept() {
+        let _result = handle(&mut peer, &mut socket, &mut tree);
+        let _removed = peer.ready.unwatch_file(&mut socket);
+    }
+}
+
+pub fn buffered(root: ReadDirectory, listener: Listener, clock: Clock, ready: Readiness, out: Stdout) {
+    serve(Tree { root, helper: None }, listener, clock, ready, out);
+}
+
+pub fn main(root: ReadDirectory, listener: Listener, clock: Clock, ready: Readiness, out: Stdout,
+    tool: ForeignCommand, sink: NullDevice) {
+    serve(Tree { root, helper: Some((tool, sink)) }, listener, clock, ready, out);
+}
