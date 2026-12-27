@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 24.
+[The check](check.py) accepts a cumulative stage from 1 to 25.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -117,6 +117,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
 
 24. Resume a byte-limited page across eviction and restart. Check
     gap-only and exact frame floors, maximum and first excluded sizes.
+
+25. Load three viewer sockets before the first read. Compare eligible
+    batches, actual grants and the longest consecutive wait per slot.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -438,3 +441,9 @@ snapshot cannot fit, `needed NAME FIRST BYTES` gives the exact minimum.
 Otherwise use NEXT with the original LAST. This continuation is a sequence
 in one logical session and survives resealing and process restart. Do not
 reuse it after retiring the name. Recheck gaps on each page.
+
+`wait NAME` returns the name, total eligible batches, grants, current
+consecutive skips and maximum consecutive skips for that socket slot.
+A grant or absence from a batch ends the streak. Only scheduler batches
+count, excluding manual poll. These counters span connection changes and
+reset on hub restart. They measure eligibility, not elapsed time.

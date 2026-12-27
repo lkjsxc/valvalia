@@ -105,11 +105,12 @@ def program(engine, ir):
         cmd = [COMPILER, 'run', ir, '--engine', engine, '--grant', f'root={root}',
                '--grant', f'control=unix:{path}', '--grant', 'ready', '--grant', 'clock',
                '--grant', 'out']
-        p = sp.Popen(cmd, stdout=sp.PIPE)
+        p = sp.Popen(cmd, stdout=sp.PIPE, start_new_session=True)
         try:
             with listener.accept()[0] as control:
                 control.settimeout(TIMEOUT)
                 client = Client(control, p.stdout)
+                client.group = p.pid
                 yield client, root
                 control.shutdown(socket.SHUT_WR)
                 p.wait(TIMEOUT)
@@ -678,7 +679,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 25))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 26))
     args = parser.parse_args()
     completed = 0
     try:
@@ -788,6 +789,10 @@ def main():
         if args.through >= 24:
             from delivery_check import chunks
             chunks(args.engine)
+            completed += 1
+        if args.through >= 25:
+            from fair_check import worst
+            worst(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,
