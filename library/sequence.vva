@@ -1585,9 +1585,18 @@ fn install<T, I: crate::iter::Iterator<Item = T>>(target: &mut Vec<T>, incoming:
 }
 
 impl<'a, T, I: crate::iter::Iterator<Item = T>> Splice<'a, T, I> {
-    // Only the removed items can supply views to the result. Keep the
-    // exclusive target borrow out of the collection's input.
-    pub fn collect<B: crate::iter::FromIterator<T>>(mut self) -> B {
+    pub fn collect<B: crate::iter::FromIterator<T>>(self) -> B { I::__valvalia_collect_splice(self) }
+}
+// The collection drops its input when it is done with it, and that asks for the
+// replacements. A materialized source has none left. Then only the removed items can
+// supply views to the result: keep the exclusive target borrow out of its input.
+pub trait CollectSplice<B> {
+    fn __valvalia_whole(self) -> B;
+    fn __valvalia_removed(self) -> B;
+}
+impl<'a, T, I: crate::iter::Iterator<Item = T>, B: crate::iter::FromIterator<T>> CollectSplice<B> for Splice<'a, T, I> {
+    fn __valvalia_whole(self) -> B { <B as crate::iter::FromIterator<T>>::from_iter(self) }
+    fn __valvalia_removed(mut self) -> B {
         let removed = std::mem::replace(&mut self.removed, crate::iter::owned(Vec::new()));
         <B as crate::iter::FromIterator<T>>::from_iter(removed)
     }
