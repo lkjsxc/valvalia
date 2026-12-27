@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 18.
+[The check](check.py) accepts a cumulative stage from 1 to 19.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -99,6 +99,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
 
 18. Compare old and indexed checksums at both scheduling widths, including
     a damaged final sum inside a valid envelope. Reopen before pulling.
+
+19. Race a second hub against the active writer, check byte stability
+    on refusal and resume the same journal after killing its owner.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -279,7 +282,7 @@ All fields are little endian. One sealed and one pending segment of at most
 9 MiB each fit the eight slots. A checked checkpoint is synced before
 rename replaces the old one. A torn pending file is disposable. A short
 trailing record after a sealed checksum is ignored. Invalid complete records
-stop startup with `store read 22`. No authentication, power-loss or concurrent
+stop startup with `store read 22`. No authentication, power-loss or uncooperative
 writer claim. The synchronous checkpoint can delay the event loop.
 
 `archive GROUP [SKIP]` takes the same literal as find. Four indexed frames
@@ -359,3 +362,10 @@ Adler-32 over the older records and over the newest four, respectively.
 No host calls, dynamic predicates or inter-worker queues run inside these
 arms. Width two permits concurrent scheduling. The check compares bytes
 against serial execution without measuring overlap.
+
+All writers must cooperate on one stable, private Linux filesystem.
+The stored hub opens `writer` for append and takes a nonblocking exclusive
+advisory lock before recovery. Contention returns `store lock 11` and
+ends that invocation. Retry after the owner exits. Never remove or replace
+the lock file. The lock does not protect viewer sockets, child processes
+or storage accessed by other software.

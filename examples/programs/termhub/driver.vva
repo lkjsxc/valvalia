@@ -104,7 +104,17 @@ pub fn run(mut root: Directory, mut control: File, mut ready: Readiness,
             mut clock: Clock, mut store: Option<Directory>, mut delivery: sinks::Delivery) {
     let mut out = sinks::records();
     let mut service = scheduler::scheduler();
+    let mut owner: Option<File> = None;
     if let Some(ref mut dir) = store {
+        match super::journal::acquire(dir) {
+            Ok(lock) => owner = Some(lock),
+            Err(e) => {
+                out.write(format!("store lock {}\n", e).as_bytes());
+                delivery.publish(&mut out, &mut ready);
+                delivery.finish(&mut ready, &mut clock);
+                return;
+            }
+        }
         if let Err(e) = super::journal::restore(dir, &mut service.hub) {
             out.write(format!("store read {}\n", e).as_bytes());
             delivery.publish(&mut out, &mut ready);
@@ -119,4 +129,5 @@ pub fn run(mut root: Directory, mut control: File, mut ready: Readiness,
     service.shutdown(&mut ready, &mut out);
     delivery.publish(&mut out, &mut ready);
     delivery.finish(&mut ready, &mut clock);
+    drop(owner);
 }
