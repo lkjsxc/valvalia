@@ -1,0 +1,66 @@
+use crate::error::{Fault, fault};
+use crate::graph::{Node, plan};
+use crate::local::{Executor, Local};
+use crate::publication::{Artifact, publish, selected};
+use crate::source::{Snapshot, snapshot};
+use crate::manifest;
+
+fn collect(node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
+           staged: &[Artifact]) -> Result<Vec<Vec<u8>>, Fault> {
+    let mut parts = Vec::new();
+    for edge in &node.inputs {
+        let bytes = match edge.dependency {
+            Some(id) => {
+                let item = staged.iter().find(|item| item.id == id)
+                    .ok_or(fault("order", node.spec.line))?;
+                item.bytes.clone()
+            }
+            None => sources.fetch(src, edge.identity, node.spec.line)?,
+        };
+        parts.push(bytes);
+    }
+    Ok(parts)
+}
+
+fn request(input: &mut Stdin) -> Result<String, Fault> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = input.read(&mut block).map_err(|_| fault("stdin", 0))?;
+        if n == 0 { break; }
+        if bytes.len() + n > 65536 { return Err(fault("manifest-size", 0)); }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    String::from_utf8(bytes).map_err(|_| fault("utf8", 0))
+}
+
+pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
+    input: &mut Stdin, engine: &mut E) -> Result<String, Fault> {
+    let text = request(input)?;
+    let manifest = manifest::parse(text.as_str())?;
+    let graph = plan(&manifest)?;
+    let current = selected(work)?;
+    let mut staged = Vec::new();
+    let mut sources = snapshot();
+    let mut log = String::new();
+    for &id in &graph.order {
+        let node = &graph.nodes[id];
+        let parts = collect(node, src, &mut sources, &staged)?;
+        let job = Local { spec: node.spec, parts: &parts };
+        let bytes = engine.run(&job)?;
+        let action = if manifest.dry { "plan" } else { "run" };
+        log.push_str(format!("{} {} cold\n", action, node.spec.name).as_str());
+        staged.push(Artifact { id, name: node.spec.output.clone(), bytes });
+    }
+    engine.finish()?;
+    let generation = if manifest.dry { current } else { publish(work, current, &staged)? };
+    log.push_str(format!("generation {}\n", generation).as_str());
+    Ok(log)
+}
+
+pub fn report(out: &mut Stdout, result: Result<String, Fault>) {
+    match result {
+        Ok(log) => { out.write(log.as_bytes()); }
+        Err(err) => { out.write(format!("error {} {}\n", err.op, err.at).as_bytes()); }
+    }
+}

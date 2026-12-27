@@ -1,0 +1,20 @@
+// Positions count declarations or jobs from one. Zero denotes the envelope.
+pub struct Fault {
+    pub op: &'static str,
+    pub at: usize,
+}
+
+pub fn fault(op: &'static str, at: usize) -> Fault {
+    Fault { op, at }
+}
+
+pub struct Syntax {
+    pub field: &'static str,
+    pub line: usize,
+}
+
+impl From<Syntax> for Fault {
+    fn from(problem: Syntax) -> Fault {
+        fault(problem.field, problem.line)
+    }
+}

@@ -1,0 +1,38 @@
+# Build Mill
+
+Run from the repository root with VALVALIA_COMPILER pointing to valvalia.
+
+```sh
+b=examples/programs/buildmill
+mkdir -p target
+work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
+  --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 1
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 1
+```
+
+The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
+Start with `build GOAL` or `dry GOAL`, where `*` selects everything.
+Each subsequent line is `NAME OUTPUT RECIPE OPTION INPUT...` split on ASCII
+whitespace. Names and outputs are unique basenames of 1–48 ASCII letters,
+digits, periods, hyphens or underscores, excluding dot and dot-dot.
+Use @NAME for target results and slash-separated components relative to
+the stable read-only source root for files (128 bytes maximum).
+All target references and cycles are checked. Only selected sources are read.
+Among ready targets the smallest name in byte order runs first.
+
+- `copy -` takes one input.
+- `join HEX` inserts a separator of up to 32 bytes in lowercase hex, or - for empty.
+- `archive -` prefixes each item with its two-byte little-endian length.
+
+Limits are 32 targets, 1–64 inputs per recipe, 64 distinct sources of up to
+2 KiB each, 64 KiB total source and 16 KiB per output. Order and repeats matter.
+A dry run computes proposed bytes in memory. Stdout records actions and generation,
+or `error OP POSITION` with one-based declaration number or zero for global errors.
+
+Use a separate empty private work root and a single writer. Consumers read the
+one-byte binary selector `current` (1 or 2) then open `files1` or `files2`.
+Zero in the log means nothing published. The inactive directory is disposable.
+A rename selects a fully staged generation. Coordinate readers before recycling
+the old slot. No power-loss durability or concurrent tree changes are assumed.

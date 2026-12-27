@@ -1,0 +1,81 @@
+use crate::manifest::{Manifest, Target};
+use crate::error::{Fault, fault};
+
+pub struct Edge<'a> {
+    pub identity: &'a str,
+    pub dependency: Option<usize>,
+}
+
+pub struct Node<'a> {
+    pub spec: &'a Target,
+    pub inputs: Vec<Edge<'a>>,
+    needs: u32,
+}
+
+pub struct Plan<'a> {
+    pub nodes: Vec<Node<'a>>,
+    pub order: Vec<usize>,
+}
+
+fn find(m: &Manifest, name: &str) -> Option<usize> {
+    m.targets.iter().position(|t| t.name.as_str() == name)
+}
+
+fn bit(id: usize) -> u32 { 1u32 << id }
+
+fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
+    let mut nodes = Vec::new();
+    for spec in &m.targets {
+        let mut needs = 0u32;
+        let mut inputs = Vec::new();
+        for identity in spec.inputs.iter().map(|s| s.as_str()) {
+            let dependency = if identity.starts_with("@") {
+                let id = find(m, &identity[1..]).ok_or(fault("unknown", spec.line))?;
+                needs |= bit(id);
+                Some(id)
+            } else {
+                None
+            };
+            inputs.push(Edge { identity, dependency });
+        }
+        nodes.push(Node { spec, inputs, needs });
+    }
+    Ok(nodes)
+}
+
+// Compute the closure separately so a named build cannot hide invalid graph edges.
+fn closure(nodes: &[Node], root: usize) -> u32 {
+    let mut seen = bit(root);
+    loop {
+        let before = seen;
+        for i in 0..nodes.len() {
+            if seen & bit(i) != 0 { seen |= nodes[i].needs; }
+        }
+        if before == seen { return seen; }
+    }
+}
+
+pub fn plan(m: &Manifest) -> Result<Plan<'_>, Fault> {
+    let nodes = index(m)?;
+    let wanted = if m.goal.as_str() == "*" {
+        !0u32
+    } else {
+        let root = find(m, m.goal.as_str()).ok_or(fault("goal", 0))?;
+        closure(&nodes, root)
+    };
+    let mut order = Vec::new();
+    let mut done = 0u32;
+    for _ in 0..nodes.len() {
+        let mut best = nodes.len();
+        for i in 0..nodes.len() {
+            if done & bit(i) != 0 || nodes[i].needs & !done != 0 { continue; }
+            if best == nodes.len() || nodes[i].spec.name.as_str() < nodes[best].spec.name.as_str() {
+                best = i;
+            }
+        }
+        if best == nodes.len() { return Err(fault("cycle", 0)); }
+        done |= bit(best);
+        if wanted & bit(best) != 0 { order.push(best); }
+    }
+    Ok(Plan { nodes, order })
+}
