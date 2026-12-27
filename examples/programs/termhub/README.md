@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 47
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 47
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 48
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 48
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 47). Both run three fixed cases first,
+`--stage N` for one stage (1 to 48). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -147,6 +147,7 @@ selection, including the refusal of an incomplete result set.
 45. Compare page duplicates and conflicts through the pinned Cache Log library.
 46. Pause the joined iterator, convert a late error and reject a wrong position type.
 47. Compute ordered spans on one shared transcript at both thread widths.
+48. Measure fixed width transcript exports at 32 and 320 frames.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -583,3 +584,17 @@ with Git and tar into private scratch and compares receipt_set.vva with
 the pinned blob. The [adapter](fixtures/page.vva) scopes each set to one
 member and end. Equal positions require identical bytes. Run with
 `--stage 45` from the repository root with this Git object available.
+
+## Timing the offline checks
+
+Run the two engines sequentially with `--stage 48`. The private
+[workload](fixtures/work.vva) uses input and out. It reads a width byte,
+a reserved zero and at most 320 equal-width frames (2..255 bytes,
+whole input below 8192). The checker uses 32 and 320 frames of width 16
+with seed 17. Every frame begins with NUL. Pages start one byte in and
+cross into the next frame. The last is short. It compares every position
+and byte. Empty, partial and over-count inputs give empty output.
+Times are nanoseconds and peak RSS is KiB from Linux wait4. Run zero
+warms the filesystem, followed by three independent processes. Emit
+and build are separate. Execution includes startup, I/O and output
+encoding. The interpreter also loads and checks IR.

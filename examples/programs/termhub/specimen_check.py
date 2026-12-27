@@ -170,3 +170,75 @@ def spans(engine):
         source = root/'spans.vva'
         probe(engine, source, entry.read_text().replace('7, b, right)', '7, b, left)'),
               None, 'E_BORROW left.* conflicts with exclusive borrow', 'overlap.vva')
+
+
+def transcript(count, width):
+    frames = [bytes([0])+bytes((17+31*i+j) % 256 for j in range(1, width)) for i in range(count)]
+    data = b''.join(frames)
+    # Every page crosses a frame edge except the final short one.
+    answer = b''.join(start.to_bytes(8, 'little')+data[start:start+width]
+                      for start in range(1, len(data), width))
+    return bytes([width, 0])+data, answer
+
+
+def timed(args, data, root):
+    import os
+    import signal
+    import time
+
+    def expired(*_):
+        raise TimeoutError(args)
+
+    with tempfile.TemporaryFile(dir=root) as source, tempfile.TemporaryFile(dir=root) as dest:
+        source.write(data)
+        source.seek(0)
+        previous = signal.signal(signal.SIGALRM, expired)
+        signal.alarm(120)
+        try:
+            start = time.monotonic_ns()
+            with sp.Popen(args, stdin=source, stdout=dest) as child:
+                try:
+                    pid, status, usage = os.wait4(child.pid, 0)
+                    elapsed = time.monotonic_ns()-start
+                    child.returncode = os.waitstatus_to_exitcode(status)
+                except BaseException:
+                    child.kill()
+                    raise
+            assert pid == child.pid and child.returncode == 0
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        dest.seek(0)
+        return dest.read(), elapsed, usage.ru_maxrss
+
+
+def build(engine, source, clock=False):
+    root = source.parent
+    ir = source.with_suffix('.vvair')
+    binary = source.with_suffix('.elf')
+    grants = ['--grant', 'input', '--grant', 'out']
+    if clock:
+        grants += ['--grant', 'clock']
+    _, emit, rss = timed([COMPILER, 'ir', source, '-o', ir], b'', root)
+    print('emit', source.name, emit, rss, flush=True)
+    if engine == 'interpreter':
+        return [COMPILER, 'run', ir, '--engine', engine, *grants]
+    _, ns, rss = timed([COMPILER, 'build', ir, *grants, '-o', binary], b'', root)
+    print('build', source.name, ns, rss, flush=True)
+    return [binary]
+
+
+def scale(engine):
+    import hashlib
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        root = Path(d)
+        cmd = build(engine, stage(root, 'work.vva', 'page.vva'))
+        for count in (32, 320):
+            data, expected = transcript(count, 16)
+            for i in range(4):
+                answer, ns, rss = timed(cmd, data, root)
+                assert answer == expected
+                print('scale', engine, count, len(data)-2, len(answer), i, ns, rss,
+                      hashlib.sha256(answer).hexdigest(), flush=True)
+        for data in (b'', bytes([16, 0, 1]), transcript(321, 16)[0]):
+            assert timed(cmd, data, root)[0] == b''
