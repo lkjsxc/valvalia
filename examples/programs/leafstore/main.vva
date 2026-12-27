@@ -1,3 +1,4 @@
+mod audit;
 mod tree;
 mod page;
 mod wire;
@@ -12,6 +13,8 @@ fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Option<()> {
     if w[0] == "put" && w.len() == 3 {
         let v = decode(w[2], 24)?;
         t.put(&k, &v);
+    } else if w[0] == "delete" && w.len() == 2 {
+        t.delete(&k);
     } else if w[0] == "get" && w.len() == 2 {
         match t.get(&k) {
             Some(v) => hex(out, v),
@@ -44,10 +47,13 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
     let mut t = tree::new();
     let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
     let mut reply = Vec::new();
+    let mut checking = false;
     for line in text.lines() {
+        if line == "audit" { checking = true; continue; }
         if command(&mut t, line, &mut reply).is_none() {
             reply.extend_from_slice(b"error\n");
         }
+        if checking { assert!(audit::valid(&t)); }
     }
     out.write(&reply);
 }

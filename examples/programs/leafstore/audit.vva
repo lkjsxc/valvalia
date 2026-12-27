@@ -1,0 +1,70 @@
+use crate::page::{MIN, MAX, slot};
+use crate::tree::Tree;
+
+// Walk child edges and check the leaf chain against that independent
+// traversal. An empty leaf is legal only at the root.
+struct Walk {
+    seen: Vec<bool>,
+    depth: usize,
+    previous: usize,
+}
+
+fn visit(tree: &Tree, walk: &mut Walk, id: usize, depth: usize) -> bool {
+    if id == 0 || id >= walk.seen.len() || walk.seen[id] || depth > 32 {
+        return false;
+    }
+    walk.seen[id] = true;
+    let p = tree.page(id);
+    let n = p.len();
+    let leaf = p.leaf();
+    if !leaf && p.bytes[0] != 2 {
+        return false;
+    }
+    if n > MAX || (id != tree.root && n < MIN) || (!leaf && n < 2) {
+        return false;
+    }
+    for i in 0..n {
+        let s = slot(i);
+        let length = p.bytes[s + 24];
+        if p.bytes[s] > 23 || length > 24 || (!leaf && length != 4) {
+            return false;
+        }
+        if i > 0 && p.key(i - 1) >= p.key(i) {
+            return false;
+        }
+    }
+    if leaf {
+        if walk.previous == 0 {
+            walk.depth = depth;
+        } else {
+            let prev = tree.page(walk.previous);
+            if walk.depth != depth || prev.next() != id || prev.key(prev.len() - 1) >= p.key(0) {
+                return false;
+            }
+        }
+        walk.previous = id;
+        return true;
+    }
+    for i in 0..n {
+        let child = p.child(i);
+        if !visit(tree, walk, child, depth + 1) || tree.page(child).key(0) != p.key(i) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn valid(tree: &Tree) -> bool {
+    let mut seen = Vec::new();
+    seen.resize(tree.pages.len(), false);
+    let mut walk = Walk { seen, depth: 0, previous: 0 };
+    if !visit(tree, &mut walk, tree.root, 0) || tree.page(walk.previous).next() != 0 {
+        return false;
+    }
+    for id in 1..tree.pages.len() {
+        if !walk.seen[id] && tree.page(id).bytes[0] != 0 {
+            return false;
+        }
+    }
+    true
+}

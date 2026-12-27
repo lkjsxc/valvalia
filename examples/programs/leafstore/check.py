@@ -26,6 +26,10 @@ class Model:
         self.commands.append(f"put {hx(k)} {hx(v)}")
         self.rows[k] = v
 
+    def delete(self, k):
+        self.commands.append(f"delete {hx(k)}")
+        self.rows.pop(k, None)
+
     def get(self, k):
         self.commands.append(f"get {hx(k)}")
         self.expected.append(hx(self.rows[k]) if k in self.rows else "?")
@@ -37,7 +41,42 @@ class Model:
         self.expected.append(".")
 
 
-def workload():
+def deletions(m):
+    # Collapse multiple levels, with misses interspersed.
+    keys = list(m.rows)
+    random.Random(991).shuffle(keys)
+    for i, k in enumerate(keys):
+        m.delete(k)
+        m.get(k)
+        if i % 41 == 0:
+            m.delete(k)
+            m.scan()
+    m.scan()
+
+    # Split ten records 5+5, then lend from right to left and vice versa.
+    for extra, victim in [(11, 1), (0, 10)]:
+        for k in [*range(1, 11), extra]:
+            m.put(bytes([k]), bytes([k + 50]))
+        m.delete(bytes([victim]))
+        m.scan()
+        for k in sorted(m.rows):
+            m.delete(k)
+        m.scan()
+
+    # Delete while inserting and overwriting across separator boundaries.
+    r = random.Random(440)
+    for i in range(250):
+        key = bytes([r.randrange(60)])
+        if r.randrange(2):
+            m.put(key, r.randbytes(5))
+        else:
+            m.delete(key)
+        if i % 25 == 0:
+            m.scan()
+    m.scan()
+
+
+def workload(through):
     m = Model()
     r = random.Random(812)
     keys = [b"", b"\xff" * 23, b"\0", b"\0\0"]
@@ -52,6 +91,9 @@ def workload():
         else:
             m.scan(k, r.choice(keys))
     m.scan()
+    if through >= 2:
+        m.commands.insert(0, "audit")
+        deletions(m)
     return m
 
 
@@ -60,7 +102,7 @@ def run(engine, model):
                "--grant", "input", "--grant", "out"]
     data = "".join(c + "\n" for c in model.commands).encode()
     expected = "".join(c + "\n" for c in model.expected).encode()
-    p = subprocess.run(command, cwd=ROOT, input=data, stdout=subprocess.PIPE, timeout=900)
+    p = subprocess.run(command, cwd=ROOT, input=data, stdout=subprocess.PIPE, timeout=3600)
     p.check_returncode()
     if p.stdout != expected:
         pos = next((i for i, (a, b) in enumerate(zip(p.stdout, expected)) if a != b),
@@ -72,10 +114,10 @@ def run(engine, model):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 2))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 3))
     args = parser.parse_args()
     start = time.monotonic()
-    n = run(args.engine, workload())
+    n = run(args.engine, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s")
 

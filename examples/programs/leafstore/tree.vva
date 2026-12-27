@@ -1,4 +1,4 @@
-use crate::page::{Page, blank, split, MAX};
+use crate::page::{Page, blank, split, balance, MAX, MIN};
 
 pub struct Tree {
     pub pages: Vec<Page>,
@@ -102,5 +102,63 @@ impl Tree {
             self.point(parent, 1, sibling, true);
             self.root = parent;
         }
+    }
+}
+
+impl Tree {
+    fn repair(&mut self, parent: usize, index: usize) {
+        let i = if index == 0 { 0 } else { index - 1 };
+        let left = self.page(parent).child(i);
+        let right = self.page(parent).child(i + 1);
+        // Numeric page order need not agree with key order.
+        let merged = if left < right {
+            let (a, b) = self.pages.as_mut_slice().split_at_mut(right);
+            balance(&mut a[left], &mut b[0])
+        } else {
+            let (a, b) = self.pages.as_mut_slice().split_at_mut(left);
+            balance(&mut b[0], &mut a[right])
+        };
+        self.point(parent, i, left, false);
+        if merged {
+            self.edit(parent).remove(i + 1);
+        } else {
+            self.point(parent, i + 1, right, false);
+        }
+    }
+
+    fn erase(&mut self, id: usize, k: &[u8]) -> bool {
+        let p = self.page(id);
+        if p.leaf() {
+            let i = p.lower(k);
+            if i == p.len() || p.key(i) != k {
+                return false;
+            }
+            self.edit(id).remove(i);
+            return true;
+        }
+        let i = p.route(k);
+        let child = p.child(i);
+        if !self.erase(child, k) {
+            return false;
+        }
+        if self.page(child).len() < MIN {
+            self.repair(id, i);
+        } else if self.page(id).key(i) == k {
+            self.point(id, i, child, false);
+        }
+        true
+    }
+
+    pub fn delete(&mut self, k: &[u8]) -> bool {
+        let root = self.root;
+        if !self.erase(root, k) {
+            return false;
+        }
+        let p = self.page(root);
+        if !p.leaf() && p.len() == 1 {
+            self.root = p.child(0);
+            self.edit(root).bytes = [0u8; 512];
+        }
+        true
     }
 }

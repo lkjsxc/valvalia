@@ -14,7 +14,7 @@ From the repository root, set VALVALIA_COMPILER to the valvalia executable.
 printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine native --grant input --grant out
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 1
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 2
 done
 ```
 
@@ -34,3 +34,12 @@ divides ten slots equally and propagates the new right minimum up the path.
 Leaves also link forward so scans need one descent. Input and output are
 buffered in memory. The test uses a fixed random seed and computes the
 entire response independently with a Python dictionary and sorted keys.
+
+`delete KEY` silently removes a key if present. When a child drops below
+five entries, it takes a spare from its neighbor or merges with it. A root
+left with one child yields its place to that child. The test starts with
+`audit` to check the structure after every subsequent command. This walks
+the entire tree, checks occupancy, ordering, separators, equal leaf depth,
+forward links and reachable pages, and stops on the first invariant failure.
+The cumulative test adds a random drain, both directions of borrowing and
+mixed writes and deletes to the original workload.

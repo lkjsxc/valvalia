@@ -99,3 +99,35 @@ pub fn split(left: &mut Page, right: &mut Page, id: usize) {
         left.link(id);
     }
 }
+
+impl Page {
+    pub fn remove(&mut self, i: usize) {
+        let n = self.len();
+        if i + 1 < n {
+            self.bytes.copy_within(slot(i + 1)..slot(n), slot(i));
+        }
+        self.bytes[1] -= 1;
+    }
+}
+
+// Exactly one side has MIN-1 entries. Prefer a one-slot rotation when
+// its neighbor has a spare. A merge always keeps the left page alive.
+pub fn balance(left: &mut Page, right: &mut Page) -> bool {
+    let a = left.len();
+    let b = right.len();
+    if a > MIN {
+        right.insert(0, left.key(a - 1), left.value(a - 1));
+        left.remove(a - 1);
+        return false;
+    }
+    if b > MIN {
+        left.insert(a, right.key(0), right.value(0));
+        right.remove(0);
+        return false;
+    }
+    left.bytes[slot(a)..slot(a + b)].copy_from_slice(&right.bytes[START..slot(b)]);
+    left.bytes[1] = (a + b) as u8;
+    left.link(right.next());
+    right.bytes = [0u8; 512];
+    true
+}
