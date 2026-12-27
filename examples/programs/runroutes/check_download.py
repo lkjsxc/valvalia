@@ -127,3 +127,34 @@ def drain(c, engine, ir):
             c.fetch(port, "/drain", dict(active=2, pending=0, peak=2, resets=1))
         for stream in (slow, trickle):
             c.verify(stream.read(1), b"")
+
+
+def resume(c, engine, ir):
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        data = {1: b"old\xffbody", 2: b"new\0body", 3: b"x"}
+        for n, value in data.items():
+            runs = sample(n)
+            runs["r7"][3]["log"] = value
+            c.generation(root, n, runs)
+        c.publish(root, 1)
+        with c.server(ir, engine, root, publishing=True, download=True) as port:
+            first = get(c, port, LOG, [("Range", "bytes=0-2")])
+            c.verify(first, expected(1, data[1], 206, (0, 3)))
+            validator = first[1]["ETag"]
+            fields = [("Range", "bytes=3-"), ("If-Range", validator)]
+            c.publish(root, 2)
+            c.fetch(port, "/refresh", dict(generation=2), "POST")
+            c.verify(get(c, port, LOG, fields, fragment=True), expected(2, data[2]))
+            pin = LOG+"?generation=1"
+            rest = get(c, port, pin, fields)
+            c.verify(rest, expected(1, data[1], 206, (3, len(data[1]))))
+            c.verify(first[2]+rest[2], data[1])
+            c.verify(get(c, port, pin, [("Range", "bytes=3-"), ("If-Range", "W/"+validator)]),
+                     expected(1, data[1]))
+            c.verify(get(c, port, LOG, fields+[("If-None-Match", tag(2))]), expected(2, b"", 304))
+            c.verify(get(c, port, LOG, fields+[("If-Range", tag(2))]), expected(2, b"", 400))
+            c.publish(root, 3)
+            c.fetch(port, "/refresh", dict(generation=3), "POST")
+            c.verify(get(c, port, pin, fields), expected(1, b"", 404))
+            c.verify(get(c, port, LOG, fields), expected(3, data[3]))

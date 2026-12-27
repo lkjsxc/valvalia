@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 22 for snapshots, routing, comparison, publication,
+stage number from 1 to 23 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 22
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 23
 ```
 
 ## Snapshot
@@ -433,3 +433,11 @@ discard the partial export and begin again. [Deployment checks](check_deploy.py)
 publish 19 builds, restart the Cache Log writer at 7 and the archive at
 13, then compare three final local indexes and bytes with the archive.
 The relay keeps one granted endpoint while the writer restarts.
+
+## Resuming a transfer
+
+Send the original strong ETag as If-Range with a byte range. An exact
+match permits resumption. A stale or weak validator, or an unsupported
+date, returns the full representation. Process If-None-Match first.
+After refresh a pinned prior view can still return 206. A 404 after
+eviction requires a fresh request. Never append a 200 body to a prefix.

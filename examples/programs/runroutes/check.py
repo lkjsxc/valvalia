@@ -1052,12 +1052,14 @@ def run(engine, stage):
     if stage >= 22:
         import check_deploy
         check_deploy.deployment(c, engine, archive, peer)
+    if stage >= 23:
+        check_download.resume(c, engine, download)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 23))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 24))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

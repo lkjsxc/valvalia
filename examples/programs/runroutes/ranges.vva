@@ -5,11 +5,12 @@ use crate::names;
 pub struct Conditions {
     validator: Option<String>,
     range: Option<String>,
+    resume: Option<String>,
 }
 
 pub fn headers(bytes: &[u8]) -> Option<Conditions> {
     let text = String::from_utf8(bytes.to_vec()).ok()?;
-    let mut result = Conditions { validator: None, range: None };
+    let mut result = Conditions { validator: None, range: None, resume: None };
     let mut lines = text.lines();
     if !lines.next()?.ends_with(" HTTP/1.1") { return None; }
     for line in lines {
@@ -20,6 +21,10 @@ pub fn headers(bytes: &[u8]) -> Option<Conditions> {
             "if-none-match" => {
                 if result.validator.is_some() || value.is_empty() { return None; }
                 result.validator = Some(value.to_string());
+            }
+            "if-range" => {
+                if result.resume.is_some() || value.is_empty() { return None; }
+                result.resume = Some(value.to_string());
             }
             "range" => {
                 if result.range.is_some() { return None; }
@@ -92,6 +97,10 @@ pub fn artifact(conditions: &Conditions, id: usize, run: &str, name: &str,
     let length = bytes.len();
     fields.push_str("Content-Type: application/octet-stream\r\n");
     if !head {
+        // Weak tags and dates never authorize splicing in this subset.
+        if let Some(resume) = &conditions.resume {
+            if resume != &tag { return message("200 OK", &fields, bytes, false); }
+        }
         if let Some(value) = &conditions.range {
             match interval(value, length) {
                 None => return error("400 Bad Request"),
