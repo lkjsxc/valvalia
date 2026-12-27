@@ -1,0 +1,147 @@
+# Run Routes
+
+From the repository root, select a built valvalia compiler. The demo starts
+a private instance, prints three JSON responses and stops it. It needs
+Python 3 and a Linux loopback interface.
+
+```sh
+export VALVALIA_COMPILER="$PWD/target/valvalia"
+D=examples/programs/runroutes
+nice -n 19 ionice -c 3 python3 -B "$D/demo.py" native
+```
+
+To keep the service available to local clients, use the same variables.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
+  --grant output --grant root="$D/fixture" --grant listener=127.0.0.1:0 \
+  --grant clock --grant ready --grant stop --grant scratch
+```
+
+Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
+Send SIGTERM to the printed stop-target to drain the service.
+The cumulative checks start and stop private instances themselves. Use a
+stage number from 1 to 4 to run through snapshots, routing, comparison or
+sustained use. The runner uses a 20-second I/O timeout and a 55-second IR
+emission timeout. These are local test limits.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 4
+```
+
+## Snapshot
+
+The root grant is a ReadDirectory. Keep the input stable throughout startup.
+`catalog.tsv` consists of UTF-8 lines terminated by LF. Each line contains tab-separated
+ID, project, sequence, result and zero to 16 further fields of the form `basename:size`.
+IDs and projects are 1–32 ASCII letters, digits, underscores or hyphens. The ID
+`latest` is reserved. Sequences and sizes are unsigned decimal usize without leading
+zeros except zero itself. Results are `success` or `failure`. Names additionally
+permit dots and non-ASCII characters and are 1–96 UTF-8 bytes, excluding . and ..
+as whole names. IDs are unique and each run's basenames are unique.
+
+The file for each name is `ID/basename` under the grant. The manifest and declared
+files together can occupy at most 256 KiB across up to 32 runs. The loader reads one
+regular descriptor per file, verifies exact artifact lengths and checks each mtime
+before and after reading. This assumes stable input and cannot detect a concurrent
+writer restoring mtime. No file is reopened during request handling. Catalog errors
+print a row and operation instead of publishing a port. The runtime acquires the
+listener grant at entry, before application validation.
+
+Run records list artifacts by ascending name with byte sizes. Runs are ordered by
+ascending sequence and then ID. The engine owns HTTP framing and deadlines. Idle,
+request, write and shutdown limits are 30, 15, 15 and 3 seconds.
+
+## Routes
+
+GET and HEAD accept the following paths. The HTTP parser decodes once. The
+application checks the number of raw and decoded separators and refuses
+encoded slashes. Empty segments do not match.
+
+| Path | Result |
+| --- | --- |
+| `/runs` | Ordered records and continuation |
+| `/runs/latest` | Greatest successful (sequence, ID), or 404 |
+| `/runs/{id}` | One record |
+| `/runs/{id}/artifacts/{name}` | Opaque bytes, including empty or non-UTF-8 data |
+
+Route compilation accepts at most eight segments and rejects repeated
+parameter names or a duplicate shape within one method. Parameter names
+do not distinguish shapes. Among complete matches the first differing
+segment favors a literal. A dead-end literal prefix loses to a complete
+variable path. For example, `/runs/latest/artifacts/log` matches the
+artifact route, then returns 404 because no run may have that ID.
+
+The additional `scratch` grant is TemporaryFiles. The embedded HTTP
+server's binary body needs a ReadBuffer, and its public constructor
+accepts a File. For each binary response the service writes only the
+selected snapshot bytes to fresh anonymous storage, rewinds and converts
+it. The descriptor drops before sending. There is no scratch pathname or
+write access to the archive. A conversion error returns 500.
+
+The checker compiles a four-pattern probe, compares all 24 declaration
+orders to a flat matcher, runs a pure method and checks the corresponding
+trait-mediated output write for E_AUTHORITY. It builds a scratch copy
+with first-registration wins and requires exactly the wrong latest reply
+alongside a correct detail reply. Intermediate IR is reused under
+`target/runroutes` by compiler, entry and source contents.
+
+## Filtering and comparison
+
+`GET /runs?project=core&result=success&limit=1` combines exact project
+and result matches. `limit` defaults to 32 and accepts 1 through 32.
+Pass the returned `next` as `after=sequence.id` with the same filters.
+The key must exist in the filtered snapshot. The next page starts after
+that record, including any remaining ties. A null next means no rows
+remain. Alternatively `offset` skips zero through the number of matching
+rows inclusive. Combining both starting positions returns 400.
+
+`POST /compare` takes a body such as `left=r7&right=r8` (76 bytes maximum).
+The names in the sorted union have before and after byte sizes or null for
+absence. The change is added, removed, unchanged or modified. Only modified
+files have a non-null first differing offset, zero-based. A strict prefix
+differs at its length. A valid unknown ID returns 404.
+
+Queries (512 bytes maximum) and POST bodies consist of key=value
+pairs separated by ampersands. Split before percent decoding, with no plus
+substitution. Duplicate or unknown keys, malformed escapes, invalid IDs
+and invalid numbers return 400. Only the listing accepts a query. Only
+comparison and batch accept bodies. Preflight rejects oversized declared
+lengths before waiting for bytes and closes the connection.
+
+## Batch and method handling
+
+`POST /batch` accepts `ids=r8,absent,r7&budget=1024` in up to 512 bytes.
+Give 1–16 distinct IDs separated by commas. Each item in `items` has an
+`id` and the corresponding `run` or null, in request order. The optional
+`budget` is 1–4096 UTF-8 bytes, default 4096. It includes all JSON
+punctuation. An answer that would exceed the budget returns 400 without
+a partial result.
+
+For a recognized method on the wrong path, the application returns 405
+with the complete matching methods in Allow, or 404 for an unknown path.
+GET and HEAD have identical representation lengths. The custom 405 headers
+omit the engine's elapsed counter. Date and Content-Length remain engine
+owned. The supported local subset uses HTTP/1.1, origin form, Host and
+Content-Length. In addition to GET, HEAD and POST, the handler admits
+PUT, DELETE, PATCH, OPTIONS, TRACE and CONNECT to produce route-specific
+method errors. Other method tokens fail at the shared parser with its
+global method list. There is no public listener in the demo or tests.
+
+## Source paths
+
+- [Catalog loading](catalog.vva) converts [descriptor errors](snapshot.vva)
+  with `From` and `?`, preserving operation, manifest row, path and errno.
+- [Route compilation](routes.vva) and [admission](admission.vva) lend a
+  descriptor and request slices under separate lifetimes. The
+  [probe](route_probe.vva) consumes the descriptor after dropping the
+  request. [Capture parsing](capture.vva) uses the implementations in
+  [parameters.vva](parameters.vva).
+- [Filtering](predicates.vva) stores an owned closure in a record.
+  [Pagination](pagination.vva) groups borrowed rows and skips into each
+  group without copying artifacts.
+- [Dispatch](dispatch.vva) returns owned answers under an empty authority
+  ceiling. The [HTTP adapter](service.vva) handles effectful binary
+  conversion. [The authority control](authority_probe.vva) checks that
+  the ceiling follows a trait call to its helper.

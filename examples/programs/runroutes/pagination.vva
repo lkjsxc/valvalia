@@ -1,0 +1,83 @@
+//! Group equal sequence numbers without copying any records. Each group is
+//! sorted by ID, including ties at the start or end of a page.
+use crate::catalog::Run;
+use crate::predicates::Filter;
+use crate::query::{Query, Start, Cursor};
+
+pub struct Page<'a> {
+    pub rows: Vec<&'a Run>,
+    pub next: Option<Cursor>,
+}
+
+struct Group<'a> {
+    sequence: usize,
+    rows: Vec<&'a Run>,
+}
+
+fn groups<'a>(runs: &'a [Run], filter: &Filter) -> Vec<Group<'a>> {
+    let mut index = Vec::<Group>::new();
+    for run in runs.iter().filter(|run| filter.accepts(run)) {
+        let length = index.len();
+        if length == 0usize || index[length - 1usize].sequence != run.sequence {
+            index.push(Group { sequence: run.sequence, rows: vec![run] });
+        } else {
+            index[length - 1usize].rows.push(run);
+        }
+    }
+    index
+}
+
+fn position(groups: &[Group], start: &Start) -> Option<usize> {
+    match start {
+        Start::Offset(offset) => {
+            let mut count = 0usize;
+            for group in groups {
+                count += group.rows.len();
+            }
+            if *offset <= count { Some(*offset) } else { None }
+        }
+        Start::After(cursor) => {
+            let mut skipped = 0usize;
+            for group in groups {
+                if group.sequence == cursor.sequence {
+                    for row in &group.rows {
+                        skipped += 1usize;
+                        if row.id == cursor.id {
+                            return Some(skipped);
+                        }
+                    }
+                    return None;
+                }
+                skipped += group.rows.len();
+            }
+            None
+        }
+    }
+}
+
+pub fn select<'a>(runs: &'a [Run], query: &Query) -> Option<Page<'a>> {
+    let index = groups(runs, &query.filter);
+    let mut skip = position(&index, &query.start)?;
+    let mut rows = Vec::<&Run>::new();
+    for group in index {
+        if skip >= group.rows.len() {
+            skip -= group.rows.len();
+            continue;
+        }
+        for run in group.rows.into_iter().skip(skip) {
+            if rows.len() == query.limit {
+                // The extra match proves that another page exists.
+                let last = last_row(&rows);
+                let next = Cursor { sequence: last.sequence, id: last.id.clone() };
+                return Some(Page { rows, next: Some(next) });
+            }
+            rows.push(run);
+        }
+        skip = 0usize;
+    }
+    Some(Page { rows, next: None })
+}
+
+fn last_row<'a>(rows: &[&'a Run]) -> &'a Run {
+    rows[rows.len() - 1usize]
+}

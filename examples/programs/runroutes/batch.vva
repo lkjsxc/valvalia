@@ -1,0 +1,106 @@
+//! Ordered bulk lookup. Validate every ID before interpreting any result.
+use crate::catalog::{Run, find};
+use crate::fields::{self, Invalid, invalid};
+use crate::names;
+use crate::serialize;
+
+pub const MAX_BODY: usize = 512usize;
+const MAX_IDS: usize = 16usize;
+const MAX_RESULT: usize = 4096usize;
+
+pub struct Batch {
+    ids: Vec<String>,
+    budget: usize,
+}
+
+fn read_ids(input: &str, offset: usize) -> Result<Vec<String>, Invalid> {
+    let mut ids = Vec::<String>::new();
+    for id in input.split(',') {
+        if ids.len() == MAX_IDS {
+            return Err(invalid("batch-count", offset));
+        }
+        if !names::id(id) {
+            return Err(invalid("batch-id", offset));
+        }
+        for previous in &ids {
+            if previous == id {
+                return Err(invalid("repeated-id", offset));
+            }
+        }
+        ids.push(id.to_string());
+    }
+    Ok(ids)
+}
+
+fn read_budget(values: &mut fields::Fields) -> Result<usize, Invalid> {
+    let Some(field) = values.take("budget") else {
+        return Ok(MAX_RESULT);
+    };
+    let limit = names::number(&field.text).ok_or(invalid("budget", field.offset))?;
+    if limit == 0usize || limit > MAX_RESULT {
+        return Err(invalid("budget", field.offset));
+    }
+    Ok(limit)
+}
+
+pub fn parse(body: &[u8]) -> Result<Batch, Invalid> {
+    let text = match std::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => return Err(invalid("body-utf8", 0usize)),
+    };
+    let mut values = fields::parse(text)?;
+    let field = values.take("ids").ok_or(invalid("missing-ids", 0usize))?;
+    let ids = read_ids(&field.text, field.offset)?;
+    let budget = read_budget(&mut values)?;
+    values.finish()?;
+    Ok(Batch { ids, budget })
+}
+
+// Reserve space for both closing delimiters. The client sees either a
+// complete list or a refusal, never an apparently successful partial list.
+struct Output {
+    text: String,
+    available: usize,
+    count: usize,
+}
+
+impl Output {
+    fn start(limit: usize) -> Option<Output> {
+        let prefix = "{\"items\":[";
+        let available = limit.checked_sub(prefix.len() + 2usize)?;
+        Some(Output {
+            text: prefix.to_string(),
+            available,
+            count: 0usize,
+        })
+    }
+
+    fn append(&mut self, id: &str, run: Option<&Run>) -> Option<()> {
+        let separator = if self.count > 0usize { "," } else { "" };
+        let prefix = format!("{}{{\"id\":\"{}\",\"run\":", separator, id);
+        let remaining = self.available.checked_sub(prefix.len() + 1usize)?;
+        let record = match run {
+            Some(value) => serialize::record(value),
+            None => "null".to_string(),
+        };
+        self.available = remaining.checked_sub(record.len())?;
+        self.text.push_str(&prefix);
+        self.text.push_str(&record);
+        self.text.push('}');
+        self.count += 1usize;
+        Some(())
+    }
+
+    fn finish(mut self) -> String {
+        self.text.push_str("]}");
+        self.text
+    }
+}
+
+pub fn lookup(runs: &[Run], batch: &Batch) -> Option<String> {
+    let mut output = Output::start(batch.budget)?;
+    for id in &batch.ids {
+        output.append(id, find(runs, id))?;
+    }
+    Some(output.finish())
+}

@@ -1,0 +1,45 @@
+//! The read capability ends at startup. Only owned snapshots enter the service.
+mod admission;
+mod batch;
+mod fields;
+mod predicates;
+mod query;
+mod pagination;
+mod comparison;
+mod compare_body;
+mod answer;
+mod bytes_reply;
+mod capture;
+mod parameters;
+mod registry;
+mod routes;
+mod segments;
+mod problem;
+mod names;
+mod snapshot;
+mod catalog;
+mod serialize;
+mod dispatch;
+mod service;
+
+use std::http_policy::Policy;
+use std::http_server;
+
+pub fn main(mut output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop) {
+    let runs = match catalog::load(root) {
+        Ok(runs) => runs,
+        Err(problem) => {
+            output.write(problem.message().as_bytes());
+            return;
+        }
+    };
+    let policy = Policy {
+        idle: 30_000_000_000usize,
+        request: 15_000_000_000usize,
+        write: 15_000_000_000usize,
+        shutdown: 3_000_000_000usize,
+    };
+    let archive = service::Archive { runs, scratch, table: registry::build().unwrap() };
+    http_server::serve(output, listener, clock, ready, stop, policy, archive);
+}

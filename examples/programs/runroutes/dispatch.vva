@@ -1,0 +1,104 @@
+use std::http_protocol::Request;
+use crate::answer::Answer;
+use crate::catalog::{Run, find};
+use crate::capture;
+use crate::parameters::{RunId, Basename};
+use crate::registry::Action;
+use crate::routes::Table;
+use crate::{admission, batch};
+use crate::serialize;
+
+fn latest(runs: &[Run]) -> Answer {
+    let mut index = runs.len();
+    while index > 0usize {
+        index -= 1usize;
+        let run = &runs[index];
+        if run.result == "success" {
+            return Answer::Json(serialize::record(run));
+        }
+    }
+    Answer::Error(404u16)
+}
+
+fn detail(runs: &[Run], parts: &[&str]) -> Answer {
+    let id: RunId = match capture::read(parts, 0usize) {
+        Some(id) => id,
+        None => return Answer::Error(400u16),
+    };
+    match find(runs, id.text) {
+        Some(run) => Answer::Json(serialize::record(run)),
+        None => Answer::Error(404u16),
+    }
+}
+
+fn artifact(runs: &[Run], parts: &[&str]) -> Answer {
+    let id: RunId = match capture::read(parts, 0usize) {
+        Some(id) => id,
+        None => return Answer::Error(400u16),
+    };
+    let name: Basename = match capture::read(parts, 1usize) {
+        Some(name) => name,
+        None => return Answer::Error(400u16),
+    };
+    if let Some(run) = find(runs, id.text) {
+        if let Some(file) = run.file(name.text) {
+            return Answer::Bytes(file.bytes.clone());
+        }
+    }
+    Answer::Error(404u16)
+}
+
+#[authority()]
+pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request, body: &[u8]) -> Answer {
+    let hit = match admission::select(table, request) {
+        Ok(hit) => hit,
+        Err(answer) => return answer,
+    };
+    match hit.route.id {
+        Action::Batch => lookup(runs, body),
+        Action::List => list(runs, &request.query),
+        Action::Compare => compare(runs, body),
+        Action::Latest => latest(runs),
+        Action::Detail => detail(runs, &hit.captures),
+        Action::Artifact => artifact(runs, &hit.captures),
+    }
+}
+
+use crate::{pagination, query, comparison, compare_body};
+
+fn list(runs: &[Run], text: &str) -> Answer {
+    let query = match query::parse(text) {
+        Ok(query) => query,
+        Err(_) => return Answer::Error(400u16),
+    };
+    match pagination::select(runs, &query) {
+        Some(page) => Answer::Json(serialize::list(&page)),
+        None => Answer::Error(400u16),
+    }
+}
+
+fn compare(runs: &[Run], body: &[u8]) -> Answer {
+    let ids = match compare_body::parse(body) {
+        Ok(ids) => ids,
+        Err(_) => return Answer::Error(400u16),
+    };
+    let Some(left) = find(runs, &ids.left) else {
+        return Answer::Error(404u16);
+    };
+    let Some(right) = find(runs, &ids.right) else {
+        return Answer::Error(404u16);
+    };
+    let report = comparison::compare(left, right);
+    Answer::Json(serialize::comparison(&report))
+}
+
+fn lookup(runs: &[Run], body: &[u8]) -> Answer {
+    let batch = match batch::parse(body) {
+        Ok(batch) => batch,
+        Err(_) => return Answer::Error(400u16),
+    };
+    match batch::lookup(runs, &batch) {
+        Some(text) => Answer::Json(text),
+        None => Answer::Error(400u16),
+    }
+}

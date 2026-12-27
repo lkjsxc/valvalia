@@ -1,0 +1,130 @@
+//! A validated run owns all its files. Both lists have a stable order.
+use crate::names;
+use crate::problem::{Problem, invalid};
+use crate::snapshot;
+
+const MAX_RUNS: usize = 32usize;
+const MAX_FILES: usize = 16usize;
+const MAX_BYTES: usize = 262144usize;
+const MANIFEST: &str = "catalog.tsv";
+
+pub struct Artifact {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+pub struct Run {
+    pub id: String,
+    pub project: String,
+    pub sequence: usize,
+    pub result: String,
+    pub files: Vec<Artifact>,
+}
+
+impl Run {
+    pub fn file(&self, name: &str) -> Option<&Artifact> {
+        for file in &self.files {
+            if file.name == name {
+                return Some(file);
+            }
+        }
+        None
+    }
+}
+
+pub fn find<'a>(runs: &'a [Run], id: &str) -> Option<&'a Run> {
+    for run in runs {
+        if run.id == id {
+            return Some(run);
+        }
+    }
+    None
+}
+
+fn header(row: usize, id: &str, project: &str, sequence: &str, result: &str)
+    -> Result<Run, Problem> {
+    if !names::id(id) {
+        return Err(invalid(row, "id", MANIFEST));
+    }
+    if !names::token(project) {
+        return Err(invalid(row, "project", MANIFEST));
+    }
+    if !names::result(result) {
+        return Err(invalid(row, "result", MANIFEST));
+    }
+    let number = names::number(sequence).ok_or(invalid(row, "sequence", MANIFEST))?;
+    Ok(Run {
+        id: id.to_string(),
+        project: project.to_string(),
+        sequence: number,
+        result: result.to_string(),
+        files: Vec::new(),
+    })
+}
+
+fn append(root: &mut ReadDirectory, run: &mut Run, row: usize,
+    spec: &str, remaining: &mut usize) -> Result<(), Problem> {
+    if run.files.len() == MAX_FILES {
+        return Err(invalid(row, "file-count", MANIFEST));
+    }
+    let (name, size) = spec.split_once(':').ok_or(invalid(row, "file-spec", MANIFEST))?;
+    if !names::artifact(name) {
+        return Err(invalid(row, "basename", MANIFEST));
+    }
+    if run.file(name).is_some() {
+        return Err(invalid(row, "duplicate-name", name));
+    }
+    let length = names::number(size).ok_or(invalid(row, "size", name))?;
+    if length > *remaining {
+        return Err(invalid(row, "budget", name));
+    }
+    let path = format!("{}/{}", run.id, name);
+    let bytes = snapshot::read(root, row, &path, length)?;
+    if bytes.len() != length {
+        return Err(invalid(row, "short", &path));
+    }
+    *remaining -= length;
+    run.files.push(Artifact { name: name.to_string(), bytes });
+    Ok(())
+}
+
+pub fn load(mut root: ReadDirectory) -> Result<Vec<Run>, Problem> {
+    let bytes = snapshot::read(&mut root, 0usize, MANIFEST, MAX_BYTES)?;
+    let mut remaining = MAX_BYTES - bytes.len();
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => return Err(invalid(0usize, "utf8", MANIFEST)),
+    };
+    if !text.ends_with("\n") {
+        return Err(invalid(0usize, "terminator", MANIFEST));
+    }
+    let mut runs = Vec::<Run>::new();
+    for line in text.lines() {
+        let row = runs.len() + 1usize;
+        if row > MAX_RUNS {
+            return Err(invalid(row, "run-count", MANIFEST));
+        }
+        let mut fields = line.split('\t');
+        let id = fields.next().unwrap_or("");
+        let project = fields.next().unwrap_or("");
+        let sequence = fields.next().unwrap_or("");
+        let result = fields.next().unwrap_or("");
+        let mut run = header(row, id, project, sequence, result)?;
+        if find(&runs, id).is_some() {
+            return Err(invalid(row, "duplicate-id", id));
+        }
+        for file in fields {
+            append(&mut root, &mut run, row, file, &mut remaining)?;
+        }
+        run.files.sort_by(|a, b| a.name.cmp(&b.name));
+        runs.push(run);
+    }
+    runs.sort_by(|a, b| {
+        if a.sequence == b.sequence {
+            a.id.cmp(&b.id)
+        } else {
+            a.sequence.cmp(&b.sequence)
+        }
+    });
+    Ok(runs)
+}

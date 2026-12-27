@@ -1,0 +1,30 @@
+use crate::capture::Parameter;
+use crate::names;
+
+pub struct RunId<'a> {
+    pub text: &'a str,
+}
+
+pub struct Basename<'a> {
+    pub text: &'a str,
+}
+
+impl<'a> Parameter<'a> for RunId<'a> {
+    fn parse(segment: &'a str) -> Option<RunId<'a>> {
+        if names::token(segment) {
+            Some(RunId { text: segment })
+        } else {
+            None
+        }
+    }
+}
+
+impl<'a> Parameter<'a> for Basename<'a> {
+    fn parse(segment: &'a str) -> Option<Basename<'a>> {
+        if names::artifact(segment) {
+            Some(Basename { text: segment })
+        } else {
+            None
+        }
+    }
+}

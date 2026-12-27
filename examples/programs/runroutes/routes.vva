@@ -1,0 +1,198 @@
+//! Compile a set of patterns into shared literal and wildcard edges.
+//! Nodes refer to each other by index. Insertion can relocate the arena.
+use std::collections::BTreeMap;
+use crate::segments;
+use crate::names;
+
+struct Node {
+    literals: BTreeMap<String, usize>,
+    variable: Option<usize>,
+    endpoints: BTreeMap<String, usize>,
+}
+
+fn node() -> Node {
+    Node {
+        literals: BTreeMap::new(),
+        variable: None,
+        endpoints: BTreeMap::new(),
+    }
+}
+
+pub struct Descriptor<T> {
+    pub id: T,
+    pub parameters: Vec<String>,
+    // Equal-length paths compare as binary numbers, first segment high.
+    specificity: usize,
+}
+
+pub struct Table<T> {
+    nodes: Vec<Node>,
+    records: Vec<Descriptor<T>>,
+}
+
+pub struct Hit<'table, 'request, T> {
+    pub route: &'table Descriptor<T>,
+    pub captures: Vec<&'request str>,
+}
+
+pub fn empty<T>() -> Table<T> {
+    Table {
+        nodes: vec![node()],
+        records: Vec::new(),
+    }
+}
+
+struct Pattern {
+    pieces: Vec<String>,
+    parameters: Vec<String>,
+    specificity: usize,
+}
+
+fn pattern(path: &str) -> Result<Pattern, String> {
+    let body = path.strip_prefix("/").ok_or("missing slash".to_string())?;
+    let parts = segments::split(body).ok_or("bad shape".to_string())?;
+    let mut pieces = Vec::<String>::new();
+    let mut parameters = Vec::<String>::new();
+    let mut specificity = 0usize;
+    for part in parts {
+        specificity *= 2usize;
+        if let Some(start) = part.strip_prefix("{") {
+            let parameter = start.strip_suffix("}").ok_or("missing brace".to_string())?;
+            if !names::token(parameter) {
+                return Err("bad parameter".to_string());
+            }
+            for previous in &parameters {
+                if previous == parameter {
+                    return Err("repeated parameter".to_string());
+                }
+            }
+            parameters.push(parameter.to_string());
+            pieces.push(String::new());
+        } else {
+            if !names::token(part) {
+                return Err("bad literal".to_string());
+            }
+            specificity += 1usize;
+            pieces.push(part.to_string());
+        }
+    }
+    Ok(Pattern { pieces, parameters, specificity })
+}
+
+fn edge(nodes: &mut Vec<Node>, from: usize, piece: String) -> usize {
+    let next = nodes.len();
+    if piece.is_empty() {
+        if let Some(index) = nodes[from].variable {
+            return index;
+        }
+        nodes[from].variable = Some(next);
+    } else {
+        if let Some(index) = nodes[from].literals.get(&piece) {
+            return *index;
+        }
+        nodes[from].literals.insert(piece, next);
+    }
+    nodes.push(node());
+    next
+}
+
+pub fn add<T>(table: &mut Table<T>, method: &str, path: &str, id: T)
+    -> Result<(), String> {
+    if !names::token(method) {
+        return Err("bad method".to_string());
+    }
+    let parsed = pattern(path)?;
+    let mut current = 0usize;
+    for piece in parsed.pieces {
+        current = edge(&mut table.nodes, current, piece);
+    }
+    let leaf = &mut table.nodes[current];
+    if leaf.endpoints.contains_key(method) {
+        return Err(format!("duplicate shape {method} {path}"));
+    }
+    leaf.endpoints.insert(method.to_string(), table.records.len());
+    table.records.push(Descriptor {
+        id,
+        parameters: parsed.parameters,
+        specificity: parsed.specificity,
+    });
+    Ok(())
+}
+
+// A literal branch may stop early, so retain viable alternatives until
+// the whole request and method have matched. The tree has no cycles.
+fn candidates(nodes: &[Node], parts: &[&str]) -> Vec<usize> {
+    let mut current = vec![0usize];
+    for part in parts {
+        let mut next = Vec::<usize>::new();
+        for at in current {
+            let branch = &nodes[at];
+            if let Some(index) = branch.literals.get(*part) {
+                next.push(*index);
+            }
+            if let Some(index) = branch.variable {
+                next.push(index);
+            }
+        }
+        current = next;
+        if current.is_empty() {
+            break;
+        }
+    }
+    current
+}
+
+fn best<T>(table: &Table<T>, method: &str, ends: &[usize]) -> Option<usize> {
+    let mut winner = None::<usize>;
+    for at in ends {
+        if let Some(index) = table.nodes[*at].endpoints.get(method) {
+            let candidate = *index;
+            if let Some(previous) = winner {
+                if table.records[previous].specificity > table.records[candidate].specificity {
+                    continue;
+                }
+            }
+            winner = Some(candidate);
+        }
+    }
+    winner
+}
+
+#[authority()]
+pub fn resolve<'a, 'b, T>(table: &'a Table<T>, method: &str, path: &'b str)
+    -> Option<Hit<'a, 'b, T>> {
+    let parts = segments::split(path)?;
+    let ends = candidates(&table.nodes, &parts);
+    let index = best(table, method, &ends)?;
+    let route = &table.records[index];
+    let mut captures = Vec::<&str>::new();
+    for position in 0usize..parts.len() {
+        let bit = 1usize << (parts.len() - 1usize - position);
+        if route.specificity & bit == 0usize {
+            captures.push(parts[position]);
+        }
+    }
+    Some(Hit { route, captures })
+}
+
+// Report only methods with a complete path. A path may arrive at more
+// than one terminal node, so collect the union in deterministic order.
+pub fn allowed<T>(table: &Table<T>, path: &str) -> String {
+    let Some(parts) = segments::split(path) else {
+        return String::new();
+    };
+    let mut unique = BTreeMap::<String, bool>::new();
+    for at in candidates(&table.nodes, &parts) {
+        for (method, _) in &table.nodes[at].endpoints {
+            unique.insert(method.clone(), true);
+        }
+    }
+    let mut text = String::new();
+    for (method, _) in &unique {
+        if !text.is_empty() {
+            text.push_str(", ");
+        }
+        text.push_str(method);
+    }
+    text
+}

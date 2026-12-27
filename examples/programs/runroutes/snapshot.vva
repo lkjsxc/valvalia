@@ -1,0 +1,52 @@
+//! Read through a single regular descriptor. Check for growth, truncation and
+//! an observed change to that descriptor's mtime before publishing the bytes.
+pub struct FileError {
+    pub operation: String,
+    pub row: usize,
+    pub path: String,
+    pub errno: i64,
+}
+
+fn error(row: usize, path: &str, operation: &str, errno: i64) -> FileError {
+    FileError {
+        operation: operation.to_string(),
+        row,
+        path: path.to_string(),
+        errno,
+    }
+}
+
+fn stamp(file: &mut ReadFile, row: usize, path: &str) -> Result<usize, FileError> {
+    match file.modified_nanoseconds() {
+        Ok(value) => Ok(value),
+        Err(errno) => Err(error(row, path, "mtime", errno)),
+    }
+}
+
+pub fn read(root: &mut ReadDirectory, row: usize, path: &str, bound: usize)
+    -> Result<Vec<u8>, FileError> {
+    let mut file = match root.open(path) {
+        Ok(file) => file,
+        Err(errno) => return Err(error(row, path, "open", errno)),
+    };
+    let before = stamp(&mut file, row, path)?;
+    let mut bytes = Vec::<u8>::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let count = match file.read(&mut buffer) {
+            Ok(count) => count,
+            Err(errno) => return Err(error(row, path, "read", errno)),
+        };
+        if count == 0usize {
+            break;
+        }
+        if count > bound - bytes.len() {
+            return Err(error(row, path, "oversize", 0i64));
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+    if stamp(&mut file, row, path)? != before {
+        return Err(error(row, path, "changed", 0i64));
+    }
+    Ok(bytes)
+}
