@@ -80,7 +80,7 @@ def journal(here, target, compiler, emit, engine, timeout):
             path = crash / "duo.vva"
             marker = "                    send(&mut seat.peer, &answer)?;"
             assert path.read_text().count(marker) == 1
-            stop = "                    if old != game.log.state.tick { return Ok(()); }\n"
+            stop = "                    if old != game.log.state.tick { return Ok(None); }\n"
             path.write_text(path.read_text().replace(marker, stop + marker))
             with ExitStack() as stack:
                 proc, peers, _, replies, send = connect(stack, compiler, emit(crash, "duo.vva"),

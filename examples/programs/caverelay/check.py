@@ -239,7 +239,7 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 16))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 17))
     args = parser.parse_args()
     print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
     TARGET.mkdir(parents=True, exist_ok=True)
@@ -255,6 +255,9 @@ def main():
         if args.through >= 15:
             from slices_check import slices
             slices(TARGET, invoke)
+    if args.through >= 16:
+        from fallback_check import policies
+        policies(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
     if args.through >= 14:
         from journal_check import journal
         journal(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)

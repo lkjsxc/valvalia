@@ -272,7 +272,7 @@ Either sends `quit` for `closed`. EOF drops any incomplete frame and
 reconnects the same seat with `connected`. Use sync to recover accepted
 orders. Four reconnects and 256 messages total. A 30-second monotonic
 deadline from start or last tick change cancels the session, as do transport
-errors including blocked writes. Silence never supplies a wait.
+errors including blocked writes. Both seats start in manual mode.
 
 ## Persistent season
 
@@ -420,3 +420,17 @@ each input is valid. The result gives the first one-based order difference
 from A/B (zero for identical, first missing tick for truncation), Q and
 a fresh partner sync record. Nothing is saved. Stage 15 covers six
 valid combinations and six refusals.
+
+### Explicit fallback
+
+A peer can send `delegate attempt robot ranks` for itself. Supply 12
+symbols in action order, each a priority (0 best through b worst) or
+x to exclude. The reply is `armed`. A dash clears it and returns
+`manual`. The policy lasts through reconnects until rewind or exit.
+
+At timeout the connection still ends. With exactly one pending order
+and permission from the missing seat, the server tries only pairs with
+both acceptance bits set. Lowest rank wins, then lowest action. Success
+emits `fallback T ...` on server stdout and persists the turn for
+a hosted game. Otherwise timeout leaves the pending order alone.
+Stage 16 checks a human arriving one nanosecond early and at expiry.
