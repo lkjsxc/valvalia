@@ -2547,6 +2547,11 @@ fn barrier(work: &mut Directory, point: u8) {
         measure.split_cost(self)
 
 
+    def prediction(self):
+        import measure
+        measure.prediction(self, clean)
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2580,6 +2585,7 @@ LEGACY = {
     48: dict(scale=12),
     49: dict(phases=8),
     50: dict(split_cost=2),
+    51: dict(prediction=24),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

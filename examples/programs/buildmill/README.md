@@ -12,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 39
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 39
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 51
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 51
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -440,7 +440,7 @@ both jobs instead.
 
 ## Focused checks
 
-Replace `--through 39` with `--stage N` to run only checkpoint N plus
+Replace `--through 51` with `--stage N` to run only checkpoint N plus
 `dep.sample` (escaped space), `dep.max` (64 prerequisites) and
 `dep.parent` (parent path refused). Checkpoint 26 checks the inventory
 and deliberately omits one ID. The cumulative mode runs each case once.
@@ -641,7 +641,7 @@ repeated prerequisite. Only the byte owner survives the selection block.
 The outer loop collects each row with an inferred region. Stage 42 also
 tries nested map, an explicitly named collect and dropping the byte owner
 before reading. The fixture needs only out. Reproduce focused checks with
-the commands above, replacing --through 39 with --stage 42.
+the commands above, replacing --through 51 with --stage 42.
 
 [Selection](fixtures/selection.vva) returns a whole sealed name across
 a module boundary. [Its caller](fixtures/pick.vva) uses a concrete closure
@@ -721,3 +721,11 @@ argument to split. The embedded library's character pattern constructs
 a temporary string for each candidate byte. A string pattern can compare
 the fixed delimiter directly. The driver checks a length score including
 empty components on six passes and reports the last five.
+
+### Scanner prediction (51)
+
+Repeat stage 49 with the original scanner and a scratch copy changing
+only the slash pattern in depfile::take. Also try one shared target with
+119 dependents, each reading a nested path. This exposes more candidate
+bytes per rule. Expect the literal to reduce scanning time on both
+shapes. Timing is observational and carries no pass threshold.

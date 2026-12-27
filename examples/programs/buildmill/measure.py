@@ -107,11 +107,13 @@ def scale(suite, clean, snapshot):
     suite.reset()
 
 
-def frontier(suite, label):
+def frontier(suite, label, literal=False):
     root = suite.root / label
     root.mkdir()
     for name in ("manifest", "error", "graph", "depfile", "dependency", "local", "recipe", "record", "encoding"):
         text = (HERE / (name + ".vva")).read_text()
+        if literal and name == "depfile":
+            text = pattern(text)
         if name == "graph":
             assert text.count("fn ready(") == 1
             text = text.replace("fn ready(", "pub fn ready(")
@@ -170,3 +172,15 @@ def split_cost(suite):
         print(f"{name} wall={seconds:.6f} KiB={rss} answer={expected}", flush=True)
         summary(f"{name} ns={ns}", [v / 1e9 for v in ns[1:]])
         suite.passed()
+
+
+def prediction(suite, clean):
+    # Every branch consumes the shared copy and a different nested path.
+    fan = "build *\na00 a00 copy - shared/src/base.h\n" + "".join(
+        f"d{i:03d} d{i:03d} join - @a00 generated/lib/{i:03d}/item.h\n"
+        for i in range(1, 4 * BASE * 10))
+    for name, literal in (("original", False), ("variant", True)):
+        argv = frontier(suite, name, literal)
+        for count in (BASE, BASE * 10):
+            timings(suite, argv, f"{name} diamond {count * 4}", diamonds(count), clean)
+        timings(suite, argv, f"{name} fan 120", fan, clean)
