@@ -500,3 +500,28 @@ version 20, Unix creator, date 1980-01-01 at midnight, external attributes
 the end record must match a fresh encoding. Names never become paths.
 CRC-32 checks accidental damage. Stage 21 uses Python zipfile both ways
 and tests truncation, duplicate names, damage and a late losing witness.
+
+### Resumed league
+
+`league` ranks all attempts by Q across missions. More deliveries,
+then fewer ticks, then more energy win. Equal scores share a place
+and appear by attempt number. The next place skips the tied entries.
+Stage 22 gets the first win from two private peers across a timeout,
+resume and receipt replay. It compares all ranks and score groups with
+SQLite and the pinned Row Query.
+
+Run the [league batch](fixtures/league.txt) in a fresh store after
+admitting the three seeds. Keep the generated pack separate from store.
+
+```sh
+mkdir -p target
+game=examples/programs/caverelay
+store=$(mktemp -d target/league.XXXXXXXX)
+levels=$(mktemp -d target/levels.XXXXXXXX)
+season_run() {
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine native --grant levels="$1" --grant store="$store" --grant threads=2 --grant input --grant out
+}
+printf 'bundle 6 10 35\nadmit\n' | season_run "$game/fixtures"
+cp "$store/challenges" "$levels/pack"
+season_run "$levels" < "$game/fixtures/league.txt"
+```

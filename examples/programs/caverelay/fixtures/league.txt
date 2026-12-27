@@ -1,0 +1,9 @@
+begin
+record 1 7 5226 0000
+record 2 7 5226 1000
+record 3 7 0000 0000
+record 4 11 54446 00000
+record 5 36 544446 000000
+record 6 11 54446 00000
+league
+export dataLeague
