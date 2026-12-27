@@ -1,0 +1,165 @@
+use super::history::{History, Entry};
+use super::membership::{Book, Group};
+use super::hits::{self, Hit, Position, Page};
+use super::literal::{self, Pattern};
+use super::queue::Deferred;
+use super::session::Link;
+use super::{packet, script};
+
+pub struct Source<'a> {
+    pub slot: usize,
+    pub entry: &'a Entry,
+}
+
+// An immutable group selection. A later group change or focus change
+// cannot redirect the two views used in a single query.
+struct Query<'a> {
+    members: Vec<Vec<Source<'a>>>,
+    pattern: Pattern,
+}
+
+fn select<'a>(book: &Book, group: &Group, logs: &'a [History],
+              pattern: Pattern, latest: bool) -> Query<'a> {
+    let mut members = Vec::new();
+    for &key in &group.members {
+        let slot = book.session(key).slot;
+        let log = &logs[slot];
+        let newest = log.count;
+        let rows: Vec<Source<'a>> = log.entries.iter()
+            .filter(|entry| !latest || entry.seq == newest)
+            .map(|entry| Source { slot, entry })
+            .collect();
+        members.push(rows);
+    }
+    Query { members, pattern }
+}
+
+struct Matches<'a> {
+    hits: Vec<Hit<'a>>,
+    skip: usize,
+    total: usize,
+    invalid: usize,
+}
+
+impl<'a> Matches<'a> {
+    fn scan(&mut self, source: &Source<'a>, pattern: &Pattern, out: &mut Stdout) {
+        let entry = source.entry;
+        let slot = source.slot;
+        let index = match &entry.cells {
+            Ok(index) => index,
+            Err(e) => {
+                self.invalid += 1;
+                out.write(format!("unindexed {} {} {:?} {} {}\n",
+                    script::name(slot), entry.seq, e.kind, e.row, e.byte).as_bytes());
+                return;
+            }
+        };
+        for (line, run) in index.runs.iter().enumerate() {
+            let mut n = 0usize;
+            for (i, cell) in run.iter().enumerate() {
+                if !pattern.step(&mut n, cell.ch) { continue; }
+                self.total += 1;
+                if self.total <= self.skip || self.hits.len() >= hits::PAGE { continue; }
+                let start = run[i + 1 - pattern.len()];
+                let p = Position {
+                    slot, seq: entry.seq, line, start, end: *cell, width: index.cols,
+                };
+                self.hits.push(p.borrow(entry));
+            }
+        }
+    }
+}
+
+impl<'a> Query<'a> {
+    fn search(&self, skip: usize, out: &mut Stdout) -> Matches<'a> {
+        let mut found = Matches { hits: Vec::new(), skip, total: 0, invalid: 0 };
+        for member in &self.members {
+            for source in member { found.scan(source, &self.pattern, out); }
+        }
+        found
+    }
+}
+
+pub fn run(book: &Book, logs: &[History], page: &mut Page, label: &str, bytes: &[u8],
+           latest: bool, skip: usize, out: &mut Stdout) -> Option<()> {
+    let group = book.group(label)?;
+    let pattern = literal::compile(bytes)?;
+    let found = {
+        let query = select(book, group, logs, pattern, latest);
+        query.search(skip, out)
+    };
+    // The descriptor and pattern are gone. Consume the original frame
+    // slices here, before a subsequent read can evict any of the sources.
+    page.clear();
+    out.write(format!("matches {} {} {} {} {}\n", label, found.total,
+        skip, found.hits.len(), found.invalid).as_bytes());
+    for (id, hit) in found.hits.iter().enumerate() {
+        hit.emit(id, out);
+        page.positions.push(hit.position);
+    }
+    Some(())
+}
+
+// A script can forward a marker only when both latest snapshots contain
+// it, for example to unblock a third process waiting on two test shards.
+trait Indexed {
+    fn entry(&self) -> &Entry;
+}
+
+impl<'a> Indexed for Source<'a> {
+    fn entry(&self) -> &Entry { self.entry }
+}
+
+struct Barrier {
+    pattern: Pattern,
+}
+
+impl Barrier {
+    fn first<'a, T: Indexed>(&self, source: &'a T, slot: usize) -> Option<Hit<'a>> {
+        let entry = source.entry();
+        let index = entry.cells.as_ref().ok()?;
+        for (line, run) in index.runs.iter().enumerate() {
+            let mut n = 0;
+            for (i, cell) in run.iter().enumerate() {
+                if self.pattern.step(&mut n, cell.ch) {
+                    let p = Position {
+                        slot, seq: entry.seq, line,
+                        start: run[i + 1 - self.pattern.len()],
+                        end: *cell, width: index.cols,
+                    };
+                    return Some(p.borrow(entry));
+                }
+            }
+        }
+        None
+    }
+
+    fn pair<'a, T: Indexed>(&self, left: &'a T, right: &'a T,
+                            a: usize, b: usize) -> Option<(Hit<'a>, Hit<'a>)> {
+        Some((self.first(left, a)?, self.first(right, b)?))
+    }
+}
+
+pub fn forward(book: &Book, logs: &[History], links: &[Link], queue: &mut Deferred,
+               label: &str, bytes: &[u8], out: &mut Stdout) -> Option<()> {
+    let group = book.group(label)?;
+    if group.members.len() != 2 { return None; }
+    let a = book.session(group.members[0]).slot;
+    let b = book.session(group.members[1]).slot;
+    let target = book.session(book.current?).slot;
+    if target == a || target == b { return None; }
+    let left = Source { slot: a, entry: logs[a].entries.last()? };
+    let right = Source { slot: b, entry: logs[b].entries.last()? };
+    let pair = {
+        let barrier = Barrier { pattern: literal::compile(bytes)? };
+        barrier.pair(&left, &right, a, b)
+    };
+    let Some((x, y)) = pair else {
+        out.write(format!("waiting {}\n", label).as_bytes());
+        return Some(());
+    };
+    queue.accept(book, links, packet::CONTENT, bytes, out)?;
+    out.write(format!("forward {} {} {} {} {}\n", label, x.position.seq, x.raw.len(),
+        y.position.seq, y.raw.len()).as_bytes());
+    Some(())
+}

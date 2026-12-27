@@ -1,0 +1,15 @@
+use std::arena::{Arena, Handle};
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Kind;
+struct Queue<T> { items: Vec<T> }
+struct Group { pending: Queue<Handle<Kind>> }
+fn lookup(a: &Arena<usize, Kind>, group: &Group) -> usize {
+    *a.get(&group.pending.items[0]).unwrap()
+}
+pub fn main(mut out: Stdout) {
+    let mut a: Arena<usize, Kind> = Arena::new();
+    let mut b: Arena<usize, Kind> = Arena::new();
+    let key = a.insert(42usize);
+    let group = Group { pending: Queue { items: vec![key] } };
+    out.write(format!("{}\n", lookup(&a, &group)).as_bytes());
+}

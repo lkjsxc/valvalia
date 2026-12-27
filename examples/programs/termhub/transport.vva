@@ -1,0 +1,95 @@
+// One descriptor per live slot. The scheduler owns watches and the descriptor
+// together. An unregistered connection may be dropped without cleanup here.
+use super::queue::Output;
+use super::reconnect;
+
+pub struct Socket {
+    file: Option<File>,
+    interest: u8,
+    token: usize,
+    pub received: usize,
+    pub sent: usize,
+}
+
+pub fn vacant() -> Socket {
+    Socket { file: None, interest: 0, token: 0, received: 0, sent: 0 }
+}
+
+pub enum Read {
+    Data(usize),
+    Idle,
+    Eof,
+}
+
+const WRITE_BUDGET: usize = 1024;
+
+impl Socket {
+    pub fn register(&mut self, mut file: File, ready: &mut Readiness, slot: usize,
+                    generation: usize) -> Result<(), i64> {
+        assert!(self.file.is_none());
+        let token = reconnect::token(slot, generation);
+        ready.watch_file(&mut file, token, 3u8)?;
+        self.file = Some(file);
+        self.interest = 3;
+        self.token = token;
+        self.received = 0;
+        self.sent = 0;
+        Ok(())
+    }
+
+    pub fn update(&mut self, ready: &mut Readiness, reading: bool, writing: bool) -> Result<(), i64> {
+        let mut interest = 0u8;
+        if reading { interest |= 1; }
+        if writing { interest |= 2; }
+        if interest != self.interest {
+            let file = self.file.as_mut().unwrap();
+            ready.watch_file(file, self.token, interest)?;
+            self.interest = interest;
+        }
+        Ok(())
+    }
+
+    pub fn release(&mut self, ready: &mut Readiness) -> Result<(), i64> {
+        if let Some(mut file) = self.file.take() {
+            ready.unwatch_file(&mut file)?;
+        }
+        self.interest = 0;
+        Ok(())
+    }
+
+    pub fn read(&mut self, block: &mut [u8]) -> Result<Read, i64> {
+        let file = self.file.as_mut().unwrap();
+        match file.read(block) {
+            Ok(0) => Ok(Read::Eof),
+            Ok(n) => {
+                self.received += n;
+                Ok(Read::Data(n))
+            }
+            Err(11) => Ok(Read::Idle),
+            Err(e) => Err(e),
+        }
+    }
+
+    // Keep the front item until every byte is accepted. A packet larger
+    // than the turn budget necessarily exercises the suffix path.
+    pub fn write(&mut self, name: &str, generation: usize, output: &mut Output,
+                 out: &mut Stdout) -> Result<(), i64> {
+        let Some(write) = output.writes.front() else { return Ok(()); };
+        let end = (write.offset + WRITE_BUDGET).min(write.bytes.len());
+        let file = self.file.as_mut().unwrap();
+        match file.write(&write.bytes[write.offset..end]) {
+            Ok(0) => return Err(32),
+            Ok(n) => {
+                self.sent += n;
+                write.offset += n;
+            }
+            Err(11) => return Ok(()),
+            Err(e) => return Err(e),
+        }
+        if write.offset == write.bytes.len() {
+            let completed = output.writes.pop().unwrap();
+            output.committed(name, generation, &completed, out);
+        }
+        Ok(())
+    }
+}

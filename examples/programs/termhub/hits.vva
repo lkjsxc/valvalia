@@ -1,0 +1,109 @@
+use super::cells::Cell;
+use super::history::{Entry, History};
+use super::{script, wire};
+
+pub const PAGE: usize = 128;
+
+// Only coordinates survive between commands. No reference can keep a
+// frame alive or silently retarget a result when its slot is reused.
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub slot: usize,
+    pub seq: usize,
+    pub line: usize,
+    pub start: Cell,
+    pub end: Cell,
+    pub width: usize,
+}
+
+pub struct Hit<'a> {
+    pub position: Position,
+    pub raw: &'a str,
+}
+
+impl Position {
+    fn end_byte(&self) -> usize { self.end.byte + self.end.ch.len_utf8() }
+
+    pub fn borrow<'a>(&self, entry: &'a Entry) -> Hit<'a> {
+        assert_eq!(entry.seq, self.seq);
+        let text = entry.frame.text.as_str();
+        Hit { position: *self, raw: &text[self.start.byte..self.end_byte()] }
+    }
+
+    pub fn resolve<'a>(&self, logs: &'a [History]) -> Option<Hit<'a>> {
+        let entry = logs[self.slot].find(self.seq)?;
+        Some(self.borrow(entry))
+    }
+}
+
+impl<'a> Hit<'a> {
+    pub fn emit(&self, id: usize, out: &mut Stdout) {
+        let p = self.position;
+        let name = script::name(p.slot);
+        let count = p.end.row - p.start.row + 1;
+        let mut line = format!("hit {} {} {} {} {} {}", id, name, p.seq, p.line, self.raw.len(), count);
+        for row in p.start.row..p.end.row + 1 {
+            let lo = if row == p.start.row { p.start.lo } else { 0 };
+            let hi = if row == p.end.row { p.end.hi } else { p.width };
+            line.push_str(&format!(" {} {} {}", row, lo, hi));
+        }
+        line.push('\n');
+        out.write(line.as_bytes());
+    }
+}
+
+pub struct Page {
+    pub positions: Vec<Position>,
+    current: Option<usize>,
+}
+
+pub fn page() -> Page {
+    Page { positions: Vec::new(), current: None }
+}
+
+impl Page {
+    pub fn clear(&mut self) {
+        self.current = None;
+        self.positions.clear();
+    }
+
+    pub fn show(&self, logs: &[History], out: &mut Stdout) {
+        for (id, p) in self.positions.iter().enumerate() {
+            if let Some(hit) = p.resolve(logs) {
+                hit.emit(id, out);
+            } else {
+                out.write(format!("expired {} {} {}\n", id, script::name(p.slot), p.seq).as_bytes());
+            }
+        }
+    }
+
+    pub fn excerpt(&self, logs: &[History], id: usize, out: &mut Stdout) -> Option<()> {
+        let pos = self.positions.get(id)?;
+        if let Some(hit) = pos.resolve(logs) {
+            wire::blob(out, &format!("excerpt {} {} {}", id, script::name(pos.slot), pos.seq),
+                       hit.raw.as_bytes());
+        } else {
+            out.write(format!("expired {} {} {}\n", id, script::name(pos.slot), pos.seq).as_bytes());
+        }
+        Some(())
+    }
+
+    pub fn move_by(&mut self, logs: &[History], forward: bool, out: &mut Stdout) {
+        let n = self.positions.len();
+        let mut cursor = self.current;
+        for _ in 0..n {
+            let id = match cursor {
+                None => if forward { 0 } else { n - 1 },
+                Some(i) => if forward { (i + 1) % n } else { (i + n - 1) % n },
+            };
+            cursor = Some(id);
+            if let Some(hit) = self.positions[id].resolve(logs) {
+                self.current = cursor;
+                hit.emit(id, out);
+                return;
+            }
+        }
+        self.current = None;
+        out.write(b"empty\n");
+    }
+}

@@ -1,0 +1,177 @@
+// A group checkpoint is a set of per-session cursors. Ordering between
+// peers has no meaning. A cursor advances only on an explicit catch-up.
+use super::history::History;
+use super::membership::{Book, Group, Key};
+use super::session::Link;
+use super::script::Command;
+
+const MAX_EXITS: usize = 16;
+
+pub struct Exit {
+    pub generation: usize,
+    pub code: u32,
+    pub seq: usize,
+    pub total: u64,
+}
+
+pub struct Exits {
+    records: Vec<Exit>,
+    count: usize,
+}
+
+pub fn exits() -> Exits {
+    Exits { records: Vec::new(), count: 0 }
+}
+
+impl Exits {
+    pub fn record(&mut self, generation: usize, code: u32, seq: usize, total: u64) {
+        if self.records.len() == MAX_EXITS {
+            self.records.remove(0);
+        }
+        // At most one exit per generation. Generation allocation is checked.
+        self.count += 1;
+        self.records.push(Exit { generation, code, seq, total });
+    }
+
+    fn emit(&self, name: &str, after: usize, out: &mut Stdout) -> usize {
+        let omitted = self.count - self.records.len();
+        if omitted > after {
+            out.write(format!("gap {} exit {} {}\n", name, after + 1, omitted).as_bytes());
+        }
+        let mut n = 0;
+        for (index, record) in self.records.iter().enumerate() {
+            let serial = omitted + index + 1;
+            if serial > after {
+                out.write(format!("result {} {} {} {} {} {}\n", name, serial,
+                    record.generation, record.code, record.seq, record.total).as_bytes());
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+struct Cursor {
+    key: Key,
+    generation: usize,
+    frame: usize,
+    total: u64,
+    exits: usize,
+}
+
+impl Cursor {
+    fn advance(&mut self, link: &Link, log: &History) {
+        self.generation = link.generation;
+        self.frame = log.count;
+        self.total = log.total;
+        self.exits = log.exits.count;
+    }
+
+    fn report(&self, name: &str, link: &Link, log: &History, out: &mut Stdout) {
+        let connections = link.generation - self.generation;
+        let frames = log.count - self.frame;
+        let consumed = log.total - self.total;
+        let exits = log.exits.count - self.exits;
+        out.write(format!("delta {} {} {} {} {} {}\n", name, connections,
+            frames, consumed, exits, link.active).as_bytes());
+
+        let omitted = log.count - log.entries.len();
+        if omitted > self.frame {
+            out.write(format!("gap {} frame {} {}\n", name, self.frame + 1, omitted).as_bytes());
+        }
+        for entry in &log.entries {
+            if entry.seq > self.frame {
+                out.write(format!("available {} {} {} {} {}\n", name,
+                    entry.generation, entry.seq, entry.frame.consumed,
+                    entry.frame.text.len()).as_bytes());
+            }
+        }
+        log.exits.emit(name, self.exits, out);
+    }
+}
+
+struct Checkpoint {
+    label: String,
+    cursors: Vec<Cursor>,
+}
+
+fn capture(book: &Book, group: &Group, links: &[Link], logs: &[History]) -> Checkpoint {
+    let mut cursors = Vec::new();
+    for &key in &group.members {
+        let slot = book.session(key).slot;
+        let link = &links[slot];
+        let log = &logs[slot];
+        cursors.push(Cursor {
+            key,
+            generation: link.generation,
+            frame: log.count,
+            total: log.total,
+            exits: log.exits.count,
+        });
+    }
+    Checkpoint { label: group.label.clone(), cursors }
+}
+
+pub struct Checkpoints {
+    saved: Vec<Checkpoint>,
+}
+
+pub fn checkpoints() -> Checkpoints {
+    Checkpoints { saved: Vec::new() }
+}
+
+impl Checkpoints {
+    fn replace(&mut self, point: Checkpoint) {
+        for i in 0..self.saved.len() {
+            if self.saved[i].label == point.label {
+                self.saved.remove(i);
+                break;
+            }
+        }
+        self.saved.push(point);
+    }
+
+    fn changes(&mut self, label: &str, book: &Book, links: &[Link], logs: &[History],
+               advance: bool, out: &mut Stdout) -> Option<()> {
+        for point in &mut self.saved {
+            if point.label.as_str() != label { continue; }
+            for cursor in &mut point.cursors {
+                let session = book.session(cursor.key);
+                let link = &links[session.slot];
+                let log = &logs[session.slot];
+                cursor.report(&session.name, link, log, out);
+                if advance { cursor.advance(link, log); }
+            }
+            return Some(());
+        }
+        None
+    }
+
+    pub fn command(&mut self, c: &Command, book: &Book, links: &[Link], logs: &[History],
+                   out: &mut Stdout) -> Option<()> {
+        if !c.data.is_empty() || c.args.len() != 1 { return None; }
+        let label = c.args[0];
+        let group = book.group(label)?;
+        if c.verb == "mark" {
+            self.replace(capture(book, group, links, logs));
+            out.write(format!("mark {} {}\n", label, group.members.len()).as_bytes());
+            return Some(());
+        }
+        if c.verb == "changes" || c.verb == "advance" {
+            return self.changes(label, book, links, logs, c.verb == "advance", out);
+        }
+        if c.verb == "collect" {
+            let mut total = 0;
+            let mut shown = 0;
+            for &key in &group.members {
+                let s = book.session(key);
+                let exits = &logs[s.slot].exits;
+                shown += exits.emit(&s.name, 0, out);
+                total += exits.count;
+            }
+            out.write(format!("collected {} {} {}\n", label, total, shown).as_bytes());
+            return Some(());
+        }
+        None
+    }
+}

@@ -1,0 +1,73 @@
+use super::progress;
+use super::{index, decode};
+use super::frame::Snapshot;
+use super::wire;
+
+pub struct Entry {
+    pub seq: usize,
+    pub generation: usize,
+    pub frame: Snapshot,
+    pub cells: Result<index::Index, decode::Error>,
+}
+
+pub struct History {
+    pub exits: progress::Exits,
+    pub entries: Vec<Entry>,
+    pub count: usize,
+    pub total: u64,
+}
+
+pub fn empty() -> History {
+    History { exits: progress::exits(), entries: Vec::new(), count: 0, total: 0 }
+}
+
+impl Entry {
+    pub fn emit(&self, name: &str, out: &mut Stdout) {
+        let label = format!("frame {} {} {} {}", name, self.generation, self.seq, self.frame.consumed);
+        wire::blob(out, &label, self.frame.text.as_bytes());
+    }
+}
+
+impl History {
+    pub fn publish(&mut self, generation: usize, frame: Snapshot) {
+        if self.entries.len() == 4 {
+            self.entries.remove(0);
+        }
+        self.count += 1;
+        self.total += frame.consumed as u64;
+        let cells = decode::index(&frame.text);
+        self.entries.push(Entry { seq: self.count, generation, frame, cells });
+    }
+
+    pub fn show(&self, name: &str, seq: usize, out: &mut Stdout) {
+        for entry in &self.entries {
+            if entry.seq == seq {
+                entry.emit(name, out);
+                return;
+            }
+        }
+        out.write(format!("missing {} {}\n", name, seq).as_bytes());
+    }
+}
+
+impl History {
+    pub fn find(&self, seq: usize) -> Option<&Entry> {
+        for e in &self.entries {
+            if e.seq == seq { return Some(e); }
+        }
+        None
+    }
+
+    pub fn inventory(&self, name: &str, out: &mut Stdout) {
+        for e in &self.entries {
+            out.write(format!("retained {} {} {} {} {} ", name,
+                e.generation, e.seq, e.frame.consumed, e.frame.text.len()).as_bytes());
+            match &e.cells {
+                Ok(index) => out.write(format!("index {} {} {}\n",
+                    index.cols, index.history, index.runs.len()).as_bytes()),
+                Err(error) => out.write(format!("invalid {:?} {} {}\n",
+                    error.kind, error.row, error.byte).as_bytes()),
+            }
+        }
+    }
+}

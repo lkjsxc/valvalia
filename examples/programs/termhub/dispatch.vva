@@ -1,0 +1,224 @@
+use super::{progress, watch};
+use super::{hits, search};
+use super::{history, session, script, packet, membership, subscription, queue, reconnect};
+use super::script::Command;
+
+pub struct Hub {
+    pub watches: watch::Watches,
+    pub checkpoints: progress::Checkpoints,
+    pub page: hits::Page,
+    pub links: Vec<session::Link>,
+    pub logs: Vec<history::History>,
+    pub book: membership::Book,
+    pub rules: subscription::Subscriptions,
+    pub deferred: queue::Deferred,
+    pub outputs: Vec<queue::Output>,
+}
+
+pub fn hub() -> Hub {
+    let mut links = Vec::new();
+    let mut logs = Vec::new();
+    let mut outputs = Vec::new();
+    for _ in 0..4 {
+        links.push(session::link(0));
+        logs.push(history::empty());
+        outputs.push(queue::output());
+    }
+    Hub {
+        watches: watch::watches(), checkpoints: progress::checkpoints(),
+        links, logs, outputs, page: hits::page(), book: membership::book(),
+        rules: subscription::empty(), deferred: queue::deferred(),
+    }
+}
+
+impl Hub {
+    pub fn receive(&mut self, i: usize, data: &[u8], out: &mut Stdout) {
+        let name = script::name(i);
+        let link = &mut self.links[i];
+        let key = self.book.key(i);
+        let log = &mut self.logs[i];
+        if let Err(e) = link.feed(&self.book, key, &self.rules, &mut self.watches, data, log, out) {
+            e.report(name, out);
+            if link.live {
+                link.active = false;
+            } else {
+                link.finish(name, out);
+            }
+        } else if let Some(code) = link.status {
+            let output = &mut self.outputs[i];
+            output.acknowledge(name, link.generation, code, out);
+            if !link.live {
+                output.simulate(name, link.generation, out);
+                link.finish(name, out);
+            }
+        }
+    }
+
+    fn groups(&mut self, c: &Command, out: &mut Stdout) -> Option<()> {
+        let label = c.args[0];
+        if c.args.len() == 1 {
+            if c.verb == "members" { return self.book.list(label, out); }
+            if c.verb == "unsubscribe" {
+                self.rules.remove(label)?;
+                out.write(format!("unsubscribe {}\n", label).as_bytes());
+                return Some(());
+            }
+        }
+        if c.args.len() != 2 { return None; }
+        if c.verb == "subscribe" {
+            self.book.group(label)?;
+            let minimum = c.args[1].parse::<u32>().ok()?;
+            self.rules.subscribe(label, minimum);
+            out.write(format!("subscribe {} {}\n", label, minimum).as_bytes());
+            return Some(());
+        }
+        let key = self.book.key(script::slot(c.args[1])?);
+        if c.verb == "join" {
+            self.book.join(label, key)?;
+        } else if c.verb == "leave" {
+            self.book.leave(label, key)?;
+        } else {
+            return None;
+        }
+        out.write(format!("{} {} {}\n", c.verb, label, c.args[1]).as_bytes());
+        Some(())
+    }
+
+    fn named(&mut self, c: &Command, i: usize, out: &mut Stdout) -> Option<()> {
+        let name = script::name(i);
+        let link = &mut self.links[i];
+        let output = &mut self.outputs[i];
+        let log = &self.logs[i];
+        if c.verb == "simulate" && c.args.len() == 3 {
+            let size = reconnect::size(c.args[1], c.args[2])?;
+            let generation = reconnect::next(link)?;
+            reconnect::start(name, link, output, generation, &size, out);
+            output.simulate(name, generation, out);
+            return Some(());
+        }
+        if c.args.len() != 1 { return None; }
+        if c.verb == "replay" {
+            let generation = reconnect::next(link)?;
+            reconnect::start(name, link, output, generation, &[], out);
+        } else if c.verb == "focus" {
+            let key = self.book.key(i);
+            self.book.focus(key, out);
+        } else if c.verb == "inspect" {
+            link.inspect(name, log, out);
+        } else if c.verb == "last" {
+            log.show(name, log.count, out);
+        } else if c.verb == "detach" && link.accepting() {
+            output.push(0, packet::encode(packet::DETACH, &[]));
+            if link.live {
+                link.detaching = true;
+            } else {
+                output.simulate(name, link.generation, out);
+                link.finish(name, out);
+            }
+        } else if c.verb == "close" && link.active {
+            if link.live {
+                link.closing = true;
+            } else {
+                output.drop_pending(name, link.generation, out);
+                link.finish(name, out);
+            }
+        } else {
+            return None;
+        }
+        Some(())
+    }
+
+    pub fn command(&mut self, c: &Command, out: &mut Stdout) -> Option<()> {
+        let n = c.args.len();
+        if c.verb == "watch" || c.verb == "unwatch" || c.verb == "pending" {
+            return self.watches.command(c, &self.book, out);
+        }
+        if c.verb == "mark" || c.verb == "changes" || c.verb == "advance" || c.verb == "collect" {
+            return self.checkpoints.command(c, &self.book, &self.links, &self.logs, out);
+        }
+        if c.verb == "find" || c.verb == "latest" {
+            if n < 1 || n > 2 { return None; }
+            let skip = if n == 2 { c.args[1].parse::<usize>().ok()? } else { 0 };
+            return search::run(&self.book, &self.logs, &mut self.page, c.args[0],
+                c.data, c.verb == "latest", skip, out);
+        }
+        if c.verb == "forward" && n == 1 {
+            return search::forward(&self.book, &self.logs, &self.links, &mut self.deferred,
+                c.args[0], c.data, out);
+        }
+        if c.data.is_empty() {
+            if c.verb == "history" && n == 1 {
+                let i = script::slot(c.args[0])?;
+                self.logs[i].inventory(script::name(i), out);
+                return Some(());
+            }
+            if c.verb == "show" && n == 2 {
+                let i = script::slot(c.args[0])?;
+                let seq = c.args[1].parse::<usize>().ok()?;
+                self.logs[i].show(script::name(i), seq, out);
+                return Some(());
+            }
+            if c.verb == "hits" && n == 0 {
+                self.page.show(&self.logs, out);
+                return Some(());
+            }
+            if c.verb == "excerpt" && n == 1 {
+                let id = c.args[0].parse::<usize>().ok()?;
+                return self.page.excerpt(&self.logs, id, out);
+            }
+            if (c.verb == "next" || c.verb == "prev") && n == 0 {
+                self.page.move_by(&self.logs, c.verb == "next", out);
+                return Some(());
+            }
+        }
+        if c.verb == "send" && n == 0 {
+            return self.deferred.accept(&self.book, &self.links, packet::CONTENT, c.data, out);
+        }
+        if c.verb == "feed" && n == 1 {
+            let i = script::slot(c.args[0])?;
+            if self.links[i].live || !self.links[i].active { return None; }
+            self.receive(i, c.data, out);
+            return Some(());
+        }
+        if !c.data.is_empty() { return None; }
+        if c.verb == "cancel" && n == 1 {
+            let id = c.args[0].parse::<usize>().ok()?;
+            return self.deferred.cancel(id, &self.book, &mut self.outputs, out);
+        }
+        if c.verb == "writes" && n == 1 {
+            let i = script::slot(c.args[0])?;
+            self.deferred.inspect(&self.book, self.book.key(i), out);
+            self.outputs[i].inspect(script::name(i), self.links[i].generation, out);
+            return Some(());
+        }
+        if c.verb == "resize" && n == 2 {
+            let size = reconnect::size(c.args[0], c.args[1])?;
+            return self.deferred.accept(&self.book, &self.links, packet::RESIZE, &size, out);
+        }
+        if c.verb == "back" && n == 0 { return self.book.back(out); }
+        if c.verb == "flush" && n == 0 {
+            self.deferred.flush(&self.book, &self.links, &mut self.outputs, out);
+            for i in 0..4 {
+                if self.links[i].live { continue; }
+                self.outputs[i].simulate(script::name(i), self.links[i].generation, out);
+            }
+            return Some(());
+        }
+        if n == 0 { return None; }
+        if c.verb == "token" && n == 1 {
+            let value = c.args[0].parse::<usize>().ok()?;
+            if let Some(i) = reconnect::resolve(&self.links, value) {
+                out.write(format!("token {} {}\n", value, script::name(i)).as_bytes());
+            } else {
+                out.write(format!("stale {}\n", value).as_bytes());
+            }
+            return Some(());
+        }
+        if c.verb == "join" || c.verb == "leave" || c.verb == "members"
+            || c.verb == "subscribe" || c.verb == "unsubscribe" {
+            return self.groups(c, out);
+        }
+        let i = script::slot(c.args[0])?;
+        self.named(c, i, out)
+    }
+}

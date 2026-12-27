@@ -1,0 +1,118 @@
+use std::arena::{Arena, Handle};
+use super::script;
+use super::selection::Select;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SessionKind;
+
+pub type Key = Handle<SessionKind>;
+
+pub struct Session {
+    pub name: String,
+    pub slot: usize,
+}
+
+pub struct Group {
+    pub label: String,
+    pub members: Vec<Key>,
+}
+
+impl Select<Key> for Group {
+    fn includes(&self, value: &Key) -> bool {
+        for member in &self.members {
+            if *member == *value { return true; }
+        }
+        false
+    }
+}
+
+pub struct Book {
+    sessions: Arena<Session, SessionKind>,
+    keys: Vec<Key>,
+    groups: Vec<Group>,
+    pub current: Option<Key>,
+    previous: Option<Key>,
+}
+
+pub fn book() -> Book {
+    let mut sessions: Arena<Session, SessionKind> = Arena::new();
+    let mut keys = Vec::new();
+    for slot in 0..4 {
+        let name = script::name(slot).to_string();
+        keys.push(sessions.insert(Session { name, slot }));
+    }
+    Book { sessions, keys, groups: Vec::new(), current: None, previous: None }
+}
+
+pub fn valid(label: &str) -> bool {
+    if label.is_empty() || label.len() > 24 { return false; }
+    for &b in label.as_bytes() {
+        if !b.is_ascii_alphanumeric() && b != b'_' && b != b'-' { return false; }
+    }
+    true
+}
+
+impl Book {
+    pub fn key(&self, i: usize) -> Key { self.keys[i] }
+
+    pub fn session(&self, key: Key) -> &Session {
+        self.sessions.get(&key).unwrap()
+    }
+
+    pub fn group(&self, label: &str) -> Option<&Group> {
+        for g in &self.groups {
+            if g.label.as_str() == label { return Some(g); }
+        }
+        None
+    }
+
+    pub fn join(&mut self, label: &str, key: Key) -> Option<()> {
+        if !valid(label) { return None; }
+        for g in &mut self.groups {
+            if g.label.as_str() == label {
+                if !g.includes(&key) { g.members.push(key); }
+                return Some(());
+            }
+        }
+        if self.groups.len() == 16 { return None; }
+        self.groups.push(Group { label: label.to_string(), members: vec![key] });
+        Some(())
+    }
+
+    pub fn leave(&mut self, label: &str, key: Key) -> Option<()> {
+        for g in &mut self.groups {
+            if g.label.as_str() == label {
+                for j in 0..g.members.len() {
+                    if g.members[j] == key {
+                        g.members.remove(j);
+                        return Some(());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn list(&self, label: &str, out: &mut Stdout) -> Option<()> {
+        let group = self.group(label)?;
+        for &key in &group.members {
+            let s = self.session(key);
+            out.write(format!("member {} {} {}\n", label, s.name, s.slot).as_bytes());
+        }
+        Some(())
+    }
+
+    pub fn focus(&mut self, key: Key, out: &mut Stdout) {
+        if self.current != Some(key) {
+            self.previous = self.current;
+            self.current = Some(key);
+        }
+        out.write(format!("focus {}\n", self.session(key).name).as_bytes());
+    }
+
+    pub fn back(&mut self, out: &mut Stdout) -> Option<()> {
+        let key = self.previous?;
+        self.focus(key, out);
+        Some(())
+    }
+}

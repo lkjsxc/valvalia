@@ -1,0 +1,51 @@
+use super::syntax::{self, Error, Fault, error};
+
+pub struct Command<'a> {
+    pub verb: &'a str,
+    pub args: Vec<&'a str>,
+    pub data: &'a [u8],
+}
+
+#[authority()]
+pub fn parse(bytes: &[u8]) -> Result<Command<'_>, Error> {
+    let mut end = 0;
+    while end < bytes.len() && bytes[end] != b'\n' {
+        if end == 128 { return Err(error(Fault::Header, end)); }
+        end += 1;
+    }
+    if end == bytes.len() { return Err(error(Fault::Header, end)); }
+    let line = match std::str::from_utf8(&bytes[..end]) {
+        Ok(s) => s,
+        Err(e) => return Err(error(Fault::Utf8, e.valid_up_to())),
+    };
+    let mut words = line.split(' ');
+    let verb = words.next().unwrap();
+    let mut at = verb.len();
+    let mut args = Vec::new();
+    for word in words {
+        at += 1;
+        if word.is_empty() { return Err(error(Fault::Separator, at)); }
+        at += word.len();
+        args.push(word);
+    }
+    let c = Command { verb, args, data: &bytes[end + 1..] };
+    syntax::validate(&c, end + 1)?;
+    Ok(c)
+}
+
+pub fn slot(name: &str) -> Option<usize> {
+    if name == "build" { return Some(0); }
+    if name == "test" { return Some(1); }
+    if name == "lint" { return Some(2); }
+    if name == "docs" { return Some(3); }
+    None
+}
+
+pub fn name(i: usize) -> &'static str {
+    match i {
+        0 => "build",
+        1 => "test",
+        2 => "lint",
+        _ => "docs",
+    }
+}

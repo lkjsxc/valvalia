@@ -1,0 +1,182 @@
+# Session Hub
+
+[The hub](main.vva) runs a control script against up to four single-client
+session viewers. A script can follow a build and a test on separate PTYs,
+switch focus, detach and resume, search retained snapshots and collect exit
+codes. The viewer owns the child and terminal state. The hub owns logical
+session identity, stream scheduling, queued input and history. There is no
+display or PTY allocator in the hub.
+
+## Run
+
+Use the repository root on Linux x86-64 with Python 3.11+, Git, tar and
+a valvalia compiler with its embedded library. Set `VALVALIA_COMPILER` to
+its absolute path. The [demo](demo.py) uses a private control socket and
+two recorded streams. It prints JSON lines with binary fields in hex.
+
+```sh
+p=examples/programs/termhub
+nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+```
+
+[The check](check.py) accepts a cumulative stage from 1 to 4.
+
+1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
+   Compare bytes and counts against independent Python reassembly. Test
+   the 128 KiB boundary, malformed packets and incomplete tails.
+2. Compare focus, group subscriptions, per-peer packet order, rejection
+   and cancellation. The [arena twin](fixtures/brand.vva) prints 42.
+   Changing only the receiving arena must give E_BRAND at the lookup.
+3. Stall headers on both a viewer and the control channel. Drain a different
+   viewer through its exit acknowledgement. In a scratch copy remove only
+   the generation comparison in [deferred dispatch](queue.vva). The same
+   oracle must see Y and a cancellation on the original and reject XY
+   with two commits on the modified program.
+4. Check hand-labelled search spans, eviction, checkpoints, write receipts
+   and two real PTYs. [The fixture](pty_check.py) exports the unchanged
+   viewer and the abduco and avt directories from Git commit
+   `544c1a11d31dc0c5cdaca886d280626796d18d0e` into a fresh target directory.
+   This object must be available locally. Only the pinned viewer uses World.
+   Its existing server helper supplies PTYs, acknowledges each resize and
+   reports detach, detached reads and child reaping. The tiny [children](fixtures/job.py)
+   compile an artifact and test it. The test child deliberately returns 7
+   after success to distinguish its exit from the build child's 0.
+   The viewer enforces its own 30-second deadline. The check emits IR
+   before starting the pair and reuses it by compiler and source digest.
+
+For a live controller, create a private directory, bind a control listener
+and arrange viewer sockets there before issuing open commands. All absolute
+socket paths must fit in 107 bytes. With `root` and `control` set to absolute
+paths, the invocation is
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/termhub/main.vva \
+  --engine native --grant "root=$root" --grant "control=unix:$control" \
+  --grant ready --grant clock --grant out
+```
+
+The File grant connects once to the controller. Directory access is used
+only to connect to the fixed basenames `build`, `test`, `lint` and `docs`
+(slots 0 through 3). The script cannot supply a path. Provide a trusted
+peer and drain stdout continuously. Standard output is synchronous and
+a blocked consumer stalls the hub. There is no authentication or durable
+storage. Reconnect refers to a viewer during this hub process's lifetime.
+
+## Protocol
+
+All wire integers are little endian. Viewer packets have a u32 kind,
+a u32 size and at most 4088 payload bytes. Kinds 0 through 4 mean content,
+attach, detach, resize and exit. Setup sends four zero attach bytes then
+u16 rows and columns. Content bodies concatenate to a u32 PTY count, u64
+snapshot byte length and that many UTF-8 bytes ending in LF dot LF.
+A frame must end at a packet boundary. The [decoder](frame.vva) accepts
+split prefixes and retains incomplete input away from published history.
+The u32 exit code is echoed on the same stream. The PTY total counts only
+complete snapshots delivered to this hub, excluding detached output.
+
+Control records have a u32 byte length in 1..16384, a UTF-8 header of
+at most 128 bytes, LF and optional raw data. Separate fields with one ASCII
+space. For example the body `send\nX` has length six. Numbers are unsigned
+decimal. Group labels use 1 to 24 ASCII letters, digits, underscores or
+hyphens. Up to 16 groups persist for the lifetime of the hub.
+
+| Header | Effect |
+| --- | --- |
+| `open NAME ROWS COLS`, `reconnect NAME ROWS COLS` | Start the first or next live incarnation. Wait for `closed` before reconnecting. Dimensions are 1..65535. |
+| `replay NAME`, `simulate NAME ROWS COLS` | Start a scripted incarnation. Simulate also emits the setup packets. |
+| `feed NAME` | Supply a raw fragment to a scripted stream. |
+| `focus NAME`, `back` | Select a logical session or swap with the previous focus. |
+| `join GROUP NAME`, `leave GROUP NAME`, `members GROUP` | Edit or list the group in insertion order. |
+| `send`, `resize ROWS COLS` | Queue 1..4088 raw input bytes or a size for the current focus. |
+| `cancel ID`, `flush`, `writes NAME` | Withdraw a deferred command, dispatch all pending commands, or inspect outstanding writes and the last 64 dispositions. |
+| `detach NAME`, `close NAME` | Queue detach behind dispatched writes and wait for peer EOF, or drain currently readable input and abandon pending writes. |
+| `poll`, `token N` | Give live sockets a nonblocking turn or check a readiness token. Token zero belongs to control. Viewer tokens are 4 times generation plus slot plus one. |
+| `inspect NAME`, `history NAME`, `last NAME`, `show NAME SEQ` | Get counters, list retained frames and index status, or read a snapshot. |
+| `subscribe GROUP MIN`, `unsubscribe GROUP` | Set or clear a recurring PTY byte threshold over current membership. |
+| `watch GROUP any\|all frame\|text\|exit`, `pending`, `unwatch GROUP` | Arm a one-shot condition on future events, list missing members or disarm. Text takes a literal payload. Membership is fixed at arm time across reconnects. |
+| `mark GROUP`, `changes GROUP`, `advance GROUP` | Capture membership and counters, read deltas, or read and advance the checkpoint. Gaps identify evictions. |
+| `collect GROUP` | List up to 16 retained exits per current member and total versus retained counts. |
+| `find GROUP [SKIP]`, `latest GROUP [SKIP]` | Search all retained frames or only each member's newest frame. Payload is literal UTF-8 of 1..256 bytes. |
+| `hits`, `next`, `prev`, `excerpt ID` | Revisit the last search page, navigate live hits or get the original wire slice from first to last matched scalar. |
+| `forward GROUP` | Queue the literal payload for a focused third session if the latest snapshots of both group members contain it. |
+
+## Machine records and limits
+
+Stdout uses LF-terminated records with space-separated fields. Three records
+have a final byte count followed immediately after LF by that many bytes,
+without an extra separator. Each command ends in `done`. Live records can
+arrive between commands. The controller should synchronize on stream name,
+generation and event, without assuming a global order between peers.
+
+```text
+frame NAME GEN SEQ PTY_BYTES LENGTH
+tx NAME GEN LENGTH
+excerpt ID NAME SEQ LENGTH
+open NAME GEN
+closed NAME GEN
+exit NAME GEN STATUS
+state NAME GEN ACTIVE FRAME_COUNT PTY_TOTAL PACKET_PENDING FRAME_PENDING STATUS_OPTION
+truncated NAME PACKET_PENDING FRAME_PENDING
+queued NAME GEN ID KIND BODY_BYTES
+committed NAME GEN ID WIRE_BYTES
+cancel NAME GEN ID REASON
+dropped NAME GEN ID SENT_BYTES WIRE_BYTES
+notice GROUP NAME SEQ PTY_BYTES LENGTH
+observed GROUP NAME GEN SEQ REMAINING
+satisfied GROUP
+delta NAME CONNECTIONS FRAMES PTY_BYTES EXITS ACTIVE
+gap NAME frame|exit FIRST_MISSING LAST_MISSING
+result NAME EXIT_SERIAL GEN STATUS SEQ PTY_TOTAL
+matches GROUP TOTAL SKIP RETURNED UNINDEXED
+hit ID NAME SEQ LOGICAL_LINE RAW_BYTES SPAN_COUNT ROW LO HI ...
+expired ID NAME SEQ
+```
+
+`tx` exposes scripted writes, including setup and exit echo. A commit means
+the whole packet was accepted by the stream. Check the peer's output for
+application-level acknowledgement. IDs start at one for writes, zero for
+internal packets. A deferred event keeps the accepting session and generation
+through focus changes and detach. Flush cancels stale events. A maximum of
+64 events can be deferred globally and 64 packets dispatched per viewer,
+plus a final detach. At control EOF deferred events are cancelled and live
+streams close. The [scheduler](scheduler.vva) processes one control record
+per turn, rotates the first peer and services each ready peer with at most
+4096 bytes read and 1024 bytes written per turn. Idle waits refresh after
+60 seconds. No peer timeout is imposed. Use close for a stalled peer.
+
+`syntax FAULT OFFSET` locates bad commands in the record body, while
+`reject` denotes an unavailable operation. Invalid control lengths stop
+the hub. Viewer failures are local. `fault NAME packet FAULT OFFSET`
+counts from stream start, `fault NAME frame FAULT OFFSET` from the current
+content prefix. `io NAME OP OFFSET ERRNO` uses direction-specific stream
+offsets. A snapshot with valid framing but invalid cell syntax is retained
+for inspection and emits `unindexed` during search.
+
+Each session retains four complete frames up to 131072 bytes each, including
+the dot line. Sequence numbers start at one and span reattachments. Search
+uses the active buffer including history, preserves spaces, joins soft wraps
+and ignores pen changes. Wide characters contribute one scalar and two cells.
+Overlapping matches are returned in group, sequence and reading order, up to
+128 per page. Use SKIP to continue against the current history. IDs, logical
+lines and physical rows are zero-based. Row zero is the oldest retained row.
+Column spans are half-open. Page coordinates expire with the original frame.
+Excerpts include intervening wire markers and styles.
+
+[Session membership](membership.vva) uses a branded arena. Generations are
+checked separately because reconnect reuses a logical handle. Connection
+allocation refuses before a token would overflow. The write serial uses
+checked addition. Other traffic counts assume they fit 64 bits. The program
+uses the runtime's normal heap and stack limits. The script and peer are
+trusted test inputs, with no performance or hostile-input guarantee.
+
+## Sources
+
+The [frame decoder](frame.vva) adapts Session Switch at `34c278cbd`.
+[Cell parsing](cells.vva), [snapshot decoding](decode.vva), [the index](index.vva),
+the prefix matching approach and [the six snapshots](fixtures/viewer.snap)
+come from Scroll Find at `0a0e15ee3`. Both are valvalia examples under
+the repository [license](../../../LICENSE) and [notice](../../../NOTICE).
+The PTY check exports the original pinned examples with their own license
+files intact. No upstream download, Rust oracle or new child host is needed.
