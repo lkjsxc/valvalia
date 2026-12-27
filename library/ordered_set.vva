@@ -238,18 +238,14 @@ impl<T> crate::iter::IntoIterator for BTreeSet<T> {
 
 impl<T: Ord> crate::iter::FromIterator<T> for BTreeSet<T> {
     fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
-        let mut result = Self::new();
-        for value in values { result.entries.insert_pair(value, (), true); }
-        result
+        let mut rows: Vec<(T, ())> = Vec::new();
+        for value in values { rows.push((value, ())); }
+        BTreeSet { entries: BTreeMap::from_rows(rows) }
     }
 }
 impl<T: Ord, const N: usize> crate::convert::From<[T; N]> for BTreeSet<T> {
     fn from(values: [T; N]) -> Self {
-        let mut rest = Vec::from_array(values);
-        rest.reverse();
-        let mut result = Self::new();
-        while let Some(value) = rest.pop() { result.entries.insert_pair(value, (), true); }
-        result
+        Self::from_iter(values)
     }
 }
 impl<T: Ord> crate::iter::Extend<T> for BTreeSet<T> {
