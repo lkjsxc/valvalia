@@ -700,6 +700,7 @@ CASES = [
     "probes.slices",
     "probes.results",
     "probes.exits",
+    "joined.selection",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

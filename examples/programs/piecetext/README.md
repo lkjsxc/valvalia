@@ -652,3 +652,11 @@ must fail, while selecting zero bytes succeeds.
 Checkpoint 45 reuses the first buffer on the third row using the same parsing loop. It compares a
 direct exit, a conditional exit and a scoped borrow. A write before the
 final use of the borrowed row must fail.
+
+Checkpoint 46 requires Git with Span Grep revision
+5f74bb467d58dc67ff8830954b8a50287a64a848 available locally.
+[joined.py](joined.py) extracts the sources, LICENSE and NOTICE with
+git archive and checks the staged selection module against that commit.
+The [adapter](probes/proposals.vva) preserves priority within equal
+starts. A winning insertion occupies its start. The independent model
+checks every winner and skipped item for proposals and point marks.

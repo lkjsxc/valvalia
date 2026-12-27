@@ -1,0 +1,34 @@
+mod ordered;
+mod selection;
+mod proposals;
+use selection::{Bounds, Candidate};
+
+struct Mark { id: usize, point: usize }
+impl Bounds for Mark {
+    fn begin(&self) -> usize { self.point }
+    fn end(&self) -> usize { self.point }
+}
+impl Candidate for Mark {
+    type Span = Mark;
+    fn span(&self) -> &Mark { self }
+}
+
+pub fn main(mut out: Stdout) {
+    let picked = proposals::resolve();
+    let Ok(checked) = ordered::ordered(picked.winners) else { panic!("winners overlap"); };
+    for p in &checked.items {
+        out.write(format!("W {} {} {}\n", p.id, p.range.a, p.range.b).as_bytes());
+    }
+    for p in &picked.skipped {
+        out.write(format!("S {} {} {}\n", p.id, p.range.a, p.range.b).as_bytes());
+    }
+    let proposals = proposals::cases();
+    let marks: Vec<Mark> = proposals.iter().map(|p| Mark { id: p.id, point: p.range.a }).collect();
+    let result = selection::select(marks);
+    for m in &result.winners {
+        out.write(format!("W {} {} {}\n", m.id, m.point, m.point).as_bytes());
+    }
+    for m in &result.skipped {
+        out.write(format!("S {} {} {}\n", m.id, m.point, m.point).as_bytes());
+    }
+}
