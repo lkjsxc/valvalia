@@ -1,0 +1,9 @@
+struct Solver { model: Vec<i32> }
+fn main() {
+    let answer;
+    {
+        let s = Solver { model: vec![1i32] };
+        answer = &s.model[..];
+    }
+    assert!(answer[0] == 1);
+}

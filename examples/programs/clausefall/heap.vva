@@ -1,0 +1,126 @@
+// The activity table lives outside the heap. Positions are one-based,
+// reserving zero for a variable previously taken out of the queue.
+struct Heap {
+    data: Vec<usize>,
+    position: Vec<usize>,
+}
+
+fn higher(score: &[usize], x: usize, y: usize) -> bool {
+    score[x] > score[y] || (score[x] == score[y] && x < y)
+}
+
+impl Heap {
+    fn new(n: usize) -> Self {
+        let mut data = Vec::new();
+        for i in 0..=n { data.push(i); }
+        Heap { position: data.clone(), data }
+    }
+
+    fn swap(&mut self, a: usize, b: usize) {
+        self.data.swap(a, b);
+        self.position[self.data[a]] = a;
+        self.position[self.data[b]] = b;
+    }
+
+    fn raise(&mut self, score: &[usize], x: usize) {
+        let mut i = self.position[x];
+        while i > 1 && higher(score, self.data[i], self.data[i / 2]) {
+            self.swap(i, i / 2);
+            i /= 2;
+        }
+    }
+
+    fn restore(&mut self, score: &[usize], x: usize) {
+        if self.position[x] == 0 {
+            self.position[x] = self.data.len();
+            self.data.push(x);
+            self.raise(score, x);
+        }
+    }
+
+    fn pop(&mut self, score: &[usize]) -> Option<usize> {
+        if self.data.len() == 1 { return None; }
+        let last = self.data.len() - 1;
+        self.swap(1, last);
+        let x = self.data.pop().unwrap();
+        self.position[x] = 0;
+        let mut i = 1;
+        while 2 * i < self.data.len() {
+            let mut child = 2 * i;
+            if child + 1 < self.data.len() && higher(score, self.data[child + 1], self.data[child]) {
+                child += 1;
+            }
+            if !higher(score, self.data[child], self.data[i]) { break; }
+            self.swap(child, i);
+            i = child;
+        }
+        Some(x)
+    }
+}
+
+pub struct Order {
+    heap: Heap,
+    score: Vec<usize>,
+    increment: usize,
+    phase: Vec<i32>,
+}
+
+impl Order {
+    pub fn new(n: usize) -> Self {
+        Order {
+            heap: Heap::new(n),
+            score: vec![0; n + 1],
+            increment: 32,
+            phase: vec![0; n + 1],
+        }
+    }
+
+    pub fn bump(&mut self, v: usize) {
+        self.score[v] += self.increment;
+        self.heap.raise(&self.score, v);
+    }
+
+    // Increase each new bump to decay old evidence. Rounding after
+    // rescaling can change tie order, so rebuild at the same time.
+    pub fn decay(&mut self) {
+        self.increment += self.increment / 16;
+        if self.increment >= 100000000 {
+            self.increment = 32;
+            let n = self.score.len() - 1;
+            self.heap = Heap::new(n);
+            for v in 1..=n {
+                self.score[v] /= 3125000;
+            }
+            for v in 1..=n { self.heap.raise(&self.score, v); }
+        }
+    }
+
+    pub fn restore(&mut self, v: usize, lit: i32) {
+        self.phase[v] = lit;
+        self.heap.restore(&self.score, v);
+    }
+
+    pub fn choose(&mut self, values: &[i32], sign: i32) -> Option<i32> {
+        while let Some(v) = self.heap.pop(&self.score) {
+            if values[v] == 0 {
+                let saved = self.phase[v];
+                return Some(if saved == 0 { sign * v as i32 } else { saved });
+            }
+        }
+        None
+    }
+}
+
+impl Order {
+    // Diversify initial tie order. Seed zero preserves the ordinary
+    // single solver ordering, keeping one bounded baseline in the race.
+    pub fn seed(&mut self, seed: usize) {
+        if seed == 0 { return; }
+        let mut x = seed;
+        for v in 1..self.score.len() {
+            x = (x * 48271) % 2147483647;
+            self.score[v] = x % 16;
+            self.heap.raise(&self.score, v);
+        }
+    }
+}

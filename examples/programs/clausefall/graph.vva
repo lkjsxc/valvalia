@@ -1,0 +1,76 @@
+use crate::dimacs::{Formula, Syntax};
+use crate::encoder::{self, Encoder, exactly_one, implies};
+
+pub struct Graph {
+    vertices: usize,
+    colours: usize,
+}
+
+struct Paint {
+    f: Formula,
+    width: usize,
+}
+
+impl Encoder for Paint {
+    type Var = (usize, usize);
+
+    fn literal(&self, v: &(usize, usize)) -> i32 {
+        (v.0 * self.width + v.1 + 1) as i32
+    }
+
+    fn emit(&mut self, clause: Vec<i32>) {
+        self.f.clauses.push(clause);
+    }
+}
+
+fn number(token: Option<&str>) -> Result<usize, Syntax> {
+    token.ok_or(Syntax::Count)?.parse::<usize>().map_err(|_| Syntax::Number)
+}
+
+pub fn encode(text: &str) -> Result<(Formula, Graph), Syntax> {
+    let mut args = text.split_whitespace();
+    let vertices = number(args.next())?;
+    let colours = number(args.next())?;
+    if vertices == 0 || vertices > 32 || colours == 0 || colours > 8 {
+        return Err(Syntax::Header);
+    }
+    let mut paint = Paint { f: encoder::empty(), width: colours };
+    paint.f.vars = vertices * colours;
+    for vertex in 0..vertices {
+        let mut palette = Vec::new();
+        for c in 0..colours { palette.push((vertex, c)); }
+        exactly_one(&mut paint, &palette[..]);
+    }
+    let mut edges = 0;
+    while let Some(first) = args.next() {
+        let a = number(Some(first))?;
+        let b = number(args.next())?;
+        edges += 1;
+        if a >= vertices || b >= vertices || edges > 512 { return Err(Syntax::Count); }
+        for c in 0..colours {
+            // A loop forbids every colour. Emit units to preserve the
+            // distinct-watch invariant of the solver.
+            if a == b {
+                let lit = paint.literal(&(a, c));
+                paint.emit(vec![-lit]);
+            } else {
+                implies(&mut paint, &(a, c), &(b, c), false);
+            }
+        }
+    }
+    Ok((paint.f, Graph { vertices, colours }))
+}
+
+impl Graph {
+    pub fn decode(&self, model: &[i32]) -> String {
+        let mut result = String::new();
+        for v in 0..self.vertices {
+            for c in 0..self.colours {
+                if model[v * self.colours + c + 1] > 0 {
+                    result.push_str(&format!("{c}"));
+                }
+            }
+        }
+        result
+    }
+}

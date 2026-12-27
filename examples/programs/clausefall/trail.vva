@@ -1,0 +1,51 @@
+use crate::heap::Order;
+use crate::dimacs::var;
+
+pub struct Trail {
+    // Indexed by variable, with slot zero reserved.
+    pub values: Vec<i32>,
+    pub levels: Vec<usize>,
+    pub reason: Vec<Option<usize>>,
+    pub order: Vec<i32>,
+    pub limits: Vec<usize>,
+    pub head: usize,
+}
+
+impl Trail {
+    pub fn new(n: usize) -> Self {
+        Trail {
+            values: vec![0; n + 1],
+            levels: vec![0; n + 1],
+            reason: vec![None; n + 1],
+            order: Vec::new(),
+            limits: Vec::new(),
+            head: 0,
+        }
+    }
+
+    pub fn assign(&mut self, lit: i32, reason: Option<usize>) -> bool {
+        let v = var(lit);
+        if self.values[v] != 0 { return self.values[v] == lit; }
+        self.values[v] = lit;
+        self.reason[v] = reason;
+        self.levels[v] = self.limits.len();
+        self.order.push(lit);
+        true
+    }
+
+    pub fn decide(&mut self, lit: i32) {
+        self.limits.push(self.order.len());
+        self.assign(lit, None);
+    }
+
+    pub fn undo(&mut self, level: usize, order: &mut Order) {
+        let start = self.limits[level];
+        while self.order.len() > start {
+            let lit = self.order.pop().unwrap();
+            self.values[var(lit)] = 0;
+            order.restore(var(lit), lit);
+        }
+        self.limits.truncate(level);
+        self.head = start;
+    }
+}

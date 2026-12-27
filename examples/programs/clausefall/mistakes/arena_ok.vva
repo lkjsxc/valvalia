@@ -1,0 +1,6 @@
+fn main() {
+    let mut arena = vec![vec![1i32]];
+    let clause = arena[0].clone();
+    arena.push(vec![-1]);
+    assert!(clause[0] == 1);
+}

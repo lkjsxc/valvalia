@@ -1,0 +1,9 @@
+struct Solver { model: Vec<i32> }
+fn take(s: Solver) -> i32 { s.model[0] }
+fn read(m: &[i32]) -> i32 { m[0] }
+fn main(threads: Threads) {
+    let s = Solver { model: vec![1i32] };
+    let view = &s.model[..];
+    let (a, b) = par { read(view), take(s) };
+    assert!(a == b);
+}

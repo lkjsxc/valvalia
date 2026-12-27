@@ -1,0 +1,9 @@
+fn main() {
+    let mut lists = vec![vec![0usize], vec![1usize]];
+    let i = 0usize;
+    let first = &mut lists[i];
+    let second = &mut lists[i];
+    first.push(2);
+    second.push(3);
+    assert!(lists[0][1] == 2);
+}

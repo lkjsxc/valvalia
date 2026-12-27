@@ -1,0 +1,56 @@
+use crate::heap::Order;
+use crate::arena::Arena;
+use crate::dimacs::var;
+use crate::trail::Trail;
+
+pub struct Cut {
+    pub clause: Vec<i32>,
+    pub jump: usize,
+    pub reasons: Vec<usize>,
+}
+
+// Resolve the latest marked variable until precisely one path to
+// the current level remains. A reason contains its implied literal.
+pub fn analyze(arena: &mut Arena, trail: &Trail, conflict: usize, order: &mut Order) -> Cut {
+    let level = trail.limits.len();
+    let mut seen = vec![false; trail.values.len()];
+    let mut clause = vec![0i32];
+    let mut open = 0;
+    let mut jump = 0;
+    let mut latest = crate::iter::level(trail, level).rev();
+    let mut id = conflict;
+    let mut reasons = Vec::new();
+    loop {
+        arena.activity[id] += 2;
+        reasons.push(id);
+        for &lit in crate::iter::literals(&arena.clauses[id]) {
+            let v = var(lit);
+            let depth = trail.levels[v];
+            if seen[v] || depth == 0 { continue; }
+            seen[v] = true;
+            order.bump(v);
+            if depth == level {
+                open += 1;
+            } else {
+                clause.push(lit);
+                // The second watch must survive until the jump level.
+                if depth > jump {
+                    jump = depth;
+                    let last = clause.len() - 1;
+                    clause.swap(1, last);
+                }
+            }
+        }
+
+        let pivot = loop {
+            let lit = *latest.next().unwrap();
+            if seen[var(lit)] { break lit; }
+        };
+        open -= 1;
+        if open == 0 {
+            clause[0] = -pivot;
+            return Cut { clause, jump, reasons };
+        }
+        id = trail.reason[var(pivot)].unwrap();
+    }
+}
