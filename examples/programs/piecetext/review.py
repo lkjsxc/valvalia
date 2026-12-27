@@ -248,3 +248,52 @@ def paired(suite, tree):
             f.update(i)
         for width in (1, 2):
             f.run(suite, width)
+
+
+def patches(suite, tree):
+    import os
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        env = dict(os.environ, LC_ALL="C", GIT_CEILING_DIRECTORIES=str(root))
+        for number, (old, new) in enumerate([
+            (b"A\nB\nC\nD\nE\nF\nG", b"X\nB\nC\nD\nE\nF\nY"),
+            (b"one\r\ntwo\r\n", b"one\r\nmore\r\ntwo\r\n"),
+            (b"no LF", b"no LF\n"), (b"\n", b""), (b"", "😀".encode()),
+        ]):
+            case = root / str(number)
+            case.mkdir()
+            src, target, out, work = [case / n for n in ("a", "b", "dest", "work")]
+            for p in (src, target, out, work):
+                p.mkdir()
+            (src / "log").write_bytes(old)
+            (target / "log").write_bytes(new)
+            (work / "log").write_bytes(old)
+            # Inspect the exact bytes written before checking the reported size.
+            from check import invoke
+            cmd = ["workspace/1", "open log", f"do 1 0 edit 0 {len(old)} {encoded(new)}", "patch 1 1 0 delta"]
+            reply = invoke("run", suite.ir, "--engine", suite.engine, "--grant", f"source={src}",
+                           "--grant", f"dest={out}", "--grant", "threads=1", "--grant", "input",
+                           "--grant", "out", data=script(cmd))
+            delta = (out / "delta").read_bytes()
+            assert reply.splitlines() == ["ok 1", f"ok {len(new)}", f"ok {len(delta)}"], reply
+            subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=delta, check=True,
+                           timeout=10, env=env, cwd=work)
+            assert (work / "log").read_bytes() == new
+            result = subprocess.run(["git", "diff", "--no-index", "--no-prefix", "--no-color",
+                                     "--no-ext-diff", "-U1", "a/log", "b/log"],
+                                    capture_output=True, cwd=case, timeout=10, env=env)
+            assert result.returncode == 1, result.stderr
+            for name, payload in [("git", result.stdout), ("own", delta)]:
+                (src / name).write_bytes(payload)
+                suite.run(src, out, script(["workspace/1", "open log", f"import 1 0 {name}",
+                          "do 1 1 export", "do 1 1 undo", "do 1 2 export"]),
+                          ["ok 1", f"ok {len(new)}", "ok " + encoded(new), "ok 0", "ok " + encoded(old)])
+            if number == 0:
+                assert delta.count(b"@@ -") == 2 and delta.count(b"\\ No newline") == 2
+                (src / "foreign").write_bytes(delta.replace(b"b/log", b"b/tmp"))
+                (src / "stale").write_bytes(delta.replace(b" F\n", b" z\n"))
+                (src / "suffix").write_bytes(b"--- a/log\n+++ b/log\n@@ -7,0 +8 @@\n+more\n")
+                suite.run(src, out, script(["workspace/1", "open log", "import 1 0 foreign",
+                          "import 1 0 stale", "import 1 0 suffix", "do 1 0 export", "do 1 0 storage"]),
+                          ["ok 1", "err import path 0", "err import context 5", "err import patch 3",
+                           "ok " + encoded(old), "ok 0 0 1 1 1"])

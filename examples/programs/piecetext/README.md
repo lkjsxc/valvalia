@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -374,3 +374,21 @@ the workspace total before publishing. Stage 17 reverses submission order
 and checks a failed second selection against text, marks, history and pool
 usage. Widths 1 and 2 have the same serial contract. The width permits
 scheduling. These checks cannot establish actual overlap.
+
+## Context patches
+
+`patch KEY revision output` writes an exclusive unified diff against the
+retained revision. `import KEY input` reads a source file and applies
+all changes in one undo step. An empty patch leaves the document alone.
+Stage 18 applies exports with Git and imports `git diff --no-index
+--no-prefix -U1 a/log b/log` for an open document named `log`.
+
+Use ASCII letters, digits, dots, hyphens and underscores in basenames.
+The file headers must be exactly `--- a/name` and `+++ b/name`.
+An optional matching Git title and index line are accepted. Each
+`@@ -start,count +start,count @@` range uses Git numbering and may
+omit a count of one. The writer supplies one context line where possible.
+The reader checks positions, counts, context and removed bytes without
+searching for a different offset. It accepts LF and CRLF records and
+the English no-final-newline marker. Maximum patch size is 131072 bytes.
+NUL, bare CR, unrelated paths and multiple files are outside this subset.

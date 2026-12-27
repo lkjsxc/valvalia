@@ -181,6 +181,8 @@ impl Space {
             "receive" if n == 4 => crate::change::receive(&mut self.docs[i], source, w[3]),
             "stage" if n >= 5 => crate::stage::execute(&mut self.docs[i], w),
             "merge" if n == 7 => crate::merge::execute(&mut self.docs[i], w),
+            "patch" if n == 5 => crate::patch::write(&self.docs[i], dest, w),
+            "import" if n == 4 => crate::patch::read(&mut self.docs[i], source, w[3]),
             "hunks" if n == 4 || n == 5 => crate::hunks::review(&self.docs[i], dest, w),
             "preview" if n == 6 => crate::hunks::review(&self.docs[i], dest, w),
             "delta" if n == 4 => crate::line_diff::delta(&self.docs[i], number(w, 3)?),

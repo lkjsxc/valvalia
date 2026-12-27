@@ -656,7 +656,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 18))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 19))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -737,6 +737,9 @@ def main():
             if args.through >= 17:
                 review.paired(suite, Tree)
                 complete = 17
+            if args.through >= 18:
+                review.patches(suite, Tree)
+                complete = 18
         except Exception as exc:
             runs, rows = (suite.runs, suite.rows) if suite else (0, 0)
             print(f"FAILED {args.engine} through {args.through}, completed {complete} stages, "
