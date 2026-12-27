@@ -505,3 +505,8 @@ contributes to a 63-preceding sum. At most 512 rows are admitted. Each
 line gives rank and sum in input order. Bad input, table count or order
 and the first overflow fail before any output rows. Checkpoint 33 checks
 both widths against SQLite and observes the native child via Linux procfs.
+
+[Page](cursor.vva) seals the position with its generation and query
+binding. Checkpoint 34 tries to overwrite and construct it from the
+session exporter. Replacing CURRENT makes even a well-formed old token
+stale. Sealing protects checked callers. Wire tokens remain unauthenticated.

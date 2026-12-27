@@ -230,3 +230,37 @@ def parallel(here, s, engine, command, emit, wire):
                 actual = command("run", program, "--engine", engine, *grants)
                 assert actual == expected, (name, width, actual[:100])
     print("complete 2/2 widths, 81 ranks and sums, overflow ordinal 2, overlap refused")
+
+
+def sealed(here, s, engine, command, emit, wire):
+    from advanced import publish
+    catalog = s.root / "seal"
+    catalog.mkdir()
+    s.dataset("frozen", T=("id:i64", [(3,), (1,), (2,)]))
+    for name in ("first", "replacement"):
+        shutil.copytree(s.root / "frozen", catalog / name)
+    publish(catalog, "first")
+    line = "@seal\tpage-scan\tselect id from T order by id limit 1"
+    [(_, rows, meta)] = memory(s, engine, command, [line])
+    assert rows == [("i1",)] and meta["next"].startswith("+1:")
+    resume = line+"\t"+meta["next"]
+    assert memory(s, engine, command, [resume])[0][1] == [("i2",)]
+    publish(catalog, "replacement")
+    result = command("run", s.root / "main.vvair", "--engine", engine, "--grant", f"tables={s.root}",
+                     "--grant", "input", "--grant", "out", "--grant", "threads=1", stdin=resume+"\n")
+    assert result == "!\tstale\t0\n"
+    for name, mistake in [("overwrite", "page.after = Some(0usize);"),
+                          ("forge", 'let page = crate::cursor::Page { binding: String::new(), after: None };')]:
+        scratch = s.root / name
+        scratch.mkdir()
+        for src in here.glob("*.vva"):
+            shutil.copy(src, scratch)
+        path = scratch / "session.vva"
+        code = path.read_text().replace("let page = crate::cursor", "let mut page = crate::cursor")
+        site = "        resume = page.position();"
+        assert code.count(site) == 1
+        path.write_text(code.replace(site, "        "+mistake+"\n"+site))
+        diagnostic = command("check", scratch / "main.vva", reject=True)
+        print(name, diagnostic.splitlines()[0], flush=True)
+        assert "E_SEAL" in diagnostic and "declared member of cursor::Page" in diagnostic, diagnostic
+    print("complete 2/2 seal refusals, valid resume and retired snapshot")

@@ -41,18 +41,18 @@ fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &st
     if !reused { cache.install(name, sql, mode, &tables, &params)?; }
     let query = cache.get(name)?;
     query.rebind(&params);
-    let mut binding = String::new();
+    let mut cursor = None;
     let mut resume = None;
     if paging {
-        let page = crate::cursor::open(query, &generation, physical, name, &params, token)?;
-        binding = page.binding;
-        resume = page.after;
+        let page = crate::cursor::Page::open(query, &generation, physical, name, &params, token)?;
+        resume = page.position();
+        cursor = Some(page);
     }
     let (mut result, last) = execute::execute(sorter, query, &tables, &params, reused, resume)?;
     if !generation.is_empty() || !name.is_empty() {
         result.pop();
-        if paging {
-            if let Some(id) = last { result.push_str(&format!("\tnext=+{}:{}", id, binding)); }
+        if let Some(page) = cursor {
+            if let Some(id) = last { result.push_str(&page.continuation(id)); }
         }
         if !generation.is_empty() { result.push_str(&format!("\tgeneration={}", generation)); }
         if !name.is_empty() { result.push_str(&format!("\tstatement={}", name)); }
