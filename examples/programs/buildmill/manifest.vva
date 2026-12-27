@@ -1,6 +1,7 @@
 use crate::error::{Fault, Syntax, fault};
 
 pub struct Target {
+    pub budget: usize,
     pub line: usize,
     pub name: String,
     pub output: String,
@@ -64,11 +65,16 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
     if !component(name) || !component(output) {
         return Err(syntax("component", line));
     }
-    let kind = match words.next() {
-        Some("copy") => 1u8,
-        Some("join") => 2u8,
-        Some("archive") => 3u8,
-        Some("expand") => 4u8,
+    let recipe = words.next().ok_or(syntax("recipe", line))?;
+    let (name_kind, budget) = match recipe.strip_suffix(".once") {
+        Some(base) => (base, 1usize),
+        None => (recipe, 2usize),
+    };
+    let kind = match name_kind {
+        "copy" => 1u8,
+        "join" => 2u8,
+        "archive" => 3u8,
+        "expand" => 4u8,
         _ => return Err(syntax("recipe", line)),
     };
     let raw = words.next().ok_or(syntax("option", line))?;
@@ -103,6 +109,7 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
         return Err(syntax("arity", line));
     }
     Ok(Target {
+        budget,
         line, name: name.to_string(), output: output.to_string(),
         kind, separator, inputs, prerequisites,
     })

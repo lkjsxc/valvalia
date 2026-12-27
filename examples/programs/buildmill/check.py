@@ -64,7 +64,7 @@ def clean(manifest, files):
     targets = {}
     for row in rows:
         name, output, recipe, option, *inputs = row.split()
-        targets[name] = (output, recipe, option, inputs)
+        targets[name] = (output, recipe.removesuffix(".once"), option, inputs)
     needed = set()
 
     def visit(name):
@@ -851,6 +851,48 @@ class Suite:
         actual = command("run", ir, "--engine", self.engine, "--grant", "input", "--grant", "out", data=masks)
         assert actual.decode().splitlines() == expected, (actual, expected)
         self.passed()
+
+    def retry(self):
+        dest = self.root / "retry"
+        dest.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, dest)
+        shutil.copy(HERE / "fixtures/probe.vva", dest)
+        (dest / "worker.vva").write_text(
+            "mod encoding; mod error; mod frame; mod packet; mod recipe; mod probe;\n"
+            "pub fn main(channel: Channel) -> i64 { probe::main(channel) }\n")
+        parent = dest / "parent.vva"
+        parent.write_text(parent.read_text().replace("        build::report(&mut out, result);",
+            '        let (sent, completed) = engine.counts();\n'
+            '        out.write(format!("{} {}\\n", sent, completed).as_bytes());\n'
+            '        build::report(&mut out, result);'))
+        ir = emit(parent, dest)
+        key = dest / "key"
+        with key.open("xb") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(os.urandom(32))
+        child = dest / "child"
+        command("build-child", dest / "worker.vva", "--no-store", "--image-key", key, "-o", child)
+        for failed in "ab":
+            for once in "ab":
+                self.reset()
+                rows = "build *\n"
+                for name in "ab":
+                    self.put(name, b"Yes" if name == failed else b"done")
+                    recipe = "copy.once" if name == once else "copy"
+                    rows += f"{name} {name} {recipe} - {name}\n"
+                result = command("run", ir, "--engine", self.engine, "--grant", f"src={self.src}",
+                                 "--grant", f"work={self.work}", "--grant", "input", "--grant", "out",
+                                 "--grant", "clock", "--grant", f"image={child}", "--image-key", key,
+                                 "--grant", "threads=2", data=rows.encode())
+                if once == failed:
+                    assert result == b"2 1\nerror early-exit 1\n", result
+                    assert snapshot(self.work) == {"writer": b""}
+                else:
+                    assert result == b"3 2\nrun a cold\nrun b cold\ngeneration 1\n", result
+                    assert snapshot(self.active("files")) == clean(rows, snapshot(self.src))[1]
+                self.passed()
+        self.reset()
 
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
@@ -1714,6 +1756,7 @@ LEGACY = {
     24: dict(checkpoint=7), 25: dict(audit=4, crossing=2),
     27: dict(interrupted=8), 28: dict(generated=6), 29: dict(streams=4),
     30: dict(turns=3),
+    31: dict(retry=4),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

@@ -476,3 +476,11 @@ beside rotation.vva, and verifies byte equality. Its input is up to 32
 raw masks. The peer checks the rotating grants and advances its cursor.
 Reproduce with `python3 -B examples/programs/buildmill/check.py native --stage 30`
 or substitute interpreter. The pinned commit must be available locally.
+
+## Per-recipe retries
+
+Append .once to a recipe name to limit it to one send. The default budget
+is two. Each dispatched recipe stores a closure over its budget. The worker
+parent consults that closure on transport loss after draining both replies.
+A preview alone never installs an output. Retry policy does not affect
+output bytes or cache identity.

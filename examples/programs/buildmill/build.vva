@@ -1,7 +1,7 @@
 use crate::{cache, record, explain};
 use crate::error::{Fault, fault};
 use crate::graph::{Node, plan};
-use crate::local::{Executor, Local};
+use crate::local::{Executor, job};
 use crate::publication::{Artifact, publish, selected};
 use crate::source::{Snapshot, snapshot};
 use crate::manifest;
@@ -73,7 +73,7 @@ fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapsh
     } else {
         (collect(node, src, sources, staged)?, Vec::new(), Vec::new())
     };
-    let job = Local { spec: node.spec, parts: &parts };
+    let job = job(node.spec, &parts);
     let key = record::key(&job, dependencies);
     let mut cause = String::new();
     let cached = match cache::lookup(work, current, node.spec, &key) {
@@ -132,14 +132,14 @@ pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
         let id = graph.order[index];
         let node = &graph.nodes[id];
         let left = prepare(id, node, src, &mut sources, work, current, &staged, &mut trace)?;
-        let first = Local { spec: node.spec, parts: &left.parts };
+        let first = job(node.spec, &left.parts);
         index += 1;
         if index < graph.order.len() {
             let next = graph.order[index];
             let other = &graph.nodes[next];
             if !other.depends(id) {
                 let right = prepare(next, other, src, &mut sources, work, current, &staged, &mut trace)?;
-                let second = Local { spec: other.spec, parts: &right.parts };
+                let second = job(other.spec, &right.parts);
                 let (a, b) = if left.cached.is_none() && right.cached.is_none() {
                     engine.pair(&first, &second)?
                 } else {

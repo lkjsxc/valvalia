@@ -168,7 +168,7 @@ impl Executor for Remote {
     fn run(&mut self, job: &Local) -> Result<Vec<u8>, Fault> {
         if self.first.lost { return self.second.single(&mut self.clock, job, 1); }
         match self.first.single(&mut self.clock, job, 1) {
-            Err(problem) if lost(&problem) && !self.second.lost => {
+            Err(problem) if lost(&problem) && !self.second.lost && (job.retry)(1) => {
                 self.first.abort();
                 self.second.single(&mut self.clock, job, 2)
             }
@@ -203,12 +203,12 @@ impl Executor for Remote {
                 }
                 Ok((x, y))
             }
-            (Err(problem), Ok(y)) if lost(&problem) => {
+            (Err(problem), Ok(y)) if lost(&problem) && (first.retry)(1) => {
                 verify::check(second, &y)?;
                 self.first.abort();
                 Ok((self.second.single(&mut self.clock, first, 2)?, y))
             }
-            (Ok(x), Err(problem)) if lost(&problem) => {
+            (Ok(x), Err(problem)) if lost(&problem) && (second.retry)(1) => {
                 verify::check(first, &x)?;
                 self.second.abort();
                 Ok((x, self.first.single(&mut self.clock, second, 2)?))

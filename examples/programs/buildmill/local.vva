@@ -2,7 +2,16 @@ use crate::manifest::Target;
 use crate::recipe::{Inputs, evaluate};
 use crate::error::Fault;
 
+fn retry(budget: usize) -> impl Fn(usize) -> bool {
+    move |sent: usize| sent < budget
+}
+
+pub fn job<'a>(spec: &'a Target, parts: &'a [Vec<u8>]) -> Local<'a> {
+    Local { spec, parts, retry: Box::new(retry(spec.budget)) }
+}
+
 pub struct Local<'a> {
+    pub retry: Box<dyn Fn(usize) -> bool>,
     pub spec: &'a Target,
     pub parts: &'a [Vec<u8>],
 }
