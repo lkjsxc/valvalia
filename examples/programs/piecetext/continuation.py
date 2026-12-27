@@ -467,3 +467,39 @@ def recover_move(suite, tree):
                       ["ok 2", new_state, "err accept version 2", "ok 0", "ok 0",
                        *["ok " + encoded(text.encode()) for text in OLD.values()]])
         print("two SIGKILL cuts, modeled loss before and after rename, single replay and undo")
+
+
+def move_budget(suite, tree):
+    import json
+    for count in (32, 33):
+        with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+            root = Path(folder)
+            src, dest = root / "src", root / "dest"
+            src.mkdir()
+            dest.mkdir()
+            f = Family(tree, {"a": "A\nB\n"*32, "b": "A\nB\n"*count})
+            for i, name in enumerate(f.files, 1):
+                (src / name).write_text(f.files[name])
+                f.open(name)
+                doc = f.docs[i]
+                doc.batch([(0, len(doc.text), doc.text.replace("A", "Y"))])
+                f.update(i)
+                doc.travel()
+                f.update(i)
+            if count == 33:
+                f.check("moveoffer " + REVIEW, "moveoffer ranges 65", True)
+                f.check("accept " + REVIEW, "accept ranges 65", True)
+            else:
+                f.check("moveoffer " + REVIEW, 2)
+                (dest / "changed").write_bytes(b"{}")
+                f.check("accept " + REVIEW.replace("review.json", "changed"), "accept offer 1", True)
+                for i, doc in f.docs.items():
+                    doc.batch([(j, j+2, "Y\n") for j in range(0, len(doc.text), 4)])
+                    f.version[i] += 1
+                f.check("accept " + REVIEW, 256)
+            suite.run(src, dest, script(f.commands), f.expected)
+            path = dest / "review.json"
+            assert path.exists() == (count == 32)
+            if path.exists():
+                rows = json.loads(path.read_bytes())["documentChanges"]
+                assert [len(r["edits"]) for r in rows[1:]] == [32, 32]

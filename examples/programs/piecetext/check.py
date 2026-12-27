@@ -694,6 +694,7 @@ CASES = [
     "continuation.contracts",
     "continuation.rename",
     "continuation.recover_move",
+    "continuation.move_budget",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 
@@ -710,6 +711,9 @@ def account(expected, done):
 
 
 def inventory():
+    # Freeze the inherited and continuation inventory independently of selection.
+    assert hashlib.sha256("\n".join(CASES[:40]).encode()).hexdigest() == (
+        "a84d1bfb3122903fd5c5e6403e01c5b628234658d7d81101834cde2f12f84c61")
     full = selected(None, len(CASES))
     assert len(full) == len(set(full)) and set(SAMPLE) <= set(full)
     prior = []

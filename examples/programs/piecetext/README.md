@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 39
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 39
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 40
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 40
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -587,3 +587,25 @@ is renamed. On reopen, retry acceptance only on the old generation. A
 second acceptance on the new generation fails its version check. The
 separate loss model allows either generation after rename until directory
 sync. The publication assumptions under Checked generations apply here.
+
+Rename offers and acceptance share a total limit of 64 hunks. Each
+document contributes separately, even if two head numbers match.
+Checkpoint 40 covers 64 and 65 hunks and a changed offer file.
+
+### Reproduce the interrupted review
+
+From the repository root with the compiler path set, run
+
+```sh
+p=examples/programs/piecetext
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --stage 39
+done
+```
+
+The fixture opens two UTF-8 files, prepares alternate revisions, undoes
+both and exports `moveoffer review.json moved.txt 1 2 1 2 2 1`. It saves
+the old workspace, runs `accept review.json moved.txt 1 2 1 2 2 1` and
+interrupts the next checkpoint at each barrier in a private directory.
+Both retries reopen, compare names, versions, history and bytes, then
+check that each document can undo its edit.
