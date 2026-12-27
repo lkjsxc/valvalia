@@ -6,7 +6,7 @@ mod compiler;
 mod heap;
 mod vm;
 
-fn interpret(source: String, stress: bool, clock: &mut Clock) -> (u8, String, String) {
+fn interpret(source: &[u8], stress: bool, clock: &mut Clock) -> (u8, String, String) {
     match compiler::compile(source) {
         Ok(program) => {
             let (out, err) = vm::run(program, stress, clock);
@@ -29,13 +29,18 @@ pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout, mut errors: 
         return;
     }
     let bytes = input.read_to_end().unwrap();
-    let source = String::from_utf8(bytes).unwrap();
+    if std::str::from_utf8(&bytes).is_err() {
+        errors.write(b"clox: input must be UTF-8.\n");
+        status.set_status(65);
+        return;
+    }
+    let source = bytes.as_slice();
     // Test driver: one fresh compiler and VM per NUL-terminated source.
     if batch {
         let mut start = 0usize;
         for i in 0..source.len() {
-            if source.as_bytes()[i] == 0 {
-                let script = String::from(&source[start..i]);
+            if source[i] == 0 {
+                let script = &source[start..i];
                 let (code, stdout, stderr) = interpret(script, stress, &mut clock);
                 out.write(&[code]);
                 out.write(stdout.as_bytes());

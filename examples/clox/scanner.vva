@@ -1,4 +1,4 @@
-//! Tokens point into a single owned source. A string token ends on its closing line.
+//! Tokens point into one shared byte slice. A string token ends on its closing line.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum T {
     Left, Right, Open, Close, Comma, Dot, Minus, Plus, Semi, Slash, Star,
@@ -15,8 +15,8 @@ pub struct Token {
     end: usize,
 }
 
-pub struct Scanner {
-    source: String,
+pub struct Scanner<'a> {
+    source: &'a [u8],
     at: usize,
     line: usize,
 }
@@ -34,12 +34,12 @@ fn keyword(word: &str) -> T {
 
 fn alpha(c: u8) -> bool { c.is_ascii_alphabetic() || c == b'_' }
 
-impl Scanner {
-    pub fn new(source: String) -> Scanner { Scanner { source, at: 0, line: 1 } }
-    pub fn text(&self, token: Token) -> &str { &self.source[token.start..token.end] }
+impl<'a> Scanner<'a> {
+    pub fn new(source: &'a [u8]) -> Scanner<'a> { Scanner { source, at: 0, line: 1 } }
+    pub fn text(&self, token: Token) -> &str { std::str::from_utf8(&self.source[token.start..token.end]).unwrap() }
     fn peek(&self, offset: usize) -> u8 {
         let pos = self.at + offset;
-        if pos < self.source.len() { self.source.as_bytes()[pos] } else { 0 }
+        if pos < self.source.len() { self.source[pos] } else { 0 }
     }
     fn step(&mut self) -> u8 {
         let c = self.peek(0);
@@ -55,7 +55,7 @@ impl Scanner {
         let c = self.step();
         if alpha(c) {
             while alpha(self.peek(0)) || self.peek(0).is_ascii_digit() { self.step(); }
-            return keyword(&self.source[start..self.at]);
+            return keyword(std::str::from_utf8(&self.source[start..self.at]).unwrap());
         }
         if c.is_ascii_digit() {
             while self.peek(0).is_ascii_digit() { self.step(); }

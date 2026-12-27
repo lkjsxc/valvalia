@@ -38,8 +38,8 @@ struct Scope {
     captures: Vec<Capture>,
 }
 
-struct Parser {
-    scanner: Scanner,
+struct Parser<'a> {
+    scanner: Scanner<'a>,
     current: Token,
     previous: Token,
     errors: String,
@@ -55,7 +55,7 @@ const SUPER: usize = 2;
 pub const INIT: usize = 3;
 pub const CLOCK: usize = 4;
 
-pub fn compile(source: String) -> Result<Program, String> {
+pub fn compile(source: &[u8]) -> Result<Program, String> {
     let mut scanner = Scanner::new(source);
     let first = scanner.next();
     let mut p = Parser {
@@ -82,7 +82,7 @@ fn precedence(tag: T) -> usize {
     }
 }
 
-impl Parser {
+impl<'a> Parser<'a> {
     fn error_at(&mut self, token: Token, message: &str) {
         if self.recovering { return; }
         self.recovering = true;

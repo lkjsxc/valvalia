@@ -131,7 +131,12 @@ def compare(compiler, tmp, cases, expected):
         for flags in ([], ["--stress-gc"]):
             if engine == "interpreter":
                 # Amortize IR checking. Also exercise real process exits for each status.
-                batch([*command, *flags], cases, expected)
+                # Run the long jump-limit case separately to expose progress.
+                large = "limit/loop_too_large.lox"
+                small = {name: data for name, data in cases.items() if name != large}
+                batch([*command, *flags], small, expected)
+                print(engine, flags, len(small), "matches, checking", large, flush=True)
+                batch([*command, *flags], {large: cases[large]}, expected)
                 singles = (TWIN, "limit/too_many_constants.lox", "limit/stack_overflow.lox")
             else:
                 singles = cases
