@@ -1,0 +1,140 @@
+// Workers retain owned rows and winner coordinates. Formatting and
+// publication stay on the caller's side of the join.
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::lines::{self, Line};
+use crate::rules::{self, Plan, Rule};
+use crate::snapshot::{self, Snapshot, Source};
+use crate::stride::{self, Event};
+use crate::winners::{self, Memory, Range};
+
+struct Row {
+    line: Line,
+    hits: Vec<Range>,
+}
+
+struct Exhausted {
+    file: usize,
+}
+
+impl From<Exhausted> for Fault {
+    fn from(error: Exhausted) -> Self {
+        fault("work-file", error.file)
+    }
+}
+
+fn candidates(
+    line: &Line, rules: &[Rule], left: &mut usize, index: usize,
+) -> Result<Vec<Range>, Exhausted> {
+    let mut lists = Vec::new();
+    let window = crate::windows::Flat { bytes: &line.text };
+    for i in 0..rules.len() {
+        let machine = &rules[i].machine;
+        let mut runner = stride::begin(machine);
+        let mut spans = Vec::new();
+        loop {
+            match runner.advance(machine, &window, left) {
+                Event::Hit(a, b) => spans.push(Range {
+                    id: i + 1, start: line.base + a, end: line.base + b,
+                }),
+                Event::Done => break,
+                Event::Pause => return Err(Exhausted { file: index }),
+            }
+        }
+        lists.push(Memory { spans });
+    }
+    Ok(winners::choose(&lists))
+}
+
+#[authority()]
+fn scan(file: &Source, index: usize, rules: &[Rule], mut left: usize) -> Result<Vec<Row>, Fault> {
+    if file.bytes.len() > crate::piece::DOCUMENT {
+        return Err(fault("bytes", crate::piece::DOCUMENT));
+    }
+    let mut input = crate::slices::cursor(&file.bytes);
+    let mut reader = lines::begin();
+    let mut rows = Vec::new();
+    while let Some(line) = reader.read(&mut input)? {
+        let hits = candidates(&line, rules, &mut left, index)?;
+        if !hits.is_empty() {
+            rows.push(Row { line, hits });
+        }
+    }
+    Ok(rows)
+}
+
+pub struct Packet {
+    pub script: Vec<u8>,
+    pub winners: Vec<Range>,
+}
+
+fn render(file: &Source, rows: &[Row], plan: &Plan) -> Result<Packet, Fault> {
+    let mut batch = crate::piece::empty();
+    let mut winners = Vec::new();
+    let name = crate::bundle::basename(&file.name)?;
+    for row in rows {
+        for hit in &row.hits {
+            let replacement = crate::many::render(plan, &row.line, *hit);
+            batch.add(&file.bytes, *hit, &replacement)?;
+            winners.push(*hit);
+        }
+    }
+    let script = batch.finish(file, name)?;
+    Ok(Packet { script, winners })
+}
+
+fn add(packets: &mut Vec<Packet>, total: &mut usize, packet: Packet) -> Result<(), Fault> {
+    *total += packet.script.len();
+    if *total > 2097152 {
+        return Err(fault("bundle", 2097152));
+    }
+    packets.push(packet);
+    Ok(())
+}
+
+pub fn prepare(held: &Snapshot, plan: &Plan, work: usize, paired: bool) -> Result<Vec<Packet>, Fault> {
+    let files = &held.files;
+    let rules = &plan.rules;
+    let mut packets = Vec::new();
+    let mut total = 0;
+    let mut i = 0;
+    while i < files.len() {
+        if paired && i + 1 < files.len() {
+            let (left, right) = par {
+                scan(&files[i], i + 1, rules, work),
+                scan(&files[i + 1], i + 2, rules, work)
+            };
+            add(&mut packets, &mut total, render(&files[i], &left?, plan)?)?;
+            add(&mut packets, &mut total, render(&files[i + 1], &right?, plan)?)?;
+            i += 2;
+        } else {
+            let rows = scan(&files[i], i + 1, rules, work)?;
+            add(&mut packets, &mut total, render(&files[i], &rows, plan)?)?;
+            i += 1;
+        }
+    }
+    Ok(packets)
+}
+
+pub fn publish(held: &Snapshot, packets: &[Packet], out: &mut Stdout) {
+    for i in 0..packets.len() {
+        crate::header(out, &held.files[i]);
+        for hit in &packets[i].winners {
+            out.write(format!("W:{}:{}:{}\n", hit.id, hit.start, hit.end).as_bytes());
+        }
+        out.write(format!("B:{}\n", packets[i].script.len()).as_bytes());
+        out.write(&packets[i].script);
+    }
+}
+
+pub fn run<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, paired: bool,
+) -> Result<(), Fault> {
+    let work = crate::ticket::number(src)?;
+    let filter = crate::paths::read(src)?;
+    let plan = rules::read(src, true)?;
+    let held = snapshot::hold(root, &filter)?;
+    let packets = prepare(&held, &plan, work, paired)?;
+    publish(&held, &packets, out);
+    Ok(())
+}

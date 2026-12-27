@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 18
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 19
 done
 ```
 
@@ -444,3 +444,15 @@ one F header, then I:id and tree search records for each enabled ID in
 declaration order. The tree byte quota covers even disabled files here.
 The ticket operation uses one shared filter and binds its original bytes,
 including changes leaving the same selected names.
+
+## File pairs
+
+The directory modes `pairs` and `serial` take a decimal forward transition
+budget per file, then the fields of filter. Both use the work scanner
+without a cache and ordinary LF line chunks. Each sorted path gets an F
+header, W:id:start:end per winning edit, then B, a colon and a script blob.
+No records are published until every script passes the bundle limits.
+E:work-file:index names the first exhausted file, starting at 1. Each
+worker owns its rows and returns them at the join. Only the parent calls
+the format closures. No channel or independently scheduled service
+participates. Widths 1 and 2 exercise scheduling permission only.

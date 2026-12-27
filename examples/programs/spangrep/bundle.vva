@@ -17,7 +17,7 @@ struct Failure {
     error: Fault,
 }
 
-fn basename(path: &[u8]) -> Result<&[u8], Fault> {
+pub fn basename(path: &[u8]) -> Result<&[u8], Fault> {
     let mut start = 0;
     for i in 0..path.len() {
         if path[i] == b'/' {

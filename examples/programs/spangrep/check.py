@@ -1041,10 +1041,41 @@ def policy_checks(ir, engine):
             compare("policy identity", forest(ir, engine, work, data), b"E:stale:1\n")
 
 
+def paired_answer(files, rules):
+    out = []
+    for name, data in sorted(files.items()):
+        out.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        hits = [(a, b, i, hit) for i, (_, pattern, _) in enumerate(rules, 1)
+                for _, a, b, hit in grep(pattern, data)[0]]
+        for a, b, i, _ in merge(hits):
+            out.append(b"W:%d:%d:%d\n" % (i, a, b))
+        script, _, _ = piece_answer(data, rules, Path(name).name)
+        out.append(b"B:" + blob(script))
+    return b"".join(out)
+
+
+def file_pairs(ir, engine):
+    files = {"a/x": b"ac ab ab", "a-": b"a:23 ab\n", "z": b"no"}
+    rules = TIE + [(b"key", b"([a-z]+):([0-9]+)", rb"\2<\1>")]
+    only = [(b"one", b"a", b"long")]
+    boundary = {"a": b"a", "b": b"a\n" + b"x"*20 + b"a"}
+    for inputs, patterns, work, wanted in [
+            (files, rules, 4096, paired_answer(files, rules)),
+            (boundary, only, 22, paired_answer(boundary, only)),
+            (boundary, only, 21, b"E:work-file:2\n"),
+            (boundary, only, 0, b"E:work-file:1\n")]:
+        with tempfile.TemporaryDirectory(dir=BUILD) as root:
+            populate(Path(root), inputs)
+            request = b"%d\n" % work + spec_for(patterns)
+            for mode, width in [(b"serial", 1), (b"pairs", 1), (b"pairs", 2)]:
+                actual = forest(ir, engine, root, mode + b"\n" + request, width)
+                compare((mode, width, work), actual, wanted)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 19))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 20))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1087,6 +1118,8 @@ def main():
         additions.append(merged_context)
     if args.through >= 18:
         additions.append(policy_checks)
+    if args.through >= 19:
+        additions.append(file_pairs)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
