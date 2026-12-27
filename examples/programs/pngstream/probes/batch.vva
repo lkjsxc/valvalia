@@ -1,0 +1,23 @@
+use crate::ready::{Ready, ReadyQueue};
+
+pub struct Late { pub id: usize }
+struct Invalid { id: usize }
+impl From<Invalid> for Late {
+    fn from(error: Invalid) -> Self { Late { id: error.id } }
+}
+
+fn valid(id: usize) -> Result<usize, Invalid> {
+    if id > 7 { return Err(Invalid { id }); }
+    Ok(id)
+}
+
+fn check(id: usize) -> Result<usize, Late> { Ok(valid(id)?) }
+
+pub fn tickets<T: Ready>(queue: &ReadyQueue<T>, mask: usize, width: usize) -> Vec<T::Ticket> {
+    queue.grant(mask, width).0
+}
+
+pub fn rows<T: Ready<Ticket = usize>>(queue: &ReadyQueue<T>, mask: usize, width: usize)
+    -> impl Iterator<Item = Result<usize, Late>> {
+    tickets(queue, mask, width).into_iter().map(|id| check(id))
+}

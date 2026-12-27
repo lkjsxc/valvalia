@@ -1,7 +1,7 @@
 //! All multibyte channels stay in network order. Reduce transparency keys
 //! to the source sample width only after validating every high byte.
 use crate::chunks::Index;
-use crate::error::{fail, Error};
+use crate::error::Error;
 use crate::order::ALPHA;
 use crate::raw::Layout;
 
@@ -10,19 +10,7 @@ pub fn key(index: &Index, source: Layout) -> Result<Vec<u8>, Error> {
         return Ok(Vec::new());
     }
     let bytes = index.join(ALPHA);
-    if source.depth == 16 {
-        return Ok(bytes);
-    }
-    let mut key = Vec::new();
-    for i in 0..bytes.len() / 2 {
-        let at = 2 * i;
-        let sample = u16::from_be_bytes([bytes[at], bytes[at + 1]]);
-        if sample >= 1u16 << source.depth {
-            return Err(fail("trns.range", index.offset(b"tRNS").unwrap() + 8 + at));
-        }
-        key.push(sample as u8);
-    }
-    Ok(key)
+    crate::raw::key(source, bytes, index.offset(b"tRNS").unwrap_or(0) + 8)
 }
 
 pub fn target(source: Layout, keyed: bool) -> Result<Layout, Error> {

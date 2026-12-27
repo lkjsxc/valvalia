@@ -2221,6 +2221,429 @@ def cleanup_sync(run):
         yield "retry"
 
 
+def key_image(channels, depth):
+    unit = max(1, depth // 8)
+    low = {2: 1, 8: 91, 16: 0x1234}[depth]
+    key = tuple(low + i for i in range(channels))
+    other = (*key[:-1], key[-1] + 1)
+    colors = [other, key, key, other, key, other, other, key, other]
+    pixels = [b"".join(n.to_bytes(unit, "big") for n in color) for color in colors]
+    rows, _ = adam_rows(3, 3, depth, channels, pixels)
+    trns = chunk(b"tRNS", struct.pack(">" + "H"*channels, *key))
+    png = source(3, 3, channels-1, depth, rows, trns, 1, True)
+    expected = bytearray()
+    for i in (1, 2, 4, 5):
+        expected.extend(pixels[i] if depth >= 8 else bytes([colors[i][0]*85]))
+        expected.extend((b"\0" if colors[i] == key else b"\xff") * unit)
+    return png, bytes(expected)
+
+
+def live_keys(run):
+    read = Runner(run.engine, entry="stream.vva")
+    crop = ["crop", 1, 0, 2, 2]
+    with stage_fixture(run) as (cmd, work):
+        for count, depth in [(1, 2), (1, 8), (1, 16), (3, 8), (3, 16)]:
+            png, expected = key_image(count, depth)
+            assert read(png, *crop, 1) == expected
+            result = staged(cmd, [5, 256, 256, *crop], png)
+            header, body, rows = stream_bytes(result)
+            assert header == struct.pack(">IIBBBBB", 2, 2, max(8, depth), count+3, 0, 0, 0)
+            pitch = len(expected)//2
+            assert rows == b"\0"+expected[:pitch]+b"\0"+expected[pitch:]
+            assert body == stored(rows) and not list(work.iterdir())
+            with Image.open(io.BytesIO(result)) as image:
+                high = expected[::2] if depth == 16 else expected
+                rgba = high if count == 3 else b"".join(
+                    bytes([v, v, v, a]) for v, a in zip(high[::2], high[1::2]))
+                assert image.convert("RGBA").tobytes() == rgba
+            yield ("gray" if count == 1 else "rgb") + str(depth)
+
+
+def retry_exports(run):
+    args = ["export", "a", 4, 256, 256, "crop", 0, 0, 1, 1]
+    with stage_fixture(run) as (cmd, work):
+        keyed, _ = key_image(1, 2)
+        rgb, _ = key_image(3, 16)
+        for label, png, why in [
+                ("gray", source(1, 1, 0, 2, b"\0\0", chunk(b"tRNS", b"\0\4")), "trns.range 41"),
+                ("rgb", source(1, 1, 2, 8, bytes(4), chunk(b"tRNS", bytes(4)+b"\1\0")), "trns.range 45"),
+                ("packed", keyed, "packed.format 24"),
+                ("trailer", rgb[:-1]+bytes([rgb[-1]^1]), f"chunk.crc {len(rgb)-4}")]:
+            staged(cmd, args[:5]+["packed"]+args[6:] if label == "packed" else args, png, why)
+            assert not list(work.iterdir())
+            yield label
+
+        values = [i % 3 for i in range(15)]
+        png = indexed_input(5, 3, values)
+        def check(data, box):
+            assert [t for _, t, _ in unpack(data)] == [b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"]
+            with Image.open(io.BytesIO(png)) as src, Image.open(io.BytesIO(data)) as dest:
+                crop = src.crop(box)
+                assert dest.mode == "P" and dest.size == crop.size
+                assert dest.tobytes() == crop.tobytes()
+                assert dest.convert("RGBA").tobytes() == crop.convert("RGBA").tobytes()
+        first = work/"image.png"
+        staged(cmd, [*args[:5], "indices", 0, 0, 1, 1], png)
+        original, inode = first.read_bytes(), first.stat().st_ino
+        check(original, (0, 0, 1, 1))
+        yield "first"
+        anchor = 'if let Err(errno) = root.rename_new(name, "image.png")'
+        barrier = ('root.create_private(&format!("{}.ready", name)).unwrap();\n'
+                   '    root.open_regular("gate").unwrap().lock_wait().unwrap();\n    ')
+        selection = ["indices", "2", "1", "3", "2"]
+        with stage_fixture(run, ("spool.vva", anchor, barrier+anchor)) as (paused, other):
+            export_barrier(paused, other, [("b", png)], True, selection)
+            pending = (other/"b.part").read_bytes()
+            assert not (other/"image.png").exists()
+            check(pending, (2, 1, 5, 3))
+            yield "interrupted"
+            with stage_fixture(run) as (retry, new):
+                request = ["export", "b", 5, len(pending), len(pending), *selection]
+                staged(retry, request, png[:-1]+bytes([png[-1]^1]), f"chunk.crc {len(png)-4}")
+                assert not list(new.iterdir())
+                yield "corrupt"
+                staged(retry, request, png)
+                assert (new/"image.png").read_bytes() == pending
+                assert first.read_bytes() == original and first.stat().st_ino == inode
+                assert (other/"b.part").read_bytes() == pending
+                yield "retry"
+
+
+PROBES = HERE / "probes"
+
+
+def probe(run, entry, edits=(), refusal=None, grants=(), extra=()):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in (*PROBES.glob("*.vva"), *extra):
+            (root/path.name).write_bytes(path.read_bytes())
+        for filename, old, new in edits:
+            path = root/filename
+            text = path.read_text()
+            assert text.count(old) == 1, old
+            path.write_text(text.replace(old, new))
+        cmd = [run.compiler, "run", root/entry, "--engine", run.engine]
+        for grant in grants:
+            cmd.extend(["--grant", grant])
+        result = subprocess.run(cmd, timeout=55, capture_output=True)
+        if refusal:
+            first = result.stderr.decode().splitlines()[0]
+            print(first, flush=True)
+            assert result.returncode == 1 and refusal in first, result
+        else:
+            assert (result.returncode, result.stderr) == (0, b""), result
+        return result.stdout
+
+
+def ranges(run):
+    name = "ranges.vva"
+    probe(run, name)
+    yield "loop"
+    body = (PROBES/name).read_text().split(" {\n", 1)[1].split("\n}", 1)[0]
+    nested = """    plan.iter().map(|pass| {
+        pass.starts.iter().map(|i| &data[*i..*i + pass.pitch]).collect::<Vec<&[u8]>>()
+    }).collect()"""
+    probe(run, name, [(name, body, nested)], "E_BORROW returned view differs")
+    yield "nested"
+    probe(run, name, [(name, ".collect()", ".collect::<Vec<&'a [u8]>>()")],
+          "E_UNSUPPORTED explicit named-region")
+    yield "named"
+    probe(run, name, [(name, "select(&data, &plan)", "let local = data; select(&local, &plan)")],
+          "E_BORROW local conflicts with shared borrow")
+    yield "escape"
+
+
+def sealed_rows(run):
+    probe(run, "select.vva")
+    yield "concrete"
+    probe(run, "select.vva", [("select.vva", "let pick = move |i: usize| view::slice(data, i);",
+          "let pick: Box<dyn Fn(usize) -> Result<&'static [u8], usize>> = "
+          "Box::new(move |i: usize| view::slice(data, i));")], "E_UNSUPPORTED static lifetime constraint")
+    yield "erased"
+    probe(run, "select.vva", [("select.vva", "view::slice(data, i)", "Row::new(data, i)"),
+          ("select.vva", "selected,", "selected.bytes(),"),
+          ("select.vva", "empty.is_empty()", "empty.bytes().is_empty()")],
+          "E_SEAL only the defining unit")
+    yield "closure"
+    probe(run, "select.vva", [("view.vva",
+          "match Row::new(data, start) { Ok(row) => row, Err(_) => return None }",
+          "Row::new(data, start).ok()?")], "E_SEAL only the defining unit")
+    yield "ok"
+    probe(run, "select.vva", [("view.vva", "let row = match", "let forged = Row { bytes: data }; let row = match")],
+          "E_SEAL only the defining unit")
+    yield "construction"
+
+
+def row_loans(run):
+    name = "loans.vva"
+    probe(run, name)
+    yield "return"
+    probe(run, name, [(name, "return value;", "if sample != 0 { return value; }")])
+    yield "conditional"
+    probe(run, name, [(name, "let row =", "{ let row ="), (name, "seen += sample;", "seen += sample; }")])
+    yield "scope"
+    probe(run, name, [(name, "let sample =", "buffer[0] += 1; let sample =")],
+          "E_BORROW buffer[$] conflicts with shared borrow")
+    yield "conflict"
+
+
+QUEUE_PIN = "20d086003bf4949b6edcf3b27ef8cc86c07ad274"
+
+
+@contextmanager
+def ready_module():
+    import tarfile
+    path = "examples/programs/buildmill/ready.vva"
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        data = subprocess.check_output(["git", "archive", QUEUE_PIN, "LICENSE", "NOTICE",
+                                        "examples/programs/buildmill"])
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            for item in ["LICENSE", "NOTICE", path]:
+                blob = archive.extractfile(item).read()
+                assert blob == subprocess.check_output(["git", "show", QUEUE_PIN+":"+item])
+                dest = Path(temp)/Path(item).name
+                dest.write_bytes(blob)
+                assert dest.read_bytes() == blob
+        yield dest
+
+
+def scheduled(run):
+    expected = bytearray()
+    for mask in (0, 1, 5, 69, 127):
+        passes = {i for i in range(7) if mask & (1 << i)}
+        crops = [i for i, need in [(7, {0, 6}), (1, {0}), (3, {2}), (9, set())] if need <= passes]
+        bands = [i for i in (6, 0, 2) if i in passes]
+        for width in (0, 2, 4):
+            a, b = crops[:width], bands[:width]
+            expected.extend([len(crops)-len(a), len(bands)-len(b), len(a), len(b), *a, *b])
+    with ready_module() as ready:
+        assert probe(run, "schedule.vva", grants=["out"], extra=[ready]) == expected
+    yield "stable"
+
+
+def batches(run):
+    with ready_module() as ready:
+        data = probe(run, "resume.vva", grants=["out"], extra=[ready])
+        assert data == b"".join(bytes([3, 137, 5][:width]).ljust(4, b"\xff")
+                                for width in range(4)) + b"\x02"
+        yield "partial"
+        probe(run, "resume.vva", [("resume.vva", "Vec<u8>", "Vec<usize>")],
+              "E_TYPE type mismatch: expected u8, found usize", grants=["out"], extra=[ready])
+        yield "mismatch"
+
+
+def seam_answer():
+    data = [bytes(row) for row in [(1, 2, 3, 4, 5), (90, 2, 80, 3, 70),
+                                  (91, 3, 81, 4, 71), (0,)*5, (0,)*5]]
+    result = bytearray()
+    for y, row in enumerate(data):
+        prev = data[y-1] if y else bytes(5)
+        choices = [residuals(row, prev, 1, k) for k in range(3)]
+        result.extend(min(choices, key=lambda r: sum(min(v, 256-v) for v in r[1:])))
+    assert result[12] == 2 and result[24] == 0
+    return bytes(result), b"".join(data)
+
+
+def seam_pixels(rows):
+    return pillow(source(5, 5, 0, 8, rows), "L")
+
+
+def seams(run):
+    expected, pixels = seam_answer()
+    for width in (1, 2):
+        grants = ["out", "args", f"threads={width}"]
+        data = probe(run, "seam.vva", grants=grants)
+        assert data == expected*4
+        for offset in range(0, len(data), 30):
+            assert seam_pixels(data[offset:offset+30]) == pixels
+        if run.engine == "native" and width == 2:
+            with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+                exe = Path(tmp)/"bands"
+                subprocess.run([run.compiler, "build", PROBES/"seam.vva", "--no-store", "-o", exe,
+                                *[v for g in grants for v in ("--grant", g)]], check=True, timeout=60)
+                observe_tasks([exe], ["repeat"], b"", expected*4)
+        yield str(width)
+
+
+def seam_controls(run):
+    name = "seam.vva"
+    grants = ["out", "args", "threads=2"]
+    expected, pixels = seam_answer()
+    mutant = probe(run, name, [(name, "choice == 2 && y != 0", "choice == 2 && local != 0")],
+                   grants=grants)
+    wrong = seam_pixels(mutant[:30])
+    assert wrong[:10] == pixels[:10] and wrong[15:] == pixels[15:]
+    assert wrong[10:15] == bytes((181, 5, 161, 7, 141)) != pixels[10:15]
+    assert mutant[30:] == expected*3 and seam_pixels(mutant[-30:]) == pixels
+    yield "up"
+    probe(run, name, [(name, "cut, bottom", "cut, top")], "E_BORROW top.* conflicts with exclusive borrow", grants=grants)
+    yield "overlap"
+
+
+def measure_child(cmd, data=b""):
+    import signal
+    import time
+    with tempfile.TemporaryFile(dir=BUILD) as src, tempfile.TemporaryFile(dir=BUILD) as dest:
+        src.write(data)
+        src.seek(0)
+        def expired(*_):
+            raise TimeoutError(cmd)
+        before = time.perf_counter_ns()
+        with subprocess.Popen(cmd, stdin=src, stdout=dest) as child:
+            handler = signal.signal(signal.SIGALRM, expired)
+            try:
+                signal.alarm(120)
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                seconds = (time.perf_counter_ns()-before)/1e9
+                assert child.returncode == 0, cmd
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, handler)
+                if child.returncode is None:
+                    child.kill()
+                    child.wait()
+        dest.seek(0)
+        return dest.read(), seconds, usage.ru_maxrss
+
+
+def scale(run):
+    import random
+    rng = random.Random(29)
+    grants = [x for g in GRANTS for x in ("--grant", g)]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        ir = Path(tmp)/"live.vvair"
+        _, seconds, peak = measure_child([run.compiler, "ir", HERE/"stream.vva", "-o", ir])
+        print("stream IR", seconds, peak)
+        cmd = [run.compiler, "run", ir, "--engine", run.engine, *grants, "--"]
+        if run.engine == "native":
+            exe = Path(tmp)/"live"
+            _, seconds, peak = measure_child([run.compiler, "build", ir, "--no-store", "-o", exe, *grants])
+            print("stream ELF", seconds, peak)
+            cmd = [exe]
+        tile = bytes(rng.randrange(3) for _ in range(13*4))
+        before = chunk(b"PLTE", RGB)+chunk(b"tRNS", ALPHA)
+        palette = [RGB[3*i:3*i+3]+bytes([a]) for i, a in enumerate(ALPHA+b"\xff")]
+        for multiple in (1, 10):
+            indices = tile*multiple
+            h = multiple*4
+            samples = b"".join(pack_row(indices[x:x+13], 2) for x in range(0, len(indices), 13))
+            rows = force(samples, 4, 1, [0, 1, 2, 4]*multiple)
+            png = source(13, h, 3, 2, rows, before)
+            expected = b"".join(palette[i] for i in indices)
+            with Image.open(io.BytesIO(png)) as src:
+                assert src.tobytes() == indices and src.convert("RGBA").tobytes() == expected
+            print("scale", h, len(indices), len(png), len(rows), len(expected), expected.hex())
+            for trial in range(4):
+                actual, seconds, peak = measure_child(cmd, png)
+                assert actual == expected
+                print("run", h, trial, seconds, peak)
+            yield str(h)
+
+
+@contextmanager
+def timed_program(run, entry, grants, edit=None, plain=False):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in [*HERE.glob("*.vva"), PROBES/entry]:
+            (root/path.name).write_bytes(path.read_bytes())
+        if edit:
+            filename, old, new = edit
+            path = root/filename
+            text = path.read_text()
+            assert text.count(old) == 1
+            path.write_text(text.replace(old, new))
+        if plain:
+            path = root/entry
+            text = path.read_text()
+            assert text.count("clock.nanoseconds().unwrap()") == 5
+            path.write_text(text.replace("clock.nanoseconds().unwrap()", "0usize"))
+        flags = [v for g in grants for v in ("--grant", g)]
+        ir = root/"bench.vvair"
+        _, seconds, peak = measure_child([run.compiler, "ir", root/entry, "-o", ir])
+        print("build IR", entry, seconds, peak, flush=True)
+        if run.engine == "native":
+            exe = root/"bench"
+            _, seconds, peak = measure_child([run.compiler, "build", ir, "--no-store", "-o", exe, *flags])
+            print("build ELF", entry, seconds, peak, flush=True)
+            yield [exe]
+        else:
+            yield [run.compiler, "run", ir, "--engine", run.engine, *flags, "--"]
+
+
+def phase_case(cmd, w, h, noisy, count, variant):
+    import random
+    rng = random.Random(29)
+    values = bytes(rng.randrange(3) for _ in range(w*(h if noisy else 1)))
+    pixels = values if noisy else values*h
+    def lines(x0, width):
+        for p in "1234567":
+            for y in range(h):
+                line = [pixels[y*w+x0+x] for x in range(width) if TILE[y%8][x%8] == p]
+                if line:
+                    yield line
+    rows, _ = adam_rows(w, h, 2, 1, [bytes([v]) for v in pixels])
+    stream = zlib.compress(rows)
+    print("deflate first block", (stream[2] >> 1) & 3)
+    restored = b"".join(pack_row(line, 2)+b"\0" for line in lines(0, w))
+    crop = b"".join(b"\0"+pack_row(line+[0]*(-len(line)%4), 2) for line in lines(1, w-2))
+    answer = rows+restored+pixels+crop
+    data, seconds, peak = measure_child(cmd, bytes([w, h, count])+stream)
+    size = 32+len(answer)
+    assert len(data) == 6*size
+    times = []
+    for i in range(6):
+        assert data[i*size+32:(i+1)*size] == answer
+        times.append(struct.unpack_from("<4Q", data, i*size))
+    print("phases", variant, w, h, noisy, count, len(stream), len(rows), seconds, peak, times, flush=True)
+
+
+def profiles(run):
+    with timed_program(run, "phases.vva", ["input", "out", "clock"]) as cmd:
+        for noisy in (False, True):
+            phase_case(cmd, 13, 4, noisy, 3, "base")
+            if run.engine == "native":
+                phase_case(cmd, 13, 4, noisy, 200, "batch")
+            yield "noise" if noisy else "repeat"
+
+
+LITERAL_COUNTS = "[0usize, 0, 0, 0, 0, 0, 0, 24, 152, 112, 0, 0, 0, 0, 0, 0]"
+
+
+def histogram(run):
+    name = "histogram.vva"
+    for label, edit in [("counted", None), ("constant", (name, "count(&lengths)", LITERAL_COUNTS))]:
+        with timed_program(run, name, ["clock", "out"], edit) as cmd:
+            data, seconds, peak = measure_child(cmd)
+        samples = list(struct.iter_unpack("<17Q", data))
+        assert len(samples) == 6
+        lengths = [8]*144+[9]*112+[7]*24+[8]*8
+        for sample in samples:
+            assert list(sample[1:]) == [16*lengths.count(i) for i in range(16)]
+        print("histogram", label, seconds, peak, [s[0] for s in samples])
+        yield label
+
+
+def prediction(run):
+    # Dynamic blocks have at most 286 literal lengths. Only the fixed
+    # literal alphabet reaches 288. Leave every other table unchanged.
+    count = "for len in lengths { h.count[*len] += 1; }"
+    shortcut = ("if lengths.len() == 288 { h.count = "+LITERAL_COUNTS+"; } "
+                "else { "+count+" }")
+    for label, edit in [("original", None), ("shortcut", ("puff.vva", count, shortcut))]:
+        with timed_program(run, "phases.vva", ["input", "out", "clock"], edit) as cmd:
+            for w, h in [(13, 4), (19, 7), (13, 40)]:
+                for noisy in [False, True]:
+                    phase_case(cmd, w, h, noisy, 3, label)
+                    if run.engine == "native":
+                        phase_case(cmd, w, h, noisy, 200, label)
+        with timed_program(run, "phases.vva", ["input", "out", "clock"], edit, plain=True) as cmd:
+            for w, h in [(13, 4), (19, 7), (13, 40)]:
+                count = 200 if run.engine == "native" else 3
+                phase_case(cmd, w, h, False, count, label+"-plain")
+                yield f"{label}-{w}x{h}"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2269,7 +2692,19 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (race_recovery, 5),
           (slot_names, 3),
           (retained_gray, 4),
-          (cleanup_sync, 2)]
+          (cleanup_sync, 2),
+          (live_keys, 5),
+          (retry_exports, 8),
+          (ranges, 4),
+          (sealed_rows, 5),
+          (row_loans, 4),
+          (scheduled, 1),
+          (batches, 2),
+          (seams, 2),
+          (scale, 2),
+          (profiles, 2),
+          (histogram, 2),
+          (prediction, 6)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
@@ -2279,7 +2714,7 @@ CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
             (34, overlap_control, 1),
             (35, seal_control, 1),
             (36, clauses, 3),
-            (39, forged_slot, 1)]
+            (39, forged_slot, 1), (49, seam_controls, 2)]
 
 
 def selection(number, focused, controls_enabled):

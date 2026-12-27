@@ -1,0 +1,18 @@
+pub sealed struct Row<'a> { pub bytes: &'a [u8] }
+impl<'a> Row<'a> {
+    pub fn new(data: &'a [u8], start: usize) -> Result<Self, usize> {
+        if start > data.len() { return Err(start); }
+        Ok(Self { bytes: &data[start..] })
+    }
+    pub fn bytes(&self) -> &[u8] { self.bytes }
+}
+
+pub fn read(data: &[u8], start: usize) -> Option<usize> {
+    let row = match Row::new(data, start) { Ok(row) => row, Err(_) => return None };
+    Some(row.bytes().len())
+}
+
+pub fn slice(data: &[u8], start: usize) -> Result<&[u8], usize> {
+    if start > data.len() { return Err(start); }
+    Ok(&data[start..])
+}

@@ -86,10 +86,10 @@ cmp target/indices.rgba "$p/fixtures/samples.rgba"
 ## Live input
 
 [stream.vva](stream.vva) accepts ordinary and Adam7 grayscale,
-grayscale-alpha, RGB and RGBA images without tRNS. The default output
+grayscale-alpha, indexed, RGB and RGBA images. The default output
 is the whole image. Pass a maximum read size (1..4096, default 4096) or
 `crop X Y WIDTH HEIGHT [READ]` to output just
-a rectangle as raw bytes. Grayscale stays single-channel, scaled to 8 bits
+a rectangle as raw bytes. Unkeyed grayscale stays single-channel, scaled to 8 bits
 for depths 1/2/4. Channels at depth 16 retain network byte order. Input
 limits are 270,336 bytes, width 1..256, height 1..128. No thread grant.
 
@@ -260,15 +260,15 @@ listing escapes on a parse error.
 ## Verification
 
 From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
-3 and Pillow. Run sequentially. It caches emitted valvalia IR in
+3, Pillow and Linux. Run sequentially. It caches emitted valvalia IR in
 `target/pngstream` by compiler, entry path, source contents and grants. Each entry uses its
 documented grants. Repeated small repacks also use `threads=2`. This
-permits concurrency, and the checks compare results across widths. They
-do not measure overlap.
+permits concurrency. The repack checks compare results across widths.
+The filter checks also sample native tasks in a width-two child.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 41 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 41 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 53 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 53 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -330,7 +330,8 @@ decimal ceilings count retained rows (output height plus three work rows),
 encoded bytes and logical temporary file bytes. They exclude allocator
 overhead, encoded work buffers and filesystem block rounding. The default output
 uses ordinary rows, filter zero, stored blocks and at most 270,336 bytes.
-Packed gray expands to gray8. Other channels retain their input depth.
+Packed gray expands to gray8 or gray-alpha8 with a tRNS key. Indexed
+samples expand to RGBA8. Other channels retain their input depth.
 
 ~~~sh
 work=$(mktemp -d "$PWD/target/png-stage.XXXXXXXX")
@@ -493,3 +494,83 @@ cmp "$work/result" "$work/want"
 rm "$work/image.png" "$work/result" "$work/want"
 rmdir "$work"
 ~~~
+
+Stage 42 compares grayscale and truecolor tRNS keys before scaling or
+narrowing. Live and staged output adds an alpha channel (gray-alpha or
+RGBA), preserving hidden color and both bytes at depth 16. Packed gray
+expands to gray-alpha at depth 8. The packed output mode rejects a key
+with packed.format to avoid losing transparency. Reproduce the one-byte
+Adam7 reads and verify staged exports with the same compiler as above.
+
+~~~sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --stage 42 --controls
+~~~
+
+Stage 43 reports trns.range at the offending channel before staging.
+A bad final CRC still prevents publication after the last selected row.
+For two independent files run export twice on the same input with separate
+root grants, selections and budgets. A completed first export stays in
+place while the second is retried under a fresh root. The test kills the
+second process at the pre-rename barrier and compares the complete pending
+bytes to the retry. The abandoned private slot needs cleanup at the old
+root after its writer exits. This tests process interruption only.
+
+Stage 44 checks borrowed pass ranges, empty passes and padding after
+dropping the plan. The loop infers collect's type. The checker also
+tries the nested map, explicit named region and a dangling local owner
+in temporary source copies. The first two record compiler limitations.
+
+Stage 45 keeps a concrete selector, including empty and out-of-bounds
+suffixes. The sealed row crosses a module boundary. The checker compares
+matching with Result::ok and tries storing the selector as a dyn Fn.
+The same-module free function must also fail to construct a row directly.
+
+Stage 46 reuses the same row buffer on continuing loop paths. Both exits
+and the explicitly scoped variant check the second and third iterations.
+Moving a write before the last read must still conflict.
+
+Stage 47 archives Build Mill at 20d086003bf4949b6edcf3b27ef8cc86c07ad274
+from the local Git object store. The checker verifies ready.vva, LICENSE
+and NOTICE against that commit. The standalone adapter requests only out
+and runs two ticket types at five pass masks and three batch widths.
+It checks the complete admission order and every skipped count.
+
+Stage 48 resumes the lazy ticket adapter across four calls for each batch
+width. The error at the second ticket is converted with From and ?.
+The following item still arrives. A Band ticket cannot fill a Vec of usize.
+
+Stage 49 scores None, Sub and Up in two host-free arms under threads.run.
+The seam probe uses args, out and threads=1 or threads=2. It splits only
+the output. Width two also runs a repeated native child for task sampling.
+The mutation omits the preceding row only when writing an Up residual at
+the split. Pillow must reconstruct 181,5,161,7,141 there instead of
+91,3,81,4,71. The tied all-zero row still selects None and decodes exactly.
+
+Stage 50 repeats a seed-29 tile of four 13-pixel rows ten times. The
+2-bit indices, PLTE, partial tRNS, padding and filter cycle stay fixed.
+The driver records the complete RGBA answer, sizes, elapsed seconds and
+Linux wait4 peak KiB. Trial zero warms each size. The interpreter reads
+IR, the native route runs a fresh executable. Both include process
+startup and file I/O. IR and native builds have separate records.
+
+Stage 51 times inflate with Adler verification, row restoration, Adam7
+unpacking and scattering, and packing a crop excluding the outer columns.
+The phase probe takes input, out and clock. The driver supplies width,
+height, repetitions (one byte each) and a zlib stream, under 4096 bytes.
+It compares every phase output in six batches including warmup. The four
+little-endian u64 durations are nanoseconds. Only the native job also
+uses 200 iterations to reduce timer noise.
+
+Stage 52 isolates construction of the fixed literal code-length histogram
+in [puff.vva](puff.vva). Replace one count call with the sixteen fixed
+bin counts. The checker compares every bin across six batches of sixteen
+tables on both engines, with clock and out. The first batch warms up.
+
+Stage 53 compares the original inflater with a scratch variant using the
+fixed histogram for 288 literal lengths. Dynamic literal tables have at
+most 286. Compare both shapes from stage 51 with 19×7 and 13×40, checking
+every output. For repeated rows a second build removes all five clock
+reads. Its process time includes startup and output. Linux wait4 also
+counts pre-exec resident pages inherited from the test harness, so its
+peak is an upper bound on executable memory. These small shared-host
+measurements have no speed threshold.
