@@ -2325,6 +2325,42 @@ def restart_cost(_, engine):
             print("cost", label, i, total, ns, flush=True)
 
 
+def guide_variant(root):
+    # The timing entry supplies only Flat windows. Reuse the existing
+    # whole-record reverse pass after repeated failures on the same search.
+    entry = root/"phases.vva"
+    entry.write_text("mod future;\n"+entry.read_text())
+    file = root/"stride.vva"
+    source = file.read_text()
+    header = "        while self.start + m.facts.minimum <= text.len() {"
+    assert source.count(header) == 1
+    file.write_text(source.replace(header, """        let initial = *left;
+        let mut guide: Option<crate::future::Future> = None;
+        while self.start + m.facts.minimum <= text.len() {
+            if !self.ready && initial-*left > 2*text.len() {
+                if guide.is_none() && crate::future::required(m.facts.states, text.len()) <= crate::future::NORMAL {
+                    guide = Some(crate::future::build(m, text.part(0)));
+                }
+                if let Some(table) = &guide {
+                    if !table.possible(self.start, m.start) {
+                        self.start += 1;
+                        continue;
+                    }
+                }
+            }"""))
+
+
+def guided_profile(_, engine):
+    for label in ("guided", "original"):
+        root = phase_source("profile-"+label)
+        if label == "guided":
+            guide_variant(root)
+        cmd = timed_entry(root, label, "phases.vva", engine, ["input", "out", "clock"])
+        for factor, other in [(1, False), (1, True), (10, False), (10, True)]:
+            shape = "success" if other else "late"
+            phases(cmd, workload(factor, other), f"{label}-{shape}-{factor}", label == "guided")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2406,8 +2442,9 @@ EXTRA = {
     50: scale_records,
     51: phase_profile,
     52: restart_cost,
+    53: guided_profile,
 }
-STANDALONE = {52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
