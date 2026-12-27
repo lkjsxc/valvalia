@@ -7,6 +7,7 @@ MUTANTS = (
     "ignore-self-borrow", "move-out", "break-tie", "default-int", "default-float",
     "skip-nested", "ignore-bound", "ignore-second", "ignore-first", "skip-projection",
     "ignore-late", "late-first", "forget-result", "leak-rejected",
+    "no-box-deref", "commit-intersection", "default-unresolved",
 )
 
 
@@ -35,11 +36,21 @@ def choose(row, mutant="", delete=None):
     if row.grammar == "literal":
         return literal(*row.args, mutant, delete)
     if row.grammar == "leak":
-        nested, shift = row.args
-        # Neither u8 nor signed Neg admits u16. The first obligation
-        # cannot constrain the second call or the later shift.
-        leaked = mutant == "leak-rejected"
-        return (("4" if leaked else "3") if shift else ("1" if leaked else "2")), 2
+        _, shift = row.args
+        # u16 satisfies A. Only u8 satisfies B and only signed integers
+        # satisfy Neg in this integer domain. Neither admits u16.
+        first = {"u16"}
+        second = {"i32"} if shift else {"u8"}
+        if first & second:
+            return "9", 1
+        if delete == 2:
+            return "absent", None
+        ty = next(iter(first)) if mutant == "leak-rejected" else "i32"
+        if shift:
+            bits = int(ty[1:])
+            shifted = (65535 << 1) % (1 << bits)
+            return ("3" if shifted > 65535 else "4"), 2
+        return {"u16": "1", "i32": "2"}[ty], 2
 
     if row.grammar == "method":
         mask, left, right, depth, suffix = row.args
@@ -89,11 +100,14 @@ def literal(place, rule, different, use, mutant, delete):
     elif mutant == ("default-float" if rule == "float" else "default-int"):
         possible = {default}
 
+    if place == "box" and mutant == "no-box-deref":
+        return "absent", None
     a = {"u8", "u16"} if rule in ("two", "meet") else {"u16"}
     if rule == "none":
         a = set()
     if rule == "float":
         a = {"f32"}
+    ambiguous = len(a & possible) > 1
     if rule in ("clash", "meet"):
         b = {"u8"} if rule == "clash" else {"u8", "i32"}
         if mutant == "ignore-first":
@@ -110,8 +124,11 @@ def literal(place, rule, different, use, mutant, delete):
         # individual obligation can leave inference open until fallback.
         if late and late not in fits:
             return "late", None
-        if not late and rule in ("meet", "two") and len(possible) > 1:
-            return "unresolved", None
+        if not late and ambiguous and default not in fits:
+            if mutant == "default-unresolved":
+                return ("300" if different else "2"), 2
+            if mutant != "commit-intersection" or len(fits) != 1:
+                return "unresolved", None
         return "1", 1
     if delete == 2:
         return "absent", None
