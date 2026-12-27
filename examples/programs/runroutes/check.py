@@ -988,6 +988,7 @@ EXTRA[27] = ('publish', 'retired', 'filtered', 'damage', 'unfiltered', 'legacy')
 EXTRA[28] = ('replay', 'joined', 'bypass', 'mutant')
 EXTRA[29] = ('borrowed', 'duplicate')
 EXTRA[30] = ('publications', 'identical', 'receipts')
+EXTRA[31] = ('stale', 'current')
 
 
 def identity(stage, number):
@@ -1062,6 +1063,9 @@ def checkpoint(c, engine, stage, writer):
     if stage == 30:
         import check_resume
         return check_resume.reconcile(c, engine)
+    if stage == 31:
+        import check_resume
+        return check_resume.closures(c, engine)
     if stage == 26:
         return selection()
     if stage == 8:

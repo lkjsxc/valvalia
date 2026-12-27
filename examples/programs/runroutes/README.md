@@ -515,3 +515,8 @@ with that export's packet encoder. The original writer pin is unchanged.
 nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --stage 30
 nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --stage 30
 ```
+
+Checkpoint 31 saves a policy closure and an owned object per ranged
+request. The next service turn checks the candidate against the strong
+tag captured at selection. A stale client receives the complete bytes
+while a second client can resume with the current validator.

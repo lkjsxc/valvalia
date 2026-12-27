@@ -193,3 +193,27 @@ def reconcile(c, engine):
             want.extend((answer+"\n").encode())
         c.verify(run(c.emit(peer, "receipts.vva"), []), want)
         c.mark("receipts")
+
+
+def closures(c, engine):
+    import http.client
+    from check_download import tag
+    ir = c.emit(c.HERE, function="download")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        data = b"\xff\0fresh"
+        runs = sample(2)
+        runs["r7"][3]["log"] = data
+        c.generation(root, 2, runs)
+        c.publish(root, 2)
+        with c.server(ir, engine, root, download=True) as port, c.connect(port) as a, c.connect(port) as b:
+            for sock, version in [(a, 1), (b, 2)]:
+                sock.sendall((f"GET {LOG} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=1-3\r\n"
+                              f"If-Range: {tag(version)}\r\n").encode())
+            b.sendall(b"\r\n")
+            a.sendall(b"\r\n")
+            for sock, name, want in [(a, "stale", expected(2, data)), (b, "current", expected(2, data, 206, (1, 4)))]:
+                with http.client.HTTPResponse(sock) as reply:
+                    reply.begin()
+                    c.verify((reply.status, dict(reply.getheaders()), reply.read()), want)
+                c.mark(name)

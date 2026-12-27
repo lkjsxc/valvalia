@@ -70,8 +70,20 @@ fn interval(text: &str, length: usize) -> Option<Selection> {
     Some(Selection::Part(start, end))
 }
 
-pub fn artifact(conditions: &Conditions, id: usize, run: &str, name: &str,
-    bytes: &[u8], head: bool) -> Vec<u8> {
+fn policy(tag: String) -> Box<dyn Fn(&str) -> bool> {
+    Box::new(move |candidate| candidate == tag)
+}
+
+pub struct Transfer {
+    matches: Box<dyn Fn(&str) -> bool>,
+    candidate: Option<String>,
+    fields: String,
+    bytes: Vec<u8>,
+    range: String,
+}
+
+pub fn artifact(pending: &mut Option<Transfer>, conditions: &Conditions, id: usize, run: &str, name: &str,
+    bytes: Vec<u8>, head: bool) -> Vec<u8> {
     // ASCII-safe exact object identity, scoped to one immutable archive.
     let mut tag = format!("\"{id}/{run}/");
     for byte in name.bytes() {
@@ -89,26 +101,37 @@ pub fn artifact(conditions: &Conditions, id: usize, run: &str, name: &str,
             return error("400 Bad Request");
         }
     }
-    let length = bytes.len();
     fields.push_str("Content-Type: application/octet-stream\r\n");
     if !head {
-        // Weak tags and dates never authorize splicing in this subset.
-        if let Some(resume) = conditions.resume {
-            if resume != tag { return message("200 OK", &fields, bytes, false); }
-        }
         if let Some(value) = conditions.range {
-            match interval(value, length) {
-                None => return error("400 Bad Request"),
-                Some(Selection::Unsatisfied) => {
-                    fields.push_str(&format!("Content-Range: bytes */{length}\r\n"));
-                    return message("416 Range Not Satisfiable", &fields, b"", false);
-                }
-                Some(Selection::Part(start, end)) => {
-                    fields.push_str(&format!("Content-Range: bytes {start}-{}/{length}\r\n", end - 1usize));
-                    return message("206 Partial Content", &fields, &bytes[start..end], false);
-                }
+            *pending = Some(Transfer {
+                matches: policy(tag), candidate: conditions.resume.map(|s| s.to_string()),
+                fields, bytes, range: value.to_string(),
+            });
+            return Vec::new();
+        }
+    }
+    message("200 OK", &fields, &bytes, head)
+}
+
+impl Transfer {
+    pub fn finish(self) -> Vec<u8> {
+        let mut fields = self.fields;
+        let bytes = self.bytes;
+        if let Some(resume) = self.candidate {
+            if !(self.matches)(&resume) { return message("200 OK", &fields, &bytes, false); }
+        }
+        let length = bytes.len();
+        match interval(&self.range, length) {
+            None => error("400 Bad Request"),
+            Some(Selection::Unsatisfied) => {
+                fields.push_str(&format!("Content-Range: bytes */{length}\r\n"));
+                message("416 Range Not Satisfiable", &fields, b"", false)
+            }
+            Some(Selection::Part(start, end)) => {
+                fields.push_str(&format!("Content-Range: bytes {start}-{}/{length}\r\n", end - 1usize));
+                message("206 Partial Content", &fields, &bytes[start..end], false)
             }
         }
     }
-    message("200 OK", &fields, bytes, head)
 }
