@@ -1,0 +1,25 @@
+use crate::error::{Error, fail};
+
+pub struct Rect {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+fn axis(origin: usize, extent: usize, size: usize, name: &str) -> Result<(), Error> {
+    if origin >= size {
+        return Err(fail(name, origin));
+    }
+    if extent == 0 || extent > size - origin {
+        return Err(fail(name, extent));
+    }
+    Ok(())
+}
+
+impl Rect {
+    pub fn validate(&self, source: crate::raw::Layout) -> Result<(), Error> {
+        axis(self.x, self.width, source.width, "crop.x")?;
+        axis(self.y, self.height, source.height, "crop.y")
+    }
+}

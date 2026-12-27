@@ -82,7 +82,7 @@ def verify(png, w, h, mode, samples, filtered, split=262144):
 def compile_ir(compiler, root, entry):
     # Reuse the same emission across engines only for identical inputs.
     key = hashlib.sha256(Path(compiler).read_bytes())
-    key.update(entry.encode() + b"\0")
+    key.update(os.fsencode((root / entry).resolve()) + b"\0")
     for path in sorted(root.glob("*.vva")):
         key.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -1105,9 +1105,99 @@ def crops(run):
     yield "validate excluded row"
 
 
+def wide_gray(w, h, depth):
+    levels = [bytes([(x*3+y*7+x//8) % (1 << depth)]) for y in range(h) for x in range(w)]
+    rows, _ = adam_rows(w, h, depth, 1, levels)
+    png = source(w, h, 0, depth, rows, interlace=1)
+    gray = bytes(v[0] * (255 // ((1 << depth)-1)) for v in levels)
+    assert Image.open(io.BytesIO(png)).convert("L").tobytes() == gray
+    return png, gray
+
+
+def regions(run):
+    read = Runner(run.engine, entry="stream.vva")
+    for w, depth in [(128, 1), (129, 2), (256, 4)]:
+        png, raw = wide_gray(w, 9, depth)
+        if w == 128:
+            assert run(png, "decode") == bytes(c for v in raw for c in [v]*3)
+        else:
+            run(png, "decode", error=f"width {w}")
+        assert read(png) == raw
+        want = b"".join(raw[y*w-9:y*w] for y in range(2, 10))
+        assert read(png, "crop", w-9, 1, 9, 8) == want
+        yield f"Adam7 gray crop through last row {w=} {depth=}"
+    read(png[:-1]+bytes([png[-1]^1]), "crop", 1, 1, 3, 1, error=f"chunk.crc {len(png)-4}")
+    yield "late CRC hides complete region"
+    for args, err in [((256, 0, 1, 1), "crop.x 256"), ((0, 8, 1, 2), "crop.y 2"),
+                      ((0, 0, 0, 1), "crop.x 0"), (("x", 0, 1, 1), "argument.number 1")]:
+        read(png, "crop", *args, error=err)
+        yield err
+
+
+def region_control(run):
+    png = source(8, 1, 0, 1, b"\0\x55")
+
+    def oracle(read, x):
+        got = read(png, "crop", x, 0, 3, 1)
+        want = bytes([0, 255] * 4)[x:x+3]
+        assert got == want, (got, want)
+
+    direct = Runner(run.engine, entry="stream.vva")
+    oracle(direct, 0)
+    oracle(direct, 1)
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root / path.name).write_bytes(path.read_bytes())
+        path = root / "window.vva"
+        text = path.read_text()
+        line = "let bit = i * layout.depth;"
+        assert text.count(line) == 1
+        path.write_text(text.replace(line, "let bit = i * layout.depth - area.x * layout.depth % 8;"))
+        mutant = Runner(run.engine, root, "stream.vva")
+        oracle(mutant, 0)
+        try:
+            oracle(mutant, 1)
+        except AssertionError as exc:
+            assert exc.args == ((b"\0\xff\0", b"\xff\0\xff"),), exc
+            yield "one-bit crop x=1 mutant 010 vs 101, x=0 both 010"
+        else:
+            raise AssertionError("missed byte-rounded crop")
+
+
+def generic_control(run):
+    twin = r"""use std::antivalue::{Be, Draft, Hole};
+fn chunk<const N: usize>(out: &mut Draft, h: Hole<Be<u32>>, data: &[u8; N]) -> Hole<Be<u32>> {
+    out.write(data);
+    h
+}
+pub fn probe() -> u32 {
+    let mut out = Draft::new();
+    let mut other = Draft::new();
+    let (length, h) = out.later::<Be<u32>>();
+    out.place(length);
+    let hole = chunk::<3>(&mut out, h, b"abc");
+    hole.fill(&mut out, Be(3u32));
+    assert!(out.finish().unwrap().as_slice() == b"\x00\x00\x00\x03abc");
+    7
+}
+"""
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        path = Path(tmp) / "generic.vva"
+        path.write_text(twin.replace("fill(&mut out", "fill(&mut other"))
+        proc = subprocess.run([run.compiler, "check", path], capture_output=True, text=True, timeout=55)
+        assert proc.returncode and "E_BRAND" in proc.stderr, proc
+        yield proc.stderr.splitlines()[0]
+        path.write_text(twin)
+        proc = subprocess.run([run.compiler, "run", path, "--engine", run.engine], capture_output=True, timeout=55)
+        assert (proc.returncode, proc.stdout, proc.stderr) == (0, b"7\n", b""), proc
+        yield "generic writer settles on issuing draft"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
-          (archive, 12), (indexed, 10), (crops, 15)]
+          (archive, 12), (indexed, 10), (crops, 15),
+          (regions, 8)]
 
 
 def main():
@@ -1123,6 +1213,8 @@ def main():
             stages.extend([(order_control, 1), (draft_control, 2)])
         if options.through >= 7:
             stages.append((reuse_control, 1))
+        if options.through >= 13:
+            stages.extend([(region_control, 1), (generic_control, 2)])
     scope = f"{options.engine} through {options.through}"
     expected = sum(n for _, n in stages)
     completed = 0

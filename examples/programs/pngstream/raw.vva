@@ -26,7 +26,15 @@ impl Layout {
     }
 
     pub fn source(width: usize, height: usize, kind: u8, depth: usize) -> Result<Layout, Error> {
-        if width == 0 || width > MAX_DIMENSION {
+        if width > MAX_DIMENSION {
+            return Err(fail("width", width));
+        }
+        Layout::scan(width, height, kind, depth)
+    }
+
+    // Wire rows and their subpasses can be twice as wide as buffered inputs.
+    pub fn scan(width: usize, height: usize, kind: u8, depth: usize) -> Result<Layout, Error> {
+        if width == 0 || width > 2 * MAX_DIMENSION {
             return Err(fail("width", width));
         }
         if height == 0 || height > MAX_DIMENSION {
@@ -48,7 +56,7 @@ impl Layout {
         let row = (bits * width + 7) / 8;
         let samples = row * height;
         let filtered = (row + 1) * height;
-        if samples > MAX_RAW || filtered > MAX_FILTERED {
+        if samples > 2 * MAX_RAW || filtered > 2 * MAX_FILTERED {
             return Err(fail("expanded.limit", filtered));
         }
         Ok(Layout { kind, depth, width, height, stride, row, samples, filtered })

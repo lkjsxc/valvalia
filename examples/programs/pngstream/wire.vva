@@ -115,7 +115,7 @@ impl<'a> Cursor<'a> {
         self.close()
     }
 
-    pub fn start(&mut self) -> Result<Layout, Error> {
+    pub fn start(&mut self) -> Result<crate::passes::Plan, Error> {
         let a = self.word("signature.short")?;
         let b = self.word("signature.short")?;
         if &a != b"\x89PNG" || &b != b"\r\n\x1a\n" {
@@ -128,14 +128,31 @@ impl<'a> Cursor<'a> {
         }
         self.close()?;
         self.order.kind = header[9];
-        let layout = fields::live_header(&header)?;
+        let width = fields::be32(&header, 0) as usize;
+        let height = fields::be32(&header, 4) as usize;
+        if header[9] != 0 && header[9] != 2 && header[9] != 6 {
+            return Err(fail("ihdr.color", 25));
+        }
+        if header[10] != 0 {
+            return Err(fail("ihdr.compression", 26));
+        }
+        if header[11] != 0 {
+            return Err(fail("ihdr.filter", 27));
+        }
+        if header[12] > 1 {
+            return Err(fail("ihdr.interlace", 28));
+        }
+        let layout = Layout::scan(width, height, header[9], header[8] as usize)?;
         loop {
             self.open()?;
             if self.group == DATA {
-                return Ok(layout);
+                return crate::passes::plan(layout, header[12] != 0);
             }
             if self.group == crate::order::ALPHA {
                 return Err(fail("stream.key", self.chunk));
+            }
+            if self.group == crate::order::PALETTE && layout.kind == 0 {
+                return Err(fail("plte.color", self.chunk));
             }
             self.skip()?;
         }

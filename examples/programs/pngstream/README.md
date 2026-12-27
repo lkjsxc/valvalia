@@ -82,10 +82,12 @@ cmp target/indices.rgba "$p/fixtures/samples.rgba"
 
 ## Live input
 
-[stream.vva](stream.vva) decodes straight RGB and RGBA, depths 8 and 16,
-noninterlaced, without tRNS. The only optional argument is the maximum
-stdin read size (1..4096, default 4096). Input may span 270,336 bytes,
-width 1..256, height 1..128. There is no thread grant on this entry.
+[stream.vva](stream.vva) accepts ordinary and Adam7 grayscale, RGB and RGBA
+images without tRNS. The default output is the whole image. Pass a maximum
+read size (1..4096, default 4096) or `crop X Y WIDTH HEIGHT` to output just
+a rectangle as raw bytes. Grayscale stays single-channel, scaled to 8 bits
+for depths 1/2/4. Channels at depth 16 retain network byte order. Input
+limits are 270,336 bytes, width 1..256, height 1..128. No thread grant.
 
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
@@ -97,8 +99,8 @@ cmp target/pair.rgb target/live.rgb
 A [cursor](wire.vva) checks CRCs across reads, joining consecutive IDAT
 payloads on demand. The [inflater](inflate.vva) decodes stored, fixed
 and dynamic blocks into a 32 KiB ring. The [row writer](window.vva)
-uses at most 2,049 bytes for the current filtered row and 262,144 private
-pixel bytes including the previous restored row. It publishes after
+uses at most 2,049 filtered bytes, two 2,048-byte predictor rows and 262,144
+private pixel bytes for the requested rectangle only. It publishes after
 Adler, chunk order, IEND CRC and EOF all pass. Errors reached earlier in
 the live stream may precede a later chunk error.
 
@@ -237,14 +239,15 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 12 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 12 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 13 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 13 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
 reading, palettes with failures and deterministic repacking. Stages 5–8
 add packed rows, sample precision, Adam7 and live input. Stages 9–12 add
 compression, Build Mill, exact palettes and cropping.
+Stage 13 adds live crops, a byte-rounded origin mutant and a generic draft writer.
 The native harness builds once per source and thread width in each run.
 Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
