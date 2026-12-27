@@ -1,0 +1,73 @@
+mod binary;
+mod checkpoint;
+mod command;
+mod failure;
+mod files;
+mod identity;
+mod journal;
+mod keyspace;
+mod groups;
+mod revision;
+mod manifest;
+mod packet;
+mod quota;
+mod receipt;
+mod resp;
+mod rotation;
+mod sequence;
+mod source;
+mod storage;
+mod offline;
+mod replica;
+use replica::Replica;
+use failure::{Failure, invalid};
+
+fn load(root: &mut ReadDirectory, name: &str, stream: u64) -> Result<Replica, Failure> {
+    let bytes = offline::read(root, name, replica::LIMIT)?;
+    replica::parse(&bytes, stream)
+}
+
+// The histories are consecutive and end at their respective cursors.
+// A zero divergence describes only the overlap, never an expired prefix.
+fn compare(reference: &Replica, follower: &Replica, slot: &mut [Vec<u8>]) {
+    let mut first = 0u64;
+    let mut overlap = 0u64;
+    for row in &follower.history {
+        for canonical in &reference.history {
+            if row.id == canonical.id {
+                overlap += 1;
+                if row.bytes != canonical.bytes && first == 0 { first = row.id; }
+                break;
+            }
+        }
+    }
+    let mut result = overlap.to_be_bytes().to_vec();
+    result.extend_from_slice(&first.to_be_bytes());
+    result.extend_from_slice(&follower.cursor.to_be_bytes());
+    result.extend_from_slice(&(reference.cursor - follower.cursor).to_be_bytes());
+    follower.table.write_versions(&mut result);
+    slot[0] = result;
+}
+
+fn pair(reference: &Replica, a: &Replica, b: &Replica, slots: &mut [Vec<u8>]) {
+    let (left, right) = slots.split_at_mut(1);
+    par { compare(reference, a, left), compare(reference, b, right) };
+}
+
+fn audit(root: &mut ReadDirectory, threads: Threads) -> Result<Vec<Vec<u8>>, Failure> {
+    let stream = offline::stream(root)?;
+    let reference = load(root, "reference", stream)?;
+    let a = load(root, "left", stream)?;
+    let b = load(root, "right", stream)?;
+    if a.cursor > reference.cursor || b.cursor > reference.cursor { return Err(invalid("ahead", 0)); }
+    let mut slots = vec![Vec::<u8>::new(), Vec::<u8>::new()];
+    threads.run(|| pair(&reference, &a, &b, &mut slots));
+    Ok(slots)
+}
+
+pub fn main(mut root: ReadDirectory, threads: Threads, mut out: Stdout, mut status: ExitStatus) {
+    match audit(&mut root, threads) {
+        Ok(slots) => { for row in &slots { out.write(row); } }
+        Err(e) => { failure::report(&mut out, e); status.set_status(1); }
+    }
+}

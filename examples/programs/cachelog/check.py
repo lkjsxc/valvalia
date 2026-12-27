@@ -912,6 +912,11 @@ def preflight(suite):
     exercise(suite)
 
 
+def overlap(suite):
+    from overlap import overlap as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -948,6 +953,7 @@ CASES = [
     "closure",  # 32
     "iterator",  # 33
     "errors",  # 34
+    "workers alias",  # 35
 ]
 
 
@@ -1007,6 +1013,7 @@ STAGES = [
     watchers,
     paused,
     preflight,
+    overlap,
 ]
 
 

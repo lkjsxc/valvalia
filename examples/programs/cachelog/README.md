@@ -622,3 +622,15 @@ durable and proposed IDs or the old ID and a refusal. Truncation, malformed
 RESP, incompatible stream, bad checksum and regression remain distinct.
 It never installs the candidate. Recheck against the latest cut before
 switching. Checkpoint 34 compares all root bytes on each path.
+
+## Compare follower histories
+
+[audit.vva](audit.vva) reads one fixed directory containing stream and
+three CLF files named reference, left and right. Grant root, threads=1
+or threads=2, out and status. Supply stable copies from the same stream,
+with neither follower ahead. Each output in left then right order has
+four big-endian u64s (overlap count, first byte divergence or zero,
+cursor and pending commits), then the CLS3 version section. Zero overlap
+proves no agreement. At most 32 recent records per file are compared.
+Checkpoint 35 observes Linux task IDs in its own native child and checks
+that overlapping writes are refused. Scheduling depends on host capacity.
