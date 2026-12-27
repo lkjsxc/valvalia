@@ -665,3 +665,9 @@ Checkpoint 47 keeps a borrowed iterator over the winners between
 batch reads. A failed read consumes the offending row. The next row
 remains available. A separate compile check changes only the required
 associated span type.
+
+Checkpoint 48 shares a frozen pool of text pieces across three documents.
+Two host-free calls resolve edits into disjoint output slices. The driver
+checks all four cuts with thread grants 1 and 2, including empty halves,
+a tie at the first piece boundary and stable document order. It samples
+the native child via Linux procfs and checks an overlapping write separately.

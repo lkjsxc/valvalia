@@ -702,6 +702,7 @@ CASES = [
     "probes.exits",
     "joined.selection",
     "joined.pages",
+    "joined.parallel",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

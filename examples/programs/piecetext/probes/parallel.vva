@@ -1,0 +1,48 @@
+mod ordered;
+mod selection;
+mod proposals;
+
+struct Frozen { pieces: Vec<Vec<u8>>, documents: Vec<Vec<usize>> }
+
+#[authority()]
+fn resolve(store: &Frozen, first: usize, slots: &mut [Vec<u8>]) {
+    for k in 0..slots.len() {
+        let mut text = Vec::new();
+        for i in &store.documents[first+k] { text.extend_from_slice(&store.pieces[*i]); }
+        let mut result = Vec::new();
+        let mut cursor = 0;
+        let picks = proposals::resolve();
+        for p in &picks.winners {
+            result.extend_from_slice(&text[cursor..p.range.a]);
+            result.push(b'A' + p.id as u8);
+            cursor = p.range.b;
+        }
+        result.extend_from_slice(&text[cursor..]);
+        slots[k] = result;
+    }
+}
+
+fn run(store: &Frozen, cut: usize) -> Vec<Vec<u8>> {
+    let mut slots: Vec<Vec<u8>> = vec![Vec::new(), Vec::new(), Vec::new()];
+    let (left, right) = slots.split_at_mut(cut);
+    par { resolve(store, 0, left), resolve(store, cut, right) };
+    slots
+}
+
+pub fn main(threads: Threads, mut input: Stdin, mut out: Stdout) {
+    let store = Frozen {
+        pieces: vec![b"00".to_vec(), b"1abcdef".to_vec(), b"2ghijkl".to_vec(), b"3mnopqr".to_vec()],
+        documents: vec![vec![0usize, 1], vec![0usize, 2], vec![0usize, 3]],
+    };
+    let mut bytes = [0u8; 128];
+    let n = input.read(&mut bytes).unwrap();
+    for _ in 0..n {
+        for cut in [0usize, 1, 2, 3] {
+            let rows = threads.run(|| run(&store, cut));
+            for row in &rows {
+                out.write(row);
+                out.write(b"\n");
+            }
+        }
+    }
+}

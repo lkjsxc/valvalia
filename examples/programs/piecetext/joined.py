@@ -62,3 +62,47 @@ impl Bounds for Other {
 }
 """)
     refuse(root/"main.vva", "pages.vva:4:33: E_TRAIT", "associated-type equality binding does not match")
+
+
+def parallel(suite, tree):
+    import time
+    from pathlib import Path
+    root = stage(suite.root, "parallel")
+    expected = b""
+    for text in (b"001abcdef", b"002ghijkl", b"003mnopqr"):
+        for i, start, end in reversed(decide(ITEMS)[0]):
+            text = text[:start] + bytes([65+i]) + text[end:]
+        expected += text + b"\n"
+    expected *= 4
+    for width in (1, 2):
+        grants = ["--grant", "input", "--grant", "out", "--grant", f"threads={width}"]
+        answer = invoke("run", root/"main.vva", "--engine", suite.engine, *grants, data=b"x")
+        assert answer.encode() == expected, answer
+        print(suite.engine, width, "checked 12 document results")
+    if suite.engine == "native":
+        binary = root/"threads"
+        invoke("build", root/"main.vva", "-o", binary, *grants)
+        (root/"batch").write_bytes(b"x"*96)
+        peak = 0
+        with (root/"batch").open("rb") as data, (root/"out").open("wb") as out:
+            with subprocess.Popen([binary], stdin=data, stdout=out) as child:
+                try:
+                    deadline = time.monotonic()+30
+                    while child.poll() is None:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("thread sample")
+                        try:
+                            peak = max(peak, len(list(Path(f"/proc/{child.pid}/task").iterdir())))
+                        except FileNotFoundError:
+                            pass
+                        time.sleep(.0001)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait()
+        assert child.returncode == 0 and (root/"out").read_bytes() == expected*96
+        print("native simultaneous tasks", peak)
+        assert peak >= 2
+    path = root/"main.vva"
+    path.write_text(path.read_text().replace("resolve(store, cut, right)", "resolve(store, cut, left)"))
+    refuse(path, "E_BORROW", "exclusive borrow")
