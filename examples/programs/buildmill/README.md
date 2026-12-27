@@ -1,6 +1,10 @@
 # Build Mill
 
 Run from the repository root with VALVALIA_COMPILER pointing to valvalia.
+The cumulative checks use Python 3, GNU Make, Git and private Linux
+loopback and worker fixtures. The cc -MMD comparison runs when cc is
+available. For a busy host set VALVALIA_MILL_TEST_SECONDS=240 in the
+environment to raise the per-invocation harness timeout.
 
 ```sh
 b=examples/programs/buildmill
@@ -8,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 25
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -29,19 +33,21 @@ Among ready targets the smallest name in byte order runs first.
 - `join HEX` inserts a separator of up to 32 bytes in lowercase hex, or - for empty.
 - `archive -` prefixes each item with its two-byte little-endian length.
 
-Limits are 64 targets, 1–64 inputs per recipe, 64 distinct sources of up to
+Limits are 128 targets, 1–64 inputs per recipe, 64 distinct sources of up to
 2 KiB each, 64 KiB total source and 16 KiB per output. Order and repeats matter.
 A dry run computes proposed bytes in memory. Stdout records actions and generation,
 or `error OP POSITION` with one-based declaration number or zero for global errors.
 
 Use a separate empty private work root. A permanent file named `writer`
 serializes publishers with a nonblocking exclusive lock. Its creation can
-be the first filesystem effect even on a dry run. The one-byte binary
-`current` selects `filesN` and `cacheN` for decimal generation N (1–255).
-A matching one-byte `sealedN` marker is required. Zero in the log means
+be the first filesystem effect even on a dry run. The binary
+`current` selects `filesN` and `cacheN` for decimal generation N (1–65535).
+Use the shortest unsigned little-endian encoding, one byte through 255 and
+two thereafter. A matching `sealedN` marker is required. Zero in the log means
 nothing published. Numbers never wrap. Start a fresh root upon exhaustion.
 
-Each publication creates fresh directories. It syncs the files and both
+Each publication first syncs a matching claimN file and the work directory,
+then creates fresh directories. It syncs the files and both
 directories, seals the generation, syncs the work directory, then writes
 and syncs `pending`, renames it to `current` and syncs the directory again.
 Interrupted staging can leave unreachable directories and pending data.
@@ -202,11 +208,23 @@ A pin requires a Directory for coordination, so use trusted local readers.
 
 At most eight generation numbers can occupy the root at once. When a build
 needs space it collects the oldest unlocked sealed generation older than
-the selector. Unsealed reservations consume quota. A pin, uncertain owner,
-interrupted reservation or unknown name cannot authorize deletion.
-Collection unlinks the seal first, so interruption during cleanup can
-strand space. Manual recovery requires stopping all clients and identifying
-the owner of each incomplete directory. The selector always remains protected.
+the selector. Unsealed reservations consume quota. A pin prevents collection. Neither an
+unknown name nor an incomplete directory alone authorizes deletion.
+After the commit sync the publisher removes its claim and syncs again.
+An error releasing the claim can therefore follow a successful commit.
+Run [recover.vva](recover.vva) under the same private-root assumptions.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/recover.vva" --engine interpreter \
+  --grant work="$work" --grant out
+```
+
+Recovery holds the writer lock. It checks each claim against its number,
+drops just the claim on the selected generation, skips busy seals and
+removes other claimed directories before releasing their claims. Repeating
+recovery after interruption is safe. A malformed claim stops recovery.
+Unclaimed incomplete directories still require manual inspection with all
+clients stopped. Collection syncs a claim before unlinking any seal.
 
 ## Run Routes archive
 
@@ -251,3 +269,168 @@ A removed trailing input is identified by its old zero-based index.
 A recipe, option or output-name change already has a direct reason.
 Detailed explanations reopen mismatching records under the writer lock.
 They never publish a generation.
+
+## Resuming a watched build
+
+Use [this manifest](fixtures/resume) as build.mill with a file named seed.
+The resume command publishes with the same first-cause paths as why.
+The cache records retain exact ordered inputs and discovered dependencies.
+A published resume generation also stores the decision lines and paths
+in cacheN/@, outside the target namespace. Read it under a pin. Exact hits
+leave this last publication history alone. On restart send LF again.
+Each tick rechecks the files against the selected records. A replacement
+from xy to xz changes the copy, both branches and their join exactly once.
+The checker also runs a scratch length-only comparison against the same
+cold oracle and requires a stale xy,xy result.
+
+This demo reopens the watch process on each line. The last invocation
+reuses generation 2. The middle invocation explains the right-hand path.
+
+```sh
+b=examples/programs/buildmill
+mkdir -p target
+demo=$(mktemp -d "$PWD/target/mill-resume.XXXXXXXX")
+mkdir "$demo/src" "$demo/work"
+cp "$b/fixtures/resume" "$demo/src/build.mill"
+for value in xy xz xz; do
+  printf %s "$value" > "$demo/src/next"
+  mv "$demo/src/next" "$demo/src/seed"
+  printf '\n' | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/watch.vva" --engine interpreter \
+    --grant src="$demo/src" --grant work="$demo/work" --grant input --grant out
+done
+cat "$demo/work/files2/final"
+```
+
+## Importing dependencies
+
+Run [imports.vva](imports.vva) with --grant input --grant out and
+[one rule](fixtures/sample.d) on stdin. Output is the decoded target then
+ordered prerequisites separated by tabs, with LF at the end. Repeats stay.
+The Make reader accepts 8192 bytes, one target immediately followed by a
+colon, and 1–64 prerequisites. Paths use up to 128 ASCII letters, digits,
+hyphens, underscores, dots, slashes and backslash-escaped interior spaces.
+Backslash LF separates prerequisites. A final LF is optional. Empty, dot,
+dot-dot and absolute components, variables, comments, additional rules,
+ambiguous escapes and unfinished continuations fail with dep-syntax at
+the byte count consumed. Oversize input fails with dep-size. No path is
+opened. The checker compares a local cc -MMD fixture when cc is installed.
+
+## Prerequisite queries
+
+Run [depscan.vva](depscan.vva) with input and out. Supply two Make rules
+separated by a line containing %% and repeat for up to four snapshots
+with the same separator. Each pair replaces the preceding pair. Other
+prerequisites are external sources. A row gives the stable build order
+by rule number, count and packet size in bytes (u32 count and one u32
+length per name), then tab-separated names in original order, repeats
+included. A cycle reports the self-edge rule number or zero for a pair.
+A duplicate target, odd group count or invalid rule rejects the batch.
+
+## Order-only prerequisites
+
+After the content inputs, an optional vertical bar introduces 1–64 target
+references. They enter the goal closure, cycle check and dispatch order.
+Their bytes and names stay out of the recipe and cache key. In the
+[policy example](fixtures/policy) a version edit rebuilds tool alone.
+The planner stores the requested goal set in an owned closure for the
+duration of planning. Repeated roots and order edges schedule a job once.
+
+## Wide plans
+
+[parallel.vva](parallel.vva) adds --grant threads=1 or --grant threads=2
+to the direct builder. Two pure arms scan separate halves of the graph
+for the next ready target before dispatch. Their winners compete by name.
+The 128-bit membership set counts repeated prerequisites once. The tests
+compare a 128-node chain and fan-out mixture against the serial invocation
+and Python ordering, including a cycle crossing the split. Width grants
+permission to schedule. These tests do not measure overlap.
+
+## Interrupted results
+
+A worker may send one tag 6 preview before a normal complete result. It
+carries the same identity and 1–256 initial result bytes. A preview never
+advances the job number. Its bytes must be a strict prefix of the final
+answer. A disconnected worker loses the preview. The retry uses a fresh
+attempt on the surviving session under the original deadline.
+The checks terminate only a private fixture worker after send and after
+preview receipt, then check the installed bytes and a stale attempt echo.
+
+## Guarded discovery
+
+With an externally supplied guarded manifest on stdin, the producer must
+atomically replace .epoch with a strictly increasing odd decimal number
+before changing any source and the next even number afterwards. Start at
+2. Use canonical nonzero usize digits without LF. Never reuse a number.
+The builder reads a stable even value before discovery, after evaluating
+the graph and after worker shutdown just before deciding publication.
+A changed or invalid marker refuses the build. Retry from a fresh request.
+The result identifies a consistent past snapshot. A later edit during
+staging can make it stale by publication. An uncooperative writer can
+defeat this convention. The manifest itself must remain stable.
+
+## Interrupted collection
+
+Once the collector holds an older seal it syncs a claim before removing
+the seal. It syncs the deletion before removing the claim. Recovery can
+therefore finish a partial collection using the same ownership check as
+an interrupted publication. A sync error leaves durability uncertain.
+Keep the root, reopen the selector and recover under the writer lock.
+
+The checks interrupt a one-output publisher under the real lock, race a
+second writer and retain a pinned older generation. A separate model drops
+unsynced bytes and entries in copies of the private tree before reopening. It assumes
+a local filesystem with coherent advisory locks, atomic rename, durable file
+sync and durable directory sync, and models rollback to the last synced
+directory state. It does not test physical power loss or arbitrary torn
+writes. Malformed ownership evidence always requires inspection.
+
+## Make comparison
+
+Run [makefile.vva](makefile.vva) with input and out on the
+[fixed fixture](fixtures/make). The projection supports copy and join
+without a separator, basename sources and order-only target edges.
+It emits only literal cat recipes. The manifest supplies no commands.
+Use an empty private directory with S_ prefixed source names. The default
+goal selects the complete closure with O_ prefixed output names. The
+checker executes only the fixed fixture using make -rR -j1, compares all
+bytes, restores a changed source timestamp and compares again after -B.
+An ordinary timestamp check can leave the stale bytes in place.
+
+## Rolling offers
+
+With one publisher owning fresh work and archive roots, run
+[rolling.vva](rolling.vva) with the archive entry's grants. Supply one
+build per invocation. Each successful changed generation through 8 creates
+a synced snapshotN directory containing only run rN. A one-byte latest
+file selects it by atomic rename. A repeated build keeps the selector.
+A rejected graph never updates it. Keep earlier directories for existing
+leases. Give each new Run Routes instance the selected directory at startup.
+This changes the offered archive, not the listener of a running instance.
+The checker holds the first pin while comparing complete HTTP artifact
+maps from overlapping old and new servers and requiring stale IDs to fail.
+A failed export may leave a private partial snapshot and an advanced build
+selector. Inspect both selectors and start a fresh pair of roots after an
+export failure. There is no cross-root transaction or archive collection.
+
+## Partial discovery
+
+Run [discover.vva](discover.vva) with src, a separate empty work directory
+and out. The fixed entry file is root. Follow the guarded .epoch protocol.
+Each process reads up to eight previously unseen files. Reopen on partial
+until complete. The four fields give status, epoch, prior and current
+counts. The index stores DISC01, a length-prefixed decimal epoch, path and
+byte fields in first-read order and an Adler-32 footer. A changed epoch
+starts over. Replaying the walk restores include stack and output order.
+Only consume result after complete for the desired epoch. A partial or
+failed invocation may leave the previous result. Use a private root,
+one client and no external edits. The checksum detects accidental damage.
+
+## Explaining reuse
+
+The audit command is a dry why query with one additional observation per
+eligible hit. If a prerequisite changed its inputs or discovery record,
+the consumer's exact ordered key still proves equal input bytes at that
+edge. The reuse line names the first such prerequisite in input order and
+its first changed path. Reversing two equal fragments reruns the join and
+keeps a downstream copy. A changed fragment with different bytes plans
+both jobs instead.

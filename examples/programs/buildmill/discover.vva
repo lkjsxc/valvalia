@@ -1,0 +1,50 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+fn discover(src: &mut ReadDirectory, work: &mut Directory) -> Result<String, error::Fault> {
+    let writer = publication::lock(work)?;
+    let stamp = source::epoch(src)?;
+    let mut state = source::reopen(work, stamp)?;
+    let prior = state.count();
+    state.budget(8);
+    let (status, body) = match expansion::expand(src, &mut state, "root", 1, false) {
+        Ok(result) => ("complete", result.bytes),
+        Err(problem) if problem.op == "checkpoint" => ("partial", Vec::new()),
+        Err(problem) => return Err(problem),
+    };
+    source::validate(src, stamp)?;
+    for name in ["index.tmp", "result.tmp"] {
+        match work.remove(name) {
+            Ok(()) => (),
+            Err(2) => (),
+            Err(_) => return Err(error::fault("cleanup", 0)),
+        }
+    }
+    let data = state.checkpoint(stamp);
+    publication::write(work, "index.tmp", &data)?;
+    work.rename("index.tmp", "index").map_err(|_| error::fault("index", 0))?;
+    if status == "complete" {
+        publication::write(work, "result.tmp", &body)?;
+        work.rename("result.tmp", "result").map_err(|_| error::fault("result", 0))?;
+    }
+    work.sync().map_err(|_| error::fault("sync", 0))?;
+    drop(writer);
+    Ok(format!("{} {} {} {}\n", status, stamp, prior, state.count()))
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
+    let result = discover(&mut src, &mut work);
+    build::report(&mut out, result);
+}

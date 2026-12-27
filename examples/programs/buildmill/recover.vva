@@ -1,0 +1,12 @@
+mod error;
+mod publication;
+mod retention;
+
+pub fn main(mut work: Directory, mut out: Stdout) {
+    match retention::recover(&mut work) {
+        Ok(count) => { out.write(format!("recovered {}\n", count).as_bytes()); }
+        Err(problem) => {
+            out.write(format!("error {} {}\n", problem.op, problem.at).as_bytes());
+        }
+    }
+}

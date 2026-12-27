@@ -81,6 +81,8 @@ def clean(manifest, files):
         name = min(ready)
         needed.remove(name)
         file, kind, option, inputs = targets[name]
+        if "|" in inputs:
+            inputs = inputs[:inputs.index("|")]
         parts = [results[x[1:]] if x.startswith("@") else files[x] for x in inputs]
         if kind == "archive":
             data = b"".join(len(x).to_bytes(2, "little") + x for x in parts)
@@ -121,7 +123,7 @@ class Suite:
     def run(self, manifest, *, error=None, reasons=None, publish=True):
         files = snapshot(self.src)
         before = snapshot(self.work)
-        current = before.get("current", b"\0")[0]
+        current = int.from_bytes(before.get("current", b""), "little")
         actual = command("run", self.program, "--engine", self.engine,
                          "--grant", f"src={self.src}", "--grant", f"work={self.work}",
                          "--grant", "input", "--grant", "out", *self.extra, data=manifest.encode()).decode()
@@ -146,7 +148,7 @@ class Suite:
                 while any(f"{prefix}{generation}" in before for prefix in ("files", "cache", "sealed")):
                     generation += 1
             if not dry:
-                selected = after["current"][0]
+                selected = int.from_bytes(after["current"], "little")
                 observed = snapshot(self.work / f"files{selected}")
             else:
                 observed = expected
@@ -159,7 +161,7 @@ class Suite:
             assert (actual.splitlines(), observed) == (log, expected), (
                 actual.splitlines(), observed, log, expected)
             if not dry:
-                assert after["current"] == bytes([generation])
+                assert after["current"] == generation.to_bytes(1 if generation < 256 else 2, "little")
         self.count += 1
         return actual
 
@@ -190,7 +192,8 @@ class Suite:
         return dict(title="exact", topic="exact", welcome="exact", bundle="exact", extra="absent")
 
     def active(self, prefix):
-        return self.work / f"{prefix}{(self.work / 'current').read_bytes()[0]}"
+        id = int.from_bytes((self.work / "current").read_bytes(), "little")
+        return self.work / f"{prefix}{id}"
 
     def history(self):
         self.reset()
@@ -573,13 +576,564 @@ class Suite:
         (self.work / "sealed254").write_bytes(bytes([254]))
         self.run(text, reasons={"a": "absent"})
         self.put("data", b"E")
+        self.run(text, reasons=changed)
+        assert (self.work / "current").read_bytes() == b"\x00\x01"
+
+    def audit(self):
+        self.reset()
+        text = "build *\na one join 2c left right\nb two copy - @a\n"
+        self.put("left", b"x")
+        self.put("right", b"x")
+        self.run(text)
+        swapped = text.replace("left right", "right left")
+        def explain(target):
+            before = snapshot(self.work)
+            result = command("run", self.program, "--engine", self.engine, "--grant", f"src={self.src}",
+                             "--grant", f"work={self.work}", "--grant", "input", "--grant", "out",
+                             data=swapped.replace("build", "audit", 1).encode())
+            assert result == b"plan a inputs\npath a -> right\n" + target + b"generation 1\n", result
+            assert snapshot(self.work) == before
+            self.count += 1
+
+        explain(b"hit b exact\nreuse b via @a equal-bytes after a -> right\n")
+        self.put("right", b"y")
+        explain(b"plan b inputs\npath b -> a -> right\n")
+        self.put("right", b"x")
+        self.run(swapped, reasons=dict(a="inputs", b="exact"))
+        self.reset()
+
+    def checkpoint(self):
+        self.reset()
+        program = emit(HERE / "discover.vva", self.root)
+        self.put(".epoch", b"2")
+        self.put("root", b"".join(f"!include f{i}\n".encode() for i in range(31)))
+        for i in range(31):
+            self.put(f"f{i}", bytes([i]))
+        def discover(want):
+            actual = command("run", program, "--engine", self.engine, "--grant", f"src={self.src}",
+                             "--grant", f"work={self.work}", "--grant", "out")
+            assert actual == want, actual
+            self.count += 1
+
+        discover(b"partial 2 0 8\n")
+        assert not (self.work / "result").exists()
+        self.put(".epoch", b"3")
+        self.put("f0", b"z")
+        self.put(".epoch", b"4")
+        discover(b"partial 4 0 8\n")
+        discover(b"partial 4 8 16\n")
+        discover(b"partial 4 16 24\n")
+        discover(b"complete 4 24 32\n")
+        expected = expand("root", snapshot(self.src))
+        assert (self.work / "result").read_bytes() == expected == b"z" + bytes(range(1, 31))
+        discover(b"complete 4 32 32\n")
+        index = self.work / "index"
+        damaged = bytearray(index.read_bytes())
+        damaged[-1] ^= 1
+        index.write_bytes(damaged)
+        discover(b"error index 0\n")
+        assert (self.work / "result").read_bytes() == expected
+        self.reset()
+
+    def rolling(self):
+        import peer
+        import json
+        self.reset()
+        folder = self.root / "rolling"
+        folder.mkdir()
+        archive = folder / "runs"
+        archive.mkdir()
+        routes, code = peer.load(folder)
+        server = emit(code / "main.vva", code)
+        entry = emit(HERE / "rolling.vva", folder)
+        pin = emit(HERE / "pin.vva", folder)
+        text = "build *\na first copy - leaf\nb second archive - @a leaf\n"
+        self.put("leaf", b"\0A")
+        def offer(request, expected):
+            log = command("run", entry, "--engine", self.engine, "--grant", f"src={self.src}",
+                          "--grant", f"work={self.work}", "--grant", f"archive={archive}",
+                          "--grant", "input", "--grant", "out", data=request.encode())
+            assert log == expected, log
+            self.count += 1
+
+        def selected():
+            id = (archive / "latest").read_bytes()
+            assert id in (b"\x01", b"\x02")
+            return archive / f"snapshot{id[0]}"
+
+        def verify(port, id, expected):
+            def get(path, status=200):
+                with routes.connect(port) as sock, sock.makefile("rb") as stream:
+                    sock.sendall(routes.request(path, "GET", True))
+                    line, _, data = routes.response(stream)
+                    assert int(line.split()[1]) == status, (line, path)
+                    return data
+            latest = json.loads(get("/runs/latest"))
+            assert latest["id"] == f"r{id}"
+            actual = {item["name"]: get(f"/runs/r{id}/artifacts/" + item["name"])
+                      for item in latest["artifacts"]}
+            assert actual == expected
+            get(f"/runs/r{3-id}/artifacts/first", 404)
+            self.count += 1
+
+        offer(text, b"offered 1\n")
+        first = clean(text, snapshot(self.src))[1]
+        with subprocess.Popen([COMPILER, "run", pin, "--engine", self.engine,
+                               "--grant", f"work={self.work}", "--grant", "input", "--grant", "out"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
+            try:
+                assert select.select([reader.stdout], [], [], TIMEOUT)[0]
+                assert reader.stdout.readline() == b"generation 1\n"
+                with routes.server(server, self.engine, selected()) as old:
+                    self.put("leaf", b"\0B")
+                    offer(text, b"offered 2\n")
+                    second = clean(text, snapshot(self.src))[1]
+                    before = snapshot(archive)
+                    offer(text, b"unchanged 2\n")
+                    offer(text.replace("copy - leaf", "copy - @b"), b"error cycle 0\n")
+                    assert snapshot(archive) == before
+                    with routes.server(server, self.engine, selected()) as new:
+                        verify(old, 1, first)
+                        verify(new, 2, second)
+                        assert snapshot(self.work / "files1") == first
+                        assert snapshot(self.work / "files2") == second
+                reader.communicate(b"\n", timeout=TIMEOUT)
+                assert reader.returncode == 0
+            finally:
+                if reader.poll() is None:
+                    reader.kill()
+                    reader.wait(timeout=TIMEOUT)
+        self.reset()
+
+    def make(self):
+        self.reset()
+        program = emit(HERE / "makefile.vva", self.root)
+        def export(text):
+            return command("run", program, "--engine", self.engine, "--grant", "input", "--grant", "out",
+                           data=text.encode())
+        text = (HERE / "fixtures/make").read_text()
+        for old, new, error in [("join -", "join 2c", b"error make-recipe 1\n"),
+                                ("left", "a/b", b"error make-source 2\n"),
+                                ("left", "$(X)", b"error path 2\n")]:
+            assert export(text.replace(old, new)) == error
+            self.count += 1
+        root = self.root / "make"
+        root.mkdir()
+        file = export(text)
+        assert file.startswith(b".PHONY: all\n") and b"never" not in file
+        assert file.count(b"\n\tcat --") == 4
+        (root / "Makefile").write_bytes(file)
+        def build(*flags):
+            subprocess.run(["make", "-rR", "-j1", *flags, "all"], cwd=root,
+                           env={"PATH": os.defpath}, timeout=TIMEOUT, check=True, capture_output=True)
+            return {p.name[2:]: p.read_bytes() for p in root.glob("O_*")}
+
+        for name, data in {"left": b"xy", "right": b"\0\xff", "tool": b"1"}.items():
+            self.put(name, data)
+            (root / ("S_" + name)).write_bytes(data)
+        self.run(text)
+        cold = clean(text, snapshot(self.src))[1]
+        assert build() == snapshot(self.active("files")) == cold
+        source = root / "S_left"
+        stamp = source.stat().st_mtime_ns
+        self.put("left", b"xz")
+        source.write_bytes(b"xz")
+        os.utime(source, ns=(stamp, stamp))
+        self.run(text, reasons=dict(x="inputs", y="exact", stamp="exact", pack="inputs"))
+        changed = clean(text, snapshot(self.src))[1]
+        assert build() == cold != changed
+        assert build("-B") == snapshot(self.active("files")) == changed
+        print("make -j1 matched cold closure and forced bytes, timestamp-only run kept xy")
+        self.count += 1
+        self.reset()
+
+    def cuts(self):
+        import fcntl
+        import time
+        self.reset()
+        self.put("data", b"old")
+        text = "build *\na out copy - data\n"
+        self.run(text)
+        base = self.root / "full"
+        shutil.copytree(self.work, base)
+        for i in range(2, 9):
+            for name in ("files", "cache"):
+                shutil.copytree(base / f"{name}1", base / f"{name}{i}")
+            (base / f"sealed{i}").write_bytes(bytes([i]))
+        (base / "current").write_bytes(b"\x08")
+        self.put("data", b"new")
+
+        # Instrument after each successful file/directory sync, plus rename.
+        # The test owns a second lease on the current generation as a gate.
+        scratch = self.root / "cuts"
+        scratch.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, scratch / source.name)
+        main = scratch / "main.vva"
+        with main.open("a") as file:
+            file.write("""
+fn barrier(work: &mut Directory, point: u8) {
+    let mut control = work.open_regular("writer").unwrap();
+    let mut which = [0u8; 1];
+    if control.read(&mut which).unwrap() == 1 && which[0] == point {
+        let mut marker = work.open_append("writer").unwrap();
+        marker.write_all(b"!").unwrap();
+        let mut wait = work.open_regular("sealed8").unwrap();
+        wait.lock_wait().unwrap();
+    }
+}
+""")
+        index = 0
+        for module, begin, end in [("retention", "fn retire(", "pub fn reserve("),
+                                   ("publication", "pub fn publish(", None)]:
+            path = scratch / (module + ".vva")
+            code = path.read_text()
+            if module == "publication":
+                anchor = "    file.sync().map_err"
+                assert code.count(anchor) == 1
+                code = code.replace(anchor, '    if name == "pending" { crate::barrier(dir, 0); }\n' + anchor)
+            start = code.index(begin)
+            stop = code.index(end, start) if end else len(code)
+            lines = []
+            for line in code[start:stop].splitlines(keepends=True):
+                lines.append(line)
+                if "if let Some(log)" not in line and any(op in line for op in (".sync()", "write(", 'rename("pending"')):
+                    index += 1
+                    lines.append(f"    crate::barrier(work, {index});\n")
+            path.write_text(code[:start] + "".join(lines) + code[stop:])
+        assert index == 17, index
+        program = emit(main, scratch)
+        recovery = emit(HERE / "recover.vva", scratch)
+
+        for point in range(index + 1):
+            self.reset()
+            shutil.copytree(base, self.work, dirs_exist_ok=True)
+            writer = self.work / "writer"
+            writer.write_bytes(bytes([point]))
+            with (self.work / "sealed1").open("rb") as pin, (self.work / "sealed8").open("rb") as gate:
+                for lock in (pin, gate):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with subprocess.Popen([COMPILER, "run", program, "--engine", self.engine,
+                        "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                        "--grant", "input", "--grant", "out"], stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE) as proc:
+                    try:
+                        proc.stdin.write(text.encode())
+                        proc.stdin.close()
+                        deadline = time.monotonic() + TIMEOUT
+                        while writer.read_bytes() != bytes([point]) + b"!":
+                            assert proc.poll() is None and time.monotonic() < deadline, point
+                            time.sleep(.02)
+                        if point == 3:
+                            self.run(text, error="busy 0")
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                        proc.wait(timeout=TIMEOUT)
+                # Model a loss of all entries created since the last root
+                # sync. This is separate from reopening the actual crash.
+                model = self.root / f"loss{point}"
+                shutil.copytree(self.work, model)
+                if point == 0:
+                    # The unsynced file may retain its entry but lose all data.
+                    assert (model / "pending").read_bytes() == b"\x09"
+                    (model / "pending").write_bytes(b"")
+                if point == 1:
+                    (model / "claim2").unlink()
+                if point == 6:
+                    (model / "claim9").unlink()
+                if 8 <= point <= 12:
+                    for tree in ("files9", "cache9"):
+                        shutil.rmtree(model / tree)
+                    (model / "sealed9").unlink(missing_ok=True)
+                if point == 14:
+                    (model / "pending").unlink()
+                if point == 15:
+                    (model / "current").write_bytes(b"\x08")
+                for root, committed in [(self.work, point >= 15), (model, point >= 16)]:
+                    out = command("run", recovery, "--engine", self.engine,
+                                  "--grant", f"work={root}", "--grant", "out")
+                    assert out.startswith(b"recovered "), (point, out)
+                    assert not list(root.glob("claim*"))
+                    assert not (root / "pending").exists()
+                    assert (root / "files1/out").read_bytes() == b"old"
+                    assert (root / "files8/out").read_bytes() == b"old"
+                    assert (root / "current").read_bytes() == bytes([9 if committed else 8])
+                    assert (root / "files9").exists() == committed
+                    if committed:
+                        assert snapshot(root / "files9") == clean(text, snapshot(self.src))[1]
+                    assert (root / "files2").exists() == (point == 1 and root == model)
+                    assert (root / "cache2").exists() == (point == 1 and root == model)
+            self.count += 1
+        self.reset()
+
+    def epochs(self):
+        self.reset()
+        text = "guarded *\na out expand - root\n"
+        self.put("root", b"!include epoch-leaf\n")
+        self.put("epoch-leaf", b"xy")
+        self.put(".epoch", b"1")
+        self.run(text, error="epoch 0")
+        self.put(".epoch", b"2")
+        self.run(text)
+        # Add two stdin barriers in the private copy. Keep both production
+        # validation calls, then replace files only while the child is stopped.
+        dest = self.root / "epochs"
+        dest.mkdir()
+        for file in HERE.glob("*.vva"):
+            shutil.copyfile(file, dest / file.name)
+        main = dest / "main.vva"
+        main.write_text(main.read_text().split("    let batch =")[0] + r"""
+    let mut engine = local::Direct;
+    let result = build::execute(&mut src, &mut work, "guarded *\na out expand - root\n",
+                                &mut engine, &mut input, &mut out);
+    build::report(&mut out, result);
+}
+""")
+        build = dest / "build.vva"
+        source = build.read_text().replace("text: &str, engine: &mut E)",
+            "text: &str, engine: &mut E, pause: &mut Stdin, log: &mut Stdout)")
+        gate = r'''
+    log.write(b"pause\n");
+    let mut ack = [0u8; 1];
+    assert_eq!(pause.read(&mut ack).unwrap(), 1);
+'''
+        for anchor in ("    let mut sources = snapshot();", "    crate::source::validate(src, epoch)?;\n    engine.finish()?;", "    engine.finish()?;"):
+            assert source.count(anchor) == 1
+            source = source.replace(anchor, gate + anchor)
+        build.write_text(source)
+        ir = emit(main, dest)
+        def swap(path, data):
+            self.put("swap", data)
+            (self.src / "swap").replace(self.src / path)
+
+        for point in (0, 1, 2):
+            before = snapshot(self.work)
+            with subprocess.Popen([COMPILER, "run", ir, "--engine", self.engine,
+                    "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                    "--grant", "input", "--grant", "out"], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, bufsize=0) as proc:
+                try:
+                    for step in range(point + 1):
+                        assert select.select([proc.stdout], [], [], TIMEOUT)[0]
+                        assert proc.stdout.readline() == b"pause\n"
+                        if step == point:
+                            swap(".epoch", str(5 + point*4).encode())
+                            if point == 0:
+                                (self.src / "epoch-leaf").unlink()
+                            else:
+                                swap("epoch-leaf", b"xz" if point == 1 else b"yz")
+                            swap(".epoch", str(6 + point*4).encode())
+                        proc.stdin.write(b"\n")
+                    result, _ = proc.communicate(timeout=TIMEOUT)
+                    assert proc.returncode == 0 and result == (
+                        b"error open 1\n" if point == 0 else b"error mixed 0\n"), result
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=TIMEOUT)
+            assert snapshot(self.work) == before
+            self.count += 1
+            if point == 0:
+                swap(".epoch", b"7")
+                swap("epoch-leaf", b"xy")
+                swap(".epoch", b"8")
+        self.run(text, reasons={"a": "dependencies"})
+        self.reset()
+
+    def wide(self):
+        self.reset()
+        self.put("s", b"v")
+        fan = ["base root copy - s"] + [f"t{i} o{i} join - @base @base" for i in range(66)]
+        chain = ["c0 b0 copy - s"] + [f"c{i} b{i} copy - @c{i-1}" for i in range(1, 61)]
+        rows = list(reversed(fan + chain))
+        text = "dry *\n" + "\n".join(rows) + "\n"
+        self.run(text + "too extra copy - s\n", error="target-limit 129")
+        direct = self.program
+        expected = self.run(text)
+        self.program = emit(HERE / "parallel.vva", self.root)
+        for width in (1, 2):
+            self.extra = ["--grant", f"threads={width}"]
+            assert self.run(text) == expected
+            self.run(text.replace("c0 b0 copy - s", "c0 b0 copy - @c60"), error="cycle 0")
+            crossing = text.replace("c0 b0 copy - s", "c0 b0 copy - @base")
+            crossing = crossing.replace("base root copy - s", "base root copy - @c60")
+            self.run(crossing, error="cycle 0")
+        self.extra = []
+        self.program = direct
+        self.run(text.replace("dry", "build", 1))
+        self.reset()
+
+    def policies(self):
+        text = (HERE / "fixtures/policy").read_text()
+        self.reset()
+        self.put("document", b"A")
+        self.put("version", b"1")
+        self.run(text)
+        self.put("version", b"2")
+        self.run(text, reasons=dict(content="exact", end="exact", tool="inputs"))
+        self.put("document", b"B")
+        self.run(text, reasons=dict(content="inputs", end="inputs", tool="exact"))
+        only = text.replace("end,end,tool", "end")
+        self.run(only, reasons=dict.fromkeys(["content", "end", "tool"], "exact"), publish=False)
+        self.run(only.replace("version", "version | @end"), error="cycle 0")
+        self.run(only.replace("| @tool @tool", "|"), error="order-only 1")
+        self.run(only.replace("| @tool @tool", "| version"), error="order-only 1")
+        self.run(only.replace("| @tool @tool", "| @other"), error="unknown 1")
+        self.run(only.replace("| @tool @tool", ""), reasons=dict(content="exact", end="exact"))
+        self.reset()
+
+    def views(self):
+        program = emit(HERE / "depscan.vva", self.root)
+        def query(groups, want):
+            actual = command("run", program, "--engine", self.engine, "--grant", "input",
+                             "--grant", "out", data="\n%%\n".join(groups).encode())
+            assert actual.decode() == want, (actual, want)
+            self.count += 1
+
+        def line(order, names):
+            fields = len(names).to_bytes(4, "little") + b"".join(
+                len(n).to_bytes(4, "little") + n.encode() for n in names)
+            return f"{order} {len(names)} {len(fields)}\t" + "\t".join(names) + "\n"
+
+        pair = ["a: b b x\\ y", "b: z"]
+        want = line("2,1", ["b", "b", "x y", "z"])
+        query(pair + ["a: x", "b: z"], want + line("1,2", ["x", "z"]))
+        query(pair * 4, want * 4)
+        query(pair * 5, "error groups 0\n")
+        query(["a: b", "b: a"], "error cycle 0\n")
+        query(["a: b", "b: b"], "error cycle 2\n")
+        query(["a: b", "a: c"], "error duplicate 2\n")
+        query(["a: b"], "error groups 0\n")
+
+    def depfiles(self):
+        program = emit(HERE / "imports.vva", self.root)
+        def parse(data):
+            return command("run", program, "--engine", self.engine, "--grant", "input",
+                           "--grant", "out", data=data)
+        assert parse((HERE / "fixtures/sample.d").read_bytes()) == b"out.o\troot.c\tpath/one two.h\tother.h\troot.c\n"
+        self.count += 1
+        for data in (b"a: ../b", b"a: /b", b"a: c//d", b"a: b:c", b"a: x#y", b"a: $(b)",
+                     b"a: b\nc: d", b"a b: c", b"a: b\\", b"a: b\\\n", b"a:" + b" b"*65):
+            assert parse(data).startswith(b"error dep-syntax "), data
+            self.count += 1
+        assert parse(b"a:" + b" b"*64) == b"a" + b"\tb"*64 + b"\n"
+        assert parse(b"a: b".ljust(8192)) == b"a\tb\n"
+        assert parse(b"a: b".ljust(8193)) == b"error dep-size 0\n"
+        self.count += 3
+        if shutil.which("cc"):
+            root = self.root / "headers"
+            root.mkdir()
+            (root / "one two.h").write_text("#define VAL 7\n")
+            (root / "root.c").write_text('#include "one two.h"\nint x = VAL;\n')
+            subprocess.run(["cc", "-MMD", "-c", "root.c", "-o", "out.o"], cwd=root,
+                           timeout=TIMEOUT, check=True)
+            assert parse((root / "out.d").read_bytes()) == b"out.o\troot.c\tone two.h\n"
+            print("cc -MMD dependencies matched")
+        else:
+            print("cc unavailable, checked static depfile only")
+
+    def resume(self):
+        manifest = (HERE / "fixtures/resume").read_text()
+        self.put("build.mill", manifest.encode())
+        scratch = self.root / "length"
+        scratch.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, scratch / source.name)
+        record = scratch / "record.vva"
+        old = "entry.ordered != key.ordered.as_slice()"
+        assert record.read_text().count(old) == 1
+        record.write_text(record.read_text().replace(old, "entry.ordered.len() != key.ordered.len()"))
+        direct = self.root / "resume"
+        direct.mkdir()
+        honest = emit(HERE / "watch.vva", direct)
+        mutant = emit(scratch / "watch.vva", scratch)
+        order = ["base", "left", "right", "top"]
+        hits = "".join(f"hit {name} exact\n" for name in order)
+        paths = ["base -> seed", "left -> base -> seed", "right -> base -> seed",
+                 "top -> right -> base -> seed"]
+        rebuild = "".join(f"run {name} inputs\npath {path}\n" for name, path in zip(order, paths))
+
+        def sample(program):
+            return command("run", program, "--engine", self.engine,
+                           "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                           "--grant", "input", "--grant", "out", data=b"\n").decode()
+
+        for program in (honest, mutant):
+            self.reset()
+            self.put("seed", b"xy")
+            cold = "".join(f"run {name} cold\n" for name in order)
+            assert sample(program) == cold + "generation 1\n"
+            assert (self.active("cache") / "@").read_text() == cold
+            original = snapshot(self.active("files"))
+            assert original == clean(manifest, snapshot(self.src))[1]
+            before = snapshot(self.work)
+            assert sample(program) == hits + "generation 1\n"
+            assert snapshot(self.work) == before
+            self.count += 1
+
+            self.put("next", b"xz")
+            (self.src / "next").replace(self.src / "seed")
+            log = sample(program)
+            actual = snapshot(self.active("files"))
+            expected = clean(manifest, snapshot(self.src))[1]
+            if program == honest:
+                assert log == rebuild + "generation 2\n", log
+                assert (self.active("cache") / "@").read_text() == rebuild
+                assert actual == expected
+                assert sample(program) == hits + "generation 2\n"
+                self.reset()
+                assert sample(program) == cold + "generation 1\n"
+                assert snapshot(self.active("files")) == actual
+            else:
+                assert log == hits + "generation 1\n" and actual == original
+                assert actual != expected and actual["b"] == b"xy" and expected["b"] == b"xz"
+                assert actual["final"] == b"xy,xy" and expected["final"] == b"xz,xz"
+                print("same-size mutant kept xy,xy instead of xz,xz after unchanged xy hit")
+            self.count += 1
+        self.reset()
+
+    def recovery(self):
+        self.reset()
+        text = "build *\na result copy - data\n"
+        self.put("data", b"old")
+        (self.work / "current").write_bytes(b"\xfe\xff")
+        (self.work / "sealed65534").write_bytes(b"\xfe\xff")
+        self.run(text, reasons={"a": "absent"})
+        self.put("data", b"new")
         self.run(text, error="generation-limit 0")
+        self.reset()
+        self.run(text)
+        before = snapshot(self.work)
+        for i in (1, 2, 3):
+            (self.work / f"claim{i}").write_bytes(bytes([i]))
+        (self.work / "files2").mkdir()
+        (self.work / "files2/partial").write_bytes(b"incomplete")
+        (self.work / "cache3").mkdir()
+        (self.work / "files3").mkdir()
+        (self.work / "sealed3").write_bytes(b"\x03")
+        program = emit(HERE / "recover.vva", self.root)
+        def recover(want):
+            result = command("run", program, "--engine", self.engine,
+                             "--grant", f"work={self.work}", "--grant", "out")
+            assert result == want, result
+            self.count += 1
+        recover(b"recovered 2\n")
+        assert snapshot(self.work) == before
+        recover(b"recovered 0\n")
+        (self.work / "claim4").write_bytes(b"\x04\x00")
+        (self.work / "files4").mkdir()
+        before = snapshot(self.work)
+        recover(b"error claim 4\n")
+        assert snapshot(self.work) == before
+        self.reset()
 
     def sequences(self):
         self.reset()
         targets = "".join(f"t{i} o{i} copy - letter\n" for i in range(64))
         self.run("build *\n" + targets)
-        self.run("build *\n" + targets + "overflow z copy - letter\n", error="target-limit 65")
+        self.run("dry *\n" + targets + "overflow z copy - letter\n",
+                 reasons={**{f"t{i}": "exact" for i in range(64)}, "overflow": "absent"})
         self.reset()
         self.put("leaf", b"A")
         self.put("root", b"!include leaf\n")
@@ -788,6 +1342,8 @@ class Suite:
             self.put("test", b"O")
             self.run(pair, error="identity 1")
             self.put("test", b"ok")
+        if self.stage >= 19:
+            self.deaths(scratch)
         # Move only the post-receive deadline to the present. Even a completely
         # valid response must be refused once its absolute deadline has passed.
         remote = scratch / "remote.vva"
@@ -799,6 +1355,57 @@ class Suite:
         self.program = emit(scratch / "parent.vva", scratch)
         self.extra[3] = f"image={child}"
         self.run(one, error="deadline 1")
+
+    def deaths(self, probe):
+        # Instrument the parent only in a fresh copy. terminate() acts on
+        # its own attached fixture worker and reaps it before the retry.
+        original = self.program
+        text = "build *\na result copy - test\n"
+        self.reset()
+        self.put("test", b"Honest")
+        self.run(text)
+        self.put("test", b"Junk")
+        self.run(text, error="prefix 1")
+        for name, point in (("sent", "        let n = self.receive(clock, pending.sequence)?;"),
+                            ("prefix", "            let size = self.receive(clock, pending.sequence)?;")):
+            dest = self.root / name
+            dest.mkdir()
+            for source in HERE.glob("*.vva"):
+                shutil.copyfile(source, dest / source.name)
+            parent = dest / "parent.vva"
+            parent.write_text(parent.read_text().replace("        build::report(&mut out, result);",
+                '        let (sent, completed) = engine.counts();\n'
+                '        out.write(format!("{} {}\\n", sent, completed).as_bytes());\n'
+                '        build::report(&mut out, result);'))
+            remote = dest / "remote.vva"
+            source = remote.read_text()
+            assert source.count(point) == 1
+            remote.write_text(source.replace(point, """
+        if pending.identity[0] == 1 {
+            self.child.terminate().unwrap();
+            self.lost = true;
+            return Err(fault("early-exit", pending.sequence));
+        }
+""" + point))
+            program = emit(parent, dest)
+            for payload in (b"Kill", b"Wrong"):
+                self.reset()
+                self.put("test", payload)
+                before = snapshot(self.work)
+                result = command("run", program, "--engine", self.engine, "--grant", f"src={self.src}",
+                                 "--grant", f"work={self.work}", "--grant", "input", "--grant", "out",
+                                 *self.extra, data=text.encode())
+                if payload == b"Kill":
+                    assert result == b"2 1\nrun a cold\ngeneration 1\n", result
+                    assert snapshot(self.active("files")) == clean(text, snapshot(self.src))[1]
+                    assert list(self.work.glob("files*")) == [self.work / "files1"]
+                    print(name, "selected=1 sent=2 discarded=1 installed=1")
+                else:
+                    assert result == b"2 0\nerror identity 1\n", result
+                    assert snapshot(self.work) == before
+                    print(name, "selected=1 sent=2 discarded=2 installed=0")
+                self.count += 1
+        self.program = original
 
     def mutation(self):
         correct = self.program
@@ -831,9 +1438,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 13))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 26))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258, 23: 264, 24: 271, 25: 277}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -841,6 +1448,30 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 25:
+                suite.audit()
+            if args.through >= 24:
+                suite.checkpoint()
+            if args.through >= 23:
+                suite.rolling()
+            if args.through >= 22:
+                suite.make()
+            if args.through >= 21:
+                suite.cuts()
+            if args.through >= 20:
+                suite.epochs()
+            if args.through >= 18:
+                suite.wide()
+            if args.through >= 17:
+                suite.policies()
+            if args.through >= 16:
+                suite.views()
+            if args.through >= 15:
+                suite.depfiles()
+            if args.through >= 14:
+                suite.resume()
+            if args.through >= 13:
+                suite.recovery()
             if args.through >= 12:
                 suite.explanations()
             if args.through >= 11:

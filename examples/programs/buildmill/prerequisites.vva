@@ -1,0 +1,27 @@
+use crate::depfile::Rule;
+use crate::error::{Fault, fault};
+
+fn needs(rule: &Rule, name: &str) -> bool {
+    rule.inputs.iter().any(|path| path.as_str() == name)
+}
+
+// A two-rule overlay. All remaining names denote external sources.
+pub fn order(a: &Rule, b: &Rule) -> Result<&'static str, Fault> {
+    let x = a.target.as_str();
+    let y = b.target.as_str();
+    if x == y { return Err(fault("duplicate", 2)); }
+    if needs(a, x) { return Err(fault("cycle", 1)); }
+    if needs(b, y) { return Err(fault("cycle", 2)); }
+    let ab = needs(a, y);
+    let ba = needs(b, x);
+    if ab && ba { return Err(fault("cycle", 0)); }
+    if ab || (!ba && y < x) { return Ok("2,1"); }
+    Ok("1,2")
+}
+
+// Number of bytes in a u32 count followed by length-prefixed UTF-8 fields.
+pub fn packet_size(names: &[&str]) -> usize {
+    let mut size = 4usize;
+    for name in names { size += 4 + name.len(); }
+    size
+}

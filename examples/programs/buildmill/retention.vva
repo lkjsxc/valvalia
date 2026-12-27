@@ -5,27 +5,31 @@ const QUOTA: usize = 8;
 
 // One live reader per generation. The marker is also its lease inode.
 // A crashed holder loses the kernel lock. A malformed seal is never a lease.
-fn lease(work: &mut Directory, id: u8) -> Result<File, Fault> {
+fn lease(work: &mut Directory, id: usize) -> Result<File, Fault> {
     let name = format!("sealed{}", id);
-    let mut file = work.open_regular(name.as_str()).map_err(|_| fault("lease", id as usize))?;
-    let mut bytes = [0u8; 2];
-    let n = file.read(&mut bytes).map_err(|_| fault("lease", id as usize))?;
-    if n != 1 || bytes[0] != id { return Err(fault("lease", id as usize)); }
+    let mut file = work.open_regular(name.as_str()).map_err(|_| fault("lease", id))?;
+    if crate::publication::marker(&mut file) != Some(id) {
+        return Err(fault("lease", id));
+    }
     Ok(file)
 }
 
-pub fn pin(work: &mut Directory) -> Result<(u8, File), Fault> {
+pub fn pin(work: &mut Directory) -> Result<(usize, File), Fault> {
     let writer = lock(work)?;
     let id = selected(work)?;
     if id == 0 { return Err(fault("empty", 0)); }
     let mut file = lease(work, id)?;
-    file.lock_exclusive().map_err(|_| fault("pinned", id as usize))?;
+    file.lock_exclusive().map_err(|_| fault("pinned", id))?;
     drop(writer);
     Ok((id, file))
 }
 
 fn clear(work: &mut Directory, name: &str) -> Result<(), Fault> {
-    let mut dir = work.open_directory(name).map_err(|_| fault("directory", 0))?;
+    let mut dir = match work.open_directory(name) {
+        Ok(dir) => dir,
+        Err(2) => return Ok(()),
+        Err(_) => return Err(fault("directory", 0)),
+    };
     let names = dir.list().map_err(|_| fault("list", 0))?;
     for raw in names {
         let leaf = String::from_utf8(raw).map_err(|_| fault("leaf", 0))?;
@@ -34,18 +38,25 @@ fn clear(work: &mut Directory, name: &str) -> Result<(), Fault> {
     work.remove_directory(name).map_err(|_| fault("rmdir", 0))
 }
 
-// The writer already holds the stable lock. Count interrupted reservations
-// against quota. Only a valid seal on an older generation authorizes deletion.
-pub fn reserve(work: &mut Directory, current: u8) -> Result<(), Fault> {
+// Sparse inventory costs space proportional to the quota, even near 65535.
+struct Inventory {
+    ids: Vec<usize>,
+    sealed: Vec<usize>,
+    claims: Vec<usize>,
+}
+
+fn inventory(work: &mut Directory) -> Result<Inventory, Fault> {
     let entries = work.list().map_err(|_| fault("list", 0))?;
-    let mut occupied = [false; 256];
-    let mut sealed = [false; 256];
-    let mut count = 0usize;
+    let mut ids = Vec::new();
+    let mut sealed = Vec::new();
+    let mut claims = Vec::new();
     for raw in entries {
         let name = String::from_utf8(raw).map_err(|_| fault("ownership", 0))?;
         if name == "current" || name == "pending" || name == "writer" { continue; }
         let (prefix, number) = if name.starts_with("sealed") {
             ("sealed", &name[6..])
+        } else if name.starts_with("claim") {
+            ("claim", &name[5..])
         } else if name.starts_with("files") {
             ("files", &name[5..])
         } else if name.starts_with("cache") {
@@ -54,33 +65,86 @@ pub fn reserve(work: &mut Directory, current: u8) -> Result<(), Fault> {
             return Err(fault("ownership", 0));
         };
         let id = number.parse::<usize>().map_err(|_| fault("ownership", 0))?;
-        if id == 0 || id > 255 || name != format!("{}{}", prefix, id) {
+        if id == 0 || id > 65535 || name != format!("{}{}", prefix, id) {
             return Err(fault("ownership", 0));
         }
-        if !occupied[id] { count += 1; }
-        occupied[id] = true;
-        if prefix == "sealed" { sealed[id] = true; }
+        if !ids.contains(&id) { ids.push(id); }
+        if ids.len() > QUOTA { return Err(fault("quota", 0)); }
+        if prefix == "sealed" { sealed.push(id); }
+        if prefix == "claim" { claims.push(id); }
     }
-    if count < QUOTA { return Ok(()); }
-    if count == QUOTA {
-        for i in 1..current as usize {
-            if !sealed[i] { continue; }
-            let mut file = lease(work, i as u8)?;
-            match file.lock_exclusive() {
-                Ok(()) => (),
-                Err(11) => continue,
-                Err(_) => return Err(fault("lease", i)),
-            }
-            // Remove the seal first. Interruption can only leave an
-            // unsealed reservation, never another valid deletion candidate.
-            work.remove(format!("sealed{}", i).as_str()).map_err(|_| fault("retire", i))?;
-            work.sync().map_err(|_| fault("retire", i))?;
-            clear(work, format!("files{}", i).as_str())?;
-            clear(work, format!("cache{}", i).as_str())?;
-            work.sync().map_err(|_| fault("retire", i))?;
-            drop(file);
+    sealed.sort();
+    Ok(Inventory { ids, sealed, claims })
+}
+
+fn retire(work: &mut Directory, id: usize, sealed: bool, collecting: bool) -> Result<bool, Fault> {
+    if sealed {
+        let mut file = lease(work, id)?;
+        match file.lock_exclusive() {
+            Ok(()) => (),
+            Err(11) => return Ok(false),
+            Err(_) => return Err(fault("lease", id)),
+        }
+        // The pin was excluded while the seal still existed. Persist
+        // ownership before unlinking it so recovery can finish the job.
+        if collecting {
+            let name = format!("claim{}", id);
+            crate::publication::write(work, name.as_str(), &crate::publication::encoded(id))?;
+            work.sync().map_err(|_| fault("retire-claim", id))?;
+        }
+        work.remove(format!("sealed{}", id).as_str()).map_err(|_| fault("retire", id))?;
+        work.sync().map_err(|_| fault("retire", id))?;
+        drop(file);
+    }
+    clear(work, format!("files{}", id).as_str())?;
+    clear(work, format!("cache{}", id).as_str())?;
+    work.sync().map_err(|_| fault("retire", id))?;
+    if collecting {
+        let name = format!("claim{}", id);
+        work.remove(name.as_str()).map_err(|_| fault("retire-release", id))?;
+        work.sync().map_err(|_| fault("retire-release", id))?;
+    }
+    Ok(true)
+}
+
+pub fn reserve(work: &mut Directory, current: usize) -> Result<(), Fault> {
+    let state = inventory(work)?;
+    if state.ids.len() < QUOTA { return Ok(()); }
+    for &id in &state.sealed {
+        if id < current && !state.claims.contains(&id) && retire(work, id, true, true)? {
             return Ok(());
         }
     }
     Err(fault("quota", 0))
+}
+
+// A claim is durable before staging starts. A crash after rename can
+// leave a selected claim. In that case release only the claim itself.
+pub fn recover(work: &mut Directory) -> Result<usize, Fault> {
+    let writer = lock(work)?;
+    let current = selected(work)?;
+    let state = inventory(work)?;
+    // Pending is never selected. With the writer lock held it can only
+    // be a leftover from a pre-rename interruption.
+    match work.remove("pending") {
+        Ok(()) => work.sync().map_err(|_| fault("pending-sync", 0))?,
+        Err(2) => (),
+        Err(_) => return Err(fault("pending", 0)),
+    }
+    let mut removed = 0usize;
+    for &id in &state.claims {
+        let claim = format!("claim{}", id);
+        let mut file = work.open_regular(claim.as_str()).map_err(|_| fault("claim", id))?;
+        if crate::publication::marker(&mut file) != Some(id) {
+            return Err(fault("claim", id));
+        }
+        if id != current {
+            if !retire(work, id, state.sealed.contains(&id), false)? { continue; }
+            removed += 1;
+        }
+        work.remove(claim.as_str()).map_err(|_| fault("release", id))?;
+        work.sync().map_err(|_| fault("release-sync", id))?;
+    }
+    drop(writer);
+    Ok(removed)
 }

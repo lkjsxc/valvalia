@@ -65,7 +65,7 @@ struct Ready {
 }
 
 fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
-           work: &mut Directory, current: u8, staged: &[Artifact],
+           work: &mut Directory, current: usize, staged: &[Artifact],
            trace: &mut explain::Trace) -> Result<Ready, Fault> {
     let (parts, dependencies, paths) = if node.spec.kind == 4 {
         let expanded = crate::expansion::expand(src, sources, node.inputs[0].identity, node.spec.line, trace.why)?;
@@ -79,6 +79,7 @@ fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapsh
     let cached = match cache::lookup(work, current, node.spec, &key) {
         Ok(result) => {
             trace.decision(node.spec.name.as_str(), "exact");
+            if trace.audit { trace.reuse(node, staged); }
             Some(result)
         }
         Err(reason) => {
@@ -117,8 +118,9 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     let writer = crate::publication::lock(work)?;
     let current = selected(work)?;
     let mut staged = Vec::new();
+    let epoch = if manifest.guarded { crate::source::epoch(src)? } else { 0 };
     let mut sources = snapshot();
-    let mut trace = explain::start(manifest.dry, manifest.why);
+    let mut trace = explain::start(manifest.dry, manifest.why, manifest.audit);
     // Drain the longest ready prefix that fits. Later jobs stay queued
     // until their prerequisites have been accepted into staged.
     let mut index = 0usize;
@@ -131,7 +133,7 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
         if index < graph.order.len() {
             let next = graph.order[index];
             let other = &graph.nodes[next];
-            if !other.inputs.iter().any(|edge| edge.dependency == Some(id)) {
+            if !other.depends(id) {
                 let right = prepare(next, other, src, &mut sources, work, current, &staged, &mut trace)?;
                 let second = Local { spec: other.spec, parts: &right.parts };
                 let (a, b) = if left.cached.is_none() && right.cached.is_none() {
@@ -150,11 +152,13 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
         let result = if left.cached.is_some() { Vec::new() } else { engine.run(&first)? };
         staged.push(complete(left, node, result));
     }
+    crate::source::validate(src, epoch)?;
     engine.finish()?;
+    crate::source::validate(src, epoch)?;
     let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
         current
     } else {
-        publish(work, current, &staged)?
+        publish(work, current, &staged, trace.history())?
     };
     drop(writer);
     Ok(trace.complete(generation))
