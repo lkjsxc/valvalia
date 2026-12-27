@@ -100,7 +100,7 @@ fn storage(store: &Store) -> Result<(), Fault> {
         if bytes.len() > DOCUMENT || !utf8::valid(bytes) {
             return Err(fault("chunk", i));
         }
-        if i > 0 {
+        if i >= store.originals {
             if store.kinds[i] {
                 packed += bytes.len();
             } else {
@@ -121,11 +121,13 @@ pub fn all(history: &History, store: &Store) -> Result<(), Fault> {
     for root in &history.roots {
         index(root, store)?;
     }
-    for (id, node) in history.nodes.iter().enumerate() {
+    for id in 0..history.nodes.len() {
+        if !history.live(id) { continue; }
+        let node = history.at(id);
         if node.root >= history.roots.len() {
             return Err(fault("root", id));
         }
-        if (id == 0 && node.parent != 0) || (id > 0 && node.parent >= id) {
+        if (id == 0 && node.parent != 0) || (id > 0 && node.parent >= id || !history.live(node.parent)) {
             return Err(fault("parent", id));
         }
         let root = &history.roots[node.root];

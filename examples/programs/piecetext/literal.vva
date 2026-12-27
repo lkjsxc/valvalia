@@ -11,7 +11,7 @@ fn nibble(b: u8, field: usize) -> Result<u8, Fault> {
 }
 
 // Hex keeps CR, LF, NUL, whitespace and empty replacements unambiguous.
-pub fn decode(words: &[&str], field: usize) -> Result<Vec<u8>, Fault> {
+pub fn bytes(words: &[&str], field: usize) -> Result<Vec<u8>, Fault> {
     if field >= words.len() { return Err(syntax(field)); }
     let raw = words[field].as_bytes();
     if raw.len() % 2 == 0 || raw[0] != 120 { return Err(syntax(field)); }
@@ -23,6 +23,11 @@ pub fn decode(words: &[&str], field: usize) -> Result<Vec<u8>, Fault> {
         data.push(hi * 16 + lo);
         i += 2;
     }
+    Ok(data)
+}
+
+pub fn decode(words: &[&str], field: usize) -> Result<Vec<u8>, Fault> {
+    let data = bytes(words, field)?;
     if !utf8::valid(&data) { return Err(Fault { reason: "utf8", at: field }); }
     Ok(data)
 }

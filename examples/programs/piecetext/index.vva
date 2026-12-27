@@ -23,14 +23,16 @@ pub struct Index {
     pub blocks: Vec<Block>,
     pub total: Summary,
     pub count: usize,
+    pub rescored: usize,
 }
 
 pub const WIDTH: usize = 16;
 
 pub fn initial(store: &Store) -> Index {
-    let span = Span { source: 0, start: 0, end: store.data[0].len() };
     let mut next = Builder::new();
-    next.append(store, span);
+    for source in 0..store.originals {
+        next.append(store, Span { source, start: 0, end: store.data[source].len() });
+    }
     next.finish()
 }
 
@@ -42,6 +44,7 @@ pub struct Builder {
     total: Summary,
     count: usize,
     tail: Vec<Piece>,
+    rescored: usize,
 }
 
 fn adjacent(a: Span, b: Span) -> bool {
@@ -54,6 +57,7 @@ impl Builder {
             blocks: Vec::new(),
             total: breaks::empty(),
             count: 0,
+            rescored: 0,
             tail: Vec::new(),
         }
     }
@@ -75,6 +79,7 @@ impl Builder {
             items.push(*piece);
         }
         self.tail = self.tail[width..].to_vec();
+        self.rescored += 1;
         self.seal(Rc::new(Body { items, metrics }));
     }
 
@@ -115,7 +120,17 @@ impl Builder {
 
     pub fn append(&mut self, store: &Store, span: Span) {
         if span.start == span.end { return; }
-        let metrics = breaks::scan(store.lend(span));
+        // Repeated replacement strings and identical neighboring file
+        // chunks have the same relative score. Confirm all bytes first.
+        let bytes = store.lend(span);
+        if bytes.len() >= 64 && !self.tail.is_empty() {
+            let last = self.tail[self.tail.len() - 1];
+            if last.metrics.bytes == bytes.len() && store.lend(last.span) == bytes {
+                self.push(Piece { span, metrics: last.metrics });
+                return;
+            }
+        }
+        let metrics = breaks::scan(bytes);
         self.push(Piece { span, metrics });
     }
 
@@ -166,7 +181,7 @@ impl Builder {
 
     pub fn finish(mut self) -> Index {
         self.close_tail();
-        Index { blocks: self.blocks, count: self.count, total: self.total }
+        Index { rescored: self.rescored, blocks: self.blocks, count: self.count, total: self.total }
     }
 }
 

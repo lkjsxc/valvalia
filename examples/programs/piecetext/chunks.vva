@@ -1,19 +1,20 @@
 use crate::views::{Reader, Span};
 use crate::utf8;
 
-pub const DOCUMENT: usize = 65536;
+pub const DOCUMENT: usize = 131072;
 
-// Slot zero is the frozen file. Source IDs are stable across revisions.
+// The first originals slots hold the frozen file. Source IDs are stable across revisions.
 pub struct Store {
     pub data: Vec<Vec<u8>>,
     pub retained: usize,
-    // True for frozen compact snapshots. Slot zero is always original.
+    pub originals: usize,
     pub kinds: Vec<bool>,
     pub packed: usize,
 }
 
-pub fn original(data: Vec<u8>) -> Store {
-    Store { data: vec![data], retained: 0, kinds: vec![false], packed: 0 }
+pub fn original(data: Vec<Vec<u8>>) -> Store {
+    let originals = data.len();
+    Store { originals, data, retained: 0, kinds: vec![false; originals], packed: 0 }
 }
 
 impl Reader<Span> for Store {

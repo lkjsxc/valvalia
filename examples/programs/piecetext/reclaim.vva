@@ -1,0 +1,183 @@
+use crate::chunks::{self, Store};
+use crate::errors::{syntax, Fault};
+use crate::history::History;
+use crate::index::{Builder, Index};
+use crate::views::Span;
+
+pub struct Pin {
+    pub name: String,
+    pub id: usize,
+}
+
+impl History {
+    pub fn live(&self, id: usize) -> bool {
+        id < self.nodes.len() && self.arena.contains(&self.nodes[id])
+    }
+
+    pub fn checkpoint(&mut self, action: &str, name: &str) -> Result<String, Fault> {
+        if name.is_empty() || name.len() > 64 { return Err(syntax(1)); }
+        for b in name.as_bytes() {
+            if !b.is_ascii_alphanumeric() && *b != 95 && *b != 45 { return Err(syntax(1)); }
+        }
+        for i in 0..self.pins.len() {
+            if self.pins[i].name.as_str() == name {
+                let id = self.pins[i].id;
+                if action == "goto" {
+                    self.travel(id)?;
+                } else if action == "unpin" {
+                    self.pins.remove(i);
+                } else {
+                    return Err(Fault { reason: "pinned", at: id });
+                }
+                return Ok(id.to_string());
+            }
+        }
+        if action != "pin" { return Err(Fault { reason: "missing", at: 1 }); }
+        self.pins.push(Pin { name: name.to_string(), id: self.current });
+        Ok(self.current.to_string())
+    }
+
+    // Parents always precede their children. Follow the cut forward
+    // once and reject the whole cut if even one descendant is pinned.
+    pub fn prune(&mut self, child: usize) -> Result<String, Fault> {
+        if child == 0 || !self.live(child) || self.at(child).parent != self.current {
+            return Err(Fault { reason: "child", at: child });
+        }
+        let mut cut = vec![false; self.nodes.len()];
+        cut[child] = true;
+        for i in child + 1..self.nodes.len() {
+            if self.live(i) { cut[i] = cut[self.at(i).parent]; }
+        }
+        for pin in &self.pins {
+            if cut[pin.id] { return Err(Fault { reason: "pinned", at: pin.id }); }
+        }
+        let mut removed = 0;
+        for i in child..self.nodes.len() {
+            if cut[i] {
+                self.arena.remove(&self.nodes[i]);
+                removed += 1;
+            }
+        }
+        Ok(removed.to_string())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Range {
+    start: usize,
+    end: usize,
+    base: usize,
+}
+
+// One sorted union for each old chunk. A fragment retained by any
+// number of roots is copied once and gets the same new address.
+struct Map {
+    source: usize,
+    extents: Vec<Range>,
+}
+
+impl Map {
+    fn keep(&mut self, span: Span) {
+        self.extents.push(Range { start: span.start, end: span.end, base: 0 });
+    }
+
+    fn rewrite(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.extents.sort_by_key(|r| r.start);
+        let mut merged: Vec<Range> = Vec::new();
+        for r in &self.extents {
+            let n = merged.len();
+            if n > 0 && merged[n - 1].end >= r.start {
+                merged[n - 1].end = merged[n - 1].end.max(r.end);
+            } else {
+                merged.push(*r);
+            }
+        }
+        let mut data = Vec::new();
+        for range in &mut merged {
+            range.base = data.len();
+            data.extend_from_slice(&bytes[range.start..range.end]);
+        }
+        self.extents = merged;
+        data
+    }
+
+    fn translate(&self, old: Span) -> Span {
+        let mut lo = 0;
+        let mut hi = self.extents.len();
+        while hi > lo + 1 {
+            let mid = (lo + hi) / 2;
+            if self.extents[mid].start <= old.start { lo = mid; } else { hi = mid; }
+        }
+        let r = self.extents[lo];
+        assert!(old.start >= r.start && old.end <= r.end);
+        let start = r.base + (old.start - r.start);
+        Span { source: self.source, start, end: start + (old.end - old.start) }
+    }
+}
+
+fn trace(history: &History, count: usize) -> (Vec<bool>, Vec<Map>) {
+    let mut used = vec![false; history.roots.len()];
+    for id in 0..history.nodes.len() {
+        if history.live(id) { used[history.at(id).root] = true; }
+    }
+    let mut maps = Vec::new();
+    for i in 0..count { maps.push(Map { source: 0, extents: Vec::new() }); }
+    for (i, root) in history.roots.iter().enumerate() {
+        if !used[i] { continue; }
+        for block in &root.blocks {
+            for piece in &block.body.items {
+                maps[piece.span.source].keep(piece.span);
+            }
+        }
+    }
+    (used, maps)
+}
+
+fn pool(store: &Store, maps: &mut [Map]) -> Store {
+    let mut initial = Vec::new();
+    for i in 0..store.originals {
+        maps[i].source = i;
+        initial.push(maps[i].rewrite(&store.data[i]));
+    }
+    let mut next = chunks::original(initial);
+    for i in store.originals..store.data.len() {
+        if maps[i].extents.is_empty() { continue; }
+        let bytes = maps[i].rewrite(&store.data[i]);
+        maps[i].source = next.data.len();
+        if store.kinds[i] { next.freeze(bytes); } else { next.append(bytes); }
+    }
+    next
+}
+
+fn rebuild(root: &Index, maps: &[Map], store: &Store) -> Index {
+    let mut builder = Builder::new();
+    for block in &root.blocks {
+        for piece in &block.body.items {
+            let span = piece.span;
+            builder.append(store, maps[span.source].translate(span));
+        }
+    }
+    builder.finish()
+}
+
+pub fn collect(history: &mut History, store: &mut Store) -> Result<String, Fault> {
+    let (used, mut maps) = trace(history, store.data.len());
+    let next = pool(store, &mut maps);
+    let mut roots = Vec::new();
+    let mut remap = vec![0usize; used.len()];
+    for (i, old) in history.roots.iter().enumerate() {
+        if used[i] {
+            remap[i] = roots.len();
+            roots.push(rebuild(old, &maps, &next));
+        }
+    }
+    let freed = store.retained - next.retained;
+    for id in 0..history.nodes.len() {
+        if let Some(node) = history.arena.get_mut(&history.nodes[id]) {
+            node.root = remap[node.root];
+        }
+    }
+    history.roots = roots;
+    *store = next;
+    Ok(format!("{} {} {}", freed, store.retained, history.arena.len()))
+}

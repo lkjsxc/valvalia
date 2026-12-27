@@ -1,3 +1,11 @@
+mod line_diff;
+mod multi;
+mod archive;
+mod reclaim;
+mod peer;
+mod notification;
+mod change;
+mod workspace;
 mod coordinates;
 mod integration;
 mod audit;
@@ -18,7 +26,7 @@ mod protocol;
 mod utf8;
 mod views;
 
-pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout) {
+pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
     let Some(text) = files::commands(&mut input) else {
         out.write(b"err stream\n");
         return;
@@ -28,6 +36,20 @@ pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mu
         out.write(b"err name\n");
         return;
     };
+    if name == "workspace/1" {
+        let mut space = workspace::empty();
+        for (i, line) in lines.enumerate() {
+            if i == 256 { out.write(b"err limit\n"); return; }
+            let words: Vec<&str> = line.split_ascii_whitespace().collect();
+            if words.is_empty() { out.write(b"err empty\n"); continue; }
+            let reply = match space.request(&mut source, &mut dest, &words) {
+                Ok(value) => format!("ok {value}\n"),
+                Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
+            };
+            out.write(reply.as_bytes());
+        }
+        return;
+    }
     let data = match files::load(&mut source, name) {
         Ok(data) => data,
         Err(reason) => {

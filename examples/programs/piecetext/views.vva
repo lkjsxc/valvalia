@@ -22,3 +22,18 @@ pub fn select<'a, T: Reader<Span>>(
     }
     result
 }
+
+// Independent input regions survive forwarding and the temporary plans.
+pub fn pair<'a, 'b, T: Reader<Span>>(
+    a: &'a T, left: &[Vec<Span>], b: &'b T, right: &[Vec<Span>],
+) -> (Vec<Vec<&'a [u8]>>, Vec<Vec<&'b [u8]>>) {
+    (select(a, left), select(b, right))
+}
+
+pub fn flatten(rows: &[Vec<&[u8]>]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for row in rows {
+        for part in row { bytes.extend_from_slice(*part); }
+    }
+    bytes
+}
