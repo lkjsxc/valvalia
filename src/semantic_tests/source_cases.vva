@@ -4090,7 +4090,7 @@ source_file("range_probe.vva", Some("fn bad(value:bool)->i64{match value{false..
     }
     if 315usize % workers == shard {
         record(source_case("noninteger_range_patterns_are_rejected_by_type_0001", "range_probe.vva", None, vec![
-source_file("range_probe.vva", Some("fn bad(value:f64)->i64{match value{0.0..=1.0=>1,_=>0}}")),
+source_file("range_probe.vva", Some("fn bad(value:&str)->i64{match value{\"a\"..=\"b\"=>1,_=>0}}")),
 ], "E_TYPE"), errors);
         count += 1;
     }
