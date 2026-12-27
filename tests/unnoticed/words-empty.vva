@@ -1,0 +1,7 @@
+// A vacuous client domain must not pass.
+struct Bit { value: bool }
+#[asked_when(false)]
+fn read(b: &Bit) -> bool { b.value }
+
+#[unnoticed_by(words(1) of read)]
+fn clear(b: &mut Bit) { b.value = false; }

@@ -4131,6 +4131,40 @@ library module `std::unnoticed`, which only a program that spells the attribute
 loads. The checker and the IR know nothing about them.
 [Examples](../tests/unnoticed/) · [refusals](../tests/conformance/unnoticed/)
 
+### Clients that make several calls
+
+An operation that returns nothing can change what the next call sees.
+In [this union-find](../tests/unnoticed/words.vva), compressing the path from
+vertex 2 in `[0, 0, 1]` preserves every connectivity answer. A client can
+detach vertex 1 and then ask whether 0 and 2 are connected. The reply changes
+from false to true.
+
+```rust
+fn detach(s: &Sets, x: usize) { s.parent[x].set(x); }
+#[unnoticed_by(words(2) of same, detach)]
+fn compress(s: &Sets, x: usize) { find(s, x); }
+```
+
+`words(k)` asks for clients of length 1 through `k`, shortest first. Use a
+positive decimal length and one list per move. An optional trailing `when`
+guards the single move. Each operation takes one `&T` first, then its own
+scalar arguments. Its `#[asked_when]` must hold on **both** current values.
+Conditions should only observe their inputs. A rejected call rules out that
+prefix. Only differing replies count as a notice. The search finishes the
+first length with a difference, counts each starting edit once and prints the
+first client as a `#[test]` to run in the same module.
+
+Both engines enumerate the same small domains. At width `n`, every vector
+has length `n` and each `usize` ranges independently over `0..n`. The search
+tries widths 1 through 4, or just 4 for structs without vectors. It tries
+both Booleans and `i64` from −6 through 6. `#[valid]` filters initial states.
+For each length the trial count covers complete legal words actually run.
+Once one such word has run, the search skips suffixes on identical field
+values. It assumes deterministic operations whose only state is the receiver.
+An empty search or the limit of 500,000 attempted inputs and calls gives
+too few trials unless a client already distinguished the values. A passing
+search makes no claim about other inputs, operations or longer clients.
+
 ## Declared authority ceilings
 
 A function can bound the host operations that it and every callee may reach:
