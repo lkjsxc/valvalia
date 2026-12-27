@@ -1,0 +1,105 @@
+//! Re-encode live input and verify staged bytes before publication.
+mod sink;
+mod region;
+mod checksum;
+mod error;
+mod fields;
+mod source;
+mod raw;
+mod order;
+mod predictors;
+mod passes;
+mod packed;
+mod scanlines;
+mod wire;
+mod inflate;
+mod window;
+mod codes;
+
+mod encode;
+mod puff;
+mod zlib;
+mod spool;
+
+use error::{Error, fail};
+
+enum Budget {
+    Rows(usize),
+    Encoded(usize),
+    Space(usize),
+}
+
+impl From<Budget> for Error {
+    fn from(limit: Budget) -> Error {
+        match limit {
+            Budget::Rows(n) => fail("stage.rows", n),
+            Budget::Encoded(n) => fail("stage.encoded", n),
+            Budget::Space(n) => fail("stage.space", n),
+        }
+    }
+}
+
+fn check_limits(rows: usize, bytes: usize, retained: usize, encoded: usize,
+                space: usize) -> Result<(), Budget> {
+    if rows > retained {
+        return Err(Budget::Rows(rows));
+    }
+    if bytes > encoded {
+        return Err(Budget::Encoded(bytes));
+    }
+    if bytes > space {
+        return Err(Budget::Space(bytes));
+    }
+    Ok(())
+}
+
+fn number(bytes: &[u8], i: usize) -> Result<usize, Error> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Err(fail("argument.number", i));
+    };
+    let Ok(n) = text.parse::<usize>() else {
+        return Err(fail("argument.number", i));
+    };
+    Ok(n)
+}
+
+fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
+    if args.len() != 3 {
+        return Err(fail("arguments", args.len()));
+    }
+    let retained = number(&args[0], 0)?;
+    let encoded = number(&args[1], 1)?;
+    let space = number(&args[2], 2)?;
+    let mut cursor = wire::Cursor::new(input, 4096);
+    let plan = cursor.start()?;
+    let source = plan.image;
+    let shape = raw::Layout::scan(source.width, source.height, source.kind, source.depth.max(8))?;
+    let format = encode::bounded(zlib::stored_size(shape.filtered), 32768, 270336)?;
+    // Account for the filtered row, two restored rows and the canvas.
+    check_limits(source.height + 3, format.total, retained, encoded, space)?;
+    let area = region::Rect { x: 0, y: 0, width: source.width, height: source.height };
+    let mut output = window::Output::new(plan, area);
+    inflate::read(&mut cursor, &mut output)?;
+    cursor.finish()?;
+    let pixels = output.pixels;
+    let rows = scanlines::plain(shape, &pixels);
+    Ok(encode::file(shape, &rows, format))
+}
+
+fn run(args: &[Vec<u8>], input: &mut Stdin, root: &mut Directory,
+       out: &mut Stdout) -> Result<(), Error> {
+    let data = prepare(args, input)?;
+    let file = spool::stage(root, "stream.part", &data)?;
+    if root.remove("stream.part").is_err() {
+        return Err(fail("stage.unlink", 0));
+    }
+    spool::publish(file, data.len(), out)
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout, mut root: Directory,
+            mut errors: Stderr, mut status: ExitStatus) {
+    if let Err(error) = run(&args.args(), &mut input, &mut root, &mut out) {
+        errors.write(format!("{} {}\n", error.operation, error.position).as_bytes());
+        status.set_status(1);
+    }
+}

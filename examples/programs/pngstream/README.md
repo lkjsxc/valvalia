@@ -259,8 +259,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 19 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 19 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 20 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 20 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -303,3 +303,28 @@ precede or follow IDAT. At most 16 distinct, case-sensitive keywords use
 A NUL separates each keyword from up to 1,024 non-NUL Latin-1 bytes.
 Repeated keywords, iTXt and zTXt fail this command. The live entry
 still refuses pHYs. Repacking drops metadata.
+
+## Private staging
+
+Stage 20 uses [stage.vva](stage.vva) and the live input subset. Supply
+the live grants and a private, stable, single-writer directory. The three
+decimal ceilings count retained input rows (height plus three work rows),
+encoded bytes and logical temporary file bytes. They exclude allocator
+overhead, encoded work buffers and filesystem block rounding. The output
+uses ordinary rows, filter zero, stored blocks and at most 270,336 bytes.
+Packed gray expands to gray8. Other channels retain their input depth.
+
+~~~sh
+work=$(mktemp -d "$PWD/target/png-stage.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stage.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    --grant root="$work" -- 131 270336 270336 < target/pair.png > target/staged.png
+cmp target/pair.png target/staged.png
+rmdir "$work"
+~~~
+
+The [spool](spool.vva) exclusively creates stream.part, rejects short
+writes, syncs, verifies every byte, unlinks and streams the held descriptor.
+A failed cleanup or interruption may leave the private name. Remove it only
+with all writers stopped. Publication read failures name the bytes already
+sent. A stdout write failure traps with R0007 and can leave a prefix.

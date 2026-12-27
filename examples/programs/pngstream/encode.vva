@@ -31,7 +31,7 @@ fn chunk(out: &mut Draft, crc: &Crc, holes: &mut Vec<Hole<Be<u32>>>,
 pub struct Plan {
     split: usize,
     stream: usize,
-    total: usize,
+    pub total: usize,
 }
 
 /// Check the output limit before reserving any lengths. A successful repack
@@ -44,11 +44,15 @@ pub fn plan(layout: Layout, split: usize) -> Result<Plan, Error> {
 }
 
 pub fn sized(stream: usize, split: usize) -> Result<Plan, Error> {
+    bounded(stream, split, MAX_INPUT)
+}
+
+pub fn bounded(stream: usize, split: usize, limit: usize) -> Result<Plan, Error> {
     let count = 1 + (stream - 1) / split;
     // 8-byte signature, 25-byte IHDR and 12-byte IEND. There are at most
     // 131221 IDATs, so 12 * count fits before the size comparison.
     let total = 45 + stream + 12 * count;
-    if total > MAX_INPUT {
+    if total > limit {
         return Err(fail("output.limit", total));
     }
     Ok(Plan { split, stream, total })

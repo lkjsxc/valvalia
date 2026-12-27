@@ -1350,6 +1350,74 @@ def metadata(run):
         yield f"invalid text {why}"
 
 
+def stage_command(run, directory, root=HERE):
+    ir = compile_ir(run.compiler, root, "stage.vva")
+    grants = [item for g in GRANTS + [f"root={directory}"] for item in ["--grant", g]]
+    if run.engine == "native":
+        exe = ir.with_suffix(".stage.elf")
+        subprocess.run([run.compiler, "build", ir, "--no-store", "-o", exe, *grants],
+                       check=True, timeout=100)
+        return [exe]
+    return [run.compiler, "run", ir, "--engine", run.engine, *grants, "--"]
+
+
+def staged(cmd, args, png, error=None):
+    proc = subprocess.run([*cmd, *map(str, args)], input=png, capture_output=True, timeout=120)
+    if error:
+        assert (proc.returncode, proc.stdout, proc.stderr) == (1, b"", (error+"\n").encode()), proc
+    else:
+        assert (proc.returncode, proc.stderr) == (0, b""), proc
+    return proc.stdout
+
+
+def spool(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        work = root/"work"
+        work.mkdir()
+        cmd = stage_command(run, work)
+        raw = bytes(i % 251 for i in range(129*4*9))
+        filtered = force(raw, 129*4, 4, [0]*9)
+        png = source(129, 9, 6, 8, filtered)
+        size = 57 + len(stored(filtered))
+        limits = [12, size, size]
+        result = staged(cmd, limits, png)
+        verify(result, 129, 9, "RGBA", raw, filtered)
+        assert len(result) == size and not list(work.iterdir())
+        yield "two output reads at exact staging budgets"
+        for i, name in enumerate(["rows", "encoded", "space"]):
+            small = limits[:]
+            small[i] -= 1
+            staged(cmd, small, png, f"stage.{name} {limits[i]}")
+            assert not list(work.iterdir())
+            yield f"staging {name} one short"
+        staged(cmd, limits, png[:-1]+bytes([png[-1]^1]), f"chunk.crc {len(png)-4}")
+        assert not list(work.iterdir())
+        yield "late input CRC before staging"
+        path = work/"stream.part"
+        path.write_bytes(b"previous")
+        staged(cmd, limits, png, "stage.create 0")
+        assert path.read_bytes() == b"previous"
+        path.unlink()
+        yield "exclusive scratch creation"
+        # Make the actual write one byte shorter, preserving the comparison.
+        for path in HERE.glob("*.vva"):
+            (root/path.name).write_bytes(path.read_bytes())
+        path = root/"spool.vva"
+        text = path.read_text()
+        assert text.count("file.write(data)") == 1
+        path.write_text(text.replace("file.write(data)", "file.write(&data[..data.len()-1])"))
+        staged(stage_command(run, work, root), limits, png, f"stage.short {size-1}")
+        assert not list(work.iterdir())
+        yield "short file write cleans staging"
+        with open("/dev/full", "wb") as full:
+            proc = subprocess.run([*cmd, *map(str, limits)], input=png, stdout=full,
+                                  stderr=subprocess.PIPE, timeout=120)
+        assert proc.returncode and b"R0007" in proc.stderr and b"ENOSPC" in proc.stderr, proc
+        assert not list(work.iterdir())
+        yield "stdout failure after publication begins"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1359,7 +1427,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (squared_rows, 4),
           (pairs, 5),
           (write_adam, 6),
-          (metadata, 16)]
+          (metadata, 16),
+          (spool, 8)]
 
 
 def main():
