@@ -46,6 +46,10 @@ pub fn link(generation: usize) -> Link {
 }
 
 impl Link {
+    pub fn incomplete(&self) -> bool {
+        self.packets.buffered() > 0 || self.frames.buffered() > 0
+    }
+
     pub fn accepting(&self) -> bool {
         self.active && !self.closing && !self.detaching && self.status.is_none()
     }

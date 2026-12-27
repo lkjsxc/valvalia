@@ -30,8 +30,8 @@ impl Input {
                     if len == 0 || len > LIMIT { return Err(len); }
                     self.end = 4 + len;
                 } else {
-                    let record = self.buffer.split_off(4);
-                    self.buffer.clear();
+                    let record = self.buffer[4..].to_vec();
+                    self.buffer = Vec::new();
                     self.end = 4;
                     return Ok(Some(record));
                 }

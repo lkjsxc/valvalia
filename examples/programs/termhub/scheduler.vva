@@ -7,12 +7,21 @@ pub struct Scheduler {
     pub hub: dispatch::Hub,
     sockets: Vec<transport::Socket>,
     cursor: usize,
+    grants: [usize; 8],
+    due: [usize; 8],
+    sent: [usize; 8],
+    received: [usize; 8],
+    read_until: [usize; 8],
+    write_until: [usize; 8],
+    idle_ns: usize,
 }
 
 pub fn scheduler() -> Scheduler {
     let mut sockets = Vec::new();
     for _ in 0..8 { sockets.push(transport::vacant()); }
-    Scheduler { hub: dispatch::hub(), sockets, cursor: 0 }
+    Scheduler { hub: dispatch::hub(), sockets, cursor: 0,
+        grants: [0; 8], due: [0; 8], sent: [0; 8], received: [0; 8],
+        read_until: [0; 8], write_until: [0; 8], idle_ns: 30000000000usize }
 }
 
 fn fault(name: &str, op: &str, at: usize, errno: i64, out: &mut Records) {
@@ -43,6 +52,8 @@ impl Scheduler {
         }
         reconnect::start(name, link, &mut self.hub.outputs[i], generation, &size, out);
         link.live = true;
+        self.read_until[i] = 0;
+        self.write_until[i] = 0;
         Some(())
     }
 
@@ -116,24 +127,63 @@ impl Scheduler {
     pub fn events(&mut self, batch: &[(usize, u8)], ready: &mut Readiness,
                   out: &mut Records) -> bool {
         let mut control = false;
-        let mut due = [false; 8];
+        let mut mask = 0usize;
         for &(token, _) in batch {
             if token == 0 {
                 control = true;
             } else if token == 1 || token == 2 {
                 continue;
             } else if let Some(i) = reconnect::resolve(&self.hub.links, token) {
-                due[i] = true;
+                mask |= 1usize << i;
             } else {
                 out.write(format!("stale {}\n", token).as_bytes());
             }
         }
-        for delta in 0..8 {
-            let i = (self.cursor + delta) % 8;
-            if due[i] || self.hub.links[i].closing { self.turn(i, ready, out); }
+        for i in 0..8 {
+            if self.hub.links[i].live && self.hub.links[i].closing { mask |= 1usize << i; }
+            if mask & (1usize << i) != 0 { self.due[i] += 1; }
         }
-        self.cursor = (self.cursor + 1) % 8;
+        let round = super::rotation::select(mask, self.cursor);
+        self.cursor = round.next;
+        for i in round.slots {
+            self.grants[i] += 1;
+            self.turn(i, ready, out);
+        }
         control
+    }
+
+    // A write cannot refresh an incomplete receive or vice versa.
+    // No timeout applies to an idle viewer with no work outstanding.
+    pub fn deadline(&mut self, now: usize, ready: &mut Readiness, out: &mut Records) -> usize {
+        let mut next = now.saturating_add(60000000000usize);
+        for i in 0..8 {
+            let link = &self.hub.links[i];
+            if !link.live { continue; }
+            let s = &self.sockets[i];
+            if !link.incomplete() {
+                self.read_until[i] = 0;
+            } else if self.read_until[i] == 0 || self.received[i] != s.received {
+                self.read_until[i] = now.saturating_add(self.idle_ns);
+            }
+            self.received[i] = s.received;
+            if self.hub.outputs[i].writes.len() == 0 {
+                self.write_until[i] = 0;
+            } else if self.write_until[i] == 0 || self.sent[i] != s.sent {
+                self.write_until[i] = now.saturating_add(self.idle_ns);
+            }
+            self.sent[i] = s.sent;
+            let read = self.read_until[i];
+            let write = self.write_until[i];
+            if (read != 0 && read <= now) || (write != 0 && write <= now) {
+                let side = if read != 0 && read <= now { "read" } else { "write" };
+                out.write(format!("timeout {} {}\n", self.hub.book.name(i), side).as_bytes());
+                self.stop(i, ready, out);
+            } else {
+                if read != 0 { next = next.min(read); }
+                if write != 0 { next = next.min(write); }
+            }
+        }
+        next
     }
 
     pub fn draining(&self) -> bool {
@@ -145,6 +195,18 @@ impl Scheduler {
 
     pub fn execute(&mut self, root: &mut Directory, ready: &mut Readiness,
                    c: &Command, out: &mut Records) -> Option<()> {
+        if c.verb == "budget" {
+            let ms = c.args[0].parse::<usize>().ok()?;
+            if ms == 0 || ms > 600000 { return None; }
+            self.idle_ns = ms * 1000000;
+            return Some(());
+        }
+        if c.verb == "service" {
+            let i = self.hub.book.slot(c.args[0])?;
+            out.write(format!("service {} {} {}\n", c.args[0], self.grants[i],
+                self.due[i] - self.grants[i]).as_bytes());
+            return Some(());
+        }
         if c.verb == "open" || c.verb == "reconnect" {
             return self.connect(root, ready, c, out);
         }

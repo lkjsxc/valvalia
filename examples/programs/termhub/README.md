@@ -17,11 +17,11 @@ two recorded streams. It prints JSON lines with binary fields in hex.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 6
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 7
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 6.
+[The check](check.py) accepts a cumulative stage from 1 to 7.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -52,6 +52,10 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 6
 
 6. Compare the exact prefix delivered before a blocked observer disconnects
    and the other reader's complete frames, receipts and exit.
+
+7. Check all 256 masks at eight starts against a rotating model. The
+   [paired sweep](fixtures/masks.vva) runs with explicit Threads widths
+   1 and 2. Check three busy peers, one stalled header and exact receipts.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -100,6 +104,7 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 | `send`, `resize ROWS COLS` | Queue 1..4088 raw input bytes or a size for the current focus. |
 | `cancel ID`, `flush`, `writes NAME` | Withdraw a deferred command, dispatch all pending commands, or inspect outstanding writes and the last 64 dispositions. |
 | `detach NAME`, `close NAME` | Queue detach behind dispatched writes and wait for peer EOF, or drain currently readable input and abandon pending writes. |
+| `budget MS`, `service NAME` | Set the interval for future progress deadlines (1–600000 ms), or report scheduler grants and ready turns skipped for a socket slot. |
 | `poll`, `token N` | Give live sockets a nonblocking turn or check a readiness token. Token zero belongs to control. Viewer tokens are 8 times generation plus slot plus one. |
 | `inspect NAME`, `history NAME`, `last NAME`, `show NAME SEQ` | Get counters, list retained frames and index status, or read a snapshot. |
 | `subscribe GROUP MIN`, `unsubscribe GROUP` | Set or clear a recurring PTY byte threshold over current membership. |
@@ -150,9 +155,13 @@ through focus changes and detach. Flush cancels stale events. A maximum of
 64 events can be deferred globally and 64 packets dispatched per viewer,
 plus a final detach. At control EOF deferred events are cancelled and live
 streams close. The [scheduler](scheduler.vva) processes one control record
-per turn, rotates the first peer and services each ready peer with at most
-4096 bytes read and 1024 bytes written per turn. Idle waits refresh after
-60 seconds. No peer timeout is imposed. Use close for a stalled peer.
+per turn, grants at most two ready peers in rotating order with at most
+4096 bytes read and 1024 bytes written per turn. A continuously ready peer can wait behind at most seven other
+grants. Each writable reader gets one turn per batch. The explicit poll
+command probes all sockets. Idle waits refresh after 60 seconds. Unix connect
+is nonblocking and fails immediately on backlog exhaustion. Incomplete reads
+and outstanding writes have separate absolute progress deadlines, initially
+30 seconds. An idle shell without a partial record can remain silent.
 
 `syntax FAULT OFFSET` locates bad commands in the record body, while
 `reject` denotes an unavailable operation. Invalid control lengths stop

@@ -42,7 +42,7 @@ impl Sink {
         if let Some(mut file) = self.file.take() {
             if self.watching { let _ = ready.unwatch_file(&mut file); }
         }
-        self.pending.clear();
+        self.pending = Vec::new();
         self.offset = 0;
         self.watching = false;
     }
@@ -57,7 +57,7 @@ impl Sink {
             return;
         }
         if self.offset > 0 && self.pending.len() + bytes.len() + 4 > LIMIT {
-            self.pending = self.pending.split_off(self.offset);
+            self.pending = self.pending[self.offset..].to_vec();
             self.offset = 0;
         }
         self.pending.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
@@ -84,7 +84,7 @@ impl Sink {
                 if self.offset == self.pending.len() {
                     let _ = ready.unwatch_file(file);
                     self.watching = false;
-                    self.pending.clear();
+                    self.pending = Vec::new();
                     self.offset = 0;
                 }
             }

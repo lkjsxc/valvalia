@@ -8,10 +8,11 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
     let mut pos = 0usize;
     let mut n = 0usize;
     loop {
-        delivery.publish(out, ready);
         let now = clock.nanoseconds().unwrap();
+        let next = service.deadline(now, ready, out);
+        delivery.publish(out, ready);
         let deadline = if pos < n || service.draining() { now }
-            else { now.saturating_add(60000000000usize) };
+            else { next };
         let batch = match ready.wait(clock, deadline) {
             Ok(batch) => batch,
             Err(e) => {

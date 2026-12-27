@@ -23,6 +23,7 @@ mod reconnect;
 mod dispatch;
 
 mod transport;
+mod rotation;
 mod scheduler;
 
 mod sinks;
