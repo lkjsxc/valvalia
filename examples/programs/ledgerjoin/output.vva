@@ -1,0 +1,134 @@
+// JSON Lines. A detail record indexes pair lines in this same stream.
+use std::collections::BTreeMap;
+use crate::convert::Row;
+use crate::csv::Problem;
+use crate::groups::join;
+use crate::pair::{Pair, reconcile};
+use crate::totals::Totals;
+
+fn string(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => {
+                if (ch as u32) < 32 {
+                    out.push_str(&format!("\\u{:04x}", ch as u32));
+                } else {
+                    out.push(ch);
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+fn row(out: &mut String, row: &Row) {
+    let p = row.site;
+    out.push_str(&format!("[{},{},{},{},", p.row, p.line, p.byte, row.value.amount));
+    string(out, &row.value.note);
+    out.push(']');
+}
+
+fn emit(out: &mut String, pair: &Pair, left: &[Row], right: &[Row]) {
+    match pair {
+        Pair::Exact(i, j) => {
+            out.push_str("\"exact\",");
+            row(out, &left[*i]);
+            out.push(',');
+            row(out, &right[*j]);
+        }
+        Pair::Changed(i, j) => {
+            out.push_str("\"changed\",");
+            row(out, &left[*i]);
+            out.push(',');
+            row(out, &right[*j]);
+        }
+        Pair::Left(i) => {
+            out.push_str("\"left\",");
+            row(out, &left[*i]);
+            out.push_str(",null");
+        }
+        Pair::Right(j) => {
+            out.push_str("\"right\",null,");
+            row(out, &right[*j]);
+        }
+    }
+    out.push_str("]\n");
+}
+
+fn amounts(out: &mut String, sum: &Totals) {
+    out.push_str(&format!(",{},{},{},{},{},{},{}",
+        sum.exact, sum.changed, sum.left_only, sum.right_only,
+        sum.left_cents, sum.right_cents, sum.difference()));
+}
+
+// Each entry indexes a contiguous run of pairs. These subtotals are
+// restricted to the requested reference, even when other references
+// elsewhere in the report use the same currency.
+struct Detail<'a> {
+    currency: &'a str,
+    first: usize,
+    last: usize,
+    sum: Totals,
+}
+
+fn details(out: &mut String, request: &str, groups: &[Detail]) {
+    out.push_str("[\"detail\",");
+    string(out, request);
+    out.push_str(",[");
+    for i in 0..groups.len() {
+        if i != 0 { out.push(','); }
+        let group = &groups[i];
+        out.push('[');
+        string(out, group.currency);
+        out.push_str(&format!(",{},{}", group.first, group.last));
+        amounts(out, &group.sum);
+        out.push(']');
+    }
+    out.push_str("]]\n");
+}
+
+pub fn report(left: &[Row], right: &[Row], request: &str) -> String {
+    let mut totals: BTreeMap<&str, Totals> = BTreeMap::new();
+    let mut out = String::new();
+    let mut selected = Vec::new();
+    let mut number = 0usize;
+    for (reference, currencies) in join(left, right) {
+        for (currency, sides) in currencies {
+            let first = number + 1;
+            let mut group = Totals::default();
+            for pair in reconcile(&sides, left, right) {
+                number += 1;
+                group.include(&pair, left, right);
+                out.push_str("[\"pair\",");
+                string(&mut out, reference);
+                out.push(',');
+                string(&mut out, currency);
+                out.push(',');
+                emit(&mut out, &pair, left, right);
+            }
+            totals.entry(currency).or_insert(Totals::default()).add(&group);
+            if reference == request {
+                selected.push(Detail { currency, first, last: number, sum: group });
+            }
+        }
+    }
+    for (currency, sum) in totals {
+        out.push_str("[\"total\",");
+        string(&mut out, currency);
+        amounts(&mut out, &sum);
+        out.push_str("]\n");
+    }
+    if !request.is_empty() { details(&mut out, request, &selected); }
+    out
+}
+
+pub fn error(problem: &Problem) -> String {
+    let p = problem.site;
+    format!("[\"error\",{},{},{},{},\"{}\"]\n", p.file, p.row, p.line, p.byte, problem.code)
+}

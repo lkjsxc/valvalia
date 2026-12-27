@@ -1,0 +1,26 @@
+use crate::csv::{Problem, Span};
+use crate::schema::Columns;
+
+fn bind<comptime T: type>(bytes: &[u8], fields: &[Span]) -> Result<T, Problem> {
+    let mut slots = comptime T.map_fields(|f| None::<f.ty>);
+    for i in 0..fields.len() {
+        let name = fields[i].text(bytes)?;
+        let mut known = false;
+        comptime for f in T.fields() {
+            if name == f.name {
+                if slots.(f).is_some() { return Err(fields[i].site.error("duplicate")); }
+                slots.(f) = Some(i);
+                known = true;
+            }
+        }
+        if !known { return Err(fields[i].site.error("unknown")); }
+    }
+    comptime for f in T.fields() {
+        if slots.(f).is_none() { return Err(fields[0].site.error("missing")); }
+    }
+    Ok(T { comptime for f in T.fields() { f: slots.(f).unwrap() } })
+}
+
+pub fn columns(bytes: &[u8], fields: &[Span]) -> Result<Columns, Problem> {
+    bind::<Columns>(bytes, fields)
+}

@@ -1,0 +1,51 @@
+use std::collections::{BTreeMap, VecDeque};
+use crate::convert::Row;
+use crate::groups::Sides;
+
+pub enum Pair {
+    Exact(usize, usize),
+    Changed(usize, usize),
+    Left(usize),
+    Right(usize),
+}
+
+// Consume a right ordinal only when its amount matches the current left
+// amount. The queue preserves source order even for interleaved duplicates.
+pub fn reconcile(sides: &Sides, left: &[Row], right: &[Row]) -> Vec<Pair> {
+    let mut available: BTreeMap<i64, VecDeque<usize>> = BTreeMap::new();
+    for &j in &sides.right {
+        let amount = right[j].value.amount;
+        available.entry(amount).or_insert(VecDeque::new()).push_back(j);
+    }
+
+    let mut pairs = Vec::new();
+    let mut remaining = Vec::new();
+    for &i in &sides.left {
+        let amount = left[i].value.amount;
+        if let Some(queue) = available.get_mut(&amount) {
+            if let Some(j) = queue.pop_front() {
+                pairs.push(Pair::Exact(i, j));
+                continue;
+            }
+        }
+        remaining.push((amount, i));
+    }
+
+    // The ordered map and its queues already give (amount, ordinal) order.
+    let mut unused = Vec::new();
+    for (_, queue) in available {
+        for j in queue { unused.push(j); }
+    }
+    remaining.sort();
+    let mut a = remaining.into_iter();
+    let mut b = unused.into_iter();
+    loop {
+        match (a.next(), b.next()) {
+            (Some((_, i)), Some(j)) => pairs.push(Pair::Changed(i, j)),
+            (Some((_, i)), None) => pairs.push(Pair::Left(i)),
+            (None, Some(j)) => pairs.push(Pair::Right(j)),
+            (None, None) => break,
+        }
+    }
+    pairs
+}
