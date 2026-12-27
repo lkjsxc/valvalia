@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 42` with `--stage N`. Each stage includes the three frozen
+replace `--through 43` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 42
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 43
 done
 ```
 
@@ -706,3 +706,13 @@ Stage 42 [reuses a row buffer](fixtures/exit.vva) after a miss. It reads
 a borrowed field and exits on the second and third rows, then checks
 a missing key. Conditional exit and explicit scopes must agree. Clearing
 the buffer before reading that field must fail.
+
+### Moving scores
+
+Stage 43 requires local Git object
+`40cb3efbd5e0877609a0f0009494f28df9aebe4b` and tar. The [checker](frame_check.py)
+extracts Row Query with LICENSE and NOTICE, verifies all three input files
+against the pin and uses its unmodified frame.vva alongside ranked.vva.
+The [entry](fixtures/frames.vva) reads at most 4096 bytes of trusted score
+fixtures with input and out grants. It compares every score and energy
+window of width three across two leagues, including ties and eviction.
