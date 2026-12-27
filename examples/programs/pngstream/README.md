@@ -218,6 +218,10 @@ silently changing precision.
 Stage 15 permits a smaller palette limit (1..256, default 256). The first
 new color beyond it fails at its pixel position, without quantization.
 
+Stage 18 adds `adam7` for the same exact palette subset. Each nonempty
+pass starts fresh, uses filter zero and zero padding per row. All passes
+share a single compressed stream.
+
 ## Cropping
 
 `crop X Y WIDTH HEIGHT` uses a zero-based top-left origin and positive
@@ -254,8 +258,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 17 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 17 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 18 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 18 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,

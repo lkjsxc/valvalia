@@ -1283,6 +1283,31 @@ def pairs(run):
     yield "first excess band"
 
 
+def write_adam(run):
+    for w, h, n in [(1, 1, 1), (1, 7, 2), (7, 1, 3), (5, 5, 16), (9, 7, 17), (17, 17, 256)]:
+        colors = [bytes([i, 255-i, i^31, 0 if i < 3 else 255]) for i in range(n)]
+        indices = [i%n for i in range(w*h)]
+        raw = b"".join(colors[i] for i in indices)
+        result = run(source(w, h, 6, 8, force(raw, 4*w, 4, [4]*h)), "adam7")
+        parts = list(unpack(result))
+        depth = next(d for d in (1, 2, 4, 8) if 2**d >= n)
+        assert parts[0][2] == struct.pack(">IIBBBBB", w, h, depth, 3, 0, 0, 1)
+        rows = inflate_exact(b"".join(payload for _, tag, payload in parts if tag == b"IDAT"))
+        at = 0
+        for number in "1234567":
+            for y in range(h):
+                row = [indices[y*w+x] for x in range(w) if TILE[y%8][x%8] == number]
+                if row:
+                    bits = "".join(format(i, f"0{depth}b") for i in row)
+                    bits += "0" * (-len(bits)%8)
+                    want = b"\0" + int(bits, 2).to_bytes(len(bits)//8, "big")
+                    assert rows[at:at+len(want)] == want
+                    at += len(want)
+        assert at == len(rows)
+        assert pillow(result, "RGBA") == raw == run(result, "decode")
+        yield f"Adam7 output {w}x{h} depth {depth}"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1290,7 +1315,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (typed_rows, 8),
           (palette_limits, 9),
           (squared_rows, 4),
-          (pairs, 5)]
+          (pairs, 5),
+          (write_adam, 6)]
 
 
 def main():
