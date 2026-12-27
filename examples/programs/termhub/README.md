@@ -18,11 +18,14 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 25.
+[The check](check.py) accepts either `--through N` for all stages up to N or
+`--stage N` for one stage (1 to 26). Both run three fixed cases first,
+`brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
+selection, including the refusal of an incomplete result set.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
