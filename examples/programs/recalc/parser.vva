@@ -36,6 +36,7 @@ fn power(text: &str) -> usize {
 }
 
 struct Parser<'t, 'a> {
+    labels: &'t [String],
     input: &'t [Token<'a>],
     pos: usize,
     page: usize,
@@ -62,13 +63,13 @@ impl<'t, 'a> Parser<'t, 'a> {
         self.expect(":")?;
         let b = self.take()?;
         self.expect(")")?;
-        let first = reference(a.text, self.page);
+        let first = reference(self.labels, a.text, self.page);
         let page = match first {
             Some(addr) => crate::address::sheet(addr.id),
             None if a.text == "#REF!" => self.page,
             None => return Err(invalid(a.at)),
         };
-        let last = reference(b.text, page);
+        let last = reference(self.labels, b.text, page);
         if last.is_none() && b.text != "#REF!" { return Err(invalid(b.at)); }
         if first.is_none() || last.is_none() {
             self.code.push(Op::Literal(Value::Reference));
@@ -114,7 +115,7 @@ impl<'t, 'a> Parser<'t, 'a> {
                 if word.as_bytes()[0].is_ascii_digit() {
                     self.code.push(Op::Literal(number(word)));
                 } else {
-                    let addr = reference(word, self.page).ok_or(invalid(head.at))?;
+                    let addr = reference(self.labels, word, self.page).ok_or(invalid(head.at))?;
                     self.code.push(Op::Read(addr.id));
                 }
             }
@@ -131,7 +132,7 @@ impl<'t, 'a> Parser<'t, 'a> {
     }
 }
 
-pub fn compile(text: &str, page: usize) -> Result<Expression, ParseError> {
+pub fn compile(labels: &[String], text: &str, page: usize) -> Result<Expression, ParseError> {
     if text.is_empty() { return Ok(literal(Value::Empty)); }
     if !text.starts_with('=') {
         let digits = text.strip_prefix('-').unwrap_or(text);
@@ -141,7 +142,7 @@ pub fn compile(text: &str, page: usize) -> Result<Expression, ParseError> {
         return Ok(literal(Value::Text));
     }
     let input = scan(text)?;
-    let mut parser = Parser { input: &input, pos: 0, page, code: Vec::new() };
+    let mut parser = Parser { labels, input: &input, pos: 0, page, code: Vec::new() };
     parser.expr(1, 0)?;
     let end = input[parser.pos];
     if !end.text.is_empty() { return Err(invalid(end.at)); }

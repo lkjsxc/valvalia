@@ -44,11 +44,11 @@ pub fn commit(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
     Ok(())
 }
 
-fn replay(revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
+fn replay(book: &Book, revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
     let mut edits: Vec<Edit> = Vec::new();
     for change in &revision.changes {
         let value = if forward { change.after.clone() } else { change.before.clone() };
-        edits.push(transactions::prepare(change.id, value)?);
+        edits.push(transactions::prepare(book, change.id, value)?);
     }
     Ok(edits)
 }
@@ -57,7 +57,7 @@ fn replay(revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
 pub fn undo(book: &mut Book, version: &str) -> Result<(), String> {
     transactions::version(book, version)?;
     let entry = book.history.past.last().ok_or(String::from("NO_UNDO"))?;
-    let edits = replay(entry, false)?;
+    let edits = replay(book, entry, false)?;
     transactions::install(book, edits)?;
     let revision = book.history.past.pop().unwrap();
     book.history.future.push(revision);
@@ -67,7 +67,7 @@ pub fn undo(book: &mut Book, version: &str) -> Result<(), String> {
 pub fn redo(book: &mut Book, version: &str) -> Result<(), String> {
     transactions::version(book, version)?;
     let entry = book.history.future.last().ok_or(String::from("NO_REDO"))?;
-    let edits = replay(entry, true)?;
+    let edits = replay(book, entry, true)?;
     transactions::install(book, edits)?;
     let revision = book.history.future.pop().unwrap();
     book.history.past.push(revision);

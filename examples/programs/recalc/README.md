@@ -15,8 +15,8 @@ The program uses only `input` (Stdin) and `out` (Stdout).
 p=examples/programs/recalc
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 5
 ```
 
 ## Records and cells
@@ -34,8 +34,8 @@ Everything else is text. A single leading apostrophe forces text and is
 removed on display, so `'001`, `'=A1`, and `'` give text values `001`,
 `=A1`, and the empty string. Use DUMP to distinguish empty text from a blank.
 
-The two sheets are STOCK and PLAN. Each has A1 through Z64. Commands default
-to STOCK, which also prints without its prefix. References inside a formula
+The initial sheets are STOCK and PLAN. Each sheet spans A1 through
+AZ1000000. Commands default to the first sheet, which prints without its prefix. References inside a formula
 default to the containing sheet. In a rectangle the second endpoint inherits
 the first endpoint's sheet. Use inclusive top-left to bottom-right rectangles
 on one sheet. A single address is a one-cell rectangle for commands.
@@ -50,6 +50,8 @@ including history and VISITS. A stale write returns `ERR,VERSION,current`.
 | Input | Result |
 | --- | --- |
 | `IMPORT,n` | Consume n CSV rows into STOCK, clear PLAN and reset history and revision. |
+| `SPARSE,n` | Reset from n lines starting with `SHEETS,STOCK,PLAN,DEPOT`, then canonical occupied rows in SAVE order. Sheet labels are distinct uppercase ASCII words of 1–16 letters. |
+| `STATS` | Report sheets, occupied slots, raw field bytes, direct edges and distinct reverse keys. These count live data, excluding allocated slack and history. |
 | `SET,v,B2,7` | Set B2. Use an empty last field to clear it. |
 | `BATCH,v,n` | Consume n records of the form `address,field` as one edit. Repeated destinations are errors, including aliases. |
 | `COPY,v,A1:B2,PLAN!C3` | Freeze the entire source and paste with the given top-left destination, including blanks. |
@@ -100,7 +102,8 @@ outside the sheet becomes the permanent token `#REF!`, which evaluates to
 
 SAVE writes `WORKBOOK,1,n,checksum` followed by n nonempty
 `address,original-field` records in canonical sheet and row order.
-Checksum is the unsigned decimal Adler-32 of the body including each LF.
+Custom sheets use version 3 and include the SHEETS line as the first
+counted record. Checksum is the unsigned decimal Adler-32 of the body including each LF.
 It detects accidental corruption. Loading still validates every field,
 count, address and ordering rule. Send the frame itself as input followed
 by any commands. A successful open returns `OK,0` and rebuilds the graph
@@ -109,13 +112,16 @@ the session. A script may load several frames.
 
 ## Limits and checks
 
-The workbook holds 256 populated cells across both sheets. Each import
-allows up to 64 rows of 26 fields. A cell holds up to 1,024 decoded bytes.
+The workbook holds 320 populated cells across up to eight sheets.
+An IMPORT accepts up to 512 rows of 52 fields. Rectangles hold at most
+1,664 cells, the original full sheet. A cell holds up to 1,024 decoded bytes.
 A formula allows 128 tokens and at most 24 recursive Pratt steps below the
 outer expression. There are at most 128 edit revisions per import or open,
 including undo and redo. One batch or paste changes 1 to 128 targets.
-The program buffers the script and response in memory. Keep streams small
-enough for the host. A load or edit validation failure has no partial effects.
+[Input](stream.vva) buffers a 4 KiB chunk, one request and one response.
+Lines including any CR have a 110,000-byte limit. A frame allows 512 body
+lines and 1 MiB excluding line endings. Exceeding these framing limits,
+a read failure or invalid UTF-8 ends processing after earlier responses. A load or edit validation failure has no partial effects.
 
 The [checker](check.py) uses Python's CSV writer, unbounded integers with
 explicit range checks, expression trees, reachability and a fresh graph

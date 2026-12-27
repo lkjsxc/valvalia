@@ -1,5 +1,6 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
+mod stream;
 mod book;
 mod csv;
 mod dependencies;
@@ -22,11 +23,11 @@ mod history;
 mod workbook;
 mod verify;
 
-use address::{HEIGHT, WIDTH};
+use address::WIDTH;
 use book::Book;
 
 fn import(lines: &[&str]) -> Result<Book, String> {
-    if lines.len() > HEIGHT { return Err(String::from("HEIGHT")); }
+    if lines.len() > 512 { return Err(String::from("HEIGHT")); }
     let mut next = book::new();
     let mut rows: Vec<Vec<&str>> = Vec::new();
     for line in lines {
@@ -39,12 +40,12 @@ fn import(lines: &[&str]) -> Result<Book, String> {
         if row.len() > WIDTH { return Err(String::from("WIDTH")); }
         for (x, text) in row.iter().map(|part: &&str| csv::decode(*part)).enumerate() {
             if text.is_empty() { continue; }
-            if next.length() == 256 { return Err(String::from("FULL")); }
+            if next.length() == book::CAPACITY { return Err(String::from("FULL")); }
             let id = y * WIDTH + x;
-            if text.len() > 1024 { return Err(format!("SIZE,{}", address::name(id))); }
-            let expr = match parser::compile(&text, 0) {
+            if text.len() > 1024 { return Err(format!("SIZE,{}", address::name(&next.labels, id))); }
+            let expr = match parser::compile(&next.labels, &text, 0) {
                 Ok(expr) => expr,
-                Err(e) => return Err(format!("{},{},{}", e.phase, address::name(id), e.at)),
+                Err(e) => return Err(format!("{},{},{}", e.phase, address::name(&next.labels, id), e.at)),
             };
             next.insert(id, text, expr);
         }
@@ -89,14 +90,15 @@ fn command(book: &mut Book, args: &[String], out: &mut String) {
 fn query(book: &Book, args: &[String], out: &mut String) {
     let op = args[0].as_str();
     match op {
+        "STATS" if args.len() == 1 => workbook::stats(book, out),
         "SAVE" if args.len() == 1 => workbook::save(book, out),
         "USERS" if args.len() == 2 => explain::users(book, &args[1], out),
         "PATH" if args.len() == 3 => explain::path(book, &args[1], &args[2], out),
-        "VISITS" if args.len() == 1 => explain::list(out, "VISITS", &book.visits),
+        "VISITS" if args.len() == 1 => explain::list(book, out, "VISITS", &book.visits),
         "CYCLES" if args.len() == 1 => explain::cycles(book, out),
         "DEPS" if args.len() == 2 => explain::dependencies(book, &args[1], out),
         "DUMP" | "CSV" if args.len() == 2 => {
-            match ranges::parse(&args[1]) {
+            match ranges::parse(&book.labels, &args[1]) {
                 Some(rect) => export::rectangle(book, rect, op == "DUMP", out),
                 None => out.push_str("ERR,RECT\n"),
             }
@@ -108,6 +110,7 @@ fn query(book: &Book, args: &[String], out: &mut String) {
 fn frame(book: &mut Book, args: &[String], body: &[&str], out: &mut String) {
     match args[0].as_str() {
         "IMPORT" => reset(book, import(body), out),
+        "SPARSE" => reset(book, workbook::sparse(body), out),
         "WORKBOOK" => reset(book, workbook::open(args, body), out),
         _ => {
             let result = batch::apply(book, &args[1], body);
@@ -116,54 +119,43 @@ fn frame(book: &mut Book, args: &[String], body: &[&str], out: &mut String) {
     }
 }
 
-#[authority()]
-fn session(text: &str) -> String {
-    let mut out = String::new();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut at = 0usize;
+fn dispatch(book: &mut Book, lines: &mut stream::Lines, input: &mut Stdin,
+            args: &[String], out: &mut String) -> Result<(), String> {
+    let (required, index) = match args[0].as_str() {
+        "IMPORT" | "SPARSE" => (2usize, 1usize),
+        "BATCH" => (3usize, 2usize),
+        "WORKBOOK" => (4usize, 2usize),
+        _ => {
+            command(book, args, out);
+            return Ok(());
+        }
+    };
+    if args.len() != required { return Err(String::from("FRAME")); }
+    let count = args[index].parse::<usize>().map_err(|_| String::from("FRAME"))?;
+    let rows = lines.body(input, count)?;
+    let body: Vec<&str> = rows.iter().map(|row| row.as_str()).collect();
+    frame(book, args, &body, out);
+    Ok(())
+}
+
+fn session(input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
+    let mut lines = stream::start();
     let mut book = book::new();
-    while at < lines.len() {
-        let line = lines[at];
-        at += 1;
+    while let Some(line) = lines.next(input)? {
         if line.is_empty() { continue; }
-        let Ok(args) = csv::record(line) else {
-            out.push_str("ERR,CSV\n");
+        let Ok(args) = csv::record(&line) else {
+            output.write(b"ERR,CSV\n");
             continue;
         };
-        let op = args[0].as_str();
-        let required = match op {
-            "IMPORT" => 2usize,
-            "BATCH" => 3usize,
-            "WORKBOOK" => 4usize,
-            _ => 0usize,
-        };
-        if required == 0 {
-            command(&mut book, &args, &mut out);
-            continue;
-        }
-        if args.len() != required {
-            out.push_str("ERR,FRAME\n");
-            break;
-        }
-        let index = if op == "IMPORT" { 1usize } else { 2usize };
-        let Ok(count) = args[index].parse::<usize>() else {
-            out.push_str("ERR,FRAME\n");
-            break;
-        };
-        if count > lines.len() - at {
-            out.push_str("ERR,FRAME\n");
-            break;
-        }
-        frame(&mut book, &args, &lines[at..at + count], &mut out);
-        at += count;
+        let mut out = String::new();
+        dispatch(&mut book, &mut lines, input, &args, &mut out)?;
+        output.write(out.as_bytes());
     }
-    out
+    Ok(())
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let bytes = input.read_to_end().unwrap();
-    match std::str::from_utf8(&bytes) {
-        Ok(text) => out.write(session(text).as_bytes()),
-        Err(_) => out.write(b"ERR,UTF8\n"),
+    if let Err(reason) = session(&mut input, &mut out) {
+        out.write(format!("ERR,{}\n", reason).as_bytes());
     }
 }

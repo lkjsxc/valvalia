@@ -1,0 +1,49 @@
+//! Retain a single frame. Count bytes before decoding and accept short reads.
+pub struct Lines {
+    bytes: [u8; 4096],
+    at: usize,
+    end: usize,
+}
+
+pub fn start() -> Lines { Lines { bytes: [0u8; 4096], at: 0, end: 0 } }
+
+impl Lines {
+    pub fn next(&mut self, input: &mut Stdin) -> Result<Option<String>, String> {
+        let mut line: Vec<u8> = Vec::new();
+        loop {
+            if self.at == self.end {
+                self.at = 0;
+                self.end = input.read(&mut self.bytes).map_err(|_| String::from("INPUT"))?;
+                if self.end == 0 {
+                    if line.is_empty() { return Ok(None); }
+                    break;
+                }
+            }
+            let byte = self.bytes[self.at];
+            self.at += 1;
+            if byte == b'\n' {
+                if line.last() == Some(&b'\r') { line.pop(); }
+                break;
+            }
+            if line.len() == 110000 { return Err(String::from("LINE")); }
+            line.push(byte);
+        }
+        match std::str::from_utf8(&line) {
+            Ok(text) => Ok(Some(text.to_string())),
+            Err(_) => Err(String::from("UTF8")),
+        }
+    }
+
+    pub fn body(&mut self, input: &mut Stdin, count: usize) -> Result<Vec<String>, String> {
+        if count > 512 { return Err(String::from("FRAME")); }
+        let mut size = 0usize;
+        let mut rows = Vec::new();
+        for _ in 0..count {
+            let row = self.next(input)?.ok_or(String::from("FRAME"))?;
+            size += row.len();
+            if size > 1048576 { return Err(String::from("FRAME")); }
+            rows.push(row);
+        }
+        Ok(rows)
+    }
+}

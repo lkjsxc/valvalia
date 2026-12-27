@@ -12,16 +12,17 @@ pub struct Edit {
     pub expr: Expression,
 }
 
-pub fn prepare(id: usize, raw: String) -> Result<Edit, String> {
-    if raw.len() > 1024 { return Err(format!("SIZE,{}", name(id))); }
-    match parser::compile(&raw, sheet(id)) {
+pub fn prepare(book: &Book, id: usize, raw: String) -> Result<Edit, String> {
+    if raw.len() > 1024 { return Err(format!("SIZE,{}", name(&book.labels, id))); }
+    match parser::compile(&book.labels, &raw, sheet(id)) {
         Ok(expr) => Ok(Edit { id, raw, expr }),
-        Err(e) => Err(format!("{},{},{}", e.phase, name(id), e.at)),
+        Err(e) => Err(format!("{},{},{}", e.phase, name(&book.labels, id), e.at)),
     }
 }
 
 fn erase<F: Fn(usize) -> bool>(
     page: &mut Vec<Cell>,
+    slots: &mut std::collections::HashMap<usize, usize>,
     store: &mut Store,
     reverse: &mut Reverse,
     replacing: &F,
@@ -34,6 +35,8 @@ fn erase<F: Fn(usize) -> bool>(
             continue;
         }
         let old = page.swap_remove(index);
+        slots.remove(&old.id);
+        if index < page.len() { slots.insert(page[index].id, index); }
         disconnect(reverse, old.id, &old.deps);
         let _removed = store.remove(&old.root).unwrap();
         assert!(store.get(&old.root).is_none());
@@ -45,18 +48,18 @@ pub fn install(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
     let mut roots: Vec<usize> = Vec::new();
     let mut count = book.length();
     for edit in &edits {
-        if roots.contains(&edit.id) { return Err(format!("DUP,{}", name(edit.id))); }
+        if roots.contains(&edit.id) { return Err(format!("DUP,{}", name(&book.labels, edit.id))); }
         roots.push(edit.id);
         if book.cell(edit.id).is_some() { count -= 1; }
         if !edit.raw.is_empty() { count += 1; }
     }
-    if count > 256 { return Err(String::from("FULL")); }
+    if count > crate::book::CAPACITY { return Err(String::from("FULL")); }
     let dirty = dirty::affected(&book.reverse, &roots);
     let replacing = |id: usize| dirty.marked.contains(id) && roots.contains(&id);
     let mut retired: Vec<Root> = Vec::new();
-    let (first, second) = book.pages.split_at_mut(1);
-    erase(&mut first[0], &mut book.store, &mut book.reverse, &replacing, &mut retired);
-    erase(&mut second[0], &mut book.store, &mut book.reverse, &replacing, &mut retired);
+    for page in &mut book.pages {
+        erase(page, &mut book.slots, &mut book.store, &mut book.reverse, &replacing, &mut retired);
+    }
     for edit in edits {
         if !edit.raw.is_empty() { book.insert(edit.id, edit.raw, edit.expr); }
     }
@@ -76,7 +79,7 @@ pub fn version(book: &Book, text: &str) -> Result<(), String> {
 
 pub fn set(book: &mut Book, args: &[String]) -> Result<(), String> {
     version(book, &args[1])?;
-    let addr = reference(&args[2], 0).ok_or(String::from("ADDRESS"))?;
-    let edit = prepare(addr.id, args[3].clone())?;
+    let addr = reference(&book.labels, &args[2], 0).ok_or(String::from("ADDRESS"))?;
+    let edit = prepare(book, addr.id, args[3].clone())?;
     crate::history::commit(book, vec![edit])
 }

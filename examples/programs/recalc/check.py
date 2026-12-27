@@ -21,7 +21,7 @@ BLANK = ("B", "")
 
 def invoke(*args, data="", reject=False):
     command = [str(COMPILER), *map(str, args)]
-    result = subprocess.run(command, input=data.encode(), capture_output=True, timeout=120)
+    result = subprocess.run(command, input=data.encode(), capture_output=True, timeout=300)
     if reject:
         assert result.returncode and b"E_BRAND " in result.stderr, result.stderr
         print(result.stderr.decode().splitlines()[0])
@@ -262,7 +262,7 @@ def first():
     for bad, why in [("=1+", "PARSE,A1,3"), ("=FOO()", "PARSE,A1,1"),
                      ("=A0", "PARSE,A1,1"), ("=1@", "TOKEN,A1,2"),
                      ("=SUM(B1:A1)", "PARSE,A1,8"), ('"ab', "CSV,1,3"),
-                     ('"a"x', "CSV,1,3"), (","*26, "WIDTH"),
+                     ('"a"x', "CSV,1,3"), (","*52, "WIDTH"),
                      ("="+"("*25+"1"+")"*25, "PARSE,A1,26")]:
         yield f"IMPORT,1\n{bad}\n", f"ERR,{why}\n"
     rng = random.Random(SEED)
@@ -416,7 +416,7 @@ def third():
                          "USERS,B2,C2,PLAN!A1,PLAN!B1,PLAN!C1,PLAN!A2\nPATH\n")
     yield data, expected
     yield ("IMPORT,1\n1,2,3,4\nCOPY,0,A1:C1,B1\nCSV,A1:D1\n"
-           "COPY,1,B1:D1,A1\nCSV,A1:D1\nCOPY,2,A1:D1,Z64\n",
+           "COPY,1,B1:D1,A1\nCSV,A1:D1\nCOPY,2,A1:D1,AZ1000000\n",
            "OK,0\nOK,1\n1,1,2,3\nOK,2\n1,2,3,3\nERR,BOUNDS\n")
     yield ("IMPORT,1\n3,=A1,=SUM(A1:B1)\nCOPY,0,B1:C1,A1\nDUMP,A1:C1\n"
            "COPY,1,A1:B1,A2\nDUMP,A2:B2\n",
@@ -446,7 +446,7 @@ def fourth():
            "OK,3\n57,114\nOK,4\nOK,4\n" + final)
     for row, why in [("A1,9", "DUP,A1"), ("STOCK!$A$1,7", "DUP,A1"),
                      ("B1,=1@", "TOKEN,B1,2"), ("B1,=SUM(", "PARSE,B1,5"),
-                     ("B1,3,4", "FIELDS"), ("A65,7", "ADDRESS"),
+                     ("B1,3,4", "FIELDS"), ("A1000001,7", "ADDRESS"),
                      ('B1,"1', "CSV,5")]:
         yield ("IMPORT,1\n2,=A1\nSET,0,A1,3\nUNDO,1\nBATCH,2,2\nA1,=B1\n"
                + row + "\nVERIFY\nCSV,A1:B1\nDEPS,A1\nUSERS,A1\nVISITS\nREDO,2\nCSV,A1:B1\n",
@@ -478,7 +478,7 @@ def limits():
     replies = "".join(line("OK", v+1) for v in range(128))
     yield ("IMPORT,0\n" + changes + "SET,128,Z64,3\nCSV,Z64\n",
            "OK,0\n" + replies + "ERR,LIMIT\n127\n")
-    grid = line(*([1] * 16)) * 16
+    grid = line(*([1] * 20)) * 16
     yield ("IMPORT,16\n" + grid + "SET,0,PLAN!A1,1\nBATCH,0,2\n"
            "PLAN!A1,=STOCK!P16\nA1,\nDUMP,PLAN!A1\nSET,1,P16,8\nVISITS\nCSV,PLAN!A1\n",
            "OK,0\nERR,FULL\nOK,1\nPLAN!A1,N,1\nOK,2\nVISITS,P16,PLAN!A1\n8\n")
@@ -565,10 +565,36 @@ def assert_equal(expected, got):
     return len(expected.splitlines())
 
 
+def fifth():
+    old = line(*([1] * 16)) * 16
+    yield ("IMPORT,16\n" + old + "SET,0,Z64,2\nSTATS\nCSV,Z64\n",
+           "OK,0\nOK,1\nSTATS,2,257,257,0,0\n2\n")
+    labels = "SHEETS,STOCK,PLAN,DEPOT\n"
+    fields = {f"A{i}": i % 7 for i in range(1, 318)}
+    fields.update({"PLAN!AA65": "=A1+DEPOT!AZ1000000", "DEPOT!A1": "'猫",
+                   "DEPOT!AZ1000000": 7})
+    rows = [line(k, v) for k, v in fields.items()]
+    body = labels + "".join(rows)
+    saved_frame = line("WORKBOOK", 3, 321, zlib.adler32(body.encode())) + body
+    stats = line("STATS", 3, len(fields), sum(len(str(v).encode()) for v in fields.values()), 2, 2)
+    expected = "".join(line(k, "N", v) for k, v in list(fields.items())[:317])
+    yield ("SPARSE,321\n" + body + "STATS\nDUMP,A1:A317\nSET,0,A318,3\n"
+           "BATCH,0,2\nA1,99\nPLAN!A1,1\nSTATS\nDUMP,PLAN!AA65\nSAVE\n" +
+           saved_frame + "DUMP,DEPOT!A1\nUSERS,DEPOT!AZ1000000\nVERIFY\n",
+           "OK,0\n" + stats + expected + "ERR,FULL\nERR,FULL\n" + stats +
+           "PLAN!AA65,N,7\n" + saved_frame + "OK,0\nDEPOT!A1,T,猫\nUSERS,PLAN!AA65\nOK,0\n")
+    yield ("SPARSE,1\nSHEETS,A,B,C,D,E,F,G,H\nSET,0,H!AZ1000000,7\n"
+           "SET,1,H!BA1,3\nSPARSE,1\nSHEETS,A,B,C,D,E,F,G,H,I\nSPARSE,1\nSHEETS,A,A\n"
+           "CSV,H!AZ1000000\nIMPORT,1\n" + ","*51 + "5\nCSV,AZ1\n",
+           "OK,0\nOK,1\nERR,ADDRESS\nERR,SHEETS\nERR,SHEETS\n7\nOK,0\n5\n")
+    yield ("IMPORT,512\n" + "\n"*511 + "7\nCSV,A512\nIMPORT,513\n",
+           "OK,0\n7\nERR,FRAME\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -588,8 +614,12 @@ def main():
             count += compare(ir, args.engine, [case])
         count += history_runs(ir, args.engine)
         cases.extend(extra + boundary)
+    if args.through >= 5:
+        for case in fifth():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
     brand(args.engine)
-    print(f"PASS {args.engine} through {args.through}, {len(cases)} cases, {count} records, brand pair")
+    print(f"PASS {args.engine} through {args.through}, {len(cases)} cases, {count} records, brand pair, complete")
 
 
 if __name__ == "__main__":

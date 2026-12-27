@@ -19,6 +19,7 @@ pub fn between(first: usize, last: usize) -> Option<Rect> {
     if sheet(first) != sheet(last) || col(first) > col(last) || row(first) > row(last) {
         return None;
     }
+    if (col(last) - col(first) + 1) * (row(last) - row(first) + 1) > 1664 { return None; }
     Some(Rect {
         first,
         width: col(last) - col(first) + 1,
@@ -26,11 +27,11 @@ pub fn between(first: usize, last: usize) -> Option<Rect> {
     })
 }
 
-pub fn parse(text: &str) -> Option<Rect> {
+pub fn parse(labels: &[String], text: &str) -> Option<Rect> {
     let mut parts = text.split(':');
-    let first = reference(parts.next()?, 0)?.id;
+    let first = reference(labels, parts.next()?, 0)?.id;
     let last = match parts.next() {
-        Some(word) => reference(word, sheet(first))?.id,
+        Some(word) => reference(labels, word, sheet(first))?.id,
         None => first,
     };
     if parts.next().is_some() { return None; }
