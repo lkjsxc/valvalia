@@ -1,0 +1,129 @@
+use crate::cache::{self, Stats};
+use crate::cursor::Cursor;
+use crate::diagnostics::Fault;
+use crate::graph::Machine;
+use crate::lines::{self, Line};
+use crate::matching::{self, Hits};
+use crate::output;
+use crate::replacement::{self, Filter};
+use crate::request::{Output, Pair, Single};
+
+const BLOCK_LINES: usize = 8;
+
+struct Groups<'a> {
+    rows: Vec<Hits<'a>>,
+    stats: Stats,
+}
+
+struct Totals {
+    lines: usize,
+    matches: usize,
+    bytes: usize,
+    stats: Stats,
+}
+
+fn zero() -> Totals {
+    Totals { lines: 0, matches: 0, bytes: 0, stats: cache::zero() }
+}
+
+impl Totals {
+    fn include(&mut self, groups: &Groups) {
+        self.stats.add(groups.stats);
+        self.lines += groups.rows.iter().filter(|row| row.selected).count();
+        for row in &groups.rows {
+            self.matches += row.spans.len();
+            self.bytes += row.spans.iter().map(|span| span.bytes.len()).sum::<usize>();
+        }
+    }
+
+    fn write(&self, out: &mut Stdout, id: usize, machine: &Machine) {
+        let row = format!("T:{}:{}:{}:{}\n", id, self.lines, self.matches, self.bytes);
+        out.write(row.as_bytes());
+        output::stats(out, id, machine.facts.states, self.stats);
+    }
+}
+
+// The only returned views point into the frozen input. Scratch state and
+// the private transition table die here, before the caller joins the arms.
+#[authority()]
+fn scan<'a>(machine: &Machine, block: &'a [Line], limit: usize) -> Groups<'a> {
+    let mut search = matching::begin(machine, limit);
+    let mut rows = Vec::new();
+    for line in block {
+        rows.push(search.find(&line.text));
+    }
+    Groups { rows, stats: search.stats() }
+}
+
+fn emit(out: &mut Stdout, id: usize, line: &Line, hits: &Hits, filter: &Filter) {
+    out.write(format!("P:{}:{}\n", id, line.number).as_bytes());
+    output::report(out, line, hits);
+    out.write(b"R:");
+    replacement::rewrite(filter, line, &hits.spans, out);
+    if !line.terminated {
+        out.write(b"\n");
+    }
+}
+
+fn joined(
+    out: &mut Stdout,
+    plan: &Pair,
+    block: &[Line],
+    first: &mut Totals,
+    second: &mut Totals,
+) {
+    let (a, b) = par {
+        scan(&plan.first, block, plan.limit),
+        scan(&plan.second, block, plan.limit)
+    };
+    first.include(&a);
+    second.include(&b);
+    for i in 0..block.len() {
+        let line = &block[i];
+        emit(out, 1, line, &a.rows[i], &plan.filter);
+        emit(out, 2, line, &b.rows[i], &plan.filter);
+    }
+}
+
+pub fn paired<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, plan: &Pair) -> Result<(), Fault> {
+    let mut lines = lines::begin();
+    let mut first = zero();
+    let mut second = zero();
+    let mut block = Vec::new();
+    loop {
+        while block.len() < BLOCK_LINES {
+            match lines.read(src)? {
+                Some(line) => block.push(line),
+                None => break,
+            }
+        }
+        if block.is_empty() {
+            break;
+        }
+        joined(out, plan, &block, &mut first, &mut second);
+        block.clear();
+    }
+    first.write(out, 1, &plan.first);
+    second.write(out, 2, &plan.second);
+    Ok(())
+}
+
+// Ordinary single-pattern pipes deliver each line immediately and keep
+// the cache across the entire log.
+pub fn single<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, plan: &Single) -> Result<(), Fault> {
+    let mut lines = lines::begin();
+    let mut search = matching::begin(&plan.machine, plan.limit);
+    let mut count = 0;
+    while let Some(line) = lines.read(src)? {
+        let hits = search.find(&line.text);
+        if hits.selected {
+            count += 1;
+        }
+        output::emit(out, &plan.output, &line, &hits);
+    }
+    output::finish(out, &plan.output, count);
+    if let Output::Stats = plan.output {
+        output::stats(out, 1, plan.machine.facts.states, search.stats());
+    }
+    Ok(())
+}

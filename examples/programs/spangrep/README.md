@@ -1,0 +1,148 @@
+# Span Grep
+
+From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
+
+```sh
+p=examples/programs/spangrep
+{ printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 4
+done
+```
+
+Send `find` and a printable ASCII pattern as two LF-terminated lines,
+then ASCII log bytes to EOF. LF alone ends a record. A final unterminated
+line counts. Each selected line produces `S:line` and each nonempty match
+`M:line:start:end:bytes`. Split only the four leading colons. Lines start
+at 1 and half-open byte offsets start at 0 in the log, including earlier LF.
+`C:count` counts selected lines. Errors use `E:operation:offset`.
+
+The pattern accepts concatenated literal bytes, escaped metacharacters, dot,
+positive and negated brackets and ascending ranges. Limit patterns to 256 bytes
+and lines to 4096 bytes before LF. For multiple searches send `cases` LF,
+then for each search the decimal byte length of the log and the pattern as
+two LF-terminated lines followed by exactly that many log bytes. End with an
+empty length line.
+
+## Expression grammar
+
+A branch is a sequence of atoms. Separate branches by `|`, and group
+branches with parentheses. Empty branches are allowed. Quantify one atom
+or group with `?`, `*`, `+` or `{m,n}`, with both decimal bounds present
+and 0 ≤ m ≤ n ≤ 16. Only an outer branch can start with `^` or end with
+`$`. For example, `^a|b$` anchors each branch separately. Use
+`^(a|b)$` to anchor both ends. A zero-width match selects a line and emits
+no span. At each earliest start keep the greatest accepting end across
+all alternatives, then resume there after a nonempty match.
+
+Escape one of `.^$*+?()[]{}|\` with a backslash for a literal.
+In brackets a leading caret negates, an initial closing bracket represents
+itself and a hyphen is literal at either edge. Brackets exclude backslashes,
+nested opening brackets and hyphen range endpoints. There are no captures,
+backreferences, locale classes or multiline expressions.
+
+Nesting stops at 16 groups and the expanded graph at 2048 states including
+accept. The postorder syntax tree gives a capped expansion count and minimum
+length before any graph is built. Arena handles join fragment exits to
+entries. An append-only builder freezes into owned transition arrays. A
+worklist marks each reachable state once per closure, even for nullable loops.
+
+## Streaming output
+
+Use another first line to select the operation. `count` prints only a decimal
+selected-line count and LF. `extract` prints each nonempty match and LF.
+`literal` and `template` take an extra LF-terminated field of up to 256 bytes
+after the pattern. The former substitutes that field verbatim. In the latter
+each `&` inserts the whole match, `\&` inserts an ampersand and `\\` a
+backslash. Other escapes fail. Both write just the rewritten log with its
+original LF bytes. Earlier output may already have been written on error.
+
+```sh
+printf 'template\na|aa\n<&>\naaa\n\naa' | "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine interpreter --grant input --grant out --grant threads=1
+```
+
+For deterministic split checks the `frames` driver takes an LF-terminated
+length and a decimal split offset on the next line, then an ordinary request
+including mode and exactly that many log bytes. It passes two borrowed
+pieces to the same line reader. End the sequence with an empty length line.
+This driver limits each log to 8192 bytes. Responses concatenate in request
+order without separators. Ordinary streams have no overall log size field.
+
+## Reuse and batch execution
+
+The `stats` mode takes a cache capacity line after the pattern. It emits
+the find records followed by one diagnostic record. Capacities are decimal
+from 0 (off) through 128 entries. Ordinary modes use 32. A miss in a full
+cache executes the same transition without replacing an entry. The key
+includes the ordered list of active consuming states, the byte and whether
+it is the last byte of this line. A hash collision requires full equality.
+Acceptance before the byte is handled separately.
+
+After more than two line lengths of forward steps, the next attempted
+start builds a temporary reverse index. One bit per state at each byte
+boundary records whether any path from there reaches an accept. The
+reverse walk honors both anchors and uses the same class predicates.
+It can rule out attempts and continuations. Forward search still decides
+the longest accepting end.
+
+The `batch` header has five LF-terminated fields in order.
+
+1. `batch`
+2. First expression
+3. Second expression
+4. Cache capacity per expression and block
+5. Replacement template shared by both expressions
+
+Then send the log to EOF. For example, from the repository root run
+
+```sh
+{ printf 'batch\na|aa\n[a-z]+$\n32\n[&]\n'; cat examples/programs/spangrep/demo.log; } | "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine native --grant input --grant out --grant threads=2
+```
+
+Blocks hold up to eight lines. Each line produces records for pattern 1
+then pattern 2. Each group starts with `P:id:line`, includes the usual
+selection and match records, and ends with `R:rewritten-line` plus LF,
+even for an unterminated last input line. Only the standalone replacement
+modes stream raw output. After the last block, each pattern gets two totals.
+
+- `T:id:selected-lines:nonempty-matches:matched-bytes`
+- `D:id:states:hits:misses:stored:bypassed:guided-lines`
+
+The single-pattern diagnostic uses id 1. Misses equal stored entries plus
+uncached steps. The batch sums insertions across blocks. Guided lines count
+reverse indexes built. The limits apply per expression. Diagnostics use
+zero-based offsets into the pattern, template, header field or log in error.
+Malformed framing ends the request stream. A search error in a length-framed
+log allows the next frame to run.
+
+## Implementation and checks
+
+The only grants are stdin (`input`), stdout (`out`) and `threads` with a
+positive width. [Paired calls](../../../docs/language.md#paired-calls) use
+two concrete scans of the same frozen block. Each scan owns its cache and
+returns a vector of per-line results with nested vectors of borrowed byte
+slices. The scans release their caches before returning. The parent computes
+totals over iterators, calls the stored replacement closure, then clears the
+block. The boxed closure captures the owned parsed template. No erased call
+or capability enters a scan.
+
+The Python harness requires GNU grep and the selected compiler. It caches
+emitted valvalia IR under `target/spangrep` by compiler and source digest.
+For the shared grammar it runs C-locale `grep -aEnbo` and `grep -aEn`
+independently and splices replacements from reported offsets. The
+[pattern list](patterns.txt) is tested against all 31 lines of length
+zero through four over a and b. Each stage includes the previous stages.
+
+| Through | Added checks |
+| --- | --- |
+| 1 | Literals, brackets, offsets, selection and malformed patterns |
+| 2 | Expressions, limits, first-end mutant and arena controls |
+| 3 | Fragment boundaries, extraction, counting and replacement |
+| 4 | Cache counters, reverse pass, line and frame limits, ordered paired output at widths 1 and 2 |
+
+Changing the accepting update to return immediately in a scratch copy
+must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
+oracle requires [0,2) with the same selected line. The
+[arena twin](brand.vva) runs the product linker, then a one-argument change
+in scratch must get `E_BRAND` for a foreign destination. The compiler checks
+arena provenance. Selecting the longest end remains a matching rule.

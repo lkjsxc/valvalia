@@ -1,0 +1,44 @@
+use std::arena::{Arena, Handle};
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Consume(usize),
+    Fork,
+    Jump,
+    Begin,
+    End,
+    Accept,
+}
+
+pub struct Draft<K> {
+    pub action: Action,
+    pub first: Option<Handle<K>>,
+    pub second: Option<Handle<K>>,
+}
+
+pub fn create<K>(arena: &mut Arena<Draft<K>, K>, action: Action) -> Handle<K> {
+    arena.insert(Draft { action, first: None, second: None })
+}
+
+pub struct Hole<K> {
+    pub state: Handle<K>,
+    pub second: bool,
+}
+
+pub fn link<K: Copy>(arena: &mut Arena<Draft<K>, K>, hole: Hole<K>, dest: Handle<K>) {
+    assert!(arena.contains(&dest));
+    let state = arena.get_mut(&hole.state).unwrap();
+    if hole.second {
+        assert!(state.second.is_none());
+        state.second = Some(dest);
+    } else {
+        assert!(state.first.is_none());
+        state.first = Some(dest);
+    }
+}
+
+pub fn patch<K: Copy>(arena: &mut Arena<Draft<K>, K>, holes: Vec<Hole<K>>, dest: Handle<K>) {
+    for hole in holes {
+        link(arena, hole, dest);
+    }
+}

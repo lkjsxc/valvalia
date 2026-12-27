@@ -1,0 +1,176 @@
+use crate::classes::{self, Class};
+use crate::diagnostics::{PatternError, syntax};
+
+use crate::syntax::{self, Bounds, Expr, Tree};
+
+fn special(b: u8) -> bool {
+    b".^$*+?()[]{}|\\".contains(&b)
+}
+
+fn atom(p: &[u8], at: usize) -> Result<(Class, usize), PatternError> {
+    let b = p[at];
+    if b == b'[' {
+        return classes::bracket(p, at);
+    }
+    if b == b'.' {
+        return Ok((classes::any(), at + 1));
+    }
+    if b == b'\\' {
+        if at + 1 == p.len() || !special(p[at + 1]) {
+            return Err(syntax("escape", at));
+        }
+        return Ok((classes::literal(p[at + 1]), at + 2));
+    }
+    if special(b) {
+        return Err(syntax("atom", at));
+    }
+    Ok((classes::literal(b), at + 1))
+}
+
+struct Parser<'a> {
+    p: &'a [u8],
+    i: usize,
+    tree: Tree,
+}
+
+impl<'a> Parser<'a> {
+    // A non-printable sentinel is distinct from every valid input byte.
+    fn peek(&self) -> u8 {
+        if self.i < self.p.len() { self.p[self.i] } else { 0 }
+    }
+
+    fn eat(&mut self, b: u8) -> bool {
+        if self.peek() != b {
+            return false;
+        }
+        self.i += 1;
+        true
+    }
+
+    fn number(&mut self) -> Result<usize, PatternError> {
+        let at = self.i;
+        if !self.peek().is_ascii_digit() {
+            return Err(syntax("number", at));
+        }
+        let mut n = 0;
+        while self.peek().is_ascii_digit() {
+            n = n * 10 + (self.peek() - b'0') as usize;
+            if n > 16 {
+                return Err(syntax("bound", at));
+            }
+            self.i += 1;
+        }
+        Ok(n)
+    }
+
+    fn limits(&mut self) -> Result<Bounds, PatternError> {
+        let min = self.number()?;
+        if !self.eat(b',') {
+            return Err(syntax("comma", self.i));
+        }
+        let upper = self.i;
+        let max = self.number()?;
+        if max < min {
+            return Err(syntax("order", upper));
+        }
+        if !self.eat(b'}') {
+            return Err(syntax("brace", self.i));
+        }
+        Ok(Bounds { min, max: Some(max) })
+    }
+
+    fn unit(&mut self, depth: usize) -> Result<usize, PatternError> {
+        let at = self.i;
+        if self.eat(b'(') {
+            if depth == 16 {
+                return Err(syntax("depth", at));
+            }
+            let inner = self.expression(depth + 1)?;
+            if !self.eat(b')') {
+                return Err(syntax("group", at));
+            }
+            return Ok(inner);
+        }
+        let (set, next) = atom(self.p, at)?;
+        self.i = next;
+        Ok(self.tree.byte(set, at))
+    }
+
+    fn quantified(&mut self, depth: usize) -> Result<usize, PatternError> {
+        let child = self.unit(depth)?;
+        let at = self.i;
+        let bounds = if self.eat(b'*') {
+            Bounds { min: 0, max: None }
+        } else if self.eat(b'+') {
+            Bounds { min: 1, max: None }
+        } else if self.eat(b'?') {
+            Bounds { min: 0, max: Some(1) }
+        } else if self.eat(b'{') {
+            self.limits()?
+        } else {
+            return Ok(child);
+        };
+        Ok(self.tree.add(Expr::Repeat(child, bounds), at))
+    }
+
+    // Anchors are only allowed at the edges of an outer branch. In ^a|b$
+    // the first alternative alone is constrained to start at column zero.
+    fn sequence(&mut self, depth: usize) -> Result<usize, PatternError> {
+        let start = self.i;
+        let mut left = None;
+        if depth == 0 && self.eat(b'^') {
+            left = Some(self.tree.add(Expr::Begin, start));
+        }
+        loop {
+            let b = self.peek();
+            if b == 0 || b == b'|' || b == b')' {
+                break;
+            }
+            let at = self.i;
+            let term = if depth == 0 && self.eat(b'$') {
+                if self.peek() != 0 && self.peek() != b'|' {
+                    return Err(syntax("anchor", at));
+                }
+                self.tree.add(Expr::End, at)
+            } else {
+                self.quantified(depth)?
+            };
+            left = Some(match left {
+                Some(prev) => self.tree.add(Expr::Sequence(prev, term), at),
+                None => term,
+            });
+        }
+        match left {
+            Some(node) => Ok(node),
+            None => Ok(self.tree.add(Expr::Empty, start)),
+        }
+    }
+
+    fn expression(&mut self, depth: usize) -> Result<usize, PatternError> {
+        let mut node = self.sequence(depth)?;
+        while self.eat(b'|') {
+            let at = self.i - 1;
+            let right = self.sequence(depth)?;
+            node = self.tree.add(Expr::Choice(node, right), at);
+        }
+        Ok(node)
+    }
+}
+
+#[authority()]
+pub fn parse(p: &[u8]) -> Result<Tree, PatternError> {
+    if p.len() > 256 {
+        return Err(syntax("pattern", 256));
+    }
+    for i in 0..p.len() {
+        if p[i] < 32 || p[i] > 126 {
+            return Err(syntax("printable", i));
+        }
+    }
+    let mut parser = Parser { p, i: 0, tree: syntax::new() };
+    parser.expression(0)?;
+    if parser.i != p.len() {
+        return Err(syntax("close", parser.i));
+    }
+    Ok(parser.tree)
+}

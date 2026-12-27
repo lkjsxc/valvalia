@@ -1,0 +1,28 @@
+// Offsets always point into the object named by the operation.
+pub struct Fault {
+    pub operation: &'static str,
+    pub at: usize,
+}
+
+pub fn fault(operation: &'static str, at: usize) -> Fault {
+    Fault { operation, at }
+}
+
+pub struct PatternError {
+    pub kind: &'static str,
+    pub at: usize,
+}
+
+pub fn syntax(kind: &'static str, at: usize) -> PatternError {
+    PatternError { kind, at }
+}
+
+impl From<PatternError> for Fault {
+    fn from(err: PatternError) -> Self {
+        fault(err.kind, err.at)
+    }
+}
+
+pub fn write(out: &mut Stdout, err: Fault) {
+    out.write(format!("E:{}:{}\n", err.operation, err.at).as_bytes());
+}

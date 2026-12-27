@@ -1,0 +1,55 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+
+pub struct Line {
+    pub text: Vec<u8>,
+    pub number: usize,
+    pub base: usize,
+    pub terminated: bool,
+}
+
+pub struct Lines {
+    offset: usize,
+    number: usize,
+    eof: bool,
+}
+
+pub fn begin() -> Lines {
+    Lines { offset: 0, number: 0, eof: false }
+}
+
+impl Lines {
+    pub fn read<C: Cursor<u8>>(&mut self, src: &mut C) -> Result<Option<Line>, Fault> {
+        if self.eof {
+            return Ok(None);
+        }
+        let mut text = Vec::new();
+        let base = self.offset;
+        loop {
+            let b = match src.next_byte()? {
+                Some(b) => b,
+                None => {
+                    self.eof = true;
+                    if text.is_empty() {
+                        return Ok(None);
+                    }
+                    break;
+                }
+            };
+            if b == b'\n' {
+                self.offset += 1;
+                break;
+            }
+            if text.len() == 4096 {
+                return Err(fault("line", self.offset));
+            }
+            if b > 127 {
+                return Err(fault("ascii", self.offset));
+            }
+            self.offset += 1;
+            text.push(b);
+        }
+        self.number += 1;
+        Ok(Some(Line { text, base, number: self.number, terminated: !self.eof }))
+    }
+}
