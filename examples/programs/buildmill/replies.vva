@@ -1,0 +1,5 @@
+use crate::permit::Dispatch;
+
+pub fn complete(ticket: &Dispatch, live: usize) -> Option<usize> {
+    ticket.accept(live)
+}

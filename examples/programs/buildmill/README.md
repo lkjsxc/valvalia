@@ -509,3 +509,14 @@ lists the next runnable targets by name. Both arms read the same edge and
 completion tables and write disjoint halves before output. Checkpoint 34
 also samples the native child's Linux task directory during a bounded
 128-node run. Task presence alone gives no timing or speedup guarantee.
+
+### Revision-bound dispatch (35)
+
+In turns.vva the first revision is 1. A mask may end in /N for the live
+revision when the worker replies. Revisions are nondecreasing usize values.
+On a change the planner invalidates all completions and prints stale for
+each delayed reply. For example, 3 3/2 3 3 on the chain a then b accepts a,
+discards b and runs both again. A decrease rejects the request with the
+zero-based turn index. Dispatch seals the revision and selected index.
+The replies module can check a ticket but cannot rewrite its revision.
+The issuer trusts the planner to compute the eligible mask.

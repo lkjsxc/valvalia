@@ -1,0 +1,10 @@
+mod permit;
+mod replies;
+pub fn main() {
+    assert!(permit::Dispatch::issue(0, 0, 1).is_none());
+    assert!(permit::Dispatch::issue(1, 0, 0).is_none());
+    assert!(permit::Dispatch::issue(1, 8, 255).is_none());
+    let ticket = permit::Dispatch::issue(1, 0, 1).unwrap();
+    assert_eq!(replies::complete(&ticket, 1), Some(0usize));
+    assert_eq!(replies::complete(&ticket, 2), None);
+}

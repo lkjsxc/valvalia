@@ -925,6 +925,8 @@ class Suite:
 
     def errors(self):
         self.reset()
+        for name in ("out.d", "missing header"):
+            (self.src / name).unlink(missing_ok=True)
         (self.work / "writer").unlink()
         self.put("root.c", b"C")
         program = emit(HERE / "generated.vva", self.root)
@@ -1014,6 +1016,38 @@ class Suite:
         message = bad.stderr.decode()
         print(message.splitlines()[:1])
         assert bad.returncode and "E_BORROW" in message and "left" in message, message
+        self.passed()
+
+    def diagnostic(self, entry, site, reason, *grants, data=b""):
+        result = subprocess.run([COMPILER, "run", entry, "--engine", self.engine, "--no-store", *grants],
+                                input=data, capture_output=True, timeout=TIMEOUT)
+        lines = [line for line in result.stderr.decode().splitlines() if " E_BLOCKED " not in line]
+        print(lines[:1], flush=True)
+        assert result.returncode and not result.stdout and len(lines) == 1, result
+        assert site in lines[0] and reason in lines[0], lines
+
+    def seal(self):
+        program = emit(HERE / "turns.vva", self.root)
+        graph = b"\nbuild *\na a copy - src\nb b copy - @a\n"
+        for masks, want in [(b"3 3 3", b"0 a\n0 b\n0\n"),
+                            (b"3 3/2 3 3", b"0 a\n0 stale\n0 a\n0 b\n"),
+                            (b"3/2 3/1", b"error revision 1\n")]:
+            actual = command("run", program, "--engine", self.engine, "--grant", "input",
+                             "--grant", "out", data=masks + graph)
+            assert actual == want, actual
+            self.passed()
+        dest = self.root / "relabel"
+        dest.mkdir()
+        entry = dest / "relabel.vva"
+        worker = dest / "replies.vva"
+        shutil.copy(HERE / "fixtures/relabel.vva", entry)
+        shutil.copy(HERE / "permit.vva", dest)
+        shutil.copy(HERE / "replies.vva", worker)
+        command("run", emit(entry, dest), "--engine", self.engine)
+        self.passed()
+        worker.write_text(worker.read_text().replace("ticket.accept(live)",
+                                                    "Dispatch { revision: live, id: 0 }.accept(live)"))
+        self.diagnostic(entry, "replies.vva:4:5: E_SEAL", "declared member of permit::Dispatch in replies::complete")
         self.passed()
 
     def generated_args(self, program):
@@ -1882,6 +1916,7 @@ LEGACY = {
     32: dict(walk=4),
     33: dict(errors=5),
     34: dict(shared=9),
+    35: dict(seal=5),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

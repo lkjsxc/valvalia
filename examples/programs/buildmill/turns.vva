@@ -3,6 +3,8 @@ mod dependency;
 mod manifest;
 mod graph;
 mod ready;
+mod permit;
+mod replies;
 
 use error::{Fault, fault};
 
@@ -26,9 +28,15 @@ fn schedule(input: &mut Stdin) -> Result<String, Fault> {
     for &id in &plan.order { jobs.push(Action { id }); }
     let mut result = String::new();
     let mut done = 0usize;
+    let mut revision = 1usize;
     for (index, word) in masks.split_ascii_whitespace().enumerate() {
         if index >= 32 { return Err(fault("turns", index)); }
-        let mut mask = word.parse::<u8>().map_err(|_| fault("mask", index))? as usize & !done;
+        let (bits, live) = match word.split_once('/') {
+            Some((bits, next)) => (bits, next.parse::<usize>().map_err(|_| fault("revision", index))?),
+            None => (word, revision),
+        };
+        if live < revision { return Err(fault("revision", index)); }
+        let mut mask = bits.parse::<u8>().map_err(|_| fault("mask", index))? as usize & !done;
         for &id in &plan.order {
             for other in 0..plan.nodes.len() {
                 if plan.nodes[id].depends(other) && done & (1usize << other) == 0 {
@@ -38,10 +46,18 @@ fn schedule(input: &mut Stdin) -> Result<String, Fault> {
         }
         let (tickets, skipped) = jobs.grant(mask, 2);
         result.push_str(format!("{}", skipped).as_str());
+        if live != revision { done = 0; }
         for id in tickets {
-            done |= 1usize << id;
-            result.push_str(format!(" {}", plan.nodes[id].spec.name).as_str());
+            let ticket = permit::Dispatch::issue(revision, id, mask).ok_or(fault("grant", index))?;
+            match replies::complete(&ticket, live) {
+                Some(node) => {
+                    done |= 1usize << node;
+                    result.push_str(format!(" {}", plan.nodes[node].spec.name).as_str());
+                }
+                None => { result.push_str(" stale"); }
+            }
         }
+        revision = live;
         result.push_str("\n");
     }
     Ok(result)
