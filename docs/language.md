@@ -2813,7 +2813,7 @@ results are refused. The binder cannot be shared by multiple inputs or placed
 inside tuple or struct results. Multiple binders, binder outlives predicates,
 erased callable view results and lending `FnOnce` are outside this form.
 
-A declared trait application can carry one direct positional reference.
+A declared trait application can carry a lifetime on one positional argument.
 In a function bound, `T: Trait<&'static X>` requires the static application,
 and `T: Trait<&'input X>` uses that function's declared lifetime. A single
 binder in `T: for<'a> Trait<&'a X>` requires the application for any input
@@ -2839,13 +2839,25 @@ An argument of an implementation may also be a value that holds views, as in
 ([cases](../tests/conformance/trait_regions/holder_argument.vva)). Types do not record
 lifetimes, so the implementation has to hold for every choice of them: each is
 omitted, or is a parameter of the implementation that stands once in its header.
-A [static](../tests/conformance/trait_regions/reject_holder_static.vva) or
-[repeated](../tests/conformance/trait_regions/reject_holder_repeated.vva) lifetime, one
-that the [receiver](../tests/conformance/trait_regions/reject_holder_receiver.vva) shares,
-and such an argument in a bound are refused. In a qualified call the lifetimes are
-left out: `<Size as From<&str>>::from(text)`
-([case](../tests/conformance/trait_regions/qualified_open_reference.vva)). It selects
-no implementation that needs a static argument.
+This excludes a [static](../tests/conformance/trait_regions/reject_holder_static.vva)
+or [repeated](../tests/conformance/trait_regions/reject_holder_repeated.vva)
+lifetime and one shared with the
+[receiver](../tests/conformance/trait_regions/reject_holder_receiver.vva).
+Leaving the lifetime out of a qualified call such as
+[`<Size as From<&str>>::from(text)`](../tests/conformance/trait_regions/qualified_open_reference.vva)
+selects no implementation that needs a static argument.
+
+A function bound such as `V: Visitor<Item<'a>>` can name a
+[struct](../tests/conformance/trait_regions/record_input.vva) or an
+[enum](../tests/conformance/trait_regions/enum_input.vva) with one lifetime
+parameter and no other parameters. The method takes the value directly.
+Every view it carries must be shared and name that lifetime. At the call,
+each source must live for `'a`, including the source of a
+[second field](../tests/conformance/trait_regions/reject_record_second.vva)
+or an [element of a vector](../tests/conformance/trait_regions/reject_enum_item.vva).
+A [local borrow](../tests/conformance/trait_regions/reject_record_local.vva)
+cannot supply it. Views behind another reference, hidden in cells or stored
+through a recursive path remain unsupported in this form.
 
 A [constructor](../tests/conformance/trait_regions/borrowed_constructor.vva)
 such as `impl<'a> From<&'a str> for Rec<'a>` can tie its single reference

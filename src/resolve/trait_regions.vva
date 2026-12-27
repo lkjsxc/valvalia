@@ -324,6 +324,23 @@ fn insert_bounds(owners: &mut BTreeMap<TypeId, usize>, index: usize,
     }
 }
 
+/// A struct or enum can carry one function lifetime as a single argument.
+/// Elaboration checks every stored view against that lifetime before using
+/// the fixed input obligation for the whole value.
+fn record_lifetime(source: &Program, ty: TypeId) -> Option<&str> {
+    let Type::Path(path) = &source.types[ty].kind else { return None; };
+    if path.qualification.is_some() || path.args.len() != 1usize || !path.bindings.is_empty() { return None; }
+    let parameters = match source.declarations[path.declaration?].item {
+        Item::Struct(index) => &source.structs[index].generics,
+        Item::Enum(index) => &source.enums[index].generics,
+        _ => return None,
+    };
+    if parameters.len() != 1usize || !parameters[0usize].lifetime { return None; }
+    let Type::Path(name) = &source.types[path.args[0usize]].kind else { return None; };
+    if !name.name.starts_with('\'') || name.name == "'static" || name.name == "'_" { return None; }
+    Some(name.name.as_str())
+}
+
 fn anonymous(lifetime: &str) -> bool {
     lifetime.is_empty() || lifetime == "'_"
 }
@@ -439,11 +456,21 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                     continue;
                 }
             }
-            let Type::Ref { lifetime, inner, .. } = &argument.kind else {
-                return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
-                    "regional trait arguments require a direct positional reference"));
+            let lifetime = if let Type::Ref { lifetime, .. } = &argument.kind {
+                lifetime.as_str()
+            } else {
+                let Some(name) = record_lifetime(source, *ty) else {
+                    return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
+                        "regional trait arguments require a direct reference or a record with one named input lifetime"));
+                };
+                if (!function_bounds.contains_key(&id) && !calls.contains(&id)) || node.higher_ranked.is_some()
+                    || standard_operator(source, owner, position) || iterator_consumer(source, owner) {
+                    return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
+                        "a record with a fixed lifetime requires a function bound or a qualified call"));
+                }
+                name
             };
-            if regional.is_some() || trait_argument_regions(source, *inner) != (false, false) {
+            if regional.is_some() || (!direct && matches!(argument.kind, Type::Ref { .. })) {
                 return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
                     "regional trait applications require one direct reference with a region-free referent"));
             }
@@ -477,12 +504,12 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                 if !anonymous(lifetime) && !named(&source.impls[index].generics, lifetime) {
                     return Err(Diagnostic::new(argument.span, "E_TRAIT", "undeclared trait argument lifetime"));
                 }
-                TraitRegion::Implementation(index, lifetime.clone())
+                TraitRegion::Implementation(index, lifetime.to_string())
             } else if let Some(index) = function {
                 if !function_declares(source, index, lifetime) {
                     return Err(Diagnostic::new(argument.span, "E_TRAIT", "undeclared trait argument lifetime"));
                 }
-                TraitRegion::Function(index, lifetime.clone())
+                TraitRegion::Function(index, lifetime.to_string())
             } else {
                 return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
                     "named trait argument lifetime requires a function bound or implementation header"));
