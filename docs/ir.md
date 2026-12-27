@@ -1800,11 +1800,20 @@ or [a part](../tests/conformance/taken/kept_split.vva) beside the rest,
 [one arm may advance](../tests/conformance/taken/one_arm_advances.vva) an iterator, and
 holders may exchange [parts of two owners](../tests/conformance/taken/two_owners.vva).
 A holder in a local takes part only if it may name, in either state, a local, parameter
-or static of which some part is already divided. The content of a slot behind an
+or static of which some part is already divided, or of which two holders exchange a
+place: one has it in the first state and the other in the second, and at least one of
+them is exclusive. Then the place itself is the bound, so the two arms of
+`if f { (&mut p.l, &mut p.r) } else { (&mut p.r, &mut p.l) }` leave
+[two separate references](../tests/conformance/exchanged_places/arms.vva), and a loop may
+exchange them in turn. `p.l` by its own name has no side and overlaps both. An exact
+place stays exact, so a view stored in it is still found by its path. The places
+must be equal: `p.l` in one arm and `p.l.x` or all of `p` in the other are not divided
+([refusal](../tests/conformance/exchanged_places/reject_uneven.vva), which rustc accepts).
+The content of a slot behind an
 exclusive input takes part whenever either state has changed it. A slot that neither
 has changed holds its whole entry view, which no other live holder can name. The new
 division may then be of any storage that
-two of them share. Without any earlier division, an exchange of two owners is refused.
+two of them share.
 A [reborrow in one arm](../tests/conformance/taken/reject_joined_reborrow.vva) keeps
 its side with its lender.
 

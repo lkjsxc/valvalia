@@ -3200,6 +3200,15 @@ fn merge(mut a: State, mut b: State, linear: bool, site: usize) -> State {
         a.loans.remove(&holder);
         a.absent_references.push(holder);
     }
+    // Such a template exchanges no place with the holder that took its view.
+    let mut absent: Vec<Place> = Vec::new();
+    for loan in b.loans.values.values() {
+        if a.loans.get(&loan.holder).is_none() && !loan_active(&b, loan) { absent.push(loan.holder.clone()); }
+    }
+    for holder in absent {
+        b.loans.remove(&holder);
+        a.absent_references.push(holder);
+    }
     let _ = redivide::join(&mut a, &mut b, site);
     let mut active_a: BTreeSet<Place> = BTreeSet::new();
     for loan in a.loans.values.values() {
@@ -3214,10 +3223,6 @@ fn merge(mut a: State, mut b: State, linear: bool, site: usize) -> State {
         }
     }
     for loan in b.loans.values.values() {
-        if a.loans.get(&loan.holder).is_none() && !loan_active(&b, loan) {
-            a.absent_references.push(loan.holder.clone());
-            continue;
-        }
         let mut prior: Option<Vec<SourceBound>> = None;
         if let Some(previous) = a.loans.get(&loan.holder) {
             prior = Some(previous.sources.clone());

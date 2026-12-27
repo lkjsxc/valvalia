@@ -1,0 +1,8 @@
+// expect: value 70044
+// The exchanged places are behind boxes.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+struct B{a:Box<i64>,b:Box<i64>}
+fn e(p:&mut B,f:bool){ let (a,b)=if f{(&mut *p.b,&mut *p.a)}else{(&mut *p.a,&mut *p.b)}; *a+=10; *b+=15; *a+=*b; }
+pub fn probe()->i64{ let mut p=B{a:Box::new(1),b:Box::new(3)}; e(&mut p,true); e(&mut p,false); *p.a*1000+*p.b }

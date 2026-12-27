@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// A reference kept over a turn of the loop may name the field that the other one takes next.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+fn go(p:&mut P,f:bool)->i64{ let mut k:Option<&mut i64>=None; let mut i=0; while i<2 { let (s,t)=if f==(i==0) {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; *t+=1; if let Some(k)=k { *k+=1; } k=Some(s); i+=1; } 0 }
+pub fn probe()->i64{ let mut p=P{l:1,r:20,m:300}; let x=go(&mut p,true); let y=go(&mut p,false); x*7+y*3+p.l+p.r*10+p.m*100 }

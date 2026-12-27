@@ -1,0 +1,41 @@
+// expect: value 219585
+// Two references exchange their fields in the arms of a branch, and stay separate after it.
+struct P { l: i64, r: i64, m: i64 }
+fn if_swap(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; *t+=*s; *s+=1; *t+=2; 0 }
+fn match_swap(p:&mut P,f:bool)->i64{ let (s,t)=match f { true=>(&mut p.l,&mut p.r), false=>(&mut p.r,&mut p.l) }; *t+=*s; *s+=1; *t }
+fn other_field(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; p.m+=1; *t+=*s; p.m+=*t; *s+=1; p.m }
+fn after(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; *t+=*s; *s+=1; p.l+=5; p.r+=p.l; p.l }
+fn rotate(p:&mut P,f:bool)->i64{ let (a,b,c)=if f {(&mut p.l,&mut p.r,&mut p.m)} else {(&mut p.m,&mut p.l,&mut p.r)}; *a+=*b; *b+=*c; *c+=*a; *a+=1; *b }
+fn three_arms(p:&mut P,f:bool)->i64{ let (a,b)=if f {(&mut p.l,&mut p.r)} else if p.m>5 {(&mut p.m,&mut p.l)} else {(&mut p.r,&mut p.m)}; *a+=*b; *b+=1; *a }
+fn two_locals(p:&mut P,f:bool)->i64{ let s; let t; if f {s=&mut p.l;t=&mut p.r} else {s=&mut p.r;t=&mut p.l} *t+=*s; *s+=1; *t }
+fn nested_if(p:&mut P,f:bool)->i64{ let (a,b)=if f {if p.m>2 {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}} else {(&mut p.r,&mut p.l)}; *a+=*b; *b+=1; *a }
+fn reborrow(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; { let u=&mut *s; *u+=1; *t+=*u; } *s+=*t; let w=&mut *t; *w+=1; *s+=1; *s }
+fn reswap(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; let (u,v)=if *s>*t {(t,s)} else {(s,t)}; *u+=*v; *v+=1; *u+=1; *v }
+fn only_one(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; *s+=1; if f { *t+=1; } *s+=2; *s }
+fn shared_first(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&p.l,&mut p.r)} else {(&p.r,&mut p.l)}; *t+=*s; *t+=1; *s }
+fn option_none(p:&mut P,f:bool)->i64{ let (s,t)=if f {(Some(&mut p.l),Some(&mut p.r))} else {(None,Some(&mut p.l))}; if let (Some(s),Some(t))=(s,t) { *t+=*s; *s+=1; *t+=1; } 1 }
+fn closure(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; let mut g=|k:i64|{ *s+=k; *t+=*s; }; g(1); g(2); 3 }
+fn run<F: Fn(&mut P, bool) -> i64>(go: F) -> i64 {
+    let mut p = P { l: 1, r: 20, m: 300 };
+    let x = go(&mut p, true);
+    let y = go(&mut p, false);
+    x * 7 + y * 3 + p.l + p.r * 10 + p.m * 100
+}
+pub fn probe() -> i64 {
+    let mut z = 0i64;
+    z = (z * 31 + run(if_swap)) % 1000003;
+    z = (z * 31 + run(match_swap)) % 1000003;
+    z = (z * 31 + run(other_field)) % 1000003;
+    z = (z * 31 + run(after)) % 1000003;
+    z = (z * 31 + run(rotate)) % 1000003;
+    z = (z * 31 + run(three_arms)) % 1000003;
+    z = (z * 31 + run(two_locals)) % 1000003;
+    z = (z * 31 + run(nested_if)) % 1000003;
+    z = (z * 31 + run(reborrow)) % 1000003;
+    z = (z * 31 + run(reswap)) % 1000003;
+    z = (z * 31 + run(only_one)) % 1000003;
+    z = (z * 31 + run(shared_first)) % 1000003;
+    z = (z * 31 + run(option_none)) % 1000003;
+    z = (z * 31 + run(closure)) % 1000003;
+    z
+}
