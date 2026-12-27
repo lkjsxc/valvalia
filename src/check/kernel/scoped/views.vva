@@ -36,59 +36,13 @@ fn class(types: &[Type], function: &Function, place: Place) -> Place {
         None => place,
     }
 }
-/// Where a view of `wanted` can point inside `root`, by class. None when a type
-/// that views itself gives no finite answer, or a referent hides its contents.
-fn occurrences(types: &[Type], root: usize, wanted: usize) -> Option<Vec<Vec<Projection>>> {
-    let mut pending: Vec<(usize, Vec<Projection>)> = vec![(root, Vec::new())];
-    let mut seen: BTreeSet<(usize, Vec<Projection>)> = BTreeSet::new();
-    let mut result = Vec::new();
-    while let Some((ty, path)) = pending.pop() {
-        let path = class_path(types, root, &path)?;
-        if !seen.insert((ty, path.clone())) { continue; }
-        if seen.len() > 256usize || path.len() > 32usize { return None; }
-        let fits = match (&types[ty].kind, &types[wanted].kind) {
-            (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
-                TypeKind::Slice { inner: element, .. }) => inner == element,
-            // One value can be viewed as a slice of its own type.
-            (_, TypeKind::Slice { inner: element, .. }) if ty == *element && path.last() != Some(&Projection::Each) => return None,
-            _ => ty == wanted,
-        };
-        if fits && !result.contains(&path) { result.push(path.clone()); }
-        let mut children: Vec<(Projection, usize)> = Vec::new();
-        match &types[ty].kind {
-            TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner } => children.push((Projection::Deref, *inner)),
-            TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. } =>
-                children.push((Projection::Each, *inner)),
-            TypeKind::Struct { fields, .. } => {
-                for (index, field) in fields.iter().enumerate() { children.push((Projection::Field(index), field.ty)); }
-            }
-            TypeKind::Enum { variants, .. } => {
-                for (tag, variant) in variants.iter().enumerate() {
-                    for (index, field) in variant.fields.iter().enumerate() {
-                        children.push((Projection::VariantField(tag, index), field.ty));
-                    }
-                }
-            }
-            TypeKind::Dyn { .. } | TypeKind::Function { .. } | TypeKind::Guard { .. } => return None,
-            TypeKind::Cell { inner } | TypeKind::RefCell { inner } => if is_view(types, *inner) { return None; },
-            _ => {}
-        }
-        for (projection, child) in children {
-            if !is_view(types, child) { continue; }
-            let mut next = path.clone();
-            next.push(projection);
-            pending.push((child, next));
-        }
-    }
-    Some(result)
-}
 /// The one place a bounded view of type `to` comes from inside the input
 /// `from`: a view of a descendant has the regions declared where its type lies.
 fn descendant(types: &[Type], from: usize, to: usize) -> Option<Vec<Projection>> {
     let (TypeKind::Ref { inner: root, .. }, TypeKind::Ref { inner: wanted, .. }) = (&types[from].kind, &types[to].kind) else {
         return None;
     };
-    let mut found = occurrences(types, *root, *wanted)?;
+    let mut found = classes::occurrences(types, *root, *wanted, false)?;
     if found.len() == 1usize { found.pop() } else { None }
 }
 /// The name of a region in a diagnostic. An omitted one has none.
@@ -151,6 +105,29 @@ impl Views {
             routes.insert(route, self.records.len());
             self.records.push((to.clone(), from.clone()));
         }
+    }
+    /// A store into storage that a returned exclusive reference stands for.
+    /// It is certain if every place that the reference can show has the same regions.
+    pub(super) fn alias(&mut self, from: &Place, to: &Place, exact: bool, certain: bool) {
+        let known = self.certain;
+        self.certain = known && certain;
+        self.transfer(from, to, exact, !exact);
+        self.certain = known;
+    }
+    /// Whether these places declare the same regions, view by view.
+    pub(super) fn alike(&self, places: &[Place]) -> bool {
+        let mut known: Vec<Vec<(Vec<Projection>, Vec<Region>)>> = Vec::new();
+        for place in places {
+            let mut declared = Vec::new();
+            for (view, regions) in &self.declarations {
+                if view.local != place.local || !view.projections.starts_with(&place.projections) { continue; }
+                let mut names = Vec::new();
+                for region in regions.keys() { names.push(region.clone()); }
+                declared.push((view.projections[place.projections.len()..].to_vec(), names));
+            }
+            known.push(declared);
+        }
+        (1usize..known.len()).all(|at: usize| known[at] == known[0usize])
     }
     /// The routes recorded from now on belong to no call.
     pub(super) fn direct(&mut self) {

@@ -182,13 +182,34 @@ impl Observation {
         Ok(complete && named)
     }
     /// Record a view that a value or a call leaves in storage, under every
-    /// name of that storage.
-    fn stored(&mut self, state: &State, from: &Place, to: &Place, exact: bool, line: usize) -> Result<(), Diagnostic> {
+    /// name of that storage. False when the storage has no exact name.
+    fn stored(
+        &mut self, state: &State, types: &[Type], function: &Function, from: &Place, to: &Place, exact: bool, line: usize,
+    ) -> bool {
         self.views.transfer(from, to, exact, !exact);
-        for node in storage(state, to, line)? {
-            if let Some(place) = self.canonical_place(&node) { self.views.transfer(from, &place, exact, !exact); }
+        if let Ok(nodes) = storage(state, to, line) {
+            for node in nodes {
+                if let Some(place) = self.canonical_place(&node) { self.views.transfer(from, &place, exact, !exact); }
+            }
+            return true;
         }
-        Ok(())
+        self.aliased(state, types, function, from, to, exact, line);
+        false
+    }
+    /// Record a view that enters storage behind an exclusive reference that a
+    /// call returned, as `rows.get_mut(0)`. That reference has the regions of
+    /// what it was made from, so the store is one into each such place. These
+    /// routes can only refuse: they do not name every way the store is read.
+    fn aliased(
+        &mut self, state: &State, types: &[Type], function: &Function, from: &Place, to: &Place, exact: bool, line: usize,
+    ) {
+        let Ok(nodes) = classes::stands_for(state, types, function, to, line) else { return; };
+        for group in nodes {
+            let mut places = Vec::new();
+            for node in &group { if let Some(place) = self.canonical_place(node) { places.push(place); } }
+            let certain = self.views.alike(&places);
+            for place in &places { self.views.alias(from, place, exact, certain); }
+        }
     }
     /// Add the routes that only the regions of a result need. False when this
     /// operation can move a view that no route describes.
@@ -221,8 +242,7 @@ impl Observation {
                 if *name == IntrinsicOp::VecPush {
                     if !holds_view(types, function, args[1]) { return Ok(true); }
                     let to = Place { local: args[0], projections: vec![Projection::Deref, Projection::Each] };
-                    self.stored(state, &Place::local(args[1]), &to, true, line)?;
-                    return Ok(true);
+                    return Ok(self.stored(state, types, function, &Place::local(args[1]), &to, true, line));
                 }
                 if !holds_view(types, function, *dst) {
                     return Ok(!args.iter().any(|arg| match types[function.locals[*arg].ty].kind {
@@ -240,22 +260,23 @@ impl Observation {
             }
             Op::Call { dst, function: target, args } => match &program.functions[*target].return_source {
                 Some(ReturnSource::Leaves(leaves)) => {
+                    let mut known = true;
                     for (at, leaf) in leaves.iter().enumerate() {
                         self.through(index, at, *target, leaf, args);
                         match &leaf.origin {
                             LeafOrigin::Static => {}
-                            LeafOrigin::Taken(_) => return Ok(false),
+                            LeafOrigin::Taken(_) => known = false,
                             LeafOrigin::Inputs { inputs, exact } => {
                                 let Some(parameter) = leaf.store else { continue; };
                                 let to = Place { local: args[parameter], projections: leaf.projections.clone() };
                                 for input in inputs {
                                     let from = Place { local: args[input.index], projections: input.projections.clone() };
-                                    self.stored(state, &from, &to, *exact, line)?;
+                                    known &= self.stored(state, types, function, &from, &to, *exact, line);
                                 }
                             }
                         }
                     }
-                    Ok(true)
+                    Ok(known)
                 }
                 Some(_) => Ok(true),
                 None => Ok(!holds_view(types, function, *dst)),
@@ -264,16 +285,18 @@ impl Observation {
         }
     }
     /// The routes recorded next are those of one leaf in a callee's contract.
+    /// A store without a name is one that the callee's own body states: a
+    /// closure has no signature for its captures. Such a store does happen.
     fn through(&mut self, index: usize, at: usize, target: usize, leaf: &ReturnLeaf, args: &[usize]) {
-        let Some(known) = self.contracts.get(&target) else {
-            self.views.through((index, at), None, args);
-            return;
-        };
-        let mut found = known.len();
-        for position in 0..known.len() {
-            if known[position].store == leaf.store && known[position].projections == leaf.projections { found = position; }
+        if let Some(known) = self.contracts.get(&target) {
+            for named in known {
+                if named.store == leaf.store && named.projections == leaf.projections {
+                    self.views.through((index, at), Some(named), args);
+                    return;
+                }
+            }
         }
-        self.views.through((index, at), known.get(found), args);
+        if leaf.store.is_some() { self.views.direct(); } else { self.views.through((index, at), None, args); }
     }
     fn paths(&mut self, types: &[Type], ty: usize) -> Paths {
         if !self.paths.contains_key(&ty) {
@@ -366,7 +389,9 @@ impl Observation {
             return Ok(());
         }
         self.views.transfer(from, to, true, false);
-        for node in descriptor_storage(state, types, function, to, true, line)? {
+        let nodes = descriptor_storage(state, types, function, to, true, line);
+        if self.signature && nodes.is_err() { self.aliased(state, types, function, from, to, true, line); }
+        for node in nodes? {
             if let Some(place) = self.canonical_place(&node) {
                 self.views.transfer(from, &place, true, false);
             }
