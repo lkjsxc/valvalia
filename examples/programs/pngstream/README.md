@@ -48,11 +48,15 @@ cmp target/pair.rgb target/decoded.rgb
   the reader must traverse separately, including across lengths and CRCs.
   Omit it for a contiguous borrow. Both modes buffer the bounded input.
 
-Input is limited to 256 KiB, each dimension to 1..128, depth to 8, interlace
+Input is limited to 256 KiB, each dimension to 1..128, depth to 8 or (for types 0 and 3) 1, 2 or 4, interlace
 to none, compression and filter methods to zero. The largest filtered stream
 is 65,664 bytes. The zlib window must be 32 KiB with no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
 iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
+Grayscale (type 0) expands to RGB with values scaled to 0..255. Each
+packed row begins with its most significant sample. Filters apply to bytes
+including the final padding bits, which are discarded after reconstruction.
+Indexed PLTE size cannot exceed 2^depth.
 Color types 2 (RGB) and 6 (RGBA) may carry a suggested PLTE. Type 3
 (indexed) requires PLTE with 1..256 entries. It may have one tRNS with
 1..entry-count bytes, after PLTE and before the first IDAT. Remaining
@@ -109,13 +113,16 @@ From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 the grants above, repeating small repacks with `threads=2`.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 4 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 4 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 5 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 5 --controls
 ```
 
 `--through` selects encoding (1), reading (2), palettes and failures (3)
-or deterministic repacking (4), cumulatively. `--controls` makes two scratch
-edits. The wrong RGB Sub stride must reconstruct 10,30,60,61,63,66 where
+deterministic repacking (4) or packed rows (5), cumulatively.
+The native harness builds once per source and thread width in each run.
+`--controls` checks that reversing depth-2 samples reverses 0x1b levels
+while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,
+then a helper fills the correct draft. The wrong RGB Sub stride must reconstruct 10,30,60,61,63,66 where
 the valid decoder gives 10,20,30,11,22,33. Skipping a length on early
 return must produce `E_OBLIGATION`. The checks use numeric fixtures,
 independent Python chunk and filter calculations, zlib and Pillow.

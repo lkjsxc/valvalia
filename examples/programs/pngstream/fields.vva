@@ -66,15 +66,6 @@ pub fn header(data: &[u8]) -> Result<Layout, Error> {
     }
     let width = be32(data, 0) as usize;
     let height = be32(data, 4) as usize;
-    if data[8] != 8 {
-        return Err(fail("ihdr.depth", 24));
-    }
-    let stride = match data[9] {
-        2 => 3,
-        3 => 1,
-        6 => 4,
-        _ => return Err(fail("ihdr.color", 25)),
-    };
     if data[10] != 0 {
         return Err(fail("ihdr.compression", 26));
     }
@@ -84,5 +75,5 @@ pub fn header(data: &[u8]) -> Result<Layout, Error> {
     if data[12] != 0 {
         return Err(fail("ihdr.interlace", 28));
     }
-    Layout::new(width, height, stride)
+    Layout::source(width, height, data[9], data[8] as usize)
 }

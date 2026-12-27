@@ -92,12 +92,24 @@ class Runner:
         self.compiler = os.environ["VALVALIA_COMPILER"]
         self.ir = compile_ir(self.compiler, root)
         self.engine = engine
+        self.built = {}
 
     def __call__(self, data, *args, threads=1, error=None):
         cmd = [self.compiler, "run", self.ir, "--engine", self.engine]
         for grant in GRANTS + [f"threads={threads}"]:
             cmd.extend(["--grant", grant])
-        cmd += ["--", *map(str, args)]
+        if self.engine == "native":
+            # Emit once per IR and grant set in this run. Every case still
+            # receives fresh streams, arguments, exit status and heap.
+            if threads not in self.built:
+                dest = self.ir.with_suffix(f".{threads}.elf")
+                subprocess.run([self.compiler, "build", self.ir, "--no-store",
+                                "-o", dest, *cmd[5:]], check=True, timeout=100)
+                self.built[threads] = dest
+            cmd = [self.built[threads]]
+        else:
+            cmd.append("--")
+        cmd.extend(map(str, args))
         p = subprocess.run(cmd, input=data, capture_output=True, timeout=100)
         if error is None:
             assert (p.returncode, p.stderr) == (0, b""), (args, p.returncode, p.stderr[:600])
@@ -305,7 +317,7 @@ def malformed():
     yield base + text + body + end, f"idat.order {len(base + text)}"
     yield first + body[:-1] + bytes([body[-1] ^ 1]) + end, f"chunk.crc {len(base) - 4}"
     yield first + body[:4] + b"tEXt" + body[8:] + end, f"chunk.crc {len(base) - 4}"
-    for i, v, error in [(8, 16, "depth"), (9, 0, "color"), (10, 1, "compression"),
+    for i, v, error in [(8, 16, "depth"), (9, 1, "color"), (10, 1, "compression"),
                         (11, 1, "filter"), (12, 1, "interlace")]:
         payload = bytearray(rgb[8:-4])
         payload[i] = v
@@ -449,7 +461,111 @@ def repacks(run):
     yield "invalid input produces no repacked output"
 
 
-STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11)]
+def source(w, h, color, depth, rows, before=b"", interlace=0, cuts=False):
+    ihdr = struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, interlace)
+    stream = zlib.compress(rows)
+    size = 1 if cuts else len(stream)
+    parts = [chunk(b"IDAT", stream[i:i+size]) for i in range(0, len(stream), size)]
+    return SIGNATURE + chunk(b"IHDR", ihdr) + before + b"".join(parts) + chunk(b"IEND")
+
+
+def pack_row(values, depth):
+    bits = "".join(f"{v:0{depth}b}" for v in values)
+    # Poison padding to check both masking and filter history.
+    bits += "1" * (-len(bits) % 8)
+    return int(bits, 2).to_bytes(len(bits) // 8, "big")
+
+
+def bit_order(run, byte, levels):
+    png = source(4, 1, 0, 2, bytes([0, byte]))
+    raw = bytes(c for v in levels for c in [85 * v] * 3)
+    assert Image.open(io.BytesIO(png)).convert("RGB").tobytes() == raw
+    actual = run(png, "decode")
+    assert actual == raw, (actual, raw)
+
+
+def narrow(run):
+    bit_order(run, 0x1b, range(4))
+    bit_order(run, 0x55, [1] * 4)
+    yield "high bits first, nonuniform and uniform rows"
+    for depth in (1, 2, 4):
+        n = 1 << depth
+        palette = bytes(range(3 * n))
+        for w in range(8 // depth - 1, 8 // depth + 2):
+            values = [[(x + 3*y) % n for x in range(w)] for y in range(5)]
+            for color in (0, 3):
+                raw = b"".join(palette[v*3:v*3+3] + b"\xff" if color else
+                               bytes([v * 255 // (n - 1)]) * 3 for row in values for v in row)
+                packed = b"".join(pack_row(row, depth) for row in values)
+                filtered = force(packed, len(packed)//5, 1, range(5))
+                png = source(w, 5, color, depth, filtered, chunk(b"PLTE", palette) if color else b"")
+                mode = "RGBA" if color else "RGB"
+                assert Image.open(io.BytesIO(png)).convert(mode).tobytes() == raw
+                assert run(png, "decode", 1) == raw
+                if w == 8 // depth + 1:
+                    verify(run(png, "repack"), w, 5, mode, raw, choose(raw, w, mode)[0])
+                yield f"packed {color=} {depth=} {w=}"
+    for color, palette, error in [(3, bytes(15), "plte.depth 33"),
+                                  (3, bytes(9), "palette.index 3"),
+                                  (0, bytes(3), "plte.color 33")]:
+        run(source(4, 1, color, 2, b"\0\x1b", chunk(b"PLTE", palette)), "decode", error=error)
+        yield error
+
+
+def order_control(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root / path.name).write_bytes(path.read_bytes())
+        path = root / "packed.vva"
+        text = path.read_text()
+        line = "let shift = 8 - BITS - bit % 8;"
+        assert text.count(line) == 1
+        path.write_text(text.replace(line, "let shift = if BITS == 2 { bit % 8 } else { 8 - BITS - bit % 8 };"))
+        mutant = Runner(run.engine, root)
+        bit_order(mutant, 0x55, [1] * 4)
+        try:
+            bit_order(mutant, 0x1b, range(4))
+        except AssertionError as exc:
+            good = bytes([0, 85, 170, 255])
+            assert exc.args == ((bytes(c for v in good[::-1] for c in [v]*3),
+                                 bytes(c for v in good for c in [v]*3)),), exc
+            yield "depth 2 reversed 255,170,85,0 caught, 0x55 unchanged"
+        else:
+            raise AssertionError("missed reversed bit order")
+
+
+def draft_control(run):
+    twin = """use std::antivalue::{Be, Draft, Hole};
+fn settle(out: &mut Draft, hole: Hole<Be<u32>>) {
+    hole.fill(out, Be(3u32));
+}
+pub fn probe() -> u32 {
+    let mut out = Draft::new();
+    let mut other = Draft::new();
+    let (len, hole) = out.later::<Be<u32>>();
+    out.place(len);
+    out.write(b"abc");
+    settle(&mut out, hole);
+    let packet = out.finish().unwrap();
+    assert!(packet.as_slice() == b"\\x00\\x00\\x00\\x03abc");
+    packet.len() as u32
+}
+"""
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        path = Path(tmp) / "length.vva"
+        path.write_text(twin.replace("settle(&mut out, hole);", "hole.fill(&mut other, Be(3u32));"))
+        p = subprocess.run([run.compiler, "check", path], capture_output=True, text=True, timeout=55)
+        assert p.returncode and "E_BRAND" in p.stderr, p.stderr
+        yield p.stderr.splitlines()[0]
+        path.write_text(twin)
+        p = subprocess.run([run.compiler, "run", path, "--engine", run.engine],
+                           capture_output=True, timeout=55)
+        assert (p.returncode, p.stdout, p.stderr) == (0, b"7\n", b""), p
+        yield "helper fills original draft"
+
+
+STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22)]
 
 
 def main():
@@ -461,6 +577,8 @@ def main():
     stages = STAGES[:options.through]
     if options.controls:
         stages.append((controls, 2))
+        if options.through >= 5:
+            stages.extend([(order_control, 1), (draft_control, 2)])
     scope = f"{options.engine} through {options.through}"
     expected = sum(n for _, n in stages)
     completed = 0

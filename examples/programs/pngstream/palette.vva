@@ -24,7 +24,12 @@ fn entries(rgb: &[u8], alpha: &[u8]) -> Palette {
 pub fn read(index: &Index, layout: Layout) -> Result<Option<Palette>, Error> {
     // Order checks constrain PLTE to 1..256 triples and tRNS to at most
     // their count. When absent, the corresponding fragment list is empty.
-    if layout.stride != 1 {
+    if layout.kind == 0 {
+        if let Some(at) = index.offset(b"PLTE") {
+            return Err(fail("plte.color", at));
+        }
+    }
+    if layout.kind != 3 {
         if let Some(at) = index.offset(b"tRNS") {
             return Err(fail("trns.color", at));
         }
@@ -33,6 +38,9 @@ pub fn read(index: &Index, layout: Layout) -> Result<Option<Palette>, Error> {
     let rgb = index.join(PALETTE);
     if rgb.is_empty() {
         return Err(fail("plte.missing", index.offset(b"IDAT").unwrap()));
+    }
+    if rgb.len() / 3 > 1usize << layout.depth {
+        return Err(fail("plte.depth", index.offset(b"PLTE").unwrap()));
     }
     let alpha = index.join(ALPHA);
     Ok(Some(entries(&rgb, &alpha)))

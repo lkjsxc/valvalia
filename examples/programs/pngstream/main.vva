@@ -2,6 +2,7 @@
 mod candidates;
 mod costs;
 mod repack;
+mod packed;
 mod palette;
 mod predictors;
 mod inspect;
