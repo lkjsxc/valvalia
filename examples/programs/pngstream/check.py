@@ -2421,6 +2421,17 @@ def scheduled(run):
     yield "stable"
 
 
+def batches(run):
+    with ready_module() as ready:
+        data = probe(run, "resume.vva", grants=["out"], extra=[ready])
+        assert data == b"".join(bytes([3, 137, 5][:width]).ljust(4, b"\xff")
+                                for width in range(4)) + b"\x02"
+        yield "partial"
+        probe(run, "resume.vva", [("resume.vva", "Vec<u8>", "Vec<usize>")],
+              "E_TYPE", grants=["out"], extra=[ready])
+        yield "mismatch"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2475,7 +2486,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (ranges, 4),
           (sealed_rows, 5),
           (row_loans, 4),
-          (scheduled, 1)]
+          (scheduled, 1),
+          (batches, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

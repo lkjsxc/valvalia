@@ -533,3 +533,7 @@ from the local Git object store. The checker verifies ready.vva, LICENSE
 and NOTICE against that commit. The standalone adapter requests only out
 and runs two ticket types at five pass masks and three batch widths.
 It checks the complete admission order and every skipped count.
+
+Stage 48 resumes the lazy ticket adapter across four calls for each batch
+width. The error at the second ticket is converted with From and ?.
+The following item still arrives. A Band ticket cannot fill a Vec of usize.
