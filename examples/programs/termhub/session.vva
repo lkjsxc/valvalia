@@ -26,6 +26,9 @@ impl Failure {
 pub struct Link {
     pub generation: usize,
     pub active: bool,
+    pub live: bool,
+    pub closing: bool,
+    pub detaching: bool,
     pub status: Option<u32>,
     packets: packet::Reader,
     frames: frame::Decoder,
@@ -34,11 +37,16 @@ pub struct Link {
 pub fn link(generation: usize) -> Link {
     Link {
         generation, active: generation != 0, status: None,
+        live: false, closing: false, detaching: false,
         packets: packet::reader(), frames: frame::decoder(),
     }
 }
 
 impl Link {
+    pub fn accepting(&self) -> bool {
+        self.active && !self.closing && !self.detaching && self.status.is_none()
+    }
+
     pub fn inspect(&self, name: &str, history: &History, out: &mut Stdout) {
         out.write(format!("state {} {} {} {} {} {} {} {:?}\n", name, self.generation,
             self.active, history.count, history.total, self.packets.buffered(),

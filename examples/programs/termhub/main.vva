@@ -10,43 +10,71 @@ mod queue;
 mod reconnect;
 mod dispatch;
 
-pub fn main(mut root: Directory, mut control: File, mut ready: Readiness,
-            mut clock: Clock, mut out: Stdout) {
-    let mut hub = dispatch::hub();
+mod transport;
+mod scheduler;
+
+fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
+         clock: &mut Clock, out: &mut Stdout, service: &mut scheduler::Scheduler) {
     let mut input = wire::input();
     let mut block = [0u8; 4096];
-    control.set_nonblocking(false).unwrap();
+    let mut pos = 0usize;
+    let mut n = 0usize;
     loop {
-        let n = match control.read(&mut block) {
-            Ok(n) => n,
+        let now = clock.nanoseconds().unwrap();
+        let deadline = if pos < n || service.draining() { now }
+            else { now.saturating_add(60000000000usize) };
+        let batch = match ready.wait(clock, deadline) {
+            Ok(batch) => batch,
             Err(e) => {
-                out.write(format!("control read {}\n", e).as_bytes());
+                out.write(format!("control wait {}\n", e).as_bytes());
                 return;
             }
         };
-        if n == 0 {
-            if input.pending() > 0 {
-                out.write(format!("control tail {}\n", input.pending()).as_bytes());
-            }
-            return;
-        }
-        let mut pos = 0usize;
-        while pos < n {
-            match input.take(&block[..n], &mut pos) {
-                Ok(Some(record)) => {
-                    let mut accepted = false;
-                    if let Some(c) = script::parse(&record) {
-                        accepted = hub.command(&c, &mut out).is_some();
+        let readable = service.events(&batch, ready, out);
+        if pos == n {
+            if !readable { continue; }
+            pos = 0;
+            n = match control.read(&mut block) {
+                Ok(0) => {
+                    if input.pending() > 0 {
+                        out.write(format!("control tail {}\n", input.pending()).as_bytes());
                     }
-                    if !accepted { out.write(b"reject\n"); }
-                    out.write(b"done\n");
-                }
-                Ok(None) => break,
-                Err(len) => {
-                    out.write(format!("control length {}\n", len).as_bytes());
                     return;
                 }
+                Ok(n) => n,
+                Err(11) => continue,
+                Err(e) => {
+                    out.write(format!("control read {}\n", e).as_bytes());
+                    return;
+                }
+            };
+        }
+
+        // One command per turn, even if several arrived in one read.
+        match input.take(&block[..n], &mut pos) {
+            Ok(Some(record)) => {
+                let mut accepted = false;
+                if let Some(c) = script::parse(&record) {
+                    accepted = service.execute(root, ready, &c, out).is_some();
+                }
+                if !accepted { out.write(b"reject\n"); }
+                out.write(b"done\n");
+            }
+            Ok(None) => {}
+            Err(len) => {
+                out.write(format!("control length {}\n", len).as_bytes());
+                return;
             }
         }
     }
+}
+
+pub fn main(mut root: Directory, mut control: File, mut ready: Readiness,
+            mut clock: Clock, mut out: Stdout) {
+    let mut service = scheduler::scheduler();
+    control.set_nonblocking(true).unwrap();
+    ready.watch_file(&mut control, 0usize, 1u8).unwrap();
+    serve(&mut root, &mut control, &mut ready, &mut clock, &mut out, &mut service);
+    ready.unwatch_file(&mut control).unwrap();
+    service.shutdown(&mut ready, &mut out);
 }

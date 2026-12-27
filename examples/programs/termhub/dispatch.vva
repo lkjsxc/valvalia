@@ -33,13 +33,18 @@ impl Hub {
         let log = &mut self.logs[i];
         if let Err(e) = link.feed(&self.book, key, &self.rules, data, log, out) {
             e.report(name, out);
-            link.finish(name, out);
+            if link.live {
+                link.active = false;
+            } else {
+                link.finish(name, out);
+            }
         } else if let Some(code) = link.status {
             let output = &mut self.outputs[i];
-            output.drop_pending(name, link.generation, out);
-            output.push(0, packet::encode(packet::EXIT, &code.to_le_bytes()));
-            output.simulate(name, link.generation, out);
-            link.finish(name, out);
+            output.acknowledge(name, link.generation, code, out);
+            if !link.live {
+                output.simulate(name, link.generation, out);
+                link.finish(name, out);
+            }
         }
     }
 
@@ -96,13 +101,21 @@ impl Hub {
             link.inspect(name, log, out);
         } else if c.verb == "last" {
             log.show(name, log.count, out);
-        } else if c.verb == "detach" && link.active {
+        } else if c.verb == "detach" && link.accepting() {
             output.push(0, packet::encode(packet::DETACH, &[]));
-            output.simulate(name, link.generation, out);
-            link.finish(name, out);
+            if link.live {
+                link.detaching = true;
+            } else {
+                output.simulate(name, link.generation, out);
+                link.finish(name, out);
+            }
         } else if c.verb == "close" && link.active {
-            output.drop_pending(name, link.generation, out);
-            link.finish(name, out);
+            if link.live {
+                link.closing = true;
+            } else {
+                output.drop_pending(name, link.generation, out);
+                link.finish(name, out);
+            }
         } else {
             return None;
         }
@@ -116,7 +129,7 @@ impl Hub {
         }
         if c.verb == "feed" && n == 1 {
             let i = script::slot(c.args[0])?;
-            if !self.links[i].active { return None; }
+            if self.links[i].live || !self.links[i].active { return None; }
             self.receive(i, c.data, out);
             return Some(());
         }
@@ -129,6 +142,7 @@ impl Hub {
         if c.verb == "flush" && n == 0 {
             self.deferred.flush(&self.book, &self.links, &mut self.outputs, out);
             for i in 0..4 {
+                if self.links[i].live { continue; }
                 self.outputs[i].simulate(script::name(i), self.links[i].generation, out);
             }
             return Some(());

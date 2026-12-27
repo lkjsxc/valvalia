@@ -19,6 +19,10 @@ impl<T> Queue<T> {
         self.items.push(item);
     }
 
+    pub fn front(&mut self) -> Option<&mut T> {
+        self.items.first_mut()
+    }
+
     pub fn pop(&mut self) -> Option<T> {
         if self.items.is_empty() { return None; }
         Some(self.items.remove(0))
@@ -48,7 +52,7 @@ impl Deferred {
         let key = book.current?;
         let session = book.session(key);
         let link = &links[session.slot];
-        if !link.active || link.status.is_some() { return None; }
+        if !link.accepting() { return None; }
         if data.is_empty() || data.len() > packet::MAX { return None; }
         if self.pending.len() >= CAPACITY { return None; }
         self.serial = self.serial.checked_add(1)?;
@@ -65,7 +69,7 @@ impl Deferred {
         while let Some(event) = self.pending.pop() {
             let s = book.session(event.key);
             let link = &links[s.slot];
-            if !link.active || link.status.is_some() || event.generation != link.generation {
+            if !link.accepting() || event.generation != link.generation {
                 out.write(format!("cancel {} {} {} stale\n",
                     s.name, event.generation, event.id).as_bytes());
             } else if outputs[s.slot].full() {
@@ -109,6 +113,21 @@ impl Output {
             out.write(format!("dropped {} {} {} {} {}\n", name,
                 generation, write.id, write.offset, write.bytes.len()).as_bytes());
         }
+    }
+
+    // Do not splice an acknowledgement into the middle of another packet.
+    pub fn acknowledge(&mut self, name: &str, generation: usize, code: u32, out: &mut Stdout) {
+        let mut first = self.writes.pop();
+        if let Some(ref w) = first {
+            if w.offset == 0 {
+                out.write(format!("dropped {} {} {} 0 {}\n", name,
+                    generation, w.id, w.bytes.len()).as_bytes());
+                first = None;
+            }
+        }
+        self.drop_pending(name, generation, out);
+        if let Some(w) = first { self.writes.push(w); }
+        self.push(0, packet::encode(packet::EXIT, &code.to_le_bytes()));
     }
 
     pub fn simulate(&mut self, name: &str, generation: usize, out: &mut Stdout) {

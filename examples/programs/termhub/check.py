@@ -267,10 +267,145 @@ def workspace(c):
     print('workspace focus, 4 commits, stale cancellation, failure isolation, notices', flush=True)
 
 
+def exact(sock, n):
+    result = bytearray()
+    while len(result) < n:
+        chunk = sock.recv(n-len(result))
+        assert chunk, (len(result), n)
+        result.extend(chunk)
+    return bytes(result)
+
+
+def drain(sock):
+    chunks = []
+    while part := sock.recv(8192):
+        chunks.append(part)
+    return b''.join(chunks)
+
+
+@contextmanager
+def listener(root, name):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(TIMEOUT)
+        sock.bind(str(root/name))
+        sock.listen(2)
+        yield sock
+
+
+@contextmanager
+def attach(c, sock, name, gen=1):
+    verb = 'open' if gen == 1 else 'reconnect'
+    c.expect(f'{verb} {name} 3 8', [f'open {name} {gen}'])
+    with sock.accept()[0] as stream:
+        stream.settimeout(TIMEOUT)
+        assert exact(stream, len(setup())) == setup()
+        yield stream
+
+
+def events(c, *expected):
+    for want in expected:
+        got = c.get()
+        assert got == want, (repr(got)[:200], repr(want)[:200])
+
+
+def live(c, root):
+    c.expect('open ../test 3 8', ['reject'])
+    c.expect('open docs 3 8', ['io docs connect 0 2'])
+    with listener(root, 'build') as a, listener(root, 'test') as b:
+        with attach(c, a, 'build') as slow, attach(c, b, 'test') as peer:
+            slow.sendall(b'\0\0\0')
+            c.expect('poll', ['poll'])
+            c.expect('inspect build', ['state build 1 true 0 0 3 0 None'])
+            # A partial control header must not block either.
+            command = record('poll')
+            c.channel.sendall(command[:2])
+            data = b'live\n.\n'
+            peer.sendall(snapshot(9, data) + exit_packet(23))
+            peer.shutdown(socket.SHUT_WR)
+            events(c, ('frame test 1 1 9', data), 'exit test 1 23', 'closed test 1')
+            assert drain(peer) == exit_packet(23)
+            c.channel.sendall(command[2:])
+            events(c, 'poll', 'done')
+            c.expect('focus build', ['focus build'])
+            payload = bytes(range(256))*15 + bytes(248)
+            c.expect('send', ['queued build 1 1 0 4088'], payload)
+            c.expect('flush', [])
+            assert exact(slow, 4096) == packet(0, payload)
+            events(c, 'committed build 1 1 4096')
+            slow.shutdown(socket.SHUT_WR)
+            events(c, 'truncated build 3 0', 'closed build 1')
+            assert drain(slow) == b''
+        with attach(c, a, 'build', 2) as peer:
+            # HUP with multiple read turns outstanding must drain to EOF.
+            text = b'a'*9000+b'\n.\n'
+            peer.sendall(snapshot(12, text) + b'\0')
+            peer.shutdown(socket.SHUT_WR)
+            events(c, ('frame build 2 1 12', text), 'truncated build 1 0', 'closed build 2')
+            assert drain(peer) == b''
+    print('live stalled peer and control, exit echo, 4096-byte write and final drain', flush=True)
+
+
+def generation_fixture(c, root):
+    with listener(root, 'build') as sock:
+        with attach(c, sock, 'build') as first:
+            c.expect('focus build', ['focus build'])
+            c.expect('send', ['queued build 1 1 0 1'], b'X')
+            c.expect('detach build', [])
+            assert exact(first, 8) == packet(2)
+            first.shutdown(socket.SHUT_WR)
+            events(c, 'closed build 1')
+            assert drain(first) == b''
+        with attach(c, sock, 'build', 2) as second:
+            observed = c.run('flush')
+            observed += c.run('send', b'Y')
+            observed += c.run('flush')
+            while 'committed build 2 2 9' not in observed:
+                observed.append(c.get())
+            c.expect('close build', [])
+            events(c, 'closed build 2')
+            transcript = drain(second)
+    return transcript, observed
+
+
+def generation_oracle(result):
+    transcript, records = result
+    assert transcript == packet(0, b'Y') and records == [
+        'cancel build 1 1 stale', 'queued build 2 2 0 1', 'committed build 2 2 9'
+    ], result
+
+
+def mutation(engine, ir):
+    with program(engine, ir) as (c, root):
+        good = generation_fixture(c, root)
+    generation_oracle(good)
+    print('generation pass', good, flush=True)
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        scratch = Path(d)
+        guard = ' || event.generation != link.generation'
+        for source in HERE.glob('*.vva'):
+            text = source.read_text()
+            if source.name == 'queue.vva':
+                assert text.count(guard) == 1
+                text = text.replace(guard, '')
+            (scratch/source.name).write_text(text)
+        wrong = compile_ir(scratch/'main.vva', 'mutant')
+        with program(engine, wrong) as (c, root):
+            bad = generation_fixture(c, root)
+    try:
+        generation_oracle(bad)
+    except AssertionError:
+        assert bad == (packet(0, b'X') + packet(0, b'Y'), [
+            'committed build 2 1 9', 'queued build 2 2 0 1', 'committed build 2 2 9'
+        ]), bad
+        print('generation mutant rejected', bad, flush=True)
+    else:
+        raise AssertionError('foreign send accepted')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 3))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 4))
     args = parser.parse_args()
     completed = 0
     try:
@@ -283,6 +418,11 @@ def main():
             brand(args.engine)
             with program(args.engine, ir) as (c, root):
                 workspace(c)
+            completed += 1
+        if args.through >= 3:
+            with program(args.engine, ir) as (c, root):
+                live(c, root)
+            mutation(args.engine, ir)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,
