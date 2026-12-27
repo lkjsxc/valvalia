@@ -183,10 +183,18 @@ impl Compiler<'_> {
         predicates: &[a::WherePredicate],
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<()> {
+        let mut inputs = super::scoped_calls::Forwarding::default();
+        self.where_bounds(predicates, substitutions, &mut inputs)
+    }
+
+    pub(super) fn where_bounds(&mut self, predicates: &[a::WherePredicate],
+        substitutions: &BTreeMap<String, usize>, inputs: &mut super::scoped_calls::Forwarding) -> Result<()> {
         for predicate in predicates {
             let receiver = self.resolve(predicate.target, substitutions)?;
             for bound in &predicate.bounds {
-                self.check_where_bound(receiver, *bound, substitutions, predicate.span)?;
+                if !self.forwarded_bound(receiver, *bound, substitutions, inputs)? {
+                    self.check_where_bound(receiver, *bound, substitutions, predicate.span)?;
+                }
             }
         }
         Ok(())
