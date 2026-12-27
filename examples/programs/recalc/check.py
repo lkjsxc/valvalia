@@ -1367,10 +1367,28 @@ def ledgers(ir, engine):
         print(f"{engine} 129 multiline ledger rows, 160/161 boundary, seven atomic refusals")
 
 
+def stage22():
+    review = "REVIEW,A1:C3,PLAN!A1:B2,E1:F2\n"
+    start = ("IMPORT,3\nA,2\nB,3\nA,5\nBATCH,0,4\nPLAN!A1,B\nPLAN!B1,2\nPLAN!A2,A\nPLAN!B2,4\n")
+    diff = "MISMATCH,A,7,4\nMISMATCH,B,3,2\n"
+    query = "CSV,PLAN!A1:B2\nCSV,E1:F2\nVERIFY\n"
+    old = "B,2\nA,4\n,\n,\n"
+    new = "B,3\nA,7\nB,2\nA,4\n"
+    data = start + review + "INSERT,1,ROW,A2\nACCEPT,2,A,B\n" + query + "UNDO,2\n" + review
+    expected = "OK,0\nOK,1\n" + diff + "REVIEW,1\nOK,2\nERR,STALE\n" + old + "OK,2\nOK,3\n" + diff + "REVIEW,3\n"
+    data += "ACCEPT,3,A,Z\n" + query + "ACCEPT,3,A,B\n" + query + "UNDO,4\n" + query + "REDO,5\n" + query
+    expected += "ERR,SKU\n" + old + "OK,3\nOK,4\n" + new + "OK,4\nOK,5\n" + old + "OK,5\nOK,6\n" + new + "OK,6\n"
+    yield data, expected
+    yield (start + review + start + "ACCEPT,1,A\n" + query,
+           "OK,0\nOK,1\n" + diff + "REVIEW,1\nOK,0\nOK,1\nERR,REVIEW\n" + old + "OK,1\n")
+    yield (start + "SET,1,B3,=E1+5\n" + review + "ACCEPT,2,A,B\n" + query,
+           "OK,0\nOK,1\nOK,2\n" + diff + "REVIEW,2\nERR,REFERENCED\n" + old + "OK,2\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 22), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 23), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1388,14 +1406,14 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
             group = list(generate())
             cases.extend(group)
             if generate in (sixth, seventh, eighth, eleventh, twelfth, thirteenth,
-                            fourteenth, fifteenth, stage16, stage18, stage20):
+                            fourteenth, fifteenth, stage16, stage18, stage20, stage22):
                 batches.append(group)
             else:
                 batches.extend([case] for case in group)

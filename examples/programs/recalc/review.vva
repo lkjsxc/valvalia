@@ -1,0 +1,81 @@
+//! A journal owns one transient review. Replacing a session always drops
+//! it, even if the new book happens to have the same revision number.
+use crate::{address, batch, csv, ranges, reconcile, snapshot, transactions};
+use crate::book::Book;
+use crate::ranges::Rect;
+use crate::reconcile::Comparison;
+
+pub struct Review {
+    version: usize,
+    rows: Vec<Comparison>,
+    receipts: Rect,
+    declarations: Rect,
+}
+
+pub fn freeze(book: &Book, args: &[String], journal: &mut snapshot::Journal) -> Result<String, String> {
+    let rows = reconcile::compare(book, &args[1], &args[2])?;
+    let source = ranges::parse(&book.labels, &args[1]).unwrap();
+    let declarations = ranges::parse(&book.labels, &args[2]).unwrap();
+    let receipts = ranges::parse(&book.labels, &args[3]).ok_or(String::from("RECT"))?;
+    if receipts.width != 2 || receipts.height != declarations.height {
+        return Err(String::from("SHAPE"));
+    }
+    if address::sheet(receipts.first) == address::sheet(declarations.first) {
+        return Err(String::from("SHEET"));
+    }
+    for area in [receipts, declarations] {
+        for i in 0..area.len() {
+            if source.contains(area.member(i)) { return Err(String::from("OVERLAP")); }
+        }
+    }
+    let mut out = String::new();
+    for row in &rows {
+        if row.category != "EQUAL" {
+            reconcile::mismatch(&mut out, row.category, &row.sku, row.actual, row.declared);
+        }
+    }
+    out.push_str(&format!("REVIEW,{}\n", book.version));
+    journal.review = Some(Review { version: book.version, rows, receipts, declarations });
+    Ok(out)
+}
+
+fn write(book: &Book, id: usize, field: &str) -> Result<String, String> {
+    // Don't change a driver of another formula while accepting computed
+    // totals. This includes currently empty cells read by the delivery.
+    if book.reverse.contains_key(&id) { return Err(String::from("REFERENCED")); }
+    let mut line = address::name(&book.labels, id);
+    line.push(',');
+    csv::write(&mut line, field);
+    Ok(line)
+}
+
+fn number(n: Option<i64>) -> String {
+    match n { Some(value) => value.to_string(), None => String::new() }
+}
+
+pub fn accept(book: &mut Book, args: &[String], journal: &mut snapshot::Journal) -> Result<(), String> {
+    transactions::version(book, &args[1])?;
+    let frozen = journal.review.as_ref().ok_or(String::from("REVIEW"))?;
+    if frozen.version != book.version { return Err(String::from("STALE")); }
+    if args.len() > 44 { return Err(String::from("BATCH_SIZE")); }
+    let mut edits = Vec::new();
+    for sku in &args[2..] {
+        let row = frozen.rows.iter().find(|r| r.sku == *sku).ok_or(String::from("SKU"))?;
+        if row.category != "MISMATCH" { return Err(String::from("CATEGORY")); }
+        let key = row.declaration.unwrap();
+        let i = address::row(key) - address::row(frozen.declarations.first);
+        let dest = frozen.receipts.member(i * 2);
+        if book.cell(dest).is_some() || book.cell(dest+1).is_some() {
+            return Err(String::from("OCCUPIED"));
+        }
+        edits.push(write(book, key + 1, &number(row.actual))?);
+        edits.push(write(book, dest, &format!("'{}", sku))?);
+        edits.push(write(book, dest + 1, &number(row.declared))?);
+    }
+    let body: Vec<&str> = edits.iter().map(|line| line.as_str()).collect();
+    batch::apply(book, &args[1], &body)?;
+    let header = vec![String::from("BATCH"), frozen.version.to_string(), body.len().to_string()];
+    journal.append(&header, &body);
+    journal.review = None;
+    Ok(())
+}

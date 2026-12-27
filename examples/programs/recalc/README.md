@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
 ```
 
 ## Records and cells
@@ -384,3 +384,19 @@ still apply. On success each OFFSET gives the one-based row and half-open
 byte range including its terminator, followed by OK,0. A malformed record
 returns its byte position or record start without publishing any rows,
 offsets or history changes.
+
+## Reviewed corrections
+
+`REVIEW,A1:C3,PLAN!A1:B2,E1:F2` freezes the comparison at the current
+revision and lists differences. The last range is a two-column receipt
+area the same size as the declarations, on another sheet. Neither
+destination may overlap the deliveries. A new successful review replaces
+the previous one. A reset or resume clears it. Even an edit followed by
+undo makes it stale.
+
+`ACCEPT,v,A,B` replaces the two declared sums with the frozen actual
+amounts, saving each SKU and previous declaration in the corresponding
+receipt row. Choose 1–42 distinct MISMATCH keys. Missing or extra rows
+need explicit edits. Occupied receipts or writes to formula inputs refuse
+publication. One validated BATCH supplies history, checkpoint replay and
+undo for all accepted rows. Reviews themselves stay in memory.

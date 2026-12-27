@@ -176,7 +176,7 @@ pub fn totals(book: &Book, text: &str, paired: bool, out: &mut String) -> Result
     Ok(())
 }
 
-fn mismatch(out: &mut String, reason: &str, sku: &str, actual: Option<i64>, declared: Option<i64>) {
+pub fn mismatch(out: &mut String, reason: &str, sku: &str, actual: Option<i64>, declared: Option<i64>) {
     out.push_str(reason);
     out.push(',');
     csv::write(out, sku);
