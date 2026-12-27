@@ -79,9 +79,10 @@ def verify(png, w, h, mode, samples, filtered, split=262144):
     assert pillow(png, mode) == samples
 
 
-def compile_ir(compiler, root, entry):
+def compile_ir(compiler, root, entry, grants):
     # Reuse the same emission across engines only for identical inputs.
     key = hashlib.sha256(Path(compiler).read_bytes())
+    key.update(repr(grants).encode() + b"\0")
     key.update(os.fsencode((root / entry).resolve()) + b"\0")
     for path in sorted(root.glob("*.vva")):
         key.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
@@ -99,21 +100,26 @@ def compile_ir(compiler, root, entry):
 class Runner:
     def __init__(self, engine, root=HERE, entry='main.vva'):
         self.compiler = os.environ["VALVALIA_COMPILER"]
-        self.ir = compile_ir(self.compiler, root, entry)
+        self.root, self.entry = root, entry
+        self.cache = {}
         self.parallel = entry == 'main.vva'
         self.engine = engine
         self.built = {}
 
     def __call__(self, data, *args, threads=1, error=None):
-        cmd = [self.compiler, "run", self.ir, "--engine", self.engine]
-        for grant in GRANTS + ([f"threads={threads}"] if self.parallel else []):
+        grants = GRANTS + ([f"threads={threads}"] if self.parallel else [])
+        if threads not in self.cache:
+            self.cache[threads] = compile_ir(self.compiler, self.root, self.entry, grants)
+        ir = self.cache[threads]
+        cmd = [self.compiler, "run", ir, "--engine", self.engine]
+        for grant in grants:
             cmd.extend(["--grant", grant])
         if self.engine == "native":
             # Emit once per IR and grant set in this run. Every case still
             # receives fresh streams, arguments, exit status and heap.
             if threads not in self.built:
-                dest = self.ir.with_suffix(f".{threads}.elf")
-                subprocess.run([self.compiler, "build", self.ir, "--no-store",
+                dest = ir.with_suffix(f".{threads}.elf")
+                subprocess.run([self.compiler, "build", ir, "--no-store",
                                 "-o", dest, *cmd[5:]], check=True, timeout=100)
                 self.built[threads] = dest
             cmd = [self.built[threads]]
@@ -129,8 +135,13 @@ class Runner:
         return p.stdout
 
 
-def encodes(run):
+SAMPLE = {"encode RGBA 1x1", "encode RGB 7x3", "short input"}
+
+
+def encodes(run, selected=None):
     for w, h, mode in [(1, 1, "RGB"), (1, 1, "RGBA"), (7, 3, "RGB"), (128, 128, "RGBA")]:
+        if selected is not None and f"encode {mode} {w}x{h}" not in selected:
+            continue
         row = w * len(mode)
         data = bytes((i * 71 + i // 17 + 43) % 256 for i in range(row * h))
         filtered = b"".join(b"\0" + data[j:j + row] for j in range(0, len(data), row))
@@ -254,7 +265,7 @@ def controls(run):
         p = subprocess.run([run.compiler, "check", root / "main.vva"],
                            capture_output=True, text=True, timeout=55)
         assert p.returncode != 0 and "E_OBLIGATION cannot drop hole" in p.stderr, p.stderr
-        yield "skipped length " + p.stderr.splitlines()[0]
+        yield "skipped length"
 
 
 def indexed_fixture():
@@ -567,7 +578,7 @@ pub fn probe() -> u32 {
         path.write_text(twin.replace("settle(&mut out, hole);", "hole.fill(&mut other, Be(3u32));"))
         p = subprocess.run([run.compiler, "check", path], capture_output=True, text=True, timeout=55)
         assert p.returncode and "E_BRAND" in p.stderr, p.stderr
-        yield p.stderr.splitlines()[0]
+        yield "foreign draft"
         path.write_text(twin)
         p = subprocess.run([run.compiler, "run", path, "--engine", run.engine],
                            capture_output=True, timeout=55)
@@ -741,7 +752,7 @@ def reuse_control(run):
         p = subprocess.run([run.compiler, "check", root / "main.vva"],
                            capture_output=True, text=True, timeout=55)
         assert p.returncode != 0 and "E_BORROW" in p.stderr, p.stderr
-        yield p.stderr.splitlines()[0]
+        yield "early reuse"
 
 
 def window_crossing():
@@ -1191,7 +1202,7 @@ pub fn probe() -> u32 {
         path.write_text(twin.replace("fill(&mut out", "fill(&mut other"))
         proc = subprocess.run([run.compiler, "check", path], capture_output=True, text=True, timeout=55)
         assert proc.returncode and "E_BRAND" in proc.stderr, proc
-        yield proc.stderr.splitlines()[0]
+        yield "generic foreign draft"
         path.write_text(twin)
         proc = subprocess.run([run.compiler, "run", path, "--engine", run.engine], capture_output=True, timeout=55)
         assert (proc.returncode, proc.stdout, proc.stderr) == (0, b"7\n", b""), proc
@@ -1351,8 +1362,8 @@ def metadata(run):
 
 
 def stage_command(run, directory, root=HERE):
-    ir = compile_ir(run.compiler, root, "stage.vva")
     grants = [item for g in GRANTS + [f"root={directory}"] for item in ["--grant", g]]
+    ir = compile_ir(run.compiler, root, "stage.vva", grants)
     if run.engine == "native":
         exe = ir.with_suffix(".stage.elf")
         subprocess.run([run.compiler, "build", ir, "--no-store", "-o", exe, *grants],
@@ -1674,6 +1685,29 @@ def staged_regions(run):
         yield "staged crop preserves both halves of RGBA16"
 
 
+def account(expected, seen):
+    if expected != seen:
+        raise AssertionError((expected - seen, seen - expected))
+
+
+def inventory(run):
+    full = selection(len(STAGES), False, True)
+    assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
+        n for i, _, n in CONTROLS if i > 25)
+    focused = selection(26, True, True)
+    assert focused == {encodes: SAMPLE, inventory: ["complete manifest", "omission detected"]}
+    yield "complete manifest"
+    ids = case_ids(focused)
+    missing = ("encodes", "short input", 1)
+    try:
+        account(ids, ids - {missing})
+    except AssertionError as exc:
+        assert exc.args == (({missing}, set()),)
+        yield "omission detected"
+    else:
+        raise AssertionError("unnoticed omission")
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1689,40 +1723,68 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (bundles, 6),
           (compressed_text, 11),
           (fragmented_regions, 7),
-          (staged_regions, 5)]
+          (staged_regions, 5), (inventory, 2)]
+
+
+CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
+            (7, reuse_control, 1), (13, region_control, 1), (13, generic_control, 2)]
+
+
+def selection(number, focused, controls_enabled):
+    manifest = {}
+    for line in (HERE / "cases.txt").read_text().splitlines():
+        suite, label = line.split(" ", 1)
+        manifest.setdefault(suite, []).append(label)
+    all_suites = [(i, fn, n) for i, (fn, n) in enumerate(STAGES, 1)]
+    assert set(manifest) == {fn.__name__ for _, fn, _ in all_suites + CONTROLS}
+    result = {encodes: SAMPLE} if focused else {}
+    for i, fn, count in all_suites + (CONTROLS if controls_enabled else []):
+        labels = manifest[fn.__name__]
+        assert len(labels) == count, fn
+        if i == number or (not focused and i < number):
+            result[fn] = labels
+    return result
+
+
+def identify(fn, labels):
+    # Distinguish repeated diagnostics from independent malformed fixtures.
+    counts = {}
+    for label in labels:
+        counts[label] = counts.get(label, 0) + 1
+        yield fn.__name__, label, counts[label]
+
+
+def case_ids(plan):
+    return {key for fn, labels in plan.items() for key in identify(fn, labels)}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", required=True, type=int, choices=range(1, len(STAGES) + 1))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for option in ("--through", "--stage"):
+        mode.add_argument(option, type=int, choices=range(1, len(STAGES) + 1))
     parser.add_argument("--controls", action="store_true")
     options = parser.parse_args()
-    stages = STAGES[:options.through]
-    if options.controls:
-        stages.append((controls, 2))
-        if options.through >= 5:
-            stages.extend([(order_control, 1), (draft_control, 2)])
-        if options.through >= 7:
-            stages.append((reuse_control, 1))
-        if options.through >= 13:
-            stages.extend([(region_control, 1), (generic_control, 2)])
-    scope = f"{options.engine} through {options.through}"
-    expected = sum(n for _, n in stages)
-    completed = 0
+    number = options.stage or options.through
+    scope = f"{options.engine} {'stage' if options.stage else 'through'} {number}"
+    plan = selection(number, options.stage, options.controls)
+    expected, seen = case_ids(plan), set()
     try:
+        BUILD.mkdir(parents=True, exist_ok=True)
         run = Runner(options.engine)
-        for suite, count in stages:
-            start = completed
-            for name in suite(run):
-                print("PASS", name, flush=True)
-                completed += 1
-            assert completed - start == count
+        for fn, labels in plan.items():
+            cases = encodes(run, SAMPLE) if labels is SAMPLE else fn(run)
+            for key in identify(fn, cases):
+                assert key in expected, key
+                print("PASS", *key, flush=True)
+                seen.add(key)
+        account(expected, seen)
     except Exception as exc:
-        print(scope, f"expected={expected} completed={completed} results={completed}",
+        print(scope, f"expected={len(expected)} completed={len(seen)} results={len(seen)}",
               "failed", repr(exc), flush=True)
         raise
-    print(scope, f"expected={expected} completed={completed} results={completed} complete")
+    print(scope, f"expected={len(expected)} completed={len(seen)} results={len(seen)} complete")
 
 
 if __name__ == "__main__":

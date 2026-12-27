@@ -260,14 +260,14 @@ listing escapes on a parse error.
 
 From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 3 and Pillow. Run sequentially. It caches emitted valvalia IR in
-`target/pngstream` by compiler and source contents. Each entry uses its
+`target/pngstream` by compiler, entry path, source contents and grants. Each entry uses its
 documented grants. Repeated small repacks also use `threads=2`. This
 permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 25 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 25 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 26 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 26 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -281,6 +281,9 @@ squared costs, band joins and interlaced output. Stages 19–23 check metadata,
 staging, no-replace export, mixed bundles and bounded compressed text.
 Stage 24 checks the same region across different IDAT splits and read sizes.
 Stage 25 checks a staged crop, its export and failures outside the crop.
+Stage 26 checks [case IDs](cases.txt) and detects an omitted refusal.
+Use `--stage N` in place of `--through N` for one stage with its controls
+and three old cases (RGBA 1×1, RGB 7×3 and short input).
 The native harness builds once per source and thread width in each run.
 Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels

@@ -1,0 +1,334 @@
+encodes encode RGB 1x1
+encodes encode RGBA 1x1
+encodes encode RGB 7x3
+encodes encode RGBA 128x128
+encodes short input
+decodes Sub [10, 20, 30, 11, 22, 33]
+decodes RGB five filters, split fields, inspect
+decodes RGBA five filters, split fields, inspect
+decodes dynamic tree
+decodes zlib.check 1
+decodes zlib.dictionary 1
+decodes deflate.trailing 8
+decodes zlib.adler 8
+decodes rows.short 3
+decodes row.filter 0
+stage_three indexed alpha, hidden RGB, default opacity, IDAT splits and empty IDAT
+stage_three 256 entries, transparency bytes 0
+stage_three 256 entries, transparency bytes 256
+stage_three truecolor suggested PLTE and hidden RGB
+stage_three signature.short 0
+stage_three signature.short 4
+stage_three signature 0
+stage_three chunk.length 8
+stage_three chunk.type 12
+stage_three chunk.payload 16
+stage_three chunk.crc.short 29
+stage_three chunk.length.range 33
+stage_three chunk.payload 41
+stage_three chunk.reserved 39
+stage_three chunk.name 37
+stage_three chunk.critical 33
+stage_three chunk.ancillary 33
+stage_three ihdr.first 8
+stage_three ihdr.duplicate 33
+stage_three ihdr.size 8
+stage_three idat.missing 33
+stage_three iend.missing 60
+stage_three iend.size 60
+stage_three iend.trailing 72
+stage_three idat.order 75
+stage_three chunk.crc 56
+stage_three chunk.crc 56
+stage_three ihdr.depth 24
+stage_three ihdr.color 25
+stage_three ihdr.compression 26
+stage_three ihdr.filter 27
+stage_three ihdr.interlace 28
+stage_three width 0
+stage_three height 129
+stage_three width 4294967295
+stage_three zlib.short 0
+stage_three zlib.method 0
+stage_three zlib.window 0
+stage_three deflate.invalid 3
+stage_three deflate.invalid 6
+stage_three deflate.invalid 7
+stage_three deflate.short 10
+stage_three rows.excess 4
+stage_three rows.excess 4
+stage_three plte.missing 33
+stage_three plte.size 33
+stage_three plte.size 33
+stage_three plte.size 33
+stage_three plte.size 33
+stage_three plte.duplicate 48
+stage_three trns.order 33
+stage_three trns.duplicate 61
+stage_three trns.size 48
+stage_three trns.size 48
+stage_three trns.size 48
+stage_three plte.order 60
+stage_three trns.order 70
+stage_three palette.index 1
+stage_three signature 0
+stage_three input.limit 262144
+stage_three arguments 0
+stage_three width 129
+stage_three width 0
+stage_three argument.number 3
+stage_three argument.mode 1
+stage_three argument.fragment 1
+stage_three argument.fragment 1
+stage_three no partial inspection
+repacks repack RGB 2x2 split 1 filters [0, 2] widths 1,2
+repacks repack RGBA 1x2 split 5 filters [0, 2] widths 1,2
+repacks repack RGB 1x1 split 32768 filters [0] widths 1,2
+repacks repack RGBA 2x3 split 7 filters [0, 0, 0] widths 1,2
+repacks repack RGB 2x5 split 23 filters [0, 4, 2, 3, 1] widths 1,2
+repacks repack RGBA 3x5 split 19 filters [1, 4, 2, 3, 0] widths 1,2
+repacks indexed to RGBA, hidden color, widths 1,2
+repacks split range 0
+repacks split range 262145
+repacks repacked size limit
+repacks invalid input produces no repacked output
+narrow high bits first, nonuniform and uniform rows
+narrow packed color=0 depth=1 w=7
+narrow packed color=3 depth=1 w=7
+narrow packed color=0 depth=1 w=8
+narrow packed color=3 depth=1 w=8
+narrow packed color=0 depth=1 w=9
+narrow packed color=3 depth=1 w=9
+narrow packed color=0 depth=2 w=3
+narrow packed color=3 depth=2 w=3
+narrow packed color=0 depth=2 w=4
+narrow packed color=3 depth=2 w=4
+narrow packed color=0 depth=2 w=5
+narrow packed color=3 depth=2 w=5
+narrow packed color=0 depth=4 w=1
+narrow packed color=3 depth=4 w=1
+narrow packed color=0 depth=4 w=2
+narrow packed color=3 depth=4 w=2
+narrow packed color=0 depth=4 w=3
+narrow packed color=3 depth=4 w=3
+narrow plte.depth 33
+narrow palette.index 3
+narrow plte.color 33
+precision RGBA16 131072 bytes, three blocks and first excess byte
+precision exact kind=0 depth=8 keyed=False
+precision exact kind=0 depth=8 keyed=True
+precision exact kind=2 depth=8 keyed=False
+precision exact kind=2 depth=8 keyed=True
+precision exact kind=4 depth=8 keyed=False
+precision exact kind=6 depth=8 keyed=False
+precision exact kind=0 depth=16 keyed=False
+precision exact kind=0 depth=16 keyed=True
+precision exact kind=2 depth=16 keyed=False
+precision exact kind=2 depth=16 keyed=True
+precision exact kind=4 depth=16 keyed=False
+precision exact kind=6 depth=16 keyed=False
+precision key before expansion depth=1
+precision key before expansion depth=2
+precision key before expansion depth=4
+precision trns.range 41
+precision trns.size 33
+precision trns.range 45
+precision trns.size 33
+precision trns.color 33
+precision trns.color 33
+precision ihdr.depth 24
+precision ihdr.depth 24
+adam Adam7 1x1 depth 1 type 0 1 passes
+adam Adam7 1x11 depth 4 type 0 4 passes
+adam Adam7 13x1 depth 2 type 3 4 passes
+adam Adam7 5x5 depth 2 type 0 7 passes
+adam Adam7 9x7 depth 16 type 6 7 passes
+adam Adam7 8x8 depth 8 type 2 7 passes
+adam Adam7 11x13 depth 8 type 6 7 passes
+adam short pass 28
+adam short pass 329
+adam short pass 597
+adam last pass bad filter
+live one-byte reads across IDAT, Adler, filters and CRC
+live one-byte reads across IDAT, Adler, filters and CRC
+live dynamic RGBA16 width=128
+live dynamic RGBA16 width=129
+live dynamic RGBA16 width=256
+live first excess live width
+live dictionary wrap and distance 32768
+live last live byte after 256 KiB
+live first excess live byte
+live read size 0
+live read size 4097
+live maximum requested read size
+live chunk.crc.short 65
+live chunk.crc 65
+live iend.trailing 69
+live iend.missing 57
+live zlib.trailing 12
+live deflate.short 11
+live zlib.adler 8
+live zlib.dictionary 1
+live deflate.block 3
+live deflate.stored 7
+live deflate.alphabet 5
+live deflate.tree 6
+live deflate.distance 4
+live row.filter 4
+live rows.short 3
+live rows.excess 4
+compression constant tokens (1, 6, 258, 1, 19, 1559) file bytes 76
+compression three tokens (22, 1, 3, 1, 32, 36) file bytes 89
+compression random tokens (414, 0, 0, 0, 446, 425) file bytes 482
+compression window tokens (5, 130, 258, 32768, 226, 33356) file bytes 283
+archive Build Mill cold slot 1 [143, 93, 89]
+archive Build Mill inputs slot 2 [143, 93, 89]
+archive archive short final member
+archive late PNG failure in full member
+archive archive.size 0
+archive archive.length 0
+archive archive.member 0
+archive archive.member 0
+archive archive.size 16385
+archive 64 members
+archive 65th member
+archive last archive and member bytes
+indexed exact palette 1 entries depth 1
+indexed exact palette 2 entries depth 1
+indexed exact palette 3 entries depth 2
+indexed exact palette 4 entries depth 2
+indexed exact palette 5 entries depth 4
+indexed exact palette 16 entries depth 4
+indexed exact palette 17 entries depth 8
+indexed exact palette 256 entries depth 8
+indexed 257th distinct color
+indexed no silent 16-bit palette loss
+crops crop depth=8 ['crop', 0, 0, 7, 5]
+crops crop depth=8 ['crop', 6, 4, 1, 1]
+crops crop depth=8 ['crop', 1, 1, 4, 3]
+crops crop depth=16 ['crop', 0, 0, 9, 7]
+crops crop depth=16 ['crop', 8, 6, 1, 1]
+crops crop depth=16 ['crop', 1, 1, 6, 5]
+crops expanded palette crop
+crops packed keyed crop across byte boundary
+crops crop.x 3
+crops crop.x 0
+crops crop.y 2
+crops crop.y 3
+crops crop.y 0
+crops crop.x 18446744073709551615
+crops validate excluded row
+regions Adam7 gray crop through last row w=128 depth=1
+regions Adam7 gray crop through last row w=129 depth=2
+regions Adam7 gray crop through last row w=256 depth=4
+regions late CRC hides complete region
+regions crop.x 256
+regions crop.y 2
+regions crop.x 0
+regions argument.number 1
+typed_rows all predictors, adjacent rows depth=8 color=0
+typed_rows all predictors, adjacent rows depth=8 color=2
+typed_rows all predictors, adjacent rows depth=8 color=4
+typed_rows all predictors, adjacent rows depth=8 color=6
+typed_rows all predictors, adjacent rows depth=16 color=0
+typed_rows all predictors, adjacent rows depth=16 color=2
+typed_rows all predictors, adjacent rows depth=16 color=4
+typed_rows all predictors, adjacent rows depth=16 color=6
+palette_limits palette limit 1
+palette_limits palette limit 2
+palette_limits palette limit 3
+palette_limits palette limit 16
+palette_limits palette limit 17
+palette_limits palette limit 256
+palette_limits palette limit 257
+palette_limits invalid palette limit 0
+palette_limits invalid palette limit 257
+squared_rows squared scores including zero ties and -128 count=3 depth=8
+squared_rows squared scores including zero ties and -128 count=4 depth=8
+squared_rows squared scores including zero ties and -128 count=3 depth=16
+squared_rows squared scores including zero ties and -128 count=4 depth=16
+pairs explicit prior row stride=3, cuts 0/1/4/5
+pairs explicit prior row stride=4, cuts 0/1/4/5
+pairs explicit prior row stride=6, cuts 0/1/4/5
+pairs explicit prior row stride=8, cuts 0/1/4/5
+pairs first excess band
+write_adam Adam7 output 1x1 depth 1
+write_adam Adam7 output 1x7 depth 1
+write_adam Adam7 output 7x1 depth 2
+write_adam Adam7 output 5x5 depth 4
+write_adam Adam7 output 9x7 depth 8
+write_adam Adam7 output 17x17 depth 8
+metadata Latin-1, LF and integer pixels per metre
+metadata sixteen distinct keys
+metadata keyword and value limits
+metadata phys.order 54
+metadata phys.order 57
+metadata phys.size 33
+metadata phys.unit 49
+metadata text.duplicate 55
+metadata text.count 263
+metadata chunk.critical 79
+metadata text.encoding 33
+metadata invalid text keyword
+metadata invalid text keyword
+metadata invalid text keyword
+metadata invalid text value
+metadata invalid text value
+spool two output reads at exact staging budgets
+spool staging rows one short
+spool staging encoded one short
+spool staging space one short
+spool late input CRC before staging
+spool exclusive scratch creation
+spool short file write cleans staging
+spool stdout failure after publication begins
+atomic two ready writers and fresh no-replace retry
+atomic interrupt before rename and restart on second slot
+atomic interrupt after rename and keep complete winner
+atomic file sync failure leaves no export
+atomic directory sync failure reports visible but uncertain
+atomic modeled restart file_synced=False renamed=False dir_synced=False keep=False
+atomic modeled restart file_synced=True renamed=False dir_synced=False keep=False
+atomic modeled restart file_synced=True renamed=True dir_synced=False keep=False
+atomic modeled restart file_synced=True renamed=True dir_synced=False keep=True
+atomic modeled restart file_synced=True renamed=True dir_synced=True keep=True
+bundles real mixed Build Mill selection 2,0
+bundles bad last member (0,)
+bundles bad last member (2,)
+bundles bad selection (0, 0)
+bundles bad selection (3,)
+bundles short final member
+compressed_text bounded zTXt 0
+compressed_text bounded zTXt 4
+compressed_text bounded zTXt 1024
+compressed_text text.method 33
+compressed_text text.method 33
+compressed_text text.excess 1024
+compressed_text text.value 33
+compressed_text text.compressed 33
+compressed_text zlib.adler 11
+compressed_text deflate.trailing 11
+compressed_text duplicate keyword across text encodings
+fragmented_regions same interlaced region amount=1 maximum=1
+fragmented_regions same interlaced region amount=3 maximum=7
+fragmented_regions same interlaced region amount=13 maximum=2
+fragmented_regions same interlaced region amount=95 maximum=4096
+fragmented_regions bounded region read 0
+fragmented_regions bounded region read 4097
+fragmented_regions last fragmented IDAT CRC
+staged_regions two rows from a nine-row interlaced image at exact file limits
+staged_regions export rejects insufficient retained rows and invalid crop
+staged_regions late CRC or bad predictor outside crop leaves no file
+staged_regions atomic gray8 crop survives a second selection
+staged_regions staged crop preserves both halves of RGBA16
+controls wrong stride rejected by Sub oracle ([10, 30, 60, 61, 63, 66], [10, 20, 30, 11, 22, 33])
+controls skipped length
+order_control depth 2 reversed 255,170,85,0 caught, 0x55 unchanged
+draft_control foreign draft
+draft_control helper fills original draft
+reuse_control early reuse
+region_control one-bit crop x=1 mutant 010 vs 101, x=0 both 010
+generic_control generic foreign draft
+generic_control generic writer settles on issuing draft
+inventory complete manifest
+inventory omission detected
