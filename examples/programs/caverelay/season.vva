@@ -69,7 +69,7 @@ fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, P
         }
         "expand" => planner::expand_page(pack, row),
         "slice" => slices::command(pack, row),
-        "duet" | "serial" => paired::command(pack, row),
+        "duet" | "serial" | "race" => paired::command(pack, row),
         "bundle" | "admit" => exchange::command(store, row),
         "challenge" => challenge::generate(row),
         "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
@@ -124,7 +124,7 @@ fn execute(pack: &Pack, store: &mut Directory, input: &mut Stdin, out: &mut Stdo
 
 pub fn main(mut store: Directory, mut levels: ReadDirectory, mut input: Stdin, mut out: Stdout, threads: Threads) {
     let result = match pack::load(&mut levels) {
-        Ok(pack) => execute(&pack, &mut store, &mut input, &mut out),
+        Ok(pack) => threads.run(|| execute(&pack, &mut store, &mut input, &mut out)),
         Err(e) => Err(e),
     };
     if let Err(e) = result {

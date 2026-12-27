@@ -250,6 +250,7 @@ CASES = {
     29: ("roster",),
     30: ("expansion",),
     31: ("turn_errors",),
+    32: ("shared_search",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -354,6 +355,9 @@ def execute(stage, name, engine):
     elif name == "turn_errors":
         from sync_check import turn_errors
         turn_errors(*common)
+    elif name == "shared_search":
+        from paired_check import shared_search
+        shared_search(*common, invoke)
     elif name == "selection":
         selection()
     else:

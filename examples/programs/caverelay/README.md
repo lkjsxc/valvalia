@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 31` with `--stage N`. Each stage includes the three frozen
+replace `--through 32` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 31
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 32
 done
 ```
 
@@ -605,3 +605,11 @@ partner order must match. Failure ends the session before a peer reply.
 A turn error on stdout includes the field, operation, reason, uncertainty
 bit, attempt and tick. Reopen before retrying. Stage 31 tests two decoding
 failures, a conflicting partner, both sync errors and successful replay.
+
+Season `race 11 52 00 2 128 512 ?? ??` takes duet arguments and prefixes
+a winning path with its cost in turns. The board and complete first
+frontier are shared. Workers explore alternating openings and write to
+separate slots. Ties use numeric pair order. Stage 32 compares six paths
+at widths 1 and 2 with Python breadth-first search, rejects an overlapping
+write and samples the native child's Linux task directory during 60
+bounded searches. A second task shows concurrency, without measuring speedup.
