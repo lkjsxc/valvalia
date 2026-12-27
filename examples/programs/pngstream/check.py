@@ -2077,6 +2077,44 @@ def clauses(run):
             yield label
 
 
+def sparse_indices(run):
+    with stage_fixture(run) as (cmd, work):
+        for w, h, x, y, width, height, label in [
+                (3, 11, 1, 1, 1, 9, "vertical"), (11, 1, 2, 0, 7, 1, "horizontal"),
+                (3, 3, 0, 1, 2, 2, "tiny")]:
+            values = [(i+i//w) % 3 for i in range(w*h)]
+            alpha = ALPHA + b"\xff"
+            png = indexed_input(w, h, values, alpha)
+            indices = bytes(values[j*w+i] for j in range(y, y+height) for i in range(x, x+width))
+            by_pass = {}
+            for j in range(height):
+                for i in range(width):
+                    by_pass.setdefault(TILE[j%8][i%8], {}).setdefault(j, []).append(indices[j*width+i])
+            assert len(by_pass) < 7
+            rows = bytearray()
+            for _, lines in sorted(by_pass.items()):
+                for line in lines.values():
+                    rows.append(0)
+                    rows.extend(pack_row(line+[0]*(-len(line)%4), 2))
+            ihdr = struct.pack(">IIBBBBB", width, height, 2, 3, 0, 0, 1)
+            expected = (SIGNATURE + chunk(b"IHDR", ihdr) + chunk(b"PLTE", RGB) +
+                        chunk(b"tRNS", alpha) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND"))
+            size = len(expected)
+            args = ["export", "a", height+3, size, size, "indices", x, y, width, height]
+            pair_oracle(cmd, work, args, png, expected)
+            dest = work/"image.png"
+            with Image.open(dest) as image:
+                assert image.mode == "P" and image.tobytes() == indices
+                assert image.info["transparency"] == alpha
+            dest.unlink()
+            yield label
+        args[4] -= 1
+        pair_oracle(cmd, work, args, png, expected, f"stage.space {size}")
+        yield "short"
+        pair_oracle(cmd, work, args, source(3, 3, 0, 8, bytes(12)), expected, "indices.color 25")
+        yield "color"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2120,7 +2158,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (file_offsets, 4),
           (shared_rows, 2),
           (sealed_crop, 3),
-          (sample_end, 2)]
+          (sample_end, 2),
+          (sparse_indices, 5)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

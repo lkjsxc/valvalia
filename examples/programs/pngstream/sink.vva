@@ -119,7 +119,7 @@ pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
 
 /// Every source index must exist, including pixels outside the output.
 pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8; 4]],
-               area: &Rect, pixels: &mut [u8]) -> Result<(), crate::error::Error> {
+               indices: bool, area: &Rect, pixels: &mut [u8]) -> Result<(), crate::error::Error> {
     let y = pass.y + pass.dy * line;
     let depth = pass.layout.depth;
     let right = crate::bounds::end(area.x, area.width, width);
@@ -133,8 +133,12 @@ pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8
             return Err(crate::error::fail("palette.index", y * width + x));
         }
         if y >= area.y && y < area.y + area.height && x >= area.x && x < right {
-            let at = ((y - area.y) * area.width + x - area.x) * 4;
-            pixels[at..at+4].copy_from_slice(&palette[index]);
+            let at = (y - area.y) * area.width + x - area.x;
+            if indices {
+                pixels[at] = index as u8;
+            } else {
+                pixels[at*4..at*4+4].copy_from_slice(&palette[index]);
+            }
         }
     }
     Ok(())

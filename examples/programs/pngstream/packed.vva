@@ -19,3 +19,24 @@ pub fn unpack(layout: Layout, line: &[u8], dest: &mut [u8]) {
         _ => dest.copy_from_slice(line),
     }
 }
+
+use crate::error::Error;
+
+pub fn pack(layout: Layout, indices: &[u8], interlace: bool) -> Result<Vec<u8>, Error> {
+    let plan = crate::passes::plan(layout, interlace)?;
+    let mut rows = vec![0u8; plan.length];
+    for pass in &plan.passes {
+        for y in 0..pass.layout.height {
+            // Leave filter zero and pad bits zero, even for one-pixel passes.
+            let start = pass.start + y * (pass.layout.row + 1) + 1;
+            let base = (pass.y + y * pass.dy) * layout.width + pass.x;
+            for x in 0..pass.layout.width {
+                let index = indices[base + x * pass.dx];
+                let bit = x * layout.depth;
+                let shift = 8 - layout.depth - (bit % 8);
+                rows[start + bit / 8] |= index << shift;
+            }
+        }
+    }
+    Ok(rows)
+}

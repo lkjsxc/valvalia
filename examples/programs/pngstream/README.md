@@ -442,3 +442,10 @@ before scaling or packing. Left plus width must fit the source stride.
 The result must be the same sum. Invalid requests still report crop.x
 before reaching the checked operation. Isolated calls in the checker
 exercise the located precondition and a byte-rounded result.
+
+Stage 37 accepts indices in place of crop for indexed input. It retains
+one byte per requested index, preserves bit depth, PLTE order and the
+exact optional tRNS payload, and emits Adam7 with zero row padding.
+Empty passes have no filter byte. Other colors report indices.color.
+Both byte budgets include palette framing. The result can be reopened
+as indexed data without assigning new indices to duplicate colors.

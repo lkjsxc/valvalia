@@ -21,6 +21,7 @@ pub struct Cursor<'a> {
     group: usize,
     left: usize,
     chunk: usize,
+    pub alpha_count: usize,
 }
 
 impl<'a> Cursor<'a> {
@@ -28,7 +29,7 @@ impl<'a> Cursor<'a> {
         Cursor {
             input, buffer: vec![0u8; size], at: 0, end: 0, offset: 0,
             crc: Crc::new(), state: 0, order: Order::new(), group: OTHER,
-            left: 0, chunk: 0,
+            left: 0, chunk: 0, alpha_count: 0,
         }
     }
 
@@ -164,6 +165,7 @@ impl<'a> Cursor<'a> {
                 }
             }
             if layout.kind == 3 && self.group == crate::order::ALPHA {
+                self.alpha_count = self.left;
                 for i in 0..self.left {
                     palette[i][3] = self.payload()?;
                 }

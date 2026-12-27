@@ -57,25 +57,6 @@ impl Table {
     }
 }
 
-fn pack(layout: Layout, indices: &[u8], interlace: bool) -> Result<Vec<u8>, Error> {
-    let plan = crate::passes::plan(layout, interlace)?;
-    let mut rows = vec![0u8; plan.length];
-    for pass in &plan.passes {
-        for y in 0..pass.layout.height {
-            // Leave filter zero and pad bits zero, even for one-pixel passes.
-            let start = pass.start + y * (pass.layout.row + 1) + 1;
-            let base = (pass.y + y * pass.dy) * layout.width + pass.x;
-            for x in 0..pass.layout.width {
-                let index = indices[base + x * pass.dx];
-                let bit = x * layout.depth;
-                let shift = 8 - layout.depth - (bit % 8);
-                rows[start + bit / 8] |= index << shift;
-            }
-        }
-    }
-    Ok(rows)
-}
-
 pub fn file(input: &[u8], limit: usize, interlace: bool) -> Result<Vec<u8>, Error> {
     let image = decode::read(input, 0, false)?;
     let source = image.frame.layout;
@@ -85,7 +66,7 @@ pub fn file(input: &[u8], limit: usize, interlace: bool) -> Result<Vec<u8>, Erro
     let mut table = Table::new();
     let indices = table.map(&image.frame, limit)?;
     let layout = Layout::source(source.width, source.height, 3, table.depth())?;
-    let rows = pack(layout, &indices, interlace)?;
+    let rows = crate::packed::pack(layout, &indices, interlace)?;
     let result = fixed::compress(&rows);
     let alpha = &table.alpha[..table.used_alpha];
     encode::indexed(layout, &result.stream, &table.triples, alpha, interlace)

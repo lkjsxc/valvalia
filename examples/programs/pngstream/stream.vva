@@ -61,7 +61,7 @@ fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
     area.validate(plan.image)?;
     let mut areas = Vec::new();
     areas.push(area);
-    let output = window::Output::new(plan, areas, palette);
+    let output = window::Output::new(plan, areas, palette, false);
     match validation::check(&mut cursor, output) {
         Ok(checked) => Ok(checked.pixels()),
         Err(problem) => {

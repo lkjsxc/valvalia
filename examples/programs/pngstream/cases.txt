@@ -380,3 +380,8 @@ sample_end outside
 clauses exact
 clauses pre
 clauses post
+sparse_indices vertical
+sparse_indices horizontal
+sparse_indices tiny
+sparse_indices short
+sparse_indices color
