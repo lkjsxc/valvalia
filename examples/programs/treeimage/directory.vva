@@ -38,7 +38,7 @@ fn destination(root: &Root, path: &str) -> Result<Destination, Error> {
     Err(error("path", 0))
 }
 
-fn insert(root: &mut Root, path: &str, inode: usize) -> Result<(), Error> {
+pub fn insert(root: &mut Root, path: &str, inode: usize) -> Result<(), Error> {
     if root.entries.len() == ENTRIES {
         return Err(error("entries", ENTRIES));
     }

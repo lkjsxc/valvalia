@@ -67,4 +67,11 @@ test "$(printf 'update 1\nwrite a 0 51\n' | treeimage "$work/src" "$work/importe
 test "$(echo get d/b 0 1 | treeimage "$work/imported" "$work/out")" = Q
 test "$(echo update 2 compact 8 | treeimage "$work/src" "$work/imported")" = "ok 3"
 test "$(echo get a 0 1 | treeimage "$work/imported" "$work/out")" = Q
+mkdir "$work/revisions" "$work/history" "$work/packed"
+printf 'tree 1\na 3\nabc' > "$work/revisions/rev0"
+printf 'tree 1\na 3\naXY' > "$work/revisions/rev1"
+test "$(echo history 2 | treeimage "$work/revisions" "$work/history")" = "ok 2"
+test "$(echo compact 8 rev0 | treeimage "$work/history" "$work/packed")" = "ok 3"
+echo tree rev0 | treeimage "$work/packed" "$work/out" > "$work/saved"
+cmp "$work/revisions/rev0" "$work/saved"
 printf "%s\n" "$work"

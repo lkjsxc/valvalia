@@ -947,10 +947,69 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 9
 
 
+    def stage10(self):
+        import io
+        import tarfile
+
+        pin = "be886a527a8ae32853fd2597d39cd47e48259ec5"
+        peer = self.folder()
+        raw = subprocess.check_output(["git", "archive", pin, "examples/programs/patchstack",
+                                       "LICENSE", "NOTICE"], timeout=30)
+        with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+            tar.extractall(peer, filter="data")
+        program = checked_ir(peer / "examples/programs/patchstack/main.vva")
+        source, store, exports = self.folder(), self.folder(), self.folder()
+
+        def call(request, expected):
+            result = subprocess.run(
+                [COMPILER, "run", program, "--engine", self.engine, "--grant", f"source={source}",
+                 "--grant", f"store={store}", "--grant", "input", "--grant", "out"],
+                input=request, capture_output=True, check=True, timeout=120)
+            assert result.stdout == expected, (request[:80], result.stdout[:80])
+            self.results += 1
+            return result.stdout
+
+        original = b"abcde" + bytes(range(256))
+        changed = b"aXYde" + original[5:]
+        (source / "a").write_bytes(original)
+        (source / "d").mkdir()
+        (source / "d/x").write_bytes(b"other")
+        call(b"init\n", b"written 0\n")
+        call(b"commit main 0 fix\nsplice a 1 2 2\nbcXY", b"written 1\n")
+        call(b"commit main 1 move\nrename d/x d/y 5\nother", b"written 2\n")
+        call(b"revert main 2 undo 1\n", b"written 3\n")
+        archives = {}
+        model = Model({}, 2)
+        model.generation, model.next_id = 4, 4
+        for i, label in enumerate(["rev0", "rev1", "rev2", "live"]):
+            text = original if i in (0, 3) else changed
+            path = "d/x" if i < 2 else "d/y"
+            inode = 2 if i < 2 else 3
+            archive = b"tree 2\na 261\n" + text + f"{path} 5\nother".encode()
+            data = call(f"export {i}\n".encode(), archive)
+            archives[label] = data
+            (exports / f"rev{i}").write_bytes(data)
+            model.roots[label] = Root(i+1, {"a": 1, "d": 0, path: inode}, {1: text, inode: b"other"},
+                                      {1: [0 if i in (0, 3) else 3, 1], inode: [2 if i < 2 else 4]})
+        folder = self.invoke(exports, "history 4", b"ok 4\n", True)
+        self.verify_roots(folder, model)
+        smaller, _ = self.compact(folder, model, 8, ["rev0", "rev1", "rev2"])
+        for label, data in archives.items():
+            for src in (folder, smaller):
+                self.invoke(src, "tree " + label, data)
+        for raw, reason in [(archives["live"][:-1], "short-file 1"),
+                            (b"tree 2\na 0\na/z 0\n", "collision 1"),
+                            (b"tree 2\na 0\na 0\n", "tree-order 1")]:
+            (exports / "rev3").write_bytes(raw)
+            self.invoke(exports, "history 4", f"error {reason} 0\n".encode())
+        self.invoke(exports, "history 5", b"error revision-count 5 0\n")
+        self.completed = 10
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

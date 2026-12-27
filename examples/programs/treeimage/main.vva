@@ -1,3 +1,4 @@
+mod revision;
 mod compact;
 mod update;
 mod archive;
@@ -54,6 +55,15 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words.is_empty() {
         return Err(error("syntax", 0));
     }
+    if words[0] == "history" && words.len() == 2 {
+        let count = export::number(words[1])?;
+        let mut catalog = inodes::empty();
+        catalog.widen();
+        let mut store = blocks::open(&[]);
+        revision::history(source, &mut catalog, &mut store, count)?;
+        publish::save(dest, &catalog, &store)?;
+        return Ok(format!("ok {count}\n").into_bytes());
+    }
     if words[0] == "update" {
         return update::run(dest, text);
     }
@@ -101,6 +111,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "tree" && words.len() == 2 {
+        return revision::tree(&image.catalog, &store, words[1]);
+    }
     if words[0] == "compact" {
         let bytes = compact::encode(&image.catalog, &store, &words[1..])?;
         update::verify(&bytes)?;

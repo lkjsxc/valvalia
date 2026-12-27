@@ -192,11 +192,11 @@ The [driver](check.py) compares decoded records and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests allow 120 seconds. Run one
-engine at a time. Use `--through N` to stop at any checkpoint from 1 to 9.
+engine at a time. Use `--through N` to stop at any checkpoint from 1 to 10.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 9
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 10
 done
 ```
 
@@ -288,3 +288,29 @@ All invocations now take an explicit Threads grant, e.g. `--grant workers=2`.
 The two host-free calls enumerate the occupied halves of the old pool.
 Width 1 and 2 checks compare the complete output. The grant permits
 scheduling, without evidence of actual overlap.
+
+
+## Patch Stack
+
+`history COUNT` reads one to four consecutive files `rev0`, `rev1` and
+so on under source. Put the raw results of Patch Stack `export REV` in
+those files, in the chosen order. The last becomes live, earlier ones keep
+their input names. Each input advances the generation. Publication of the
+whole set requires a fresh destination and an intact last member.
+`tree ROOT` writes the canonical file archive for that root. Empty directories
+are omitted and each link is represented as an independent file.
+
+Headers use ASCII, one space, decimal without leading zeroes and LF.
+`tree COUNT` precedes sorted, distinct `PATH SIZE` records each followed
+immediately by SIZE raw bytes. The limit is 32 files and 65,536 payload bytes
+per revision, with an archive cap of 73,728 bytes. Components have 1–48 ASCII
+letters, digits, dots, underscores or hyphens excluding dot and dot-dot.
+All versions must fit together in 320 slots. Consecutive versions of the same
+path keep an inode. An unchanged logical page may share any matching earlier
+page of that inode, including after a revert. The archive has no rename
+identity. A new path gets a new inode even if all bytes match another path.
+
+Stage 10 needs Git object `be886a527a8ae32853fd2597d39cd47e48259ec5` locally.
+It exports Patch Stack, LICENSE and NOTICE to a temporary directory and runs
+that peer unchanged with source, store, input and out grants on the selected
+engine. It compares all four peer exports before and after compaction.
