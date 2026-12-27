@@ -875,10 +875,101 @@ class Test:
                     b"error action-size 200001\n")
 
 
+    def pair(self, base, left, right):
+        model = Oracle(self, {"k": base})
+        model.fork("branch", "side")
+        for i, (name, body) in enumerate([("main", left), ("side", right)], 1):
+            patch = (record("remove", "k", base) if body is None else
+                     record("splice", "k", base, body))
+            model.change(f"c{i}", name, {} if body is None else {"k": body}, patch)
+        return model
+
+    def absence(self, both):
+        self.pair(b"A", None, None if both else b"")
+        before = walk(self.store)
+        reply = self.run(b"merge main 1 join side 2\n")
+        heads = self.run(b"branches\n")
+        observed = reply, heads, self.run(b"export " + heads.split()[3] + b"\n")
+        expected = ((b"written 3\n", b"heads 2\nmain 3\nside 2\n", archive({})) if both else
+                    (b"conflicts 0 1\nk\nabsent\nfile 0\n", b"heads 2\nmain 1\nside 2\n", archive({})))
+        print(self.engine, "delete/delete" if both else "delete/empty", observed,
+              "oracle", observed == expected, flush=True)
+        if observed != expected:
+            raise AssertionError(observed)
+        self.count += 3
+        if not both:
+            assert before == walk(self.store)
+
+    def stage9(self):
+        from git_fixture import git
+        self.absence(True)
+        self.absence(False)
+        self.expect(b"resolve main 1 answer side 2\nk theirs\n", b"written 3\n")
+        self.expect(b"export 3\n", archive({"k": b""}))
+        self.expect(b"inverse 3\n", record("remove", "k"))
+        self.expect(b"revert main 3 undo 3\n", b"written 4\n")
+        self.expect(b"export 4\n", archive({}))
+        self.expect(b"log main\n", b"4 3 revert 3\n3 1 resolve 2\n1 0 commit 0\n0 0 init 0\n")
+        clean = self.root / "merge-file"
+        clean.mkdir()
+        base = b"first\nkeep\nlast\n"
+        left = b"FIRST\nkeep\nlast\n"
+        for right in (b"first\nkeep\nLAST\n", left):
+            model = self.pair(base, left, right)
+            for name, body in [("ours", left), ("base", base), ("theirs", right)]:
+                (clean / name).write_bytes(body)
+            expected = git(clean, "merge-file", "-p", "ours", "base", "theirs")
+            patch = b"" if right == left else record("splice", "k", b"last\n", b"LAST\n", 11)
+            model.derived("join", "main", b"merge main 1 join side 2\n", {"k": expected}, patch, 2)
+            model.reopened()
+            self.expect(b"export 3\n", archive({"k": expected}))
+            self.expect(b"merge main 1 join side 2\n", b"written 3\n")
+            self.expect(b"log main\n", b"3 1 merge 2\n1 0 commit 0\n0 0 init 0\n")
+            data = self.run(b"bundle\n")
+            self.reset()
+            self.expect(b"import\n" + data, b"verified 4 2 4\n")
+            self.expect(b"export 3\n", archive({"k": expected}))
+            self.expect(b"revert main 3 undo 3\n", b"written 4\n")
+            self.expect(b"export 4\n", archive({"k": left}))
+        self.pair(b"A", b"B", b"C")
+        self.expect(b"merge main 1 m side 2\n", b"conflicts 0 1\nk\nfile 1\nBfile 1\nC")
+        self.expect(b"commit side 2 later\ncreate t 0\n", b"written 3\n")
+        before = walk(self.store)
+        self.expect(b"resolve main 1 r side 2\nk ours\n", b"error stale-source 3\n")
+        self.expect(b"resolve main 0 r side 3\nk ours\n", b"error stale 1\n")
+        assert walk(self.store) == before
+        self.expect(b"resolve main 1 r side 3\nk theirs\n", b"written 4\n")
+        self.expect(b"export 4\n", archive({"k": b"C", "t": b""}))
+        # Side's last tip is now an ancestor even though it isn't a first parent.
+        self.expect(b"commit side 3 follow\nsplice k 0 1 1\nCD", b"written 5\n")
+        self.expect(b"merge main 4 again side 5\n", b"written 6\n")
+        self.expect(b"export 6\n", archive({"k": b"D", "t": b""}))
+        clone = self.root / "merge-mutant"
+        clone.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, clone)
+        source = clone / "merge.vva"
+        text = source.read_text()
+        marker = "(Some(one), None) | (None, Some(one)) => false"
+        assert text.count(marker) == 1
+        source.write_text(text.replace(marker, marker[:-5] + "one.data.is_empty()"))
+        original = self.ir
+        self.ir = emit(clone)
+        self.absence(True)
+        try:
+            self.absence(False)
+        except AssertionError as wrong:
+            assert wrong.args == ((b"written 3\n", b"heads 2\nmain 3\nside 2\n", archive({})),), wrong
+            self.count += 1
+        else:
+            raise AssertionError("absence mutation survived")
+        self.ir = original
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

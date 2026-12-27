@@ -43,7 +43,7 @@ fn revision(bytes: &[u8], pos: &mut usize, history: &History, id: usize)
     if !same(&result, &current.files) {
         return Err(at("result", id));
     }
-    let patch = edit::parse(reverse, 0)?;
+    let patch = if reverse.is_empty() { Vec::new() } else { edit::parse(reverse, 0)? };
     let restored = validate::apply(&result, &patch)?;
     if !same(&restored.files, &history.revisions[current.parent].files) {
         return Err(at("restoration", id));

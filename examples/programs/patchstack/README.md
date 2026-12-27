@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 9
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -97,6 +97,23 @@ fields of a hunk header are significant. Use a single space between fields.
 The Threads grant permits paired line indexing with `par`. The checks
 exercise widths 1 and 2 without measuring actual overlap.
 
+### Two parents
+
+`merge DEST TIP ID SOURCE TIP` chooses the highest numbered shared ancestor
+following both parent edges of earlier merges. It accepts equal changes,
+one-sided changes and nonoverlapping line regions. The bounded diff fallback
+can conservatively report an overlap. Structural path collisions fail validation.
+A clean merge creates a revision even if its first-parent patch is empty.
+The source number of a merge or resolution is its second parent. Logs,
+`since`, picks and inverses retain first-parent semantics.
+
+Conflicts return `conflicts BASE COUNT`, then each path on a line followed
+by its destination and source candidates. Each is `absent` or `file LENGTH`
+and raw bytes. No tip or receipt changes. Submit
+`resolve DEST TIP ID SOURCE TIP` with one `PATH ours` or `PATH theirs`
+line per conflict in reported order. Both tips must still match.
+A replayed receipt takes priority over stale checks.
+
 ### Edits
 
 | Header | Payload |
@@ -131,7 +148,7 @@ Reverting a revision need not move a branch back to an old tip.
 | `export REV` | Canonical tree archive |
 | `list REV` | Same headers as export, omitting payloads |
 | `show REV PATH` | Raw file bytes |
-| `patch REV`, `inverse REV` | Edit batch or empty for revision 0 |
+| `patch REV`, `inverse REV` | Edit batch or empty for an unchanged tree |
 | `diff OLD NEW` | Edit batch taking OLD to NEW or empty for equal trees |
 | `log BRANCH [PATH]` | Parent chain, newest first, optionally limited to edits touching the exact path |
 | `since SOURCE DEST` | `base REV` then SOURCE revisions since the common ancestor, oldest first |
@@ -141,8 +158,8 @@ Reverting a revision need not move a branch back to an old tip.
 | `bundle` | Complete store including every branch and dependency |
 
 Revision descriptions are `REV PARENT OPERATION SOURCE`. Init uses zero
-for parent. Only picks and reverts have nonzero sources. A source link
-does not confer ancestry. A path query checks either rename endpoint,
+for parent. Picks and reverts name the copied revision as source
+without adding ancestry. Merges and resolutions name their second parent. A path query checks either rename endpoint,
 without following the other name through history. Init has no edits.
 
 Diff emits removes and splices in old path order, then creates in new
@@ -232,7 +249,7 @@ a functioning filesystem. They make no prediction about power loss.
   Cold opens replay the whole history. Stream reads can reuse a checked
   history only after comparing metadata and every referenced body under lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–8 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–9 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte

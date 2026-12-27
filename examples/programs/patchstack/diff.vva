@@ -52,7 +52,7 @@ fn splice(path: &str, offset: usize, before: &[u8], after: &[u8]) -> Edit {
     }
 }
 
-fn change(old: &Entry, new: &Entry, changes: &mut Vec<Edit>, slots: usize,
+pub fn change(old: &Entry, new: &Entry, changes: &mut Vec<Edit>, slots: usize,
     budget: &mut lines::Budget) {
     let a = old.data.as_slice();
     let b = new.data.as_slice();

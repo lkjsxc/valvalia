@@ -105,7 +105,7 @@ pub fn checked(files: &[Entry], pending: &Pending, edits: &[Edit])
     // Reparse the exact inverse bytes, execute all ordinary preconditions
     // against the new revision, and demand the complete parent tree back.
     let bytes = edit::encode(&inverse);
-    let decoded = edit::parse(&bytes, 0)?;
+    let decoded = if bytes.is_empty() { Vec::new() } else { edit::parse(&bytes, 0)? };
     let restored = validate::apply(&pending.files, &decoded)?;
     if !same(&restored.files, files) {
         return Err(at("inverse-result", 0));
