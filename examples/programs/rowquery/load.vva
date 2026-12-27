@@ -14,7 +14,7 @@ pub fn identifier(name: &str) -> bool {
     true
 }
 
-fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<String, Error> {
+pub fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<String, Error> {
     let mut file = match root.open(path) {
         Ok(f) => f,
         Err(_) => return Err(fail("open", 0)),

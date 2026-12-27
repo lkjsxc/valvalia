@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–19. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–20. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -346,3 +346,17 @@ Overflow rejects the whole result before LIMIT. GROUP BY, HAVING and
 ordinary aggregates cannot share this SELECT. The spill entry reports
 `window_runs` and `window_bytes` for initial writes. The sequence of
 ordinals and one result cell per row per distinct measure stay resident.
+
+## Cooperating publishers
+
+Run [publish.vva](publish.vva) with `--grant read=PATH --grant catalog=PATH
+--grant options --grant input --grant out -- OLD NEW`, granting the same
+private catalog twice. Supply immutable, already synced children. The
+publisher decodes all three tables with large limits before writing
+`ready`. Send one `+` byte to proceed. Under an advisory writer lock it
+rechecks CURRENT and rejects a stale OLD, then writes and syncs a new
+selector, replaces CURRENT atomically and syncs the directory. A final
+sync failure gives `uncertain`. Inspect CURRENT before retrying. All
+writers must use the same lock inode and unique generation names. Keep
+old children until readers finish. The [race check](race.py) parks two
+publishers and a [reader](hold.vva) holding all three old tables.

@@ -1,0 +1,51 @@
+//! Validate a complete three-table generation before competing to publish.
+//! Writers cooperate on a persistent lock inode in the same catalog.
+mod error;
+mod source;
+mod table;
+mod csv;
+mod value;
+mod load;
+mod workbook;
+
+use error::{fail, Error};
+
+fn publish(read: &mut ReadDirectory, catalog: &mut Directory, input: &mut Stdin, out: &mut Stdout, old: &str, next: &str) -> Result<(), Error> {
+    if !load::identifier(old) || !load::identifier(next) || old == next {
+        return Err(fail("generation", 0));
+    }
+    let tables = load::dataset(read, next, true)?;
+    if tables.len() != 3 { return Err(fail("tables", tables.len())); }
+    out.write(b"ready\n");
+    let mut signal = [0u8; 1];
+    if input.read(&mut signal).ok() != Some(1) || signal[0] != b'+' {
+        return Err(fail("cancel", 0));
+    }
+    let Ok(mut lock) = catalog.open_append("writer.lock") else { return Err(fail("lock", 0)); };
+    if lock.lock_wait().is_err() { return Err(fail("lock", 0)); }
+    let current = load::read(read, "CURRENT", 65)?;
+    if current.strip_suffix('\n').unwrap_or(&current) != old { return Err(fail("stale", 0)); }
+    let Ok(mut pending) = catalog.create("CURRENT.new") else { return Err(fail("create", 0)); };
+    if pending.write_all(next.as_bytes()).is_err() || pending.sync().is_err() {
+        return Err(fail("write", 0));
+    }
+    if catalog.rename("CURRENT.new", "CURRENT").is_err() { return Err(fail("replace", 0)); }
+    if catalog.sync().is_err() { return Err(fail("uncertain", 0)); }
+    Ok(())
+}
+
+pub fn main(mut read: ReadDirectory, mut catalog: Directory, mut input: Stdin, mut out: Stdout, mut options: Arguments) {
+    let args = options.args();
+    if args.len() == 2 {
+        if let Ok(old) = std::str::from_utf8(&args[0]) {
+            if let Ok(next) = std::str::from_utf8(&args[1]) {
+                match publish(&mut read, &mut catalog, &mut input, &mut out, old, next) {
+                    Ok(()) => out.write(b"published\n"),
+                    Err(e) => out.write(format!("!\t{}\t{}\n", e.op, e.at).as_bytes()),
+                }
+                return;
+            }
+        }
+    }
+    out.write(b"!\targuments\t0\n");
+}
