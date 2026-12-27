@@ -824,21 +824,25 @@ def ninth():
 PEER = "f0d4145a9baacc1a90f8d456ef95d53c929040bb"
 
 
+def peer_ir():
+    path = "examples/programs/rowquery"
+    directory = TARGET / "peer"
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(mode=0o700)
+    archive = subprocess.check_output(["git", "archive", PEER, path, "LICENSE", "NOTICE"], timeout=30)
+    subprocess.run(["tar", "-x", "-C", directory], input=archive, timeout=30, check=True)
+    assert all((directory / name).is_file() for name in ("LICENSE", "NOTICE"))
+    return emit(directory / path, "rowquery")
+
+
 def peer_export(ir, engine):
     import sqlite3
-    path = "examples/programs/rowquery"
     initial = [("bolt", 2, None), ("bolt", 3, ""), ("nut", 4, r"\N"),
                ("nut", 1, "box, large")]
     delivered = initial[:1] + [("bolt", 7, "delivery")] + initial[1:]
     with tempfile.TemporaryDirectory(dir=TARGET) as folder:
-        directory = TARGET / "peer"
-        if directory.exists():
-            shutil.rmtree(directory)
-        directory.mkdir(mode=0o700)
-        archive = subprocess.check_output(["git", "archive", PEER, path, "LICENSE", "NOTICE"], timeout=30)
-        subprocess.run(["tar", "-x", "-C", directory], input=archive, timeout=30, check=True)
-        assert all((directory / name).is_file() for name in ("LICENSE", "NOTICE"))
-        sql_ir = emit(directory / path, "rowquery")
+        sql_ir = peer_ir()
         root = Path(folder) / "tables"
         root.mkdir(mode=0o700)
         data = (HERE / "fixtures/delivery.txt").read_text()
@@ -1564,10 +1568,89 @@ def power(ir, engine):
         print(f"{engine} five interrupted saves and ten modeled disk images, damaged session rejected")
 
 
+def stage25():
+    yield ("IMPORT,1\nA,7\nSET,0,PLAN!A1,A\nCLOSE,session,A1:C1,PLAN!A1:B1\n"
+           "SET,1,B1,text\nCLOSE,broken,A1:C1,PLAN!A1:B1\nVERIFY\n",
+           "OK,0\nOK,1\nERR,DATASET\nOK,2\nERR,CELL,B1\nOK,2\n")
+
+
+def closed(ir, engine):
+    import sqlite3
+    sql_ir = peer_ir()
+    rows = [("bolt", 2, "first"), ("nut", 4, None), ("bolt", 3, "second"),
+            ("cap", None, "unweighed"), ("bolt", -2, "return"),
+            ("bolt", 1, "correction"), ("nut", 1, "late")]
+    commands = (HERE / "fixtures/periods.txt").read_text()
+    queries = [
+        ("split-hash", "SELECT d.sku,d.qty,SUM(i.qty) AS total,COUNT(i.sku) AS seen "
+         "FROM Declared d LEFT JOIN Inventory i ON d.sku=i.sku GROUP BY d.sku,d.qty ORDER BY d.sku"),
+        ("nested", "SELECT i.sku,SUM(i.qty) AS total FROM Inventory i LEFT JOIN Declared d "
+         "ON i.sku=d.sku WHERE d.sku IS NULL GROUP BY i.sku ORDER BY i.sku"),
+        ("scan", "SELECT sku,actual,declared,reason FROM Differences ORDER BY sku")]
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        got = execute(ir, engine, commands + "CLOSE,jan,A1:C7,PLAN!A1:B3\n", root)
+        assert got == "OK,0\nOK,1\nOK,1\nOK,2\nOK,2\nOK,3\nOK,3\nERR,PUBLISH,17\n", got
+        expected = []
+        requests = ""
+        for name, end in [("jan", 4), ("feb", 6), ("mar", 7)]:
+            declarations = {"bolt": 4 if end == 7 else 5, "nut": 5, "pin": 1}
+            actual = {}
+            for sku, qty, _ in rows[:end]:
+                actual.setdefault(sku, None)
+                if qty is not None:
+                    amount = (actual[sku] or 0) + qty
+                    assert MIN <= amount <= MAX
+                    actual[sku] = amount
+            changes = []
+            for key in sorted(actual.keys() | declarations.keys()):
+                reason = ("EXTRA" if key not in actual else "MISSING" if key not in declarations
+                          else "MISMATCH" if actual[key] != declarations[key] else None)
+                if reason:
+                    changes.append((key, actual.get(key), declarations.get(key), reason))
+            db = sqlite3.connect(":memory:")
+            try:
+                for table, columns, values in [
+                        ("Inventory", "sku,qty,note", rows[:end]),
+                        ("Declared", "sku,qty", list(declarations.items())),
+                        ("Differences", "sku,actual,declared,reason", changes)]:
+                    db.execute(f"CREATE TABLE {table}({columns})")
+                    params = ",".join("?" for _ in columns.split(","))
+                    db.executemany(f"INSERT INTO {table} VALUES ({params})", values)
+                    raw = "".join(line(*(r"\N" if v is None else v for v in row)) for row in values)
+                    assert (root/name/(table+".csv")).read_bytes() == raw.encode()
+                for mode, sql in queries:
+                    requests += f"{name}\t{mode}\t{sql}\n"
+                    result = list(db.execute(sql))
+                    expected.append([["n" if v is None else ("i" if isinstance(v, int) else "t")+str(v)
+                                      for v in row] for row in result])
+            finally:
+                db.close()
+        for width in (1, 2):
+            result = invoke("run", sql_ir, "--engine", engine, "--grant", "input",
+                            "--grant", "out", "--grant", f"threads={width}",
+                            "--grant", f"tables={root}", data=requests)
+            frames = []
+            active = None
+            for record in result.splitlines():
+                kind, *fields = record.split("\t")
+                if kind == "C":
+                    assert active is None
+                    active = []
+                elif kind == "R":
+                    active.append(fields)
+                else:
+                    assert kind == "E" and active is not None, result
+                    frames.append(active)
+                    active = None
+            assert active is None and frames == expected, (frames, expected)
+        print(f"{engine} {PEER} 3 periods, 9 SQLite frames at both widths, immutable January")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 25), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 26), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1585,7 +1668,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
@@ -1608,7 +1691,7 @@ def main():
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
                                (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
                                (20, paired_summary), (21, ledgers), (23, competing),
-                               (24, power)]:
+                               (24, power), (25, closed)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)

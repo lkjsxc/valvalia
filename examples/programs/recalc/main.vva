@@ -1,6 +1,7 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
 mod reconcile;
+mod period;
 mod review;
 mod ledger;
 mod exceptions;
@@ -243,6 +244,9 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
             "ACCEPT" if args.len() >= 3 => {
                 let result = review::accept(&mut book, &args, &mut journal);
                 response(&mut out, book.version, result);
+            }
+            "CLOSE" if args.len() == 4 => {
+                response(&mut out, book.version, period::close(root, &book, &args));
             }
             "AUDIT" if args.len() >= 4 => {
                 response(&mut out, book.version, audit::publish(root, &book, &args));

@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
 ```
 
 ## Records and cells
@@ -435,3 +435,14 @@ rename. Before rename the old session wins. After rename but before a
 successful directory sync either version may survive. Afterwards the new
 one must survive. These are modeled losses of unsynced writes and names.
 No physical power failure is tested.
+
+## Closed periods
+
+Run [periods.txt](fixtures/periods.txt) in a fresh state directory with the
+usual input, out, root and threads grants. Each
+`CLOSE,jan,A1:C4,PLAN!A1:B3` publishes Inventory, Declared and Differences
+together for the pinned Row Query peer. Differences carries the
+text SKU, nullable i64 actual and declared totals, and text reason.
+All three files use the audit encoding and per-table bounds. A closed
+name cannot be reused. The checker compares both left joins and the
+discrepancy scan with SQLite for all three snapshots after a late delivery.

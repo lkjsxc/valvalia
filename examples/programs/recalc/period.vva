@@ -1,0 +1,57 @@
+//! Close all three tables with one directory publication. Row Query
+//! accepts at most 128 rows per relation, including the full outer diff.
+use crate::{audit, csv, reconcile};
+use crate::book::Book;
+
+fn amount(out: &mut String, n: Option<i64>) {
+    out.push(',');
+    match n {
+        Some(value) => out.push_str(&value.to_string()),
+        None => out.push_str("\\N"),
+    }
+}
+
+fn differences(rows: &[reconcile::Comparison]) -> Result<String, String> {
+    let mut count = 0usize;
+    let mut data = String::new();
+    for row in rows {
+        if row.category == "EQUAL" { continue; }
+        count += 1;
+        if row.sku.is_empty() || row.sku == "\\N" {
+            data.push('"');
+            data.push_str(&row.sku);
+            data.push('"');
+        } else {
+            csv::write(&mut data, &row.sku);
+        }
+        amount(&mut data, row.actual);
+        amount(&mut data, row.declared);
+        data.push(',');
+        data.push_str(row.category);
+        data.push('\n');
+        if count > 128 || data.len() > 65536 { return Err(String::from("DATA_SIZE")); }
+    }
+    Ok(data)
+}
+
+pub fn close(root: &mut Directory, book: &Book, args: &[String]) -> Result<(), String> {
+    let comparison = reconcile::compare(book, &args[2], &args[3])?;
+    let inventory = audit::encode(book, &[
+        args[0].clone(), args[1].clone(), args[2].clone(),
+        String::from("sku:text"), String::from("qty:i64"), String::from("note:text"),
+    ])?;
+    let targets = audit::encode(book, &[
+        args[0].clone(), args[1].clone(), args[3].clone(),
+        String::from("sku:text"), String::from("qty:i64"),
+    ])?;
+    let mut schema = inventory.schema;
+    schema.push_str("Declared sku:text qty:i64\n");
+    schema.push_str("Differences sku:text actual:i64 declared:i64 reason:text\n");
+    let files = vec![
+        (String::from("Inventory.csv"), inventory.rows),
+        (String::from("Declared.csv"), targets.rows),
+        (String::from("Differences.csv"), differences(&comparison)?),
+        (String::from("schema"), schema),
+    ];
+    audit::publish_files(root, &args[1], &files)
+}
