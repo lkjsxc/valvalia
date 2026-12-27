@@ -4,6 +4,7 @@ mod stage;
 mod merge;
 mod paired;
 mod patch;
+mod budget;
 mod hunks;
 mod line_diff;
 mod multi;

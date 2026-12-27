@@ -7,6 +7,10 @@ pub fn basename(name: &str) -> bool {
 }
 
 pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<Vec<u8>>, &'static str> {
+    load_bounded(source, name, DOCUMENT)
+}
+
+pub fn load_bounded(source: &mut ReadDirectory, name: &str, limit: usize) -> Result<Vec<Vec<u8>>, &'static str> {
     if !basename(name) { return Err("name"); }
     let mut file = match source.open(name) {
         Ok(file) => file,
@@ -22,7 +26,7 @@ pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<Vec<u8>>, &'st
             Err(_) => return Err("read"),
         };
         total += n;
-        if total > DOCUMENT { return Err("size"); }
+        if total > limit { return Err("size"); }
         used += n;
         if n == 0 {
             if !utf8::valid(&buf[..used]) { return Err("utf8"); }

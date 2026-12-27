@@ -107,7 +107,7 @@ impl Matches {
                 if &raw[i..] != &log.bytes[start..end] { return Err(malformed(row)); }
                 positions::boundary(doc.history.text(), &doc.store, start)?;
                 positions::boundary(doc.history.text(), &doc.store, end)?;
-                if replacement.len() * (self.edits.len() + 1) > crate::chunks::DOCUMENT {
+                if replacement.len() * (self.edits.len() + 1) > doc.store.limit {
                     return Err(Fault { reason: "expansion", at: row });
                 }
                 self.edits.push(Edit { start, end, data: replacement.to_vec() });

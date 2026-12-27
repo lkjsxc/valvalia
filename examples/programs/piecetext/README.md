@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -153,7 +153,7 @@ undo or redo advances the version. A key below means two decimal fields,
 document ID and exact version. IDs increase from 1 even after close.
 
 - `open basename` returns a fresh ID. Names must be unique while open.
-  At most four documents and 196608 live text bytes can be open.
+  At most four documents can be open. The default live budget is 196608 bytes.
 - `close KEY` discards one document. `do KEY command` runs a single-buffer
   operation, including independent undo, mark and save operations.
 - `snap KEY` reports ID, version, tree, marks and hex bytes. `family`
@@ -392,3 +392,18 @@ The reader checks positions, counts, context and removed bytes without
 searching for a different offset. It accepts LF and CRLF records and
 the English no-final-newline marker. Maximum patch size is 131072 bytes.
 NUL, bare CR, unrelated paths and multiple files are outside this subset.
+
+## Explicit workspace budgets
+
+Before opening files, `budget fileBytes liveBytes` sets positive limits
+up to 262144 per document and 524288 across all live documents.
+The default limits remain 131072 and 196608. Plain single-file scripts
+retain the default. Retained insertion bytes remain separately limited.
+A nondefault budget uses `PTB1` followed by the two limits as little-endian
+32-bit fields, then the ordinary PTW1 fields starting with next ID.
+
+`scanned` reports the number of bytes fed to the metric scanner when
+building the current index. It excludes equality comparisons, reused
+metrics and position queries. Collection and reopen build new indexes.
+Stage 19 replaces an astral scalar split by a 4096-byte read, checks the
+four bytes rescored, then visits the same redo branch after collection.

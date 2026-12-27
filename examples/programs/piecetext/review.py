@@ -297,3 +297,33 @@ def patches(suite, tree):
                           "import 1 0 stale", "import 1 0 suffix", "do 1 0 export", "do 1 0 storage"]),
                           ["ok 1", "err import path 0", "err import context 5", "err import patch 3",
                            "ok " + encoded(old), "ok 0 0 1 1 1"])
+
+
+def budgets(suite, tree):
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        src, out = root / "source", root / "dest"
+        src.mkdir()
+        out.mkdir()
+        raw = b"a"*131070 + "😀".encode()
+        (src / "a").write_bytes(raw)
+        (src / "b").write_bytes(b"b"*65536)
+        (src / "c").write_bytes(b"c")
+        (src / "d").write_bytes(raw + b"x")
+        suite.run(src, out, script(["workspace/1", "budget 262145 524288", "budget 262144 524289",
+                  "budget 262144 524288", "budget 131074 196610", "open d", "open a", "open b",
+                  "open c", "budget 2 2", "do 1 0 pos 131074", "do 1 0 at 0 131071",
+                  "do 1 0 edit 0 0 x61", "do 1 0 edit 131070 131074 xf09fa689", "do 1 1 scanned",
+                  "do 1 1 undo", "do 1 2 gc", "do 1 2 redo 1", "do 1 3 select 131070 131074",
+                  "do 2 0 edit 0 0 x61"]),
+                  ["err budget file 262145", "err budget live 524289", "ok 262144 524288",
+                   "ok 131074 196610", "err open size 1", "ok 1", "ok 2", "err open aggregate 196611",
+                   "err budget busy 2", "ok 0 131072", "err do position 131071", "err do size 131075",
+                   "ok 131074", "ok 4", "ok 0", "ok 0 4 2", "ok 1", "ok xf09fa689",
+                   "err do aggregate 65537"])
+        suite.run(src, out, script(["workspace/1", "budget 2 3", "open c", "do 1 0 edit 0 0 x61",
+                  "persist tiny"]), ["ok 2 3", "ok 1", "ok 2", "ok 1"])
+        import struct
+        assert (out / "tiny").read_bytes().startswith(b"PTB1" + struct.pack("<II", 2, 3))
+        suite.run(src, out, script(["workspace/1", "resume tiny", "do 1 1 edit 0 0 x61", "do 1 1 undo",
+                  "do 1 2 redo 1", "do 1 3 export"]), ["ok 1", "err do size 3", "ok 0", "ok 1", "ok x6163"])

@@ -5,7 +5,7 @@ use crate::errors::{syntax, Fault};
 use crate::positions;
 use crate::protocol::number;
 use crate::views;
-use crate::workspace::{Document, Space, TOTAL};
+use crate::workspace::{Document, Space};
 
 pub struct Plan {
     slot: usize,
@@ -59,7 +59,7 @@ fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>) -
             }
             Some(rule) => {
                 let spans = doc.range(start, end)?;
-                if added + rule.extra + (end - start) > crate::chunks::DOCUMENT {
+                if added + rule.extra + (end - start) > doc.store.limit {
                     return Err(Fault { reason: "expansion", at: i });
                 }
                 let old = views::flatten(&views::select(&doc.store, &[spans]));
@@ -106,7 +106,7 @@ pub fn publish(space: &mut Space, plans: Vec<Plan>) -> Result<String, Fault> {
         seen.push(next.slot);
         total = total - space.docs[next.slot].size() + next.size;
     }
-    if total > TOTAL { return Err(Fault { reason: "aggregate", at: total }); }
+    if total > space.budget.live { return Err(Fault { reason: "aggregate", at: total }); }
     for item in plans {
         if item.edits.is_empty() { continue; }
         let doc = &mut space.docs[item.slot];

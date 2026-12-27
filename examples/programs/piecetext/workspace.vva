@@ -20,12 +20,13 @@ pub struct Document {
 }
 
 pub struct Space {
+    pub budget: crate::budget::Budget,
     pub next: usize,
     pub docs: Vec<Document>,
 }
 
 pub fn empty() -> Space {
-    Space { next: 1, docs: Vec::new() }
+    Space { budget: crate::budget::standard(), next: 1, docs: Vec::new() }
 }
 
 impl Document {
@@ -87,13 +88,14 @@ impl Space {
         for doc in &self.docs {
             if doc.name.as_str() == name { return Err(Fault { reason: "duplicate", at: doc.id }); }
         }
-        let store = match files::load(source, name) {
+        let mut store = match files::load_bounded(source, name, self.budget.file) {
             Ok(data) => chunks::original(data),
             Err(reason) => return Err(Fault { reason, at: 1 }),
         };
+        store.limit = self.budget.file;
         let history = history::start(index::initial(&store));
         let size = self.total() + history.text().total.bytes;
-        if size > TOTAL { return Err(Fault { reason: "aggregate", at: size }); }
+        if size > self.budget.live { return Err(Fault { reason: "aggregate", at: size }); }
         let id = self.next;
         self.next += 1;
         self.docs.push(Document { id, version: 0, name: name.to_string(), store, history });
@@ -147,6 +149,11 @@ impl Space {
         if w[0] == "pair" && w.len() == 11 { return crate::paired::execute(self, w); }
         if w[0] == "multi" || w[0] == "wrap" { return crate::multi::execute(self, w); }
         let n = w.len();
+        if w[0] == "budget" && n == 3 {
+            if self.next != 1 { return Err(Fault { reason: "busy", at: self.docs.len() }); }
+            self.budget = crate::budget::choose(number(w, 1)?, number(w, 2)?)?;
+            return Ok(format!("{} {}", self.budget.file, self.budget.live));
+        }
         if w[0] == "persist" && n == 2 {
             let bytes = crate::archive::encode(self)?;
             files::publish(dest, w[1], &bytes)?;
@@ -168,7 +175,7 @@ impl Space {
             return Ok(result);
         }
         let i = self.key(w, 1)?;
-        let limit = TOTAL - self.total() + self.docs[i].size();
+        let limit = self.budget.live - self.total() + self.docs[i].size();
         self.docs[i].history.limit = limit;
         match w[0] {
             "close" if n == 3 => {
