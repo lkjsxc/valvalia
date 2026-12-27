@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 9
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -129,7 +129,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–9. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–10. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -215,3 +215,22 @@ plan. Successful installation replaces the same name or evicts the oldest
 installation when full. Hits leave insertion order unchanged. Named frames
 include `statement=name`. Every use checks schema and mode, then parameter
 types. All table views, group states and indexes expire after one frame.
+
+## Workbook input
+
+Prefix a schema line with `@dump ` to read `TableName.dump` instead
+of CSV. Use exactly the 16 records returned by Recalc's `DUMP,A1:D4`
+for the inventory workbook. The [adapter](workbook.vva) requires the
+Item, Qty, Price, Cost headers and text, i64, i64, i64 declarations.
+Three data rows include Total. Blank B becomes NULL, T keeps literal
+empty text and backslashes, N parses i64 and E rejects the entire input.
+Coordinate and cell errors give zero-based record ordinals. See the
+[example schema](fixtures/book/schema) and [DUMP](fixtures/book/Stock.dump).
+
+Stage 10 needs Git object `387024f390a4d8db54e01feae050a144301a8780`
+locally and tar. The [peer check](peer.py) extracts that Recalc program
+with LICENSE and NOTICE under target, runs its demo on the selected
+engine with only input and out grants, and sends price, undo, empty text
+and error edits. The demo joins the initial dump to independent vendor
+and release exports. The bolt costs 14 with two distinct versions,
+then 22 after editing its price, then 14 after undo.

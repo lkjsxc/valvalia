@@ -1,0 +1,66 @@
+//! Recalc DUMP,A1:D4 is a stream of tagged cells. Validate address,
+//! column contract and tags before exposing any row to the binder.
+use crate::error::{Error, fail};
+use crate::value::{self, Cell, INT, TEXT};
+use crate::table::{Column, Table};
+
+pub fn fields() -> Vec<Column> {
+    let mut columns: Vec<Column> = Vec::new();
+    for key in ["address", "tag", "value"] {
+        columns.push(Column { name: String::from(key), kind: value::RAW });
+    }
+    columns
+}
+
+struct BadAddress {
+    ordinal: usize,
+}
+
+impl From<BadAddress> for Error {
+    fn from(e: BadAddress) -> Error {
+        fail("address", e.ordinal)
+    }
+}
+
+fn coordinate(address: &str, index: usize) -> Result<(), BadAddress> {
+    let letters = ["A", "B", "C", "D"];
+    if address != format!("{}{}", letters[index % 4], 1 + index / 4) {
+        return Err(BadAddress { ordinal: index });
+    }
+    Ok(())
+}
+
+fn cell(record: &[Cell], kind: u8, index: usize) -> Result<Cell, Error> {
+    coordinate(&record[0].text, index)?;
+    let raw = &record[2].text;
+    match record[1].text.as_str() {
+        "B" if raw.is_empty() => Ok(value::null()),
+        "T" if kind == TEXT => Ok(value::text(raw.clone())),
+        "N" if kind == INT => value::parse_number(raw, index),
+        "E" => Err(fail("cell_error", index)),
+        _ => Err(fail("cell_type", index)),
+    }
+}
+
+pub fn inventory(table: &Table, records: &[Vec<Cell>]) -> Result<Vec<Vec<Cell>>, Error> {
+    if records.len() != 16 { return Err(fail("rectangle", records.len())); }
+    if table.columns.len() != 4 { return Err(fail("shape", table.columns.len())); }
+    let kinds = [TEXT, INT, INT, INT];
+    let headers = ["Item", "Qty", "Price", "Cost"];
+    for i in 0..4 {
+        let header = cell(&records[i], TEXT, i)?;
+        if header.text != headers[i] || table.columns[i].kind != kinds[i] {
+            return Err(fail("header", i));
+        }
+    }
+    let mut rows: Vec<Vec<Cell>> = Vec::new();
+    for y in 1..4 {
+        let mut row: Vec<Cell> = Vec::new();
+        for x in 0..4 {
+            let index = y * 4 + x;
+            row.push(cell(&records[index], kinds[x], index)?);
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}

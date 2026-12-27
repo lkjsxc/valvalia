@@ -5,6 +5,7 @@ mod source;
 mod table;
 mod csv;
 mod load;
+mod workbook;
 mod tokens;
 mod parse;
 mod expr;

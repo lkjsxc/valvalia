@@ -94,13 +94,17 @@ pub fn contents(root: &mut ReadDirectory, large: bool) -> Result<Vec<Table>, Err
     let mut tables: Vec<Table> = Vec::new();
     for (at, line) in source.lines().enumerate() {
         if tables.len() == 4 { return Err(fail("tables", at)); }
-        let mut table = schema(line, at)?;
+        let dump = line.starts_with("@dump ");
+        let mut table = schema(line.strip_prefix("@dump ").unwrap_or(line), at)?;
         for old in &tables {
             if old.name.eq_ignore_ascii_case(&table.name) {
                 return Err(fail("duplicate", at));
             }
         }
-        let path = format!("{}.csv", table.name);
+        let suffix = if dump { "dump" } else { "csv" };
+        let path = format!("{}.{}", table.name, suffix);
+        let raw = crate::workbook::fields();
+        let fields = if dump { &raw } else { &table.columns };
         let mut file = match root.open(&path) {
             Ok(f) => f,
             Err(_) => return Err(fail("open", at)),
@@ -117,9 +121,14 @@ pub fn contents(root: &mut ReadDirectory, large: bool) -> Result<Vec<Table>, Err
             if n == 0 { break; }
             size += n;
             if size > limit { return Err(fail("bytes", limit)); }
-            reader.feed(&chunk[..n], &table.columns)?;
+            reader.feed(&chunk[..n], fields)?;
         }
-        table.rows = reader.finish(&table.columns)?;
+        let records = reader.finish(fields)?;
+        table.rows = if dump {
+            crate::workbook::inventory(&table, &records)?
+        } else {
+            records
+        };
         tables.push(table);
     }
     if tables.is_empty() { return Err(fail("schema", 0)); }

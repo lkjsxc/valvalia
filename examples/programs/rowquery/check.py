@@ -434,7 +434,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 11), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -465,6 +465,9 @@ def main(progress):
         if opt.through >= 9:
             more.generations(suite)
             more.switch(HERE, root, opt.engine)
+        if opt.through >= 10:
+            import peer
+            peer.workbook(suite, opt.engine, command, more.snapshot)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "

@@ -37,7 +37,7 @@ fn field(input: &str, cursor: &mut usize, kind: u8) -> Result<Cell, Error> {
         decoded.push_str(&input[start..i]);
     }
     *cursor = i;
-    if !quoted && decoded == "\\N" { return Ok(value::null()); }
+    if kind != value::RAW && !quoted && decoded == "\\N" { return Ok(value::null()); }
     if kind == value::INT {
         return value::parse_number(&decoded, start);
     }

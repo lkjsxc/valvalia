@@ -5,6 +5,7 @@ mod table;
 mod csv;
 mod value;
 mod load;
+mod workbook;
 
 pub fn main(mut tables: ReadDirectory, mut input: Stdin, mut out: Stdout) {
     let (id, mut dir) = load::pin(&mut tables, "catalog").ok().unwrap();

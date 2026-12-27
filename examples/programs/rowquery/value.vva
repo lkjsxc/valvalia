@@ -4,6 +4,7 @@ use crate::error::{Error, fail};
 pub const NULL: u8 = 0;
 pub const INT: u8 = 1;
 pub const TEXT: u8 = 2;
+pub const RAW: u8 = 3;
 
 #[derive(Clone)]
 pub struct Cell {
