@@ -13,6 +13,7 @@ mod bind;
 mod scan;
 mod join;
 mod order;
+mod group;
 mod output;
 
 use error::{Error, fail};
@@ -23,6 +24,12 @@ fn execute(plan: &plan::Plan, tables: &[Table]) -> Result<String, Error> {
     let mut rows: scan::Rows = source.into_iter()
         .filter(|row| expr::keep(&plan.filter, row))
         .collect();
+    if plan.reduction.active() {
+        let groups = group::summarize(&plan.reduction, &rows, &tables[plan.table].missing)?;
+        let mut reduced = group::visible(&plan.reduction, &groups);
+        order::sort(&mut reduced, &plan.keys);
+        return output::render(plan, &reduced);
+    }
     order::sort(&mut rows, &plan.keys);
     output::render(plan, &rows)
 }

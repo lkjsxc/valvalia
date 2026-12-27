@@ -3,7 +3,16 @@
 use crate::tokens::{self, Token, Tokens};
 use crate::error::{Error, fail};
 
+pub const FIELD: u8 = 0;
+pub const COUNT_ALL: u8 = 1;
+pub const COUNT: u8 = 2;
+pub const SUM: u8 = 3;
+pub const MIN: u8 = 4;
+pub const MAX: u8 = 5;
+
 pub struct Item {
+    pub function: u8,
+    pub spelling: String,
     pub column: Token,
     pub alias: String,
 }
@@ -39,7 +48,14 @@ pub struct Join {
     pub b: Token,
 }
 
+pub struct Having {
+    pub item: Item,
+    pub test: Predicate,
+}
+
 pub struct Query {
+    pub groups: Vec<Token>,
+    pub having: Option<Having>,
     pub items: Vec<Item>,
     pub from: Relation,
     pub join: Option<Join>,
@@ -87,14 +103,42 @@ fn join(t: &mut Tokens) -> Result<Option<Join>, Error> {
     Ok(Some(Join { right, outer, a, b }))
 }
 
-fn selection(t: &mut Tokens) -> Result<Vec<Item>, Error> {
+fn expression(t: &mut Tokens, sql: &str) -> Result<Item, Error> {
+    let name = column(t)?;
+    if !t.eat("(") {
+        return Ok(Item {
+            column: name, function: FIELD,
+            spelling: String::new(), alias: String::new(),
+        });
+    }
+    let mut function = match name.text.to_ascii_lowercase().as_str() {
+        "count" => COUNT,
+        "sum" => SUM,
+        "min" => MIN,
+        "max" => MAX,
+        _ => return Err(fail("function", name.at)),
+    };
+    let arg = if function == COUNT && t.eat("*") {
+        function = COUNT_ALL;
+        name.clone()
+    } else {
+        column(t)?
+    };
+    let end = t.at() + 1;
+    t.expect(")")?;
+    Ok(Item {
+        column: arg, function, alias: String::new(),
+        spelling: String::from(&sql[name.at..end]),
+    })
+}
+
+fn selection(t: &mut Tokens, sql: &str) -> Result<Vec<Item>, Error> {
     let mut items: Vec<Item> = Vec::new();
     loop {
         if items.len() == 16 { return Err(fail("projection", t.at())); }
-        let column = column(t)?;
-        let mut alias = String::new();
-        if t.eat("as") { alias = t.name()?.text; }
-        items.push(Item { column, alias });
+        let mut item = expression(t, sql)?;
+        if t.eat("as") { item.alias = t.name()?.text; }
+        items.push(item);
         if !t.eat(",") { break; }
     }
     Ok(items)
@@ -111,8 +155,7 @@ fn operand(t: &mut Tokens) -> Result<Token, Error> {
     column(t)
 }
 
-fn comparison(t: &mut Tokens) -> Result<Predicate, Error> {
-    let left = operand(t)?;
+fn comparison(t: &mut Tokens, left: Token) -> Result<Predicate, Error> {
     let op = t.peek().clone();
     if t.eat("is") {
         let action = if t.eat("not") { PRESENT } else { IS_NULL };
@@ -141,7 +184,8 @@ fn unary(t: &mut Tokens, out: &mut Vec<Predicate>, depth: usize) -> Result<(), E
         disjunction(t, out, depth + 1)?;
         t.expect(")")?;
     } else {
-        out.push(comparison(t)?);
+        let left = operand(t)?;
+        out.push(comparison(t, left)?);
     }
     Ok(())
 }
@@ -184,12 +228,24 @@ fn ordering(t: &mut Tokens) -> Result<Vec<Sort>, Error> {
 pub fn parse(sql: &str) -> Result<Query, Error> {
     let mut t = tokens::lex(sql)?;
     t.expect("select")?;
-    let items = selection(&mut t)?;
+    let items = selection(&mut t, sql)?;
     t.expect("from")?;
     let from = relation(&mut t)?;
     let join = join(&mut t)?;
     let mut tests: Vec<Predicate> = Vec::new();
     if t.eat("where") { disjunction(&mut t, &mut tests, 0)?; }
+    let mut groups: Vec<Token> = Vec::new();
+    if t.eat("group") {
+        t.expect("by")?;
+        groups.push(column(&mut t)?);
+        if t.eat(",") { groups.push(column(&mut t)?); }
+    }
+    let mut having = None;
+    if t.eat("having") {
+        let item = expression(&mut t, sql)?;
+        let test = comparison(&mut t, item.column.clone())?;
+        having = Some(Having { item, test });
+    }
     let sorts = ordering(&mut t)?;
     let mut limit = 4096usize;
     if t.eat("limit") {
@@ -202,5 +258,5 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
     }
     t.eat(";");
     if t.peek().kind != tokens::END { return Err(fail("syntax", t.at())); }
-    Ok(Query { items, from, join, tests, sorts, limit })
+    Ok(Query { items, from, join, tests, groups, having, sorts, limit })
 }

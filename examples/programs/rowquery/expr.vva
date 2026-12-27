@@ -1,7 +1,7 @@
 use crate::parse::{TEST, IS_NULL, PRESENT, NOT, AND, OR};
 use crate::value::{self, Cell, NULL};
 
-pub const LITERAL: usize = 16;
+pub const LITERAL: usize = 64;
 
 pub struct Operand {
     pub slot: usize,

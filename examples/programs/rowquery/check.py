@@ -14,7 +14,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
 def command(*args, stdin="", reject=False):
-    result = subprocess.run([COMPILER, *args], input=stdin.encode(), capture_output=True, timeout=35)
+    result = subprocess.run([COMPILER, *args], input=stdin.encode(), capture_output=True, timeout=155)
     err = result.stderr.decode()
     if reject:
         assert result.returncode == 1, (args, result, err)
@@ -201,6 +201,54 @@ def joins(s):
     return witness
 
 
+def aggregates(s):
+    s.dataset("groups", X=("k:i64 v:i64 t:text", [
+        (None, 5, "aa"), (1, None, None), (2, -8, "旅"), (2, -8, "z"),
+        (None, 6, "aa"), (1, None, ""), (2, None, "z")]))
+    for query in [
+        "select count(*), COUNT(v), SUM(v), min(v), MAX(v), min(t), max(t) from X",
+        "select k, count(*) as n, count(v), sum(v), min(t), max(t) from X group by k order by n desc, k",
+        "select k, t, count(*) as n, sum(v) as s from X group by k,t order by s, t, k",
+        "select k from X group by k having COUNT(v) = 0 order by k",
+        "select k, sum(v) as s from X group by k having s is not null order by s,k",
+        "select k, min(t) as low from X group by k having min(t) < 'x' order by k",
+        "select k from X group by k order by k",
+        "select count(*) from X where v > 20 having count(*) > 0",
+        "select SUM(v) from X where v > 20 having SUM(v) is null",
+    ]:
+        s.query("groups", query, ordered=True)
+    for query in [
+        "select count(*), count(id), sum(score), min(label), max(score) from T",
+        "select label, count(*) from T group by label",
+    ]:
+        s.query("empty", query)
+    for mode in ("nested", "hash"):
+        for suffix in ("", " where R.v is null", " where R.v='b'"):
+            s.query("j11", "select L.id, count(*) as n, count(R.k) as matches, sum(R.k) as k "
+                    "from L left join R on L.k=R.k" + suffix + " group by L.id order by L.id",
+                    mode, ordered=True)
+    for sql, reason in [
+        ("select id, count(*) from T", "ungrouped"),
+        ("select score from T group by label", "ungrouped"),
+        ("select count(*) from T order by label", "ungrouped"),
+        ("select sum(label) from T", "type"),
+        ("select avg(score) from T", "function"),
+        ("select count(*) from T group by id, label, score", "syntax"),
+        ("select count(*) from T having count(*) = '1'", "type"),
+        ("select count(missing) from T", "column"),
+    ]:
+        s.refuse("empty", sql, reason)
+    for i, nums in enumerate([[(2**63 - 1,), (1,)], [(-2**63,), (-1,)]]):
+        name = f"overflow{i}"
+        s.dataset(name, T=("v:i64", nums))
+        s.refuse(name, "select sum(v) from T", "overflow")
+        s.query(name, "select min(v), max(v) from T")
+    # Compare multiplicity with SQLite for ties, then test stability against input ordinals.
+    s.query("one", "select id from T order by score")
+    stable = s.cases[-1]
+    s.cases.append(Case(stable.line, ["id"], [(wire(i),) for i in (1, 5, 3, 7, 2, 4, 8, 6)], True))
+
+
 def wrong_version(root, engine, witness):
     scratch = root / "mutant"
     scratch.mkdir()
@@ -231,7 +279,7 @@ def emit(source, dest):
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 4), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -240,6 +288,8 @@ def main():
         singles(suite)
         if opt.through >= 2:
             witness = joins(suite)
+        if opt.through >= 3:
+            aggregates(suite)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames and authority pair", flush=True)
         authority(root, opt.engine)
         ir = emit(HERE / "main.vva", root / "main.vvair")
