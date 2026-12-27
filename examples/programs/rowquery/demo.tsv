@@ -1,0 +1,1 @@
+demo	scan	SELECT name AS project, id FROM projects WHERE id > 1 ORDER BY id DESC

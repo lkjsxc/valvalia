@@ -1,0 +1,74 @@
+//! One tab-separated request per line on stdin.
+mod error;
+mod value;
+mod source;
+mod table;
+mod csv;
+mod load;
+mod tokens;
+mod parse;
+mod expr;
+mod plan;
+mod bind;
+mod scan;
+mod order;
+mod output;
+
+use error::{Error, fail};
+use table::Table;
+
+fn execute(plan: &plan::Plan, tables: &[Table]) -> Result<String, Error> {
+    let source = scan::scan(&tables[plan.table]);
+    let mut rows: scan::Rows = source.into_iter()
+        .filter(|row| expr::keep(&plan.filter, row))
+        .collect();
+    order::sort(&mut rows, &plan.keys);
+    output::render(plan, &rows)
+}
+
+fn request(root: &mut ReadDirectory, line: &str) -> Result<String, Error> {
+    let mut parts = line.split('\t');
+    let dataset = parts.next().unwrap();
+    let Some(mode) = parts.next() else { return Err(fail("frame", 0)); };
+    let Some(sql) = parts.next() else { return Err(fail("frame", 0)); };
+    if mode != "scan" || parts.next().is_some() { return Err(fail("frame", 0)); }
+    let tables = load::dataset(root, dataset)?;
+    let query = parse::parse(sql)?;
+    let plan = bind::bind(&query, &tables)?;
+    execute(&plan, &tables)
+}
+
+fn batch(input: &mut Stdin) -> Result<String, Error> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = match input.read(&mut chunk) {
+            Ok(n) => n,
+            Err(_) => return Err(fail("input", bytes.len())),
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > 65536 { return Err(fail("batch", 65536)); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(fail("input_utf8", 0)),
+    }
+}
+
+fn report(out: &mut Stdout, error: Error) {
+    out.write(format!("!\t{}\t{}\n", error.op, error.at).as_bytes());
+}
+
+pub fn main(mut tables: ReadDirectory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let commands = match batch(&mut input) {
+        Ok(s) => s,
+        Err(err) => { report(&mut out, err); return; }
+    };
+    for line in commands.lines() {
+        match request(&mut tables, line) {
+            Ok(s) => { out.write(s.as_bytes()); }
+            Err(err) => report(&mut out, err),
+        }
+    }
+}

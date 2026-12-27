@@ -1,0 +1,93 @@
+//! Bind every reference before looking at the row count.
+use crate::table::Table;
+use crate::parse::{Query, Predicate, TEST, PRESENT, IS_NULL};
+use crate::plan::{Plan, SortKey};
+use crate::tokens::{Token, NUMBER, STRING};
+use crate::value::{self, Cell, NULL};
+use crate::expr::{self, Instruction, Operand, LITERAL};
+use crate::error::{Error, fail};
+
+fn find(tables: &[Table], name: &Token) -> Result<usize, Error> {
+    for i in 0..tables.len() {
+        if tables[i].name.eq_ignore_ascii_case(&name.text) { return Ok(i); }
+    }
+    Err(fail("table", name.at))
+}
+
+fn column(table: &Table, key: &Token) -> Result<usize, Error> {
+    for i in 0..table.columns.len() {
+        if table.columns[i].name.eq_ignore_ascii_case(&key.text) { return Ok(i); }
+    }
+    Err(fail("column", key.at))
+}
+
+fn constant(literal: Cell) -> Operand {
+    Operand { slot: LITERAL, kind: literal.kind, literal }
+}
+
+fn operand(table: &Table, token: &Token) -> Result<Operand, Error> {
+    if token.kind == NUMBER {
+        return Ok(constant(value::parse_number(&token.text, token.at)?));
+    }
+    if token.kind == STRING {
+        return Ok(constant(value::text(token.text.clone())));
+    }
+    if token.text.eq_ignore_ascii_case("null") {
+        return Ok(constant(value::null()));
+    }
+    let slot = column(table, token)?;
+    Ok(Operand { slot, kind: table.columns[slot].kind, literal: value::null() })
+}
+
+fn compile(table: &Table, pred: &Predicate) -> Result<Instruction, Error> {
+    let action = pred.action;
+    let mut left = constant(value::null());
+    let mut right = constant(value::null());
+    if action == TEST || action == IS_NULL || action == PRESENT {
+        left = operand(table, &pred.left)?;
+    }
+    if action == TEST {
+        right = operand(table, &pred.right)?;
+        if left.kind != NULL && right.kind != NULL && left.kind != right.kind {
+            return Err(fail("type", pred.op.at));
+        }
+    }
+    let bits = expr::mask(&pred.op.text);
+    Ok(Instruction {
+        action, left, right,
+        accept: Box::new(move |ordering| (bits & (1u8 << ((ordering + 1) as u32))) != 0),
+    })
+}
+
+fn order_slot(table: &Table, key: &Token, names: &[String], slots: &[usize]) -> Result<usize, Error> {
+    for i in 0..names.len() {
+        if names[i].eq_ignore_ascii_case(&key.text) { return Ok(slots[i]); }
+    }
+    column(table, key)
+}
+
+pub fn bind(query: &Query, tables: &[Table]) -> Result<Plan, Error> {
+    let index = find(tables, &query.table)?;
+    let table = &tables[index];
+    let mut slots: Vec<usize> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for item in &query.items {
+        let slot = column(table, &item.column)?;
+        slots.push(slot);
+        if item.alias.is_empty() {
+            names.push(table.columns[slot].name.clone());
+        } else {
+            names.push(item.alias.clone());
+        }
+    }
+    let mut filter: Vec<Instruction> = Vec::new();
+    for pred in &query.tests {
+        filter.push(compile(table, pred)?);
+    }
+    let mut keys: Vec<SortKey> = Vec::new();
+    for sort in &query.sorts {
+        let slot = order_slot(table, &sort.key, &names, &slots)?;
+        keys.push(SortKey { slot, desc: sort.desc });
+    }
+    Ok(Plan { table: index, names, slots, filter, keys, limit: query.limit })
+}

@@ -1,0 +1,15 @@
+use crate::value::Cell;
+
+pub trait Source<'a> {
+    #[authority()]
+    fn cell(&'a self, row: usize, col: usize) -> &'a Cell;
+}
+
+#[authority()]
+pub fn project<'a, S: Source<'a>>(table: &'a S, row: usize, cols: &[usize]) -> Vec<&'a Cell> {
+    let mut cells: Vec<&Cell> = Vec::new();
+    for col in cols {
+        cells.push(table.cell(row, *col));
+    }
+    cells
+}

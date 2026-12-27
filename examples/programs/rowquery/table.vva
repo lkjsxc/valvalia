@@ -1,0 +1,20 @@
+use crate::source::Source;
+use crate::value::Cell;
+
+pub struct Column {
+    pub name: String,
+    pub kind: u8,
+}
+
+pub struct Table {
+    pub name: String,
+    pub columns: Vec<Column>,
+    pub rows: Vec<Vec<Cell>>,
+}
+
+impl<'a> Source<'a> for Table {
+    #[authority()]
+    fn cell(&'a self, row: usize, col: usize) -> &'a Cell {
+        &self.rows[row][col]
+    }
+}

@@ -1,0 +1,16 @@
+//! No table views in a prepared plan. All column references are ordinals.
+use crate::expr::Instruction;
+
+pub struct SortKey {
+    pub slot: usize,
+    pub desc: bool,
+}
+
+pub struct Plan {
+    pub table: usize,
+    pub names: Vec<String>,
+    pub slots: Vec<usize>,
+    pub filter: Vec<Instruction>,
+    pub keys: Vec<SortKey>,
+    pub limit: usize,
+}

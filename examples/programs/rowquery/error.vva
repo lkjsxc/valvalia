@@ -1,0 +1,19 @@
+//! All offsets are zero-based and refer to the operation that failed.
+pub struct Error {
+    pub op: String,
+    pub at: usize,
+}
+
+pub fn fail(op: &str, at: usize) -> Error {
+    Error { op: String::from(op), at }
+}
+
+pub struct Syntax {
+    pub at: usize,
+}
+
+impl From<Syntax> for Error {
+    fn from(value: Syntax) -> Error {
+        fail("syntax", value.at)
+    }
+}

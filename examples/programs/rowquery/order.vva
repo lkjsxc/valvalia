@@ -1,0 +1,19 @@
+use crate::plan::SortKey;
+use crate::scan::Rows;
+use crate::value::{self, Cell};
+
+fn compare(a: &[&Cell], b: &[&Cell], keys: &[SortKey]) -> i32 {
+    for key in keys {
+        let n = value::compare(a[key.slot], b[key.slot]);
+        if n != 0 {
+            return if key.desc { -n } else { n };
+        }
+    }
+    0
+}
+
+pub fn sort(rows: &mut Rows, keys: &[SortKey]) {
+    if !keys.is_empty() {
+        rows.sort_by(|a, b| compare(a, b, keys).cmp(&0));
+    }
+}

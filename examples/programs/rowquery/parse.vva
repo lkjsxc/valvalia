@@ -1,0 +1,153 @@
+//! Recursive descent only for NOT and parentheses. The WHERE program
+//! contains postfix boolean operations so execution uses no recursion.
+use crate::tokens::{self, Token, Tokens};
+use crate::error::{Error, fail};
+
+pub struct Item {
+    pub column: Token,
+    pub alias: String,
+}
+
+pub struct Sort {
+    pub key: Token,
+    pub desc: bool,
+}
+
+pub const TEST: u8 = 0;
+pub const AND: u8 = 1;
+pub const OR: u8 = 2;
+pub const NOT: u8 = 3;
+pub const IS_NULL: u8 = 4;
+pub const PRESENT: u8 = 5;
+
+pub struct Predicate {
+    pub left: Token,
+    pub op: Token,
+    pub right: Token,
+    pub action: u8,
+}
+
+pub struct Query {
+    pub items: Vec<Item>,
+    pub table: Token,
+    pub tests: Vec<Predicate>,
+    pub sorts: Vec<Sort>,
+    pub limit: usize,
+}
+
+fn selection(t: &mut Tokens) -> Result<Vec<Item>, Error> {
+    let mut items: Vec<Item> = Vec::new();
+    loop {
+        if items.len() == 16 { return Err(fail("projection", t.at())); }
+        let column = t.name()?;
+        let mut alias = String::new();
+        if t.eat("as") { alias = t.name()?.text; }
+        items.push(Item { column, alias });
+        if !t.eat(",") { break; }
+    }
+    Ok(items)
+}
+
+fn operand(t: &mut Tokens) -> Result<Token, Error> {
+    let kind = t.peek().kind;
+    if kind == tokens::STRING || kind == tokens::NUMBER {
+        return Ok(t.take());
+    }
+    if kind == tokens::WORD && t.peek().text.eq_ignore_ascii_case("null") {
+        return Ok(t.take());
+    }
+    Ok(t.name()?)
+}
+
+fn comparison(t: &mut Tokens) -> Result<Predicate, Error> {
+    let left = operand(t)?;
+    let op = t.peek().clone();
+    if t.eat("is") {
+        let action = if t.eat("not") { PRESENT } else { IS_NULL };
+        t.expect("null")?;
+        return Ok(Predicate { left, right: op.clone(), op, action });
+    }
+    if !(t.eat("=") || t.eat("<") || t.eat(">") || t.eat("<=")
+        || t.eat(">=") || t.eat("<>") || t.eat("!=")) {
+        return Err(fail("comparison", op.at));
+    }
+    let right = operand(t)?;
+    Ok(Predicate { left, op, right, action: TEST })
+}
+
+fn logic(action: u8, op: Token) -> Predicate {
+    Predicate { left: op.clone(), right: op.clone(), op, action }
+}
+
+fn unary(t: &mut Tokens, out: &mut Vec<Predicate>, depth: usize) -> Result<(), Error> {
+    if depth > 16 { return Err(fail("depth", t.at())); }
+    let op = t.peek().clone();
+    if t.eat("not") {
+        unary(t, out, depth + 1)?;
+        out.push(logic(NOT, op));
+    } else if t.eat("(") {
+        disjunction(t, out, depth + 1)?;
+        t.expect(")")?;
+    } else {
+        out.push(comparison(t)?);
+    }
+    Ok(())
+}
+
+fn conjunction(t: &mut Tokens, out: &mut Vec<Predicate>, depth: usize) -> Result<(), Error> {
+    unary(t, out, depth)?;
+    while t.eat("and") {
+        let op = t.items[t.i - 1].clone();
+        unary(t, out, depth)?;
+        out.push(logic(AND, op));
+    }
+    Ok(())
+}
+
+fn disjunction(t: &mut Tokens, out: &mut Vec<Predicate>, depth: usize) -> Result<(), Error> {
+    conjunction(t, out, depth)?;
+    while t.eat("or") {
+        let op = t.items[t.i - 1].clone();
+        conjunction(t, out, depth)?;
+        out.push(logic(OR, op));
+    }
+    Ok(())
+}
+
+fn ordering(t: &mut Tokens) -> Result<Vec<Sort>, Error> {
+    let mut keys: Vec<Sort> = Vec::new();
+    if t.eat("order") {
+        t.expect("by")?;
+        loop {
+            let key = t.name()?;
+            let desc = t.eat("desc");
+            if !desc { t.eat("asc"); }
+            keys.push(Sort { key, desc });
+            if !t.eat(",") { break; }
+        }
+    }
+    Ok(keys)
+}
+
+pub fn parse(sql: &str) -> Result<Query, Error> {
+    let mut t = tokens::lex(sql)?;
+    t.expect("select")?;
+    let items = selection(&mut t)?;
+    t.expect("from")?;
+    let table = t.name()?;
+    let mut tests: Vec<Predicate> = Vec::new();
+    if t.eat("where") { disjunction(&mut t, &mut tests, 0)?; }
+    let sorts = ordering(&mut t)?;
+    let mut limit = 4096usize;
+    if t.eat("limit") {
+        let n = t.take();
+        if n.kind != tokens::NUMBER { return Err(fail("limit", n.at)); }
+        limit = match n.text.parse::<usize>() {
+            Ok(count) if count <= 4096 => count,
+            _ => return Err(fail("limit", n.at)),
+        };
+    }
+    t.eat(";");
+    if t.peek().kind != tokens::END { return Err(fail("syntax", t.at())); }
+    Ok(Query { items, table, tests, sorts, limit })
+}

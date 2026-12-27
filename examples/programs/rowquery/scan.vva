@@ -1,0 +1,16 @@
+use crate::table::Table;
+use crate::value::Cell;
+use crate::source;
+
+pub type Rows<'a> = Vec<Vec<&'a Cell>>;
+
+#[authority()]
+pub fn scan<'a>(table: &'a Table) -> Rows<'a> {
+    let mut columns: Vec<usize> = Vec::new();
+    for i in 0..table.columns.len() { columns.push(i); }
+    let mut rows: Rows = Vec::new();
+    for i in 0..table.rows.len() {
+        rows.push(source::project(table, i, &columns));
+    }
+    rows
+}
