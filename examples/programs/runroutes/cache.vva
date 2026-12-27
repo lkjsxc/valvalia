@@ -113,6 +113,11 @@ impl Cache {
                 item.filling = true;
                 self.pending.push(item);
             }
+            // Capacity is a normal refusal. Keep the authoritative bytes
+            // and let later GETs find records that already fit.
+            Some(Reply::Full) => {
+                self.bypass = self.bypass.saturating_add(1usize);
+            }
             Some(Reply::Stored) => {
                 self.fills = self.fills.saturating_add(1usize);
                 // Read back the stored record on a fresh connection.

@@ -1025,12 +1025,15 @@ def run(engine, stage):
         exports(ir, engine)
     if stage >= 12:
         triples(ir, engine)
+    if stage >= 13:
+        import check_feed
+        check_feed.rollover(c, engine, ir, archive, peer)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

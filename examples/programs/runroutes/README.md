@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 12 for snapshots, routing, comparison, publication,
+stage number from 1 to 13 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 13
 ```
 
 ## Snapshot
@@ -297,3 +297,12 @@ The two base comparisons run in concrete, host-free `par` arms. Tests
 give Threads widths 1 and 2 and compare both answers with a direct
 three-value Python model. The width grants scheduling permission.
 These checks do not measure concurrent execution.
+
+## Rollover and capacity
+
+With builds 1 through 10, a subscriber at 3 can replay 4 through 10.
+A subscriber at 2 must reset to 10. Only 9 and 10 are readable views.
+An exact SET refusal `-ERR full` adds one bypass, retires the pending
+job and leaves existing keys readable. No eviction or automatic retry.
+The [rollover check](check_feed.py) compares the ordinary and cached
+entries, including the 32nd accepted and 33rd attempted insertion.
