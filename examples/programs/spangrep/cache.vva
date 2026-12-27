@@ -1,0 +1,139 @@
+// A cache belongs to a single machine and one scan. An entry describes
+// one byte transition from a closed frontier, including the line-end flag
+// needed by $ in the destination closure.
+use crate::graph::Machine;
+use crate::states::{Closure, Frontier};
+
+pub const NORMAL: usize = 32;
+pub const MAXIMUM: usize = 128;
+
+#[derive(Clone, Copy)]
+pub struct Stats {
+    pub hits: usize,
+    pub misses: usize,
+    pub stored: usize,
+    pub bypassed: usize,
+    pub guided: usize,
+}
+
+pub fn zero() -> Stats {
+    Stats { hits: 0, misses: 0, stored: 0, bypassed: 0, guided: 0 }
+}
+
+impl Stats {
+    pub fn add(&mut self, other: Stats) {
+        self.hits += other.hits;
+        self.misses += other.misses;
+        self.stored += other.stored;
+        self.bypassed += other.bypassed;
+        self.guided += other.guided;
+    }
+}
+
+struct Entry {
+    source: Vec<usize>,
+    byte: u8,
+    end: bool,
+    destination: Vec<usize>,
+    accepting: bool,
+}
+
+impl Entry {
+    fn matches(&self, from: &Frontier, b: u8, end: bool) -> bool {
+        // The previous acceptance is already recorded by longest(). It
+        // cannot consume a byte and has no part in this transition.
+        self.byte == b && self.end == end && self.source[..] == from.active[..]
+    }
+
+    fn restore(&self, out: &mut Frontier) {
+        out.active.clear();
+        out.active.extend_from_slice(&self.destination);
+        out.accepting = self.accepting;
+    }
+}
+
+pub struct Cache {
+    entries: Vec<Entry>,
+    // Zero is empty. Nonzero values index entries plus one.
+    slots: Vec<usize>,
+    limit: usize,
+    pub stats: Stats,
+}
+
+pub fn new(limit: usize) -> Cache {
+    assert!(limit <= MAXIMUM);
+    Cache {
+        entries: Vec::new(),
+        slots: vec![0; limit * 2],
+        limit,
+        stats: zero(),
+    }
+}
+
+impl Cache {
+    // Keep the deterministic traversal order. Two permutations may miss
+    // each other, but the equality check never aliases distinct frontiers.
+    fn home(&self, from: &Frontier, b: u8, end: bool) -> usize {
+        let mut hash = (b as usize) * 2 + if end { 1 } else { 0 };
+        for state in &from.active {
+            hash = hash.wrapping_mul(31).wrapping_add(*state);
+        }
+        hash % self.slots.len()
+    }
+
+    fn locate(&self, from: &Frontier, b: u8, end: bool) -> usize {
+        let mut slot = self.home(from, b, end);
+        // At most half of the table can be occupied, even on exhaustion.
+        while self.slots[slot] != 0 {
+            let index = self.slots[slot] - 1;
+            if self.entries[index].matches(from, b, end) {
+                break;
+            }
+            slot += 1;
+            if slot == self.slots.len() {
+                slot = 0;
+            }
+        }
+        slot
+    }
+
+    fn remember(&mut self, slot: usize, from: &Frontier, b: u8, end: bool, to: &Frontier) {
+        self.entries.push(Entry {
+            source: from.active.clone(),
+            byte: b,
+            end,
+            destination: to.active.clone(),
+            accepting: to.accepting,
+        });
+        self.slots[slot] = self.entries.len();
+        self.stats.stored += 1;
+    }
+
+    pub fn advance(
+        &mut self,
+        scratch: &mut Closure,
+        machine: &Machine,
+        from: &Frontier,
+        b: u8,
+        end: bool,
+        to: &mut Frontier,
+    ) {
+        let mut slot = 0;
+        if self.limit != 0 {
+            slot = self.locate(from, b, end);
+            if self.slots[slot] != 0 {
+                let index = self.slots[slot] - 1;
+                self.entries[index].restore(to);
+                self.stats.hits += 1;
+                return;
+            }
+        }
+        self.stats.misses += 1;
+        scratch.step(machine, from, b, end, to);
+        if self.entries.len() < self.limit {
+            self.remember(slot, from, b, end, to);
+        } else {
+            self.stats.bypassed += 1;
+        }
+    }
+}

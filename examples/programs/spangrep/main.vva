@@ -1,7 +1,10 @@
 mod analysis;
+mod batch;
+mod cache;
 mod classes;
 mod cursor;
 mod diagnostics;
+mod future;
 mod grammar;
 mod graph;
 mod lines;
@@ -21,18 +24,10 @@ use request::Request;
 use stream::{Stream, Window};
 
 fn scan<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, request: Request) -> Result<(), Fault> {
-    let plan = request.compile()?;
-    let mut lines = lines::begin();
-    let mut count = 0;
-    while let Some(line) = lines.read(src)? {
-        let hits = matching::find(&plan.machine, &line.text);
-        if hits.selected {
-            count += 1;
-        }
-        output::emit(out, &plan.output, &line, &hits);
+    match request.compile()? {
+        request::Plan::One(plan) => batch::single(src, out, &plan),
+        request::Plan::Two(plan) => batch::paired(src, out, &plan),
     }
-    output::finish(out, &plan.output, count);
-    Ok(())
 }
 
 fn frame(src: &mut Stream, out: &mut Stdout, size: usize) -> Result<(), Fault> {
@@ -77,6 +72,9 @@ fn run(src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
             let request = request::read(src, b"find".to_vec())?;
             let mut log = Window { src, left: size, taken: 0 };
             if let Err(err) = scan(&mut log, out, request) {
+                if err.operation == "short" || err.operation == "read" {
+                    return Err(err);
+                }
                 diagnostics::write(out, err);
                 log.drain()?;
             }

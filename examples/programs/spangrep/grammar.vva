@@ -1,6 +1,8 @@
 use crate::classes::{self, Class};
 use crate::diagnostics::{PatternError, syntax};
 
+use crate::syntax::{self, Bounds, Expr, Tree};
+
 fn special(b: u8) -> bool {
     b".^$*+?()[]{}|\\".contains(&b)
 }
@@ -24,8 +26,6 @@ fn atom(p: &[u8], at: usize) -> Result<(Class, usize), PatternError> {
     }
     Ok((classes::literal(b), at + 1))
 }
-
-use crate::syntax::{self, Bounds, Expr, Tree};
 
 struct Parser<'a> {
     p: &'a [u8],

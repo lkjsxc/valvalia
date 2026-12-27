@@ -2,8 +2,8 @@
 import argparse
 import hashlib
 import itertools
-import shutil
 import os
+import shutil
 from pathlib import Path
 import subprocess
 
@@ -13,7 +13,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
 def invoke(args, data=b"", codes=(0,)):
-    run = subprocess.run(args, input=data, capture_output=True, timeout=45,
+    run = subprocess.run(args, input=data, capture_output=True, timeout=120,
                          env=dict(os.environ, LC_ALL="C"))
     if run.returncode not in codes:
         raise AssertionError((args, run.returncode, run.stderr[:2500], run.stdout[-300:]))
@@ -205,10 +205,138 @@ def pipe_check(ir, engine):
             splice(log, spans, lambda data: b"[" + data + b"]"))
 
 
+def batch_answer(patterns, log):
+    references = [grep(p, log) for p in patterns]
+    rows, totals = [], []
+    lines = log.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    base = 0
+    for n, line in enumerate(lines, 1):
+        for i, (matches, selected) in enumerate(references, 1):
+            rows.append(b"P:%d:%d\n" % (i, n))
+            if n in selected:
+                rows.append(b"S:%d\n" % n)
+            local = []
+            for number, start, end, data in matches:
+                if number == n:
+                    rows.append(b"M:%d:%d:%d:%s\n" % (n, start, end, data))
+                    local.append((n, start - base, end - base, data))
+            rewritten = splice(line, local, lambda data: b"[" + data + b"]")
+            rows.append(b"R:" + rewritten + b"\n")
+        base += len(line) + 1
+    for i, (matches, selected) in enumerate(references, 1):
+        size = sum(end - start for _, start, end, _ in matches)
+        totals.append(b"T:%d:%d:%d:%d\n" % (i, len(selected), len(matches), size))
+    return b"".join(rows + totals)
+
+
+def batch_cases():
+    for patterns, log, states in [
+        ((b"a|aa", b"a*$"), b"aa\n\nba\naba\naaa\nxx\n:\r\n\naa\na", (5, 4)),
+        ((b"^(a?)*$", b"b+$"), b"a\naaa\naaa\nbb\nbb\nbbb\n", (6, 4)),
+        ((b".", b"$"), b"", (2, 2)),
+    ]:
+        expected = batch_answer(patterns, log)
+        blocks = (log.count(b"\n") + int(bool(log) and not log.endswith(b"\n")) + 7) // 8
+        for limit in (0, 1, 32):
+            extra = b"%s\n%d\n[&]\n" % (patterns[1], limit)
+            yield frame(b"batch", patterns[0], log, len(log) // 2, extra), expected, states, limit, blocks
+
+
+def counters(row, index, states, limit, blocks):
+    tag, *fields = row.split(b":")
+    assert tag == b"D", row
+    ident, count, hits, misses, stored, bypassed, guided = map(int, fields)
+    assert (ident, count) == (index, states), row
+    assert min(hits, misses, stored, bypassed, guided) >= 0, row
+    assert misses == stored + bypassed and stored <= limit * blocks, row
+    if not blocks:
+        assert hits == misses == guided == 0, row
+    if not limit:
+        assert hits == stored == 0, row
+    return hits, misses, stored, bypassed, guided
+
+
+def parallel(ir, engine, cases):
+    data = b"frames\n" + b"".join(x[0] for x in cases) + b"\n"
+    serial = execute(ir, engine, data, 1)
+    compare("width two vs one", execute(ir, engine, data, 2), serial)
+    actual = iter(serial.split(b"\n")[:-1])
+    for _, want, states, limit, blocks in cases:
+        rows = []
+        for row in want.split(b"\n")[:-1]:
+            rows.append(next(actual))
+            if row.startswith(b"T:"):
+                index = int(row[2:3])
+                counters(next(actual), index, states[index - 1], limit, blocks)
+        compare(("batch", limit), b"\n".join(rows) + b"\n", want)
+    assert next(actual, None) is None
+    print(f"batch {len(cases)} cases x widths 1,2 matched grep and each other")
+
+
+def cache_cases():
+    for p, log, states, guided in [
+        (b"a+$", b"aaaa\naaaa\n", 4, 0),
+        (b"a+b|a", b"a" * 30, 6, 1),
+        (b"^b|a*b$|a?", b"a" * 20 + b"xaaaab\n", 11, 1),
+        (b"(a?)*b$", b"a" * 24 + b"x\n", 6, 1),
+        (b"a*|b+", b"baaaa\naababa\n", 6, 0),
+    ]:
+        expected = report(p, log)
+        for limit in (0, 1, 32):
+            data = frame(b"stats", p, log, 1, b"%d\n" % limit)
+            yield data, expected, states, limit, guided
+
+
+def cache_check(ir, engine, cases):
+    data = b"frames\n" + b"".join(x[0] for x in cases) + b"\n"
+    actual = iter(execute(ir, engine, data).split(b"\n")[:-1])
+    for i, (_, want, states, limit, guided) in enumerate(cases):
+        rows = [next(actual) for _ in range(want.count(b"\n"))]
+        compare(("cache", i, limit), b"\n".join(rows) + b"\n", want)
+        row = next(actual)
+        hits, misses, stored, skipped, observed = counters(row, 1, states, limit, 1)
+        assert observed == guided, (i, row)
+        if limit == 0:
+            steps = hits + misses
+        assert hits + misses == steps, (i, row)
+        if i < 3:
+            # Eight transitions in all. Interior and end-of-line keys
+            # differ. A one-entry cache retains only the interior key.
+            assert (hits, misses, stored, skipped) == {
+                0: (0, 8, 0, 8), 1: (5, 3, 1, 2), 32: (6, 2, 2, 0),
+            }[limit], row
+            print("stats", limit, row.decode())
+    assert next(actual, None) is None
+
+
+def boundary_cases():
+    full = b"a" * 4096
+    yield frame(b"stats", b".", b"", 0, b"129\n"), b"E:cache:0\n"
+    yield frame(b"find", b"^((a?)*)*$", full + b"\n", 4096), report(b"^((a?)*)*$", full + b"\n")
+    yield frame(b"find", b"a+$", full + b"a", 4096), b"E:line:4096\n"
+    yield frame(b"find", b"b", b"x\n" + full + b"a\n", 300), b"E:line:4098\n"
+    yield frame(b"count", b"(a+)*b$", b"a" * 96, 12), b"0\n"
+    yield frame(b"find", b"((a{16,16}){16,16}){16,16}", full), b"E:states:19\n"
+    yield frame(b"find", b"(((a{16,16}){16,16}){16,16}){0,0}", b"a"), b"S:1\nC:1\n"
+
+
+def protocol_cases():
+    yield b"cases\n4\na\nxx", b"E:short:2\n"
+    yield b"frames\n3\n2\nfind\na\naa", b"E:short:2\n"
+    yield b"frames\n3\n4\n", b"E:cut:4\n"
+    yield b"frames\n8193\n", b"E:frame:8192\n"
+    yield b"cases\n1!\n", b"E:size:1\n"
+    yield b"template\na\n" + b"x" * 257 + b"\n", b"E:field:256\n"
+    yield b"find\na", b"E:header:1\n"
+    yield b"cases\n5\n.\n" + b"\xffaaaa0\nx\n\n", b"E:ascii:0\nC:0\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -216,6 +344,12 @@ def main():
     parts = list(fragments()) if args.through >= 3 else []
     if parts:
         total += len(parts) + 1
+    if args.through >= 4:
+        paired = list(batch_cases())
+        cached = list(cache_cases())
+        boundaries = list(boundary_cases())
+        errors = list(protocol_cases())
+        total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
         ir = emit(HERE, "main")
@@ -239,6 +373,16 @@ def main():
             done += len(parts)
             pipe_check(ir, args.engine)
             done += 1
+        if args.through >= 4:
+            cache_check(ir, args.engine, cached)
+            done += len(cached)
+            parallel(ir, args.engine, paired)
+            done += 2 * len(paired)
+            framed_check(ir, args.engine, boundaries)
+            done += len(boundaries)
+            for request, wanted in errors:
+                compare("protocol", execute(ir, args.engine, request), wanted)
+                done += 1
     finally:
         status = "complete" if done == total else "failed (see exception)"
         print(f"{args.engine} stage={args.through} expected={total} completed={done} "

@@ -3,7 +3,7 @@ use crate::matching::Hits;
 use crate::replacement;
 use crate::request::Output;
 
-fn report(out: &mut Stdout, line: &Line, hits: &Hits) {
+pub fn report(out: &mut Stdout, line: &Line, hits: &Hits) {
     if hits.selected {
         out.write(format!("S:{}\n", line.number).as_bytes());
     }
@@ -19,7 +19,7 @@ fn report(out: &mut Stdout, line: &Line, hits: &Hits) {
 #[authority(stdout_write)]
 pub fn emit(out: &mut Stdout, mode: &Output, line: &Line, hits: &Hits) {
     match mode {
-        Output::Find => report(out, line, hits),
+        Output::Find | Output::Stats => report(out, line, hits),
         Output::Count => {}
         Output::Extract => {
             for span in &hits.spans {
@@ -33,8 +33,14 @@ pub fn emit(out: &mut Stdout, mode: &Output, line: &Line, hits: &Hits) {
 
 pub fn finish(out: &mut Stdout, mode: &Output, count: usize) {
     match mode {
-        Output::Find => out.write(format!("C:{}\n", count).as_bytes()),
+        Output::Find | Output::Stats => out.write(format!("C:{}\n", count).as_bytes()),
         Output::Count => out.write(format!("{}\n", count).as_bytes()),
         _ => {}
     }
+}
+
+pub fn stats(out: &mut Stdout, id: usize, states: usize, data: crate::cache::Stats) {
+    let row = format!("D:{}:{}:{}:{}:{}:{}:{}\n",
+        id, states, data.hits, data.misses, data.stored, data.bypassed, data.guided);
+    out.write(row.as_bytes());
 }

@@ -1,3 +1,4 @@
+use crate::cache;
 use crate::cursor::{self, Cursor};
 use crate::diagnostics::{Fault, fault};
 use crate::graph::{self, Machine};
@@ -8,44 +9,87 @@ pub enum Output {
     Count,
     Extract,
     Replace(Filter),
+    Stats,
 }
 
 pub struct Request {
-    pub pattern: Vec<u8>,
-    pub mode: Vec<u8>,
-    pub template: Vec<u8>,
+    pattern: Vec<u8>,
+    mode: Vec<u8>,
+    template: Vec<u8>,
+    second: Vec<u8>,
+    limit: usize,
 }
 
-pub struct Plan {
+pub struct Single {
     pub machine: Machine,
     pub output: Output,
+    pub limit: usize,
+}
+
+pub struct Pair {
+    pub first: Machine,
+    pub second: Machine,
+    pub filter: Filter,
+    pub limit: usize,
+}
+
+pub enum Plan {
+    One(Single),
+    Two(Pair),
 }
 
 pub fn read<C: Cursor<u8>>(input: &mut C, mode: Vec<u8>) -> Result<Request, Fault> {
     let pattern = cursor::pattern(input)?;
-    let template = if &mode[..] == b"template" || &mode[..] == b"literal" {
+    let batch = &mode[..] == b"batch";
+    let second = if batch {
+        cursor::pattern(input)?
+    } else {
+        Vec::new()
+    };
+    let limit = if batch || &mode[..] == b"stats" {
+        let field = cursor::field(input, 10)?;
+        cursor::decimal(&field)?
+    } else {
+        cache::NORMAL
+    };
+    let template = if batch || &mode[..] == b"template" || &mode[..] == b"literal" {
         cursor::field(input, 256)?
     } else {
         Vec::new()
     };
-    Ok(Request { pattern, mode, template })
+    Ok(Request { pattern, mode, template, second, limit })
 }
 
 impl Request {
     pub fn compile(self) -> Result<Plan, Fault> {
+        if self.limit > cache::MAXIMUM {
+            return Err(fault("cache", 0));
+        }
         let machine = graph::compile(&self.pattern)?;
         let mode = &self.mode[..];
+        if mode == b"batch" {
+            let second = graph::compile(&self.second)?;
+            let filter = replacement::make(self.template, true)?;
+            return Ok(Plan::Two(Pair {
+                first: machine,
+                second,
+                filter,
+                limit: self.limit,
+            }));
+        }
         let output = if mode == b"find" {
             Output::Find
         } else if mode == b"extract" {
             Output::Extract
         } else if mode == b"count" {
             Output::Count
+        } else if mode == b"stats" {
+            Output::Stats
         } else if mode == b"template" || mode == b"literal" {
             Output::Replace(replacement::make(self.template, mode == b"template")?)
         } else {
             return Err(fault("mode", 0));
         };
-        Ok(Plan { machine, output })
+        Ok(Plan::One(Single { machine, output, limit: self.limit }))
     }
 }
