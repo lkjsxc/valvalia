@@ -1553,6 +1553,8 @@ Sealed structs, tuples and affine enums can carry linear owners. `Vec<T>`
 transfers them with `push` and `pop`. A vector can be dropped after `Vec::new()`
 or after control flow observes `None` from a pop of that exact local vector,
 as in `while let Some(ticket) = queue.pop() { settle(ticket); }`.
+A pattern that skips a single variant without such a value, as `Some(ticket)` skips `None`,
+[leaves nothing to settle](../tests/conformance/linear_loans/let_else_empty.vva), whatever gave the value.
 [Destructuring the payload](../tests/conformance/linear_loans/pop_product.vva)
 also works when its fields only bind or ignore values. A pattern like
 `Some((ticket, true))` can fail on a nonempty pop, so leaving the loop

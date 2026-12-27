@@ -1656,6 +1656,38 @@ impl Builder<'_, '_> {
         }
         true
     }
+    /// The one variant that the earlier arms leave to the last one, where a
+    /// skipped variant could hold a linear value. The checker learns a tag from
+    /// a test that succeeds, so the last arm has to make that test.
+    pub(super) fn linear_remainder(&self, plan: &PatternPlan, earlier: &[usize], ty: usize) -> Option<usize> {
+        let ir::TypeKind::Enum { variants, .. } = &self.compiler.types[ty].kind else { return None; };
+        let mut taken = BTreeSet::new();
+        for root in earlier {
+            let mut id = *root;
+            while let PatternKind::At { inner, .. } = &plan.nodes[id].kind { id = *inner; }
+            let PatternKind::Variant { tag, .. } = &plan.nodes[id].kind else { return None; };
+            taken.insert(*tag);
+        }
+        if taken.len() + 1usize != variants.len() || !self.holds_linear(ty) { return None; }
+        (0usize..variants.len()).find(|tag| !taken.contains(tag))
+    }
+    fn holds_linear(&self, first: usize) -> bool {
+        let mut pending = vec![first];
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            match &self.compiler.types[ty].kind {
+                ir::TypeKind::Struct { must_consume: true, .. } => return true,
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } => pending.push(*inner),
+                _ => {}
+            }
+        }
+        false
+    }
     pub(super) fn nonexhaustive_message(&self, plan: &PatternPlan, roots: &[usize], ty: usize) -> String {
         let mut message = "match is not exhaustive".to_string();
         let mut owner = ty;

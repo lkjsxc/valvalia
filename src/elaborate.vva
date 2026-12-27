@@ -6758,6 +6758,14 @@ impl Builder<'_, '_> {
                     self.pattern_condition(&plan, pattern, original.clone())?
                 })
             };
+            let mut condition = condition;
+            if flat && condition.is_none() && index > 0usize && index + 1usize == arms.len() {
+                if let Some(variant) = self.linear_remainder(&plan, &roots[..index], ty) {
+                    let dst = self.temp(ir::BOOL);
+                    self.emit(ir::Op::TagTest { dst, place: original.clone(), variant }, arm.span.line);
+                    condition = Some(dst);
+                }
+            }
             if let Some(condition) = condition {
                 self.emit(ir::Op::If { condition }, arm.span.line);
                 conditional_arms += 1;
