@@ -1,0 +1,106 @@
+use crate::page::{Page, blank, split, MAX};
+
+pub struct Tree {
+    pub pages: Vec<Page>,
+    pub root: usize,
+}
+
+pub fn new() -> Tree {
+    let mut pages = Vec::new();
+    pages.push(blank(false));
+    pages.push(blank(true));
+    Tree { pages, root: 1 }
+}
+
+impl Tree {
+    pub fn page(&self, id: usize) -> &Page {
+        &self.pages[id]
+    }
+
+    fn edit(&mut self, id: usize) -> &mut Page {
+        &mut self.pages[id]
+    }
+
+    fn allocate(&mut self, leaf: bool) -> usize {
+        let id = self.pages.len();
+        assert!(id < 4294967295usize);
+        self.pages.push(blank(leaf));
+        id
+    }
+
+    pub fn find(&self, k: &[u8]) -> usize {
+        let mut id = self.root;
+        while !self.page(id).leaf() {
+            let p = self.page(id);
+            id = p.child(p.route(k));
+        }
+        id
+    }
+
+    pub fn get(&self, k: &[u8]) -> Option<&[u8]> {
+        let p = self.page(self.find(k));
+        let i = p.lower(k);
+        if i < p.len() && p.key(i) == k {
+            return Some(p.value(i));
+        }
+        None
+    }
+
+    fn point(&mut self, parent: usize, i: usize, id: usize, fresh: bool) {
+        let mut min = [0u8; 23];
+        let k = self.page(id).key(0);
+        let n = k.len();
+        min[..n].copy_from_slice(k);
+        let address = (id as u32).to_le_bytes();
+        if fresh {
+            self.edit(parent).insert(i, &min[..n], &address);
+        } else {
+            self.edit(parent).set(i, &min[..n], &address);
+        }
+    }
+
+    // A nonzero return asks the parent to install a right sibling.
+    fn add(&mut self, id: usize, k: &[u8], v: &[u8]) -> usize {
+        let leaf = self.page(id).leaf();
+        if leaf {
+            let p = self.edit(id);
+            let i = p.lower(k);
+            if i < p.len() && p.key(i) == k {
+                p.set(i, k, v);
+                return 0;
+            }
+            p.insert(i, k, v);
+        } else {
+            let p = self.page(id);
+            let i = p.route(k);
+            let child = p.child(i);
+            let smaller = k < p.key(i);
+            let sibling = self.add(child, k, v);
+            if smaller {
+                self.point(id, i, child, false);
+            }
+            if sibling != 0 {
+                self.point(id, i + 1, sibling, true);
+            }
+        }
+        if self.page(id).len() <= MAX {
+            return 0;
+        }
+        let other = self.allocate(leaf);
+        let (a, b) = self.pages.as_mut_slice().split_at_mut(other);
+        split(&mut a[id], &mut b[0], other);
+        other
+    }
+
+    pub fn put(&mut self, k: &[u8], v: &[u8]) {
+        assert!(k.len() <= 23 && v.len() <= 24);
+        let root = self.root;
+        let sibling = self.add(root, k, v);
+        if sibling != 0 {
+            let parent = self.allocate(false);
+            self.point(parent, 0, root, true);
+            self.point(parent, 1, sibling, true);
+            self.root = parent;
+        }
+    }
+}

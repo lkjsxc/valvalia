@@ -1,0 +1,101 @@
+// Each branch slot pairs a child's exact minimum with its page number.
+// Ten physical slots leave one scratch slot for overflow.
+pub const MAX: usize = 9;
+pub const MIN: usize = 5;
+pub const WIDTH: usize = 49;
+pub const START: usize = 16;
+pub struct Page {
+    pub bytes: [u8; 512],
+}
+
+pub fn slot(i: usize) -> usize {
+    START + i * WIDTH
+}
+
+pub fn blank(leaf: bool) -> Page {
+    let mut p = Page { bytes: [0u8; 512] };
+    p.bytes[0] = if leaf { 1 } else { 2 };
+    p
+}
+
+pub fn number(bytes: &[u8]) -> usize {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize
+}
+
+impl Page {
+    pub fn leaf(&self) -> bool {
+        self.bytes[0] == 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.bytes[1] as usize
+    }
+
+    pub fn key(&self, i: usize) -> &[u8] {
+        let s = slot(i);
+        &self.bytes[s + 1..s + 1 + self.bytes[s] as usize]
+    }
+
+    pub fn value(&self, i: usize) -> &[u8] {
+        let s = slot(i) + 24;
+        &self.bytes[s + 1..s + 1 + self.bytes[s] as usize]
+    }
+
+    pub fn child(&self, i: usize) -> usize {
+        number(self.value(i))
+    }
+
+    pub fn next(&self) -> usize {
+        number(&self.bytes[4..8])
+    }
+
+    pub fn link(&mut self, id: usize) {
+        self.bytes[4..8].copy_from_slice(&(id as u32).to_le_bytes());
+    }
+
+    pub fn lower(&self, k: &[u8]) -> usize {
+        let mut lo = 0usize;
+        let mut hi = self.len();
+        while lo < hi {
+            let m = (lo + hi) / 2;
+            if self.key(m) < k {
+                lo = m + 1;
+            } else {
+                hi = m;
+            }
+        }
+        lo
+    }
+
+    pub fn route(&self, k: &[u8]) -> usize {
+        let i = self.lower(k);
+        if i == 0 || (i < self.len() && self.key(i) == k) { i } else { i - 1 }
+    }
+
+    pub fn set(&mut self, i: usize, k: &[u8], v: &[u8]) {
+        let s = slot(i);
+        self.bytes[s] = k.len() as u8;
+        self.bytes[s + 1..s + 1 + k.len()].copy_from_slice(k);
+        self.bytes[s + 24] = v.len() as u8;
+        self.bytes[s + 25..s + 25 + v.len()].copy_from_slice(v);
+    }
+
+    pub fn insert(&mut self, i: usize, k: &[u8], v: &[u8]) {
+        let n = self.len();
+        if i < n {
+            self.bytes.copy_within(slot(i)..slot(n), slot(i + 1));
+        }
+        self.set(i, k, v);
+        self.bytes[1] += 1;
+    }
+}
+
+pub fn split(left: &mut Page, right: &mut Page, id: usize) {
+    right.bytes[START..slot(MIN)].copy_from_slice(&left.bytes[slot(MIN)..slot(2 * MIN)]);
+    left.bytes[1] = MIN as u8;
+    right.bytes[1] = MIN as u8;
+    if left.leaf() {
+        right.link(left.next());
+        left.link(id);
+    }
+}

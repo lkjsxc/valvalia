@@ -1,0 +1,53 @@
+mod tree;
+mod page;
+mod wire;
+use tree::Tree;
+use wire::{decode, hex};
+
+fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Option<()> {
+    let w: Vec<&str> = line.split_whitespace().collect();
+    if w.is_empty() { return Some(()); }
+    if w.len() < 2 { return None; }
+    let k = decode(w[1], 23)?;
+    if w[0] == "put" && w.len() == 3 {
+        let v = decode(w[2], 24)?;
+        t.put(&k, &v);
+    } else if w[0] == "get" && w.len() == 2 {
+        match t.get(&k) {
+            Some(v) => hex(out, v),
+            None => out.push(63),
+        }
+        out.push(10);
+    } else if w[0] == "scan" && w.len() == 3 {
+        let all = w[2] == "*";
+        let end = if all { Vec::new() } else { decode(w[2], 23)? };
+        let mut id = t.find(&k);
+        while id != 0 {
+            let p = t.page(id);
+            for i in p.lower(&k)..p.len() {
+                if !all && p.key(i) >= end.as_slice() { break; }
+                hex(out, p.key(i));
+                out.push(32);
+                hex(out, p.value(i));
+                out.push(10);
+            }
+            id = p.next();
+        }
+        out.extend_from_slice(b".\n");
+    } else {
+        return None;
+    }
+    Some(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut t = tree::new();
+    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    let mut reply = Vec::new();
+    for line in text.lines() {
+        if command(&mut t, line, &mut reply).is_none() {
+            reply.extend_from_slice(b"error\n");
+        }
+    }
+    out.write(&reply);
+}
