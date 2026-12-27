@@ -73,7 +73,6 @@ pub fn rebuild(history: &mut History, store: &mut Store) -> Result<(), Fault> {
     let next = builder.finish();
     let root = history.roots.len();
     history.roots.push(next);
-    let current = history.current;
-    history.nodes[current].root = root;
+    history.set_root(root);
     Ok(())
 }

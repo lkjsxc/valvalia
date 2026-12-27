@@ -1,0 +1,173 @@
+use crate::chunks::{self, Store};
+use crate::edits::Edit;
+use crate::errors::{syntax, Fault};
+use crate::files;
+use crate::history::{self, History};
+use crate::index;
+use crate::positions;
+use crate::protocol::{self, number};
+use crate::views::{self, Span};
+
+pub const OPEN: usize = 4;
+pub const TOTAL: usize = 196608;
+
+pub struct Document {
+    pub id: usize,
+    pub version: usize,
+    pub name: String,
+    pub store: Store,
+    pub history: History,
+}
+
+pub struct Space {
+    pub next: usize,
+    pub docs: Vec<Document>,
+}
+
+pub fn empty() -> Space {
+    Space { next: 1, docs: Vec::new() }
+}
+
+impl Document {
+    pub fn size(&self) -> usize { self.history.text().total.bytes }
+
+    pub fn range(&self, start: usize, end: usize) -> Result<Vec<Span>, Fault> {
+        positions::boundary(self.history.text(), &self.store, start)?;
+        positions::boundary(self.history.text(), &self.store, end)?;
+        if end < start { return Err(Fault { reason: "order", at: end }); }
+        Ok(self.history.text().spans(start, end))
+    }
+
+    pub fn snapshot(&self) -> Result<String, Fault> {
+        let bytes = protocol::query(self.history.text(), &self.store, &["export"])?;
+        let marks = crate::anchors::describe(&self.history.node().marks);
+        Ok(format!("{} {} {} {} {}", self.id, self.version, self.history.tree(), marks, bytes))
+    }
+
+    fn paste(&mut self, start: usize, end: usize, data: Vec<u8>) -> Result<String, Fault> {
+        self.history.transaction(&mut self.store, vec![Edit { start, end, data }])?;
+        self.version += 1;
+        Ok(self.size().to_string())
+    }
+
+    fn run(&mut self, dest: &mut Directory, words: &[&str]) -> Result<String, Fault> {
+        if words[0] == "save" {
+            return files::save(dest, self.history.text(), &self.store, words);
+        }
+        let old = self.history.current;
+        let answer = protocol::execute(&mut self.history, &mut self.store, words)?;
+        if old != self.history.current { self.version += 1; }
+        Ok(answer)
+    }
+}
+
+impl Space {
+    fn total(&self) -> usize {
+        let mut bytes = 0;
+        for doc in &self.docs { bytes += doc.size(); }
+        bytes
+    }
+
+    pub fn slot(&self, id: usize, version: usize) -> Result<usize, Fault> {
+        for (i, doc) in self.docs.iter().enumerate() {
+            if doc.id == id {
+                if doc.version != version { return Err(Fault { reason: "version", at: version }); }
+                return Ok(i);
+            }
+        }
+        Err(Fault { reason: "document", at: id })
+    }
+
+    fn key(&self, words: &[&str], at: usize) -> Result<usize, Fault> {
+        self.slot(number(words, at)?, number(words, at + 1)?)
+    }
+
+    fn open(&mut self, source: &mut ReadDirectory, name: &str) -> Result<String, Fault> {
+        if self.docs.len() == OPEN { return Err(Fault { reason: "open", at: OPEN }); }
+        for doc in &self.docs {
+            if doc.name.as_str() == name { return Err(Fault { reason: "duplicate", at: doc.id }); }
+        }
+        let store = match files::load(source, name) {
+            Ok(data) => chunks::original(data),
+            Err(reason) => return Err(Fault { reason, at: 1 }),
+        };
+        let history = history::start(index::initial(&store));
+        let size = self.total() + history.text().total.bytes;
+        if size > TOTAL { return Err(Fault { reason: "aggregate", at: size }); }
+        let id = self.next;
+        self.next += 1;
+        self.docs.push(Document { id, version: 0, name: name.to_string(), store, history });
+        Ok(id.to_string())
+    }
+
+    fn copy(&mut self, dest: usize, w: &[&str]) -> Result<String, Fault> {
+        let from = self.key(w, 5)?;
+        let src = &self.docs[from];
+        let data = {
+            let plan = vec![src.range(number(w, 7)?, number(w, 8)?)?];
+            views::flatten(&views::select(&src.store, &plan))
+        };
+        self.docs[dest].paste(number(w, 3)?, number(w, 4)?, data)
+    }
+
+    fn join(&mut self, to: usize, w: &[&str]) -> Result<String, Fault> {
+        let a = self.key(w, 5)?;
+        let b = self.key(w, 9)?;
+        if a == b || a == to || b == to { return Err(syntax(5)); }
+        let start = number(w, 3)?;
+        let end = number(w, 4)?;
+        let left = vec![self.docs[a].range(number(w, 7)?, number(w, 8)?)?];
+        let right = vec![self.docs[b].range(number(w, 11)?, number(w, 12)?)?];
+        let mut dest = self.docs.remove(to);
+        let first = &self.docs[if a > to { a - 1 } else { a }];
+        let second = &self.docs[if b > to { b - 1 } else { b }];
+        let (x, y) = views::pair(&first.store, &left, &second.store, &right);
+        drop(left);
+        drop(right);
+        let (mut bytes, tail) = par { views::flatten(&x), views::flatten(&y) };
+        bytes.extend_from_slice(&tail);
+        let result = dest.paste(start, end, bytes);
+        // The source loans still exist after the third document changed.
+        if result.is_ok() {
+            let mut cursor = start;
+            for row in &x {
+                for part in row {
+                    for byte in *part {
+                        assert_eq!(dest.history.text().byte(&dest.store, cursor), *byte);
+                        cursor += 1;
+                    }
+                }
+            }
+        }
+        self.docs.insert(to, dest);
+        result
+    }
+
+    pub fn request(&mut self, source: &mut ReadDirectory, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+        let n = w.len();
+        if w[0] == "open" && n == 2 { return self.open(source, w[1]); }
+        if w[0] == "family" && n == 1 {
+            let mut result = String::new();
+            for doc in &self.docs {
+                if !result.is_empty() { result.push('|'); }
+                result.push_str(&doc.snapshot()?);
+            }
+            if result.is_empty() { result.push('-'); }
+            return Ok(result);
+        }
+        let i = self.key(w, 1)?;
+        let limit = TOTAL - self.total() + self.docs[i].size();
+        self.docs[i].history.limit = limit;
+        match w[0] {
+            "close" if n == 3 => {
+                self.docs.remove(i);
+                Ok(w[1].to_string())
+            }
+            "snap" if n == 3 => self.docs[i].snapshot(),
+            "do" if n >= 4 => self.docs[i].run(dest, &w[3..]),
+            "copy" if n == 9 => self.copy(i, w),
+            "join" if n == 13 => self.join(i, w),
+            _ => Err(syntax(0)),
+        }
+    }
+}

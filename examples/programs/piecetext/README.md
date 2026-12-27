@@ -7,7 +7,7 @@ p=examples/programs/piecetext
 mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
-  --grant source="$p/fixtures" --grant dest="$out" --grant input --grant out <"$p/demo.txt"
+  --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
 nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
 nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
 ```
@@ -128,10 +128,10 @@ mkdir -p target
 saved=$(mktemp -d target/saved.XXXXXX)
 fresh=$(mktemp -d target/reopen.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
-  --grant source="$p/fixtures" --grant dest="$saved" --grant input --grant out <"$p/source.txt"
+  --grant source="$p/fixtures" --grant dest="$saved" --grant threads=1 --grant input --grant out <"$p/source.txt"
 printf 'edited.vva\nline 2\nexport\n' | \
   nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
-    --grant source="$saved" --grant dest="$fresh" --grant input --grant out
+    --grant source="$saved" --grant dest="$fresh" --grant threads=1 --grant input --grant out
 ```
 
 ## Checks
@@ -144,3 +144,23 @@ controls change only the cross-piece CRLF correction in a scratch copy and
 pass a literal length one byte beyond a fixed array to the same contracted
 helper used for piece slices. `--through 1`, `2`, `3` and `4` select cumulative
 reading, editing, history and storage checks. Stage 5 checks larger files and chunk seams.
+
+## Workspace scripts
+
+Use `workspace 1` as the first line. Keep the same four stream and directory
+grants and supply `--grant threads=1` or `--grant threads=2` in either mode.
+An open document starts at version 0. Each new revision and successful
+undo or redo advances the version. A key below means two decimal fields,
+document ID and exact version. IDs increase from 1 even after close.
+
+- `open basename` returns a fresh ID. Names must be unique while open.
+  At most four documents and 196608 live text bytes can be open.
+- `close KEY` discards one document. `do KEY command` runs a single-buffer
+  operation, including independent undo, mark and save operations.
+- `snap KEY` reports ID, version, tree, marks and hex bytes. `family`
+  joins these records in open order with a vertical bar, or returns a dash.
+- `copy DST a b SRC c d` pastes frozen bytes [c,d) over [a,b). The source
+  and target may coincide. `join DST a b SRC c d OTHER e f` concatenates
+  two ranges into a third document. Use three distinct documents. The two
+  copies are host-free parallel arms. The width permits scheduling and
+  makes no promise of overlap. Stage 6 tests both widths and arena brands.

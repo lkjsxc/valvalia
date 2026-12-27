@@ -121,7 +121,8 @@ pub fn all(history: &History, store: &Store) -> Result<(), Fault> {
     for root in &history.roots {
         index(root, store)?;
     }
-    for (id, node) in history.nodes.iter().enumerate() {
+    for id in 0..history.nodes.len() {
+        let node = history.at(id);
         if node.root >= history.roots.len() {
             return Err(fault("root", id));
         }

@@ -255,12 +255,12 @@ class Suite:
         self.runs = 0
         self.rows = 0
 
-    def run(self, source, dest, script, expected, ir=None):
+    def run(self, source, dest, script, expected, ir=None, width=1):
         before = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
         existing = {p.name: p.read_bytes() for p in dest.iterdir()}
         reply = invoke("run", ir or self.ir, "--engine", self.engine,
                        "--grant", f"source={source}", "--grant", f"dest={dest}",
-                       "--grant", "input", "--grant", "out", data=script)
+                       "--grant", "input", "--grant", "out", "--grant", f"threads={width}", data=script)
         assert before == {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
         for name, content in existing.items():
             assert (dest / name).read_bytes() == content
@@ -656,7 +656,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -679,6 +679,19 @@ def main():
             suite.limits()
         if args.through >= 5:
             suite.large()
+        if args.through >= 6:
+            import family
+            brand = root / "brand"
+            brand.mkdir()
+            twin = (HERE / "brand.txt").read_text()
+            path = brand / "main.vva"
+            path.write_text(twin)
+            invoke("run", emit(brand), "--engine", args.engine)
+            path.write_text(twin.replace("read(&a, local)", "read(&a, foreign)"))
+            diagnostic = invoke("check", path, success=False)
+            assert "main.vva:12:16: E_BRAND foreign arena handle" in diagnostic, diagnostic
+            print(args.engine, diagnostic.splitlines()[0])
+            family.documents(suite, Tree)
         print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies, complete 1..{args.through}")
 
 
