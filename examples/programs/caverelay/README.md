@@ -525,3 +525,14 @@ printf 'bundle 6 10 35\nadmit\n' | season_run "$game/fixtures"
 cp "$store/challenges" "$levels/pack"
 season_run "$levels" < "$game/fixtures/league.txt"
 ```
+
+### Replay a bracket
+
+`bracket seed IDs...` rotates 2, 4, 8 or 16 distinct saved attempt
+numbers to the left by seed modulo field size (seed 0–65535). Pair
+neighbors and advance the Q winner. A tie advances the smaller ID.
+Each match records round, both IDs, lead (0 tie, 1 left, 2 right)
+and winner. `redraw` recomputes the latest draw and requires the
+entire draw1 file including the campaign to agree. A later append
+therefore needs a new draw. Stage 23 reopens three sizes and tests
+a changed champion.

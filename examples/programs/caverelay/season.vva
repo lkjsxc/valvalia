@@ -1,3 +1,4 @@
+mod bracket;
 mod archive;
 mod exchange;
 mod segments;
@@ -69,6 +70,7 @@ fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, P
         "bundle" | "admit" => exchange::command(store, row),
         "challenge" => challenge::generate(row),
         "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
+        "bracket" | "redraw" => bracket::command(pack, store, row),
         "league" => standings::league(pack, store, row),
         "export" => standings::export(pack, store, row),
         "begin" | "record" | "show" | "audit" => history::command(pack, store, row),
