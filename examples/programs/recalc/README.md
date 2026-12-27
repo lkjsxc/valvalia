@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
 ```
 
 ## Records and cells
@@ -345,3 +345,19 @@ order, quantities before the declaration and equal-depth ties in discovery
 order. Repeated references share one row. SOURCES ends with revision,
 cell count and edge count. Over 4,096 edges returns TRACE_SIZE without
 a partial graph. Lookup dependencies include all potential candidates.
+
+## Exception rules
+
+`RULE,A,3,MISMATCH,MISSING` replaces SKU A's [rule](exceptions.vva).
+Up to 128 rules live in the command stream across workbook changes.
+RULES writes replayable commands, separate from checkpoints. List one or
+more distinct classes among MISMATCH, MISSING and EXTRA. For a numeric
+mismatch the absolute difference must fit i64 and be at most the
+nonnegative tolerance. Blanks against numbers always block. Other listed
+classes are allowed irrespective of the amount.
+
+`EXCEPTIONS,A1:C3,PLAN!A1:B2` emits ALLOW or BLOCK for each difference
+and ends with the blocked count and number of rule calls. Unlisted SKUs
+block. Each rule caches its last successful class and pair of totals.
+Replacing a rule drops just its own cached answer. An overflow returns
+only ERR,OVERFLOW. Earlier successful calls may still warm the cache.

@@ -1259,10 +1259,39 @@ def stage18():
            "SOURCE,B1,N,0,=D1,D1\nSOURCE,PLAN!B1,B,,\nSOURCE,D1,B,,\nSOURCES,1,3,1\n")
 
 
+def stage19():
+    base = ("IMPORT,3\nA,8\nB,5\nC,2\nBATCH,0,4\nPLAN!A1,A\nPLAN!B1,5\nPLAN!A2,B\nPLAN!B2,7\n")
+    rules = "RULE,A,3,MISMATCH\nRULE,B,1,MISMATCH,EXTRA\nRULE,C,0,MISSING\n"
+    run = "EXCEPTIONS,A1:C3,PLAN!A1:B2\n"
+    out = "ALLOW,A,MISMATCH\nBLOCK,B,MISMATCH\nALLOW,C,MISSING\n"
+    answer = "OK,0\nOK,1\nRULES,1\nRULES,2\nRULES,3\n"
+    data = base + rules + "RULES\n" + run*2 + "RULE,B,2,MISMATCH\n" + run
+    both = out.replace("BLOCK", "ALLOW")
+    answer += rules + out + "EXCEPTIONS,1,3\n" + out + "EXCEPTIONS,1,0\nRULES,3\n"
+    answer += both + "EXCEPTIONS,0,1\n"
+    data += "SET,1,B1,9\nRULE,C,-1,MISSING\nRULE,C,0,BAD\n" + run
+    answer += "OK,2\nERR,TOLERANCE\nERR,CATEGORY\n" + both.replace("ALLOW,A", "BLOCK,A") + "EXCEPTIONS,1,1\n"
+    yield data, answer
+    yield (f"IMPORT,1\nA,{MIN}\nBATCH,0,2\nPLAN!A1,A\nPLAN!B1,1\nRULE,A,{MAX},MISMATCH\n"
+           "EXCEPTIONS,A1:C1,PLAN!A1:B1\nSET,1,PLAN!B1,0\nEXCEPTIONS,A1:C1,PLAN!A1:B1\n"
+           "SET,2,PLAN!B1,\nEXCEPTIONS,A1:C1,PLAN!A1:B1\n",
+           "OK,0\nOK,1\nRULES,1\nERR,OVERFLOW\nOK,2\nERR,OVERFLOW\nOK,3\nBLOCK,A,MISMATCH\nEXCEPTIONS,1,1\n")
+
+
+def restore_rules(ir, engine):
+    rule = line("RULE", "A,2", 3, "MISMATCH", "MISSING")
+    saved = execute(ir, engine, rule + "RULES\n")
+    assert saved == "RULES,1\n" + rule
+    data = saved.split("\n", 1)[1] + 'IMPORT,1\n"A,2",8\nSET,0,PLAN!A1,B\nEXCEPTIONS,A1:C1,PLAN!A1:B1\n'
+    assert_equal('RULES,1\nOK,0\nOK,1\nALLOW,"A,2",MISSING\nBLOCK,B,EXTRA\nEXCEPTIONS,1,1\n',
+                 execute(ir, engine, data))
+    print(f"{engine} stored exception rule round trip")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 19), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 20), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1280,7 +1309,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
@@ -1301,7 +1330,7 @@ def main():
         if args.through >= 8:
             named_brand(args.engine)
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
-                               (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand)]:
+                               (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)

@@ -1,6 +1,7 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
 mod reconcile;
+mod exceptions;
 mod provenance;
 mod subtotal;
 mod difference;
@@ -202,6 +203,7 @@ fn dispatch(book: &mut Book, journal: &mut snapshot::Journal, lines: &mut stream
 }
 
 fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
+    let mut rules = Vec::new();
     let mut lines = stream::start();
     let mut book = book::new();
     let mut journal = snapshot::start(&book);
@@ -213,6 +215,12 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
         };
         let mut out = String::new();
         match args[0].as_str() {
+            "RULE" | "RULES" | "EXCEPTIONS" => {
+                out = match exceptions::run(&book, &mut rules, &args) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
             "AUDIT" if args.len() >= 4 => {
                 response(&mut out, book.version, audit::publish(root, &book, &args));
             }
