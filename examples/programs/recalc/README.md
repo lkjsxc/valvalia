@@ -559,3 +559,13 @@ quantity column with a live numeric range. It reports the revision
 and both sums. A ledger error includes the one-based STOCK record
 (zero before parsing), a formula error the failing address.
 Neither operation edits the workbook.
+
+## Running subtotals
+
+`RUNNING,C1,A1:A2,B1:B2` freezes numeric inputs for two independent
+running totals with common opening cell C1. Blanks contribute zero.
+Each rectangle admits 512 entries. Validate both inputs before summing.
+On overflow report the first dependency in argument then row-major order.
+Width one serializes the arms. Width two allows a native worker.
+Checkpoint 37 samples the child task directory on Linux while it processes
+bounded batches after a readiness reply. It requires a second task.

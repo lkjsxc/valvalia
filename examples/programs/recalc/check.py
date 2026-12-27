@@ -1895,6 +1895,85 @@ def close_errors(ir, engine):
         return assert_equal("OK,0\nOK,1\nERR,STOCK,2,LEDGER,5,NUMBER\nERR,FORMULA,PLAN!B5,#DIV0\n"
                             "7\nOK,1\nOK,2\nBALANCES,2,2,2\n", execute(ir, engine, data, root))
 
+def observe_workers(ir, root, request, answer):
+    import select
+    import time
+    proc = subprocess.Popen([COMPILER, "run", ir, "--engine", "native", "--grant", "input",
+                             "--grant", "out", "--grant", f"root={root}", "--grant", "threads=2"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, start_new_session=True)
+    try:
+        exchange(proc, "IMPORT,2\n1,3,7\n2,4\n", "OK,0\n")
+        parent = Path(f"/proc/{proc.pid}/task")
+        children = (parent/str(proc.pid)/"children").read_text().split()
+        paths = [Path(f"/proc/{pid}/task") for pid in children] or [parent]
+        assert all(len(os.listdir(p)) == 1 for p in paths)
+        seen = None
+        for _ in range(8):
+            count = 100
+            data = request.encode()*count
+            assert proc.stdin.write(data) == len(data)
+            deadline = time.monotonic() + 30
+            buf = b""
+            while len(buf) < len(answer.encode())*count:
+                assert time.monotonic() < deadline
+                for p in paths:
+                    tasks = os.listdir(p)
+                    if len(tasks) > 1:
+                        seen = (str(p), tasks)
+                if select.select([proc.stdout], [], [], 0)[0]:
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    assert chunk
+                    buf += chunk
+            assert_equal(answer*count, buf.decode())
+            if seen:
+                print("native RUNNING worker observed", seen, flush=True)
+                return
+        raise AssertionError("no second native task observed")
+    finally:
+        stop_client(proc)
+
+
+def workers(ir, engine):
+    request = "RUNNING,C1,A1:A2,B1:B2\n"
+    def sequential(opening, columns):
+        output = ""
+        for key, values in zip("AB", columns):
+            output += line("BASE", "C1", opening)
+            for i in range(len(values)):
+                n = opening + sum(values[:i+1])
+                cell = key + str(i+1)
+                if not MIN <= n <= MAX:
+                    return line("ERR", "OVERFLOW", cell)
+                output += line("ADD", cell, n)
+        return output
+    data = expected = ""
+    for opening, a, b in [(7, [1, 2], [3, 4]), (MAX, [0, 1], [1, 2]), (MIN, [4, -4], [0, -1])]:
+        data += "IMPORT,2\n" + line(a[0], b[0], opening) + line(a[1], b[1]) + request
+        expected += "OK,0\n" + sequential(opening, [a, b])
+    count = 0
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        for width in (1, 2):
+            count += assert_equal(expected, execute(ir, engine, data, folder, width))
+        if engine == "native":
+            observe_workers(ir, folder, request, sequential(7, [[1, 2], [3, 4]]))
+    root = scratch("overlap")
+    path = root/"workers.vva"
+    old = path.read_text()
+    path.write_text(old.replace("running(sheet, split, right)", "running(sheet, split, left)"))
+    refuse(root, path, "running(sheet, split, left)", "E_BORROW", "borrow")
+    return count
+
+
+def refuse(root, path, anchor, code, reason):
+    source = path.read_text()
+    assert source.count(anchor) == 1
+    lineno = source[:source.index(anchor)].count("\n") + 1
+    p = subprocess.run([COMPILER, "check", root/"main.vva"], capture_output=True, timeout=240)
+    error = p.stderr.decode()
+    assert p.returncode and any(f"{path}:{lineno}:" in s and code in s and reason in s
+                                for s in error.splitlines()), error
+    print(error.splitlines()[0], flush=True)
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1956,8 +2035,9 @@ CONTROLS = [
     (34, period_rules),
     (35, resume_cells),
     (36, close_errors),
+    (37, workers),
 ]
-LAST = 36
+LAST = 37
 
 
 def batches(stages, focused):

@@ -1,6 +1,7 @@
 //! One input stream holds a sequence of framed requests.
 mod carry;
 mod groups;
+mod workers;
 mod address;
 mod reconcile;
 mod reversals;
@@ -214,7 +215,7 @@ fn dispatch(book: &mut Book, journal: &mut snapshot::Journal, lines: &mut stream
     Ok(())
 }
 
-fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
+fn session(threads: Threads, root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
     let mut periods = Vec::new();
     let mut months = Vec::new();
     let mut rules = Vec::new();
@@ -274,6 +275,12 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
                 out = match period::compare_file(root, &book, &args) {
                     Ok(data) => data,
                     Err(error) => format!("ERR,{}\n", error.detail),
+                };
+            }
+            "RUNNING" if args.len() == 4 => {
+                out = match threads.run(|| workers::paired(&book, &args)) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
                 };
             }
             "RULE" | "RULES" | "EXCEPTIONS" => {
@@ -360,7 +367,7 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
 }
 
 pub fn main(threads: Threads, mut root: Directory, mut input: Stdin, mut out: Stdout) {
-    if let Err(reason) = session(&mut root, &mut input, &mut out) {
+    if let Err(reason) = session(threads, &mut root, &mut input, &mut out) {
         out.write(format!("ERR,{}\n", reason).as_bytes());
     }
 }
