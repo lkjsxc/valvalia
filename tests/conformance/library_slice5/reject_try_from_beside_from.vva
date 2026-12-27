@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Rust gives TryFrom to every type that has From, for a borrowed argument too.
+struct Name;
+impl From<&u8> for Name { fn from(_: &u8) -> Name { Name } }
+impl TryFrom<&u8> for Name { type Error = u8; fn try_from(_: &u8) -> Result<Name, u8> { Err(9) } }
+pub fn probe() -> u8 { 0 }

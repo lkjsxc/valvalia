@@ -309,6 +309,8 @@ derives an infallible `TryFrom` from every `Into`. That blanket would overlap th
 integer implementations here, so a type with only `From` has no `try_into`. Only
 [a type into itself](../tests/conformance/method_forms/reflexive_try_from.vva) is
 general, and a program [cannot write it again](../tests/conformance/method_forms/reject_reflexive_try_from.vva).
+As in Rust, a program cannot write `TryFrom` beside [a `From`](../tests/conformance/library_slice5/reject_try_from_beside_from.vva)
+or [an `Into`](../tests/conformance/library_slice5/reject_try_from_beside_into.vva) between the same types.
 `char` converts from `u32` and `u8` with `try_from`.
 
 The source operator family in `std::ops` provides these contracts:
