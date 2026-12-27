@@ -29,10 +29,14 @@ pub fn empty() -> History {
     History { archive: false, cold: Vec::new(), exits: progress::exits(), entries: Vec::new(), count: 0, total: 0 }
 }
 
+pub fn emit(name: &str, generation: usize, seq: usize, frame: &Snapshot, out: &mut Records) {
+    let label = format!("frame {} {} {} {}", name, generation, seq, frame.consumed);
+    wire::blob(out, &label, frame.text.as_bytes());
+}
+
 impl Entry {
     pub fn emit(&self, name: &str, out: &mut Records) {
-        let label = format!("frame {} {} {} {}", name, self.generation, self.seq, self.frame.consumed);
-        wire::blob(out, &label, self.frame.text.as_bytes());
+        emit(name, self.generation, self.seq, &self.frame, out);
     }
 }
 
@@ -63,6 +67,18 @@ impl History {
 }
 
 impl History {
+    // Borrow raw bytes without decoding cells for a filtered pull.
+    pub fn retained(&self, seq: usize) -> Option<(usize, &Snapshot)> {
+        let before = self.count - self.entries.len();
+        if seq > before {
+            let entry = self.find(seq)?;
+            return Some((entry.generation, &entry.frame));
+        }
+        if before - seq >= self.cold.len() { return None; }
+        let c = &self.cold[self.cold.len() - 1 - (before - seq)];
+        Some((c.generation, &c.frame))
+    }
+
     pub fn find(&self, seq: usize) -> Option<&Entry> {
         for e in &self.entries {
             if e.seq == seq { return Some(e); }

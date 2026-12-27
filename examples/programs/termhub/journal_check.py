@@ -10,7 +10,7 @@ from sink_check import channels, exact
 def validate(path):
     raw = path.read_bytes()
     tag, n, guard = struct.unpack_from('<III', raw)
-    assert tag == 0x32425548 and guard == n ^ 0xffffffff
+    assert tag == 0x33425548 and guard == n ^ 0xffffffff
     assert len(raw) == n + 16 <= 9*1024*1024
     assert zlib.adler32(raw[12:-4]) == int.from_bytes(raw[-4:], 'little')
     assert b'PRIVATE_KEYSTROKES' not in raw
@@ -62,3 +62,38 @@ def journal(engine):
             assert c.get() == 'store read 22'
         assert path.read_bytes() == bad
     print('sealed history 10 frames, 8 retained, 4 hot, wrap page, gap, torn tail and corrupt interior', flush=True)
+
+
+def cursors(engine):
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as directory:
+        grant = ['--grant', f'store={directory}']
+        def item(i):
+            return f'frame docs 1 {i} {i}', f'f{i}\n.\n'.encode()
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('follow one docs 2 0', [])
+            c.expect('follow one docs 4 0', ['reject'])
+            c.expect('follow two docs 7 0', [])
+            c.expect('follow future docs 1 1', ['reject'])
+            for i in range(14):
+                c.expect(f'follow more{i} docs 0 0', [])
+            c.expect('follow excess docs 0 0', ['reject'])
+            c.expect('replay docs', ['open docs 1'])
+            for i in range(1, 11):
+                c.expect('feed docs', [item(i)], snapshot(i, item(i)[1]))
+                if i == 2:
+                    c.expect('pull one', [item(2), 'cursor one docs 2'])
+            c.expect('pull two', ['gap docs frame 1 2', item(7), 'cursor two docs 7'])
+            c.expect('close docs', ['closed docs 1'])
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('pull one', [item(3), 'cursor one docs 3'])
+            for i in range(8, 11):
+                c.expect('pull two', [item(i), f'cursor two docs {i}'])
+            for _ in range(2):
+                c.expect('pull two', ['cursor two docs 10'])
+            c.expect('unfollow one', [])
+            c.expect('pull one', ['reject'])
+            c.expect('retire docs', ['retired docs 3'])
+            c.expect('register new docs', ['registered new 3'])
+            c.expect('pull two', ['reject'])
+    print('two independent filters and cursors, gap 1..2, resume at 3 and 8, retirement', flush=True)

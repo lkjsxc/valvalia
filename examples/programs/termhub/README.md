@@ -17,11 +17,11 @@ two recorded streams. It prints JSON lines with binary fields in hex.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 10.
+[The check](check.py) accepts a cumulative stage from 1 to 11.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -72,6 +72,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
     `--grant "src=$src" --grant "work=$work" --grant input --grant out`
     are supplied. Compare the current selector, binary joined output
     and exact cache decision after a detached edit and a no-change build.
+
+11. Resume independent filtered readers after replacing the hub. Check
+    different thresholds, cursor gaps, idempotent empty pulls and retirement.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -239,10 +242,10 @@ connection serials, frame and PTY totals, the last eight complete frames
 and the exit ring. No command payloads or deferred packets are saved.
 Shell output itself can contain sensitive text. Give the journal the same
 protection as the terminal. Unregistered viewers and retired targets are
-excluded when restoring marks. Focus, watches and subscriptions are local
+excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB2 and two u32 words for payload
+A [segment](segment.vva) starts with HUB3 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. One sealed and one pending segment of at most
@@ -266,3 +269,15 @@ acknowledged, lost (no positive acknowledgement), abandoned (queued or
 in flight) or expired beyond 64 serials. None of those imply child
 execution. Reconnect explicitly and check the child marker. Acknowledged
 and unacknowledged input are equally ineligible for replay.
+
+## Filtered readers
+
+`follow READER NAME MIN AFTER` creates one of 16 distinct readers, with
+group-style labels. Start after the given sequence (zero for the beginning).
+`pull READER` reports any lost range, skips frames below MIN consumed bytes
+and emits at most one qualifying snapshot. The cursor record gives the last
+examined sequence. Each reader advances independently. `unfollow READER`
+or retiring the member removes it. Stored hubs checkpoint these cursors
+before writing replies. An interrupted pull can advance before delivery.
+A reader that needs repeat delivery can reopen at its last received sequence
+while the relevant frames remain retained.

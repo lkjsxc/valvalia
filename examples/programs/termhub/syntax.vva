@@ -114,7 +114,16 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         if c.args.len() == 2 { number(c, 1, usize::MAX)?; }
         return literal(c, start);
     }
-    if v == "register" {
+    if v == "follow" {
+        arity(c, 4, 4)?;
+        group(c)?;
+        name(c, 1)?;
+        number(c, 2, u32::MAX as usize)?;
+        number(c, 3, usize::MAX)?;
+    } else if v == "pull" || v == "unfollow" {
+        arity(c, 1, 1)?;
+        group(c)?;
+    } else if v == "register" {
         arity(c, 2, 2)?;
         name(c, 0)?;
         name(c, 1)?;

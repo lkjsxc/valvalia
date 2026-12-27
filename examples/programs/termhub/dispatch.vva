@@ -5,6 +5,7 @@ use super::{history, session, script, packet, membership, subscription, queue, r
 use super::script::Command;
 
 pub struct Hub {
+    pub readers: super::cursors::Readers,
     pub recovery: super::recovery::Recovery,
     pub watches: watch::Watches,
     pub checkpoints: progress::Checkpoints,
@@ -27,6 +28,7 @@ pub fn hub() -> Hub {
         outputs.push(queue::output());
     }
     Hub {
+        readers: super::cursors::readers(),
         recovery: super::recovery::initial(),
         watches: watch::watches(), checkpoints: progress::checkpoints(),
         links, logs, outputs, page: hits::page(), book: membership::book(),
@@ -133,6 +135,17 @@ impl Hub {
 
     pub fn command(&mut self, c: &Command, out: &mut Records) -> Option<()> {
         let n = c.args.len();
+        if c.verb == "follow" {
+            let i = self.book.slot(c.args[1])?;
+            let minimum = c.args[2].parse::<u32>().ok()?;
+            let after = c.args[3].parse::<usize>().ok()?;
+            if after > self.logs[i].count { return None; }
+            return self.readers.add(c.args[0], self.book.key(i), after, minimum);
+        }
+        if c.verb == "unfollow" { return self.readers.remove(c.args[0]); }
+        if c.verb == "pull" {
+            return self.readers.next(c.args[0], &self.book, &self.logs, out);
+        }
         if c.verb == "epoch" {
             out.write(format!("epoch {} {}\n", self.recovery.epoch, self.recovery.prior).as_bytes());
             return Some(());
@@ -151,6 +164,7 @@ impl Hub {
             let i = self.book.slot(c.args[0])?;
             if self.links[i].active || self.links[i].live { return None; }
             self.deferred.retire(&self.book, i, &mut self.outputs[i], out);
+            self.readers.retire(self.book.key(i));
             self.book.retire(i, out);
             self.page.clear();
             let archive = self.logs[i].archive;

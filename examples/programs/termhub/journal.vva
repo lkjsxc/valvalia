@@ -20,6 +20,7 @@ fn load(r: &mut segment::Reader, hub: &mut Hub) -> Option<()> {
         hub.logs[i].load(r, serial)?;
     }
     hub.checkpoints.load(&hub.book, &hub.links, &hub.logs, r)?;
+    hub.readers.load(&hub.book, &hub.logs, r)?;
     if !r.finished() { return None; }
     Some(())
 }
@@ -34,6 +35,7 @@ pub fn seal(dir: &mut Directory, hub: &Hub) -> Result<(), i64> {
         hub.logs[i].save(&mut w);
     }
     hub.checkpoints.save(&hub.book, &mut w);
+    hub.readers.save(&hub.book, &mut w);
     w.commit(dir)
 }
 

@@ -678,7 +678,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 11))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 12))
     args = parser.parse_args()
     completed = 0
     try:
@@ -732,6 +732,10 @@ def main():
         if args.through >= 10:
             from mill_check import integration
             integration(args.engine, ir)
+            completed += 1
+        if args.through >= 11:
+            from journal_check import cursors
+            cursors(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,
