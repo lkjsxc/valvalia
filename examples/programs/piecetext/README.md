@@ -184,3 +184,28 @@ must increase. Supply 1–64 changes. A missing range replaces the entire buffer
 Each UTF-16 range sees all earlier replacements in this notification. Publication
 creates one undo step. Invalid changes roll back text, selections and insertions.
 Stage 7 checks fragmented frames, rollback and a frozen-range mutant.
+
+## Span Grep
+
+Use `find KEY xPATTERN request` to write a frozen Span Grep request in
+the output directory. Its bytes are `find`, LF, 1–256 printable ASCII pattern
+bytes, LF and the entire log. Only ASCII logs with at most 4096 bytes before
+each LF are eligible. CR counts as content here. Give the peer a read of
+the request on stdin and capture its stdout under a fresh source basename.
+
+`matches KEY xREPLACEMENT response` takes the original document key and
+a response basename. The response must fit 131072 bytes and end with LF.
+`S:line` selects increasing one-based LF records, `M:line:start:end:bytes`
+specifies nonempty ordered global byte ranges and `C:count` closes the
+response. Piece Text checks record bounds, payloads, CRLF boundaries and
+the selection count. It relies on the caller to pair a response with its
+original key and on the peer for pattern semantics and completeness.
+All replacements become one undo step. Zero matches leave history alone.
+
+Stage 8 requires GNU grep and the local Git object
+`1527f0dbec41b060de7102deaa602885a3d5b8e8`. [peer.py](peer.py)
+archives that unchanged Span Grep directory, LICENSE and NOTICE into a
+temporary directory under target. It runs the selected engine with
+`--grant input --grant out --grant threads=1` on the exported bytes and
+compares records with C-locale GNU grep. The example replays the same edit
+prefix against unchanged input to import the response in a second process.

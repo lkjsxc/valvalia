@@ -90,3 +90,16 @@ pub fn save(
     if dest.sync().is_err() { return Err(Fault { reason: "directory", at: written }); }
     Ok(written.to_string())
 }
+
+pub fn publish(dest: &mut Directory, name: &str, bytes: &[u8]) -> Result<String, Fault> {
+    if !basename(name) { return Err(Fault { reason: "name", at: 4 }); }
+    let mut file = match dest.create_new(name) {
+        Ok(file) => file,
+        Err(errno) => return Err(Fault { reason: "create", at: errno as usize }),
+    };
+    let written = bytes.len();
+    if file.write_all(bytes).is_err() { return Err(Fault { reason: "write", at: 0 }); }
+    if file.sync().is_err() { return Err(Fault { reason: "sync", at: written }); }
+    if dest.sync().is_err() { return Err(Fault { reason: "directory", at: written }); }
+    Ok(written.to_string())
+}
