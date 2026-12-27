@@ -225,7 +225,7 @@ def brand(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
     TARGET.mkdir(parents=True, exist_ok=True)
@@ -248,7 +248,8 @@ def main():
         def invoke(root, commands, width=1):
             return compiler("run", season_ir, "--engine", args.engine, "--grant", "input",
                             "--grant", "out", "--grant", f"threads={width}",
-                            "--grant", f"levels={root}", "--grant", f"store={root}", data="\n".join(commands) + "\n").splitlines()
+                            "--grant", f"levels={root}", "--grant", f"store={root}",
+                            data="\n".join(commands) + "\n").splitlines()
 
         if args.through >= 6:
             brand(args.engine)
@@ -256,6 +257,9 @@ def main():
     if args.through >= 8:
         from duo_check import partners
         partners(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
+    if args.through >= 12:
+        from duo_check import full_season
+        full_season(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT, invoke)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
           batch.turns, "ticks including 300 strip cases, complete")
 

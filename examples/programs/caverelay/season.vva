@@ -1,6 +1,7 @@
 mod history;
 mod standings;
 mod editor;
+mod challenge;
 mod storage;
 mod checkpoint;
 mod planner;
@@ -45,6 +46,7 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
 
 fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
     match row[0] {
+        "challenge" => challenge::generate(row),
         "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
         "export" => standings::export(pack, store, row),
         "begin" | "record" | "show" | "audit" => history::command(pack, store, row),

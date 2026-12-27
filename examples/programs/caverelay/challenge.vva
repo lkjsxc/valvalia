@@ -1,0 +1,63 @@
+// A seed describes a corridor, including direction, terrain and starting
+// charge. Some candidates are deliberately infeasible at the proposed time.
+use crate::fields::{arity, bad, number, Problem};
+use crate::model::Mission;
+use crate::planner::Answer;
+use crate::records;
+use crate::{checkpoint, objectives, planner, playback, scenario, tracks};
+
+fn candidate(seed: usize) -> String {
+    let distance = seed % 3 + 2;
+    let width = distance + 3;
+    let reversed = seed / 3 % 2 == 1;
+    let start = if reversed { distance } else { 0 };
+    let exit = distance - start;
+    let charge = distance + seed / 6 % 3 - 1;
+    let mut tiles = String::new();
+    let mut cargo = String::new();
+    for i in 0..width {
+        let tile = if i == exit { '2' }
+            else if i == distance + 1 { '1' }
+            else if i > 0 && i < distance && seed / 18 % 2 == 1 { '4' }
+            else { '0' };
+        tiles.push(tile);
+        cargo.push(if i == start { '1' } else { '0' });
+    }
+    format!("M {} 1 {} {} {} {} 0 {} {}", width, distance + 2, start, charge, width - 1, tiles, cargo)
+}
+
+fn search(m: &Mission, depth: usize, budget: usize) -> Result<Answer, Problem> {
+    let request = planner::Request {
+        prefix: Vec::new(), depth, frontier: 1024, visited: budget,
+        a: vec![None; depth], b: vec![None; depth],
+    };
+    let mut point = checkpoint::plain();
+    planner::solve(m, &request, &mut point)
+}
+
+pub fn generate(row: &[&str]) -> Result<String, Problem> {
+    arity(row, 3)?;
+    let seed = number(row, 1, 35)?;
+    let budget = number(row, 2, 4096)?;
+    let line = candidate(seed);
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let m = scenario::parse(&fields)?;
+    let (pairs, predicted) = match search(&m, m.limit, budget)? {
+        Answer::Win(pairs, state) => (pairs, state),
+        Answer::Cut(n) => return Ok(format!("cut {}", n)),
+        Answer::Absent(_) => return Ok(format!("rejected {}", seed)),
+        Answer::Paused(_, _) => return Err(bad("challenge", 1, "incomplete")),
+    };
+    let log = playback::replay(&m, &pairs, "challenge", 1)?;
+    if log.state.tick != m.limit || log.state.status != objectives::WON
+        || records::state(&log.state) != records::state(&predicted) {
+        return Err(bad("challenge", 1, "witness"));
+    }
+    let shorter = match search(&m, m.limit - 1, budget)? {
+        Answer::Absent(n) => n,
+        Answer::Cut(n) => return Ok(format!("cut {}", n)),
+        _ => return Err(bad("challenge", 1, "shorter")),
+    };
+    let replay = crate::trace(&m, &pairs)?;
+    Ok(format!("challenge {} none {}\n{}\nR {}\n{}", seed, shorter, line, tracks::encode(&pairs), replay))
+}

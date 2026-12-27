@@ -75,3 +75,13 @@ pub fn receive(m: &Mission, round: &mut Round, seat: usize, row: &[&str]) -> Res
         _ => Ok(format!("await {}", 1 - seat)),
     }
 }
+
+// A peer can forward the exact pair history without acquiring write authority.
+// The season independently checks the destination slot and replays the orders.
+pub fn submit(round: &Round, id: usize, row: &[&str]) -> Result<String, Problem> {
+    let slot = number(row, 1, 32)?;
+    if slot == 0 || round.slots[0].is_some() || round.slots[1].is_some() {
+        return Err(bad("submit", 1, "incomplete"));
+    }
+    Ok(format!("record {} {} {}", slot, id, tracks::encode(&round.log.pairs)))
+}

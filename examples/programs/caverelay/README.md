@@ -340,3 +340,42 @@ past a terminal result leave the file alone.
   (0 tied, 1 left, 2 right), common prefix length, state at the split
   and both traces. Rank by win, live, loss, then Q. The stage 11 check
   compares all four operations with independent replays.
+
+### Seeded challenges
+
+`challenge seed visited` selects one of 36 corridor candidates (0–35)
+varying length, direction, charge and unstable ground. A wall keeps B
+apart. The planner searches both tracks freely using frontier 1024
+and visited 0–4096. A cutoff proves nothing. `rejected seed` means no
+win at the proposed depth. Acceptance requires a winning replay at the
+limit and another exhaustive search finding none one turn earlier.
+The reply gives the seed and shorter search result, then M, R and a
+full trace. Feed M and R to the original game to repeat the win.
+
+```sh
+for engine in interpreter native; do
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 12
+done
+```
+
+The cumulative suite includes all earlier controls. Stage 12 samples
+four seeds including both endpoints, checks a cutoff and rejects 36.
+
+### Complete season demo
+
+After both orders resolve, either peer may send `submit next` (1–32).
+With no outstanding order the reply is a complete record command.
+Use the same pack for play and recording. The receiving season verifies
+the slot and prerequisites and replays the tracks on its own level.
+A submission transfers orders only. It cannot certify their origin.
+
+Run [the complete season](fixtures/full.txt) in a fresh private directory.
+The stage 12 driver gets its first record from two actual Unix peers,
+then checks all seven victories and the full stored history.
+
+```sh
+mkdir -p target
+game=examples/programs/caverelay
+store=$(mktemp -d target/season.XXXXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine native --grant levels="$game/fixtures" --grant store="$store" --grant threads=2 --grant input --grant out < "$game/fixtures/full.txt"
+```

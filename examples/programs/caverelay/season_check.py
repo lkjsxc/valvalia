@@ -89,3 +89,6 @@ def season(through, target, run, compiler, emit, engine):
         if through >= 11:
             from editor_check import edits
             edits(run, root)
+        if through >= 12:
+            from challenge_check import challenges
+            challenges(run, root)

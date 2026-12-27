@@ -88,7 +88,12 @@ fn session(
                 if let Some(game) = active.as_mut() {
                     let m = &pack::find(pack, id)?.mission;
                     let old = game.log.state.tick;
-                    let answer = match round::receive(m, game, seat.id, &row) {
+                    let result = if row.len() == 2 && row[0] == "submit" {
+                        round::submit(game, id, &row)
+                    } else {
+                        round::receive(m, game, seat.id, &row)
+                    };
+                    let answer = match result {
                         Ok(s) => s,
                         Err(e) => format!("E {} {} {}", e.op, e.field, e.reason),
                     };

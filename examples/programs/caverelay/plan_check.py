@@ -3,9 +3,9 @@ from itertools import product
 from season_check import compare, decode, levels, trace
 
 
-def exhaustive(line):
+def exhaustive(line, initial=None):
     _, key, a, b, depth, _, _, x, y = line.split()
-    start = trace(levels()[int(key)][2], decode(a, b))[0]
+    start = trace(initial or levels()[int(key)][2], decode(a, b))[0]
     layer, count, edges = [(start, ())], 1, 0
     for tick in range(int(depth)):
         fresh, winners = {}, []

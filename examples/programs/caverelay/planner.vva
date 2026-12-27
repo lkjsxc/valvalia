@@ -109,13 +109,29 @@ fn expand(m: &Mission, s: &State, req: &Request, depth: usize) -> Vec<Child> {
     low
 }
 
-pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> Result<String, Problem> {
+pub enum Answer {
+    Win(Vec<Orders>, State),
+    Absent(usize),
+    Cut(usize),
+    Paused(usize, usize),
+}
+
+fn render(answer: Answer) -> String {
+    match answer {
+        Answer::Win(path, state) => format!("win {} {}", tracks::encode(&path), records::state(&state)),
+        Answer::Absent(n) => format!("none {}", n),
+        Answer::Cut(n) => format!("cut {}", n),
+        Answer::Paused(head, n) => format!("paused {} {}", head, n),
+    }
+}
+
+pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> Result<Answer, Problem> {
     let initial = playback::replay(m, &req.prefix, "plan", 2)?.state;
     if initial.status != objectives::LIVE {
         return Err(bad("plan", 2, "terminal"));
     }
     if req.frontier == 0 || req.visited == 0 {
-        return Ok(String::from("cut 0"));
+        return Ok(Answer::Cut(0));
     }
     let mut nodes: Arena<Visit, Kind> = Arena::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -128,7 +144,7 @@ pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> 
     let mut head = 0;
     while head < queue.len() {
         if checkpoint::verify(point, head, queue.len())? {
-            return Ok(format!("paused {} {}", head, queue.len()));
+            return Ok(Answer::Paused(head, queue.len()));
         }
         let key = queue[head];
         head += 1;
@@ -139,16 +155,20 @@ pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> 
             if child.state.status == objectives::WON {
                 let mut path = route::reconstruct(&nodes, key);
                 path.push(child.pair);
-                return Ok(format!("win {} {}", tracks::encode(&path), records::state(&child.state)));
+                return Ok(Answer::Win(path, child.state));
             }
             if depth + 1 < req.depth && child.state.status == objectives::LIVE {
                 // One fixed mission and constraint tape per search. Tick determines
                 // the remaining suffix. The canonical S record covers every mutable field.
-                if !seen.insert(records::state(&child.state)) {
-                    continue;
-                }
+                let identity = records::state(&child.state);
                 if queue.len() == req.visited || queue.len() - head == req.frontier {
-                    return Ok(format!("cut {}", queue.len()));
+                    if seen.contains(&identity) {
+                        continue;
+                    }
+                    return Ok(Answer::Cut(queue.len()));
+                }
+                if !seen.insert(identity) {
+                    continue;
                 }
                 if head <= point.at && point.at <= 4096 {
                     point.journal.push_str(&format!("via {} {} {} {}\n",
@@ -159,7 +179,7 @@ pub fn solve(m: &Mission, req: &Request, point: &mut checkpoint::Checkpoint) -> 
             }
         }
     }
-    Ok(format!("none {}", queue.len()))
+    Ok(Answer::Absent(queue.len()))
 }
 
 pub fn command(pack: &pack::Pack, root: &mut Directory, row: &[&str]) -> Result<String, Problem> {
@@ -184,5 +204,5 @@ pub fn command(pack: &pack::Pack, root: &mut Directory, row: &[&str]) -> Result<
     if pause && !point.saved.is_empty() {
         storage::replace(root, "frontier", &point.saved)?;
     }
-    Ok(answer)
+    Ok(render(answer))
 }

@@ -14,7 +14,7 @@ from season_check import compare, trace
 START = "M 4 1 5 0 4 3 4 0002 1000"
 
 
-def converse(stack, compiler, ir, engine, root, timeout):
+def converse(stack, compiler, ir, engine, root, timeout, season=False):
     listeners, args = [], [compiler, "run", ir, "--engine", engine]
     for grant in ["clock", "ready", "out", f"links={root}", f"levels={root}"]:
         args.extend(["--grant", grant])
@@ -54,24 +54,33 @@ def converse(stack, compiler, ir, engine, root, timeout):
         replies.append(data.decode().strip())
 
     transact(0, "join 11")
-    transact(1, "order 1 1 1 0")
-    transact(1, "order 1 1 1 0")
-    transact(1, "order 1 1 1 4")
-    peers[1].sendall(b"ord")
-    peers[1].close()
-    peers[1] = accept(1)
-    transact(1, "")
-    transact(1, "sync")
-    transact(0, "order 1 1 1 2")
-    transact(0, "order 1 0 1 2")
-    transact(0, "order 1 0 1 2")
-    transact(0, "rewind 1 0")
-    transact(0, "order 1 0 1 2")
-    transact(1, "order 2 1 1 0")
-    transact(0, "order 2 0 1 0")
-    transact(0, "rewind 2 0")
-    transact(0, "order 3 0 1 2")
-    transact(1, "order 3 1 1 0")
+    if season:
+        for tick, action in enumerate([5, 2, 2, 6], 1):
+            first = tick % 2
+            for seat in [first, 1 - first]:
+                transact(seat, f"order 1 {seat} {tick} {action if seat == 0 else 0}")
+                if seat == first and tick == 1:
+                    transact(seat, "submit 1")
+        transact(0, "submit 1")
+    else:
+        transact(1, "order 1 1 1 0")
+        transact(1, "order 1 1 1 0")
+        transact(1, "order 1 1 1 4")
+        peers[1].sendall(b"ord")
+        peers[1].close()
+        peers[1] = accept(1)
+        transact(1, "")
+        transact(1, "sync")
+        transact(0, "order 1 1 1 2")
+        transact(0, "order 1 0 1 2")
+        transact(0, "order 1 0 1 2")
+        transact(0, "rewind 1 0")
+        transact(0, "order 1 0 1 2")
+        transact(1, "order 2 1 1 0")
+        transact(0, "order 2 0 1 0")
+        transact(0, "rewind 2 0")
+        transact(0, "order 3 0 1 2")
+        transact(1, "order 3 1 1 0")
     transact(1, "quit")
     out, err = proc.communicate(timeout=timeout)
     assert not proc.returncode and not out, (out, err, proc.returncode)
@@ -117,3 +126,33 @@ def partners(here, target, compiler, emit, engine, timeout):
             else:
                 assert not mutant, "attempt-blind mutant survived"
                 correct = replies
+
+def full_season(here, target, compiler, emit, engine, timeout, run):
+    from history_check import saved
+    from season_check import FIX, SOURCE, DEMO, levels, decode
+    with tempfile.TemporaryDirectory(dir=target) as temp, ExitStack() as stack:
+        root = Path(temp)
+        (root / "pack").write_text(SOURCE)
+        replies = converse(stack, compiler, emit(here, "duo.vva"), engine, root, timeout, True)
+        first = levels()[11][2]
+        rows = trace(first, decode("5226", "0000"))[1]
+        expected = [f"1 0 - - {first.record()} 1"]
+        for tick in range(1, 5):
+            expected.append(f"await {1 - tick % 2}")
+            if tick == 1:
+                expected.append("E submit 1 incomplete")
+            expected.append(rows[tick])
+        compare(replies, expected + ["record 1 11 5226 0000", "closed"])
+        commands = (FIX / "full.txt").read_text().splitlines()
+        assert commands[1] == replies[-2]
+        commands[1] = replies[-2]
+        records, want = [], ["open 11"]
+        for line in DEMO:
+            _, key, x, y = line.split()
+            records.append((int(key), x, y))
+            content, restored, boards = saved(records)
+            want += content.splitlines()[-2:]
+        assert len(boards) == 7 and all(board.status == 1 for board in boards)
+        compare(run(root, commands), want + restored)
+        assert (root / "campaign").read_text() == content
+        print("peer submission and complete season", len(replies), "replies", len(want + restored), "records")
