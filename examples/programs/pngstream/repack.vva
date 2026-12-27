@@ -1,0 +1,21 @@
+use crate::{candidates, costs, decode, encode};
+use crate::error::Error;
+use crate::raw::Frame;
+
+/// Ranking is independent of both the original filters and the old IDAT
+/// boundaries. An indexed input has already been expanded to straight RGBA.
+#[authority()]
+fn choose(frame: &Frame) -> Vec<u8> {
+    let mut scratch = candidates::workspace(frame.layout);
+    let groups = candidates::parallel(frame.layout, &frame.pixels, &mut scratch);
+    let rule = costs::signed();
+    rule.select(frame.layout, &groups)
+}
+
+pub fn file(input: &[u8], split: usize) -> Result<Vec<u8>, Error> {
+    let image = decode::read(input, 0, false)?;
+    let frame = image.frame;
+    let plan = encode::plan(frame.layout, split)?;
+    let filtered = choose(&frame);
+    Ok(encode::file(frame.layout, &filtered, plan))
+}

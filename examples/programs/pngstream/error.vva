@@ -1,0 +1,15 @@
+//! The operation names the coordinate system of the position.
+pub struct Error {
+    pub operation: String,
+    pub position: usize,
+}
+
+pub fn fail(operation: &str, position: usize) -> Error {
+    Error { operation: operation.to_string(), position }
+}
+
+impl From<crate::fields::Short> for Error {
+    fn from(short: crate::fields::Short) -> Error {
+        Error { operation: short.operation, position: short.position }
+    }
+}

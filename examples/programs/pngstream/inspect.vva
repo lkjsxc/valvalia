@@ -1,0 +1,23 @@
+use crate::chunks::Index;
+use crate::raw::Layout;
+use crate::scanlines::Decoded;
+
+/// Machine-readable records. Chunk offsets are file coordinates, row
+/// offsets refer to the inflated stream and the packed samples respectively.
+pub fn report(index: &Index, layout: Layout, compressed: usize, rows: &Decoded) -> Vec<u8> {
+    let mut text = String::new();
+    text.push_str(&format!("image {} {} {}\n", layout.width, layout.height, layout.color()));
+    for span in &index.spans {
+        let name = std::str::from_utf8(&span.name).unwrap();
+        text.push_str(&format!("chunk {} {} {}\n", span.offset, name, span.len));
+    }
+    text.push_str(&format!("sizes {} {} {}\n", compressed, layout.filtered, layout.samples));
+    for y in 0..layout.height {
+        let encoded = y * (layout.row + 1);
+        let raw = y * layout.row;
+        text.push_str(&format!("row {} {} {} {}\n", y, encoded, raw, rows.filters[y]));
+    }
+    let c = &rows.counts;
+    text.push_str(&format!("filters {} {} {} {} {}\n", c[0], c[1], c[2], c[3], c[4]));
+    text.into_bytes()
+}

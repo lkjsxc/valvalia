@@ -1,0 +1,63 @@
+use crate::raw::Layout;
+
+/// Filter zero leaves every channel, including transparent RGB, untouched.
+pub fn plain(layout: Layout, samples: &[u8]) -> Vec<u8> {
+    let mut rows = Vec::with_capacity(layout.filtered);
+    for y in 0..layout.height {
+        let start = y * layout.row;
+        rows.push(0u8);
+        rows.extend_from_slice(&samples[start..start + layout.row]);
+    }
+    rows
+}
+
+use crate::error::{Error, fail};
+use crate::predictors;
+
+pub struct Decoded {
+    pub samples: Vec<u8>,
+    pub filters: Vec<u8>,
+    pub counts: [usize; 5],
+}
+
+fn restore_row(filter: u8, stride: usize, residuals: &[u8], previous: &[u8],
+               row: &mut [u8]) {
+    if filter == 0 {
+        row.copy_from_slice(residuals);
+        return;
+    }
+    for x in 0..row.len() {
+        let left = if x >= stride { row[x - stride] } else { 0 };
+        let up = if previous.is_empty() { 0 } else { previous[x] };
+        let corner = if x >= stride && !previous.is_empty() {
+            previous[x - stride]
+        } else {
+            0
+        };
+        let prediction = predictors::predict(filter, left, up, corner);
+        row[x] = residuals[x].wrapping_add(prediction);
+    }
+}
+
+pub fn restore(layout: Layout, filtered: &[u8]) -> Result<Decoded, Error> {
+    let mut samples = vec![0u8; layout.samples];
+    let mut filters = Vec::with_capacity(layout.height);
+    let mut counts = [0usize; 5];
+    for y in 0..layout.height {
+        let offset = y * (layout.row + 1);
+        let filter = filtered[offset];
+        if filter > 4 {
+            return Err(fail("row.filter", offset));
+        }
+        counts[filter as usize] += 1;
+        filters.push(filter);
+        let start = y * layout.row;
+        let (prefix, tail) = samples.split_at_mut(start);
+        let previous = if y == 0 { &prefix[..0] } else { &prefix[start - layout.row..] };
+        let row = &mut tail[..layout.row];
+        let residuals = &filtered[offset + 1..offset + 1 + layout.row];
+        let stride = layout.stride;
+        restore_row(filter, stride, residuals, previous, row);
+    }
+    Ok(Decoded { samples, filters, counts })
+}

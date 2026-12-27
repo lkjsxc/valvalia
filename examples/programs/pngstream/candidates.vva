@@ -1,0 +1,103 @@
+//! Two concrete workers share immutable samples. Their output buffers are
+//! disjoint even though both may read the same source row at the join.
+use crate::predictors::{average, paeth};
+use crate::raw::Layout;
+
+pub const FILTERS: usize = 5;
+const MAX_CANDIDATES: usize = 327680;
+
+/// A row's residuals are stored in filter order, without the selector bytes.
+/// Views escape the workers but never outlive the caller's workspace.
+pub struct Candidates<'a> {
+    bytes: &'a [u8],
+    row: usize,
+}
+
+impl<'a> Candidates<'a> {
+    pub fn filter(&self, kind: usize) -> &'a [u8] {
+        let start = kind * self.row;
+        &self.bytes[start..start + self.row]
+    }
+}
+
+pub fn workspace(layout: Layout) -> Vec<u8> {
+    // A validated layout has at most 65536 samples. Keep even the
+    // five-way expansion independent of the number of IDAT chunks.
+    let bytes = layout.samples * FILTERS;
+    assert!(bytes <= MAX_CANDIDATES);
+    vec![0u8; bytes]
+}
+
+/// The neighbours for encoding are raw, never predicted or residual bytes.
+/// The empty previous row at the top acts as a full row of zeroes.
+#[authority()]
+fn generate<const STRIDE: usize>(current: &[u8], previous: &[u8], out: &mut [u8]) {
+    let row = current.len();
+    let (none, rest) = out.split_at_mut(row);
+    let (sub, rest) = rest.split_at_mut(row);
+    let (up, rest) = rest.split_at_mut(row);
+    let (avg, adaptive) = rest.split_at_mut(row);
+    none.copy_from_slice(current);
+    for x in 0..row {
+        let value = current[x];
+        let left = if x >= STRIDE { current[x - STRIDE] } else { 0 };
+        let above = if previous.is_empty() { 0 } else { previous[x] };
+        let corner = if x >= STRIDE && !previous.is_empty() {
+            previous[x - STRIDE]
+        } else {
+            0
+        };
+        sub[x] = value.wrapping_sub(left);
+        up[x] = value.wrapping_sub(above);
+        avg[x] = value.wrapping_sub(average(left, above));
+        adaptive[x] = value.wrapping_sub(paeth(left, above, corner));
+    }
+}
+
+#[authority()]
+fn group<'a, const STRIDE: usize>(pixels: &[u8], row: usize, first: usize,
+                                  out: &'a mut [u8]) -> Vec<Candidates<'a>> {
+    let pitch = FILTERS * row;
+    let count = out.len() / pitch;
+    for local in 0..count {
+        let y = first + local;
+        let start = y * row;
+        let previous = if y == 0 { &pixels[..0] } else { &pixels[start - row..start] };
+        let current = &pixels[start..start + row];
+        let begin = local * pitch;
+        generate::<STRIDE>(current, previous, &mut out[begin..begin + pitch]);
+    }
+    // Reborrow only after the last write. The returned views do not need
+    // the input pixels and never carry exclusive access across the join.
+    let mut rows = Vec::with_capacity(count);
+    for local in 0..count {
+        let begin = local * pitch;
+        let bytes = &out[begin..begin + pitch];
+        rows.push(Candidates { bytes, row });
+    }
+    rows
+}
+
+pub struct Groups<'a> {
+    pub top: Vec<Candidates<'a>>,
+    pub bottom: Vec<Candidates<'a>>,
+}
+
+#[authority()]
+pub fn parallel<'a>(layout: Layout, pixels: &[u8], workspace: &'a mut [u8]) -> Groups<'a> {
+    let half = layout.height / 2;
+    let (lo, hi) = workspace.split_at_mut(half * layout.row * FILTERS);
+    if layout.stride == 3 {
+        let (top, bottom) = par {
+            group::<3>(pixels, layout.row, 0, lo),
+            group::<3>(pixels, layout.row, half, hi)
+        };
+        Groups { top, bottom }
+    } else {
+        let (top, bottom) = par {
+            group::<4>(pixels, layout.row, 0, lo),
+            group::<4>(pixels, layout.row, half, hi)
+        };
+        Groups { top, bottom }
+    }
+}

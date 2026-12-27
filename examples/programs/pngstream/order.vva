@@ -1,0 +1,102 @@
+//! Restrict the accepted ancillary vocabulary. Text is opaque and discarded.
+//! No color interpretation or background compositing is performed.
+use crate::error::{Error, fail};
+
+pub const HEADER: usize = 0;
+pub const DATA: usize = 1;
+pub const OTHER: usize = 2;
+pub const PALETTE: usize = 3;
+pub const ALPHA: usize = 4;
+pub const GROUPS: usize = 5;
+
+pub struct Order {
+    header: bool,
+    entries: usize,
+    alpha: bool,
+    data: bool,
+    closed: bool,
+    pub ended: bool,
+}
+
+impl Order {
+    pub fn new() -> Order {
+        Order { header: false, entries: 0, alpha: false, data: false, closed: false, ended: false }
+    }
+
+    fn palette(&mut self, len: usize, at: usize) -> Result<usize, Error> {
+        if self.data {
+            return Err(fail("plte.order", at));
+        }
+        if self.entries != 0 {
+            return Err(fail("plte.duplicate", at));
+        }
+        if len == 0 || len > 768 || len % 3 != 0 {
+            return Err(fail("plte.size", at));
+        }
+        self.entries = len / 3;
+        Ok(PALETTE)
+    }
+
+    fn transparency(&mut self, len: usize, at: usize) -> Result<usize, Error> {
+        if self.data || self.entries == 0 {
+            return Err(fail("trns.order", at));
+        }
+        if self.alpha {
+            return Err(fail("trns.duplicate", at));
+        }
+        if len == 0 || len > self.entries {
+            return Err(fail("trns.size", at));
+        }
+        self.alpha = true;
+        Ok(ALPHA)
+    }
+
+    pub fn accept(&mut self, name: &[u8], len: usize, at: usize) -> Result<usize, Error> {
+        if !self.header {
+            if name != b"IHDR" {
+                return Err(fail("ihdr.first", at));
+            }
+            if len != 13 {
+                return Err(fail("ihdr.size", at));
+            }
+            self.header = true;
+            return Ok(HEADER);
+        }
+        if name == b"IHDR" {
+            return Err(fail("ihdr.duplicate", at));
+        }
+        if name == b"PLTE" {
+            return self.palette(len, at);
+        }
+        if name == b"tRNS" {
+            return self.transparency(len, at);
+        }
+        if name == b"IDAT" {
+            if self.closed {
+                return Err(fail("idat.order", at));
+            }
+            self.data = true;
+            return Ok(DATA);
+        }
+        if self.data {
+            self.closed = true;
+        }
+        if name == b"IEND" {
+            if !self.data {
+                return Err(fail("idat.missing", at));
+            }
+            if len != 0 {
+                return Err(fail("iend.size", at));
+            }
+            self.ended = true;
+            return Ok(OTHER);
+        }
+        if name == b"tEXt" || name == b"iTXt" || name == b"zTXt" {
+            return Ok(OTHER);
+        }
+        if name[0] < 97 {
+            return Err(fail("chunk.critical", at));
+        }
+        Err(fail("chunk.ancillary", at))
+    }
+}

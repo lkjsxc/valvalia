@@ -1,0 +1,24 @@
+#!/bin/sh
+# From the repository root. Compare packed samples and two deterministic PNGs.
+set -eu
+: "${VALVALIA_COMPILER:?set VALVALIA_COMPILER to the compiler path}"
+p=examples/programs/pngstream
+mkdir -p target
+work=$(mktemp -d target/pngstream-demo.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir "$p/main.vva" -o "$work/main.vvair"
+pngstream() {
+    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/main.vvair" \
+        --engine native --grant args --grant input --grant out --grant errors \
+        --grant status --grant threads=2 -- "$@"
+}
+pngstream inspect 1 < "$p/fixtures/indices.png"
+pngstream decode < "$p/fixtures/indices.png" > "$work/samples.rgba"
+cmp "$work/samples.rgba" "$p/fixtures/samples.rgba"
+pngstream encode rgba 3 3 < "$work/samples.rgba" > "$work/plain.png"
+pngstream repack 13 < "$work/plain.png" > "$work/from-raw.png"
+pngstream repack 13 < "$p/fixtures/indices.png" > "$work/from-index.png"
+cmp "$work/from-raw.png" "$work/from-index.png"
+pngstream inspect < "$work/from-index.png"
+pngstream decode 3 < "$work/from-index.png" > "$work/recovered.rgba"
+cmp "$work/recovered.rgba" "$p/fixtures/samples.rgba"
