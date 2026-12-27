@@ -811,6 +811,11 @@ def paired(suite):
     exercise(suite)
 
 
+def fencing(suite):
+    from fencing import fencing as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -820,6 +825,7 @@ STAGES = [
     fragments,
     prefixes,
     paired,
+    fencing,
 ]
 
 

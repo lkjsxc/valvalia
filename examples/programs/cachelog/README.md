@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 18
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 19
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -419,3 +419,16 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/verif
   --engine native --grant args --grant input --grant out --grant status --grant threads=2 \
   -- pair 0 < "$root/snapshot" > "$dest/verified"
 ```
+
+## Writer fencing
+
+After recovery under the stable advisory lock, each writer atomically
+publishes and syncs a [generation](generation.vva) file (nonzero big-endian
+u64 and FNV-1a-32). Exhaustion refuses startup. Never unlink lock or remove
+generation from a provisioned root. `GENERATION` returns a decimal bulk.
+Send `FENCE generation request` with one complete ONCE array in the last
+bulk (up to 4096 bytes). A stale generation fails before receipt lookup.
+After takeover obtain the new generation and rewrap the **same inner bytes**.
+Unwrapped requests remain unfenced. [Tests](fencing.py) kill the lock holder
+after a reply and compare two overlapping calls with both possible orders.
+This assumes cooperative local writers sharing one directory and inode.

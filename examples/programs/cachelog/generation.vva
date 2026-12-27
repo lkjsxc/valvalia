@@ -1,0 +1,23 @@
+//! Only called while holding the stable lock, after successful recovery.
+use crate::binary::{checksum, seal, wide, word};
+use crate::failure::{Failure, invalid};
+use crate::files;
+
+pub fn advance(root: &mut Directory) -> Result<u64, Failure> {
+    let old = match files::load(root, "generation", 12)? {
+        None => 0u64,
+        Some(bytes) => {
+            let mut at = 0usize;
+            let n = wide(&bytes, &mut at)?;
+            if n == 0 || word(&bytes, &mut at)? != checksum(&bytes[..8]) {
+                return Err(invalid("generation", 0));
+            }
+            n
+        }
+    };
+    let next = old.checked_add(1).ok_or(invalid("generation-limit", 0))?;
+    let mut bytes = next.to_be_bytes().to_vec();
+    seal(&mut bytes);
+    files::publish(root, "generation", &bytes)?;
+    Ok(next)
+}

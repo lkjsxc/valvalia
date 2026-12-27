@@ -5,6 +5,7 @@ mod binary;
 mod journal;
 mod storage;
 mod recovery;
+mod generation;
 mod checkpoint;
 mod manifest;
 mod files;

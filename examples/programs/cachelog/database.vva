@@ -51,6 +51,16 @@ impl<'a> Visitor<'a> for Database {
             Command::Checkpoint => reply(checkpoint::save(&mut self.store, &self.table), out),
             Command::Import => reply(checkpoint::bootstrap(&mut self.store, &mut self.table), out),
             Command::Changes(n) => inspect::changes(&self.store, n, out),
+            Command::Generation => {
+                crate::resp::bulk(out, self.store.generation.to_string().as_bytes());
+            }
+            Command::Fenced(generation, request) => {
+                if generation == self.store.generation {
+                    self.once(request, out);
+                } else {
+                    out.extend_from_slice(b"-ERR generation\r\n");
+                }
+            }
             Command::Once(request) => self.once(request, out),
             Command::Write(change) => match self.table.prepare(&change) {
                 Ok(plan) => {

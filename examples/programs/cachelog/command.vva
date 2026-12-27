@@ -20,6 +20,8 @@ pub enum Command<'a> {
     Checkpoint,
     Import,
     Status,
+    Generation,
+    Fenced(u64, crate::receipt::Request),
     Sync,
     Changes(u64),
     Pull(u64, u64),
@@ -42,9 +44,24 @@ fn validate<'a>(parts: &[&'a [u8]], wire: &[u8]) -> Command<'a> {
             "CHECKPOINT" => Command::Checkpoint,
             "IMPORT" => Command::Import,
             "SYNC" => Command::Sync,
+            "GENERATION" => Command::Generation,
             "STATUS" => Command::Status,
             _ => Command::Invalid,
         };
+    }
+    if name == "FENCE" && parts.len() == 3 {
+        let n = match std::str::from_utf8(parts[1]).ok().and_then(|s| s.parse::<u64>().ok()) {
+            Some(n) => n,
+            None => return Command::Invalid,
+        };
+        let source = crate::journal::Slice { data: parts[2] };
+        let batch = crate::resp::decode(&source);
+        if batch.requests.len() == 1 && batch.used == parts[2].len() {
+            if let Some(request) = crate::receipt::parse(&batch.requests[0], parts[2]) {
+                return Command::Fenced(n, request);
+            }
+        }
+        return Command::Invalid;
     }
     if name == "ONCE" {
         return match crate::receipt::parse(parts, wire) {
