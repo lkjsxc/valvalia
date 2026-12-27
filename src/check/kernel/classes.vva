@@ -573,6 +573,30 @@ pub(super) fn join(left: &mut Loan, right: &Loan) {
     left.effects = scoped::intersect_permissions(&left.effects, &right.effects);
 }
 
+// A call can select both a record and the referent of a shared field
+// searched in that record. The latter stores no further views. Account for
+// it only by its own entry name, with the same cut and partitions.
+fn selected_field(types: &[Type], function: &Function, found: &Found, bound: &SourceBound) -> Option<Origin> {
+    if !found.complete { return None; }
+    let Root::Parameter(index) = bound.origin.root else { return None; };
+    let TypeKind::Ref { inner, mutable: false } = types[function.locals[index].ty].kind else { return None; };
+    let mut address = bound.origin.clone();
+    if address.projections.pop() != Some(Projection::Deref) || address.projections.is_empty()
+        || !found.addresses.contains(&address) { return None; }
+    let mut ty = inner;
+    for step in &address.projections {
+        let Projection::Field(field) = step else { return None; };
+        let TypeKind::Struct { fields, .. } = &types[ty].kind else { return None; };
+        if same_knot(types, ty, ty) { return None; }
+        ty = fields.get(*field)?.ty;
+    }
+    let TypeKind::Ref { inner, mutable: false } = types[ty].kind else { return None; };
+    if any_view(types, inner) || unnamed_views(types, inner) { return None; }
+    let mut source = referent(types, function, &address);
+    source.exact = false;
+    if source == *bound { Some(address) } else { None }
+}
+
 pub(super) fn read(
     state: &State, types: &[Type], function: &Function, place: &Place, holder: &Place, line: usize,
 ) -> Result<Option<Loan>, Diagnostic> {
@@ -581,7 +605,12 @@ pub(super) fn read(
     // A bound without such a class can still lead to the view, through a
     // reference stored in it. Then the whole bound is kept below.
     let passed = passed_bounds(state, types, function, place, false, line)?;
-    if found.unmatched.iter().any(|bound| !passed.contains(bound)) { return Err(no_class(line)); }
+    let mut inexact = Vec::new();
+    for bound in &found.unmatched {
+        if passed.contains(bound) { continue; }
+        let address = selected_field(types, function, &found, bound).ok_or_else(|| no_class(line))?;
+        inexact.push(address);
+    }
     for address in found.addresses {
         let mut next = if let Root::Local(local) = address.root {
             let slot = Place { local, projections: address.projections };
@@ -593,7 +622,11 @@ pub(super) fn read(
         } else {
             let mut sources = if matches!(address.root, Root::Static | Root::Nothing) {
                 vec![SourceBound { origin: address.clone(), exact: false, partitions: Vec::new(), cut: 0 }]
-            } else { vec![referent(types, function, &address)] };
+            } else {
+                let mut source = referent(types, function, &address);
+                if inexact.contains(&address) { source.exact = false; }
+                vec![source]
+            };
             if let Some(permitted) = state.stores.get(&address) {
                 sources.extend_from_slice(permitted);
                 normalize_sources(&mut sources);

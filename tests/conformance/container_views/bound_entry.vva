@@ -1,0 +1,26 @@
+// expect: value 97
+// The result of lookup names both the store and the bytes it borrows.
+struct Store<'a> { bytes: &'a [u8] }
+struct Span<'a> { bytes: &'a [u8] }
+struct Pages<'a> { store: &'a Store<'a>, done: bool }
+fn lookup<'a>(store: &'a Store<'a>) -> Pages<'a> {
+    Pages { store, done: false }
+}
+impl<'a> Iterator for Pages<'a> {
+    type Item = Span<'a>;
+    fn next(&mut self) -> Option<Span<'a>> {
+        if self.done { return None; }
+        self.done = true;
+        Some(Span { bytes: &self.store.bytes[0..1] })
+    }
+}
+fn collect<'a>(store: &'a Store<'a>) -> Vec<Span<'a>> {
+    let mut pages = lookup(store);
+    let mut out = Vec::new();
+    while let Some(span) = pages.next() { out.push(span); }
+    out
+}
+pub fn probe() -> usize {
+    let store = Store { bytes: b"a" };
+    collect(&store)[0].bytes[0] as usize
+}
