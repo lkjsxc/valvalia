@@ -51,12 +51,12 @@ fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
         size = value;
     }
     let mut cursor = wire::Cursor::new(input, size);
-    let plan = cursor.start()?;
+    let (plan, palette) = cursor.start()?;
     let area = crop.unwrap_or(region::Rect {
         x: 0, y: 0, width: plan.image.width, height: plan.image.height,
     });
     area.validate(plan.image)?;
-    let mut output = window::Output::new(plan, area);
+    let mut output = window::Output::new(plan, area, palette);
     inflate::read(&mut cursor, &mut output)?;
     cursor.finish()?;
     Ok(output.pixels)

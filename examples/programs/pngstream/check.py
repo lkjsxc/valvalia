@@ -1690,6 +1690,50 @@ def account(expected, seen):
         raise AssertionError((expected - seen, seen - expected))
 
 
+RGB = bytes([95, 11, 22, 0, 1, 255, 5, 9, 3])
+ALPHA = b"\0\x74"
+
+
+def indexed_input(w, h, values, alpha=ALPHA, depth=2):
+    rows, _ = adam_rows(w, h, depth, 1, [bytes([i]) for i in values])
+    colors = chunk(b"PLTE", RGB) + (chunk(b"tRNS", alpha) if alpha else b"")
+    return source(w, h, 3, depth, rows, colors, 1, True)
+
+
+def live_palette(run):
+    read = Runner(run.engine, entry="stream.vva")
+    values = [i % 3 for i in range(35)]
+    crop = ["crop", 1, 1, 4, 2]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp).resolve()
+        cmd = stage_command(run, work)
+        args = ["export", "a", 5, 128, 128, *crop]
+        for alpha in [ALPHA, b""]:
+            png = indexed_input(7, 5, values, alpha)
+            raw = pillow(png, "RGBA")
+            samples = raw[32:48] + raw[60:76]
+            assert read(png, *crop, 1) == samples
+            assert RGB[:3] + (b"\0" if alpha else b"\xff") in samples
+            assert staged(cmd, args, png) == b""
+            dest = work/"image.png"
+            verify(dest.read_bytes(), 4, 2, "RGBA", samples, force(samples, 16, 4, [0, 0]))
+            dest.unlink()
+            yield "alpha" if alpha else "opaque"
+        for i, label in [(13, "column"), (34, "row")]:
+            invalid = values[:]
+            invalid[i] = 3
+            staged(cmd, args, indexed_input(7, 5, invalid), f"palette.index {i}")
+            assert not list(work.iterdir())
+            yield label
+        for bad, reason, label in [
+                (source(1, 1, 3, 1, b"\0\0"), "plte.missing 33", "missing"),
+                (source(1, 1, 3, 1, b"\0\0", chunk(b"PLTE", RGB)), "plte.depth 33", "depth"),
+                (png+b"!", f"iend.trailing {len(png)}", "trailer")]:
+            staged(cmd, args, bad, reason)
+            assert not list(work.iterdir())
+            yield label
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1723,7 +1767,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (bundles, 6),
           (compressed_text, 11),
           (fragmented_regions, 7),
-          (staged_regions, 5), (inventory, 2)]
+          (staged_regions, 5), (inventory, 2),
+          (live_palette, 7)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

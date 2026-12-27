@@ -381,3 +381,8 @@ modeled restarts drop unsynced data or directory changes. An unsynced
 rename may be absent or present. The model assumes a synced file and
 a completed atomic rename whenever the new name survives. It makes
 no physical power-loss claim.
+
+Stage 27 accepts indexed live input at 1, 2, 4 or 8 bits. PLTE and optional
+tRNS occupy at most 256 RGBA entries. Live and staged crops expand to RGBA8,
+including RGB beneath zero alpha. A missing entry anywhere in the source
+reports palette.index with the zero-based raster position, even in Adam7.

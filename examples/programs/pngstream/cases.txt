@@ -332,3 +332,10 @@ generic_control generic foreign draft
 generic_control generic writer settles on issuing draft
 inventory complete manifest
 inventory omission detected
+live_palette alpha
+live_palette opaque
+live_palette column
+live_palette row
+live_palette missing
+live_palette depth
+live_palette trailer

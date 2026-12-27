@@ -118,7 +118,7 @@ impl<'a> Cursor<'a> {
         self.close()
     }
 
-    pub fn start(&mut self) -> Result<crate::passes::Plan, Error> {
+    pub fn start(&mut self) -> Result<(crate::passes::Plan, Vec<[u8; 4]>), Error> {
         let a = self.word("signature.short")?;
         let b = self.word("signature.short")?;
         if &a != b"\x89PNG" || &b != b"\r\n\x1a\n" {
@@ -133,7 +133,7 @@ impl<'a> Cursor<'a> {
         self.order.kind = header[9];
         let width = fields::be32(&header, 0) as usize;
         let height = fields::be32(&header, 4) as usize;
-        if header[9] != 0 && header[9] != 2 && header[9] != 4 && header[9] != 6 {
+        if header[9] != 0 && header[9] != 2 && header[9] != 3 && header[9] != 4 && header[9] != 6 {
             return Err(fail("ihdr.color", 25));
         }
         if header[10] != 0 {
@@ -146,10 +146,29 @@ impl<'a> Cursor<'a> {
             return Err(fail("ihdr.interlace", 28));
         }
         let layout = Layout::scan(width, height, header[9], header[8] as usize)?;
+        let mut palette = Vec::new();
         loop {
             self.open()?;
             if self.group == DATA {
-                return crate::passes::plan(layout, header[12] != 0);
+                if layout.kind == 3 && palette.is_empty() {
+                    return Err(fail("plte.missing", self.chunk));
+                }
+                return Ok((crate::passes::plan(layout, header[12] != 0)?, palette));
+            }
+            if layout.kind == 3 && self.group == crate::order::PALETTE {
+                if self.left / 3 > 1usize << layout.depth {
+                    return Err(fail("plte.depth", self.chunk));
+                }
+                while self.left > 0 {
+                    palette.push([self.payload()?, self.payload()?, self.payload()?, 255u8]);
+                }
+            }
+            if layout.kind == 3 && self.group == crate::order::ALPHA {
+                for i in 0..self.left {
+                    palette[i][3] = self.payload()?;
+                }
+                self.close()?;
+                continue;
             }
             if self.group == crate::order::ALPHA {
                 return Err(fail("stream.key", self.chunk));

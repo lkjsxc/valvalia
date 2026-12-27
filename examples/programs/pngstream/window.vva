@@ -10,6 +10,7 @@ const WINDOW: usize = 32768;
 pub struct Output {
     plan: Plan,
     area: Rect,
+    palette: Vec<[u8; 4]>,
     pass: usize,
     previous: Vec<u8>,
     current: Vec<u8>,
@@ -22,24 +23,28 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn new(plan: Plan, area: Rect) -> Output {
+    pub fn new(plan: Plan, area: Rect, palette: Vec<[u8; 4]>) -> Output {
         let pitch = plan.image.row;
-        let size = area.width * area.height * plan.image.stride;
+        let size = area.width * area.height * if plan.image.kind == 3 { 4 } else { plan.image.stride };
         Output {
-            plan, area, pass: 0, history: vec![0u8; WINDOW], row: vec![0u8; pitch + 1],
+            plan, area, palette, pass: 0, history: vec![0u8; WINDOW], row: vec![0u8; pitch + 1],
             previous: vec![0u8; pitch], current: vec![0u8; pitch],
             written: 0, low: 1, high: 0, pixels: vec![0u8; size],
         }
     }
 
-    fn finish_row(&mut self, line: usize) {
+    fn finish_row(&mut self, line: usize) -> Result<(), Error> {
         let pass = self.plan.passes[self.pass];
         let layout = pass.layout;
         let width = layout.row;
         let previous = if line == 0 { &self.previous[..0] } else { &self.previous[..width] };
         let rows = sink::Rows { previous, current: &mut self.current[..width] };
         let filtered = &self.row[..width+1];
-        if layout.depth == 16 {
+        if layout.kind == 3 {
+            crate::scanlines::restore_row(filtered[0], 1, &filtered[1..], rows.previous, rows.current);
+            sink::indexed(pass, line, self.plan.image.width, rows.current, &self.palette,
+                          &self.area, &mut self.pixels)?;
+        } else if layout.depth == 16 {
             sink::deliver(&sink::Words {}, pass, line, filtered, rows, &self.area, &mut self.pixels);
         } else {
             sink::deliver(&sink::Bytes {}, pass, line, filtered, rows, &self.area, &mut self.pixels);
@@ -48,6 +53,7 @@ impl Output {
         if line + 1 == layout.height {
             self.pass += 1;
         }
+        Ok(())
     }
 
     pub fn put(&mut self, value: u8) -> Result<(), Error> {
@@ -66,7 +72,7 @@ impl Output {
         }
         self.written += 1;
         if column == pass.layout.row {
-            self.finish_row(offset / (pass.layout.row + 1));
+            self.finish_row(offset / (pass.layout.row + 1))?;
         }
         Ok(())
     }

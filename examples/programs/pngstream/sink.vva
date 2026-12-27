@@ -72,3 +72,24 @@ pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, filtered: &[u8],
         }
     }
 }
+
+/// Every source index must exist, including pixels outside the output.
+pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8; 4]],
+               area: &Rect, pixels: &mut [u8]) -> Result<(), crate::error::Error> {
+    let y = pass.y + pass.dy * line;
+    let depth = pass.layout.depth;
+    let mask = 255u8 >> (8 - depth);
+    for i in 0..pass.layout.width {
+        let x = pass.x + i * pass.dx;
+        let bit = i * depth;
+        let index = ((row[bit/8] >> (8 - depth - bit%8)) & mask) as usize;
+        if index >= palette.len() {
+            return Err(crate::error::fail("palette.index", y * width + x));
+        }
+        if y >= area.y && y < area.y + area.height && x >= area.x && x < area.x + area.width {
+            let at = ((y - area.y) * area.width + x - area.x) * 4;
+            pixels[at..at+4].copy_from_slice(&palette[index]);
+        }
+    }
+    Ok(())
+}
