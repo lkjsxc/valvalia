@@ -490,3 +490,10 @@ calls to advance. Repeated edges schedule one node but still contribute
 repeated recipe bytes. The [walk fixture](fixtures/walk.mill) pauses at
 a shared leaf and resumes the remaining branch. A fresh plan checks the
 entire graph for cycles even if a requested closure omits some nodes.
+
+Generated planning reads the whole rule and snapshots all named sources
+before taking the work lock or dispatching recipes. It converts parser and
+snapshot errors into `input REASON OFFSET PATH`. Syntax offsets count
+bytes consumed. File offsets give bytes successfully read before failure
+or the 2048-byte ceiling. Paths may include spaces. Build errors retain
+the normal format.

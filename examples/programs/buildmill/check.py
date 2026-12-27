@@ -527,7 +527,7 @@ class Suite:
         main.write_text(driver.replace("text.as_str(), &mut engine", "text.as_str(), &mut engine, writer"))
         build = race / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)", "text: &str, engine: &mut E, writer: File)")
-        source = source.replace("engine, None)", "engine, None, writer)").replace(
+        source = source.replace("engine, snapshot(), None)", "engine, snapshot(), None, writer)").replace(
             "rule: Option<&[u8]>)", "rule: Option<&[u8]>, writer: File)")
         build.write_text(source.replace("    let writer = crate::publication::lock(work)?;", ""))
         program = emit(main, race)
@@ -923,6 +923,32 @@ class Suite:
         self.run(rows, reasons=dict.fromkeys(("top", "left", "right", "leaf"), "exact"), publish=False)
         self.reset()
 
+    def errors(self):
+        self.reset()
+        (self.work / "writer").unlink()
+        self.put("root.c", b"C")
+        program = emit(HERE / "generated.vva", self.root)
+        def check(want):
+            actual = command(*self.generated_args(program))
+            assert actual == want, (actual, want)
+            if want.startswith(b"input "):
+                # The planner failed before acquisition of the dispatch lock.
+                assert snapshot(self.work) == {}
+            self.passed()
+
+        check(b"input open 0 out.d\n")
+        malformed = b"object: root.c wrong#"
+        self.put("out.d", malformed)
+        check(f"input dep-syntax {len(malformed)} out.d\n".encode())
+        self.put("out.d", b"object: root.c missing\\ header\n")
+        check(b"input open 0 missing header\n")
+        self.put("missing header", b"H" * 2049)
+        check(b"input source-size 2048 missing header\n")
+        self.put("missing header", b"H" * 2048)
+        check(b"run stamp cold\nrun unit cold\nrun link cold\ngeneration 1\n")
+        assert (self.active("files") / "bundle").read_bytes() == b"C" + b"H" * 2048
+        self.reset()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1198,14 +1224,14 @@ fn barrier(work: &mut Directory, point: u8) {
         build = dest / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)",
             "text: &str, engine: &mut E, pause: &mut Stdin, log: &mut Stdout)")
-        source = source.replace("engine, None)", "engine, None, pause, log)").replace(
+        source = source.replace("engine, snapshot(), None)", "engine, snapshot(), None, pause, log)").replace(
             "rule: Option<&[u8]>)", "rule: Option<&[u8]>, pause: &mut Stdin, log: &mut Stdout)")
         gate = r'''
     log.write(b"pause\n");
     let mut ack = [0u8; 1];
     assert_eq!(pause.read(&mut ack).unwrap(), 1);
 '''
-        for anchor in ("    let mut sources = snapshot();", "    crate::source::validate(src, epoch)?;\n    engine.finish()?;", "    engine.finish()?;"):
+        for anchor in ("    let mut sources = loaded;", "    crate::source::validate(src, epoch)?;\n    engine.finish()?;", "    engine.finish()?;"):
             assert source.count(anchor) == 1
             source = source.replace(anchor, gate + anchor)
         build.write_text(source)
@@ -1787,6 +1813,7 @@ LEGACY = {
     30: dict(turns=3),
     31: dict(retry=4),
     32: dict(walk=4),
+    33: dict(errors=5),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

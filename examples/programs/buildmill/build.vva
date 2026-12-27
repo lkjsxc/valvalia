@@ -113,17 +113,18 @@ fn complete(item: Ready, node: &Node, result: Vec<u8>) -> Artifact {
 
 pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     text: &str, engine: &mut E) -> Result<String, Fault> {
-    run_plan(src, work, manifest::parse(text)?, engine, None)
+    run_plan(src, work, manifest::parse(text)?, engine, snapshot(), None)
 }
 
 pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
-    manifest: manifest::Manifest, engine: &mut E, rule: Option<&[u8]>) -> Result<String, Fault> {
+    manifest: manifest::Manifest, engine: &mut E, loaded: Snapshot,
+    rule: Option<&[u8]>) -> Result<String, Fault> {
     let graph = plan(&manifest)?;
     let writer = crate::publication::lock(work)?;
     let current = selected(work)?;
     let mut staged = Vec::new();
     let epoch = if manifest.guarded { crate::source::epoch(src)? } else { 0 };
-    let mut sources = snapshot();
+    let mut sources = loaded;
     let mut trace = explain::start(manifest.dry, manifest.why, manifest.audit);
     // Drain the longest ready prefix that fits. Later jobs stay queued
     // until their prerequisites have been accepted into staged.
