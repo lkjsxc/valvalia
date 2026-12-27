@@ -1,0 +1,13 @@
+open build
+open tests
+fail build
+fail tests
+fail build
+close build
+open build
+fail build
+next
+next
+next
+fail tests
+next
