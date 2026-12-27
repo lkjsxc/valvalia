@@ -1,0 +1,27 @@
+mod reference_impl;
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut errors: Stderr, mut status: ExitStatus) {
+    let mut hasher = reference_impl::Hasher::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buffer[..n]),
+            Err(_) => {
+                errors.write(b"blake3: cannot read input\n");
+                status.set_status(1);
+                return;
+            }
+        }
+    }
+    let mut hash = [0u8; 32];
+    hasher.finalize(&mut hash);
+    let digits = b"0123456789abcdef";
+    let mut line = [0u8; 65];
+    for (i, byte) in hash.into_iter().enumerate() {
+        line[2 * i] = digits[(byte >> 4) as usize];
+        line[2 * i + 1] = digits[(byte & 15) as usize];
+    }
+    line[64] = b'\n';
+    out.write(&line);
+}
