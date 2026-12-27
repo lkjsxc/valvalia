@@ -14,7 +14,7 @@ pub fn identifier(name: &str) -> bool {
     true
 }
 
-fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<String, Error> {
+pub fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<String, Error> {
     let mut file = match root.open(path) {
         Ok(f) => f,
         Err(_) => return Err(fail("open", 0)),
@@ -70,7 +70,7 @@ pub fn dataset(root: &mut ReadDirectory, name: &str, large: bool) -> Result<Vec<
     contents(&mut dir, large)
 }
 
-fn child(root: &mut ReadDirectory, name: &str) -> Result<ReadDirectory, Error> {
+pub fn child(root: &mut ReadDirectory, name: &str) -> Result<ReadDirectory, Error> {
     match root.open_directory(name) {
         Ok(dir) => Ok(dir),
         Err(_) => Err(fail("open", 0)),
@@ -90,17 +90,37 @@ pub fn pin(root: &mut ReadDirectory, name: &str) -> Result<(String, ReadDirector
 }
 
 pub fn contents(root: &mut ReadDirectory, large: bool) -> Result<Vec<Table>, Error> {
+    let (mut tables, kinds) = describe(root)?;
+    populate(root, large, &mut tables, &kinds)?;
+    Ok(tables)
+}
+
+pub fn describe(root: &mut ReadDirectory) -> Result<(Vec<Table>, Vec<u8>), Error> {
+    let mut kinds: Vec<u8> = Vec::new();
     let source = read(root, "schema", 4096)?;
     let mut tables: Vec<Table> = Vec::new();
     for (at, line) in source.lines().enumerate() {
         if tables.len() == 4 { return Err(fail("tables", at)); }
+        let audit = line.starts_with("@audit ");
         let dump = line.starts_with("@dump ");
-        let mut table = schema(line.strip_prefix("@dump ").unwrap_or(line), at)?;
+        let line = line.strip_prefix("@audit ").unwrap_or(line);
+        let table = schema(line.strip_prefix("@dump ").unwrap_or(line), at)?;
         for old in &tables {
             if old.name.eq_ignore_ascii_case(&table.name) {
                 return Err(fail("duplicate", at));
             }
         }
+        tables.push(table);
+        kinds.push(if audit { 2 } else { dump as u8 });
+    }
+    if tables.is_empty() { return Err(fail("schema", 0)); }
+    Ok((tables, kinds))
+}
+
+pub fn populate(root: &mut ReadDirectory, large: bool, tables: &mut [Table], kinds: &[u8]) -> Result<(), Error> {
+    for at in 0..tables.len() {
+        let table = &mut tables[at];
+        let dump = kinds[at] != 0;
         let suffix = if dump { "dump" } else { "csv" };
         let path = format!("{}.{}", table.name, suffix);
         let raw = crate::workbook::fields();
@@ -125,12 +145,12 @@ pub fn contents(root: &mut ReadDirectory, large: bool) -> Result<Vec<Table>, Err
         }
         let records = reader.finish(fields)?;
         table.rows = if dump {
-            crate::workbook::inventory(&table, &records)?
+            let rows = crate::workbook::inventory(table, &records)?;
+            if kinds[at] == 2 { crate::workbook::audit(&rows)?; }
+            rows
         } else {
             records
         };
-        tables.push(table);
     }
-    if tables.is_empty() { return Err(fail("schema", 0)); }
-    Ok(tables)
+    Ok(())
 }

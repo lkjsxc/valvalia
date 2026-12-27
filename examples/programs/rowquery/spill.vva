@@ -15,6 +15,8 @@ mod scan;
 mod join;
 mod order;
 mod group;
+mod window;
+mod aggregate;
 mod output;
 mod project;
 mod execute;
@@ -23,16 +25,28 @@ mod prepare;
 mod explain;
 
 mod session;
+mod cursor;
 mod cache;
 mod runs;
+mod partition;
 
 pub fn main(tables: ReadDirectory, input: Stdin, mut out: Stdout, threads: Threads, scratch: TemporaryFiles, mut options: Arguments) {
     let args = options.args();
-    if args.len() == 1 {
+    let mut pairs = 0usize;
+    let mut bytes = 0usize;
+    if args.len() == 3 {
+        pairs = std::str::from_utf8(&args[1]).unwrap_or("").parse::<usize>().unwrap_or(0);
+        bytes = std::str::from_utf8(&args[2]).unwrap_or("").parse::<usize>().unwrap_or(0);
+        if pairs == 0 || pairs > 8192 || bytes == 0 || bytes > 16384 {
+            out.write(b"!\tjoin_budget\t0\n");
+            return;
+        }
+    }
+    if args.len() == 1 || args.len() == 3 {
         if let Ok(s) = std::str::from_utf8(&args[0]) {
             if let Ok(size) = s.parse::<usize>() {
                 if size > 0 && size <= 128 {
-                    let mut sorter = runs::External { scratch, size };
+                    let mut sorter = runs::External { scratch, size, pairs, bytes };
                     session::run(&mut sorter, tables, input, out);
                     return;
                 }

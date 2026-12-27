@@ -1,0 +1,98 @@
+//! Partition a single equijoin by equality-preserving key tags. Each
+//! probe owns one contiguous segment on disk. Read segments in original
+//! left order so changing the partition count cannot change a tie.
+use crate::error::{fail, Error};
+use crate::value::{Cell, NULL, TEXT};
+use crate::explain::Counts;
+use crate::plan::Plan;
+use crate::scan::{self, Rows};
+use crate::table::Table;
+use std::collections::HashMap;
+
+const PARTITIONS: usize = 8;
+const MISSING: usize = 65535;
+
+fn bucket(cell: &Cell) -> usize {
+    if cell.kind == TEXT && !cell.text.is_empty() {
+        return (cell.text.as_bytes()[0] as usize) % PARTITIONS;
+    }
+    (cell.number as usize) % PARTITIONS
+}
+
+fn emit(file: &mut File, hits: &[usize], outer: bool, start: usize, limit: usize, budget: usize) -> Result<usize, Error> {
+    let n = hits.len().max(outer as usize);
+    if start + n > limit { return Err(fail("join_rows", limit)); }
+    if (start + n) * 2 > budget { return Err(fail("join_bytes", budget)); }
+    let mut bytes: Vec<u8> = Vec::with_capacity(n * 2);
+    for id in hits { bytes.extend_from_slice(&(*id as u16).to_le_bytes()); }
+    if outer && hits.is_empty() { bytes.extend_from_slice(&(MISSING as u16).to_le_bytes()); }
+    if file.write_all(&bytes).is_err() { return Err(fail("scratch_write", start * 2)); }
+    Ok(n)
+}
+
+fn restore<'a>(file: &mut File, left: &Rows<'a>, right: &Rows<'a>, missing: &[&'a Cell], spans: &[(usize, usize)]) -> Result<Rows<'a>, Error> {
+    let mut result: Rows = Vec::new();
+    for i in 0..left.len() {
+        let (start, count) = spans[i];
+        if count == 0 { continue; }
+        let pos = start * 2;
+        if file.seek(pos as i64, 0).is_err() { return Err(fail("seek", pos)); }
+        let mut bytes = vec![0u8; count * 2];
+        let mut n = 0usize;
+        while n < bytes.len() {
+            match file.read(&mut bytes[n..]) {
+                Ok(0) => return Err(fail("incomplete", pos + n)),
+                Ok(size) => n += size,
+                Err(_) => return Err(fail("scratch_read", pos + n)),
+            }
+        }
+        for j in 0..count {
+            let id = u16::from_le_bytes([bytes[j*2], bytes[j*2+1]]) as usize;
+            if id >= right.len() && id != MISSING { return Err(fail("ordinal", pos + 2*j)); }
+            let rhs = if id == MISSING { missing } else { &right[id][..] };
+            let mut row: Vec<&Cell> = Vec::with_capacity(left[i].len() + rhs.len());
+            for x in &left[i] { row.push(*x); }
+            for x in rhs { row.push(*x); }
+            result.push(row);
+        }
+    }
+    Ok(result)
+}
+
+pub fn join<'a>(file: &mut File, plan: &Plan, tables: &'a [Table], split: bool, counts: &mut Counts, limit: usize, budget: usize) -> Result<Rows<'a>, Error> {
+    if plan.joins.len() != 1 || !plan.joins[0].hash { return Err(fail("join_mode", 0)); }
+    let spec = &plan.joins[0];
+    let other = &tables[spec.right];
+    let left = scan::scan(&tables[plan.table], split);
+    let right = scan::scan(other, split);
+    counts.steps = 1;
+    counts.left = left.len();
+    counts.right = right.len();
+    let mut spans = vec![(0usize, 0usize); left.len()];
+    let mut total = 0usize;
+    for part in 0..PARTITIONS {
+        let mut index: HashMap<(u8, i64, &str), Vec<usize>> = HashMap::new();
+        for i in 0..right.len() {
+            let x = right[i][spec.right_key];
+            if x.kind != NULL && bucket(x) == part {
+                index.entry((x.kind, x.number, x.text.as_str())).or_default().push(i);
+            }
+        }
+        let empty: Vec<usize> = Vec::new();
+        for i in 0..left.len() {
+            let x = left[i][spec.left_key];
+            if bucket(x) != part { continue; }
+            let hits = index.get(&(x.kind, x.number, x.text.as_str())).unwrap_or(&empty);
+            counts.matches(hits.len());
+            let n = emit(file, hits, spec.outer, total, limit, budget)?;
+            spans[i] = (total, n);
+            total += n;
+        }
+    }
+    counts.first = total;
+    counts.partitions = PARTITIONS;
+    counts.join_bytes = total * 2;
+    let mut missing: Vec<&Cell> = Vec::new();
+    for field in &other.columns { missing.push(&other.missing); }
+    restore(file, &left, &right, &missing, &spans)
+}

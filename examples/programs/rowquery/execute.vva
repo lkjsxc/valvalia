@@ -5,12 +5,12 @@ use crate::plan::Plan;
 use crate::scan::Rows;
 use crate::explain::Counts;
 use crate::error::{Error, fail};
-use crate::{group, order, join, output, expr, explain};
+use crate::{group, order, output, expr, explain};
 
 const UNION_LIMIT: usize = 256;
 
-fn scan<'a>(plan: &Plan, split: bool, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
-    let source = join::execute(plan, tables, split, counts)?;
+fn scan<'a, S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
+    let source = sorter.input(plan, tables, split, counts)?;
     counts.joined = source.len();
     let rows: Rows = source.into_iter()
         .filter(|row| expr::keep(&plan.filter, row, params))
@@ -20,20 +20,36 @@ fn scan<'a>(plan: &Plan, split: bool, tables: &'a [Table], params: &[Cell], coun
 }
 
 pub fn filtered<'a>(query: &Prepared, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
-    scan(&query.plan, query.split, tables, params, counts)
+    scan(&mut order::Memory {}, &query.plan, query.split, tables, params, counts)
 }
 
 fn finish<S: order::Sorter>(sorter: &mut S, plan: &Plan, params: &[Cell], rows: &mut Rows, counts: &mut Counts, body: &mut String, remaining: usize) -> Result<(), Error> {
     if plan.distinct { group::unique(rows, &plan.slots); }
     counts.visible = rows.len();
     if rows.len() > remaining { return Err(fail("union_rows", UNION_LIMIT)); }
+    if let Some(id) = counts.resume {
+        if id >= rows.len() { return Err(fail("cursor", 0)); }
+        for i in 0..rows.len() {
+            let cmp = order::compare(&rows[i], &rows[id], &plan.keys);
+            if cmp < 0 || (cmp == 0 && i <= id) { counts.skip += 1; }
+        }
+    }
     let indices = sorter.page(rows, plan, counts)?;
+    if !indices.is_empty() && counts.skip + indices.len() < rows.len() {
+        counts.last = Some(indices[indices.len() - 1]);
+    }
     output::append(body, plan, rows, &indices, params)
 }
 
 fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Table], params: &[Cell], counts: &mut Counts, body: &mut String, remaining: usize) -> Result<(), Error> {
-    let mut rows = scan(plan, split, tables, params, counts)?;
+    let mut rows = scan(sorter, plan, split, tables, params, counts)?;
     let r = &plan.reduction;
+    if !plan.window.is_empty() {
+        let ids = sorter.sequence(&rows, &plan.window, counts)?;
+        let totals = crate::window::calculate(plan, &rows, &ids)?;
+        let mut extended = crate::window::attach(&rows, &totals);
+        return finish(sorter, plan, params, &mut extended, counts, body, remaining);
+    }
     if r.active() {
         let missing = &tables[plan.table].missing;
         let groups = sorter.reduce(r, &rows, missing, split, counts)?;
@@ -44,20 +60,26 @@ fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Tab
     finish(sorter, plan, params, &mut rows, counts, body, remaining)
 }
 
-pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Table], params: &[Cell], reused: bool) -> Result<String, Error> {
+pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Table], params: &[Cell], reused: bool, resume: Option<usize>) -> Result<(String, Option<usize>), Error> {
     let mut counts = Counts::default();
+    counts.resume = resume;
     let mut result = String::new();
     let cut = query.plan.params.len();
-    let budget = if query.union.is_some() { UNION_LIMIT } else { 4096 };
+    let budget = if query.union.is_some() { UNION_LIMIT } else { 8192 };
     arm(sorter, &query.plan, query.split, tables, &params[..cut], &mut counts, &mut result, budget)?;
     if let Some(other) = &query.union {
         let mut second = Counts::default();
         arm(sorter, other, query.split, tables, &params[cut..], &mut second, &mut result, budget - counts.visible)?;
+        counts.window_runs += second.window_runs;
+        counts.window_bytes += second.window_bytes;
+        counts.join_bytes += second.join_bytes;
+        counts.partitions += second.partitions;
+        counts.merge_bytes += second.merge_bytes;
         counts.group_runs += second.group_runs;
         counts.group_bytes += second.group_bytes;
         counts.union_rows = second.visible;
         counts.visible += second.visible;
     }
     result.push_str(&explain::footer(query, &counts, reused));
-    Ok(result)
+    Ok((result, counts.last))
 }

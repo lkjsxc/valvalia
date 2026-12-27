@@ -1,0 +1,44 @@
+//! A continuation identifies a row in the unchanged visible relation.
+//! Recompute its rank with the complete stable comparator. Never accept
+//! offsets detached from the statement or the pinned input generation.
+use crate::error::{fail, Error};
+use crate::prepare::Prepared;
+use crate::value::Cell;
+use crate::output;
+
+pub struct Page {
+    pub binding: String,
+    pub after: Option<usize>,
+}
+
+fn part(key: &mut String, field: &str) {
+    key.push_str(&format!("{}:", field.len()));
+    key.push_str(field);
+}
+
+pub fn open(query: &Prepared, generation: &str, mode: &str, name: &str, args: &[Cell], token: &str) -> Result<Page, Error> {
+    let plan = &query.plan;
+    if generation.is_empty() || query.union.is_some() || plan.keys.is_empty()
+        || plan.offset != 0 || plan.limit == 0 {
+        return Err(fail("page", 0));
+    }
+    let mut binding = String::new();
+    part(&mut binding, generation);
+    part(&mut binding, mode);
+    part(&mut binding, name);
+    part(&mut binding, &query.sql);
+    for arg in args {
+        let mut text = String::new();
+        output::encode(&mut text, arg);
+        part(&mut binding, &text);
+    }
+    if binding.len() > 16384 { return Err(fail("binding", 16384)); }
+    let mut after = None;
+    if !token.is_empty() {
+        let Some((position, rest)) = token.split_once(':') else { return Err(fail("cursor", 0)); };
+        if rest != binding.as_str() { return Err(fail("stale", 0)); }
+        let Ok(id) = position.parse::<usize>() else { return Err(fail("cursor", 0)); };
+        after = Some(id);
+    }
+    Ok(Page { binding, after })
+}

@@ -132,6 +132,10 @@ def check_frame(case, lines):
     keys = set("scan join reduce order reuse left right unmatched extra joined kept groups visible emitted".split())
     if "+" in counters["join"]:
         keys.update(("first", "third", "unmatched2", "extra2"))
+    if "window_runs" in counters:
+        keys.update(("window_runs", "window_bytes"))
+    if "runs" in counters or "group_runs" in counters or "window_runs" in counters:
+        keys.add("merge_bytes")
     if "runs" in counters:
         keys.update(("runs", "bytes"))
     if "group_runs" in counters:
@@ -438,7 +442,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 25), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -477,6 +481,15 @@ def main(progress):
         if opt.through >= 12:
             outside, data = more.external(suite)
             reconciliation = more.reconcile(suite)
+        if opt.through >= 14:
+            import advanced
+            totals = advanced.totals(suite)
+        if opt.through >= 15:
+            borrowed = advanced.borrowed(suite)
+        if opt.through >= 16:
+            advanced.predicates(suite, wire)
+        if opt.through >= 19:
+            windows = advanced.windows(suite)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
@@ -499,6 +512,33 @@ def main(progress):
         if opt.through >= 12:
             more.external_check(root, opt.engine, outside, data, command, check_frame)
             more.reconcile_check(root, opt.engine, reconciliation, command, check_frame)
+        if opt.through >= 13:
+            import advanced
+            advanced.continuation(HERE, root, opt.engine, emit, command)
+        if opt.through >= 14:
+            advanced.aggregate(HERE, root, opt.engine, command, check_frame, totals)
+        if opt.through >= 15:
+            advanced.check_borrowed(root, opt.engine, command, check_frame, borrowed)
+        if opt.through >= 17:
+            advanced.pairwise(suite, opt.engine, command)
+        if opt.through >= 18:
+            advanced.partitioned(suite, opt.engine, command, wire)
+        if opt.through >= 19:
+            advanced.window_check(suite, opt.engine, command, check_frame, windows)
+        if opt.through >= 20:
+            import race
+            race.compete(HERE, suite, opt.engine, command, emit)
+        if opt.through >= 21:
+            import recovery
+            recovery.check(HERE, suite, opt.engine, command, emit)
+        if opt.through >= 22:
+            import audit
+            audit.compare(suite, opt.engine, command, check_frame, wire)
+        if opt.through >= 23:
+            advanced.ranked(suite, opt.engine, command, wire)
+        if opt.through >= 24:
+            recovery.retired(suite, opt.engine, command, wire)
+            advanced.examples(HERE, root, opt.engine, command)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

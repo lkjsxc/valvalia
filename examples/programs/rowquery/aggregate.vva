@@ -1,0 +1,54 @@
+//! Typed transition shared by ordered group merges and resident folds.
+use crate::value::{Cell, NULL};
+use crate::error::{Error, fail};
+
+pub struct Overflow {
+    pub at: usize,
+}
+
+impl From<Overflow> for Error {
+    fn from(value: Overflow) -> Error { fail("overflow", value.at) }
+}
+
+pub trait Aggregate {
+    type State;
+    type Output;
+    #[authority()]
+    fn step(&mut self, state: Self::State, input: &Cell) -> Result<Self::Output, Overflow>;
+}
+
+#[authority()]
+pub fn apply<A: Aggregate>(op: &mut A, state: A::State, input: &Cell) -> Result<A::Output, Overflow> {
+    op.step(state, input)
+}
+
+pub struct Count {
+    pub all: bool,
+}
+
+impl Aggregate for Count {
+    type State = i64;
+    type Output = i64;
+    #[authority()]
+    fn step(&mut self, state: i64, input: &Cell) -> Result<i64, Overflow> {
+        // Every counter is bounded by the admitted intermediate size.
+        Ok(state + (self.all || input.kind != NULL) as i64)
+    }
+}
+
+pub struct Sum {
+    pub at: usize,
+}
+
+impl Aggregate for Sum {
+    type State = Option<i64>;
+    type Output = Option<i64>;
+    #[authority()]
+    fn step(&mut self, state: Option<i64>, input: &Cell) -> Result<Option<i64>, Overflow> {
+        if input.kind == NULL { return Ok(state); }
+        match state.unwrap_or(0).checked_add(input.number) {
+            Some(value) => Ok(Some(value)),
+            None => Err(Overflow { at: self.at }),
+        }
+    }
+}

@@ -1,5 +1,5 @@
 //! Spill references as little-endian source ordinals. The relation stays
-//! immutable until the page has been emitted. All runs share one file.
+//! immutable until the page has been emitted. Each pass uses at most two files.
 use crate::error::{Error, fail};
 use crate::order::{self, Sorter};
 use crate::scan::Rows;
@@ -9,6 +9,8 @@ use crate::explain::Counts;
 pub struct External {
     pub scratch: TemporaryFiles,
     pub size: usize,
+    pub pairs: usize,
+    pub bytes: usize,
 }
 
 struct Cursor {
@@ -37,25 +39,95 @@ fn advance(file: &mut File, run: &mut Cursor) -> Result<(), Error> {
     Ok(())
 }
 
-fn write_runs(file: &mut File, rows: &Rows, keys: &[SortKey], size: usize) -> Result<Vec<Cursor>, Error> {
-    let mut cursors: Vec<Cursor> = Vec::new();
-    let mut first = 0usize;
-    while first < rows.len() {
-        let end = (first + size).min(rows.len());
-        let ids = order::range(rows, keys, first, end);
-        let mut bytes: Vec<u8> = Vec::with_capacity(2 * ids.len());
-        for id in ids { bytes.extend_from_slice(&(id as u16).to_le_bytes()); }
-        if file.write_all(&bytes).is_err() { return Err(fail("scratch_write", first * 2)); }
-        cursors.push(Cursor { first, end, next: first, head: 0 });
-        first = end;
-    }
+fn write_run(file: &mut File, first: usize, ids: &[usize]) -> Result<(), Error> {
+    let mut bytes: Vec<u8> = Vec::with_capacity(2 * ids.len());
+    for id in ids { bytes.extend_from_slice(&(*id as u16).to_le_bytes()); }
+    if file.write_all(&bytes).is_err() { return Err(fail("scratch_write", first * 2)); }
+    Ok(())
+}
+
+fn check_size(file: &mut File, n: usize) -> Result<(), Error> {
     let actual = match file.seek(0, 2) {
         Ok(n) => n,
         Err(_) => return Err(fail("seek", 0)),
     };
-    // Validate all runs even for LIMIT 0 and early-return pages.
-    if actual != rows.len() * 2 { return Err(fail("incomplete", actual)); }
-    Ok(cursors)
+    if actual != n * 2 { return Err(fail("incomplete", actual)); }
+    Ok(())
+}
+
+// No capabilities or erased plan predicates enter the two sort arms.
+fn write_runs(file: &mut File, rows: &Rows, keys: &[SortKey], size: usize) -> Result<(), Error> {
+    let mut first = 0usize;
+    while first < rows.len() {
+        let cut = (first + size).min(rows.len());
+        let end = (cut + size).min(rows.len());
+        if cut < end {
+            let (left, right) = par {
+                order::range(rows, keys, first, cut),
+                order::range(rows, keys, cut, end),
+            };
+            write_run(file, first, &left)?;
+            write_run(file, cut, &right)?;
+        } else {
+            let last = order::range(rows, keys, first, cut);
+            write_run(file, first, &last)?;
+        }
+        first = end;
+    }
+    check_size(file, rows.len())
+}
+
+fn pair(first: usize, width: usize, n: usize) -> Vec<Cursor> {
+    let mut runs: Vec<Cursor> = Vec::new();
+    let cut = (first + width).min(n);
+    runs.push(Cursor { first, end: cut, next: first, head: 0 });
+    if cut < n {
+        runs.push(Cursor { first: cut, end: (cut + width).min(n), next: cut, head: 0 });
+    }
+    runs
+}
+
+// Each run permutes exactly its original ordinal interval. This property
+// survives a merge of adjacent runs and validates heads on every pass.
+fn pass(src: &mut File, dst: &mut File, rows: &Rows, keys: &[SortKey], width: usize, size: usize) -> Result<(), Error> {
+    let mut first = 0usize;
+    let mut buffer: Vec<usize> = Vec::with_capacity(size);
+    while first < rows.len() {
+        let mut runs = pair(first, width, rows.len());
+        for run in &mut runs { advance(src, run)?; }
+        while !runs.is_empty() {
+            buffer.push(next(src, &mut runs, rows, keys)?);
+            if buffer.len() == size || runs.is_empty() {
+                write_run(dst, first, &buffer)?;
+                first += buffer.len();
+                buffer.clear();
+            }
+        }
+    }
+    check_size(dst, rows.len())
+}
+
+impl External {
+    fn temporary(&mut self) -> Result<File, Error> {
+        match self.scratch.temporary_file() {
+            Ok(f) => Ok(f),
+            Err(_) => Err(fail("temporary", 0)),
+        }
+    }
+
+    fn sorted(&mut self, rows: &Rows, keys: &[SortKey], counts: &mut Counts) -> Result<(File, Vec<Cursor>), Error> {
+        let mut file = self.temporary()?;
+        let mut width = self.size;
+        write_runs(&mut file, rows, keys, width)?;
+        while width * 2 < rows.len() {
+            let mut merged = self.temporary()?;
+            pass(&mut file, &mut merged, rows, keys, width, self.size)?;
+            counts.merge_bytes += 2 * rows.len();
+            file = merged;
+            width *= 2;
+        }
+        Ok((file, pair(0, width, rows.len())))
+    }
 }
 
 fn merge(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKey], offset: usize, limit: usize) -> Result<Vec<usize>, Error> {
@@ -87,7 +159,7 @@ fn next(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKey
 use crate::group::{self, Group};
 use crate::plan::Reduction;
 use crate::value::Cell;
-use crate::parse::{SUM, MIN, MAX};
+use crate::parse::{MIN, MAX};
 
 // Only the active key needs a distinct set. Final rows retain their
 // aggregates and first ordinal so stable ties follow the input order.
@@ -117,20 +189,30 @@ fn fold<'a>(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows<'a>, keys: &
 }
 
 impl Sorter for External {
+    fn sequence(&mut self, rows: &Rows, keys: &[SortKey], counts: &mut Counts) -> Result<Vec<usize>, Error> {
+        if rows.len() <= self.size { return Ok(order::range(rows, keys, 0, rows.len())); }
+        let (mut file, mut cursors) = self.sorted(rows, keys, counts)?;
+        counts.window_runs = (rows.len() + self.size - 1) / self.size;
+        counts.window_bytes = 2 * rows.len();
+        merge(&mut file, &mut cursors, rows, keys, 0, rows.len())
+    }
+
+    fn input<'a>(&mut self, plan: &Plan, tables: &'a [crate::table::Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
+        if self.pairs == 0 { return crate::join::execute(plan, tables, split, counts); }
+        let mut file = self.temporary()?;
+        crate::partition::join(&mut file, plan, tables, split, counts, self.pairs, self.bytes)
+    }
+
     fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
         let mut external = !r.groups.is_empty() && rows.len() > self.size;
         for m in &r.measures {
-            if m.function == SUM || m.function == MIN || m.function == MAX { external = false; }
+            if m.function == MIN || m.function == MAX { external = false; }
         }
         if !external { return group::summarize(r, rows, missing, split); }
         let mut keys: Vec<SortKey> = Vec::new();
         for slot in &r.groups { keys.push(SortKey { slot: *slot, desc: false }); }
-        let mut file = match self.scratch.temporary_file() {
-            Ok(f) => f,
-            Err(_) => return Err(fail("temporary", 0)),
-        };
-        let mut cursors = write_runs(&mut file, rows, &keys, self.size)?;
-        counts.group_runs = cursors.len();
+        let (mut file, mut cursors) = self.sorted(rows, &keys, counts)?;
+        counts.group_runs = (rows.len() + self.size - 1) / self.size;
         counts.group_bytes = rows.len() * 2;
         fold(&mut file, &mut cursors, rows, &keys, r)
     }
@@ -140,13 +222,9 @@ impl Sorter for External {
         if rows.len() <= self.size || plan.keys.is_empty() {
             return order::Memory {}.page(rows, plan, counts);
         }
-        let mut file = match self.scratch.temporary_file() {
-            Ok(f) => f,
-            Err(_) => return Err(fail("temporary", 0)),
-        };
-        let mut cursors = write_runs(&mut file, rows, &plan.keys, self.size)?;
-        counts.runs = cursors.len();
+        let (mut file, mut cursors) = self.sorted(rows, &plan.keys, counts)?;
+        counts.runs = (rows.len() + self.size - 1) / self.size;
         counts.spilled = rows.len() * 2;
-        merge(&mut file, &mut cursors, rows, &plan.keys, plan.offset, plan.limit)
+        merge(&mut file, &mut cursors, rows, &plan.keys, plan.offset + counts.skip, plan.limit)
     }
 }
