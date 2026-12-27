@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+use std::collections::HashSet;
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Reply { id: usize, body: Result<i32, String> }
+pub fn probe() -> usize {
+    let mut seen = HashSet::new();
+    for body in [Ok(1), Err("one".to_string()), Ok(1), Ok(2), Err("one".to_string())] {
+        seen.insert(Reply { id: 7, body });
+    }
+    let mut plain: HashSet<Result<u8, u8>> = HashSet::new();
+    plain.insert(Ok(1)); plain.insert(Err(1)); plain.insert(Ok(1));
+    if seen.len() == 3 && plain.len() == 2 && seen.contains(&Reply { id: 7, body: Ok(2) }) { 42 } else { seen.len() }
+}
