@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 17
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 18
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -181,12 +181,15 @@ conflict report. `finish ID` requires all choices, checks both tips and
 commits the resulting resolve action. Retry finish to recover its receipt.
 `discard ID` clears the local review without affecting committed actions.
 
-One `review` file stores the exact partial resolve request. The same store
+One `review` file stores `review 2 LENGTH`, LENGTH bytes of the partial
+resolve request and the complete original conflict report. Candidate
+bytes and presence must match exactly before using saved choices.
+Old unframed reviews require a fresh review. The same store
 lock covers updates via synced `review-next` and rename. Unfinished decisions
 are local and excluded from bundles. Reopen recalculates conflicts and
 rejects stale tips. A later review requires discarding the previous review,
 even after finish. Until discard, a repeated finish or resume returns the
-original receipt when already committed. The review is limited to 32 KiB.
+original receipt when already committed. The request is limited to 32 KiB and the full local file to 232,832 bytes.
 
 ### Check an offline copy
 
@@ -338,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–17 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–18 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -349,8 +352,8 @@ a functioning filesystem. They make no prediction about power loss.
   the mutant advances main on deletion versus replacement with empty.
 - [Unified](unified.vva) indexes pairs of line tables and
   [transfer](transfer.vva) computes two bundle digests under a Threads
-  permit. Both widths are checked. [Queue](queue.vva) takes views into
-  nested choice rows and matches a path with a boxed owned capture.
+  permit. Both widths are checked. [Queue](queue.vva) stores a closure that
+  owns nested choice rows and checks retries against the saved decisions.
 - [Reader](objects.vva) has implementations for a borrowed table and an
   owned pending tree in [revision.vva](revision.vva). [Validation](validate.vva)
   groups references through filter and collect and retains a base slice

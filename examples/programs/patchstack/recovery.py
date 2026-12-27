@@ -26,7 +26,7 @@ def instrument(here, clone, emit):
         text = text.replace(anchor, anchor + f'\n        barrier(root, "{name}");')
     text = text.replace("if let Err(e) = root.sync()", "if let Err(e) = directory_sync(root)")
     module.write_text(text + """
-fn barrier(root: &mut Directory, name: &str) {
+pub fn barrier(root: &mut Directory, name: &str) {
     if let Ok(mut gate) = root.open_regular(name) {
         let marker = root.create_private("ready").unwrap();
         drop(marker);
@@ -39,6 +39,11 @@ fn directory_sync(root: &mut Directory) -> Result<(), i64> {
     root.sync()
 }
 """)
+    local = clone / "local.vva"
+    anchor = "root.rename(&temp, name)?;"
+    assert local.read_text().count(anchor) == 1
+    local.write_text(local.read_text().replace(anchor,
+                     'crate::publication::barrier(root, "local-cut");\n    ' + anchor))
     return emit(clone)
 
 

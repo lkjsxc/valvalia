@@ -1088,9 +1088,11 @@ class Test:
         self.expect(b"choose review a theirs\n", progress(1))
         self.close()
         review = self.store / "review"
-        saved = request + b"a theirs\n"
+        def image(prefix):
+            return f"review 2 {len(prefix)}\n".encode() + prefix + report
+        saved = image(request + b"a theirs\n")
         assert review.read_bytes() == saved
-        review.write_bytes(request + b"b theirs\n")
+        review.write_bytes(image(request + b"b theirs\n"))
         self.expect(b"resume review\n", b"error decision 0\n")
         review.write_bytes(saved)
         (self.store / "review-next").write_bytes(b"partial")
@@ -1103,7 +1105,7 @@ class Test:
         self.expect(b"choose review b ours\n", progress(2))
         self.close()
         assert not (self.store / "review-next").exists()
-        assert review.read_bytes() == request + choices
+        assert review.read_bytes() == image(request + choices)
         self.expect(b"resume review\n", progress(2))
         self.expect(b"finish review\n", b"written 3\n")
         self.close()
@@ -1362,10 +1364,49 @@ class Test:
         assert before == walk(self.store)
 
 
+    def stage18(self):
+        import recovery
+        self.pair(b"0", b"1", b"2")
+        header = b"resolve main 1 q side 2\n"
+        candidates = b"conflicts 0 1\nk\nfile 1\n1file 1\n2"
+        start = b"decisions 0 1\n" + header + candidates
+        done = b"decisions 1 1\n" + header + b"k theirs\n" + candidates
+        self.expect(b"begin main 1 q side 2\n", start)
+        self.close()
+        original = self.ir
+        cuts = self.root / "cuts"
+        self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+        recovery.interrupt(self, "local-cut", b"choose q k theirs\n")
+        self.ir = original
+        assert (self.store / "review-next").read_bytes().endswith(b"k theirs\n" + candidates)
+        self.expect(b"resume q\n", start)
+        self.expect(b"choose q k theirs\n", done)
+        self.close()
+        image = (self.store / "review").read_bytes()
+        self.pair(b"0", b"1", b"3")
+        (self.store / "review").write_bytes(image)
+        before = walk(self.store)
+        for command in (b"resume q", b"choose q k theirs", b"finish q"):
+            self.expect(command + b"\n", b"error candidates 0\n")
+        assert before == walk(self.store)
+        self.expect(b"discard q\n", b"discarded\n")
+        self.expect(b"begin main 1 q side 2\n", start[:-1] + b"3")
+        self.expect(b"choose q k theirs\n", done[:-1] + b"3")
+        self.close()
+        self.expect(b"commit main 1 move\ncreate new 0\n", b"written 3\n")
+        self.close()
+        before = walk(self.store)
+        self.expect(b"finish q\n", b"error stale 3\n")
+        assert walk(self.store) == before
+        self.expect(b"discard q\n", b"discarded\n")
+        self.expect(b"begin main 3 q side 2\n", (start[:-1] + b"3").replace(b"main 1", b"main 3"))
+        self.expect(b"finish q\n", b"error incomplete 0\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 18), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 19), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
