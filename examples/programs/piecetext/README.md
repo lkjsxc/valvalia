@@ -648,3 +648,7 @@ It compares the concrete callable with a stored erased callable and
 an explicit match with converting a sealed result using ok and ?.
 Independent attempts to forge or inspect the sealed representation
 must fail, while selecting zero bytes succeeds.
+
+Checkpoint 45 reuses the first buffer on the third row using the same parsing loop. It compares a
+direct exit, a conditional exit and a scoped borrow. A write before the
+final use of the borrowed row must fail.

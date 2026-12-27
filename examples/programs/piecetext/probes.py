@@ -52,3 +52,20 @@ def results(suite, tree):
     for misuse in ("let row = Selected { bytes: data };", "let _bad = item.bytes;"):
         path.write_text(source.replace("Some(item.read()", misuse + "\n    Some(item.read()"))
         refuse(path, "E_SEAL", "declared member of selected::Selected")
+
+
+def exits(suite, tree):
+    root = suite.root / "rows"
+    root.mkdir()
+    path = root / "main.vva"
+    source = (FIXTURES / "exits.vva").read_text()
+    conditional = source.replace("    return;\n", "    if old == *doc { return; }\n")
+    scoped = source.replace("                let text =", "                {\n                let text =")
+    scoped = scoped.replace("                source.pending.clear();", "                }\n                source.pending.clear();")
+    scoped = scoped.replace("                    if old != *doc { out.write(answer.as_bytes()); }\n", "")
+    for label, code in [("direct", source), ("conditional", conditional), ("scoped", scoped)]:
+        path.write_text(code)
+        assert invoke("run", emit(root), "--engine", suite.engine, "--grant", "out") == "t"
+        print(suite.engine, "row exit", label, "t")
+    path.write_text(conditional.replace("let old = *doc;", "source.pending.clear(); let old = *doc;"))
+    refuse(path, "17:21: E_BORROW", "shared borrow held by row")
