@@ -1,3 +1,4 @@
 // expect: reject E_TRAIT
+// exact: $SOURCE:4:26: E_TRAIT lt requires the builtin PartialOrd trait
 // Rust gives Bound no order: a bound does not say which end it is.
 pub fn probe() -> bool { std::ops::Bound::Included(1u8) < std::ops::Bound::Unbounded }

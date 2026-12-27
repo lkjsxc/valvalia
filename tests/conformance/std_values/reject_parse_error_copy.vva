@@ -1,3 +1,4 @@
 // expect: reject E_MOVE
+// exact: $SOURCE:4:78: E_MOVE e is uninitialized or moved on a reachable path
 // Rust does not copy a parse error.
 pub fn probe() -> bool { let e = "x".parse::<i32>().unwrap_err(); let f = e; e == f }
