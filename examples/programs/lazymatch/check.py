@@ -99,6 +99,13 @@ def cases(stage):
                 yield [mode, p, t], str(bool(re.search(p, "another input"))).lower() + "|" + longest(p, t)[0]
 
 
+    if stage >= 8:
+        for p, t in [("([a-z]+)([0-9]+)", "aa12 bb34"), ("(ab)(c)?", "ab abc!"),
+                     ("(x)(y)", "abc"), ("(a*)(b?)", "aab"), ("(a+?)(a)", "aaaa")]:
+            yield ["sub=$2:$$$1/$0", p, t], re.sub(p, r"\2:$\1/\g<0>", t)
+            yield ["wrap=[ok=", p, t], re.sub(p, lambda m: "[ok=" + m[0] + "]", t)
+
+
 def run(engine, stage):
     rows = list(cases(stage))
     cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),

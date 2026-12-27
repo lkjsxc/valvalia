@@ -1,0 +1,76 @@
+use crate::capture::{Groups, captures};
+use crate::nfa::Program;
+
+pub trait Replacement {
+    fn expand(&self, groups: &Groups<'_>) -> Vec<u8>;
+}
+
+pub struct Template {
+    pub bytes: Vec<u8>,
+}
+
+pub struct Rule {
+    pub callback: Box<dyn Fn(&Groups<'_>) -> Vec<u8>>,
+}
+
+impl Replacement for Rule {
+    fn expand(&self, groups: &Groups<'_>) -> Vec<u8> {
+        (self.callback)(groups)
+    }
+}
+
+impl Replacement for Template {
+    // $0 is the match, $1 through $9 are groups. $$ quotes a dollar.
+    fn expand(&self, groups: &Groups<'_>) -> Vec<u8> {
+        let mut value = Vec::new();
+        let mut i = 0;
+        while i < self.bytes.len() {
+            let b = self.bytes[i];
+            i += 1;
+            if b == b'$' && i < self.bytes.len() {
+                let code = self.bytes[i];
+                if code >= b'0' && code <= b'9' {
+                    let index = (code - b'0') as usize;
+                    if index < groups.fields.len() {
+                        if let Some(field) = groups.fields[index] {
+                            value.extend_from_slice(field);
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+                if code == b'$' { i += 1; }
+            }
+            value.push(b);
+        }
+        value
+    }
+}
+
+pub fn replace_all(p: &Program, text: &[u8], rule: &dyn Replacement) -> Vec<u8> {
+    let mut output = Vec::new();
+    let mut copied = 0;
+    let mut cursor = 0;
+    while cursor <= text.len() {
+        let Some(groups) = captures(p, text, cursor) else { break; };
+        output.extend_from_slice(&text[copied..groups.start]);
+        output.extend_from_slice(&rule.expand(&groups));
+        copied = groups.end;
+        cursor = if groups.start == groups.end { copied + 1 } else { copied };
+    }
+    output.extend_from_slice(&text[copied..]);
+    output
+}
+
+pub fn surround(prefix: Vec<u8>) -> Rule {
+    Rule {
+        callback: Box::new(move |groups| {
+            let mut bytes = prefix.clone();
+            if let Some(first) = groups.fields[0] {
+                bytes.extend_from_slice(first);
+            }
+            bytes.push(b']');
+            bytes
+        }),
+    }
+}
