@@ -21,7 +21,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 fail() { printf 'dyn-trait: %s\n' "$*" >&2; exit 1; }
-sources=(tests/conformance/dyn_trait/*.vva)
+# The folder run below covers the cases that end in a trap.
+mapfile -t sources < <(grep -L '^// expect: trap ' tests/conformance/dyn_trait/*.vva)
 [[ ${#sources[@]} == 75 ]] || fail 'expected 75 source cases'
 rust=0
 # One case in one mode, with files of its own. Prints a word for each thing it checked.
