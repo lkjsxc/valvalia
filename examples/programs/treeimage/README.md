@@ -560,6 +560,20 @@ is built where the borrow starts. The dense projection keeps a named
 source through the last comparison. Checkpoint 30 crosses a zero hole
 and compares all three bytes of a short final page.
 
+## Reference retirement
+
+`release LABEL` forecasts slots freed by dropping a saved root. The
+reply contains sorted little-endian u16 numbers. The live root cannot
+be dropped. Use the ordinary edit to commit the drop. Reference counts
+include an inode once per root regardless of hard links.
+
+Checkpoint 31 exports Patch Stack at
+`781f769b7be5292659579e4d8503ee23f031be58` with LICENSE and NOTICE
+into private scratch. It copies [the adapter](fixtures/peer.vva) and
+[the same library](references.vva) alongside its modules, compares
+library bytes and runs the adapter with only stdout. Use `--stage 31`
+on each engine to reproduce the peer and image cases.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -569,13 +583,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 30.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 31.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 30
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 31
 done
 ```

@@ -1744,10 +1744,62 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 30
 
 
+    def stage31(self):
+        import io
+        import tarfile
+        pin = "781f769b7be5292659579e4d8503ee23f031be58"
+        peer = self.folder()
+        raw = subprocess.check_output(["git", "archive", pin, "examples/programs/patchstack",
+                                       "LICENSE", "NOTICE"], timeout=30)
+        with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+            archive.extractall(peer, filter="data")
+        root = peer / "examples/programs/patchstack"
+        shutil.copyfile(HERE / "fixtures/peer.vva", root / "peer.vva")
+        library = HERE / "references.vva"
+        shutil.copyfile(library, root / library.name)
+        assert (root / library.name).read_bytes() == library.read_bytes()
+        peer_run = subprocess.run([COMPILER, "run", checked_ir(root / "peer.vva"),
+                                   "--engine", self.engine, "--grant", "out"],
+                                  check=True, capture_output=True, timeout=120)
+        assert peer_run.stdout == b"2 1 0\n1 0 0\n0 0 0\n", peer_run.stdout
+        self.results += 1
+
+        src, model = self.pack({"a": b"shared", "b": b"private"})
+        src, model = self.edit(src, model, "snapshot first", "unlink b", "snapshot second",
+                               "unlink a")
+        # The ordinary allocator and the retirement forecast must agree.
+        original = self.ir
+        wrong = self.mutant("references", "self.counts[i] -= 1;", "self.counts[i] = 0;")
+        for label in ("first", "second"):
+            after = deepcopy(model)
+            after.edit(["drop " + label])
+            free = sorted(set(model.owners()) - set(after.owners()))
+            expected = b"".join(struct.pack("<H", n) for n in free)
+            for version in (original, wrong):
+                self.ir = version
+                try:
+                    self.invoke(src, f"release {label}", expected)
+                except AssertionError as error:
+                    assert label == "first" and version == wrong
+                    assert error.args[0] == ("release first", b"\0\0\1\0", b"\1\0")
+                    print(self.engine, "first removal freed shared slot 0", flush=True)
+                    self.results += 1
+                else:
+                    assert version == original or label == "second"
+                finally:
+                    self.ir = original
+            src, model = self.edit(src, model, "drop " + label)
+            Wire((src / IMAGE).read_bytes(), model)
+            self.invoke(src, "available 1", struct.pack("<H", model.free()))
+            if label == "first":
+                self.invoke(src, "at second get a", b"shared")
+        self.completed = 31
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

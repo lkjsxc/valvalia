@@ -1,3 +1,5 @@
+mod references;
+mod release;
 mod receive;
 mod transfer;
 mod audit;
@@ -171,6 +173,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         let labels = retain::select(&image.catalog, words[1], &words[2..])?;
         let names: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
         return retain::relocation(&image.catalog, &names);
+    }
+    if words[0] == "release" && words.len() == 2 {
+        return release::forecast(&image.catalog, words[1]);
     }
     if words[0] == "available" && words.len() == 2 {
         return ownership::available(&image.catalog, export::number(words[1])?);

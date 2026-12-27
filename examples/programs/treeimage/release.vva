@@ -1,0 +1,37 @@
+use crate::references::{References, Reachable};
+use crate::inodes::{Catalog, Root, HOLE};
+use crate::error::{Error, error};
+
+impl Reachable for Root {
+    type Id = u16;
+
+    fn ids(&self) -> Vec<u16> {
+        let mut slots = Vec::new();
+        for file in &self.files {
+            for &slot in &file.map {
+                if slot != HOLE {
+                    slots.push(slot);
+                }
+            }
+        }
+        slots
+    }
+}
+
+pub fn forecast(catalog: &Catalog, label: &str) -> Result<Vec<u8>, Error> {
+    let i = crate::snapshots::find(catalog, label)?;
+    if i == 0 {
+        return Err(error("live-root", 0));
+    }
+    let mut counts = References::<u16>::new();
+    for root in &catalog.roots {
+        counts.add(root);
+    }
+    let mut free = counts.retire(&catalog.roots[i]);
+    free.sort();
+    let mut bytes = Vec::new();
+    for slot in free {
+        bytes.extend_from_slice(&slot.to_le_bytes());
+    }
+    Ok(bytes)
+}
