@@ -729,6 +729,9 @@ impl Builder<'_, '_> {
         let mut assigned = Facts::new(count);
         for instruction in &self.function.body {
             if let Some(local) = defined(&instruction.op) { assigned.set(local, true); }
+            if let Op::Read { place, moving: true, .. } = &instruction.op {
+                if place.projections.is_empty() { assigned.set(place.local, true); }
+            }
         }
         let mut known: BTreeMap<usize, u8> = BTreeMap::new();
         let mut kinds = vec![0u8; count];
@@ -736,7 +739,8 @@ impl Builder<'_, '_> {
         let mut any = false;
         for local in 0usize..count {
             // A parameter's own referent has no other name here, so its loan
-            // can only matter after the program gives it another value.
+            // can only matter after the program gives it another value or moves
+            // it to another name, which one arm of an `if` can do alone.
             if self.capture_locals.contains(&local) || !assigned.at(local) { continue; }
             let ty = self.ty(local);
             let seen = known.get(&ty).copied();
