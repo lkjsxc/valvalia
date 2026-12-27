@@ -1418,6 +1418,134 @@ def spool(run):
         yield "stdout failure after publication begins"
 
 
+def export_barrier(cmd, work, jobs, interrupt):
+    import fcntl
+    import signal
+    import time
+    children = []
+    with (work/"gate").open("wb") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        try:
+            for slot, png in jobs:
+                child = subprocess.Popen([*cmd, "export", slot, "131", "270336", "270336"],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, start_new_session=True)
+                children.append(child)
+                child.stdin.write(png)
+                child.stdin.close()
+                child.stdin = None
+            until = time.monotonic() + 90
+            for (slot, _), child in zip(jobs, children):
+                marker = work/(slot+".part.ready")
+                while not marker.exists():
+                    if child.poll() is not None:
+                        raise AssertionError(child.communicate(timeout=5))
+                    if time.monotonic() > until:
+                        raise TimeoutError(marker)
+                    time.sleep(.025)
+                marker.unlink()
+            if interrupt:
+                for child in children:
+                    os.killpg(child.pid, signal.SIGKILL)
+                for child in children:
+                    assert child.wait(timeout=10) == -signal.SIGKILL
+                return []
+            assert not (work/"image.png").exists()
+            fcntl.flock(gate, fcntl.LOCK_UN)
+            outcome = []
+            for child in children:
+                stdout, stderr = child.communicate(timeout=60)
+                outcome.append((child.returncode, stdout, stderr))
+            return outcome
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=10)
+
+
+def atomic(run):
+    raw = [bytes([v, 100, 222])*6 for v in [10, 20]]
+    images = [source(3, 2, 2, 8, force(data, 9, 3, [4, 3])) for data in raw]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        work = root/"work"
+        work.mkdir()
+        clean = stage_command(run, work)
+        args = ["export", "b", 131, 270336, 270336]
+        dest = work/"image.png"
+        barrier = '''root.create_private(&format!("{}.ready", name)).unwrap();
+    root.open_regular("gate").unwrap().lock_wait().unwrap();
+    '''
+        def edit(old, new):
+            for path in HERE.glob("*.vva"):
+                (root/path.name).write_bytes(path.read_bytes())
+            path = root/"spool.vva"
+            text = path.read_text()
+            assert text.count(old) == 1
+            path.write_text(text.replace(old, new))
+            return stage_command(run, work, root)
+
+        rename = 'if let Err(errno) = root.rename_new(name, "image.png")'
+        before = edit(rename, barrier+rename)
+        answers = export_barrier(before, work, [("a", images[0]), ("b", images[1])], False)
+        good, lost = (0, b"", b""), (1, b"", b"export.rename 17\n")
+        assert sorted(answers) == [good, lost], answers
+        winner = dest.read_bytes()
+        assert pillow(winner, "RGB") == raw[answers.index(good)]
+        assert not list(work.glob("*.part"))
+        staged(clean, args, images[1-answers.index(good)], "export.rename 17")
+        assert dest.read_bytes() == winner
+        yield "two ready writers and fresh no-replace retry"
+        dest.unlink()
+        export_barrier(before, work, [("a", images[0])], True)
+        assert not dest.exists() and (work/"a.part").is_file()
+        assert staged(clean, args, images[1]) == b""
+        new = dest.read_bytes()
+        assert pillow(new, "RGB") == raw[1]
+        (work/"a.part").unlink()
+        dest.unlink()
+        yield "interrupt before rename and restart on second slot"
+        sync = "if root.sync().is_err()"
+        after = edit(sync, barrier+sync)
+        export_barrier(after, work, [("a", images[0])], True)
+        old = dest.read_bytes()
+        assert pillow(old, "RGB") == raw[0]
+        staged(clean, args, images[1], "export.rename 17")
+        assert dest.read_bytes() == old
+        dest.unlink()
+        yield "interrupt after rename and keep complete winner"
+        file_fail = edit("if file.sync().is_err()", "if true")
+        staged(file_fail, args, images[1], f"stage.sync {len(new)}")
+        assert not dest.exists() and not list(work.glob("*.part"))
+        yield "file sync failure leaves no export"
+        dir_fail = edit(sync, "if true")
+        staged(dir_fail, args, images[0], f"export.uncertain {len(old)}")
+        assert dest.read_bytes() == old
+        yield "directory sync failure reports visible but uncertain"
+        # A new mount drops unsynced bytes. After file sync only the rename
+        # can be lost. Restart against each permitted destination state.
+        for file_synced, renamed, dir_synced in [(False, False, False), (True, False, False),
+                                                 (True, True, False), (True, True, True)]:
+            stable = old if file_synced else b""
+            for keep in ([False, True] if renamed and not dir_synced else [dir_synced]):
+                dest.unlink(missing_ok=True)
+                leftover = work/"a.part"
+                if keep:
+                    dest.write_bytes(stable)
+                else:
+                    # The private name may survive without the rename. Model
+                    # lost file data before sync, retained bytes afterwards.
+                    leftover.write_bytes(stable)
+                staged(clean, args, images[1], "export.rename 17" if keep else None)
+                assert dest.read_bytes() == (old if keep else new)
+                assert pillow(dest.read_bytes(), "RGB") == raw[0 if keep else 1]
+                if not keep:
+                    assert leftover.read_bytes() == stable
+                    leftover.unlink()
+                yield f"modeled restart {file_synced=} {renamed=} {dir_synced=} {keep=}"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1428,7 +1556,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (pairs, 5),
           (write_adam, 6),
           (metadata, 16),
-          (spool, 8)]
+          (spool, 8),
+          (atomic, 10)]
 
 
 def main():

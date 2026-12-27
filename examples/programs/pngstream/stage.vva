@@ -88,6 +88,17 @@ fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
 
 fn run(args: &[Vec<u8>], input: &mut Stdin, root: &mut Directory,
        out: &mut Stdout) -> Result<(), Error> {
+    if args.len() == 5 && args[0].as_slice() == b"export" {
+        let name = if args[1].as_slice() == b"a" {
+            "a.part"
+        } else if args[1].as_slice() == b"b" {
+            "b.part"
+        } else {
+            return Err(fail("export.slot", 1));
+        };
+        let data = prepare(&args[2..], input)?;
+        return spool::export(root, name, &data);
+    }
     let data = prepare(args, input)?;
     let file = spool::stage(root, "stream.part", &data)?;
     if root.remove("stream.part").is_err() {

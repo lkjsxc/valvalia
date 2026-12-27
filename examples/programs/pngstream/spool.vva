@@ -64,3 +64,18 @@ pub fn publish(mut file: File, length: usize, out: &mut Stdout) -> Result<(), Er
     }
     Ok(())
 }
+
+/// Under a cooperating-writers contract each live writer owns one slot.
+/// Only the successful rename can make image.png visible to readers.
+pub fn export(root: &mut Directory, name: &str, data: &[u8]) -> Result<(), Error> {
+    let _verified = stage(root, name, data)?;
+    if let Err(errno) = root.rename_new(name, "image.png") {
+        let _ = root.remove(name);
+        return Err(fail("export.rename", errno as usize));
+    }
+    if root.sync().is_err() {
+        // The rename is visible. Never roll back or remove a possible winner.
+        return Err(fail("export.uncertain", data.len()));
+    }
+    Ok(())
+}

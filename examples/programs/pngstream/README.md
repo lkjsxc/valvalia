@@ -259,8 +259,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 20 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 20 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 21 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 21 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -328,3 +328,22 @@ writes, syncs, verifies every byte, unlinks and streams the held descriptor.
 A failed cleanup or interruption may leave the private name. Remove it only
 with all writers stopped. Publication read failures name the bytes already
 sent. A stdout write failure traps with R0007 and can leave a prefix.
+
+## No-replace export
+
+Stage 21 uses the same entry and grants with arguments
+export a 131 270336 270336 or slot b. A writer must own its slot
+(a.part or b.part). Readers open only image.png. Writers need a trusted
+directory with no other modifiers and a filesystem supporting file sync,
+atomic no-replace rename and directory sync. On success stdout is empty.
+An occupied name returns export.rename 17. A directory sync error reports
+export.uncertain with the complete visible length. Never delete a winner
+on an error. Reopen it before deciding whether to retry. Interrupted slots
+can be discarded after stopping their writers, or use the other slot.
+
+The test gates both processes with a file lock, kills scratch writers
+before and after rename, and restarts with unchanged code. Separate
+modeled restarts drop unsynced data or directory changes. An unsynced
+rename may be absent or present. The model assumes a synced file and
+a completed atomic rename whenever the new name survives. It makes
+no physical power-loss claim.
