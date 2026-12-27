@@ -13,12 +13,13 @@ From the worktree root, set `VALVALIA_COMPILER` to the absolute path of
 the valvalia executable. The [demo](demo.sh) creates disposable stores
 under `target/`, picks a splice onto a branch with a local file, reverts
 it and reopens both results. It also previews text, merges changes,
-transfers the suffix, materializes an offline tree and audits the copy.
+transfers the suffix, materializes an offline tree, audits the copy,
+checks the index and replays an ordered series onto a fresh branch.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 25
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 26
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -41,7 +42,7 @@ printf 'show 1 a\n' | stack_request
 The final command returns exactly `aQde`, without a newline. The store
 remains in `$store`. Use separate roots, a stable source and cooperating writers.
 The entry takes a `ReadDirectory` for source, a `Directory` for the
-store, `Stdin`, `Stdout` and `Threads`. Init and audit read the source. Freeze it for
+store, `Stdin`, `Stdout` and `Threads`. Init, audit and directory staging read the source. Freeze it for
 the full walk. Each file is read to EOF on one regular descriptor.
 The scan cannot detect concurrent changes across files.
 
@@ -50,7 +51,7 @@ The scan cannot detect concurrent changes across files.
 Send one request per process and close stdin. For multiple requests with
 the same grants pass `--entry stream`. Prefix every request and reply by
 its unsigned four-byte little-endian size. Truncated or oversized framing
-ends the stream. Each frame locks and opens the store afresh. Separate fields with one
+ends the stream. Each store request locks and opens the store afresh. Separate fields with one
 ASCII space and terminate each header with LF. Use unsigned decimal
 numbers without leading zeros. A length counts raw bytes immediately
 after the header. No separator follows a payload. For example, the
@@ -248,7 +249,7 @@ Reverting a revision need not move a branch back to an old tip.
 | `bundle` | Complete store including every branch and dependency |
 
 Revision descriptions are `REV PARENT OPERATION SOURCE`. Init uses zero
-for parent. Picks and reverts name the copied revision as source
+for parent. Picks, series steps and reverts name the copied revision as source
 without adding ancestry. Merges and resolutions name their second parent. A path query checks either rename endpoint,
 without following the other name through history. Init has no edits.
 
@@ -306,7 +307,7 @@ inspect the receipt before deciding what to do. A lost reply can also
 leave the caller uncertain. There is no rollback journal or
 power-loss guarantee. Reserve the entire private directory for this tool.
 
-Every request opens the stable `lock` file for append and takes an exclusive
+Every store request opens the stable `lock` file for append and takes an exclusive
 advisory lock before loading history. Keep the directory private and never
 remove or replace the lock. A single nonblocking attempt returns
 `error busy 0` on contention. Retry the same request after the writer exits.
@@ -324,7 +325,7 @@ a functioning filesystem. They make no prediction about power loss.
 
 ## Bounds and evidence
 
-- At most 32 files and 81,920 file bytes per tree, including duplicate
+- At most 32 files and 81,920 file bytes per stored tree, including duplicate
   content. Empty directories and metadata are omitted. The walk visits
   up to 128 entries including directories. The host lists each directory
   before the program can check the entry count.
@@ -337,11 +338,11 @@ a functioning filesystem. They make no prediction about power loss.
 - At most 80 revisions including init, eight branches including main and
   86 actions. The complete bundle and history file each have a 32 MiB
   limit. Requests allow an additional 512 bytes for framing.
-  Cold opens replay the whole history. Stream reads can reuse a checked
+  Ordinary cold opens replay the whole history. Stream reads can reuse a checked
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–25 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–26 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -522,3 +523,14 @@ name for a changed plan, skipping a step, moving the unfinished target
 or failing the ordinary edit preconditions prevents advancement. Each
 successful pick remains committed if a later step fails. Retry lost
 replies with the same step bytes or query the plan after reopening.
+
+### Rename review (26)
+
+Send "moves OLD NEW COUNT" and LF followed by 1–32 lines of "FROM TO".
+Each source must disappear and each destination must be new. Endpoints
+are single-use and bytes must match exactly. The supplied pairing resolves
+identical content. The reply contains patch and inverse frames, then both
+complete tree archives. Declared renames precede ordinary differences on
+the remaining paths. This read-only operation checks the entire forward
+and reverse results. Use ordinary remove and create records for a move
+that also changes content.

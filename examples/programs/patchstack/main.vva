@@ -1,3 +1,4 @@
+mod moves;
 mod series;
 mod patchset;
 mod pin;
@@ -147,6 +148,7 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
         return index::build(store, &history, &bytes);
     }
     let (mut history, pool) = reopen(store, &bytes, cache)?;
+    if words[0] == "moves" { return moves::review(&history, &words, &request[pos..]); }
     if words[0] == "series" { return series::next(&history, request); }
     if parts::command(&words[0]) {
         return parts::run(&guard, store, &mut history, &words, &request[pos..]);

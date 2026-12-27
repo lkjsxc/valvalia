@@ -1820,11 +1820,41 @@ class Test:
         self.expect(b"export 7\n", archive(trees[-1]))
         self.expect(b"inverse 7\n", record("splice", "a", b"B", b"A"))
 
+    def stage26(self):
+        copy = b"abc\0"
+        old = {"a": copy, "b": copy, "c": copy, "empty": b"", "k": b"old"}
+        new = {"x": copy, "y": copy, "c": copy, "zero": b"", "k": b"new", "z": b"acb\0"}
+        model = Oracle(self, old)
+        model.fork("side", "copy")
+        replacements = (record("splice", "k", b"old", b"new") +
+                        record("create", "z", new=new["z"]))
+        def patch(x, y):
+            return (record("rename", "a", copy, dest=x) + record("rename", "b", copy, dest=y)
+                    + record("rename", "empty", dest="zero") + replacements)
+        model.change("move", "main", new, patch("x", "y"))
+        before = walk(self.store)
+        for x, y in (("x", "y"), ("y", "x")):
+            request = f"moves 0 1 3\na {x}\nb {y}\nempty zero\n".encode()
+            edits = patch(x, y)
+            back = reverse_patch(old, new, edits)
+            self.expect(request, f"patch {len(edits)}\n".encode() + edits +
+                        f"inverse {len(back)}\n".encode() + back + archive(old) + archive(new))
+        for bad, response in [(b"a z", b"content 0"), (b"c x", b"pair 0"), (b"a c", b"pair 0"),
+                              (b"a x\na y", b"pair 1"), (b"a x\nb x", b"pair 1")]:
+            n = 1 + bad.count(b"\n")
+            self.expect(f"moves 0 1 {n}\n".encode() + bad + b"\n", b"error " + response + b"\n")
+        assert walk(self.store) == before
+        model.change("chosen", "copy", new, edits)
+        model.change("restore", "copy", old, back)
+        model.reopened()
+        self.expect(b"export 2\n", archive(new))
+        self.expect(b"export 3\n", archive(old))
+
 
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 26), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 27), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
