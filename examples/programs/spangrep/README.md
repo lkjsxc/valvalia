@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 29
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 30
 done
 ```
 
@@ -629,3 +629,9 @@ E:work:id. E:page reports an invalid skip or request.
 M:id:start:end precedes each hit. Participating captures use G:id:start:end:
 then a blob. R: and a blob give the expansion. P:next:total ends each page.
 Use next as the next skip in the same direction. A terminal empty hit counts.
+
+The framed entry borrows exactly two slices in a fixed array. Checkpoint
+30 tries all cuts of a three-byte record containing NUL. The collector
+keeps Record in its method argument and an empty authority ceiling.
+Removing the abstract promise or writing through a helper fails the check.
+Unequal byte-string branches in editor.vva still need explicit slice views.

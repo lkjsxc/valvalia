@@ -1517,6 +1517,23 @@ def winning_pages(_, engine):
             assert wrong != want and b"<b>" in wrong and b"<a>" in last
 
 
+def direct_records(_, engine):
+    authority(engine)
+    ir = emit(HERE, "main")
+    data = b"a\x00b"
+    framed_check(ir, engine, [ (frame(b"extract", b"a.b", data, i), data+b"\n")
+                               for i in range(len(data)+1)])
+    root = BUILD / "abstract"
+    root.mkdir(exist_ok=True)
+    for name in ("winners.vva", "authority.vva"):
+        shutil.copyfile(HERE/name, root/name)
+    text = (HERE/"collector.vva").read_text()
+    assert text.count("    #[authority()]") == 1
+    (root/"collector.vva").write_text(text.replace("    #[authority()]\n", ""))
+    refusal = invoke([COMPILER, "check", root/"authority.vva"], codes=(1,)).stderr
+    assert b"collector.vva:13:1: E_AUTHORITY" in refusal and b"abstract callee" in refusal, refusal
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1575,8 +1592,9 @@ EXTRA = {
     26: resumed_union, 27: inventory_control,
     28: restart_frontier,
     29: winning_pages,
+    30: direct_records,
 }
-STANDALONE = {29, 28, 22, 27}
+STANDALONE = {30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
