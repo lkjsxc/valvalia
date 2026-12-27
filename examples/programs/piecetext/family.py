@@ -15,7 +15,7 @@ class Family:
         self.files = files
         self.docs = {}
         self.version = {}
-        self.commands = ["workspace 1"]
+        self.commands = ["workspace/1"]
         self.expected = []
 
     def key(self, i):
@@ -101,7 +101,7 @@ def documents(suite, tree):
         for name in "abc":
             (root / name).write_bytes(b"x" * 65536)
         (root / "d").write_bytes(b"y")
-        suite.run(root, dest, b"workspace 1\nopen a\nopen b\nopen c\nopen d\ndo 2 0 edit 0 0 x61\ndo 2 0 pos 65536\n",
+        suite.run(root, dest, b"workspace/1\nopen a\nopen b\nopen c\nopen d\ndo 2 0 edit 0 0 x61\ndo 2 0 pos 65536\n",
                   ["ok 1", "ok 2", "ok 3", "err open aggregate 196609", "err do aggregate 65537", "ok 0 65536"])
 
 

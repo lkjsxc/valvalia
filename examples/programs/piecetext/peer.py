@@ -23,7 +23,7 @@ def check_peer(suite, tree):
         start = "A:12\nxxAA:34\r\nAA:56"
         (source / "a").write_bytes(start.encode())
         pattern = "AA:[0-9]+"
-        prefix = ["workspace 1", "open a", "do 1 0 edit 0 0 x41", "do 1 1 mark sel 0 L 5 R"]
+        prefix = ["workspace/1", "open a", "do 1 0 edit 0 0 x41", "do 1 1 mark sel 0 L 5 R"]
         initial = tree(start)
         initial.batch([(0, 0, "A")])
         initial.mark("sel", 0, "L", 5, "R")

@@ -1,0 +1,7 @@
+workspace/1
+resume session
+do 1 5 undo
+do 1 6 goto greeting
+do 1 7 resolve span
+do 2 1 undo
+do 2 2 select 89 94

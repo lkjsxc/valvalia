@@ -145,6 +145,16 @@ impl Space {
 
     pub fn request(&mut self, source: &mut ReadDirectory, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
         let n = w.len();
+        if w[0] == "persist" && n == 2 {
+            let bytes = crate::archive::encode(self)?;
+            files::publish(dest, w[1], &bytes)?;
+            return Ok(self.docs.len().to_string());
+        }
+        if w[0] == "resume" && n == 2 {
+            if self.next != 1 { return Err(Fault { reason: "busy", at: self.docs.len() }); }
+            *self = files::reopen(dest, w[1])?;
+            return Ok(self.docs.len().to_string());
+        }
         if w[0] == "open" && n == 2 { return self.open(source, w[1]); }
         if w[0] == "family" && n == 1 {
             let mut result = String::new();

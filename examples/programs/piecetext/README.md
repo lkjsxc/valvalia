@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -98,20 +98,19 @@ the result would bisect CRLF, L moves before CR and R after LF.
 - `storage` reports retained insertion bytes, compacted bytes, total chunks,
   roots and revisions. Compaction does not reclaim the insertion pool. Old
   snapshots can reference removed text. Each compaction adds at most one
-  document of storage, bounded by the command count.
+  document of storage, bounded by the command count in one session and by archive limits on disk.
 - `shared` counts live block bodies held by more than one retained root.
 - `walk` checks each live fragment and prefix and returns bytes, scalars and
   breaks. `audit` also checks retained roots, pool accounting, history edges
   and anchor boundaries. It returns the revision count.
 - `save basename` creates a new regular file in the output directory and
   returns its byte length after file and directory sync. It refuses path
-  components and existing names. A late write or sync error can leave a new
-  partial file. The program leaves that name alone. An existing destination
-  is never truncated.
+  components, the private staging name and existing names. See
+  [durability](#durable-workspace-files) for interruption and uncertainty.
 
 The `source` grant is a ReadDirectory for stable inputs. `dest` is a separate
 Directory for new files. `input` and `out` carry the command stream and replies.
-Only the file module and entry point use these capabilities. No normalization,
+The entry point and request adapters keep file effects outside the editor core. No normalization,
 BOM stripping or newline rewriting takes place. CR, LF and CRLF are preserved.
 
 ## Copied source example
@@ -147,7 +146,7 @@ reading, editing, history and storage checks. Stage 5 checks larger files and ch
 
 ## Workspace scripts
 
-Use `workspace 1` as the first line. Keep the same four stream and directory
+Use `workspace/1` as the first line. Keep the stream and directory
 grants and supply `--grant threads=1` or `--grant threads=2` in either mode.
 An open document starts at version 0. Each new revision and successful
 undo or redo advances the version. A key below means two decimal fields,
@@ -225,3 +224,52 @@ It rewrites the live intervals, rebuilds roots and returns released insertion
 bytes, retained insertion bytes and live nodes. It leaves versions alone.
 The 128 KiB insertion limit still applies between collections. Stage 9
 checks a retry after filling the pool, partial chunks and retained branches.
+
+## Durable workspace files
+
+`persist basename` writes a new immutable workspace file under the output
+grant. `resume basename` loads it into a fresh workspace session, even when
+the original inputs have changed. Both report the open count. Use another
+name for the next checkpoint. A successful resume does not read source files.
+
+All exports, peer requests and archives use an exclusive 0600 staging file
+named `.piece-pending`. Reserve that single basename.
+Use a private directory with a single writer. Publication syncs the file,
+closes it, renames without replacement and syncs the directory. A crash
+before rename may leave a staging file. Inspect it before clearing the
+private name before the next write. A final `uncertain` error means
+the rename succeeded and directory sync failed. Check the published file
+before retrying. No claim is made for a power loss on a particular filesystem.
+
+The binary format begins with ASCII `PTW1`. All numbers are unsigned
+little-endian 32-bit fields limited to 2147483647. A blob is a byte count
+then those bytes. A list begins with its count. Fields follow this order.
+
+1. Next ID, then the list of open documents in increasing ID order.
+2. ID, version, UTF-8 basename blob, original chunk count, chunks, text
+   roots, revision slots, current slot, pins.
+3. Each chunk has a compacted flag and a UTF-8 blob. Each root is a list
+   of (chunk, start, end) spans. Rebuild all metrics and arena handles.
+4. A slot begins with parent plus one. Zero alone denotes a pruned slot.
+   Live slots continue with a root number and a list of marks. Marks store
+   a name blob and two endpoints (twice byte offset plus one for right affinity).
+   Each pin stores a name blob followed by a live slot number.
+
+Archives are at most 4 MiB, 65536 chunks, 4096 roots and 4096 slots per
+document, 256 marks per revision and 256 pins per document. The reader checks
+bounds, endpoints and graph structure. Files have no authentication or
+integrity checksum. Stage 10 checks fresh processes, corrupt archives,
+pre- and post-rename interruption and injected directory sync failure.
+
+Run [restart.txt](restart.txt) and [resume.txt](resume.txt) as two processes.
+
+```sh
+p=examples/programs/piecetext
+mkdir -p target
+out=$(mktemp -d target/piece-session.XXXXXX)
+for input in restart resume; do
+    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
+      --grant source="$p/fixtures" --grant dest="$out" --grant threads=2 \
+      --grant input --grant out <"$p/$input.txt"
+done
+```

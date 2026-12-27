@@ -1,0 +1,287 @@
+// PTW1 keeps stable numbers and chunk-relative spans. It never serializes
+// a pointer, arena brand, compiled block summary or host file handle.
+use crate::anchors::{Anchor, Selection};
+use crate::chunks::{Store, DOCUMENT, POOL};
+use crate::errors::Fault;
+use crate::history::{self, History, Node};
+use crate::index::{Builder, Index};
+use crate::reclaim::Pin;
+use crate::views::Span;
+use crate::workspace::{Document, Space, OPEN, TOTAL};
+use crate::{files, positions, utf8};
+
+pub const LIMIT: usize = 4194304;
+const REVISIONS: usize = 4096;
+const CHUNKS: usize = 65536;
+const LABELS: usize = 256;
+const MAX_ID: usize = 2147483647;
+
+fn invalid(at: usize) -> Fault { Fault { reason: "archive", at } }
+
+struct Writer {
+    data: Vec<u8>,
+    overflow: bool,
+}
+
+impl Writer {
+    fn put(&mut self, bytes: &[u8]) {
+        if self.data.len() + bytes.len() > LIMIT {
+            self.overflow = true;
+        } else {
+            self.data.extend_from_slice(bytes);
+        }
+    }
+
+    fn number(&mut self, n: usize) {
+        if n > MAX_ID { self.overflow = true; }
+        self.put(&(n as u32).to_le_bytes());
+    }
+
+    fn blob(&mut self, bytes: &[u8]) {
+        self.number(bytes.len());
+        self.put(bytes);
+    }
+
+    fn anchor(&mut self, point: Anchor) {
+        self.number(point.offset * 2 + if point.right { 1 } else { 0 });
+    }
+
+    fn document(&mut self, doc: &Document) {
+        self.number(doc.id);
+        self.number(doc.version);
+        self.blob(doc.name.as_bytes());
+        let store = &doc.store;
+        let h = &doc.history;
+        if store.data.len() > CHUNKS || h.roots.len() > REVISIONS ||
+            h.nodes.len() > REVISIONS || h.pins.len() > LABELS {
+            self.overflow = true;
+            return;
+        }
+        self.number(store.originals);
+        self.number(store.data.len());
+        for (id, data) in store.data.iter().enumerate() {
+            self.number(if store.kinds[id] { 1 } else { 0 });
+            self.blob(data);
+        }
+        self.number(h.roots.len());
+        for index in &h.roots {
+            self.number(index.count);
+            for block in &index.blocks {
+                for piece in &block.body.items {
+                    self.number(piece.span.source);
+                    self.number(piece.span.start);
+                    self.number(piece.span.end);
+                }
+            }
+        }
+        self.number(h.nodes.len());
+        for id in 0..h.nodes.len() {
+            if !h.live(id) { self.number(0); continue; }
+            let node = h.at(id);
+            self.number(node.parent + 1);
+            self.number(node.root);
+            if node.marks.len() > LABELS { self.overflow = true; return; }
+            self.number(node.marks.len());
+            for mark in &node.marks {
+                self.blob(mark.name.as_bytes());
+                self.anchor(mark.base);
+                self.anchor(mark.tip);
+            }
+        }
+        self.number(h.current);
+        self.number(h.pins.len());
+        for pin in &h.pins {
+            self.blob(pin.name.as_bytes());
+            self.number(pin.id);
+        }
+    }
+}
+
+pub fn encode(space: &Space) -> Result<Vec<u8>, Fault> {
+    let mut out = Writer { data: b"PTW1".to_vec(), overflow: false };
+    out.number(space.next);
+    out.number(space.docs.len());
+    for doc in &space.docs { out.document(doc); }
+    if out.overflow { return Err(invalid(out.data.len())); }
+    Ok(out.data)
+}
+
+struct Input<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Input<'a> {
+    fn number(&mut self, max: usize) -> Result<usize, Fault> {
+        if self.at + 4 > self.bytes.len() { return Err(invalid(self.at)); }
+        let i = self.at;
+        let b = self.bytes;
+        let n = u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as usize;
+        if n > max { return Err(invalid(i)); }
+        self.at += 4;
+        Ok(n)
+    }
+
+    fn blob(&mut self, max: usize) -> Result<Vec<u8>, Fault> {
+        let n = self.number(max)?;
+        let i = self.at;
+        if i + n > self.bytes.len() { return Err(invalid(i)); }
+        self.at += n;
+        Ok(self.bytes[i..i + n].to_vec())
+    }
+
+    fn name(&mut self, label: bool) -> Result<String, Fault> {
+        let data = self.blob(if label { 64 } else { 255 })?;
+        let name = match String::from_utf8(data) {
+            Ok(name) => name,
+            Err(_) => return Err(invalid(self.at)),
+        };
+        if !files::basename(&name) { return Err(invalid(self.at)); }
+        for b in name.as_bytes() {
+            if b.is_ascii_whitespace() || (label && !b.is_ascii_alphanumeric() && *b != 95 && *b != 45) {
+                return Err(invalid(self.at));
+            }
+        }
+        Ok(name)
+    }
+
+    fn store(&mut self) -> Result<Store, Fault> {
+        let originals = self.number(CHUNKS)?;
+        let count = self.number(CHUNKS)?;
+        if originals == 0 || originals > count { return Err(invalid(self.at)); }
+        let mut original = 0;
+        let mut retained = 0;
+        let mut packed = 0;
+        let mut data = Vec::new();
+        let mut kinds = Vec::new();
+        for i in 0..count {
+            let frozen = self.number(1)? == 1;
+            let bytes = self.blob(DOCUMENT)?;
+            if !utf8::valid(&bytes) { return Err(invalid(self.at)); }
+            if i < originals {
+                original += bytes.len();
+                if frozen || original > DOCUMENT { return Err(invalid(self.at)); }
+            } else if frozen {
+                packed += bytes.len();
+            } else {
+                retained += bytes.len();
+                if retained > POOL { return Err(invalid(self.at)); }
+            }
+            data.push(bytes);
+            kinds.push(frozen);
+        }
+        Ok(Store { originals, data, kinds, packed, retained })
+    }
+
+    fn index(&mut self, store: &Store) -> Result<Index, Fault> {
+        let count = self.number(DOCUMENT)?;
+        let mut builder = Builder::new();
+        let mut total = 0;
+        for i in 0..count {
+            let source = self.number(store.data.len() - 1)?;
+            let chunk = &store.data[source];
+            let start = self.number(chunk.len())?;
+            let end = self.number(chunk.len())?;
+            if start >= end || utf8::continuation(chunk[start]) ||
+                (end < chunk.len() && utf8::continuation(chunk[end])) {
+                return Err(invalid(self.at));
+            }
+            total += end - start;
+            if total > DOCUMENT { return Err(invalid(self.at)); }
+            builder.append(store, Span { source, start, end });
+        }
+        Ok(builder.finish())
+    }
+
+    fn anchor(&mut self, index: &Index, store: &Store) -> Result<Anchor, Fault> {
+        let value = self.number(DOCUMENT * 2 + 1)?;
+        let offset = value / 2;
+        if positions::boundary(index, store, offset).is_err() { return Err(invalid(self.at)); }
+        Ok(Anchor { offset, right: value % 2 == 1 })
+    }
+
+    fn history(&mut self, store: &Store) -> Result<History, Fault> {
+        let count = self.number(REVISIONS)?;
+        if count == 0 { return Err(invalid(self.at)); }
+        let mut h = history::start(self.index(store)?);
+        for i in 1..count { h.roots.push(self.index(store)?); }
+        let slots = self.number(REVISIONS)?;
+        if slots == 0 { return Err(invalid(self.at)); }
+        for id in 0..slots {
+            let encoded = self.number(id.max(1))?;
+            if encoded == 0 {
+                if id == 0 { return Err(invalid(self.at)); }
+                let hole = h.arena.insert(Node { parent: 0, root: 0, marks: Vec::new() });
+                h.arena.remove(&hole);
+                h.nodes.push(hole);
+                continue;
+            }
+            let parent = encoded - 1;
+            if !h.live(parent) { return Err(invalid(self.at)); }
+            let root = self.number(count - 1)?;
+            let mut marks: Vec<Selection> = Vec::new();
+            let labels = self.number(LABELS)?;
+            for i in 0..labels {
+                let name = self.name(true)?;
+                for old in &marks {
+                    if old.name == name { return Err(invalid(self.at)); }
+                }
+                let base = self.anchor(&h.roots[root], store)?;
+                let tip = self.anchor(&h.roots[root], store)?;
+                marks.push(Selection { name, base, tip });
+            }
+            let node = Node { parent, root, marks };
+            if id == 0 {
+                *h.arena.get_mut(&h.nodes[0]).unwrap() = node;
+            } else {
+                let key = h.arena.insert(node);
+                h.nodes.push(key);
+            }
+        }
+        h.current = self.number(slots - 1)?;
+        if !h.live(h.current) { return Err(invalid(self.at)); }
+        let pins = self.number(LABELS)?;
+        for i in 0..pins {
+            let name = self.name(true)?;
+            let id = self.number(slots - 1)?;
+            if !h.live(id) { return Err(invalid(self.at)); }
+            for pin in &h.pins {
+                if pin.name == name { return Err(invalid(self.at)); }
+            }
+            h.pins.push(Pin { name, id });
+        }
+        Ok(h)
+    }
+
+    fn document(&mut self) -> Result<Document, Fault> {
+        let id = self.number(MAX_ID)?;
+        let version = self.number(MAX_ID)?;
+        let name = self.name(false)?;
+        let store = self.store()?;
+        let history = self.history(&store)?;
+        Ok(Document { id, version, name, store, history })
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Space, Fault> {
+    if bytes.len() > LIMIT || !bytes.starts_with(b"PTW1") { return Err(invalid(0)); }
+    let mut input = Input { bytes, at: 4 };
+    let next = input.number(MAX_ID)?;
+    if next == 0 { return Err(invalid(4)); }
+    let count = input.number(OPEN)?;
+    let mut docs: Vec<Document> = Vec::new();
+    let mut total = 0;
+    let mut previous = 0;
+    for i in 0..count {
+        let doc = input.document()?;
+        total += doc.size();
+        if doc.id <= previous || doc.id >= next || total > TOTAL { return Err(invalid(input.at)); }
+        for old in &docs {
+            if old.name == doc.name { return Err(invalid(input.at)); }
+        }
+        previous = doc.id;
+        docs.push(doc);
+    }
+    if input.at != bytes.len() { return Err(invalid(input.at)); }
+    Ok(Space { next, docs })
+}
