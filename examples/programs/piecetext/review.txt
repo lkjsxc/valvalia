@@ -1,0 +1,6 @@
+workspace/1
+open letters.txt
+do 1 0 batch 0 1 x58 8 9 x59
+hunks 1 1 0
+preview 1 1 0 forward 1
+preview 1 1 0 back 2

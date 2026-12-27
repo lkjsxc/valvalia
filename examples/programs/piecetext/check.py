@@ -656,7 +656,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -721,6 +721,10 @@ def main():
             if args.through >= 12:
                 restart.diff(suite, Tree)
                 complete = 12
+            if args.through >= 13:
+                import review
+                review.hunk_checks(suite, Tree)
+                complete = 13
         except Exception as exc:
             runs, rows = (suite.runs, suite.rows) if suite else (0, 0)
             print(f"FAILED {args.engine} through {args.through}, completed {complete} stages, "

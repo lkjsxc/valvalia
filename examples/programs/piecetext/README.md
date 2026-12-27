@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -315,3 +315,24 @@ to complete string reassembly after 36 edits against three persisted files.
 a revision restored by `resume`. It avoids reloading the archive and skips
 ranges sharing the same chunk and offset without comparing their contents.
 A pruned revision is an error. Chunk identity is only used inside one store.
+
+## Zero-context review
+
+Run [review.txt](review.txt) in place of demo.txt in the first command.
+The first and last records change. Previewing one hunk keeps the old last record.
+
+- `hunks KEY revision` or `hunks KEY archive oldVersion` returns a dash
+  for equality, otherwise records separated by `|`. Each record gives
+  `oldStart oldEnd newStart newEnd xOLD xNEW`. Ranges are zero-based,
+  half-open physical lines. The two hex fields preserve the exact bytes.
+- `preview KEY revision forward count` returns the old bytes with the first
+  count changes applied. Use `back` to undo that prefix in the current text.
+  Neither command changes history. A missing revision or excess count fails.
+
+Every equal line separates hunks. A longest common subsequence keeps
+equal heads immediately and skips the old head first on tied alternatives.
+This review materializes both inputs and limits the score table to
+262144 cells, including one extra row and column. Use the incremental
+`delta` or `diff` for a covering interval on larger inputs. Stage 13 checks
+Git ranges on unique LF records, repeated lines, CRLF, lone CR, missing LF,
+saved forks, exact replay in both directions and a covering-hunk mutant.

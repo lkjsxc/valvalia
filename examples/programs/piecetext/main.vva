@@ -1,3 +1,4 @@
+mod hunks;
 mod line_diff;
 mod multi;
 mod archive;

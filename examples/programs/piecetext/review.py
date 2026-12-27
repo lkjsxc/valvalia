@@ -1,0 +1,113 @@
+"""Whole-string hunk oracles and recorded editor transactions."""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from check import HERE, emit, encoded
+from family import Family
+from restart import script
+
+
+def lines(raw):
+    return [m[0] for m in re.finditer(rb"[^\r\n]*(?:\r\n|\r|\n|$)", raw) if m[0]]
+
+
+def git_ranges(root, before, after):
+    (root / "old").write_bytes(before)
+    (root / "new").write_bytes(after)
+    proc = subprocess.run(["git", "diff", "--no-index", "--no-color", "--no-ext-diff",
+                           "-U0", "old", "new"], cwd=root, capture_output=True, timeout=10)
+    assert proc.returncode in (0, 1), proc.stderr
+
+    def interval(first, count):
+        n = int(count or 1)
+        start = int(first) - int(n != 0)
+        return start, start + n
+
+    return [(*interval(a, b), *interval(x, y)) for a, b, x, y in
+            re.findall(rb"^@@ -(\d+),?(\d*) \+(\d+),?(\d*) @@", proc.stdout, re.M)]
+
+
+def describe(old, new, spans):
+    a, b = lines(old), lines(new)
+    left, right = a.copy(), b.copy()
+    parts = []
+    for i, j, x, y in spans:
+        parts.append(f"{i} {j} {x} {y} {encoded(b''.join(a[i:j]))} {encoded(b''.join(b[x:y]))}")
+    for i, j, x, y in reversed(spans):
+        left[i:j], right[x:y] = b[x:y], a[i:j]
+    assert b"".join(left) == new and b"".join(right) == old
+    return "|".join(parts) or "-"
+
+
+def hunk_checks(suite, tree):
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        src, out = root / "source", root / "dest"
+        src.mkdir()
+        out.mkdir()
+        cases = [
+            (b"A\nB\nC\nD\nE\n", b"X\nB\nC\nD\nY\n", None),
+            (b"A\r\nB\r\nC", b"alpha\r\nB\r\nC\r\n", None),
+            (b"a\nb\nc\nd\n", b"b\ne\nc\nf", None),
+            (b"r\nr\ns\n", b"r\ns\nr\n", [(1, 2, 1, 1), (3, 3, 2, 3)]),
+            (b"a\rb\rc", b"x\rb\ry", [(0, 1, 0, 1), (2, 3, 2, 3)]),
+            (b"", b"one", None), (b"one", b"", None), (b"", b"", None),
+        ]
+        for k, (old, new, spans) in enumerate(cases):
+            if spans is None:
+                spans = git_ranges(root, old, new)
+            answer = describe(old, new, spans)
+            (src / "a").write_bytes(old)
+            base, fork = f"base{k}", f"fork{k}"
+            suite.run(src, out, script(["workspace/1", "open a", f"persist {base}",
+                      f"do 1 0 edit 0 {len(old)} {encoded(new)}", "do 1 1 undo",
+                      "do 1 2 edit 0 0 x7a", f"persist {fork}"]),
+                      ["ok 1", "ok 1", f"ok {len(new)}", "ok 0", f"ok {len(old)+1}", "ok 1"])
+            suite.run(src, out, script(["workspace/1", f"resume {fork}", "do 1 3 undo",
+                      "do 1 4 redo 1", "hunks 1 5 0", f"hunks 1 5 {base} 0",
+                      f"preview 1 5 0 forward {len(spans)}", f"preview 1 5 0 back {len(spans)}",
+                      "preview 1 5 0 forward 999", "do 1 5 export"]),
+                      ["ok 1", "ok 0", "ok 1", "ok " + answer, "ok " + answer,
+                       "ok " + encoded(new), "ok " + encoded(old), "err preview hunk 999",
+                       "ok " + encoded(new)])
+        scratch = root / "cover"
+        scratch.mkdir()
+        for file in HERE.glob("*.vva"):
+            shutil.copy(file, scratch)
+        path = scratch / "hunks.vva"
+        source = path.read_text()
+        stop = "if i < m && j < n && same(&old, &new, i, j) { break; }"
+        assert source.count(stop) == 1
+        # Continue through equal runs only when another difference follows.
+        path.write_text(source.replace(stop, "if old.slice(i, m) == new.slice(j, n) { break; }"))
+        mutant = emit(scratch)
+        before, after, _ = cases[0]
+        (src / "a").write_bytes(before)
+        control = b"X\nB\nC\nD\nE\n"
+        for changed in (control, after):
+            cmd = script(["workspace/1", "open a", f"do 1 0 edit 0 10 {encoded(changed)}",
+                          "hunks 1 1 0", "preview 1 1 0 forward 1"])
+            oracle = ["ok 1", "ok 10", "ok " + describe(before, changed, git_ranges(root, before, changed)),
+                      "ok " + encoded(control)]
+            suite.run(src, out, cmd, oracle)
+            if changed == control:
+                suite.run(src, out, cmd, oracle, mutant)
+                continue
+            wrong = ["ok 1", "ok 10", "ok " + describe(before, changed, [(0, 5, 0, 5)]),
+                     "ok " + encoded(after)]
+            try:
+                suite.run(src, out, cmd, oracle, mutant)
+            except AssertionError as exc:
+                assert exc.args == ((2, b"hunks 1 1 0", oracle[2], wrong[2]),), exc
+            else:
+                raise AssertionError("covering hunk survived")
+            suite.run(src, out, cmd, wrong, mutant)
+            print(suite.engine, "two hunks vs one, first-only", oracle[3], "vs", wrong[3])
+        suite.run(HERE / "fixtures", out, (HERE / "review.txt").read_bytes(),
+                  ["ok 1", "ok 10", "ok " + describe(before, after, [(0, 1, 0, 1), (4, 5, 4, 5)]),
+                   "ok " + encoded(control), "ok " + encoded(before)])
+        (src / "a").write_bytes(b"q\n" * 512)
+        suite.run(src, out, script(["workspace/1", "open a", "hunks 1 0 0"]),
+                  ["ok 1", "err hunks matrix 263169"])
