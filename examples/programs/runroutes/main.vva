@@ -1,6 +1,7 @@
 //! The archive retains only a read grant for refresh and owns all published bytes.
 mod generations;
 mod feed;
+mod replay;
 mod changes;
 mod triple;
 mod cache;

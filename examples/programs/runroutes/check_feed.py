@@ -132,11 +132,11 @@ def rollover(c, engine, ir, archive, peer):
         scratch.mkdir()
         for source in c.HERE.glob("*.vva"):
             shutil.copyfile(source, scratch / source.name)
-        path = scratch / "feed.vva"
+        path = scratch / "replay.vva"
         source = path.read_text()
-        guard = "last >= self.builds[0usize].id"
+        guard = "last >= rows[0usize].id"
         assert source.count(guard) == 1
-        path.write_text(source.replace(guard, "last.saturating_add(1usize) >= self.builds[0usize].id"))
+        path.write_text(source.replace(guard, "last.saturating_add(1usize) >= rows[0usize].id"))
         c.publish(root, 1)
         with c.server(c.emit(scratch), engine, root, publishing=True) as port:
             for n in range(2, 11):
@@ -147,3 +147,49 @@ def rollover(c, engine, ir, archive, peer):
             c.verify(observed[2], [frame(i, model.builds) for i in range(3, 11)])
             c.verify(observed[3], model.after(3))
         print(engine, "cursor 2 reset 10, mutant 3..10, cursor 3 both 4..10, 32 stored, 33 bypass", flush=True)
+
+
+def classify(c, engine, ir):
+    import subprocess
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        probe = "selector_probe.vva"
+        good = c.emit(c.HERE, probe)
+        trial = subprocess.run([c.COMPILER, "run", good, "--engine", engine, "--grant", "output"],
+                               capture_output=True, timeout=c.TIMEOUT, check=True)
+        c.verify(trial.stdout, b"")
+        bad = root / probe
+        bad.write_text((c.HERE / probe).read_text().replace("let _ = output;", 'output.write(b"id");'))
+        trial = subprocess.run([c.COMPILER, "check", bad, "--no-store"], capture_output=True, timeout=c.TIMEOUT)
+        error = trial.stderr.decode()
+        assert trial.returncode and ":3:5: E_AUTHORITY" in error and "include" in error, error
+        c.verify(" -> trace -> stdout_write" in error, True)
+        print(error.splitlines()[0], flush=True)
+        model = History()
+        for n in range(1, 11):
+            c.generation(root, n, sample(n))
+            model.publish(n, sample(n))
+        c.publish(root, 10)
+        journal = "".join(f"{n} {len(sample(n))}\n" for n in range(3, 11))
+        path = root / "HISTORY"
+        path.write_text(journal)
+        with c.server(ir, engine, root, publishing=True) as port:
+            for cursor in (2, 3, 9, 10, 11):
+                c.verify(replay(c, port, cursor, 10), model.after(cursor))
+            c.fetch(port, cache.LOG+"?generation=9", 404)
+            for n in (12, 15, 17):
+                if n == 12:
+                    c.generation(root, 11, sample(11))
+                    model.publish(11, sample(11))
+                c.generation(root, n, sample(n))
+                model.publish(n, sample(n))
+                c.publish(root, n)
+                c.fetch(port, "/refresh", dict(generation=n), "POST")
+                for cursor in (n-1, n-2, n):
+                    c.verify(replay(c, port, cursor, n), model.after(cursor))
+        c.publish(root, 10)
+        for damaged in (journal.replace("6 2\n", ""), journal[:-1], "2 2\n"+journal,
+                        journal.replace("10 2", "10 1"), journal.replace("6 2", "5 1")):
+            path.write_text(damaged)
+            with c.server(ir, engine, root) as port:
+                c.verify(replay(c, port, 9, 10), [frame(10, model.builds, "reset")])

@@ -72,7 +72,7 @@ def emit(folder, entry="main.vva", function="main"):
     if function != "main":
         h.update(b"\0" + function.encode())
     sources = sorted(folder.glob("*.vva"))
-    if entry in ("authority_probe.vva", "matcher_probe.vva"):
+    if entry in ("authority_probe.vva", "matcher_probe.vva", "selector_probe.vva"):
         sources = [folder / entry]
     elif entry == "client_probe.vva":
         sources = [folder / entry, folder / "resp.vva"]
@@ -1028,12 +1028,14 @@ def run(engine, stage):
     if stage >= 13:
         import check_feed
         check_feed.rollover(c, engine, ir, archive, peer)
+    if stage >= 14:
+        check_feed.classify(c, engine, ir)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 15))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

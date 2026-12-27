@@ -3,7 +3,7 @@
 use crate::names;
 use std::http_server::{Reply, Body};
 
-const HISTORY: usize = 8usize;
+pub const HISTORY: usize = 8usize;
 
 pub struct Build {
     pub id: usize,
@@ -24,7 +24,16 @@ fn frame(kind: &str, build: &Build) -> String {
         build.id, build.id, build.count)
 }
 
+impl crate::replay::Source for Feed {
+    type Event = Build;
+    fn events(&self) -> &[Build] { &self.builds }
+}
+
 impl Feed {
+    pub fn restored(builds: Vec<Build>, notified: usize) -> Feed {
+        Feed { builds, notified }
+    }
+
     pub fn publish(&mut self, id: usize, count: usize) {
         // Only called for strictly newer builds.
         if id - self.revision() != 1usize {
@@ -55,10 +64,11 @@ impl Feed {
             return (frame("build", latest), next);
         }
         if let Some(last) = names::number(cursor) {
-            if last == latest.id {
+            let position = crate::replay::classify(self, last);
+            if matches!(position, crate::replay::Position::Current) {
                 return (": current\n\n".to_string(), next);
             }
-            if last >= self.builds[0usize].id && last < latest.id {
+            if matches!(position, crate::replay::Position::Replay) {
                 let mut backlog = String::new();
                 for build in &self.builds {
                     if build.id > last {

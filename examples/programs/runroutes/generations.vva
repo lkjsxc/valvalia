@@ -53,7 +53,14 @@ pub fn open(mut root: ReadDirectory) -> Result<Store, Problem> {
             view
         }
     };
-    let feed = feed::start(current.number, current.runs.len());
+    let mut feed = feed::start(current.number, current.runs.len());
+    if current.number != 0usize {
+        if let Ok(bytes) = snapshot::read(&mut root, 0usize, "HISTORY", 256usize) {
+            if let Some(saved) = crate::replay::Journal::read(bytes, current.number, current.runs.len()) {
+                feed = saved;
+            }
+        }
+    }
     Ok(Store { root, current, feed, previous: None, candidate: None })
 }
 

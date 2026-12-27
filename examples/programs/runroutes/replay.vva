@@ -1,0 +1,67 @@
+//! The cursor itself must belong to the retained interval. Even the
+//! immediately preceding ID cannot establish continuity for this reader.
+use crate::feed::{Build, Feed, HISTORY};
+use crate::names;
+
+pub trait Source {
+    type Event;
+    #[authority()]
+    fn events(&self) -> &[Self::Event];
+}
+
+pub enum Position {
+    Current,
+    Replay,
+    Reset,
+}
+
+#[authority()]
+pub fn classify<S: Source<Event = Build>>(source: &S, last: usize) -> Position {
+    let rows = source.events();
+    if rows.is_empty() || rows.len() > HISTORY {
+        return Position::Reset;
+    }
+    let latest = rows[rows.len() - 1usize].id;
+    for i in 1usize..rows.len() {
+        if rows[i - 1usize].id.checked_add(1usize) != Some(rows[i].id) {
+            return Position::Reset;
+        }
+    }
+    if last == latest {
+        return Position::Current;
+    }
+    if last >= rows[0usize].id && last < latest {
+        return Position::Replay;
+    }
+    Position::Reset
+}
+
+pub struct Journal {
+    pub rows: Vec<Build>,
+}
+
+impl Source for Journal {
+    type Event = Build;
+    fn events(&self) -> &[Build] { &self.rows }
+}
+
+impl Journal {
+    pub fn read(bytes: Vec<u8>, id: usize, count: usize) -> Option<Feed> {
+        let text = String::from_utf8(bytes).ok()?;
+        if !text.ends_with("\n") || text.contains('\r') { return None; }
+        let mut rows = Vec::<Build>::new();
+        for line in text.lines() {
+            if rows.len() == HISTORY { return None; }
+            let (number, size) = line.split_once(' ')?;
+            let entry = Build { id: names::number(number)?, count: names::number(size)? };
+            if entry.id == 0usize || entry.count == 0usize || entry.count > 64usize { return None; }
+            rows.push(entry);
+        }
+        let journal = Journal { rows };
+        if !matches!(classify(&journal, id), Position::Current) {
+            return None;
+        }
+        if journal.rows[journal.rows.len() - 1usize].count != count { return None; }
+        Some(Feed::restored(journal.rows, id))
+    }
+}
