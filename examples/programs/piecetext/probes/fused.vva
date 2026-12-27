@@ -1,0 +1,22 @@
+// Checkpoint 52 only. Check the requested byte and summarize the prefix
+// in one walk. The preceding byte for CRLF may live in another block.
+fn fused(index: &Index, store: &Store, at: usize) -> Result<(usize, usize), positions::Invalid> {
+    if at > index.total.bytes { return Err(positions::Invalid { at }); }
+    if at == index.total.bytes { return Ok((index.total.lines, index.total.column)); }
+    let block = &index.blocks[index.block_at(at)];
+    let mut sum = block.before;
+    for piece in &block.body.items {
+        let n = at - sum.bytes;
+        if n < piece.metrics.bytes {
+            let bytes = store.lend(piece.span);
+            let b = bytes[n];
+            if at > 0 && (utf8::continuation(b) || (b == 10 && index.byte(store, at - 1) == 13)) {
+                return Err(positions::Invalid { at });
+            }
+            let result = breaks::join(sum, breaks::scan(&bytes[..n]));
+            return Ok((result.lines, result.column));
+        }
+        sum = breaks::join(sum, piece.metrics);
+    }
+    panic!("missing byte")
+}

@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 40
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 40
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 52
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 52
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -693,3 +693,25 @@ check and prefix calculation both find the piece at the same offset.
 Checkpoint 51 isolates the within-block walk in [reduce.vva](probes/reduce.vva).
 It compares an extra search with reusing its answer on the 159 nonzero
 offsets. Both versions check the sum of all piece indices on every pass.
+
+Checkpoint 52 compares a [single walk](probes/fused.vva) with the
+existing lookup, first on the original 160 pieces, then on alternating
+6- and 10-byte pieces with identical concatenated bytes and proposals.
+Both give all offsets and the full edited text to the same checker.
+The original input also runs without phase clocks before and after the
+change. This fixture covers ASCII text. It leaves production lookup and
+its UTF-8 and CRLF checks in place.
+
+To repeat either measurement, use the command below with a checkpoint
+from 49 through 52. The harness gives the workload input and out,
+adds clock for phase measurements and uses only clock and out for the
+small reduction. Each measured child has a 210-second deadline.
+Times vary with the host and carry no pass threshold.
+
+```sh
+p=examples/programs/piecetext
+stage=52
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --stage "$stage"
+done
+```

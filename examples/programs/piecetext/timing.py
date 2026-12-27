@@ -125,3 +125,26 @@ def reduction(suite, tree):
         assert len(values) == 6
         print(name, "process", elapsed, rss)
         times(name, values[1:])
+
+
+def prediction(suite, tree):
+    original = (FIXTURES/"fragment.vva").read_text()
+    uneven = original.replace("for j in 0..8 {", """let begin = 8*i - 2*(i%2);
+        let end = 8*(i+1) - 2*((i+1)%2);
+        for j in begin..end {""").replace("17 + 8*i + j", "17 + j")
+    assert uneven != original
+    for shape, source in [("uniform", original), ("uneven", uneven)]:
+        assert source.count("positions::locate(") == 1
+        fused = (FIXTURES/"fused.vva").read_text() + source.replace("positions::locate(", "fused(")
+        for mode, code in [("before", source), ("after", fused)]:
+            name = shape+"-"+mode
+            profile(suite, name, code)
+            if shape == "uniform":
+                root = suite.root/(name+"-plain")
+                command = build(root, suite.engine, ["input", "out"], code)
+                samples = []
+                for _ in range(4):
+                    answer, elapsed, _ = measured(root, command, bytes([160]))
+                    assert answer == expected(160)
+                    samples.append(elapsed)
+                times(name+" uninstrumented", samples[1:])
