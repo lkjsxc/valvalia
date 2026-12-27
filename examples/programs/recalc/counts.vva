@@ -1,0 +1,5 @@
+#[requires(reconciled <= rows)]
+#[ensures(result == rows - reconciled)]
+pub fn unmatched(rows: usize, reconciled: usize) -> usize {
+    rows - reconciled
+}

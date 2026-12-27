@@ -2,6 +2,7 @@
 mod carry;
 mod groups;
 mod workers;
+mod counts;
 mod address;
 mod reconcile;
 mod reversals;

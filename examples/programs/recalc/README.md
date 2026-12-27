@@ -574,3 +574,8 @@ A [sealed balance](carry.vva) binds the archive name and dependency
 revision to the checked comparison. The exporter can consume it only
 through its methods. Changing a formula input requires a new archive,
 even when the selected range itself was untouched.
+
+The reconciliation [count contract](counts.vva) requires at most
+one match per row and checks the remaining count against the entry
+values. Checkpoint 39 also exercises zero rows, a static 4-of-3
+refusal and the return trap for counting a single match twice.

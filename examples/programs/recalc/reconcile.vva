@@ -249,14 +249,16 @@ pub fn check(book: &Book, source: &str, totals: &str, out: &mut String) -> Resul
 }
 
 fn report(rows: &[Comparison], out: &mut String) {
-    let mut errors = 0usize;
+    let mut reconciled = 0usize;
     for row in rows {
         if row.category != "EQUAL" {
             mismatch(out, row.category, &row.sku, row.actual, row.declared);
-            errors += 1;
+        } else {
+            reconciled += 1;
         }
     }
-    out.push_str(&format!("RECONCILE,{},{}\n", rows.len() - errors, errors));
+    let errors = crate::counts::unmatched(rows.len(), reconciled);
+    out.push_str(&format!("RECONCILE,{},{}\n", reconciled, errors));
 }
 
 fn detail(book: &Book, first: usize, role: &str, out: &mut String) {

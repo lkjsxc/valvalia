@@ -1990,6 +1990,32 @@ def seal(ir, engine):
         refuse(root, path, anchor, "E_SEAL", "Balance")
     return count
 
+def contracts(ir, engine):
+    count = compare(ir, engine, [("IMPORT,1\nA,7,,A,7\nRECONCILE,A1:C1,D1:E1\n"
+                                  "RECONCILE,A1:C1,D1:D1\n", "OK,0\nRECONCILE,1,0\nERR,SHAPE\n")])
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        main = root/"main.vva"
+        module = root/"counts.vva"
+        original = (HERE/"counts.vva").read_text()
+        module.write_text(original)
+        twin = ("mod counts;\npub fn main() {\n    let n = counts::unmatched(3, 3);\n"
+                "    assert!(n == 0);\n    assert!(counts::unmatched(3, 1) == 2);\n"
+                "    assert!(counts::unmatched(0, 0) == 0);\n}\n")
+        main.write_text(twin)
+        assert invoke("run", main, "--engine", engine) == ""
+        main.write_text(twin.replace("unmatched(3, 3)", "unmatched(3, 4)"))
+        refuse(root, main, "unmatched(3, 4)", "E_CONTRACT", "precondition")
+        main.write_text(twin)
+        module.write_text(original.replace("    rows - reconciled\n",
+                                          "    if reconciled == 1 { rows - 2 } else { rows - reconciled }\n"))
+        trap = subprocess.run([COMPILER, "run", main, "--engine", engine],
+                              capture_output=True, timeout=240)
+        assert trap.returncode == 1 and not trap.stdout
+        assert f"{module}:2: R0010 postcondition failed" in trap.stderr.decode().splitlines(), trap.stderr
+        print(trap.stderr.decode().strip())
+    return count
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -2053,8 +2079,9 @@ CONTROLS = [
     (36, close_errors),
     (37, workers),
     (38, seal),
+    (39, contracts),
 ]
-LAST = 38
+LAST = 39
 
 
 def batches(stages, focused):
