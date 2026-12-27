@@ -67,6 +67,7 @@ fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, P
             }
             Ok(format!("generation {}", current.rows.len()))
         }
+        "expand" => planner::expand_page(pack, row),
         "slice" => slices::command(pack, row),
         "duet" | "serial" => paired::command(pack, row),
         "bundle" | "admit" => exchange::command(store, row),
