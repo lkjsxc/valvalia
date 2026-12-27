@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–12. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–13. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -264,3 +264,20 @@ two generations. Each has 160 facts in a file above 65,536 bytes. Each
 join result has 224 rows, grouped using seven runs of 32 ordinals (448
 bytes written). The number of distinct versions changes from five to six
 in all five teams. The counts of non-NULL matches stay the same.
+
+## Stable pages
+
+Use `@catalog` and prefix the mode with `page-` before any other prefix.
+Specify ORDER BY and a positive LIMIT with zero OFFSET on a single SELECT.
+When more rows remain the explanation includes `next=+...`. Append the
+entire value beginning with `+` as one final tab-separated field on the
+same request. Each page recomputes the query. Equal sort keys resume by
+first-seen ordinal, including groups assembled across runs. See
+[the two requests](pages.tsv) with the same grants as the demo.
+
+Tokens contain the visible ordinal and length-prefixed generation, mode,
+statement name, SQL and canonical typed values. Treat them as readable
+data. They provide no authentication. A different binding gives `stale`,
+a malformed or out-of-range position gives `cursor`, and unsupported page
+requests give `page`. Bindings over 16,384 bytes give `binding`. The batch
+limit still applies. Never reuse a generation name for changed contents.

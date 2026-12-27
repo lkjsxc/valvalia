@@ -37,6 +37,7 @@ fn matches(shape: &Shape, table: &Table) -> bool {
 }
 
 pub struct Prepared {
+    pub sql: String,
     pub union: Option<Plan>,
     pub plan: Plan,
     pub split: bool,
@@ -83,6 +84,7 @@ pub fn prepare(sql: &str, mode: &str, tables: &[Table], values: &[Cell]) -> Resu
         parameter::check(&plan.params, values)?;
     }
     Ok(Prepared {
+        sql: String::from(sql),
         plan, union,
         split: physical != mode,
         mode: String::from(mode),

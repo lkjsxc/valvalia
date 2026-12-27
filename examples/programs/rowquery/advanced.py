@@ -1,0 +1,104 @@
+"""Checks on the emitted spill entry. SQLite computes logical answers."""
+import csv
+import os
+import shutil
+import sqlite3
+
+
+def invoke(command, program, engine, root, batch, size=1, width=1):
+    return command("run", program, "--engine", engine, "--grant", f"tables={root}",
+                   "--grant", "input", "--grant", "out", "--grant", f"threads={width}",
+                   "--grant", "scratch", "--grant", "options", "--", str(size),
+                   stdin="".join(line + "\n" for line in batch))
+
+
+def frames(text):
+    lines = iter(text.split("\n"))
+    result = []
+    for line in lines:
+        if not line:
+            assert next(lines, None) is None
+            return result
+        head, *names = line.split("\t")
+        assert head == "C", line
+        rows = []
+        for record in lines:
+            kind, *fields = record.split("\t")
+            if kind == "E":
+                meta = dict(field.split("=", 1) for field in fields)
+                assert len(meta) == len(fields) and int(meta["emitted"]) == len(rows)
+                result.append((names, rows, meta))
+                break
+            assert kind == "R" and len(fields) == len(names), record
+            rows.append(tuple(fields))
+        else:
+            raise AssertionError("missing explanation")
+    raise AssertionError("unterminated output")
+
+
+def publish(catalog, name):
+    temp = catalog / "new"
+    temp.write_text(name + "\n")
+    os.replace(temp, catalog / "CURRENT")
+
+
+def continuation(here, root, engine, emit, command):
+    catalog = root / "ranks"
+    catalog.mkdir()
+    sql = "select team,count(*) as n from T where v>=? group by team order by n desc"
+    request = "@ranks\tpage-scan\t" + sql + " limit 1\ti0"
+    oracle = {}
+    for name, teams in [("tie", "ABABC"), ("unique", "ABABCA")]:
+        directory = catalog / name
+        directory.mkdir()
+        (directory / "schema").write_text("T team:text v:i64\n")
+        with (directory / "T.csv").open("w", newline="") as stream:
+            csv.writer(stream).writerows((team, i) for i, team in enumerate(teams))
+        db = sqlite3.connect(":memory:")
+        db.execute("create table T(team text collate binary, v integer)")
+        db.executemany("insert into T values (?,?)", enumerate_pairs(teams))
+        oracle[name] = [("t" + team, f"i{n}") for team, n in db.execute(sql + ",min(rowid)", (0,))]
+        db.close()
+
+    scratch = root / "value_only"
+    scratch.mkdir()
+    for path in here.glob("*.vva"):
+        shutil.copyfile(path, scratch / path.name)
+    path = scratch / "execute.vva"
+    source = path.read_text()
+    condition = "cmp < 0 || (cmp == 0 && i <= id)"
+    assert source.count(condition) == 1
+    path.write_text(source.replace(condition, "cmp <= 0"))
+    mutant = emit(scratch / "spill.vva", root / "value_only.vvair")
+    program = root / "spill.vvair"
+    for name, expected in oracle.items():
+        publish(catalog, name)
+        for entry in [program, mutant]:
+            actual = []
+            line = request
+            for _ in range(3):
+                [(cols, rows, meta)] = frames(invoke(command, entry, engine, root, [line]))
+                assert cols == ["team", "n"] and len(rows) == 1
+                assert meta["runs"] == "3" and meta["group_runs"] == str(sum(int(n[1:]) for _, n in expected))
+                actual.extend(rows)
+                if "next" not in meta:
+                    break
+                line = request + "\t" + meta["next"]
+                if len(actual) == 1 and name == "tie" and entry == program:
+                    saved = line
+            assert "next" not in meta
+            if entry == mutant and name == "tie":
+                assert expected == [("tA", "i2"), ("tB", "i2"), ("tC", "i1")]
+                assert actual == [expected[0], expected[2]], actual
+            else:
+                assert actual == expected, (actual, expected)
+        if name == "tie":
+            changed = [saved.replace("i0", "i1", 1), saved.replace("desc", "asc", 1),
+                       saved.replace("team,", "team as label,", 1)]
+            assert invoke(command, program, engine, root, changed) == "!\tstale\t0\n" * 3
+    assert invoke(command, program, engine, root, [saved]) == "!\tstale\t0\n"
+    print("complete 4/4 cursor walks, tied A B C vs A C, unique A B C, 4 stale refusals")
+
+
+def enumerate_pairs(teams):
+    return [(team, i) for i, team in enumerate(teams)]

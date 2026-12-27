@@ -5,7 +5,7 @@ use crate::project;
 use crate::plan::Plan;
 use crate::error::{Error, fail};
 
-fn encode(out: &mut String, cell: &Cell) {
+pub fn encode(out: &mut String, cell: &Cell) {
     if cell.kind == NULL {
         out.push('n');
     } else if cell.kind == INT {

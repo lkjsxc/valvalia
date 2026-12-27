@@ -7,12 +7,22 @@ fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &st
     let Some(dataset) = parts.next() else { return Err(fail("frame", 0)); };
     let Some(mode) = parts.next() else { return Err(fail("frame", 0)); };
     let Some(sql) = parts.next() else { return Err(fail("frame", 0)); };
+    let paging = mode.starts_with("page-");
+    let mode = mode.strip_prefix("page-").unwrap_or(mode);
+    let mut token = "";
     let mut params: Vec<value::Cell> = Vec::new();
     for field in parts {
+        if !token.is_empty() { return Err(fail("cursor", 0)); }
+        if paging && field.starts_with('+') {
+            if field.len() == 1 { return Err(fail("cursor", 0)); }
+            token = &field[1..];
+            continue;
+        }
         let value = parameter::decode(field, params.len())?;
         params.push(value);
     }
     let (name, sql) = cache::statement(sql)?;
+    let physical = mode;
     let large = mode.starts_with("large-");
     let mut generation = String::new();
     let tables = if let Some(catalog) = dataset.strip_prefix('@') {
@@ -27,9 +37,19 @@ fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &st
     if !reused { cache.install(name, sql, mode, &tables, &params)?; }
     let query = cache.get(name)?;
     query.validate(&tables, mode, &params)?;
-    let mut result = execute::execute(sorter, query, &tables, &params, reused)?;
+    let mut binding = String::new();
+    let mut resume = None;
+    if paging {
+        let page = crate::cursor::open(query, &generation, physical, name, &params, token)?;
+        binding = page.binding;
+        resume = page.after;
+    }
+    let (mut result, last) = execute::execute(sorter, query, &tables, &params, reused, resume)?;
     if !generation.is_empty() || !name.is_empty() {
         result.pop();
+        if paging {
+            if let Some(id) = last { result.push_str(&format!("\tnext=+{}:{}", id, binding)); }
+        }
         if !generation.is_empty() { result.push_str(&format!("\tgeneration={}", generation)); }
         if !name.is_empty() { result.push_str(&format!("\tstatement={}", name)); }
         result.push('\n');

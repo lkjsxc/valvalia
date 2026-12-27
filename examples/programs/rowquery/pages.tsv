@@ -1,0 +1,2 @@
+@ranks	page-scan	select team,count(*) as n from T where v>=? group by team order by n desc limit 1	i0
+@ranks	page-scan	select team,count(*) as n from T where v>=? group by team order by n desc limit 1	i0	+0:9:ranks/tie4:scan0:81:select team,count(*) as n from T where v>=? group by team order by n desc limit 12:i0

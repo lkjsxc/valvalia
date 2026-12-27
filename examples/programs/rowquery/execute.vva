@@ -27,7 +27,17 @@ fn finish<S: order::Sorter>(sorter: &mut S, plan: &Plan, params: &[Cell], rows: 
     if plan.distinct { group::unique(rows, &plan.slots); }
     counts.visible = rows.len();
     if rows.len() > remaining { return Err(fail("union_rows", UNION_LIMIT)); }
+    if let Some(id) = counts.resume {
+        if id >= rows.len() { return Err(fail("cursor", 0)); }
+        for i in 0..rows.len() {
+            let cmp = order::compare(&rows[i], &rows[id], &plan.keys);
+            if cmp < 0 || (cmp == 0 && i <= id) { counts.skip += 1; }
+        }
+    }
     let indices = sorter.page(rows, plan, counts)?;
+    if !indices.is_empty() && counts.skip + indices.len() < rows.len() {
+        counts.last = Some(indices[indices.len() - 1]);
+    }
     output::append(body, plan, rows, &indices, params)
 }
 
@@ -44,8 +54,9 @@ fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Tab
     finish(sorter, plan, params, &mut rows, counts, body, remaining)
 }
 
-pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Table], params: &[Cell], reused: bool) -> Result<String, Error> {
+pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Table], params: &[Cell], reused: bool, resume: Option<usize>) -> Result<(String, Option<usize>), Error> {
     let mut counts = Counts::default();
+    counts.resume = resume;
     let mut result = String::new();
     let cut = query.plan.params.len();
     let budget = if query.union.is_some() { UNION_LIMIT } else { 4096 };
@@ -59,5 +70,5 @@ pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Tab
         counts.visible += second.visible;
     }
     result.push_str(&explain::footer(query, &counts, reused));
-    Ok(result)
+    Ok((result, counts.last))
 }

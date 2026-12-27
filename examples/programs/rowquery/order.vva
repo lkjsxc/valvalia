@@ -54,6 +54,6 @@ pub fn range(rows: &Rows, keys: &[SortKey], start: usize, end: usize) -> Vec<usi
 impl Sorter for Memory {
     fn page(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<Vec<usize>, Error> {
         let ids = range(rows, &plan.keys, 0, rows.len());
-        Ok(ids.into_iter().skip(plan.offset).take(plan.limit).collect())
+        Ok(ids.into_iter().skip(plan.offset + counts.skip).take(plan.limit).collect())
     }
 }

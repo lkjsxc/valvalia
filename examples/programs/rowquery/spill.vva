@@ -23,6 +23,7 @@ mod prepare;
 mod explain;
 
 mod session;
+mod cursor;
 mod cache;
 mod runs;
 

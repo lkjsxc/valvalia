@@ -147,6 +147,6 @@ impl Sorter for External {
         let mut cursors = write_runs(&mut file, rows, &plan.keys, self.size)?;
         counts.runs = cursors.len();
         counts.spilled = rows.len() * 2;
-        merge(&mut file, &mut cursors, rows, &plan.keys, plan.offset, plan.limit)
+        merge(&mut file, &mut cursors, rows, &plan.keys, plan.offset + counts.skip, plan.limit)
     }
 }

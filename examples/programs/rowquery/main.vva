@@ -23,6 +23,7 @@ mod prepare;
 mod explain;
 
 mod session;
+mod cursor;
 mod cache;
 
 pub fn main(tables: ReadDirectory, input: Stdin, out: Stdout, threads: Threads) {
