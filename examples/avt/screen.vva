@@ -1,0 +1,83 @@
+// Snapshot reader. Each call emits one complete frame ending with a dot line.
+mod ansi;
+mod buffer;
+mod width;
+mod terminal;
+use terminal::{Cursor, Terminal};
+use buffer::{Pen, plain};
+
+fn style(s: &mut String, p: Pen) {
+    s.push_str(&format!("[{:?} {:?} {} {}]", p.fg, p.bg, p.intensity, p.attrs));
+}
+
+fn cursor(s: &mut String, c: Cursor) {
+    s.push_str(&format!("{} {} {} {} ", c.pos.x, c.pos.y, c.origin, c.wrap));
+    style(s, c.pen);
+    s.push('\n');
+}
+
+fn snapshot(term: &Terminal, out: &mut Stdout) {
+    let t = &term.screen;
+    let mut s = format!("{} {} {} {} {} {} {} {}\n", t.cols, t.rows, t.active,
+        t.visible, t.keys, t.paste, t.insert, t.newline);
+    cursor(&mut s, t.cursor);
+    for i in 0..2 {
+        if let Some(c) = t.saved[i] { cursor(&mut s, c); }
+        else { s.push_str("-\n"); }
+    }
+    s.push_str(&format!("{} {} {} {} {}", t.top, t.bottom, t.charset, t.drawing[0], t.drawing[1]));
+    for x in 0..t.cols {
+        if t.tabs[x] { s.push_str(&format!(" {}", x)); }
+    }
+    s.push('\n');
+    if t.active == 1 { s.push_str(&format!("{} {}\n", t.primary_pos.x, t.primary_pos.y)); }
+    for i in 0..t.active + 1 {
+        let b = &t.buffers[i];
+        s.push_str(&format!("history {}\n", b.offset()));
+        for row in &b.lines {
+            s.push(if row.wraps { '+' } else { '|' });
+            let mut pen = plain();
+            for cell in &row.cells {
+                if cell.pen != pen {
+                    pen = cell.pen;
+                    style(&mut s, pen);
+                }
+                s.push(match cell.width { 2 => '>', 0 => '<', _ => '.' });
+                s.push(cell.ch);
+            }
+            s.push('\n');
+        }
+    }
+    s.push_str(".\n");
+    out.write(s.as_bytes());
+}
+
+fn step(term: &mut Terminal, bytes: &[u8], end: u8, out: &mut Stdout) {
+    let text = std::str::from_utf8(bytes).unwrap();
+    if end == 0xfc {
+        let (cols, rows) = text.split_once('x').unwrap();
+        term.resize(cols.parse::<u16>().unwrap() as usize, rows.parse::<u16>().unwrap() as usize);
+    } else {
+        term.feed(text);
+        if end == 0xfe { term.restore_parser(); }
+    }
+    snapshot(term, out);
+    if end == 0xfd { *term = Terminal::new(8, 3, 4); }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut term = Terminal::new(8, 3, 4);
+    let mut buf = [0u8; 4096];
+    let mut fragment = Vec::new();
+    loop {
+        let n = input.read(&mut buf).unwrap();
+        if n == 0 { break; }
+        for &b in &buf[..n] {
+            if b >= 0xfc {
+                step(&mut term, &fragment, b, &mut out);
+                fragment.clear();
+            } else { fragment.push(b); }
+        }
+    }
+    if !fragment.is_empty() { step(&mut term, &fragment, 0xff, &mut out); }
+}
