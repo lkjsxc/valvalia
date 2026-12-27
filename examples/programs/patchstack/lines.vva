@@ -1,0 +1,136 @@
+// Line comparison can split a large changed region around unchanged lines.
+// Work is bounded across the complete query. Beyond the cell budget the
+// caller can still represent the same change as one whole region.
+const CELLS: usize = 32768;
+
+pub struct Budget {
+    left: usize,
+}
+
+pub fn budget() -> Budget {
+    Budget { left: CELLS }
+}
+
+// Positions are relative to the trimmed byte slices. Keep the byte after
+// each LF so that an unterminated last line remains distinguishable.
+struct Lines<'a> {
+    bytes: &'a [u8],
+    bounds: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn count(&self) -> usize {
+        self.bounds.len() - 1
+    }
+
+    fn line(&self, i: usize) -> &[u8] {
+        &self.bytes[self.bounds[i]..self.bounds[i + 1]]
+    }
+}
+
+fn split<'a>(bytes: &'a [u8], limit: usize) -> Option<Lines<'a>> {
+    let mut bounds = vec![0usize];
+    for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            bounds.push(i + 1);
+            if bounds.len() > limit {
+                return None;
+            }
+        }
+    }
+    if bounds[bounds.len() - 1] < bytes.len() {
+        bounds.push(bytes.len());
+    }
+    Some(Lines { bytes, bounds })
+}
+
+// A cell holds the number of equal lines retained by the best alignment
+// of the two remaining suffixes. Boundary suffixes retain nothing.
+fn scores(a: &Lines, b: &Lines, size: usize) -> Vec<usize> {
+    let width = b.count() + 1;
+    let mut cells = vec![0usize; size];
+    let mut i = a.count();
+    while i > 0 {
+        i -= 1;
+        let mut j = b.count();
+        while j > 0 {
+            j -= 1;
+            let k = i * width + j;
+            let n = if a.line(i) == b.line(j) {
+                1 + cells[k + width + 1]
+            } else {
+                cells[k + width].max(cells[k + 1])
+            };
+            cells[k] = n;
+        }
+    }
+    cells
+}
+
+pub struct Region {
+    pub old_start: usize,
+    pub old_end: usize,
+    pub new_start: usize,
+    pub new_end: usize,
+}
+
+fn region(a: &Lines, b: &Lines, x: usize, i: usize, y: usize, j: usize) -> Region {
+    Region {
+        old_start: a.bounds[x],
+        old_end: a.bounds[i],
+        new_start: b.bounds[y],
+        new_end: b.bounds[j],
+    }
+}
+
+fn trace(a: &Lines, b: &Lines, cells: &[usize], limit: usize) -> Option<Vec<Region>> {
+    let width = b.count() + 1;
+    let mut changes = Vec::new();
+    let mut x = 0usize;
+    let mut y = 0usize;
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < a.count() && j < b.count() {
+        let k = i * width + j;
+        if a.line(i) == b.line(j) {
+            if i != x || j != y {
+                changes.push(region(a, b, x, i, y, j));
+                if changes.len() > limit {
+                    return None;
+                }
+            }
+            i += 1;
+            j += 1;
+            x = i;
+            y = j;
+        } else if cells[k + width] >= cells[k + 1] {
+            // Prefer deleting the left line on a tie.
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    if x < a.count() || y < b.count() {
+        changes.push(region(a, b, x, a.count(), y, b.count()));
+    }
+    if changes.len() > limit {
+        return None;
+    }
+    Some(changes)
+}
+
+pub fn regions(old: &[u8], new: &[u8], limit: usize, budget: &mut Budget)
+    -> Option<Vec<Region>> {
+    if limit < 2 || old.is_empty() || new.is_empty() || budget.left < 4 {
+        return None;
+    }
+    let a = split(old, budget.left / 2)?;
+    let b = split(new, budget.left / (a.count() + 1))?;
+    let size = (a.count() + 1) * (b.count() + 1);
+    if size > budget.left {
+        return None;
+    }
+    budget.left -= size;
+    let cells = scores(&a, &b, size);
+    trace(&a, &b, &cells, limit)
+}

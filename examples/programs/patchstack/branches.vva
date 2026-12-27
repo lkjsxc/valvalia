@@ -1,0 +1,122 @@
+use crate::error::{at, Fault};
+use crate::revision::{Branch, History, Receipt, Revision};
+use crate::wire::{fields, number};
+use crate::{edit, validate, path, inverse};
+
+fn index(history: &History, branch: &str) -> Result<usize, Fault> {
+    for i in 0..history.branches.len() {
+        if history.branches[i].name.as_str() == branch {
+            return Ok(i);
+        }
+    }
+    Err(at("branch", 0))
+}
+
+pub fn tip(history: &History, branch: &str) -> Result<usize, Fault> {
+    let i = index(history, branch)?;
+    Ok(history.branches[i].tip)
+}
+
+pub fn retry(history: &History, id: &str, request: &[u8])
+    -> Result<Option<Vec<u8>>, Fault> {
+    for action in &history.actions {
+        if action.id.as_str() == id {
+            if request == action.request.as_slice() {
+                return Ok(Some(action.reply.clone()));
+            }
+            return Err(at("action-conflict", 0));
+        }
+    }
+    Ok(None)
+}
+
+pub fn mutation(name: &str) -> bool {
+    name == "commit" || name == "pick" || name == "revert" || name == "fork"
+}
+
+fn fork(history: &mut History, parent: usize, name: &str) -> Result<(), Fault> {
+    if !path::component(name.as_bytes()) || index(history, name).is_ok() {
+        return Err(at("branch-name", 0));
+    }
+    if history.branches.len() >= 8 {
+        return Err(at("branches", 8));
+    }
+    history.branches.push(Branch { name: name.to_string(), tip: parent });
+    Ok(())
+}
+
+fn produce(history: &History, head: &[String], parent: usize, request: &[u8], pos: usize)
+    -> Result<Revision, Fault> {
+    let mut source = 0usize;
+    let edits = if head[0] == "commit" {
+        edit::parse(request, pos)?
+    } else {
+        source = number(&head[4], history.revisions.len() - 1, 0)?;
+        if source == 0 {
+            return Err(at("root", 0));
+        }
+        let original = &history.revisions[source];
+        if head[0] == "pick" {
+            original.edits.clone()
+        } else {
+            original.inverse.clone()
+        }
+    };
+    let files = &history.revisions[parent].files;
+    let next = validate::apply(files, &edits)?;
+    let reverse = inverse::checked(files, &next, &edits)?;
+    Ok(Revision {
+        parent,
+        operation: head[0].clone(),
+        source,
+        edits,
+        inverse: reverse,
+        files: next.files,
+    })
+}
+
+#[authority()]
+pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
+    let mut pos = 0usize;
+    let head = fields(request, &mut pos)?;
+    if head.len() < 4 || !mutation(&head[0]) || !path::component(head[3].as_bytes()) {
+        return Err(at("command", 0));
+    }
+    if retry(history, &head[3], request)?.is_some() {
+        return Err(at("duplicate", 0));
+    }
+    if head[0] == "commit" {
+        if head.len() != 4 {
+            return Err(at("command", 0));
+        }
+    } else if head.len() != 5 || pos != request.len() {
+        return Err(at("command", 0));
+    }
+    let branch = index(history, &head[1])?;
+    let parent = history.branches[branch].tip;
+    if number(&head[2], 63, 0)? != parent {
+        return Err(at("stale", parent));
+    }
+    let mut result = parent;
+    let reply = if head[0] == "fork" {
+        fork(history, parent, &head[4])?;
+        format!("forked {} {parent}\n", head[4])
+    } else {
+        result = history.revisions.len();
+        if result >= 64 {
+            return Err(at("revisions", result));
+        }
+        let revision = produce(history, &head, parent, request, pos)?;
+        history.revisions.push(revision);
+        history.branches[branch].tip = result;
+        format!("written {result}\n")
+    };
+    history.actions.push(Receipt {
+        id: head[3].clone(),
+        request: request.to_vec(),
+        reply: reply.into_bytes(),
+        created: head[0] != "fork",
+        result,
+    });
+    Ok(())
+}

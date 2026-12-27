@@ -1,0 +1,129 @@
+use crate::edit::{Edit, CREATE, RENAME, REMOVE, SPLICE, touches};
+use crate::error::{Fault, at};
+use crate::objects::{Reader, Entry, find, entry, check};
+use crate::revision::{Pending, Table};
+
+pub struct Preview<'base, 'draft> {
+    pub old: &'base [u8],
+    pub insert: &'draft [u8],
+}
+
+fn preview<'a, 'b, R: Reader<Entry>>(base: &'a R, edit: &'b Edit, index: usize)
+    -> Result<Preview<'a, 'b>, Fault> {
+    let old = match find(base, &edit.path) {
+        Some(file) => file.data.as_slice(),
+        None => return Err(at("absent", index)),
+    };
+    let start = edit.offset;
+    let end = start + edit.before.len();
+    if end > old.len() || (edit.kind != SPLICE && end != old.len()) {
+        return Err(at("range", index));
+    }
+    let actual = &old[start..end];
+    if actual != edit.before.as_slice() {
+        return Err(at("preimage", index));
+    }
+    Ok(Preview { old: actual, insert: &edit.after })
+}
+
+fn forward<'a, 'b, R: Reader<Entry>>(base: &'a R, edit: &'b Edit, index: usize)
+    -> Result<Preview<'a, 'b>, Fault> {
+    preview(base, edit, index)
+}
+
+// The draft copy is released before the old slice's last use.
+fn retained<'a, R: Reader<Entry>>(base: &'a R, edit: &Edit, index: usize)
+    -> Result<&'a [u8], Fault> {
+    let draft = edit.clone();
+    let pair = forward(base, &draft, index)?;
+    let old = pair.old;
+    drop(draft);
+    Ok(old)
+}
+
+fn validate<R: Reader<Entry>>(base: &R, batch: &[Edit]) -> Result<(), Fault> {
+    for i in 0..batch.len() {
+        let edit = &batch[i];
+        if edit.kind == CREATE {
+            if find(base, &edit.path).is_some() {
+                return Err(at("occupied", i));
+            }
+        } else {
+            let old = retained(base, edit, i)?;
+            if edit.kind == RENAME && find(base, &edit.dest).is_some() {
+                return Err(at("occupied", i));
+            }
+            if edit.kind == SPLICE && old.is_empty() && edit.after.is_empty() {
+                return Err(at("no-op", i));
+            }
+        }
+        for j in 0..i {
+            let other = &batch[j];
+            if other.path == edit.path && other.kind == SPLICE && edit.kind == SPLICE {
+                let x = other.offset;
+                let y = edit.offset;
+                if x == y || (x < y + edit.before.len() && y < x + other.before.len()) {
+                    return Err(at("overlap", i));
+                }
+            } else if touches(other, &edit.path)
+                || (edit.kind == RENAME && touches(other, &edit.dest)) {
+                return Err(at("mixed", i));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rewrite(base: &Table, file: &Entry, group: &[&Edit]) -> Result<Entry, Fault> {
+    let mut bytes = Vec::new();
+    let mut end = 0usize;
+    for &edit in group {
+        let pair = forward(base, edit, 0)?;
+        bytes.extend_from_slice(&file.data[end..edit.offset]);
+        bytes.extend_from_slice(pair.insert);
+        end = edit.offset + pair.old.len();
+    }
+    bytes.extend_from_slice(&file.data[end..]);
+    Ok(entry(file.name.clone(), bytes))
+}
+
+fn groups<'a>(files: &[Entry], batch: &'a [Edit]) -> Vec<Vec<&'a Edit>> {
+    let mut result = Vec::new();
+    for file in files {
+        let mut edits: Vec<&Edit> = batch.iter()
+            .filter(|edit| edit.path == file.name)
+            .collect();
+        edits.sort_by(|x, y| x.offset.cmp(&y.offset));
+        result.push(edits);
+    }
+    result
+}
+
+#[authority()]
+pub fn apply(files: &[Entry], batch: &[Edit]) -> Result<Pending, Fault> {
+    let base = Table { files };
+    validate(&base, batch)?;
+    let mut next = Vec::new();
+    let by_file = groups(files, batch);
+    for i in 0..files.len() {
+        let file = &files[i];
+        let edits = &by_file[i];
+        if edits.is_empty() {
+            next.push(file.clone());
+        } else if edits[0].kind == RENAME {
+            let mut renamed = file.clone();
+            renamed.name = edits[0].dest.clone();
+            next.push(renamed);
+        } else if edits[0].kind != REMOVE {
+            next.push(rewrite(&base, file, edits)?);
+        }
+    }
+    for edit in batch {
+        if edit.kind == CREATE {
+            next.push(entry(edit.path.clone(), edit.after.clone()));
+        }
+    }
+    next.sort_by(|a, b| a.name.cmp(&b.name));
+    check(&next)?;
+    Ok(Pending { files: next })
+}

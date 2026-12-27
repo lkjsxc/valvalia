@@ -1,0 +1,13 @@
+linear struct Transaction { payload: Vec<u8> }
+impl Transaction {
+    fn new() -> Self { Self { payload: vec![7u8] } }
+    fn cancel(self) { let Transaction { payload } = self; drop(payload); }
+}
+fn forward<T: ?Drop>(x: T) -> T { x }
+fn submit(fail: bool) -> Result<(), usize> {
+    let tx = forward(Transaction::new());
+    if fail { tx.cancel(); return Err(1); }
+    tx.cancel();
+    Ok(())
+}
+pub fn main() { assert!(submit(true).is_err()); }
