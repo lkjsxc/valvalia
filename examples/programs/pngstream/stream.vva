@@ -21,7 +21,7 @@ use error::{Error, fail};
 fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
     let mut size = 4096usize;
     let mut crop = None;
-    if args.len() == 5 && args[0].as_slice() == b"crop" {
+    if (args.len() == 5 || args.len() == 6) && args[0].as_slice() == b"crop" {
         let mut bounds = [0usize; 4];
         for i in 0..4 {
             let Ok(text) = std::str::from_utf8(&args[i+1]) else {
@@ -38,8 +38,8 @@ fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
     } else if args.len() > 1 {
         return Err(fail("arguments", args.len()));
     }
-    if args.len() == 1 {
-        let Ok(text) = std::str::from_utf8(&args[0]) else {
+    if args.len() == 1 || args.len() == 6 {
+        let Ok(text) = std::str::from_utf8(&args[args.len()-1]) else {
             return Err(fail("read.size", 0));
         };
         let Ok(value) = text.parse::<usize>() else {

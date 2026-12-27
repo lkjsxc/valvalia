@@ -86,7 +86,7 @@ cmp target/indices.rgba "$p/fixtures/samples.rgba"
 [stream.vva](stream.vva) accepts ordinary and Adam7 grayscale,
 grayscale-alpha, RGB and RGBA images without tRNS. The default output
 is the whole image. Pass a maximum read size (1..4096, default 4096) or
-`crop X Y WIDTH HEIGHT` to output just
+`crop X Y WIDTH HEIGHT [READ]` to output just
 a rectangle as raw bytes. Grayscale stays single-channel, scaled to 8 bits
 for depths 1/2/4. Channels at depth 16 retain network byte order. Input
 limits are 270,336 bytes, width 1..256, height 1..128. No thread grant.
@@ -265,8 +265,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 23 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 23 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 24 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 24 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -275,7 +275,10 @@ add packed rows, sample precision, Adam7 and live input. Stages 9–12 add
 compression, Build Mill, exact palettes and cropping.
 Stage 13 adds live crops, a byte-rounded origin mutant and a generic draft writer.
 Stage 14 checks [typed row sinks](sink.vva) across all filters.
-Live gray-alpha keeps both channels.
+Live gray-alpha keeps both channels. Stages 15–18 exercise palette limits,
+squared costs, band joins and interlaced output. Stages 19–23 check metadata,
+staging, no-replace export, mixed bundles and bounded compressed text.
+Stage 24 checks the same region across different IDAT splits and read sizes.
 The native harness builds once per source and thread width in each run.
 Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels

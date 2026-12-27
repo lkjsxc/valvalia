@@ -1617,6 +1617,26 @@ def compressed_text(run):
     yield "duplicate keyword across text encodings"
 
 
+def fragmented_regions(run):
+    read = Runner(run.engine, entry="stream.vva")
+    png, raw = wide_gray(137, 6, 2)
+    ihdr, stream, filtered = stream_bytes(png)
+    expected = b"".join(raw[y*137+7:y*137+12] for y in range(1, 6))
+    for amount, maximum in [(1, 1), (3, 7), (13, 2), (len(stream)-2, 4096)]:
+        pieces = [stream[i:i+amount] for i in range(0, len(stream), amount)]
+        pieces.insert(1, b"")
+        data = SIGNATURE+chunk(b"IHDR", ihdr)+b"".join(chunk(b"IDAT", p) for p in pieces)+chunk(b"IEND")
+        assert stream_bytes(data)[2] == filtered
+        assert read(data, "crop", 7, 1, 5, 5, maximum) == expected
+        yield f"same interlaced region {amount=} {maximum=}"
+    for n in (0, 4097):
+        read(png, "crop", 7, 1, 5, 5, n, error=f"read.size {n}")
+        yield f"bounded region read {n}"
+    corrupt = data[:-13]+bytes([data[-13]^1])+data[-12:]
+    read(corrupt, "crop", 7, 1, 5, 5, 1, error=f"chunk.crc {len(data)-16}")
+    yield "last fragmented IDAT CRC"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1630,7 +1650,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (spool, 8),
           (atomic, 10),
           (bundles, 6),
-          (compressed_text, 11)]
+          (compressed_text, 11),
+          (fragmented_regions, 7)]
 
 
 def main():
