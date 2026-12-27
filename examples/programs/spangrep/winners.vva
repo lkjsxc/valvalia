@@ -20,7 +20,7 @@ impl Sink<usize> for Memory {
     }
 }
 
-fn precedes(a: Range, b: Range) -> bool {
+pub fn precedes(a: Range, b: Range) -> bool {
     if a.start != b.start {
         return a.start < b.start;
     }

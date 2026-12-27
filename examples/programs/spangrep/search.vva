@@ -17,6 +17,7 @@ mod named;
 mod paths;
 mod rank;
 mod proposal;
+mod pending;
 mod picks;
 mod script;
 mod binding;
@@ -112,6 +113,7 @@ fn run(src: &mut Stream, out: &mut Stdout, threads: &Threads) -> Result<(), Faul
     let mode = cursor::field(src, 16)?;
     if &mode[..] == b"offer" || &mode[..] == b"verify" || &mode[..] == b"release"
         || &mode[..] == b"multi" || &mode[..] == b"picked" || &mode[..] == b"pagepick"
+        || &mode[..] == b"repage" || &mode[..] == b"cut" || &mode[..] == b"resume"
         || &mode[..] == b"pause" || &mode[..] == b"retry" {
         proposal::request(src, out, &mode);
         return Ok(());
@@ -130,6 +132,10 @@ fn run(src: &mut Stream, out: &mut Stdout, threads: &Threads) -> Result<(), Faul
     let hits = selection.winners;
     if &mode[..] == b"scan" { return scan::run(&hits, src, out); }
     if &mode[..] != b"pages" { return Err(fault("mode", 0)); }
+    pages(&plan, &line, &hits, src, out)
+}
+
+fn pages(plan: &Plan, line: &Line, hits: &[Range], src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let requests = number(src)?;
     if requests > 1024 { return Err(fault("requests", requests)); }
     for _ in 0..requests {
@@ -139,7 +145,7 @@ fn run(src: &mut Stream, out: &mut Stdout, threads: &Threads) -> Result<(), Faul
         for i in skip..stop {
             let index = page.direction.reflect(i);
             let hit = hits[index];
-            out.write(&render(&plan, &line, hit));
+            out.write(&render(plan, line, hit));
         }
         out.write(format!("P:{}:{}\n", stop, hits.len()).as_bytes());
     }

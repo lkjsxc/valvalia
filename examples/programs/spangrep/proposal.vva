@@ -77,7 +77,7 @@ impl Token {
         Ok(self.batch)
     }
 
-    fn review(src: &mut Stream, mode: &[u8]) -> Result<Vec<u8>, Failure> {
+    fn review(src: &mut Stream, out: &mut Stdout, mode: &[u8]) -> Result<Vec<u8>, Failure> {
         let spec = wire::blob(src, 20000)?;
         let plan = binding::parse(&spec)?;
         let count = number(src)?;
@@ -117,8 +117,20 @@ impl Token {
                 first = false;
                 continue;
             }
-            let all = crate::candidates(&plan, &line)?;
+            if first && mode == b"cut" {
+                return Ok(crate::pending::save(&plan, &line.text, &token, number(src)?)?);
+            }
+            let all = if first && (mode == b"resume" || mode == b"repage") {
+                let saved = wire::blob(src, 1048576)?;
+                crate::pending::restore(&plan, &line.text, &token, &saved)?
+            } else {
+                crate::candidates(&plan, &line)?
+            };
             let hits = crate::selection::select(all).winners;
+            if mode == b"repage" {
+                crate::pages(&plan, &line, &hits, src, out)?;
+                return Ok(Vec::new());
+            }
             if hits.len() > 64 { return Err(fault("edits", id).into()); }
             if mode == b"pause" && hits.is_empty() { return Err(fault("empty", id).into()); }
             let page = if by_page {
@@ -161,7 +173,7 @@ impl Token {
         }
         requested.finish()?;
         wire::append(&mut token, &batch);
-        if mode == b"offer" || mode == b"retry" {
+        if mode == b"offer" || mode == b"retry" || mode == b"resume" {
             let mut reply = b"V:".to_vec();
             wire::append(&mut reply, &token);
             return Ok(reply);
@@ -182,7 +194,7 @@ impl Token {
 }
 
 pub fn request(src: &mut Stream, out: &mut Stdout, mode: &[u8]) {
-    match Token::review(src, mode) {
+    match Token::review(src, out, mode) {
         Ok(bytes) => out.write(&bytes),
         Err(error) => out.write(format!("E:{}:{}:{}\n",
             error.reason.operation, error.rule, error.reason.at).as_bytes()),

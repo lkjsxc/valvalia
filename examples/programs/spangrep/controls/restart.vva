@@ -1,0 +1,22 @@
+// Special case of the search for a+b. The first non-a closes a run.
+fn find(data: &[u8]) -> usize {
+    let mut start = 0;
+    while start+2 <= data.len() {
+        let mut at = start;
+        while at < data.len() && data[at] == b'a' { at += 1; }
+        if at > start && at < data.len() && data[at] == b'b' { return start; }
+        start = start+1;
+    }
+    data.len()
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let data = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaxaaab";
+    for _ in 0..4 {
+        let mut total = 0;
+        let before = clock.nanoseconds().unwrap();
+        for _ in 0..32 { total += find(data); }
+        let elapsed = clock.nanoseconds().unwrap()-before;
+        out.write(format!("{} {}\n", total, elapsed).as_bytes());
+    }
+}

@@ -1,0 +1,19 @@
+pub fn main(mut out: Stdout) {
+    let mut buf = Vec::new();
+    let mut seen = 0;
+    for byte in b"a\nab\n" {
+        if *byte != 10 { buf.push(*byte); continue; }
+        {
+            let text = std::str::from_utf8(&buf).unwrap();
+            let row: Vec<&str> = text.split_whitespace().collect();
+            if row[0] == "ab" {
+                out.write(row[0].as_bytes());
+                return;
+            }
+            out.write(row[0].as_bytes());
+            seen += 1;
+        }
+        buf.clear();
+    }
+    assert!(seen == 1);
+}

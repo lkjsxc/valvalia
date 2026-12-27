@@ -1891,6 +1891,499 @@ def approve_pages(_, engine):
     compare("all omitted", run(request+b"0\n3\n1\n1\n3\n0\n"+suffix), b"E:empty:0:0\n")
 
 
+LATE = [(b"short", b"(a)b", rb"<\1>"), (b"long", b"a(b)c", rb"[\1]"),
+        (b"last", b"Z", b"!")]
+
+
+def enumerated(rules, text):
+    # Independent search at every byte, including end of input. Apply each
+    # expression's cursor before sorting across streams.
+    candidates = []
+    for i, (_, pattern, replacement) in enumerate(rules, 1):
+        rx = re.compile(pattern)
+        eligible = 0
+        for start in range(len(text)+1):
+            m = rx.match(text, start)
+            if m and start >= eligible:
+                candidates.append((start, -m.end(), i, m, replacement))
+                eligible = max(start+1, m.end())
+    return list(priority(sorted(candidates)))
+
+
+def saved_search(ir, engine, rules, docs, cut):
+    fields, token, _ = offer(rules, docs)
+    for _, _, text in docs:
+        compare("enumeration", list(map(match_row, enumerated(rules, text))),
+                list(map(match_row, priority(matches(rules, text)))))
+    saved = search(ir, engine, b"cut\n"+fields+b"%d\n" % cut)
+    assert saved.startswith(b"K:") and saved.split(b"\n", 1)[1].startswith(b"SG7\n"), saved
+    size, data = saved[2:].split(b"\n", 1)
+    assert len(data) == int(size)
+    return fields, saved[2:], b"V:"+blob(token)
+
+
+def pending_union(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    scratch = BUILD/"lost-pending"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch/path.name)
+    module = scratch/"pending.vva"
+    text = module.read_text()
+    site = "if hit.id != 0 {"
+    assert text.count(site) == 1
+    module.write_text(text.replace(site, "if false {"))
+    mutant = emit(scratch, "lost-pending", "search.vva")
+    for line in (b"abxZ", b"abcZ"):
+        docs = [(1, 0, line)]
+        for program in (ir, mutant):
+            fields, saved, want = saved_search(program, engine, LATE, docs, 2)
+            got = search(program, engine, b"resume\n"+fields+saved)
+            if program == mutant and line == b"abxZ":
+                last = enumerated(LATE, line)[1]
+                wrong = b"V:"+blob(b"SG5\n"+fields+blob(b"B:1:0:1\n"+match_row(last)))
+                assert got != want and b"M:3:3:4\n" in got
+                compare("missing completed ab", got, wrong)
+            else:
+                compare("late winner", got, want)
+    for cut, line in [(0, b"x"), (1, b"aaX"), (3, b"abca"), (5, b"")]:
+        fields, saved, want = saved_search(ir, engine, LATE+[(b"nullable", b"(a*)", rb"=\1")],
+                                           [(4, 2, line)], cut)
+        compare("nullable", search(ir, engine, b"resume\n"+fields+saved), want)
+
+
+def recovered_pages(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = LATE+[(b"tie", b"a(b)", b"wrong"), (b"empty", b"()", b"!")]
+    for docs in [HEADS, [(1, 1, b"abcZ"), HEADS[1]]]:
+        fields, saved, want = saved_search(ir, engine, rules, docs, 2)
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+            path = Path(tmp)/"continuation"
+            path.write_bytes(saved)
+            reloaded = path.read_bytes()
+            args = fields+reloaded
+            published = search(ir, engine, b"resume\n"+args)
+            compare("recovered", published, want)
+            rows = list(map(match_row, enumerated(rules, docs[0][2])))
+            requests = []
+            expected = b""
+            for reverse, seq in enumerate((rows, rows[::-1])):
+                for i in range(len(seq)+1):
+                    requests.append(b"%d\n%d\n1\n" % (reverse, i))
+                    expected += b"".join(seq[i:i+1])+b"P:%d:%d\n" % (min(i+1,len(seq)),len(seq))
+            pages = b"%d\n" % len(requests)+b"".join(requests)
+            compare("reopened pages", search(ir, engine, b"repage\n"+args+pages), expected)
+            selection = b"1\n1\n2\n0\n1\n1\n"
+            request = b"pagepick\n"+fields+selection+published[2:]
+            script = search(ir, engine, request+documents(docs))
+            want_script, heads = expected_multi(rules, docs, [1, 2, len(rows)+2])
+            compare("selected bytes", script, want_script)
+            if docs == HEADS:
+                editor_apply(engine, script, heads)
+            files = [Path(tmp)/name for name in ("first", "last")]
+            for file, (_, _, text) in zip(files, docs):
+                file.write_bytes(text)
+            files[1].write_bytes(b"yab")
+            fresh = [(i, v, file.read_bytes()) for file, (i, v, _) in zip(files, docs)]
+            compare("stale after publication", search(ir, engine, request+documents(fresh)), b"E:fresh:0:2\n")
+            compare("untouched first", files[0].read_bytes(), docs[0][2])
+            changed = offer(rules, fresh)[0]
+            at = (b"SG7\n"+blob(b"SG5\n"+fields)).index(b"zab")
+            compare("stale at resume", search(ir, engine, b"resume\n"+changed+saved),
+                    b"E:stale:0:%d\n" % at)
+
+
+def specimen(name, *files):
+    root = BUILD/name
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir()
+    for file in files:
+        shutil.copyfile(HERE/"controls"/file, root/file)
+    return root
+
+
+def refused(path, *reasons):
+    err = invoke([COMPILER, "check", path], codes=(1,)).stderr
+    print(err.decode().splitlines()[0], flush=True)
+    assert all(reason in err for reason in reasons), err
+
+
+def borrowed_captures(_, engine):
+    root = specimen("captures", "project.vva")
+    path = root/"project.vva"
+    source = path.read_text()
+    ir = emit(root, "captures", path.name)
+    compare("plan dropped", invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout,
+            b"aa\nbb\n\n")
+    nested = """    plan.iter().map(|row| {
+        row.iter().map(|h| &data[h.0..h.1]).collect::<Vec<&[u8]>>()
+    }).collect()"""
+    path.write_text(source[:source.index("    let mut rows")] + nested + source[source.index("\n}") :])
+    refused(path, b"E_BORROW returned view differs from its declared source")
+    path.write_text(source.replace(".collect()", ".collect::<Vec<&'a [u8]>>()"))
+    refused(path, b"E_UNSUPPORTED explicit named-region type arguments")
+    path.write_text(source.replace("drop(plan);", "drop(records);"))
+    refused(path, b"E_BORROW")
+    # Keep the inferred loop runnable even when the negative checks run first next time.
+    path.write_text(source)
+
+
+def borrowed_results(_, engine):
+    root = specimen("returning", "chosen.vva", "returning.vva")
+    path = root/"returning.vva"
+    source = path.read_text()
+    ir = emit(root, "returning", path.name)
+    compare("concrete and match", invoke([COMPILER, "run", ir, "--engine", engine,
+                                           "--grant", "out"]).stdout, b"a-outside")
+    path.write_text(source.replace("let pick = |i: usize| chosen::choose(i);",
+                                   "let pick: Box<dyn Fn(usize) -> Result<bool, Fault>> = "
+                                   "Box::new(|i| chosen::choose(i));"))
+    refused(path, b"E_UNSUPPORTED dyn closures returning views")
+    path.write_text(source.replace("match Capture::take(data, index) { Ok(v) => v, Err(_) => return None }",
+                                   "Capture::take(data, index).ok()?"))
+    refused(path, b"E_SEAL", b"chosen::Capture", b"prelude::ok")
+    for bad in ("let _fake = Capture { bytes: data };", "let _bytes = view.bytes;"):
+        path.write_text(source.replace("Some(view.read())", bad+" Some(view.read())"))
+        refused(path, b"E_SEAL", b"chosen::Capture")
+
+
+def path_exit(_, engine):
+    root = specimen("path-exit", "path.vva")
+    path = root/"path.vva"
+    scoped = path.read_text()
+    plain = scoped.replace("        {\n", "").replace("        }\n        buf.clear();", "        buf.clear();")
+    conditional = plain.replace("return;", "if seen == 1 { return; }")
+    for name, source in (("scoped", scoped), ("early", plain), ("conditional", conditional)):
+        path.write_text(source)
+        ir = emit(root, name, path.name)
+        compare(name, invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout, b"aab")
+    path.write_text(plain.replace("if row[0]", "buf.clear(); if row[0]"))
+    refused(path, b"E_BORROW", b"shared borrow")
+
+
+ORDER_PIN = "5a1af8888694843e57774fca76be1e18064cd9ab"
+
+
+def joined_root(*fixtures):
+    root = specimen("order-join", *fixtures)
+    archive = root/"archive"
+    archive.mkdir()
+    program = "examples/programs/piecetext"
+    exported = invoke(["git", "archive", ORDER_PIN, program, "LICENSE", "NOTICE"]).stdout
+    invoke(["tar", "-xf", "-", "-C", archive], exported)
+    for name in ["LICENSE", "NOTICE", program+"/ordered.vva"]:
+        source = archive/name
+        dest = root/source.name
+        shutil.copyfile(source, dest)
+        compare(name, dest.read_bytes(), invoke(["git", "show", ORDER_PIN+":"+name]).stdout)
+    for name in ("collector.vva", "winners.vva"):
+        shutil.copyfile(HERE/name, root/name)
+    return root
+
+
+def order_model(tag, changes):
+    end = 0
+    answer = b""
+    for ident, a, b in sorted(changes, key=lambda item: item[1:]):
+        if a < end or b < a:
+            return b"E:%d\n" % a
+        answer += tag+b":%d:%d:%d\n" % (ident, a, b)
+        end = b
+    return answer
+
+
+def peer_order(_, engine):
+    root = joined_root("order.vva")
+    ir = emit(root, "order", "order.vva")
+    expected = order_model(b"R", [(3,2,5), (9,2,2), (7,5,5), (1,2,2), (6,0,2)])
+    expected += order_model(b"I", [(5,3,3), (9,1,1), (3,1,1)])
+    expected += order_model(b"R", [(6,4,6), (3,2,5), (8,3,3), (9,2,2)])
+    compare("stable seams", invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout,
+            expected)
+
+
+def lazy_order(_, engine):
+    root = joined_root("batches.vva", "pages_join.vva")
+    path = root/"batches.vva"
+    ir = emit(root, "lazy-order", path.name)
+    result = invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout
+    compare("continued batch", result, b".\n0:2\n2:2\n.\n2:5\n.\nE:7\n.\n.\n")
+    path.write_text(path.read_text().replace("type Key = usize;", "type Key = bool;"))
+    refused(path, b"E_TYPE", b"bool", b"usize")
+
+
+def work_root(name, fixture):
+    root = specimen(name)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, root/path.name)
+    source = (HERE/"search.vva").read_text()
+    assert source.count("pub fn main(") == 1
+    entry = source.split("pub fn main(")[0] + (HERE/"controls"/fixture).read_text()
+    (root/fixture).write_text(entry)
+    return root
+
+
+def record_work(rules, lines, split):
+    text = b"".join(line+b"\n" for line in lines)
+    request = pattern_file(rules).split(b"\n", 1)[1]+b"%d\n" % split+blob(text)
+    result = b""
+    base = 0
+    for line in lines:
+        for a, neg, ident, _, _ in enumerated(rules, line):
+            result += b"%d:%d:%d\n" % (ident, base+a, base-neg)
+        base += len(line)+1
+    return request, result
+
+
+def threaded_records(_, engine):
+    root = work_root("records", "records.vva")
+    ir = emit(root, "records", "records.vva")
+    rules = LATE+[(b"tie", b"a(b)", b"unused"), (b"empty", b"()", b"!")]
+    for lines, mid in [([b"abc", b"ab", b"ab", b"", b"Z"], 2), ([b"ab"], 0), ([b"ab"], 1), ([], 0)]:
+        data, want = record_work(rules, lines, mid)
+        for width in (1, 2):
+            compare(("absolute", width, mid), execute(ir, engine, data, width), want)
+    file = root/"records.vva"
+    text = file.read_text()
+    assert text.count("fill_records(text, rules, b)") == 1
+    file.write_text(text.replace("fill_records(text, rules, b)", "fill_records(text, rules, a)"))
+    refused(file, b"E_BORROW", b"conflicts with exclusive borrow")
+    file.write_text(text)
+    if engine == "native":
+        binary = BUILD/"record-child"
+        invoke([COMPILER, "build", ir, "-o", binary, "--grant", "input", "--grant", "out",
+                "--grant", "threads=2"])
+        data, want = record_work(LATE, [b"x"*12000+b"abcZ"]*4, 2)
+        with tempfile.TemporaryFile(dir=BUILD) as stream:
+            stream.write(data)
+            stream.seek(0)
+            with subprocess.Popen([binary], stdin=stream, stdout=subprocess.PIPE) as child:
+                peak = 0
+                deadline = time.monotonic()+30
+                try:
+                    while child.poll() is None:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("record scan")
+                        peak = max(peak, len(os.listdir(f"/proc/{child.pid}/task")))
+                        time.sleep(.0005)
+                    assert child.returncode == 0
+                    compare("observed child", child.stdout.read(), want)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=5)
+                print("record child", child.pid, "peak tasks", peak)
+                assert peak >= 2
+
+
+SCALE_RULES = [(b"partial", b"(a+)b", rb"<\1>"), (b"tie", b"a+(b)", rb"[\1]"),
+               (b"short", b"a", b"s"), (b"zero", b"$", b"!")]
+
+
+def workload(factor, alternate=False):
+    import random
+    rng = random.Random(422030)
+    block = []
+    for _ in range(4):
+        run = b"a"*rng.randrange(10, 15)
+        block.append((b"xabx"+run+b"b") if alternate else (run+b"xaaab"))
+    return block*factor
+
+
+def measured(args, data):
+    import signal
+
+    def expired(*_):
+        raise TimeoutError(args)
+
+    with tempfile.TemporaryFile(dir=BUILD) as src, tempfile.TemporaryFile(dir=BUILD) as sink:
+        src.write(data)
+        src.seek(0)
+        old = signal.signal(signal.SIGALRM, expired)
+        start = time.perf_counter()
+        try:
+            with subprocess.Popen(args, stdin=src, stdout=sink) as child:
+                signal.alarm(300)
+                try:
+                    _, status, usage = os.wait4(child.pid, 0)
+                    child.returncode = os.waitstatus_to_exitcode(status)
+                finally:
+                    signal.alarm(0)
+                    if child.returncode is None:
+                        child.kill()
+                        child.wait()
+                elapsed = time.perf_counter()-start
+                assert child.returncode == 0, child.returncode
+        finally:
+            signal.signal(signal.SIGALRM, old)
+        sink.seek(0)
+        return sink.read(), elapsed, usage.ru_maxrss
+
+
+def timed_entry(root, name, entry, engine, grants):
+    start = time.perf_counter()
+    ir = emit(root, name, entry)
+    print("IR lookup or emit", ir, time.perf_counter()-start, flush=True)
+    options = [x for grant in grants for x in ("--grant", grant)]
+    if engine == "interpreter":
+        return [COMPILER, "run", ir, "--engine", engine, *options]
+    binary = BUILD/(name+"-elf")
+    _, seconds, rss = measured([COMPILER, "build", ir, "-o", binary, *options], b"")
+    print("build", name, seconds, rss, flush=True)
+    return [binary]
+
+
+def scale_records(_, engine):
+    root = work_root("records", "records.vva")
+    cmd = timed_entry(root, "records", "records.vva", engine, ["input", "out", "threads=1"])
+    for factor in (1, 10):
+        lines = workload(factor)
+        data, want = record_work(SCALE_RULES, lines, len(lines)//2)
+        print("scale", engine, factor, len(lines), sum(len(x)+1 for x in lines), len(data),
+              want.count(b"\n"), "answer", repr(want), flush=True)
+        for repeat in range(4):
+            got, seconds, rss = measured(cmd, data)
+            compare(("record scale", factor, repeat), got, want)
+            print("sample", engine, factor, repeat, seconds, rss, flush=True)
+
+
+def phase_source(name):
+    root = work_root(name, "phases.vva")
+    path = root/"phases.vva"
+    source = path.read_text()
+    scan = source[source.index("fn scan_bytes("):source.index("impl selection::Bounds")]
+    streams = scan.replace("fn scan_bytes(", "fn streams(").replace("Vec<Range>", "Vec<winners::Memory>")
+    streams = streams.replace("Ok(winners::ordered(&lists, true))", "Ok(lists)")
+    assert streams.count("Ok(lists)") == 1
+    path.write_text(source.replace(scan, scan+streams))
+    return root
+
+
+def phase_answer(lines):
+    expected = b""
+    for line in lines:
+        for a, neg, ident, hit, _ in reversed(enumerated(SCALE_RULES, line)):
+            expected += b"M:%d:%d:%d\n" % (ident, a, -neg)
+            for i, value in enumerate(hit.groups(), 1):
+                if value is not None:
+                    expected += b"G:%d:%d:%d\n" % ((i,)+hit.span(i))
+        expected += b".\n"
+    return expected
+
+
+def byte_steps(line, guided):
+    # For these four rules the literal costs one per byte, $ costs
+    # none, and both a+b machines have the same forward work.
+    if line.startswith(b"xabx"):
+        return 3*len(line)
+    assert line.endswith(b"xaaab")
+    failed = 0
+    for width in range(len(line)-4, 0, -1):
+        if guided and failed > 2*len(line):
+            break
+        failed += width
+    return len(line)+2*(failed+4)
+
+
+def phases(cmd, lines, label, guided=False):
+    data = pattern_file(SCALE_RULES).split(b"\n", 1)[1]+b"%d\n" % len(lines)+b"".join(map(blob, lines))
+    expected = phase_answer(lines)
+    result, wall, rss = measured(cmd, data)
+    print("phases", label, len(lines), wall, rss, hashlib.sha256(expected).hexdigest(), flush=True)
+    for i in range(4):
+        row, result = result.split(b"\n", 1)
+        values = list(map(int, row.split()))
+        assert len(values) == 6 and values[-1] == sum(byte_steps(line, guided) for line in lines)
+        compare((label, i), result[:len(expected)], expected)
+        result = result[len(expected):]
+        print("phase", label, i, *values, flush=True)
+    assert not result
+
+
+def phase_profile(_, engine):
+    root = phase_source("phases")
+    cmd = timed_entry(root, "phases", "phases.vva", engine, ["input", "out", "clock"])
+    phases(cmd, workload(1), "late")
+
+
+def restart_cost(_, engine):
+    root = specimen("restart-cost", "restart.vva")
+    file = root/"restart.vva"
+    source = file.read_text()
+    assert source.count("start = start+1;") == 1 and len(source.splitlines()) <= 30
+    for label, expression in [("retry", "start+1"), ("skip", "at+1")]:
+        file.write_text(source.replace("start = start+1;", f"start = {expression};"))
+        cmd = timed_entry(root, label, file.name, engine, ["out", "clock"])
+        result, wall, rss = measured(cmd, b"")
+        rows = result.splitlines()
+        assert len(rows) == 4
+        print("reducer", label, wall, rss, flush=True)
+        for i, row in enumerate(rows):
+            total, ns = map(int, row.split())
+            assert total == 32*re.search(b"a+b", b"a"*32+b"xaaab").start()
+            print("cost", label, i, total, ns, flush=True)
+
+
+def guide_variant(root):
+    # The timing entry supplies only Flat windows. Reuse the existing
+    # whole-record reverse pass after repeated failures on the same search.
+    entry = root/"phases.vva"
+    entry.write_text("mod future;\n"+entry.read_text())
+    file = root/"stride.vva"
+    source = file.read_text()
+    header = "        while self.start + m.facts.minimum <= text.len() {"
+    assert source.count(header) == 1
+    file.write_text(source.replace(header, """        let initial = *left;
+        let mut guide: Option<crate::future::Future> = None;
+        while self.start + m.facts.minimum <= text.len() {
+            if !self.ready && initial-*left > 2*text.len() {
+                if guide.is_none() && crate::future::required(m.facts.states, text.len()) <= crate::future::NORMAL {
+                    guide = Some(crate::future::build(m, text.part(0)));
+                }
+                if let Some(table) = &guide {
+                    if !table.possible(self.start, m.start) {
+                        self.start += 1;
+                        continue;
+                    }
+                }
+            }"""))
+
+
+def guided_profile(_, engine):
+    for label in ("guided", "original"):
+        root = phase_source("profile-"+label)
+        if label == "guided":
+            guide_variant(root)
+        cmd = timed_entry(root, label, "phases.vva", engine, ["input", "out", "clock"])
+        for factor, other in [(1, False), (1, True), (10, False), (10, True)]:
+            shape = "success" if other else "late"
+            phases(cmd, workload(factor, other), f"{label}-{shape}-{factor}", label == "guided")
+
+
+def record_memory(_, engine):
+    # The driver's own resident pages before exec can dominate wait4.
+    # Measure again from a small launcher with a zero-record control.
+    import signal
+    root = work_root("records", "records.vva")
+    cmd = timed_entry(root, "records", "records.vva", engine, ["input", "out", "threads=1"])
+    for factor in (0, 1, 10):
+        lines = workload(factor)
+        data, want = record_work(SCALE_RULES, lines, len(lines)//2)
+        with subprocess.Popen(["/usr/bin/time", "-f", "%M %R %F", *cmd], start_new_session=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                got, stats = child.communicate(data, timeout=300)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.communicate()
+                raise
+            assert child.returncode == 0, stats
+        compare(("memory", factor), got, want)
+        peak, minor, major = map(int, stats.split())
+        print("memory", engine, factor, peak, minor, major, flush=True)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1961,8 +2454,21 @@ EXTRA = {
     39: reopen_batch,
     40: pick_winners,
     41: approve_pages,
+    42: pending_union,
+    43: recovered_pages,
+    44: borrowed_captures,
+    45: borrowed_results,
+    46: path_exit,
+    47: peer_order,
+    48: lazy_order,
+    49: threaded_records,
+    50: scale_records,
+    51: phase_profile,
+    52: restart_cost,
+    53: guided_profile,
+    54: record_memory,
 }
-STANDALONE = {41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

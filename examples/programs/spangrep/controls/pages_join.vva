@@ -1,0 +1,40 @@
+use crate::ordered::{Located, OrderedSpans};
+
+pub struct Batch<'a, T: Located> {
+    rows: &'a [T],
+    next: usize,
+}
+
+pub fn lazy<'a, T: Located>(spans: &'a OrderedSpans<T>) -> Batch<'a, T> {
+    Batch { rows: &spans.items, next: 0 }
+}
+
+fn range<T: Located>(item: &T, key: T::Key) -> (usize, usize) {
+    item.bounds(key)
+}
+
+impl<'a, T: Located> Iterator for Batch<'a, T> {
+    type Item = (usize, usize);
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next == self.rows.len() { return None; }
+        let row = &self.rows[self.next];
+        self.next += 1;
+        Some(range(row, row.location()))
+    }
+}
+
+pub struct PastEnd { pub end: usize }
+
+pub fn read<T: Located>(rows: &mut Batch<T>, count: usize, limit: usize) -> Result<Vec<u8>, PastEnd> {
+    let mut bytes = Vec::new();
+    for _ in 0..count {
+        match rows.next() {
+            Some((a, b)) => {
+                if b > limit { return Err(PastEnd { end: b }); }
+                bytes.extend_from_slice(format!("{}:{}\n", a, b).as_bytes());
+            }
+            None => break,
+        }
+    }
+    Ok(bytes)
+}
