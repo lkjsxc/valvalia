@@ -1,4 +1,11 @@
 //! The read capability ends at startup. Only owned snapshots enter the service.
+mod answer;
+mod bytes_reply;
+mod capture;
+mod parameters;
+mod registry;
+mod routes;
+mod segments;
 mod problem;
 mod names;
 mod snapshot;
@@ -10,7 +17,7 @@ mod service;
 use std::http_policy::Policy;
 use std::http_server;
 
-pub fn main(mut output: Stdout, root: ReadDirectory, listener: Listener,
+pub fn main(mut output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, listener: Listener,
     clock: Clock, ready: Readiness, stop: Stop) {
     let runs = match catalog::load(root) {
         Ok(runs) => runs,
@@ -25,5 +32,5 @@ pub fn main(mut output: Stdout, root: ReadDirectory, listener: Listener,
         write: 15_000_000_000usize,
         shutdown: 3_000_000_000usize,
     };
-    http_server::serve(output, listener, clock, ready, stop, policy, service::Archive { runs });
+    http_server::serve(output, listener, clock, ready, stop, policy, service::Archive { runs, scratch, table: registry::build().unwrap() });
 }

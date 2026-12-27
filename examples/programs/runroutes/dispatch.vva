@@ -1,27 +1,66 @@
 use std::http_protocol::Request;
-use std::http_server::{Reply, Body};
+use crate::answer::Answer;
 use crate::catalog::{Run, find};
-use crate::names;
+use crate::capture;
+use crate::parameters::{RunId, Basename};
+use crate::registry::Action;
+use crate::routes::{Table, resolve};
+use crate::segments;
 use crate::serialize;
 
-fn json(text: String) -> Reply {
-    Reply::new(200u16, "application/json", Body::Message(text))
+fn latest(runs: &[Run]) -> Answer {
+    let mut index = runs.len();
+    while index > 0usize {
+        index -= 1usize;
+        let run = &runs[index];
+        if run.result == "success" {
+            return Answer::Json(serialize::record(run));
+        }
+    }
+    Answer::Error(404u16)
+}
+
+fn detail(runs: &[Run], parts: &[&str]) -> Answer {
+    let id: RunId = match capture::read(parts, 0usize) {
+        Some(id) => id,
+        None => return Answer::Error(400u16),
+    };
+    match find(runs, id.text) {
+        Some(run) => Answer::Json(serialize::record(run)),
+        None => Answer::Error(404u16),
+    }
+}
+
+fn artifact(runs: &[Run], parts: &[&str]) -> Answer {
+    let id: RunId = match capture::read(parts, 0usize) {
+        Some(id) => id,
+        None => return Answer::Error(400u16),
+    };
+    let name: Basename = match capture::read(parts, 1usize) {
+        Some(name) => name,
+        None => return Answer::Error(400u16),
+    };
+    if let Some(run) = find(runs, id.text) {
+        if let Some(file) = run.file(name.text) {
+            return Answer::Bytes(file.bytes.clone());
+        }
+    }
+    Answer::Error(404u16)
 }
 
 #[authority()]
-pub fn respond(runs: &[Run], request: &Request) -> Reply {
-    if !request.query.is_empty() || request.raw_path.to_ascii_lowercase().contains("%2f") {
-        return Reply::error(400u16);
+pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request) -> Answer {
+    if !request.query.is_empty() || !segments::valid(&request.raw_path, &request.path) {
+        return Answer::Error(400u16);
     }
-    if request.path == "runs" {
-        return json(serialize::list(runs));
+    let hit = match resolve(table, &request.method, &request.path) {
+        Some(hit) => hit,
+        None => return Answer::Error(404u16),
+    };
+    match hit.route.id {
+        Action::List => Answer::Json(serialize::list(runs)),
+        Action::Latest => latest(runs),
+        Action::Detail => detail(runs, &hit.captures),
+        Action::Artifact => artifact(runs, &hit.captures),
     }
-    if let Some(id) = request.path.strip_prefix("runs/") {
-        if names::id(id) {
-            if let Some(run) = find(runs, id) {
-                return json(serialize::record(run));
-            }
-        }
-    }
-    Reply::error(404u16)
 }

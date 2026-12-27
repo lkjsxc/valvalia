@@ -3,7 +3,10 @@ import argparse
 import contextlib
 import email.utils
 import hashlib
+import itertools
 import json
+import shutil
+import urllib.parse
 import os
 from pathlib import Path
 import re
@@ -63,6 +66,7 @@ def listing(keys=ORDER, cursor=None):
 
 def emit(folder, entry="main.vva"):
     h = hashlib.sha256(COMPILER.read_bytes())
+    h.update(entry.encode())
     for source in sorted(folder.glob("*.vva")):
         h.update(source.name.encode() + b"\0" + source.read_bytes() + b"\0")
     ir = WORK / (h.hexdigest() + ".vvair")
@@ -78,7 +82,7 @@ def emit(folder, entry="main.vva"):
 def command(ir, engine, root):
     return [COMPILER, "run", ir, "--engine", engine, "--grant", "output",
             "--grant", f"root={root}", "--grant", "listener=127.0.0.1:0",
-            "--grant", "clock", "--grant", "ready", "--grant", "stop"]
+            "--grant", "clock", "--grant", "ready", "--grant", "stop", "--grant", "scratch"]
 
 
 def startup(proc):
@@ -210,6 +214,117 @@ def malformed(ir, engine, root):
         assert b"port " not in result.stdout
 
 
+def flat(patterns, path):
+    parts = path.split("/")
+    candidates = []
+    for index, pattern in patterns:
+        pieces = pattern.split("/")
+        if len(parts) != len(pieces) or not all(parts):
+            continue
+        captures = []
+        for piece, part in zip(pieces, parts):
+            if piece.startswith("{"):
+                captures.append(f"{piece[1:-1]}={part}")
+            elif part != piece:
+                break
+        else:
+            rank = tuple(not piece.startswith("{") for piece in pieces)
+            candidates.append((rank, " ".join([str(index), *captures])))
+    return sorted(candidates)[-1][1] if candidates else "-"
+
+
+def permutations(engine):
+    patterns = ["runs/{key}", "runs/latest", "runs/{key}/artifacts/{file}",
+                "runs/latest/report/{item}"]
+    paths = ["runs/r7", "runs/latest", "runs/latest/artifacts/log",
+             "runs/latest/report/log", "runs/r7/report/log", "runs/r8/artifacts/café",
+             "runs", "other/r7", "runs/r8/", "runs//artifacts/name"]
+    ir = emit(HERE, "route_probe.vva")
+    result = subprocess.run([COMPILER, "run", ir, "--engine", engine, "--grant", "output"],
+                            check=True, capture_output=True, timeout=TIMEOUT)
+    lines = result.stdout.decode().splitlines()
+    assert len(lines) == 240
+    for order in itertools.permutations(enumerate(patterns)):
+        for path in paths:
+            verify(lines.pop(0), flat(order, path))
+
+
+def authority(engine):
+    ir = emit(HERE, "authority_probe.vva")
+    result = subprocess.run([COMPILER, "run", ir, "--engine", engine, "--grant", "output"],
+                            check=True, capture_output=True, timeout=TIMEOUT)
+    verify(result.stdout, b"")
+    source = (HERE / "authority_probe.vva").read_text()
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        probe = Path(tmp) / "trace.vva"
+        probe.write_text(source.replace("let _ = output;", 'output.write(b"trace");'))
+        result = subprocess.run([COMPILER, "check", probe, "--no-store"],
+                                capture_output=True, timeout=TIMEOUT)
+        message = result.stderr.decode()
+        assert result.returncode and ":11:1: E_AUTHORITY" in message, message
+        assert "select -> trace" in message and " -> helper -> stdout_write" in message, message
+        print(message.splitlines()[0], flush=True)
+        verify(message.count("E_AUTHORITY"), 1)
+
+
+def one_connection(port, cases):
+    with connect(port) as client, client.makefile("rb") as stream:
+        for i, (method, path, value) in enumerate(cases):
+            close = i == len(cases) - 1
+            client.sendall(request(path, method, close=close))
+            head = method == "HEAD"
+            verify(response(stream, head), expected(value, head, close))
+        assert stream.read(1) == b""
+
+
+def artifacts(port):
+    latest = max((k for k in ORDER if RUNS[k][2] == "success"), key=lambda k: (RUNS[k][1], k))
+    cases = [("GET", "/runs/latest", record(latest)),
+             ("GET", "/%72uns/%6catest", record(latest)),
+             ("GET", "/runs/r8", record("r8")),
+             ("GET", "/runs/r8/artifacts/missing", 404),
+             ("GET", "/runs/latest/artifacts/log", 404),
+             ("GET", "/runs/r7/artifacts/%2e%2e", 400),
+             ("GET", "/runs/r7%2fartifacts/log", 400),
+             ("GET", "/runs/r7/artifacts/a%2Fb", 400),
+             ("GET", "/runs/r7/artifacts/%252F", 400),
+             ("GET", "/runs/r7/artifacts/log/more", 404),
+             ("GET", "/runs/r7/artifacts/", 404),
+             ("GET", "/runs/%72%37", record("r7"))]
+    for key in ("r7", "r8", "r6"):
+        for name, data in RUNS[key][3].items():
+            path = f"/runs/{key}/artifacts/{urllib.parse.quote(name)}"
+            cases.extend([("HEAD", path, data), ("GET", path, data)])
+    one_connection(port, cases)
+
+
+def precedence(port):
+    with connect(port) as client, client.makefile("rb") as stream:
+        client.sendall(request("/runs/latest") + request("/runs/r8", close=True))
+        actual = [response(stream), response(stream)]
+        assert stream.read(1) == b""
+    wanted = [expected(record("r7")), expected(record("r8"), close=True)]
+    return [(i, got, want) for i, (got, want) in enumerate(zip(actual, wanted)) if got != want]
+
+
+def mutant(ir, engine, root):
+    with server(ir, engine, root) as port:
+        verify(precedence(port), [])
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        copy = Path(tmp)
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, copy / source.name)
+        source = copy / "routes.vva"
+        text = source.read_text()
+        guard = "table.records[previous].specificity > table.records[candidate].specificity"
+        assert text.count(guard) == 1
+        source.write_text(text.replace(guard, "previous < candidate"))
+        with server(emit(copy), engine, root) as port:
+            differences = precedence(port)
+            verify(differences, [(0, expected(404), expected(record("r7")))])
+    print(f"{engine} latest=200/r7 first-match=404 r8=200/both", flush=True)
+
+
 def run(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE)
@@ -221,12 +336,18 @@ def run(engine, stage):
         assert contents(root) == contents(HERE / "fixture")
         with server(ir, engine, root) as port:
             snapshots(port)
+            if stage >= 2:
+                artifacts(port)
+        if stage >= 2:
+            permutations(engine)
+            authority(engine)
+            mutant(ir, engine, root)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

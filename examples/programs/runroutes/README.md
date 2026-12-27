@@ -7,7 +7,7 @@ export VALVALIA_COMPILER="$PWD/target/valvalia"
 D=examples/programs/runroutes
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
   --grant output --grant root="$D/fixture" --grant listener=127.0.0.1:0 \
-  --grant clock --grant ready --grant stop
+  --grant clock --grant ready --grant stop --grant scratch
 ```
 
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
@@ -15,8 +15,8 @@ Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 1
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 1
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 2
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 2
 ```
 
 ## Snapshot
@@ -41,3 +41,37 @@ listener grant at entry, before application validation.
 Run records list artifacts by ascending name with byte sizes. Runs are ordered by
 ascending sequence and then ID. The engine owns HTTP framing and deadlines. Idle,
 request, write and shutdown limits are 30, 15, 15 and 3 seconds.
+
+## Routes
+
+GET and HEAD accept the following paths. The HTTP parser decodes once. The
+application checks the number of raw and decoded separators and refuses
+encoded slashes. Empty segments do not match.
+
+| Path | Result |
+| --- | --- |
+| `/runs` | Ordered records and continuation |
+| `/runs/latest` | Greatest successful (sequence, ID), or 404 |
+| `/runs/{id}` | One record |
+| `/runs/{id}/artifacts/{name}` | Opaque bytes, including empty or non-UTF-8 data |
+
+Route compilation accepts at most eight segments and rejects repeated
+parameter names or a duplicate shape within one method. Parameter names
+do not distinguish shapes. Among complete matches the first differing
+segment favors a literal. A dead-end literal prefix loses to a complete
+variable path. For example, `/runs/latest/artifacts/log` matches the
+artifact route, then returns 404 because no run may have that ID.
+
+The additional `scratch` grant is TemporaryFiles. The embedded HTTP
+server's binary body needs a ReadBuffer, and its public constructor
+accepts a File. For each binary response the service writes only the
+selected snapshot bytes to fresh anonymous storage, rewinds and converts
+it. The descriptor drops before sending. There is no scratch pathname or
+write access to the archive. A conversion error returns 500.
+
+The checker compiles a four-pattern probe, compares all 24 declaration
+orders to a flat matcher, runs a pure method and checks the corresponding
+trait-mediated output write for E_AUTHORITY. It builds a scratch copy
+with first-registration wins and requires exactly the wrong latest reply
+alongside a correct detail reply. Intermediate IR is reused under
+`target/runroutes` by compiler, entry and source contents.

@@ -1,3 +1,8 @@
+use crate::bytes_reply;
+use crate::answer::Answer;
+use crate::routes::Table;
+use crate::registry::Action;
+use std::http_server::Body;
 use std::http_protocol::Request;
 use std::http_server::{Handler, Reply};
 use crate::catalog::Run;
@@ -5,6 +10,8 @@ use crate::dispatch;
 
 pub struct Archive {
     pub runs: Vec<Run>,
+    pub scratch: TemporaryFiles,
+    pub table: Table<Action>,
 }
 
 impl Handler for Archive {
@@ -24,7 +31,11 @@ impl Handler for Archive {
     }
 
     fn respond(&mut self, request: &Request, _body: Vec<u8>, _now: i64) -> Result<Reply, String> {
-        Ok(dispatch::respond(&self.runs, request))
+        Ok(match dispatch::respond(&self.table, &self.runs, request) {
+            Answer::Json(text) => Reply::new(200u16, "application/json", Body::Message(text)),
+            Answer::Error(code) => Reply::error(code),
+            Answer::Bytes(bytes) => bytes_reply::reply(&mut self.scratch, &bytes),
+        })
     }
 
     fn finish(&mut self) -> Result<(), String> {

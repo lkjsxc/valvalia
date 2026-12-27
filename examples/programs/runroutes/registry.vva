@@ -1,0 +1,24 @@
+use crate::routes::{self, Table, add};
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    List,
+    Detail,
+    Latest,
+    Artifact,
+}
+
+fn reads(table: &mut Table<Action>, path: &str, action: Action) -> Result<(), String> {
+    add(table, "GET", path, action)?;
+    add(table, "HEAD", path, action)?;
+    Ok(())
+}
+
+pub fn build() -> Result<Table<Action>, String> {
+    let mut table = routes::empty::<Action>();
+    reads(&mut table, "/runs", Action::List)?;
+    reads(&mut table, "/runs/{id}", Action::Detail)?;
+    reads(&mut table, "/runs/latest", Action::Latest)?;
+    reads(&mut table, "/runs/{id}/artifacts/{name}", Action::Artifact)?;
+    Ok(table)
+}
