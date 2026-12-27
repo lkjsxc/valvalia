@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 16
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 17
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -391,3 +391,15 @@ request for replay. It never concatenates the two inputs. Network reads
 still accumulate in a bounded contiguous queue. [Refill](refill.vva)
 checks every short prefix of two small buffers and overwrites both owners.
 [Socket tests](fragments.py) interleave single-byte writes. TCP may coalesce them.
+
+## Prefix subscriptions
+
+`WATCH stream cursor count prefix...` adds 1..4 raw prefixes of 1..64
+bytes to RESUME. A match on any key emits the **entire frame** once,
+including unrelated keys in the same transaction. This is a selector,
+never an access control. The [closure](selection.vva) owns each prefix.
+Each feed skips unmatched IDs independently, waiting for at most the
+usual idle deadline. Reconnect at the last received ID. A queued reply
+holds at most one 4,509-byte frame plus nine bytes of bulk framing.
+Kernel buffers are separate. [Tests](prefixes.py) defer reads across
+rotation and reconnect between frames.

@@ -56,7 +56,8 @@ impl Peer {
         let used = {
             let batch = resp::limited(&self.queue, db.store.quota.batch);
             if !batch.requests.is_empty() &&
-                (batch.requests[0][0] == b"SUBSCRIBE" || batch.requests[0][0] == b"RESUME") {
+                (batch.requests[0][0] == b"SUBSCRIBE" || batch.requests[0][0] == b"RESUME" ||
+                 batch.requests[0][0] == b"WATCH") {
                 if db.store.replica {
                     self.reply.extend_from_slice(b"-ERR readonly\r\n");
                     self.closing = true;

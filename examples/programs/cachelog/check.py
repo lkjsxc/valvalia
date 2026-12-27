@@ -801,6 +801,11 @@ def fragments(suite):
     exercise(suite)
 
 
+def prefixes(suite):
+    from prefixes import prefixes as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -808,6 +813,7 @@ STAGES = [
     resume,
     compare,
     fragments,
+    prefixes,
 ]
 
 
