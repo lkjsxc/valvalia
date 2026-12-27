@@ -12,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 38
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 38
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 39
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 39
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -440,7 +440,7 @@ both jobs instead.
 
 ## Focused checks
 
-Replace `--through 38` with `--stage N` to run only checkpoint N plus
+Replace `--through 39` with `--stage N` to run only checkpoint N plus
 `dep.sample` (escaped space), `dep.max` (64 prerequisites) and
 `dep.parent` (parent path refused). Checkpoint 26 checks the inventory
 and deliberately omits one ID. The cumulative mode runs each case once.
@@ -579,3 +579,11 @@ for version in 17 18; do
 done
 cat "$demo/work/files2/bundle"
 ```
+
+### Pending replies (39)
+
+[Pending](pending.vva) owns the dispatch during a turn. Its linear
+payload must be consumed on every normal return, including the path
+that discards a stale result. The fixture skips settlement on just that
+path in scratch and requires E_OBLIGATION. The seal still protects the
+revision, and credit still checks the batch totals.

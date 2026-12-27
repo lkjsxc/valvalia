@@ -1229,6 +1229,25 @@ class Suite:
             self.passed()
         self.reset()
 
+    def obligations(self):
+        program = emit(HERE / "turns.vva", self.root)
+        actual = command("run", program, "--engine", self.engine, "--grant", "input", "--grant", "out",
+                         data=b"7 7/2 7 7\nbuild *\na a copy - src\nb b copy - src\nc c join - @a @b\n")
+        assert actual == b"0 a b\n0 stale\n0 a b\n0 c\n", actual
+        self.passed()
+        dest = self.root / "linear"
+        dest.mkdir()
+        for name in ("permit.vva", "pending.vva", "replies.vva"):
+            shutil.copy(HERE / name, dest)
+        entry = dest / "obligation.vva"
+        shutil.copy(HERE / "fixtures" / entry.name, entry)
+        command("run", emit(entry, dest), "--engine", self.engine)
+        self.passed()
+        entry.write_text(entry.read_text().replace("return ticket.settle(live);", "return None;"))
+        self.diagnostic(entry, "obligation.vva:7:20: E_OBLIGATION",
+                        "cannot drop ticket: live must-consume obligation")
+        self.passed()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -2099,6 +2118,7 @@ LEGACY = {
     36: dict(contracts=7),
     37: dict(regenerate=6),
     38: dict(interrupted_graph=6),
+    39: dict(obligations=3),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

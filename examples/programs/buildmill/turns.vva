@@ -5,6 +5,7 @@ mod graph;
 mod ready;
 mod permit;
 mod replies;
+mod pending;
 mod credit;
 
 use error::{Fault, fault};
@@ -52,7 +53,8 @@ fn schedule(input: &mut Stdin) -> Result<String, Fault> {
         let mut settled = 0usize;
         for id in tickets {
             let ticket = permit::Dispatch::issue(revision, id, mask).ok_or(fault("grant", index))?;
-            match replies::complete(&ticket, live) {
+            let sent = pending::Pending::sent(ticket);
+            match sent.settle(live) {
                 Some(node) => {
                     done |= 1usize << node;
                     result.push_str(format!(" {}", plan.nodes[node].spec.name).as_str());
