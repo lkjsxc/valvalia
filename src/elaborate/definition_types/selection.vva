@@ -1,6 +1,6 @@
 //! Between the variables of inference and the closed types of the selector.
 use super::*;
-use super::super::selector::{Head, Header, Literal, Term};
+use super::super::selector::{Formula, Head, Header, Literal, Term};
 
 impl Infer<'_, '_, '_> {
     /// The type as far as it is known. `holes` numbers the open variables of one site.
@@ -24,7 +24,8 @@ impl Infer<'_, '_, '_> {
             Shape::Constant(value) => Head::Constant(value),
             Shape::ConstantRigid(name) => Head::ConstantRigid(name),
             Shape::Projection(declaration, member, _, _) => Head::Projection(declaration, member),
-            Shape::ConstantProduct(_) | Shape::ConstantCall(_, _, _) => return Term::Computed,
+            Shape::ConstantProduct(_) => return Term::Computed(Formula::Product, parts),
+            Shape::ConstantCall(target, _, span) => return Term::Computed(Formula::Call(target, span), parts),
             Shape::Projected(_, _) => return Term::Open,
             Shape::Source(ty) => Head::Source(ty),
             Shape::Dyn(owner) => Head::Dyn(owner),
@@ -70,18 +71,25 @@ impl Infer<'_, '_, '_> {
                 for argument in arguments { parts.push(self.declared_term(*argument)); }
                 let name = Term::Of(Head::Projection(*declaration, member.clone()), parts);
                 let value = self.declared_term(*value);
-                if value != name && value != Term::Open && value != Term::Computed { header.equalities.push((name, value)); }
+                if value != name && !matches!(value, Term::Open | Term::Computed(_, _)) { header.equalities.push((name, value)); }
             }
         }
         header
     }
 
     /// The inference type of a stated argument. A parameter keeps the one
-    /// variable that the header gave it.
+    /// variable that the header gave it, and a computed part stays computed: the
+    /// lowering then holds the operand to it.
     pub(super) fn stated_type(&mut self, term: &Term) -> Variable {
-        let Term::Of(head, parts) = term else { return self.unknown(); };
+        let (Term::Of(_, parts) | Term::Computed(_, parts)) = term else { return self.unknown(); };
         let mut values = Vec::new();
         for part in parts { values.push(self.stated_type(part)); }
+        let head = match term {
+            Term::Of(head, _) => head,
+            Term::Computed(Formula::Call(target, span), _) => return self.shaped(Shape::ConstantCall(target.clone(), values, *span)),
+            Term::Computed(Formula::Product, _) => return self.shaped(Shape::ConstantProduct(values)),
+            _ => return self.unknown(),
+        };
         let shape = match head.clone() {
             Head::Rigid(name) | Head::ConstantRigid(name) => {
                 let known = self.environment.get(&name).copied();
