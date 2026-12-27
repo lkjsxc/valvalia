@@ -1,0 +1,210 @@
+//! A recursive call saves its caller in a Vec. Only a request moves the Vec
+//! out to a turn. The dispatch loop carries the Vec and one instruction:
+//! Enter(arguments) starts a fresh call, Return(result) pops one caller.
+//! The first transfer from a resumed request leaves a one-shot loop to get
+//! to the dispatch loop. Later transfers continue the dispatch loop itself.
+use super::{Compiler, Output, Result, Split};
+use crate::ir::{self, Function, Instruction, IntrinsicOp, Op, Place, Projection, TypeKind, Variant};
+
+#[derive(Clone, Copy)]
+pub(super) struct Stack {
+    frame: usize,
+    pub(super) vector: usize,
+    receiver: usize,
+    popped: usize,
+}
+
+fn variant(name: &str, types: &[usize]) -> Variant {
+    let mut fields = Vec::new();
+    for (index, ty) in types.iter().enumerate() {
+        fields.push(ir::Field { name: format!("{index}"), ty: *ty });
+    }
+    Variant { name: name.to_string(), fields }
+}
+
+impl Compiler<'_> {
+    fn stack_enum(&mut self, name: &str, variants: Vec<Variant>) -> usize {
+        let id = self.types.len();
+        self.types.push(ir::Type { name: format!("$suspend:{name}:{id}"), seal_members: None,
+            kind: TypeKind::Enum { sealed: false, variants, copy: false } });
+        id
+    }
+
+    fn frame_scalar(&self, ty: usize) -> bool {
+        matches!(self.types[ty].kind, TypeKind::Unit | TypeKind::Bool | TypeKind::Char
+            | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64)
+    }
+
+    pub(super) fn recursive_stack(&mut self, split: &Split) -> Result<Option<Stack>> {
+        let Some(call) = split.sites.iter().find(|site| site.operation.is_none()) else { return Ok(None); };
+        let source = &split.function;
+        let mut params = Vec::new();
+        for local in &source.locals[1usize..source.params] { params.push(local.ty); }
+        if !self.frame_scalar(source.result) || params.iter().any(|ty| !self.frame_scalar(*ty)) {
+            return Err(self.at(source, &call.location(), "a recursive suspended function needs scalar arguments and result"));
+        }
+        let mut variants = vec![variant("Enter", &params), variant("Return", &[source.result])];
+        for site in &split.sites {
+            let mut saved = Vec::new();
+            for local in &site.saved {
+                let ty = source.locals[*local].ty;
+                if !self.frame_scalar(ty) {
+                    return Err(self.at(source, &site.location(),
+                        "a recursive suspended function can keep only scalars across a call or request"));
+                }
+                saved.push(ty);
+            }
+            if !site.renew.is_empty() || !self.frame_scalar(source.locals[site.reply].ty)
+                || site.args.iter().any(|local| !self.frame_scalar(source.locals[*local].ty)) {
+                return Err(self.at(source, &site.location(), "a recursive suspended function needs scalar state, requests and replies"));
+            }
+            if site.operation.is_none() { variants.push(variant(&format!("Caller{}", variants.len()), &saved)); }
+        }
+        let frame = self.stack_enum("Frame", variants);
+        let vector = self.intern(String::new(), TypeKind::Vec { inner: frame });
+        let receiver = self.reference(vector, true);
+        let popped = self.stack_enum("Popped", vec![variant("None", &[]), variant("Some", &[frame])]);
+        Ok(Some(Stack { frame, vector, receiver, popped }))
+    }
+}
+
+impl super::Site {
+    fn location(&self) -> Instruction {
+        Instruction { op: Op::End, file: self.file, line: self.line, column: self.column }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Driver {
+    pub(super) stack: usize,
+    next: usize,
+    resuming: bool,
+}
+
+impl Driver {
+    pub(super) fn new(function: &mut Function, types: Stack, resuming: bool) -> Driver {
+        let stack = function.locals.len();
+        function.locals.push(ir::Local { name: "$callers".to_string(), ty: types.vector, mutable: true });
+        let next = function.locals.len();
+        function.locals.push(ir::Local { name: "$next".to_string(), ty: types.frame, mutable: true });
+        Driver { stack, next, resuming }
+    }
+}
+
+impl Output<'_> {
+    pub(super) fn begin(&mut self, function: &mut Function) {
+        let split = self.split;
+        let driver = self.driver.unwrap();
+        let site = &split.sites[0usize];
+        let mut fields = Vec::new();
+        for index in 1usize..split.function.params { fields.push(index); }
+        self.at(site, Op::Intrinsic { dst: driver.stack, name: IntrinsicOp::VecNew, args: Vec::new() });
+        self.at(site, Op::Variant { dst: driver.next, variant: 0usize, fields });
+        for local in &split.function.locals {
+            self.map.push(function.locals.len());
+            function.locals.push(local.clone());
+        }
+    }
+
+    pub(super) fn transfer(&mut self, from: &Instruction, variant: usize, fields: Vec<usize>, depth: usize) {
+        let driver = self.driver.unwrap();
+        let mut instruction = from.clone();
+        instruction.op = Op::Variant { dst: driver.next, variant, fields };
+        self.push(instruction.clone());
+        instruction.op = if driver.resuming {
+            if depth == 0usize { Op::Break } else { Op::BreakTo { depth } }
+        } else if depth == 0usize { Op::Continue } else { Op::ContinueTo { depth } };
+        self.push(instruction);
+    }
+
+    pub(super) fn recur(&mut self, function: &mut Function, number: usize, depth: usize) {
+        let split = self.split;
+        let types = split.stack.unwrap();
+        let driver = self.driver.unwrap();
+        let site = &split.sites[number];
+        let mut variant = 2usize;
+        for earlier in &split.sites[..number] { if earlier.operation.is_none() { variant += 1usize; } }
+        let frame = self.local(function, types.frame);
+        let mut fields = Vec::new();
+        for local in &site.saved { fields.push(self.map[*local]); }
+        self.at(site, Op::Variant { dst: frame, variant, fields });
+        let receiver = self.local(function, types.receiver);
+        self.at(site, Op::Borrow { dst: receiver, place: Place::local(driver.stack), mutable: true });
+        let unit = self.local(function, ir::UNIT);
+        self.at(site, Op::Intrinsic { dst: unit, name: IntrinsicOp::VecPush, args: vec![receiver, frame] });
+        self.at(site, Op::Drop { place: Place::local(unit) });
+        let mut args = Vec::new();
+        for local in &site.args { args.push(self.map[*local]); }
+        self.transfer(&site.location(), 0usize, args, depth);
+    }
+
+    fn test_frame(&mut self, function: &mut Function, local: usize, variant: usize) {
+        let site = &self.split.sites[0usize];
+        let test = self.local(function, ir::BOOL);
+        self.at(site, Op::TagTest { dst: test, place: Place::local(local), variant });
+        self.at(site, Op::If { condition: test });
+    }
+
+    fn field(&mut self, local: usize, variant: usize, field: usize, dst: usize, moving: bool) {
+        let place = Place { local, projections: vec![Projection::VariantField(variant, field)] };
+        self.at(&self.split.sites[0usize], Op::Read { dst, place, moving });
+    }
+
+    pub(super) fn dispatch(&mut self, function: &mut Function) {
+        let split = self.split;
+        let types = split.stack.unwrap();
+        let mut driver = self.driver.unwrap();
+        let site = &split.sites[0usize];
+        if driver.resuming {
+            self.at(site, Op::End);
+            driver.resuming = false;
+            self.driver = Some(driver);
+        }
+        self.at(site, Op::Loop);
+        self.test_frame(function, driver.next, 0usize);
+        for index in 1usize..split.function.params {
+            self.field(driver.next, 0usize, index - 1usize, self.map[index], false);
+        }
+        self.at(site, Op::Drop { place: Place::local(driver.next) });
+        self.steps(function, split.flow.start(), None);
+        self.at(site, Op::End);
+
+        self.test_frame(function, driver.next, 1usize);
+        let result = self.local(function, split.function.result);
+        self.field(driver.next, 1usize, 0usize, result, false);
+        self.at(site, Op::Drop { place: Place::local(driver.next) });
+        let receiver = self.local(function, types.receiver);
+        self.at(site, Op::Borrow { dst: receiver, place: Place::local(driver.stack), mutable: true });
+        let pop = self.local(function, types.popped);
+        self.at(site, Op::Intrinsic { dst: pop, name: IntrinsicOp::VecPop, args: vec![receiver] });
+        self.test_frame(function, pop, 0usize);
+        self.at(site, Op::Drop { place: Place::local(pop) });
+        self.at(site, Op::Drop { place: Place::local(driver.stack) });
+        self.returned.done = true;
+        let turn = self.local(function, self.turn);
+        self.at(site, Op::Variant { dst: turn, variant: 1usize, fields: vec![result] });
+        self.at(site, Op::Return { src: turn });
+        self.at(site, Op::End);
+        self.test_frame(function, pop, 1usize);
+        let frame = self.local(function, types.frame);
+        self.field(pop, 1usize, 0usize, frame, true);
+        self.at(site, Op::Drop { place: Place::local(pop) });
+        let mut variant = 2usize;
+        for (number, call) in split.sites.iter().enumerate() {
+            if call.operation.is_some() { continue; }
+            self.test_frame(function, frame, variant);
+            for (field, local) in call.saved.iter().enumerate() {
+                self.field(frame, variant, field, self.map[*local], false);
+            }
+            self.at(call, Op::Drop { place: Place::local(frame) });
+            self.at(call, Op::Read { dst: self.map[call.reply], place: Place::local(result), moving: true });
+            self.steps(function, split.flow.resume(number), Some(number));
+            self.at(call, Op::End);
+            variant += 1usize;
+        }
+        self.at(site, Op::End);
+        self.at(site, Op::End);
+        self.at(site, Op::Trap { message: "unreachable recursive frame".to_string() });
+        self.at(site, Op::End);
+    }
+}

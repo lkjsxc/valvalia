@@ -61,7 +61,7 @@ impl Compiler<'_> {
         let mut held: Vec<(String, usize, usize)> = Vec::new();
         if let Some(split) = self.suspend.split.get(&(source, args)) {
             for site in &split.sites {
-                if site.operation != operation { continue; }
+                if site.operation != Some(operation) { continue; }
                 for local in site.saved.iter().rev() {
                     let local = &split.function.locals[*local];
                     held.push((local.name.clone(), local.ty, site.line));
