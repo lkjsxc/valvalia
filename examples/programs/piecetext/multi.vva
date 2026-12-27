@@ -7,7 +7,7 @@ use crate::protocol::number;
 use crate::views;
 use crate::workspace::{Document, Space, TOTAL};
 
-struct Plan {
+pub struct Plan {
     slot: usize,
     edits: Vec<Edit>,
     size: usize,
@@ -70,9 +70,14 @@ fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>) -
         edits.push(Edit { start, end, data });
     }
     edits.sort_by_key(|e| e.start);
+    validated(space, slot, edits)
+}
+
+pub fn validated(space: &Space, slot: usize, edits: Vec<Edit>) -> Result<Plan, Fault> {
+    let doc = &space.docs[slot];
     edits::validate(doc.history.text(), &doc.store, &edits)?;
-    let mut size = doc.size() + added;
-    for edit in &edits { size -= edit.end - edit.start; }
+    let mut size = doc.size();
+    for edit in &edits { size = size - (edit.end - edit.start) + edit.data.len(); }
     Ok(Plan { slot, edits, size })
 }
 
@@ -84,20 +89,26 @@ pub fn execute(space: &mut Space, w: &[&str]) -> Result<String, Fault> {
         Some(wrapper(w)?)
     } else { None };
     let mut plans: Vec<Plan> = Vec::new();
-    let mut total = space.total();
-    while cursor < w.len() {
-        let next = plan(space, w, &mut cursor, &wrap)?;
-        for existing in &plans {
-            if existing.slot == next.slot {
-                return Err(Fault { reason: "duplicate", at: space.docs[next.slot].id });
-            }
-        }
-        total = total - space.docs[next.slot].size() + next.size;
-        plans.push(next);
-    }
+    while cursor < w.len() { plans.push(plan(space, w, &mut cursor, &wrap)?); }
     if plans.is_empty() { return Err(syntax(cursor)); }
+    publish(space, plans)
+}
+
+// All edits have passed local validation against the same immutable roots.
+// Reject repeated destinations before computing or publishing final sizes.
+pub fn publish(space: &mut Space, plans: Vec<Plan>) -> Result<String, Fault> {
+    let mut total = space.total();
+    let mut seen = Vec::new();
+    for next in &plans {
+        if seen.contains(&next.slot) {
+            return Err(Fault { reason: "duplicate", at: space.docs[next.slot].id });
+        }
+        seen.push(next.slot);
+        total = total - space.docs[next.slot].size() + next.size;
+    }
     if total > TOTAL { return Err(Fault { reason: "aggregate", at: total }); }
     for item in plans {
+        if item.edits.is_empty() { continue; }
         let doc = &mut space.docs[item.slot];
         doc.history.publish(&mut doc.store, item.edits);
         doc.version += 1;

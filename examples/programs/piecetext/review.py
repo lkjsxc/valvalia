@@ -218,3 +218,33 @@ def merges(suite, tree):
         f.update(1)
         f.check(f"merge {f.key(1)} 1 1 2 left", "merge branch 2", True)
         f.run(suite)
+
+
+def paired(suite, tree):
+    for reverse in (False, True):
+        f = Family(tree, {"a": "A\nB\nC\n", "b": "1\n2\n3\n"})
+        for i, name in enumerate("ab", 1):
+            f.open(name)
+            doc = f.docs[i]
+            doc.mark("range", 0, "L", 6, "R")
+            f.update(i)
+            doc.batch([(0, 2, "a\n"), (4, 6, "β\n")])
+            f.update(i)
+            doc.travel()
+            f.update(i)
+        groups = ["1 3 1 2 0", "2 3 1 2 1"]
+        if reverse:
+            groups.reverse()
+        f.check(f"pair {groups[0]} {groups[1][:-1]}9", "pair hunk 9", True)
+        f.check(f"pair {groups[0]} {groups[0]}", f"pair duplicate {groups[0][0]}", True)
+        for i in (1, 2):
+            f.check(f"do {f.key(i)} storage", "5 0 3 2 3")
+        f.docs[1].batch([(0, 2, "a\n")])
+        f.docs[2].batch([(4, 6, "β\n")])
+        f.version.update({1: 4, 2: 4})
+        f.check("pair " + " ".join(groups), 13)
+        for i in (1, 2):
+            f.docs[i].travel()
+            f.update(i)
+        for width in (1, 2):
+            f.run(suite, width)

@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -364,3 +364,13 @@ conflict when the changes differ. Insertion at the far end is disjoint.
 on that side and only nonoverlapping hunks from the other. A losing
 multi-line hunk is dropped whole. Stage 16 checks a missing line against
 a blank one, coincident insertions, disjoint changes and undo.
+
+## Paired review
+
+`pair KEY base head index KEY base head index` stages one hunk in each
+of two distinct files. Each host-free arm compares its own frozen pair
+and builds edits. The caller checks both results, both local budgets and
+the workspace total before publishing. Stage 17 reverses submission order
+and checks a failed second selection against text, marks, history and pool
+usage. Widths 1 and 2 have the same serial contract. The width permits
+scheduling. These checks cannot establish actual overlap.
