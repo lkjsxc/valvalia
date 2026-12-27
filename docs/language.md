@@ -100,8 +100,9 @@ negates only zero. `wrapping_neg` is modular, and `wrapping_shl` reduces its
 `u32` amount modulo the receiver width.
 
 Signed integers expose `abs`; the signed minimum traps with debug assertions on
-and returns itself with them off. `wrapping_abs` always returns that minimum
-unchanged; `saturating_abs` and `saturating_neg` return the maximum for it.
+and returns itself with them off. `checked_abs` returns `None` for that minimum.
+`wrapping_abs` always returns it unchanged; `saturating_abs` and `saturating_neg`
+return the maximum for it.
 Unsigned integers expose `isqrt` (rounded down),
 `is_power_of_two` and `next_power_of_two`. Zero is not a power of two, but its
 next power of two is one. A next-power result outside the receiver width traps
