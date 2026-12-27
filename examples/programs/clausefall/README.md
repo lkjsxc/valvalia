@@ -42,3 +42,10 @@ their row, column and square. Require exactly one choice per open cell and
 at most one occurrence of each digit per group. Two matching clues in the
 same group emit an empty clause. For a completed grid, distinct digits
 in a group of the right size imply that all digits are present.
+
+For graph colouring enter graph N K followed by whitespace-separated vertex
+pairs. Vertices and colours start at zero. Use 1 to 32 vertices, 1 to 8
+colours and at most 512 undirected edges. A loop rules out all colours.
+Variable 1 + vertex * K + colour denotes one assignment. The decoded answer
+after = gives a colour digit per vertex. For example, graph 3 2 0 1 1 2 2 0
+asks for a two-colouring of a triangle.

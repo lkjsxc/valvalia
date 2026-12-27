@@ -87,7 +87,7 @@ def verify(answer, n, clauses, truth):
     answer, stats, trace = answer.split("|")
     rup(clauses, trace, not truth, n)
     conflicts, decisions, skipped, restarts, deleted = map(int, stats.split())
-    if n == 12 and not truth:
+    if n == 12 and len(clauses) == 22 and not truth:
         assert conflicts > 1 and decisions > 0
         assert restarts > 0, stats
     fields = answer.split()
@@ -135,6 +135,30 @@ def sudoku(grid, answer):
     verify(answer + "|" + trace, len(candidates), clauses, True)
 
 
+def graph(text, answer):
+    n, k, *pairs = map(int, text.split()[1:])
+    edges = list(zip(pairs[::2], pairs[1::2]))
+    truth = any(all(p[a] != p[b] for a, b in edges)
+                for p in itertools.product(range(k), repeat=n))
+    clauses = []
+    for v in range(n):
+        row = list(range(v*k+1, (v+1)*k+1))
+        clauses.append(row)
+        clauses.extend([-a, -b] for a, b in itertools.combinations(row, 2))
+    for a, b in edges:
+        clauses.extend([-(a*k+c+1), -(b*k+c+1)] for c in range(k))
+    if truth:
+        model, rest = answer.split(" = ")
+        palette, proof = rest.split("|", 1)
+        colours = list(map(int, palette.strip()))
+        assert len(colours) == n and max(colours) < k
+        assert all(colours[a] != colours[b] for a, b in edges)
+        literals = set(map(int, model.split()[1:]))
+        assert all(v*k+c+1 in literals for v, c in enumerate(colours))
+        answer = model + "|" + proof
+    verify(answer, n*k, clauses, truth)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
@@ -152,15 +176,18 @@ def main():
             expected.append(False)
     grids = (HERE / "fixtures/sudoku.txt").read_text().splitlines() if args.through >= 8 else []
     puzzles = ["sudoku " + grid for grid in grids]
-    answers, elapsed = run(args.engine, cases + puzzles + bad)
+    graphs = (HERE / "fixtures/graphs.txt").read_text().splitlines() if args.through >= 9 else []
+    answers, elapsed = run(args.engine, cases + puzzles + graphs + bad)
     for p, truth, answer in zip(problems, expected, answers):
         verify(answer, *p, truth)
     assert int(answers[39].split("|")[1].split()[-1]) > 0
     for i, grid in enumerate(grids):
         sudoku(grid, answers[len(cases) + i])
+    for i, text in enumerate(graphs):
+        graph(text, answers[len(cases) + len(puzzles) + i])
     assert answers[-len(bad):] == ["ERROR"] * len(bad)
     print(f"PASS {args.engine} through {args.through} 40 CNF {sum(expected)} SAT "
-          f"5 invalid {len(grids)} sudoku {elapsed:.3f}s")
+          f"5 invalid {len(grids)} sudoku {len(graphs)} graphs {elapsed:.3f}s")
 
 
 if __name__ == "__main__":

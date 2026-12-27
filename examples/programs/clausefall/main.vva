@@ -1,3 +1,4 @@
+mod graph;
 mod encoder;
 mod sudoku;
 mod proof;
@@ -32,9 +33,14 @@ fn run(text: &str) -> Result<String, Error> {
         body = rest;
     }
     let mut board = None;
+    let mut colours = None;
     let f = if let Some(data) = body.strip_prefix("sudoku ") {
         let (formula, puzzle) = sudoku::encode(data)?;
         board = Some(puzzle);
+        formula
+    } else if let Some(data) = body.strip_prefix("graph ") {
+        let (formula, problem) = graph::encode(data)?;
+        colours = Some(problem);
         formula
     } else {
         dimacs::parse(body)?
@@ -58,6 +64,10 @@ fn run(text: &str) -> Result<String, Error> {
             if let Some(puzzle) = board {
                 line.push_str(" = ");
                 line.push_str(&puzzle.decode(&model));
+            }
+            if let Some(problem) = colours {
+                line.push_str(" = ");
+                line.push_str(&problem.decode(&model));
             }
             line.push_str(&counts);
             Ok(line)
