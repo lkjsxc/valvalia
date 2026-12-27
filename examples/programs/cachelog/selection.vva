@@ -37,3 +37,27 @@ impl Filter {
         }
     }
 }
+
+// A compact invalidation list. Include writes of equal values and deletes
+// of missing keys. Deduplicate within a commit only, in first-touch order.
+fn append(bytes: &mut Vec<u8>, key: &[u8]) {
+    bytes.push(key.len() as u8);
+    bytes.extend_from_slice(key);
+}
+
+pub fn touches(record: &Record) -> Option<Vec<u8>> {
+    let source = Slice { data: &record.bytes };
+    let frame = journal::decode(&source, 0).ok()??;
+    let mut bytes = frame.id.to_be_bytes().to_vec();
+    match frame.action {
+        Action::Plain(change) => append(&mut bytes, change.key),
+        Action::Once(request) => {
+            for (i, change) in request.changes.iter().enumerate() {
+                if !request.changes[..i].iter().any(|prior| prior.key == change.key) {
+                    append(&mut bytes, &change.key);
+                }
+            }
+        }
+    }
+    Some(bytes)
+}

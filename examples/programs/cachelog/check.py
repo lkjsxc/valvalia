@@ -836,6 +836,11 @@ def publication(suite):
     exercise(suite)
 
 
+def touches(suite):
+    from touches import touches as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -850,6 +855,7 @@ STAGES = [
     rejoin,
     peers,
     publication,
+    touches,
 ]
 
 

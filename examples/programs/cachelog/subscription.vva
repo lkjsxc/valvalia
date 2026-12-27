@@ -5,6 +5,7 @@ use crate::storage::Storage;
 
 pub struct Feed {
     filter: Option<crate::selection::Filter>,
+    keys_only: bool,
     cursor: u64,
     left: usize,
 }
@@ -15,7 +16,8 @@ fn decimal(bytes: &[u8]) -> Option<u64> {
 
 pub fn parse(parts: &[&[u8]], store: &Storage) -> Option<Feed> {
     let filtered = parts[0] == b"WATCH";
-    let start = if parts[0] == b"RESUME" || filtered {
+    let keys_only = parts[0] == b"TOUCHES";
+    let start = if parts[0] == b"RESUME" || filtered || keys_only {
         if parts.len() < 4 || (!filtered && parts.len() != 4) || store.stream == 0 || parts[1] != &store.stream.to_be_bytes()[..] {
             return None;
         }
@@ -29,7 +31,7 @@ pub fn parse(parts: &[&[u8]], store: &Storage) -> Option<Feed> {
     let left = decimal(parts[start + 1])?;
     if left == 0 || left > 16 || cursor > store.last { return None; }
     let filter = if filtered { Some(crate::selection::prefixes(&parts[4..])?) } else { None };
-    Some(Feed { filter, cursor, left: left as usize })
+    Some(Feed { filter, keys_only, cursor, left: left as usize })
 }
 
 impl Feed {
@@ -56,7 +58,17 @@ impl Feed {
                     }
                 }
             }
-            resp::bulk(out, &record.bytes);
+            if self.keys_only {
+                match crate::selection::touches(record) {
+                    Some(bytes) => resp::bulk(out, &bytes),
+                    None => {
+                        out.extend_from_slice(b"-ERR journal\r\n");
+                        return true;
+                    }
+                }
+            } else {
+                resp::bulk(out, &record.bytes);
+            }
             self.left -= 1;
             return self.left == 0;
         }

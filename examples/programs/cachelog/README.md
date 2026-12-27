@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 23
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 24
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -488,3 +488,15 @@ the identical files, slot and sequence. Use MGET for one consistent read
 of the known keys and index. Never mix ordinary upload with this mode.
 [Checks](publication.py) run the pinned builder, fail one build, hold a
 writer just before sync while reading the follower, then reopen both.
+
+### Invalidate selected cache entries
+
+On a dedicated writer connection send `TOUCHES stream cursor count` with the
+same eight stream bytes, decimal exclusive cursor and 1–16 count as RESUME.
+After `+OK`, each RESP bulk contains an eight-byte big-endian commit ID then
+one to four keys, each prefixed by its one-byte length (268 payload bytes
+maximum). Keys appear once in first-touch order. A write of an equal value
+or a committed delete of an absent key still invalidates. Refused operations
+and receipt replays issue no new notice. There are no values in this feed.
+Advance the cursor only after the complete bulk. On a gap discard stale
+entries and use PULL1 to obtain a fresh image and cursor before resuming.
