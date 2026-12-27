@@ -2349,7 +2349,7 @@ def ranges(run):
           "E_UNSUPPORTED explicit named-region")
     yield "named"
     probe(run, name, [(name, "select(&data, &plan)", "let local = data; select(&local, &plan)")],
-          "E_BORROW")
+          "E_BORROW local conflicts with shared borrow")
     yield "escape"
 
 
@@ -2383,7 +2383,7 @@ def row_loans(run):
     probe(run, name, [(name, "let row =", "{ let row ="), (name, "seen += sample;", "seen += sample; }")])
     yield "scope"
     probe(run, name, [(name, "let sample =", "buffer[0] += 1; let sample =")],
-          "E_BORROW")
+          "E_BORROW buffer[$] conflicts with shared borrow")
     yield "conflict"
 
 
@@ -2428,7 +2428,7 @@ def batches(run):
                                 for width in range(4)) + b"\x02"
         yield "partial"
         probe(run, "resume.vva", [("resume.vva", "Vec<u8>", "Vec<usize>")],
-              "E_TYPE", grants=["out"], extra=[ready])
+              "E_TYPE type mismatch: expected u8, found usize", grants=["out"], extra=[ready])
         yield "mismatch"
 
 
@@ -2476,7 +2476,7 @@ def seam_controls(run):
     assert wrong[10:15] == bytes((181, 5, 161, 7, 141)) != pixels[10:15]
     assert mutant[30:] == expected*3 and seam_pixels(mutant[-30:]) == pixels
     yield "up"
-    probe(run, name, [(name, "cut, bottom", "cut, top")], "E_BORROW", grants=grants)
+    probe(run, name, [(name, "cut, bottom", "cut, top")], "E_BORROW top.* conflicts with exclusive borrow", grants=grants)
     yield "overlap"
 
 
@@ -2542,7 +2542,7 @@ def scale(run):
 
 
 @contextmanager
-def timed_program(run, entry, grants, edit=None):
+def timed_program(run, entry, grants, edit=None, plain=False):
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         root = Path(tmp)
         for path in [*HERE.glob("*.vva"), PROBES/entry]:
@@ -2553,6 +2553,11 @@ def timed_program(run, entry, grants, edit=None):
             text = path.read_text()
             assert text.count(old) == 1
             path.write_text(text.replace(old, new))
+        if plain:
+            path = root/entry
+            text = path.read_text()
+            assert text.count("clock.nanoseconds().unwrap()") == 5
+            path.write_text(text.replace("clock.nanoseconds().unwrap()", "0usize"))
         flags = [v for g in grants for v in ("--grant", g)]
         ir = root/"bench.vvair"
         _, seconds, peak = measure_child([run.compiler, "ir", root/entry, "-o", ir])
@@ -2579,6 +2584,7 @@ def phase_case(cmd, w, h, noisy, count, variant):
                     yield line
     rows, _ = adam_rows(w, h, 2, 1, [bytes([v]) for v in pixels])
     stream = zlib.compress(rows)
+    print("deflate first block", (stream[2] >> 1) & 3)
     restored = b"".join(pack_row(line, 2)+b"\0" for line in lines(0, w))
     crop = b"".join(b"\0"+pack_row(line+[0]*(-len(line)%4), 2) for line in lines(1, w-2))
     answer = rows+restored+pixels+crop
@@ -2616,6 +2622,26 @@ def histogram(run):
             assert list(sample[1:]) == [16*lengths.count(i) for i in range(16)]
         print("histogram", label, seconds, peak, [s[0] for s in samples])
         yield label
+
+
+def prediction(run):
+    # Dynamic blocks have at most 286 literal lengths. Only the fixed
+    # literal alphabet reaches 288. Leave every other table unchanged.
+    count = "for len in lengths { h.count[*len] += 1; }"
+    shortcut = ("if lengths.len() == 288 { h.count = "+LITERAL_COUNTS+"; } "
+                "else { "+count+" }")
+    for label, edit in [("original", None), ("shortcut", ("puff.vva", count, shortcut))]:
+        with timed_program(run, "phases.vva", ["input", "out", "clock"], edit) as cmd:
+            for w, h in [(13, 4), (19, 7), (13, 40)]:
+                for noisy in [False, True]:
+                    phase_case(cmd, w, h, noisy, 3, label)
+                    if run.engine == "native":
+                        phase_case(cmd, w, h, noisy, 200, label)
+        with timed_program(run, "phases.vva", ["input", "out", "clock"], edit, plain=True) as cmd:
+            for w, h in [(13, 4), (19, 7), (13, 40)]:
+                count = 200 if run.engine == "native" else 3
+                phase_case(cmd, w, h, False, count, label+"-plain")
+                yield f"{label}-{w}x{h}"
 
 
 def inventory(run):
@@ -2677,7 +2703,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (seams, 2),
           (scale, 2),
           (profiles, 2),
-          (histogram, 2)]
+          (histogram, 2),
+          (prediction, 6)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

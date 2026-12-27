@@ -439,3 +439,9 @@ profiles repeat
 profiles noise
 histogram counted
 histogram constant
+prediction original-13x4
+prediction original-19x7
+prediction original-13x40
+prediction shortcut-13x4
+prediction shortcut-19x7
+prediction shortcut-13x40

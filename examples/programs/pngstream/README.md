@@ -260,15 +260,15 @@ listing escapes on a parse error.
 ## Verification
 
 From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
-3 and Pillow. Run sequentially. It caches emitted valvalia IR in
+3, Pillow and Linux. Run sequentially. It caches emitted valvalia IR in
 `target/pngstream` by compiler, entry path, source contents and grants. Each entry uses its
 documented grants. Repeated small repacks also use `threads=2`. This
-permits concurrency, and the checks compare results across widths. They
-do not measure overlap.
+permits concurrency. The repack checks compare results across widths.
+The filter checks also sample native tasks in a width-two child.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 41 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 41 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 53 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 53 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -330,7 +330,8 @@ decimal ceilings count retained rows (output height plus three work rows),
 encoded bytes and logical temporary file bytes. They exclude allocator
 overhead, encoded work buffers and filesystem block rounding. The default output
 uses ordinary rows, filter zero, stored blocks and at most 270,336 bytes.
-Packed gray expands to gray8. Other channels retain their input depth.
+Packed gray expands to gray8 or gray-alpha8 with a tRNS key. Indexed
+samples expand to RGBA8. Other channels retain their input depth.
 
 ~~~sh
 work=$(mktemp -d "$PWD/target/png-stage.XXXXXXXX")
@@ -564,3 +565,12 @@ Stage 52 isolates construction of the fixed literal code-length histogram
 in [puff.vva](puff.vva). Replace one count call with the sixteen fixed
 bin counts. The checker compares every bin across six batches of sixteen
 tables on both engines, with clock and out. The first batch warms up.
+
+Stage 53 compares the original inflater with a scratch variant using the
+fixed histogram for 288 literal lengths. Dynamic literal tables have at
+most 286. Compare both shapes from stage 51 with 19×7 and 13×40, checking
+every output. For repeated rows a second build removes all five clock
+reads. Its process time includes startup and output. Linux wait4 also
+counts pre-exec resident pages inherited from the test harness, so its
+peak is an upper bound on executable memory. These small shared-host
+measurements have no speed threshold.
