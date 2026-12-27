@@ -1,0 +1,33 @@
+use std::http_protocol::Request;
+use std::http_server::{Handler, Reply};
+use crate::catalog::Run;
+use crate::dispatch;
+
+pub struct Archive {
+    pub runs: Vec<Run>,
+}
+
+impl Handler for Archive {
+    fn methods(&self) -> &'static str {
+        "GET, HEAD"
+    }
+
+    fn preflight(&mut self, request: &Request, _now: i64) -> Option<Reply> {
+        if request.body != 0usize {
+            return Some(Reply::error(400u16));
+        }
+        None
+    }
+
+    fn retain_body(&self, _request: &Request) -> bool {
+        false
+    }
+
+    fn respond(&mut self, request: &Request, _body: Vec<u8>, _now: i64) -> Result<Reply, String> {
+        Ok(dispatch::respond(&self.runs, request))
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}

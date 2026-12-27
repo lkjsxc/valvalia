@@ -1,0 +1,46 @@
+//! One spelling for each number. Identifiers and artifact names are safe
+//! unescaped JSON strings. Only manifest values ever enter a filesystem path.
+pub fn token(text: &str) -> bool {
+    if text.is_empty() || text.len() > 32usize {
+        return false;
+    }
+    for byte in text.bytes() {
+        if !byte.is_ascii_alphanumeric() && byte != b'-' && byte != b'_' {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn id(text: &str) -> bool {
+    token(text) && text != "latest"
+}
+
+pub fn artifact(text: &str) -> bool {
+    if text.is_empty() || text.len() > 96usize || text == "." || text == ".." {
+        return false;
+    }
+    for byte in text.bytes() {
+        if byte < 128u8 && !byte.is_ascii_alphanumeric()
+            && byte != b'-' && byte != b'_' && byte != b'.' {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn number(text: &str) -> Option<usize> {
+    if text.is_empty() || (text.len() > 1usize && text.starts_with("0")) {
+        return None;
+    }
+    for byte in text.bytes() {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+    }
+    text.parse::<usize>().ok()
+}
+
+pub fn result(text: &str) -> bool {
+    text == "success" || text == "failure"
+}

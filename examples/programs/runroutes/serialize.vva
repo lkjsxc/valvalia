@@ -1,0 +1,27 @@
+//! Compact JSON. All strings here have passed the catalog grammar.
+use crate::catalog::Run;
+
+pub fn record(run: &Run) -> String {
+    let mut out = format!("{{\"id\":\"{}\",\"project\":\"{}\",\"sequence\":{},\"result\":\"{}\",\"artifacts\":[",
+        run.id, run.project, run.sequence, run.result);
+    let mut comma = "";
+    for file in &run.files {
+        out.push_str(comma);
+        out.push_str(&format!("{{\"name\":\"{}\",\"size\":{}}}", file.name, file.bytes.len()));
+        comma = ",";
+    }
+    out.push_str("]}");
+    out
+}
+
+pub fn list(runs: &[Run]) -> String {
+    let mut out = String::from("{\"runs\":[");
+    let mut comma = "";
+    for run in runs {
+        out.push_str(comma);
+        out.push_str(&record(run));
+        comma = ",";
+    }
+    out.push_str("],\"next\":null}");
+    out
+}

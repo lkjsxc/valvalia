@@ -1,0 +1,27 @@
+use std::http_protocol::Request;
+use std::http_server::{Reply, Body};
+use crate::catalog::{Run, find};
+use crate::names;
+use crate::serialize;
+
+fn json(text: String) -> Reply {
+    Reply::new(200u16, "application/json", Body::Message(text))
+}
+
+#[authority()]
+pub fn respond(runs: &[Run], request: &Request) -> Reply {
+    if !request.query.is_empty() || request.raw_path.to_ascii_lowercase().contains("%2f") {
+        return Reply::error(400u16);
+    }
+    if request.path == "runs" {
+        return json(serialize::list(runs));
+    }
+    if let Some(id) = request.path.strip_prefix("runs/") {
+        if names::id(id) {
+            if let Some(run) = find(runs, id) {
+                return json(serialize::record(run));
+            }
+        }
+    }
+    Reply::error(404u16)
+}
