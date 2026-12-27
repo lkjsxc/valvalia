@@ -704,6 +704,7 @@ CASES = [
     "joined.pages",
     "joined.parallel",
     "timing.scale",
+    "timing.phases",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

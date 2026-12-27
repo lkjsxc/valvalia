@@ -681,3 +681,9 @@ measures elapsed time with wait4 on Linux. A separate checked run via
 GNU time reports peak resident KiB without the Python launch footprint. Each
 size has one warmup and three measured processes, including startup,
 input, index construction and output. Use a quiet host for comparisons.
+
+Checkpoint 50 adds a clock grant in the profiling fixture. On the
+160-piece input, five samples after one warmup time ordering, coordinate
+lookup, piece slicing and assembly separately. Data generation, index
+construction, answer serialization and checking are outside those
+intervals. Clock calls and normal host scheduling affect the samples.

@@ -87,3 +87,27 @@ def scale(suite, tree):
                 samples.append(elapsed)
 
         times(f"{suite.engine} {n} RSS KiB {peak}", samples)
+
+
+def profile(suite, name, source, n=160):
+    root = suite.root/name
+    code = source.split("    let items = order(proposals(n));")[0]
+    code = code.replace("mut out: Stdout", "mut out: Stdout, mut clock: Clock")
+    code += (FIXTURES/"profile.vva").read_text()
+    command = build(root, suite.engine, ["input", "out", "clock"], code)
+    answer, elapsed, peak = measured(root, command, bytes([n]))
+    print(suite.engine, name, "profile process", elapsed, peak)
+    lines = answer.splitlines()
+    assert len(lines) == 18
+    samples = []
+    for i in range(0, 18, 3):
+        assert b"\n".join(lines[i+1:i+3]) == expected(n)
+        values = [int(token)/1e9 for token in lines[i].split()]
+        assert len(values) == 4
+        samples.append(values)
+    for phase, series in zip(["ordering", "coordinates", "slicing", "assembly"], zip(*samples[1:])):
+        times(name+" "+phase, list(series))
+
+
+def phases(suite, tree):
+    profile(suite, "phases", (FIXTURES/"fragment.vva").read_text())
