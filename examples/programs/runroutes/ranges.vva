@@ -3,6 +3,7 @@
 use crate::names;
 
 pub struct Conditions<'a> {
+    multiple: bool,
     validator: Option<&'a str>,
     range: Option<&'a str>,
     resume: Option<&'a str>,
@@ -25,6 +26,7 @@ fn headers(text: &str) -> Option<Conditions<'_>> {
         fields.push((key, raw.trim()));
     }
     Some(Conditions {
+        multiple: fields.iter().any(|row| row.0.eq_ignore_ascii_case("accept") && row.1 == "multipart/byteranges"),
         validator: single(&fields, "if-none-match")?,
         range: single(&fields, "range")?,
         resume: single(&fields, "if-range")?,
@@ -74,11 +76,47 @@ pub fn interval(text: &str, length: usize) -> Option<Selection> {
     Some(Selection::Part(start, end))
 }
 
+fn members(text: &str, length: usize) -> Option<Vec<(usize, usize)>> {
+    let mut spans = Vec::<(usize, usize)>::new();
+    let mut total = 0usize;
+    for (i, part) in text.strip_prefix("bytes=")?.split(',').enumerate() {
+        if i >= 4usize { return None; }
+        if let Selection::Part(a, b) = interval(&format!("bytes={part}"), length)? {
+            total += b - a;
+            if total > 8192usize { return None; }
+            spans.push((a, b));
+        }
+    }
+    Some(spans)
+}
+
+fn multipart(range: &str, bytes: &[u8], mut fields: String) -> Vec<u8> {
+    let size = bytes.len();
+    let Some(spans) = members(range, size) else { return error("400 Bad Request"); };
+    if spans.is_empty() {
+        fields.push_str(&format!("Content-Type: application/octet-stream\r\nContent-Range: bytes */{size}\r\n"));
+        return message("416 Range Not Satisfiable", &fields, b"", false);
+    }
+    let mut body = Vec::<u8>::new();
+    for (a, b) in spans {
+        let data = &bytes[a..b];
+        if data.windows(10usize).any(|s| s == b"--rr-parts") { return error("400 Bad Request"); }
+        let last = b - 1usize;
+        body.extend_from_slice(format!("--rr-parts\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes {a}-{last}/{size}\r\n\r\n").as_bytes());
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--rr-parts--\r\n");
+    fields.push_str("Content-Type: multipart/byteranges; boundary=rr-parts\r\n");
+    message("206 Partial Content", &fields, &body, false)
+}
+
 fn policy(tag: String) -> Box<dyn Fn(&str) -> bool> {
     Box::new(move |candidate| candidate == tag)
 }
 
 pub struct Transfer {
+    multiple: bool,
     matches: Box<dyn Fn(&str) -> bool>,
     candidate: Option<String>,
     fields: String,
@@ -101,16 +139,17 @@ pub fn artifact(pending: &mut Option<Transfer>, conditions: &Conditions,
             return error("400 Bad Request");
         }
     }
-    fields.push_str("Content-Type: application/octet-stream\r\n");
     if !head {
         if let Some(value) = conditions.range {
             *pending = Some(Transfer {
+                multiple: conditions.multiple,
                 matches: policy(tag), candidate: conditions.resume.map(|s| s.to_string()),
                 fields, bytes, range: value.to_string(),
             });
             return Vec::new();
         }
     }
+    fields.push_str("Content-Type: application/octet-stream\r\n");
     message("200 OK", &fields, &bytes, head)
 }
 
@@ -119,8 +158,13 @@ impl Transfer {
         let mut fields = self.fields;
         let bytes = self.bytes;
         if let Some(resume) = self.candidate {
-            if !(self.matches)(&resume) { return message("200 OK", &fields, &bytes, false); }
+            if !(self.matches)(&resume) {
+                fields.push_str("Content-Type: application/octet-stream\r\n");
+                return message("200 OK", &fields, &bytes, false);
+            }
         }
+        if self.multiple && self.range.contains(',') { return multipart(&self.range, &bytes, fields); }
+        fields.push_str("Content-Type: application/octet-stream\r\n");
         let length = bytes.len();
         match interval(&self.range, length) {
             None => error("400 Bad Request"),
@@ -145,7 +189,11 @@ pub fn parse(text: &str, head: bool) -> Result<Conditions<'_>, Syntax> {
     // Ignore Range for HEAD. Conditional decisions retain their precedence.
     if !head && fields.resume.is_none() && fields.validator.is_none() {
         if let Some(value) = fields.range {
-            interval(value, 0usize).ok_or(Syntax {})?;
+            if fields.multiple && value.contains(',') {
+                members(value, 0usize).ok_or(Syntax {})?;
+            } else {
+                interval(value, 0usize).ok_or(Syntax {})?;
+            }
         }
     }
     Ok(fields)

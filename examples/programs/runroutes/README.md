@@ -401,11 +401,11 @@ bytes and no body. It supports POST /refresh and GET or HEAD on
 ETags quote the generation, run ID and lowercase hex UTF-8 basename,
 separated by slashes. Never reuse IDs within the same archive.
 If-None-Match accepts one tag, its weak form or `*`. A match returns
-304 before range selection. HEAD ignores Range. GET accepts a single
+304 before range selection. HEAD ignores Range. By default GET accepts a single
 `bytes=A-B`, `bytes=A-` or `bytes=-N` with canonical unsigned decimals.
 A satisfiable range returns 206 with inclusive endpoints. An empty
 intersection returns 416 with total size. Reversed endpoints, duplicate
-fields and multiple ranges return 400. Other conditions are outside
+fields and unnegotiated multiple ranges return 400. Other conditions are outside
 this local subset. See [wire checks](check_download.py).
 
 ## Acknowledged streams
@@ -560,3 +560,15 @@ the static precondition check. The dynamic call traps at the requires
 clause and a length increased by one traps at the ensures clause.
 Ordinary clients get 400 for reversed endpoints and a one-byte 206
 for equal inclusive endpoints.
+
+## Fetch several ranges
+
+Checkpoint 37 enables two to four comma-separated byte ranges with
+`Accept: multipart/byteranges`. Use no spaces in the list. The server
+keeps request order and overlaps. It skips unsatisfiable members,
+returns 416 if none remain and limits selected bytes to 8192 including
+repeats. Invalid members, excess bytes or a part containing the reserved
+delimiter `--rr-parts` yield 400. Each part has its own Content-Range
+and binary Content-Type. A stale If-Range still returns the full object.
+The client fragments requests and reads into three-byte pieces and
+checks headers and payloads with Python's MIME parser.

@@ -391,3 +391,61 @@ def contracts(c, engine):
             c.verify(get(c, port, LOG, [("Range", "bytes=2-1")]), expected(1, b"", 400))
             c.verify(get(c, port, LOG, [("Range", "bytes=1-1")]), expected(1, b"\x01\0\xff", 206, (1, 2)))
         c.mark("external")
+
+
+def parts(c, port, data, value, spans, boundary="rr-parts"):
+    import http.client
+    import email.parser
+    import email.policy
+    from check_download import tag
+
+    with c.connect(port) as conn:
+        wire = (f"GET {LOG} HTTP/1.1\r\nHost: localhost\r\nAccept: multipart/byteranges\r\n"
+                f"If-Range: {tag(1)}\r\nRange: bytes={value}\r\n\r\n").encode()
+        for i in range(0, len(wire), 3):
+            conn.sendall(wire[i:i+3])
+        with http.client.HTTPResponse(conn) as reply:
+            reply.begin()
+            raw = b"".join(iter(lambda: reply.read(3), b""))
+            typ = f"multipart/byteranges; boundary={boundary}"
+            c.verify((reply.status, sorted(reply.getheaders()), conn.recv(1)), (206, sorted([
+                ("Connection", "close"), ("Accept-Ranges", "bytes"), ("ETag", tag(1)),
+                ("Content-Type", typ), ("Content-Length", str(len(raw)))]), b""))
+    msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(
+        f"Content-Type: {typ}\r\n\r\n".encode() + raw)
+    assert not msg.defects and not msg.preamble and not msg.epilogue
+    c.verify([(list(p.raw_items()), p.get_payload(decode=True), p.defects) for p in msg.iter_parts()],
+             [([("Content-Type", "application/octet-stream"), ("Content-Range", f"bytes {a}-{b-1}/{len(data)}")],
+               data[a:b], []) for a, b in spans])
+
+
+def multipart(c, engine):
+    from check_download import tag
+    ir = c.emit(c.HERE, function="download")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        runs = sample(1)
+        data = bytes(range(256))*32 + b"--rr-parts"
+        runs["r7"][3]["log"] = data
+        c.generation(root, 1, runs)
+        c.publish(root, 1)
+        with c.server(ir, engine, root, download=True) as port:
+            def fetch(value, extra=()):
+                return get(c, port, LOG, [("Accept", "multipart/byteranges"),
+                            ("Range", "bytes="+value), *extra], fragment=True)
+
+            parts(c, port, data, "1-256,13-13,0-0,-2", [(1, 257), (13, 14), (0, 1), (8200, 8202)])
+            c.mark("parts")
+            parts(c, port, data, "8202-,2-4", [(2, 5)])
+            c.verify(fetch("1-2,4-5", [("If-Range", tag(2))]), expected(1, data))
+            c.mark("mixed")
+            c.verify(fetch("8202-,-0"), expected(1, data, 416))
+            c.mark("unsatisfied")
+            for value in ("1-2,", "0-0,3-2", "1-,,-1", "0-0,0-0,0-0,0-0,0-0"):
+                c.verify(fetch(value), expected(1, data, 400))
+            c.verify(get(c, port, LOG, [("Range", "bytes=0-0,1-1")]), expected(1, data, 400))
+            c.mark("invalid")
+            parts(c, port, data, "0-4095,4096-8191", [(0, 4096), (4096, 8192)])
+            for value in ("0-4096,4096-8191", "0-0,-10"):
+                c.verify(fetch(value), expected(1, data, 400))
+            c.mark("limits")
