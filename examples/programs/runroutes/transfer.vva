@@ -21,7 +21,8 @@ impl Server {
         let Ok(request) = http_protocol::parse_with_methods(bytes, "GET, HEAD, POST") else {
             return ranges::error("400 Bad Request");
         };
-        let Some(conditions) = ranges::headers(bytes) else { return ranges::error("400 Bad Request"); };
+        let Ok(text) = std::str::from_utf8(bytes) else { return ranges::error("400 Bad Request"); };
+        let Some(conditions) = ranges::headers(text) else { return ranges::error("400 Bad Request"); };
         if request.body != 0usize { return ranges::error("400 Bad Request"); }
         if request.raw_path == "/events" && request.method == "GET" {
             let Some(name) = self.windows.join(&request.query, &request.last_event_id) else {

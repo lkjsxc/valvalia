@@ -986,6 +986,7 @@ SAMPLE = {35: "runs/r7", 40: "runs/r8/artifacts/café", 44: "runs//artifacts/nam
 EXTRA = {26: ("selection", "omission", "inventory")}
 EXTRA[27] = ('publish', 'retired', 'filtered', 'damage', 'unfiltered', 'legacy')
 EXTRA[28] = ('replay', 'joined', 'bypass', 'mutant')
+EXTRA[29] = ('borrowed', 'duplicate')
 
 
 def identity(stage, number):
@@ -1054,6 +1055,9 @@ def checkpoint(c, engine, stage, writer):
     if stage == 28:
         import check_resume
         return check_resume.race(c, engine)
+    if stage == 29:
+        import check_resume
+        return check_resume.direct(c, engine)
     if stage == 26:
         return selection()
     if stage == 8:

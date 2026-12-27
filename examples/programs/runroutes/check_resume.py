@@ -132,3 +132,21 @@ def race(c, engine):
                     c.verify(actual[0], (*want[0][:2], data[3][:2]))
                     print(engine, "pin 2 expected 0200, mutant 0300 with tag 2, control 0300 with tag 3")
                     c.mark("mutant")
+
+
+def direct(c, engine):
+    from check_download import tag
+    ir = c.emit(c.HERE, function="download")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        c.generation(root, 1, sample(1))
+        c.publish(root, 1)
+        with c.server(ir, engine, root, download=True) as port:
+            fields = [("rAnGe", "bytes=1-"), ("If-Range", tag(1)), ("If-None-Match", tag(2))]
+            c.verify(get(c, port, LOG, fields, fragment=True), expected(1, bytes([1, 0, 255]), 206, (1, 3)))
+            c.mark("borrowed")
+            for key, value in fields:
+                for extra in [value, "other"]:
+                    duplicate = fields + [("X-End", "ignored"), (key.upper(), extra)]
+                    c.verify(get(c, port, LOG, duplicate, fragment=True), expected(1, b"", 400))
+            c.mark("duplicate")

@@ -2,38 +2,33 @@
 //! parser does not retain. Framing and path checks run before this layer.
 use crate::names;
 
-pub struct Conditions {
-    validator: Option<String>,
-    range: Option<String>,
-    resume: Option<String>,
+pub struct Conditions<'a> {
+    validator: Option<&'a str>,
+    range: Option<&'a str>,
+    resume: Option<&'a str>,
 }
 
-pub fn headers(bytes: &[u8]) -> Option<Conditions> {
-    let text = String::from_utf8(bytes.to_vec()).ok()?;
-    let mut result = Conditions { validator: None, range: None, resume: None };
+fn single<'a>(fields: &[(&'a str, &'a str)], key: &str) -> Option<Option<&'a str>> {
+    let mut matches = fields.iter().filter(|row| row.0.eq_ignore_ascii_case(key));
+    let Some(first) = matches.next() else { return Some(None); };
+    if matches.next().is_some() || first.1.is_empty() { return None; }
+    Some(Some(first.1))
+}
+
+pub fn headers(text: &str) -> Option<Conditions<'_>> {
+    let mut fields = Vec::<(&str, &str)>::new();
     let mut lines = text.lines();
     if !lines.next()?.ends_with(" HTTP/1.1") { return None; }
     for line in lines {
         if line.is_empty() { break; }
         let (key, raw) = line.split_once(':')?;
-        let value = raw.trim();
-        match key.to_ascii_lowercase().as_str() {
-            "if-none-match" => {
-                if result.validator.is_some() || value.is_empty() { return None; }
-                result.validator = Some(value.to_string());
-            }
-            "if-range" => {
-                if result.resume.is_some() || value.is_empty() { return None; }
-                result.resume = Some(value.to_string());
-            }
-            "range" => {
-                if result.range.is_some() { return None; }
-                result.range = Some(value.to_string());
-            }
-            _ => {}
-        }
+        fields.push((key, raw.trim()));
     }
-    Some(result)
+    Some(Conditions {
+        validator: single(&fields, "if-none-match")?,
+        range: single(&fields, "range")?,
+        resume: single(&fields, "if-range")?,
+    })
 }
 
 pub fn message(status: &str, fields: &str, body: &[u8], head: bool) -> Vec<u8> {
@@ -84,7 +79,7 @@ pub fn artifact(conditions: &Conditions, id: usize, run: &str, name: &str,
     }
     tag.push('"');
     let mut fields = format!("ETag: {tag}\r\nAccept-Ranges: bytes\r\n");
-    if let Some(value) = &conditions.validator {
+    if let Some(value) = conditions.validator {
         let weak = value.strip_prefix("W/").unwrap_or(value);
         if value == "*" || weak == tag {
             return message("304 Not Modified", &fields, b"", true);
@@ -98,10 +93,10 @@ pub fn artifact(conditions: &Conditions, id: usize, run: &str, name: &str,
     fields.push_str("Content-Type: application/octet-stream\r\n");
     if !head {
         // Weak tags and dates never authorize splicing in this subset.
-        if let Some(resume) = &conditions.resume {
-            if resume != &tag { return message("200 OK", &fields, bytes, false); }
+        if let Some(resume) = conditions.resume {
+            if resume != tag { return message("200 OK", &fields, bytes, false); }
         }
-        if let Some(value) = &conditions.range {
+        if let Some(value) = conditions.range {
             match interval(value, length) {
                 None => return error("400 Bad Request"),
                 Some(Selection::Unsatisfied) => {
