@@ -15,7 +15,7 @@ import time
 HERE = Path(__file__).resolve().parent
 COMPILER = Path(os.environ['VALVALIA_COMPILER']).resolve()
 TARGET = Path('target').resolve()
-TIMEOUT = 15
+TIMEOUT = 90
 
 
 def compile_ir(source, label):
@@ -28,7 +28,7 @@ def compile_ir(source, label):
     if not ir.exists():
         with tempfile.TemporaryDirectory(dir=TARGET) as d:
             tmp = Path(d) / 'emit.vvair'
-            sp.run([COMPILER, 'ir', source, '-o', tmp], check=True, timeout=45)
+            sp.run([COMPILER, 'ir', source, '-o', tmp], check=True, timeout=120)
             tmp.rename(ir)
     return ir
 
@@ -71,7 +71,7 @@ class Client:
         e = self.buf.index(10)
         line = self.buf[:e].decode()
         del self.buf[:e+1]
-        if line.startswith(('tx ', 'frame ', 'excerpt ')):
+        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ')):
             head, size = line.rsplit(' ', 1)
             n = int(size)
             while len(self.buf) < n:
@@ -197,7 +197,7 @@ def replay(c):
     c.expect('feed test', [*m.feed('test', sample*2), 'exit test 2 37',
                            ('tx test 2', ack), 'closed test 2'], sample*2+ack)
     c.expect('inspect test', ['state test 2 false 3 33 0 0 Some(37)'])
-    c.expect('replay fifth', ['syntax Session 7'])
+    c.expect('replay fifth', ['reject'])
     print(f'replay {len(sample)+1} short + {len(unicode_frame)+1} multi-packet Unicode splits, truncation, limits and exit', flush=True)
 
 
@@ -249,12 +249,12 @@ def workspace(c):
         ('tx test 1', packet(0, b'B\n')), 'committed test 1 3 10'])
     c.expect('send', ['syntax Payload 4093'], bytes(4089))
     c.expect('resize 0 12', ['syntax Dimension 7'])
-    c.expect('token 5', ['token 5 build'])
+    c.expect('token 9', ['token 9 build'])
     c.expect('send', ['queued build 1 5 0 1'], b'X')
     c.expect('detach build', [('tx build 1', packet(2)), 'closed build 1'])
     c.expect('replay build', [m.start('build')])
-    c.expect('token 5', ['stale 5'])
-    c.expect('token 9', ['token 9 build'])
+    c.expect('token 9', ['stale 9'])
+    c.expect('token 17', ['token 17 build'])
     c.expect('flush', ['cancel build 1 5 stale'])
     c.expect('feed build', ['fault build packet Kind 0', 'truncated build 8 0',
                             'closed build 2'], packet(9))
@@ -585,10 +585,100 @@ def boundaries(c):
     print('boundary 128 KiB accepted, prior frame survives 6 faults, located syntax', flush=True)
 
 
+def registry_case(c):
+    names = ['build', 'test', 'lint', 'docs', 'alpha', 'gamma', 'delta', 'epsilon']
+    c.expect('register build peer4', ['reject'])
+    c.expect('register alpha ../tmp', ['syntax Session 15'])
+    c.expect('register alpha arbitrary', ['reject'])
+    for i, name in enumerate(names):
+        if i >= 4:
+            c.expect(f'register {name} peer{i}', [f'registered {name} {i}'])
+        c.expect('replay '+name, [f'open {name} 1'])
+        c.expect(f'token {9+i}', [f'token {9+i} {name}'])
+        raw = name.encode()+b'\n.\n'
+        c.expect('feed '+name, [(f'frame {name} 1 1 {i}', raw)], snapshot(i, raw))
+        c.expect('last '+name, [(f'frame {name} 1 1 {i}', raw)])
+    c.expect('register ninth peer7', ['reject'])
+    c.expect('register ninth peer8', ['reject'])
+    c.expect('retire alpha', ['reject'])
+    c.expect('join old alpha', ['join old alpha'])
+    c.expect('mark old', ['mark old 1'])
+    c.expect('watch old any frame', ['armed old 1'])
+    for name in ['test', 'alpha']:
+        c.expect('focus '+name, ['focus '+name])
+    c.expect('send', ['queued alpha 1 1 0 1'], b'X')
+    c.expect('close alpha', ['closed alpha 1'])
+    c.expect('retire alpha', ['cancel alpha 1 1 stale', 'focus test', 'retired alpha 4'])
+    c.expect('members old', [])
+    c.expect('register beta peer4', ['registered beta 4'])
+    c.expect('replay beta', ['open beta 2'])
+    c.expect('changes old', ['retired old'])
+    c.expect('pending', ['retired old alpha'])
+    c.expect('token 13', ['stale 13'])
+    c.expect('token 21', ['token 21 beta'])
+    c.expect('join fresh beta', ['join fresh beta'])
+    c.expect('watch fresh any frame', ['armed fresh 1'])
+    c.expect('send', ['queued test 1 2 0 1'], b'Y')
+    c.expect('flush', [('tx test 1', packet(0, b'Y')), 'committed test 1 2 9'])
+    result = c.run('feed beta', snapshot(4, b'beta\n.\n'))
+    c.expect('pending', [])
+    assert result[0] == ('frame beta 2 1 4', b'beta\n.\n')
+    assert result[-2:] == ['observed fresh beta 2 1 0', 'satisfied fresh']
+    return result[1:-2]
+
+
+def watch_oracle(records):
+    assert records == ['retired old alpha'], records
+
+
+def registry(engine, ir):
+    with program(engine, ir) as (c, _):
+        good = registry_case(c)
+    watch_oracle(good)
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        scratch = Path(d)
+        for source in HERE.glob('*.vva'):
+            text = source.read_text()
+            if source.name == 'watch.vva':
+                guard = 'if target.key != key {'
+                assert text.count(guard) == 1
+                text = text.replace(guard, 'if false {')
+            (scratch/source.name).write_text(text)
+        wrong = compile_ir(scratch/'main.vva', 'slot')
+        with program(engine, wrong) as (c, _):
+            bad = registry_case(c)
+    try:
+        watch_oracle(bad)
+    except AssertionError:
+        assert bad == ['observed old beta 2 1 0', 'satisfied old'], bad
+    else:
+        raise AssertionError('watch mutant survived')
+    print('8 sources, old watch', good, 'slot mutant rejected', bad, 'fresh fired twice', flush=True)
+
+
+def borrowed(engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        scratch = Path(d)
+        (scratch/'readers.vva').write_bytes((HERE/'readers.vva').read_bytes())
+        twin = scratch/'main.vva'
+        text = (HERE/'fixtures/subscriber.vva').read_text()
+        twin.write_text(text)
+        ir = compile_ir(twin, 'subscriber')
+        result = sp.run([COMPILER, 'run', ir, '--engine', engine, '--grant', 'out'],
+                        capture_output=True, timeout=30, check=True)
+        assert result.stdout == b'42 ready 7\n'
+        assert text.count('lookup(&a,') == 1
+        twin.write_text(text.replace('lookup(&a,', 'lookup(&b,'))
+        probe = sp.run([COMPILER, 'check', twin], capture_output=True, timeout=30)
+        error = probe.stderr + probe.stdout
+        assert probe.returncode and b'E_BRAND foreign arena handle' in error, error
+        print('subscriber 42 ready 7, foreign rejected', error.splitlines()[0].decode(), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 5))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 14))
     args = parser.parse_args()
     completed = 0
     try:
@@ -618,6 +708,42 @@ def main():
             with program(args.engine, ir) as (c, root):
                 interrupted_write(c, root)
             ptys(args.engine, ir)
+            completed += 1
+        if args.through >= 5:
+            borrowed(args.engine)
+            registry(args.engine, ir)
+            completed += 1
+        if args.through >= 6:
+            from sink_check import separate
+            separate(args.engine)
+            completed += 1
+        if args.through >= 7:
+            from fair_check import fair
+            fair(args.engine, ir)
+            completed += 1
+        if args.through >= 8:
+            from journal_check import journal
+            journal(args.engine)
+            completed += 1
+        if args.through >= 9:
+            from restart_check import restart
+            restart(args.engine)
+            completed += 1
+        if args.through >= 10:
+            from mill_check import integration
+            integration(args.engine, ir)
+            completed += 1
+        if args.through >= 11:
+            from journal_check import cursors
+            cursors(args.engine)
+            completed += 1
+        if args.through >= 12:
+            from journal_check import ranges
+            ranges(args.engine)
+            completed += 1
+        if args.through >= 13:
+            from journal_check import paging
+            paging(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,

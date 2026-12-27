@@ -1,3 +1,4 @@
+use super::sinks::Records;
 use super::selection::{accepts, Select};
 use super::membership::{Book, Key};
 use super::history::Entry;
@@ -44,7 +45,7 @@ impl Subscriptions {
         });
     }
 
-    pub fn notify(&self, book: &Book, key: Key, entry: &Entry, out: &mut Stdout) {
+    pub fn notify(&self, book: &Book, key: Key, entry: &Entry, out: &mut Records) {
         let s = Summary {
             seq: entry.seq,
             consumed: entry.frame.consumed,

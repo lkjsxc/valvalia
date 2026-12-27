@@ -25,7 +25,7 @@ def export(directory):
 
 
 class Child:
-    def __init__(self, name, root, session, engine):
+    def __init__(self, name, root, session, engine, child=None):
         self.name = name
         self.work = root/('pty-'+name)
         self.work.mkdir()
@@ -35,7 +35,7 @@ class Child:
             (self.work/'source.py').write_text('answer = 6 * 7\n')
         self.pidfile = self.work/'pid'
         cmd = [sys.executable, '-I', '-S', session.HERE/'child.py', self.pidfile,
-               sys.executable, '-I', '-S', HERE/'fixtures/job.py', name]
+               sys.executable, '-I', '-S', *(child or [HERE/'fixtures/job.py', name])]
         self.server = session.server(self.work, engine, '-c', cmd, False)
         self.session = session
         self.root = root

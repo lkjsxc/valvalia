@@ -1,0 +1,74 @@
+use super::{dispatch::Hub, segment, history, search, script::Command, sinks::Records};
+
+pub fn restore(dir: &mut Directory, hub: &mut Hub) -> Result<(), i64> {
+    for log in &mut hub.logs { log.archive = true; }
+    if let Some(mut r) = segment::open(dir)? {
+        if load(&mut r, hub).is_none() { return Err(22); }
+    }
+    hub.recovery.epoch = hub.recovery.epoch.checked_add(1).ok_or(75i64)?;
+    seal(dir, hub)
+}
+
+fn load(r: &mut segment::Reader, hub: &mut Hub) -> Option<()> {
+    hub.recovery.load(r)?;
+    hub.deferred.serial = hub.recovery.prior;
+    hub.book.load(r)?;
+    for i in 0..8 {
+        let serial = r.limited((usize::MAX - 8) / 8)?;
+        hub.links[i].generation = serial;
+        hub.links[i].started = r.limited(1)? == 1;
+        hub.logs[i].load(r, serial)?;
+    }
+    hub.checkpoints.load(&hub.book, &hub.links, &hub.logs, r)?;
+    hub.readers.load(&hub.book, &hub.logs, r)?;
+    if !r.finished() { return None; }
+    Some(())
+}
+
+pub fn fetch(dir: &mut Directory, hub: &mut Hub) -> Result<(), i64> {
+    let mut sealed: Option<segment::Reader> = None;
+    for i in 0..8 {
+        let log = &mut hub.logs[i];
+        if log.missing() == 0 { continue; }
+        if sealed.is_none() { sealed = segment::open(dir)?; }
+        let reader = sealed.as_mut().ok_or(22i64)?;
+        log.fetch(reader, hub.links[i].generation).ok_or(22i64)?;
+    }
+    Ok(())
+}
+
+pub fn seal(dir: &mut Directory, hub: &mut Hub) -> Result<(), i64> {
+    fetch(dir, hub)?;
+    let mut w = segment::writer();
+    hub.recovery.save(&hub.deferred, &hub.outputs, &mut w);
+    hub.book.save(&mut w);
+    for i in 0..8 {
+        w.number(hub.links[i].generation);
+        w.number(if hub.links[i].started { 1 } else { 0 });
+        hub.logs[i].save(&mut w);
+    }
+    hub.checkpoints.save(&hub.book, &mut w);
+    hub.readers.save(&hub.book, &mut w);
+    w.commit(dir)?;
+    for log in &mut hub.logs { log.release(); }
+    Ok(())
+}
+
+pub fn archive(hub: &mut Hub, c: &Command, out: &mut Records) -> Option<()> {
+    let label = c.args[0];
+    let group = hub.book.group(label)?;
+    let mut logs = Vec::new();
+    for _ in 0..8 { logs.push(history::empty()); }
+    for &key in &group.members {
+        let i = hub.book.session(key).slot;
+        let log = &hub.logs[i];
+        if !log.archive { return None; }
+        let missing = log.count - log.entries.len() - log.cold.len();
+        if missing > 0 {
+            out.write(format!("gap {} frame 1 {}\n", hub.book.name(i), missing).as_bytes());
+        }
+        logs[i] = log.window();
+    }
+    let skip = if c.args.len() == 2 { c.args[1].parse::<usize>().ok()? } else { 0 };
+    search::run(&hub.book, &logs, &mut hub.page, label, c.data, false, skip, out)
+}

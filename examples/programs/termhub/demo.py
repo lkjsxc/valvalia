@@ -8,6 +8,7 @@ from check import HERE, TARGET, compile_ir, exit_packet, fixtures, program, snap
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
+    parser.add_argument('--workspace', action='store_true')
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     frames = fixtures()
@@ -23,6 +24,16 @@ def main():
         ('feed build', exit_packet(0)), ('feed test', exit_packet(7)),
         ('changes ci',), ('collect ci',),
     ]
+    if args.workspace:
+        commands.extend([
+            ('register alpha peer4',), ('replay alpha',),
+            ('follow log alpha 6 0',),
+            ('feed alpha', snapshot(5, frames[1])),
+            ('feed alpha', snapshot(6, frames[2])),
+            ('pull log',), ('range alpha 1 2',),
+            ('close alpha',), ('retire alpha',),
+            ('register beta peer4',), ('replay beta',), ('close beta',),
+        ])
     ir = compile_ir(HERE/'main.vva', 'hub')
     with program(args.engine, ir) as (client, _):
         for command in commands:

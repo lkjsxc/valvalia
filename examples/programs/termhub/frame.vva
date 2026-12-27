@@ -61,7 +61,7 @@ impl Decoder {
             return Err(Error { fault: Fault::Dot, at: end });
         }
         let consumed = word(&self.pending);
-        self.pending.clear();
+        self.pending = Vec::new();
         Ok(Some(Snapshot { consumed, text }))
     }
 }

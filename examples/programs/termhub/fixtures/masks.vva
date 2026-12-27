@@ -1,0 +1,23 @@
+mod rotation;
+fn model(start: usize, end: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for mask in start..end {
+        for cursor in 0..8 {
+            let round = rotation::select(mask, cursor);
+            bytes.push(round.next as u8);
+            bytes.push(round.slots.len() as u8);
+            for slot in round.slots { bytes.push(slot as u8); }
+        }
+    }
+    bytes
+}
+
+fn both() -> (Vec<u8>, Vec<u8>) {
+    par { model(0, 128), model(128, 256) }
+}
+
+pub fn main(threads: Threads, mut out: Stdout) {
+    let (low, high) = threads.run(|| both());
+    out.write(&low);
+    out.write(&high);
+}

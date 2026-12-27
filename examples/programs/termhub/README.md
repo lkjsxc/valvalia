@@ -1,6 +1,6 @@
 # Session Hub
 
-[The hub](main.vva) runs a control script against up to four single-client
+[The hub](main.vva) runs a control script against up to eight single-client
 session viewers. A script can follow a build and a test on separate PTYs,
 switch focus, detach and resume, search retained snapshots and collect exit
 codes. The viewer owns the child and terminal state. The hub owns logical
@@ -13,15 +13,16 @@ Use the repository root on Linux x86-64 with Python 3.11+, Git, tar and
 a valvalia compiler with its embedded library. Set `VALVALIA_COMPILER` to
 its absolute path. The [demo](demo.py) uses a private control socket and
 two recorded streams. It prints JSON lines with binary fields in hex.
+Add --workspace for a filtered reader, binary export and slot reuse.
 
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 4.
+[The check](check.py) accepts a cumulative stage from 1 to 13.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -46,6 +47,43 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
    The viewer enforces its own 30-second deadline. The check emits IR
    before starting the pair and reuses it by compiler and source digest.
 
+5. Register eight scripted peers. Retire alpha, reassign its socket to beta
+   and reject a slot-only watch mutation. The borrowed [subscriber](fixtures/subscriber.vva)
+   uses the product [lookup](readers.vva) in both arena twins.
+
+6. Compare the exact prefix delivered before a blocked observer disconnects
+   and the other reader's complete frames, receipts and exit.
+
+7. Check all 256 masks at eight starts against a rotating model. The
+   [paired sweep](fixtures/masks.vva) runs with explicit Threads widths
+   1 and 2. Check three busy peers, one stalled header and exact receipts.
+
+8. Reopen a journal, search wrapped lines across the hot boundary, compare
+   all retained records and reject interior corruption.
+
+9. Kill a detached hub with pending input and start its replacement.
+   Check fresh tokens, recovered history, explicit receipt states and a
+   post-restart marker from the same child PID before one reap.
+
+10. Run [Build Mill](mill_check.py) from Git object
+    `760d8633fa37e709013dcda71631b80b958cdd6f`. The test exports
+    examples/programs/buildmill, LICENSE and NOTICE under target.
+    Its [child](fixtures/mill_child.py) forwards exactly the fixed two-line
+    manifest from the hub to the direct entry on the same engine. Only
+    `--grant "src=$src" --grant "work=$work" --grant input --grant out`
+    are supplied. Compare the current selector, binary joined output
+    and exact cache decision after a detached edit and a no-change build.
+
+11. Resume independent filtered readers after replacing the hub. Check
+    different thresholds, cursor gaps, idempotent empty pulls and retirement.
+
+12. Decode [range exports](export.vva) independently, including a page
+    spanning connections, a gap-only result and a continuation.
+
+13. Roll two sessions through partial and complete replacement of cold
+    frames. Corrupt a cold record while the hub is idle and check that
+    the next export detects the damage without overwriting it.
+
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
 socket paths must fit in 107 bytes. With `root` and `control` set to absolute
@@ -59,10 +97,11 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/termhub/main.v
 
 The File grant connects once to the controller. Directory access is used
 only to connect to the fixed basenames `build`, `test`, `lint` and `docs`
-(slots 0 through 3). The script cannot supply a path. Provide a trusted
+(slots 0 through 3), and `peer4` through `peer7` (slots 4 through 7).
+The script cannot supply a path. Provide a trusted
 peer and drain stdout continuously. Standard output is synchronous and
 a blocked consumer stalls the hub. There is no authentication or durable
-storage. Reconnect refers to a viewer during this hub process's lifetime.
+storage in this entry. Use the stored entry below to resume across processes.
 
 ## Protocol
 
@@ -84,18 +123,21 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 
 | Header | Effect |
 | --- | --- |
+| `register NAME BASENAME`, `retire NAME` | Assign a unique group-style name to a vacant socket or release a closed session. The first four sockets start registered by basename. Retirement cancels deferred sends, clears the page and session history and restores previous focus if available. |
 | `open NAME ROWS COLS`, `reconnect NAME ROWS COLS` | Start the first or next live incarnation. Wait for `closed` before reconnecting. Dimensions are 1..65535. |
 | `replay NAME`, `simulate NAME ROWS COLS` | Start a scripted incarnation. Simulate also emits the setup packets. |
 | `feed NAME` | Supply a raw fragment to a scripted stream. |
 | `focus NAME`, `back` | Select a logical session or swap with the previous focus. |
 | `join GROUP NAME`, `leave GROUP NAME`, `members GROUP` | Edit or list the group in insertion order. |
+| `mill` | With slot zero focused, enqueue Build Mill's fixed join of left and right with separator 00ff. Use flush to dispatch. |
 | `send`, `resize ROWS COLS` | Queue 1..4088 raw input bytes or a size for the current focus. |
 | `cancel ID`, `flush`, `writes NAME` | Withdraw a deferred command, dispatch all pending commands, or inspect outstanding writes and the last 64 dispositions. |
 | `detach NAME`, `close NAME` | Queue detach behind dispatched writes and wait for peer EOF, or drain currently readable input and abandon pending writes. |
-| `poll`, `token N` | Give live sockets a nonblocking turn or check a readiness token. Token zero belongs to control. Viewer tokens are 4 times generation plus slot plus one. |
+| `budget MS`, `service NAME` | Set the interval for future progress deadlines (1–600000 ms), or report scheduler grants and ready turns skipped for a socket slot. |
+| `poll`, `token N` | Give live sockets a nonblocking turn or check a readiness token. Token zero belongs to control. Viewer tokens are 8 times generation plus slot plus one. |
 | `inspect NAME`, `history NAME`, `last NAME`, `show NAME SEQ` | Get counters, list retained frames and index status, or read a snapshot. |
 | `subscribe GROUP MIN`, `unsubscribe GROUP` | Set or clear a recurring PTY byte threshold over current membership. |
-| `watch GROUP any\|all frame\|text\|exit`, `pending`, `unwatch GROUP` | Arm a one-shot condition on future events, list missing members or disarm. Text takes a literal payload. Membership is fixed at arm time across reconnects. |
+| `watch GROUP any\|all frame\|text\|exit`, `pending`, `unwatch GROUP` | Arm a one-shot condition on future events, list missing members or disarm. Text takes a literal payload. Membership is fixed at arm time across reconnects. Pending reports retired targets. A matching event from the replacement reports retirement and ends an impossible watch. |
 | `mark GROUP`, `changes GROUP`, `advance GROUP` | Capture membership and counters, read deltas, or read and advance the checkpoint. Gaps identify evictions. |
 | `collect GROUP` | List up to 16 retained exits per current member and total versus retained counts. |
 | `find GROUP [SKIP]`, `latest GROUP [SKIP]` | Search all retained frames or only each member's newest frame. Payload is literal UTF-8 of 1..256 bytes. |
@@ -104,7 +146,7 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 
 ## Machine records and limits
 
-Stdout uses LF-terminated records with space-separated fields. Three records
+Stdout uses LF-terminated records with space-separated fields. Four records
 have a final byte count followed immediately after LF by that many bytes,
 without an extra separator. Each command ends in `done`. Live records can
 arrive between commands. The controller should synchronize on stream name,
@@ -114,6 +156,7 @@ generation and event, without assuming a global order between peers.
 frame NAME GEN SEQ PTY_BYTES LENGTH
 tx NAME GEN LENGTH
 excerpt ID NAME SEQ LENGTH
+range NAME FIRST NEXT LENGTH
 open NAME GEN
 closed NAME GEN
 exit NAME GEN STATUS
@@ -142,9 +185,14 @@ through focus changes and detach. Flush cancels stale events. A maximum of
 64 events can be deferred globally and 64 packets dispatched per viewer,
 plus a final detach. At control EOF deferred events are cancelled and live
 streams close. The [scheduler](scheduler.vva) processes one control record
-per turn, rotates the first peer and services each ready peer with at most
-4096 bytes read and 1024 bytes written per turn. Idle waits refresh after
-60 seconds. No peer timeout is imposed. Use close for a stalled peer.
+per turn, grants at most two ready peers in rotating order with at most
+4096 bytes read and 1024 bytes written per turn.
+A continuously ready peer can wait behind at most seven other
+grants. Each writable reader gets one turn per batch. The explicit poll
+command probes all sockets. Idle waits refresh after 60 seconds. Unix connect
+is nonblocking and fails immediately on backlog exhaustion. Incomplete reads
+and outstanding writes have separate absolute progress deadlines, initially
+30 seconds. An idle shell without a partial record can remain silent.
 
 `syntax FAULT OFFSET` locates bad commands in the record body, while
 `reject` denotes an unavailable operation. Invalid control lengths stop
@@ -154,7 +202,7 @@ content prefix. `io NAME OP OFFSET ERRNO` uses direction-specific stream
 offsets. A snapshot with valid framing but invalid cell syntax is retained
 for inspection and emits `unindexed` during search.
 
-Each session retains four complete frames up to 131072 bytes each, including
+Each session indexes four complete frames up to 131072 bytes each, including
 the dot line. Sequence numbers start at one and span reattachments. Search
 uses the active buffer including history, preserves spaces, joins soft wraps
 and ignores pen changes. Wide characters contribute one scalar and two cells.
@@ -180,3 +228,87 @@ come from Scroll Find at `0a0e15ee3`. Both are valvalia examples under
 the repository [license](../../../LICENSE) and [notice](../../../NOTICE).
 The PTY check exports the original pinned examples with their own license
 files intact. No upstream download, Rust oracle or new child host is needed.
+
+## Independent readers
+
+Use [channels.vva](channels.vva) with the same root, control, ready and clock
+grants, replacing `--grant out` with `--grant "reply=unix:$reply" --grant
+"observer=unix:$observer"`. Bind both private listeners first. Only control
+accepts commands. Each output sends nonempty turns as u32 length followed by
+the original machine records. A turn can include several records. Accumulate
+through the command's done record. The [check](sink_check.py) decodes both.
+
+Each nonblocking reader can queue 262144 unsent bytes including prefixes.
+A write turn advances by at most 4096 bytes. Overflow or write failure closes
+that reader. Treat EOF as a disconnect, discard a partial final turn and
+assume unobserved dispositions are unknown. After control EOF the hub spends
+at most two seconds draining queued replies.
+
+## Opt-in journal
+
+Use [stored.vva](stored.vva) with the independent reader grants plus
+`--grant "store=$store"`, a private directory with one writer. [The
+checkpoint](journal.vva) holds names, group membership, marks, per-slot
+connection serials, frame and PTY totals, the last eight complete frames
+and the exit ring. No command payloads or deferred packets are saved.
+Shell output itself can contain sensitive text. Give the journal the same
+protection as the terminal. Unregistered viewers and retired targets are
+excluded when restoring marks. Focus, watches and recurring group thresholds are local
+to one process.
+
+A [segment](segment.vva) starts with HUB3 and two u32 words for payload
+length and its bitwise complement. A final u32 Adler-32 covers the payload.
+All payload counts and integers use u64, strings use byte count and UTF-8.
+All fields are little endian. One sealed and one pending segment of at most
+9 MiB each fit the eight slots. A checked checkpoint is synced before
+rename replaces the old one. A torn pending file is disposable. A short
+trailing record after a sealed checksum is ignored. Invalid complete records
+stop startup with `store read 22`. No authentication, power-loss or concurrent
+writer claim. The synchronous checkpoint can delay the event loop.
+
+`archive GROUP [SKIP]` takes the same literal as find. Four indexed frames
+stay hot. Up to four older frames live in the sealed file between turns.
+Search loads and indexes them on demand. Range exports and filtered
+pulls access the same raw bytes. A request that encounters a damaged
+checkpoint stops with `store page 22`. To replace a checkpoint the hub
+reads the old segment when it still needs frames from it. Both the old
+and new segments can be held transiently during this synchronous work. Gaps precede the
+match count. The returned spans cover all eight. Later hit navigation
+resolves only hot frames.
+
+The stored entry seals a new process epoch before reading commands and
+reserves live connection serials before Unix connect. Unused reservations
+can leave gaps. Transport tokens never transfer between logical sessions.
+`epoch` reports process epoch and highest previous command ID. Use `ack ID`
+after receiving a final disposition. After replacement `prior ID` reports
+acknowledged, lost (no positive acknowledgement), abandoned (queued or
+in flight) or expired beyond 64 serials. None of those imply child
+execution. Reconnect explicitly and check the child marker. Acknowledged
+and unacknowledged input are equally ineligible for replay.
+
+## Filtered readers
+
+`follow READER NAME MIN AFTER` creates one of 16 distinct readers, with
+group-style labels. Start after the given sequence (zero for the beginning).
+`pull READER` reports any lost range, skips frames below MIN consumed bytes
+and emits at most one qualifying snapshot. The cursor record gives the last
+examined sequence. Each reader advances independently. `unfollow READER`
+or retiring the member removes it. Stored hubs checkpoint these cursors
+before writing replies. An interrupted pull can advance before delivery.
+A reader that needs repeat delivery can reopen at its last received sequence
+while the relevant frames remain retained.
+
+## Frame ranges
+
+`range NAME FIRST LAST` requests an inclusive interval, starting at one
+and ending at or before the latest complete sequence. Each reply gives
+FIRST and NEXT followed by the byte count and the binary payload. Repeat
+with FIRST set to NEXT and the same LAST until NEXT is zero. New evictions
+between calls can produce new gaps. A page contains at most four snapshots
+and 147456 payload bytes.
+
+The payload starts with ASCII THR1. Read records until the end of the
+payload, using little endian integers. A u8 tag of zero precedes an
+inclusive pair of u64 missing sequence numbers. A tag of one precedes
+u64 sequence, u64 connection generation, u32 consumed PTY bytes, u32
+length and the exact UTF-8 snapshot bytes. Embedded zeros are data.

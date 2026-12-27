@@ -33,19 +33,16 @@ pub fn parse(bytes: &[u8]) -> Result<Command<'_>, Error> {
     Ok(c)
 }
 
-pub fn slot(name: &str) -> Option<usize> {
-    if name == "build" { return Some(0); }
-    if name == "test" { return Some(1); }
-    if name == "lint" { return Some(2); }
-    if name == "docs" { return Some(3); }
-    None
-}
-
-pub fn name(i: usize) -> &'static str {
+// Only these trusted socket basenames can be opened.
+pub fn socket(i: usize) -> &'static str {
     match i {
         0 => "build",
         1 => "test",
         2 => "lint",
-        _ => "docs",
+        3 => "docs",
+        4 => "peer4",
+        5 => "peer5",
+        6 => "peer6",
+        _ => "peer7",
     }
 }

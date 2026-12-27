@@ -1,0 +1,147 @@
+// One little-endian length per service turn. The legacy stdout entry
+// writes the same bytes directly. No capability enters the hub itself.
+pub struct Records {
+    bytes: Vec<u8>,
+}
+
+pub fn records() -> Records { Records { bytes: Vec::new() } }
+
+impl Records {
+    pub fn write(&mut self, data: &[u8]) {
+        self.bytes.extend_from_slice(data);
+    }
+
+    pub fn pending(&self) -> bool { !self.bytes.is_empty() }
+
+    pub fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
+}
+
+const LIMIT: usize = 262144;
+const QUANTUM: usize = 4096;
+
+pub struct Sink {
+    file: Option<File>,
+    token: usize,
+    watching: bool,
+    pending: Vec<u8>,
+    offset: usize,
+    pub sent: usize,
+}
+
+pub fn sink(mut file: File, token: usize) -> Sink {
+    file.set_nonblocking(true).unwrap();
+    Sink { file: Some(file), token, watching: false, pending: Vec::new(), offset: 0, sent: 0 }
+}
+
+impl Sink {
+    pub fn active(&self) -> bool { self.file.is_some() }
+
+    pub fn queued(&self) -> bool { self.offset < self.pending.len() }
+
+    pub fn close(&mut self, ready: &mut Readiness) {
+        if let Some(mut file) = self.file.take() {
+            if self.watching { let _ = ready.unwatch_file(&mut file); }
+        }
+        self.pending = Vec::new();
+        self.offset = 0;
+        self.watching = false;
+    }
+
+    // Enqueue a whole turn or close. A short final frame or EOF tells a
+    // reader that it cannot infer any later disposition from this stream.
+    pub fn enqueue(&mut self, bytes: &[u8], ready: &mut Readiness) {
+        if bytes.is_empty() || !self.active() { return; }
+        let n = self.pending.len() - self.offset;
+        if bytes.len() + 4 > LIMIT - n {
+            self.close(ready);
+            return;
+        }
+        if self.offset > 0 && self.pending.len() + bytes.len() + 4 > LIMIT {
+            self.pending = self.pending[self.offset..].to_vec();
+            self.offset = 0;
+        }
+        self.pending.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        self.pending.extend_from_slice(bytes);
+        if !self.watching {
+            let file = self.file.as_mut().unwrap();
+            if ready.watch_file(file, self.token, 2u8).is_err() {
+                self.close(ready);
+                return;
+            }
+            self.watching = true;
+        }
+    }
+
+    pub fn turn(&mut self, ready: &mut Readiness) {
+        if !self.queued() { return; }
+        let end = (self.offset + QUANTUM).min(self.pending.len());
+        let file = self.file.as_mut().unwrap();
+        match file.write(&self.pending[self.offset..end]) {
+            Ok(0) => self.close(ready),
+            Ok(n) => {
+                self.sent += n;
+                self.offset += n;
+                if self.offset == self.pending.len() {
+                    let _ = ready.unwatch_file(file);
+                    self.watching = false;
+                    self.pending = Vec::new();
+                    self.offset = 0;
+                }
+            }
+            Err(11) => {}
+            Err(_) => self.close(ready),
+        }
+    }
+}
+
+pub struct Delivery {
+    console: Option<Stdout>,
+    sinks: Vec<Sink>,
+    first: usize,
+}
+
+pub fn console(out: Stdout) -> Delivery {
+    Delivery { console: Some(out), sinks: Vec::new(), first: 0 }
+}
+
+pub fn pair(reply: File, observer: File) -> Delivery {
+    Delivery { console: None, sinks: vec![sink(reply, 1), sink(observer, 2)], first: 0 }
+}
+
+impl Delivery {
+    pub fn publish(&mut self, records: &mut Records, ready: &mut Readiness) {
+        let bytes = records.take();
+        if bytes.is_empty() { return; }
+        if let Some(ref mut out) = self.console {
+            out.write(&bytes);
+            return;
+        }
+        for sink in &mut self.sinks { sink.enqueue(&bytes, ready); }
+    }
+
+    pub fn service(&mut self, batch: &[(usize, u8)], ready: &mut Readiness) {
+        if self.sinks.is_empty() { return; }
+        for delta in 0..2 {
+            let i = (self.first + delta) % 2;
+            for &(token, _) in batch {
+                if token == i + 1 {
+                    self.sinks[i].turn(ready);
+                    break;
+                }
+            }
+        }
+        self.first = 1 - self.first;
+    }
+
+    pub fn finish(&mut self, ready: &mut Readiness, clock: &mut Clock) {
+        let deadline = clock.nanoseconds().unwrap().saturating_add(2000000000usize);
+        while !self.sinks.is_empty() && (self.sinks[0].queued() || self.sinks[1].queued()) {
+            if clock.nanoseconds().unwrap() >= deadline { break; }
+            let Ok(batch) = ready.wait(clock, deadline) else { break; };
+            self.service(&batch, ready);
+        }
+        for sink in &mut self.sinks { sink.close(ready); }
+    }
+}

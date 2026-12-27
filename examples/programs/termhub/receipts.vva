@@ -1,3 +1,4 @@
+use super::sinks::Records;
 // Keep the last few final dispositions per logical session. The event
 // payload itself is released immediately after cancellation or dispatch.
 const KEEP: usize = 64;
@@ -34,7 +35,7 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    fn emit(&self, name: &str, out: &mut Stdout) {
+    fn emit(&self, name: &str, out: &mut Records) {
         match self.outcome {
             Outcome::Committed => out.write(format!("committed {} {} {} {}\n", name,
                 self.generation, self.id, self.length).as_bytes()),
@@ -58,7 +59,14 @@ pub fn ledger() -> Ledger {
 }
 
 impl Ledger {
-    pub fn record(&mut self, name: &str, receipt: Receipt, out: &mut Stdout) {
+    pub fn completed(&self, id: usize) -> bool {
+        for r in &self.recent {
+            if r.id == id { return true; }
+        }
+        false
+    }
+
+    pub fn record(&mut self, name: &str, receipt: Receipt, out: &mut Records) {
         // Internal setup, detach and acknowledgement packets have no user
         // id. Report their loss, but exclude them from command accounting.
         if receipt.id == 0 {
@@ -75,7 +83,7 @@ impl Ledger {
         self.recent.push(receipt);
     }
 
-    pub fn inspect(&self, name: &str, out: &mut Stdout) {
+    pub fn inspect(&self, name: &str, out: &mut Records) {
         out.write(format!("ledger {} {} {} {} {}\n", name, self.commits,
             self.cancelled, self.dropped, self.recent.len()).as_bytes());
         for r in &self.recent {

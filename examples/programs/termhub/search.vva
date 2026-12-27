@@ -1,10 +1,11 @@
+use super::sinks::Records;
 use super::history::{History, Entry};
 use super::membership::{Book, Group};
 use super::hits::{self, Hit, Position, Page};
 use super::literal::{self, Pattern};
 use super::queue::Deferred;
 use super::session::Link;
-use super::{packet, script};
+use super::{packet, readers};
 
 pub struct Source<'a> {
     pub slot: usize,
@@ -42,7 +43,7 @@ struct Matches<'a> {
 }
 
 impl<'a> Matches<'a> {
-    fn scan(&mut self, source: &Source<'a>, pattern: &Pattern, out: &mut Stdout) {
+    fn scan(&mut self, book: &Book, source: &Source<'a>, pattern: &Pattern, out: &mut Records) {
         let entry = source.entry;
         let slot = source.slot;
         let index = match &entry.cells {
@@ -50,7 +51,7 @@ impl<'a> Matches<'a> {
             Err(e) => {
                 self.invalid += 1;
                 out.write(format!("unindexed {} {} {:?} {} {}\n",
-                    script::name(slot), entry.seq, e.kind, e.row, e.byte).as_bytes());
+                    book.name(slot), entry.seq, e.kind, e.row, e.byte).as_bytes());
                 return;
             }
         };
@@ -71,22 +72,22 @@ impl<'a> Matches<'a> {
 }
 
 impl<'a> Query<'a> {
-    fn search(&self, skip: usize, out: &mut Stdout) -> Matches<'a> {
+    fn search(&self, book: &Book, skip: usize, out: &mut Records) -> Matches<'a> {
         let mut found = Matches { hits: Vec::new(), skip, total: 0, invalid: 0 };
         for member in &self.members {
-            for source in member { found.scan(source, &self.pattern, out); }
+            for source in member { found.scan(book, source, &self.pattern, out); }
         }
         found
     }
 }
 
 pub fn run(book: &Book, logs: &[History], page: &mut Page, label: &str, bytes: &[u8],
-           latest: bool, skip: usize, out: &mut Stdout) -> Option<()> {
+           latest: bool, skip: usize, out: &mut Records) -> Option<()> {
     let group = book.group(label)?;
     let pattern = literal::compile(bytes)?;
     let found = {
         let query = select(book, group, logs, pattern, latest);
-        query.search(skip, out)
+        query.search(book, skip, out)
     };
     // The descriptor and pattern are gone. Consume the original frame
     // slices here, before a subsequent read can evict any of the sources.
@@ -94,7 +95,7 @@ pub fn run(book: &Book, logs: &[History], page: &mut Page, label: &str, bytes: &
     out.write(format!("matches {} {} {} {} {}\n", label, found.total,
         skip, found.hits.len(), found.invalid).as_bytes());
     for (id, hit) in found.hits.iter().enumerate() {
-        hit.emit(id, out);
+        hit.emit(book, id, out);
         page.positions.push(hit.position);
     }
     Some(())
@@ -141,7 +142,7 @@ impl Barrier {
 }
 
 pub fn forward(book: &Book, logs: &[History], links: &[Link], queue: &mut Deferred,
-               label: &str, bytes: &[u8], out: &mut Stdout) -> Option<()> {
+               label: &str, bytes: &[u8], out: &mut Records) -> Option<()> {
     let group = book.group(label)?;
     if group.members.len() != 2 { return None; }
     let a = book.session(group.members[0]).slot;
@@ -150,15 +151,23 @@ pub fn forward(book: &Book, logs: &[History], links: &[Link], queue: &mut Deferr
     if target == a || target == b { return None; }
     let left = Source { slot: a, entry: logs[a].entries.last()? };
     let right = Source { slot: b, entry: logs[b].entries.last()? };
-    let pair = {
+    let subscribers = {
         let barrier = Barrier { pattern: literal::compile(bytes)? };
-        barrier.pair(&left, &right, a, b)
-    };
-    let Some((x, y)) = pair else {
-        out.write(format!("waiting {}\n", label).as_bytes());
-        return Some(());
+        let Some((x, y)) = barrier.pair(&left, &right, a, b) else {
+            out.write(format!("waiting {}\n", label).as_bytes());
+            return Some(());
+        };
+        readers::List { items: vec![
+            readers::Subscriber { key: group.members[0], hit: x },
+            readers::Subscriber { key: group.members[1], hit: y },
+        ] }
     };
     queue.accept(book, links, packet::CONTENT, bytes, out)?;
+    for reader in &subscribers.items {
+        assert_eq!(book.lookup(reader.key)?.slot, reader.hit.position.slot);
+    }
+    let x = &subscribers.items[0].hit;
+    let y = &subscribers.items[1].hit;
     out.write(format!("forward {} {} {} {} {}\n", label, x.position.seq, x.raw.len(),
         y.position.seq, y.raw.len()).as_bytes());
     Some(())

@@ -1,3 +1,4 @@
+use super::sinks::Records;
 // A one-shot condition can be armed before a command is flushed. The
 // input side never waits for completion, so unrelated work can continue.
 use super::history::Entry;
@@ -12,6 +13,8 @@ enum Condition {
 }
 
 struct Target {
+    slot: usize,
+    name: String,
     key: Key,
     observed: bool,
 }
@@ -24,7 +27,7 @@ struct Watch {
     condition: Condition,
 }
 
-fn prepare(c: &Command, group: &Group) -> Option<Watch> {
+fn prepare(book: &Book, c: &Command, group: &Group) -> Option<Watch> {
     if group.members.is_empty() { return None; }
     let all = c.args[1] == "all";
     if !all && c.args[1] != "any" { return None; }
@@ -39,7 +42,8 @@ fn prepare(c: &Command, group: &Group) -> Option<Watch> {
     };
     let mut targets = Vec::new();
     for &key in &group.members {
-        targets.push(Target { key, observed: false });
+        let session = book.session(key);
+        targets.push(Target { key, slot: session.slot, name: session.name.clone(), observed: false });
     }
     Some(Watch {
         label: group.label.clone(),
@@ -49,17 +53,23 @@ fn prepare(c: &Command, group: &Group) -> Option<Watch> {
 }
 
 impl Watch {
-    fn waiting(&self, key: Key) -> bool {
+    fn waiting(&self, slot: usize) -> bool {
         for target in &self.targets {
-            if target.key == key { return !target.observed; }
+            if target.slot == slot { return !target.observed; }
         }
         false
     }
 
     fn complete(&mut self, book: &Book, key: Key, generation: usize,
-                seq: usize, out: &mut Stdout) -> bool {
+                seq: usize, out: &mut Records) -> bool {
         for target in &mut self.targets {
-            if target.key == key && !target.observed {
+            if target.slot == book.session(key).slot && !target.observed {
+                if target.key != key {
+                    out.write(format!("retired {} {}\n", self.label, target.name).as_bytes());
+                    target.observed = true;
+                    self.remaining -= 1;
+                    return self.all || self.remaining == 0;
+                }
                 target.observed = true;
                 self.remaining -= 1;
                 let s = book.session(key);
@@ -112,10 +122,10 @@ impl Watches {
         None
     }
 
-    pub fn command(&mut self, c: &Command, book: &Book, out: &mut Stdout) -> Option<()> {
+    pub fn command(&mut self, c: &Command, book: &Book, out: &mut Records) -> Option<()> {
         if c.verb == "watch" && c.args.len() == 3 {
             let label = c.args[0];
-            let watch = prepare(c, book.group(label)?)?;
+            let watch = prepare(book, c, book.group(label)?)?;
             let _ = self.remove(label);
             out.write(format!("armed {} {}\n", label, watch.remaining).as_bytes());
             self.active.push(watch);
@@ -132,8 +142,8 @@ impl Watches {
             for watch in &self.active {
                 for target in &watch.targets {
                     if !target.observed {
-                        let s = book.session(target.key);
-                        out.write(format!("waiting {} {}\n", watch.label, s.name).as_bytes());
+                        let state = if book.present(target.key) { "waiting" } else { "retired" };
+                        out.write(format!("{} {} {}\n", state, watch.label, target.name).as_bytes());
                     }
                 }
             }
@@ -142,11 +152,11 @@ impl Watches {
         None
     }
 
-    pub fn frame(&mut self, book: &Book, key: Key, entry: &Entry, out: &mut Stdout) {
+    pub fn frame(&mut self, book: &Book, key: Key, entry: &Entry, out: &mut Records) {
         let mut i = 0usize;
         while i < self.active.len() {
             let w = &mut self.active[i];
-            if w.waiting(key) && w.matches(entry)
+            if w.waiting(book.session(key).slot) && w.matches(entry)
                 && w.complete(book, key, entry.generation, entry.seq, out) {
                 self.active.remove(i);
             } else {
@@ -156,7 +166,7 @@ impl Watches {
     }
 
     pub fn exit(&mut self, book: &Book, key: Key, generation: usize,
-                seq: usize, out: &mut Stdout) {
+                seq: usize, out: &mut Records) {
         let mut i = 0usize;
         while i < self.active.len() {
             let w = &mut self.active[i];
