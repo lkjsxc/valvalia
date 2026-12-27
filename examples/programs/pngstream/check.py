@@ -2353,6 +2353,27 @@ def ranges(run):
     yield "escape"
 
 
+def sealed_rows(run):
+    probe(run, "select.vva")
+    yield "concrete"
+    probe(run, "select.vva", [("select.vva", "let pick = move |i: usize| view::slice(data, i);",
+          "let pick: Box<dyn Fn(usize) -> Result<&'static [u8], usize>> = "
+          "Box::new(move |i: usize| view::slice(data, i));")], "E_UNSUPPORTED static lifetime constraint")
+    yield "erased"
+    probe(run, "select.vva", [("select.vva", "view::slice(data, i)", "Row::new(data, i)"),
+          ("select.vva", "selected,", "selected.bytes(),"),
+          ("select.vva", "empty.is_empty()", "empty.bytes().is_empty()")],
+          "E_SEAL only the defining unit")
+    yield "closure"
+    probe(run, "select.vva", [("view.vva",
+          "match Row::new(data, start) { Ok(row) => row, Err(_) => return None }",
+          "Row::new(data, start).ok()?")], "E_SEAL only the defining unit")
+    yield "ok"
+    probe(run, "select.vva", [("view.vva", "let row = match", "let forged = Row { bytes: data }; let row = match")],
+          "E_SEAL only the defining unit")
+    yield "construction"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2404,7 +2425,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (cleanup_sync, 2),
           (live_keys, 5),
           (retry_exports, 8),
-          (ranges, 4)]
+          (ranges, 4),
+          (sealed_rows, 5)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

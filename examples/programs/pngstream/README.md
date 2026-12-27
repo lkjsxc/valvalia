@@ -518,3 +518,8 @@ Stage 44 checks borrowed pass ranges, empty passes and padding after
 dropping the plan. The loop infers collect's type. The checker also
 tries the nested map, explicit named region and a dangling local owner
 in temporary source copies. The first two record compiler limitations.
+
+Stage 45 keeps a concrete selector, including empty and out-of-bounds
+suffixes. The sealed row crosses a module boundary. The checker compares
+matching with Result::ok and tries storing the selector as a dyn Fn.
+The same-module free function must also fail to construct a row directly.

@@ -417,3 +417,8 @@ ranges loop
 ranges nested
 ranges named
 ranges escape
+sealed_rows concrete
+sealed_rows erased
+sealed_rows ok
+sealed_rows construction
+sealed_rows closure
