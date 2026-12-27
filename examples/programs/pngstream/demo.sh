@@ -26,6 +26,10 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native 
     --grant args --grant input --grant out --grant errors --grant status \
     -- 1 < "$work/from-index.png" > "$work/live.rgba"
 cmp "$work/live.rgba" "$p/fixtures/samples.rgba"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    -- crop 120 1 9 8 < "$p/fixtures/wide.png" > "$work/right.gray"
+cmp "$work/right.gray" "$p/fixtures/right.gray"
 pngstream archive < "$p/fixtures/bundle.bin" > "$work/records.bin"
 cmp "$work/records.bin" "$p/fixtures/records.bin"
 pngstream compress < "$work/plain.png" > "$work/small.png"

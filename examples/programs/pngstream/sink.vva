@@ -1,0 +1,74 @@
+//! Reconstruct bytes before pairing high and low halves. A row callback
+//! borrows both predictor rows and the target until the last channel lands.
+use crate::passes::Pass;
+use crate::region::Rect;
+
+pub trait Sink {
+    type Sample;
+    fn load(&self, source: &[u8], offset: usize) -> Self::Sample;
+    fn store(&self, dest: &mut [u8], offset: usize, sample: Self::Sample);
+    fn size(&self) -> usize;
+}
+
+pub struct Bytes {}
+pub struct Words {}
+
+impl Sink for Bytes {
+    type Sample = u8;
+
+    fn load(&self, source: &[u8], offset: usize) -> u8 {
+        source[offset]
+    }
+    fn store(&self, dest: &mut [u8], offset: usize, sample: u8) {
+        dest[offset] = sample;
+    }
+    fn size(&self) -> usize { 1 }
+}
+
+impl Sink for Words {
+    type Sample = u16;
+
+    fn load(&self, source: &[u8], offset: usize) -> u16 {
+        u16::from_be_bytes([source[offset], source[offset + 1]])
+    }
+    fn store(&self, dest: &mut [u8], offset: usize, sample: u16) {
+        dest[offset..offset+2].copy_from_slice(&sample.to_be_bytes());
+    }
+    fn size(&self) -> usize { 2 }
+}
+
+pub struct Rows<'a> {
+    pub previous: &'a [u8],
+    pub current: &'a mut [u8],
+}
+
+pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, filtered: &[u8],
+                        rows: Rows, area: &Rect, pixels: &mut [u8]) {
+    let layout = pass.layout;
+    crate::scanlines::restore_row(filtered[0], layout.stride, &filtered[1..],
+                                  rows.previous, rows.current);
+    let y = pass.y + pass.dy * line;
+    if y < area.y || y >= area.y + area.height {
+        return;
+    }
+    let start = (y - area.y) * area.width;
+    let size = sink.size();
+    for i in 0..layout.width {
+        let x = pass.x + i * pass.dx;
+        if x >= area.x && x < area.x + area.width {
+            let dest = (start + x - area.x) * layout.stride;
+            if layout.depth < 8 {
+                let bit = i * layout.depth;
+                let shift = 8 - layout.depth - bit % 8;
+                let mask = (1u8 << layout.depth) - 1;
+                pixels[dest] = ((rows.current[bit / 8] >> shift) & mask) * (255 / mask);
+            } else {
+                for channel in 0..layout.stride / size {
+                    let offset = channel * size;
+                    let sample = sink.load(rows.current, i * layout.stride + offset);
+                    sink.store(pixels, dest + offset, sample);
+                }
+            }
+        }
+    }
+}

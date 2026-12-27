@@ -68,8 +68,8 @@ Indexed PLTE size cannot exceed 2^depth.
 Color types 2 (RGB) and 6 (RGBA) may carry a suggested PLTE. Type 3
 (indexed) requires PLTE with 1..256 entries. It may have one tRNS with
 1..entry-count bytes, after PLTE and before the first IDAT. Remaining
-entries are opaque. Other ancillary types, including color transformations,
-are refused. Inspection reports source offsets and sizes before expansion.
+entries are opaque. Other
+ancillary types, including color transformations, are refused. Inspection reports source offsets and sizes before expansion.
 
 The [indexed fixture](fixtures/indices.png) includes a one-byte IDAT, an
 empty IDAT and a split Adler-32. Compare the complete result to the
@@ -82,9 +82,10 @@ cmp target/indices.rgba "$p/fixtures/samples.rgba"
 
 ## Live input
 
-[stream.vva](stream.vva) accepts ordinary and Adam7 grayscale, RGB and RGBA
-images without tRNS. The default output is the whole image. Pass a maximum
-read size (1..4096, default 4096) or `crop X Y WIDTH HEIGHT` to output just
+[stream.vva](stream.vva) accepts ordinary and Adam7 grayscale,
+grayscale-alpha, RGB and RGBA images without tRNS. The default output
+is the whole image. Pass a maximum read size (1..4096, default 4096) or
+`crop X Y WIDTH HEIGHT` to output just
 a rectangle as raw bytes. Grayscale stays single-channel, scaled to 8 bits
 for depths 1/2/4. Channels at depth 16 retain network byte order. Input
 limits are 270,336 bytes, width 1..256, height 1..128. No thread grant.
@@ -104,7 +105,12 @@ private pixel bytes for the requested rectangle only. It publishes after
 Adler, chunk order, IEND CRC and EOF all pass. Errors reached earlier in
 the live stream may precede a later chunk error.
 
-## Sample precision
+The demo takes the rightmost nine columns from the last eight rows of
+[a 129 × 9 Adam7 image](fixtures/wide.png). Its two-bit samples at (x,y)
+are (3x + 7y + floor(x/8)) mod 4. The [72 expected bytes](fixtures/right.gray)
+are these levels multiplied by 85.
+
+## Buffered sample precision
 
 Raw output uses one byte per channel at depths through 8. Depth 16 uses
 two bytes per channel, most significant byte first. The output has three
@@ -239,8 +245,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 13 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 13 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 14 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 14 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -248,6 +254,8 @@ reading, palettes with failures and deterministic repacking. Stages 5–8
 add packed rows, sample precision, Adam7 and live input. Stages 9–12 add
 compression, Build Mill, exact palettes and cropping.
 Stage 13 adds live crops, a byte-rounded origin mutant and a generic draft writer.
+Stage 14 checks [typed row sinks](sink.vva) across all filters.
+Live gray-alpha keeps both channels.
 The native harness builds once per source and thread width in each run.
 Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels

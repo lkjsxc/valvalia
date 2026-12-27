@@ -3,7 +3,7 @@
 use crate::passes::Plan;
 use crate::region::Rect;
 use crate::error::{fail, Error};
-use crate::scanlines;
+use crate::sink;
 
 const WINDOW: usize = 32768;
 
@@ -37,31 +37,14 @@ impl Output {
         let layout = pass.layout;
         let width = layout.row;
         let previous = if line == 0 { &self.previous[..0] } else { &self.previous[..width] };
-        let current = &mut self.current[..width];
-        scanlines::restore_row(self.row[0], layout.stride, &self.row[1..width+1],
-                               previous, current);
-        let y = pass.y + pass.dy * line;
-        let area = &self.area;
-        if y >= area.y && y < area.y + area.height {
-            let start = (y - area.y) * area.width;
-            for i in 0..layout.width {
-                let x = pass.x + i * pass.dx;
-                if x >= area.x && x < area.x + area.width {
-                    let dest = (start + x - area.x) * layout.stride;
-                    if layout.depth < 8 {
-                        let bit = i * layout.depth;
-                        let shift = 8 - layout.depth - bit % 8;
-                        let mask = (1u8 << layout.depth) - 1;
-                        self.pixels[dest] = ((current[bit / 8] >> shift) & mask) * (255 / mask);
-                    } else {
-                        let from = i * layout.stride;
-                        self.pixels[dest..dest+layout.stride]
-                            .copy_from_slice(&current[from..from+layout.stride]);
-                    }
-                }
-            }
+        let rows = sink::Rows { previous, current: &mut self.current[..width] };
+        let filtered = &self.row[..width+1];
+        if layout.depth == 16 {
+            sink::deliver(&sink::Words {}, pass, line, filtered, rows, &self.area, &mut self.pixels);
+        } else {
+            sink::deliver(&sink::Bytes {}, pass, line, filtered, rows, &self.area, &mut self.pixels);
         }
-        self.previous[..width].copy_from_slice(current);
+        self.previous[..width].copy_from_slice(&self.current[..width]);
         if line + 1 == layout.height {
             self.pass += 1;
         }

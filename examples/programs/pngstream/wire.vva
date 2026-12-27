@@ -130,7 +130,7 @@ impl<'a> Cursor<'a> {
         self.order.kind = header[9];
         let width = fields::be32(&header, 0) as usize;
         let height = fields::be32(&header, 4) as usize;
-        if header[9] != 0 && header[9] != 2 && header[9] != 6 {
+        if header[9] != 0 && header[9] != 2 && header[9] != 4 && header[9] != 6 {
             return Err(fail("ihdr.color", 25));
         }
         if header[10] != 0 {
@@ -151,7 +151,7 @@ impl<'a> Cursor<'a> {
             if self.group == crate::order::ALPHA {
                 return Err(fail("stream.key", self.chunk));
             }
-            if self.group == crate::order::PALETTE && layout.kind == 0 {
+            if self.group == crate::order::PALETTE && (layout.kind == 0 || layout.kind == 4) {
                 return Err(fail("plte.color", self.chunk));
             }
             self.skip()?;

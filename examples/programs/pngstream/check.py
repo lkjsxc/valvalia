@@ -1125,6 +1125,10 @@ def regions(run):
         assert read(png) == raw
         want = b"".join(raw[y*w-9:y*w] for y in range(2, 10))
         assert read(png, "crop", w-9, 1, 9, 8) == want
+        if w == 129:
+            fixture = (HERE/"fixtures/wide.png").read_bytes()
+            assert Image.open(io.BytesIO(fixture)).convert("L").tobytes() == raw
+            assert read(fixture, "crop", 120, 1, 9, 8) == (HERE/"fixtures/right.gray").read_bytes() == want
         yield f"Adam7 gray crop through last row {w=} {depth=}"
     read(png[:-1]+bytes([png[-1]^1]), "crop", 1, 1, 3, 1, error=f"chunk.crc {len(png)-4}")
     yield "late CRC hides complete region"
@@ -1149,7 +1153,7 @@ def region_control(run):
         root = Path(tmp)
         for path in HERE.glob("*.vva"):
             (root / path.name).write_bytes(path.read_bytes())
-        path = root / "window.vva"
+        path = root / "sink.vva"
         text = path.read_text()
         line = "let bit = i * layout.depth;"
         assert text.count(line) == 1
@@ -1194,10 +1198,29 @@ pub fn probe() -> u32 {
         yield "generic writer settles on issuing draft"
 
 
+def typed_rows(run):
+    read = Runner(run.engine, entry="stream.vva")
+    for depth in (8, 16):
+        for color, count in [(0, 1), (2, 3), (4, 2), (6, 4)]:
+            unit = depth//8
+            stride = count * unit
+            channels = [(i*0x2fa3 + i//3 + 0xff80) % (1 << depth) for i in range(35*count)]
+            raw = b"".join(v.to_bytes(unit, "big") for v in channels)
+            png = source(7, 5, color, depth, force(raw, 7*stride, stride, [0, 1, 2, 3, 4]))
+            got = read(png)
+            assert list(v[0] for v in struct.iter_unpack(">H" if unit == 2 else "B", got)) == channels
+            assert read(png, "crop", 2, 1, 3, 4) == b"".join(
+                raw[(y*7+2)*stride:(y*7+5)*stride] for y in range(1, 5))
+            if depth == 8:
+                assert pillow(png, {0:"L", 2:"RGB", 4:"LA", 6:"RGBA"}[color]) == raw
+            yield f"all predictors, adjacent rows {depth=} {color=}"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
-          (regions, 8)]
+          (regions, 8),
+          (typed_rows, 8)]
 
 
 def main():
