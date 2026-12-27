@@ -39,7 +39,7 @@ pub fn acquire(dest: &mut Directory) -> Result<File, Error> {
     Ok(lock)
 }
 
-fn load(dest: &mut Directory, name: &str) -> Result<Vec<u8>, Error> {
+pub fn load(dest: &mut Directory, name: &str) -> Result<Vec<u8>, Error> {
     let mut file = io(dest.open_regular(name), "open-image")?;
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 4096];
@@ -257,4 +257,14 @@ pub fn recover(dest: &mut Directory) -> Result<Vec<u8>, Error> {
     io(dest.sync(), "recovery-uncertain")?;
     drop(lock);
     Ok(format!("current {}\n", image.catalog.generation).into_bytes())
+}
+
+// The caller owns the lock and has verified the exact parent.
+pub fn install(dest: &mut Directory, number: usize, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let pending = Pending::new(number);
+    if let Err(e) = stage(dest, &pending, bytes) {
+        pending.cancel();
+        return Err(e);
+    }
+    pending.publish(dest)
 }

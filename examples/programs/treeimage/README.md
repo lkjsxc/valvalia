@@ -483,6 +483,19 @@ Image path. Export requires a split at a component boundary. Link targets
 still have only 100 bytes. The checker compares Python tarfile and the
 host `tar -tf -` listing, without extracting files to host paths.
 
+## Resuming a revision transfer
+
+Start with the exact base in dest. Grant a stable source with the
+`runs` file. `fetch N` checks the full delta and advances a private
+prefix by up to N bytes. Partial replies report saved and total lengths.
+Reserve transfer.pos and transfer.next. Each step revalidates the source,
+checks the previous prefix and rewrites the cumulative prefix under the
+writer lock. The budget bounds new progress only. This is an offline
+restart protocol with full-source reads, not a network bandwidth limit.
+After completion use the normal lost-reply recovery procedure. `fetch reset`
+discards progress. The checker uses the pinned peer exports for three-
+and four-revision compacted images and resumes after a killed receiver.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -490,10 +503,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 22.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 23.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 22
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 23
 done
 ```

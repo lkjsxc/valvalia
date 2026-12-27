@@ -1,3 +1,4 @@
+mod transfer;
 mod audit;
 mod retain;
 mod delta;
@@ -76,6 +77,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         revision::history(source, &mut catalog, &mut store, count)?;
         publish::save(dest, &catalog, &store)?;
         return Ok(format!("ok {count}\n").into_bytes());
+    }
+    if words[0] == "fetch" && words.len() == 2 {
+        return transfer::fetch(source, dest, words[1]);
     }
     if words[0] == "recover" && words.len() == 1 {
         return update::recover(dest);
