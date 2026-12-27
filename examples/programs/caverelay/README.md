@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 47` with `--stage N`. Each stage includes the three frozen
+replace `--through 48` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 47
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 48
 done
 ```
 
@@ -746,3 +746,8 @@ over the thirty rows. It measures decode, replay, slot lookup and ranking
 in nanoseconds within one process. All four batches must print every
 expected answer. The first warms up. The other three give the median.
 Validation and printing follow the last clock read.
+
+Stage 48 [clones four cells](fixtures/clone.vva) 1200 times per batch
+with clock and out. Removing the vector constructor makes a fixed array.
+Both versions must give the same sum and final cells in every batch.
+The clock includes clone, update, accumulation and replacement.

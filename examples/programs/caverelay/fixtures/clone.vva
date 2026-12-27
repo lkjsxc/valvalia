@@ -1,0 +1,17 @@
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    for batch in 0..4 {
+        let mut cells = vec![1u8, 0u8, 0u8, 0u8];
+        let mut total = 0usize;
+        let start = clock.nanoseconds().unwrap();
+        for i in 0..1200 {
+            let mut next = cells.clone();
+            let j = i % 4;
+            next[j] = 1u8 - next[j];
+            total += next[j] as usize;
+            cells = next;
+        }
+        let ns = clock.nanoseconds().unwrap() - start;
+        out.write(format!("{} {} {} {} {} {} {}\n", batch, ns, total,
+                           cells[0], cells[1], cells[2], cells[3]).as_bytes());
+    }
+}

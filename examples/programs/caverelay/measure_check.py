@@ -94,3 +94,22 @@ def phase_run(here, root, compiler, emit, engine, timeout, rows):
 def phases(here, target, compiler, emit, engine, timeout, invoke):
     with TemporaryDirectory(dir=target) as tmp:
         phase_run(here, Path(tmp), compiler, emit, engine, timeout, attempts(10))
+
+
+def reduction(here, target, compiler, emit, engine, timeout, invoke):
+    source = (here / "fixtures/clone.vva").read_text()
+    for kind, text in (("vec", source), ("array", source.replace("vec!", ""))):
+        with TemporaryDirectory(dir=target) as tmp:
+            root = Path(tmp)
+            (root / "main.vva").write_text(text)
+            argv = command(root, compiler, emit(root), engine, timeout, ["clock", "out"])
+            output, _, _ = timed(root, argv, b"", timeout)
+            lines = output.splitlines()
+            assert len(lines) == 4
+            samples = []
+            for i, line in enumerate(lines):
+                batch, ns, *answer = map(int, line.split())
+                assert batch == i and answer == [600, 1, 0, 0, 0], line
+                if i:
+                    samples.append(ns)
+            print("clone", engine, kind, "1200 ns", samples, "median", median(samples))
