@@ -109,3 +109,12 @@ impl Store {
         Ok(id)
     }
 }
+
+impl Store {
+    pub fn review(&self) -> crate::answer::Answer {
+        let Some(before) = &self.previous else { return crate::answer::Answer::Error(404u16); };
+        let Some(views) = &self.candidate else { return crate::answer::Answer::Error(404u16); };
+        let staged = &views[views.len() - 1usize];
+        crate::answer::Answer::Json(crate::review::paired(before, &self.current, staged))
+    }
+}

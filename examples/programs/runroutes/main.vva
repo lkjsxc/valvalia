@@ -3,6 +3,7 @@ mod generations;
 mod feed;
 mod replay;
 mod history;
+mod review;
 mod subscription;
 mod changes;
 mod triple;

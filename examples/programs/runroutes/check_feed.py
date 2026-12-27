@@ -263,3 +263,51 @@ def subscriptions(c, engine, ir):
             for names in ("core,core", ",core", "bad.name", "a,b,c,d,e,f,g,h,i", "core,"):
                 c.fetch(port, "/history?after=1&budget=4096&projects="+names, 400)
             c.fetch(port, "/history?after=1&budget=4096&projects=a,b,c,d,e,f,g,h", dict(events=[], cursor=6))
+
+
+def changed(a, b, builds):
+    def paths(i):
+        return {key+"/"+name: data for key, row in builds[i].items() for name, data in row[3].items()}
+    left, right = paths(a), paths(b)
+    out = []
+    for path in sorted(left.keys() | right.keys()):
+        x, y = left.get(path), right.get(path)
+        if x == y:
+            continue
+        first = None
+        if x is None:
+            kind = "added"
+        elif y is None:
+            kind = "removed"
+        else:
+            kind = "modified"
+            first = next((i for i, (l, r) in enumerate(zip(x, y)) if l != r), min(len(x), len(y)))
+        out.append(dict(path=path, change=kind, first=first))
+    return {"from": a, "to": b, "changes": out}
+
+
+def review(c, engine, ir):
+    builds = {n: sample(n) for n in range(1, 4)}
+    for n in builds:
+        builds[n]["r7"][3].update(same=b"", prefix=b"abc"[:n], fixed=b"x")
+        builds[n]["other"] = ("tools", n, "success", {"z": b"", "a": bytes([n])} if n != 2 else {"x": b""})
+    builds[2]["r7"][3]["log"] = b""
+    want = [changed(1, 2, builds), changed(2, 3, builds)]
+    for width in (1, 2):
+        with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+            root = Path(tmp)
+            for n in builds:
+                c.generation(root, n, builds[n])
+            c.publish(root, 1)
+            with c.server(ir, engine, root, publishing=True, width=width) as port:
+                c.publish(root, 2)
+                c.fetch(port, "/refresh", dict(generation=2), "POST")
+                c.fetch(port, "/review", 404)
+                c.publish(root, 3)
+                c.fetch(port, "/prepare", dict(generation=3), "POST")
+                c.fetch(port, "/review", want)
+                c.fetch(port, cache.LOG, b"")
+                c.fetch(port, cache.LOG+"?generation=3", 404)
+                c.fetch(port, "/commit", dict(generation=3), "POST")
+                c.fetch(port, cache.LOG, builds[3]["r7"][3]["log"])
+                c.fetch(port, "/review", 404)

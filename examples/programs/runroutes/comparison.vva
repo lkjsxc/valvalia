@@ -22,7 +22,7 @@ pub struct Comparison<'a> {
     pub differences: Vec<Difference<'a>>,
 }
 
-fn classify(left: &[u8], right: &[u8]) -> Change {
+pub fn classify(left: &[u8], right: &[u8]) -> Change {
     let mut offset = 0usize;
     while offset < left.len() && offset < right.len() {
         if left[offset] != right[offset] {

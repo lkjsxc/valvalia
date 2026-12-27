@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 16 for snapshots, routing, comparison, publication,
+stage number from 1 to 17 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 16
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 17
 ```
 
 ## Snapshot
@@ -333,3 +333,14 @@ contains whole matching builds. The cursor advances through skipped
 builds, even with no deliveries. To reconsider them after changing a
 filter, replay from the earlier cursor. A summary restored without
 project membership causes a filtered request spanning it to return 404.
+
+## Staged comparisons
+
+With a previous view and a prepared candidate, GET or HEAD `/review`
+compares previous to current, then current to the selected candidate.
+Otherwise return 404. This intentionally exposes staged path metadata
+to local readers before commit. Each comparison lists changed
+`ID/basename` paths in byte order with addition, removal or modification
+and the first differing byte for modifications. Empty files participate.
+The two [independent calls](review.vva) share immutable inputs and
+return owned strings in source order. No worker messaging is required.

@@ -1034,12 +1034,14 @@ def run(engine, stage):
         check_feed.pages(c, engine, ir)
     if stage >= 16:
         check_feed.subscriptions(c, engine, ir)
+    if stage >= 17:
+        check_feed.review(c, engine, ir)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 17))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 18))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)
