@@ -660,3 +660,8 @@ git archive and checks the staged selection module against that commit.
 The [adapter](probes/proposals.vva) preserves priority within equal
 starts. A winning insertion occupies its start. The independent model
 checks every winner and skipped item for proposals and point marks.
+
+Checkpoint 47 keeps a borrowed iterator over the winners between
+batch reads. A failed read consumes the offending row. The next row
+remains available. A separate compile check changes only the required
+associated span type.

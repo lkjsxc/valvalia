@@ -48,3 +48,17 @@ def selection(suite, tree):
                 for tag, group in zip("WS", decide(items)) for i, a, b in group]
     assert actual.splitlines() == expected, actual
     print("checked", len(expected), "ordered decisions from", PIN)
+
+
+def pages(suite, tree):
+    root = stage(suite.root, "paged", "pages")
+    invoke("run", emit(root), "--engine", suite.engine)
+    path = root/"pages.vva"
+    path.write_text(path.read_text().replace("Span = Range", "Span = Other") + """
+pub struct Other {}
+impl Bounds for Other {
+    fn begin(&self) -> usize { 0 }
+    fn end(&self) -> usize { 0 }
+}
+""")
+    refuse(root/"main.vva", "pages.vva:4:33: E_TRAIT", "associated-type equality binding does not match")
