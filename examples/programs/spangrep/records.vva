@@ -1,0 +1,89 @@
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::graph::{self, Machine};
+use crate::stride::{self, Event};
+use crate::windows::{self, Block, Flat, Provider, View};
+use crate::winners::Range;
+
+fn describe<P: Provider>(block: &P, r: Range, out: &mut Stdout) {
+    let capture = windows::fragments(block.window(), r.start, r.end);
+    let (start, end, left, right) = windows::context(block, r.start, r.end);
+    let around = windows::fragments(block.window(), left, right);
+    out.write(format!("R:{}:{}:{}:{}:{}:", r.id, start, end, end - start, right - left).as_bytes());
+    for part in &capture {
+        out.write(*part);
+    }
+    for part in &around {
+        out.write(*part);
+    }
+    out.write(b"\n");
+}
+
+fn scan<P: Provider>(block: &P, machine: &Machine, out: &mut Stdout) -> Result<(), Fault> {
+    let mut runner = stride::begin(machine);
+    let mut left = 1000000;
+    loop {
+        match runner.advance(machine, block.window(), &mut left) {
+            Event::Done => return Ok(()),
+            Event::Pause => return Err(fault("work", block.offset() + runner.pos)),
+            Event::Hit(a, b) => {
+                describe(block, Range { id: 0, start: a, end: b }, out);
+                for r in crate::history::ranges(machine, block.window(), a, b) {
+                    describe(block, r, out);
+                }
+            }
+        }
+    }
+}
+
+pub fn search<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, extended: bool, nul: bool,
+) -> Result<(), Fault> {
+    let width = crate::wire::number(src)?;
+    if width > 16384 {
+        return Err(fault("chunk", width));
+    }
+    let limit = if extended { crate::wire::number(src)? } else { crate::lines::MAX_LINE };
+    if limit > 262144 {
+        return Err(fault("record-limit", limit));
+    }
+    let machine = graph::build_machine(&cursor::pattern(src)?, true)?;
+    let held = crate::snapshot::hold(root, &crate::paths::all())?;
+    for file in &held.files {
+        if nul {
+            out.write(b"F:");
+            out.write(&file.name);
+            out.write(&[0u8]);
+        } else {
+            crate::header(out, file);
+        }
+        let delimiter = if nul { 0u8 } else { 10u8 };
+        let bytes = &file.bytes;
+        let mut base = 0;
+        while base < bytes.len() {
+            let mut end = base;
+            while end < bytes.len() && bytes[end] != delimiter {
+                if end - base == limit {
+                    return Err(fault("line", end));
+                }
+                if bytes[end] > 127 {
+                    return Err(fault("ascii", end));
+                }
+                end += 1;
+            }
+            if extended {
+                out.write(format!("L:{}:{}\n", base, end).as_bytes());
+            }
+            let text = &bytes[base..end];
+            if width == 0 {
+                let data = Flat { bytes: text };
+                scan(&Block { data, base }, &machine, out)?;
+            } else {
+                let data = windows::split(text, width);
+                scan(&Block { data, base }, &machine, out)?;
+            }
+            base = end + 1;
+        }
+    }
+    Ok(())
+}

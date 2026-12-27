@@ -10,6 +10,19 @@ mod expand;
 mod piece;
 mod paths;
 mod pages;
+mod ticket;
+mod wire;
+mod stride;
+mod windows;
+mod records;
+mod context;
+mod policies;
+mod pairs;
+mod review;
+mod editor;
+mod reverse;
+mod union_scan;
+mod walk;
 mod bundle;
 mod many;
 mod winners;
@@ -60,6 +73,33 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"union" {
+        return union_scan::run(root, src, out);
+    }
+    if &mode[..] == b"reverse" {
+        return reverse::run(root, src, out);
+    }
+    if &mode[..] == b"review" || &mode[..] == b"accept" || &mode[..] == b"apply" {
+        return review::run(root, src, out, &mode[..] != b"review", &mode[..] == b"apply");
+    }
+    if &mode[..] == b"pairs" || &mode[..] == b"serial" {
+        return pairs::run(root, src, out, &mode[..] == b"pairs");
+    }
+    if &mode[..] == b"policy" {
+        return policies::run(root, src, out);
+    }
+    if &mode[..] == b"context" {
+        return context::run(root, src, out);
+    }
+    if &mode[..] == b"windows" || &mode[..] == b"long" || &mode[..] == b"nul" {
+        return records::search(root, src, out, &mode[..] != b"windows", &mode[..] == b"nul");
+    }
+    if &mode[..] == b"walk" {
+        return walk::session(root, src, out);
+    }
+    if &mode[..] == b"ticket" {
+        return ticket::resume(root, src, out);
+    }
     if &mode[..] == b"piece" {
         return piece::send(root, src, out);
     }

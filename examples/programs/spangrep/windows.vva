@@ -1,0 +1,79 @@
+// A part always extends to the next segment boundary. Callers request
+// one only for an in-range position and clip the last part themselves.
+pub trait View {
+    #[authority()]
+    fn len(&self) -> usize;
+    #[authority()]
+    fn part(&self, at: usize) -> &[u8];
+    #[authority()]
+    fn seam(&self, at: usize) -> bool;
+}
+
+pub struct Flat<'a> {
+    pub bytes: &'a [u8],
+}
+
+impl<'a> View for Flat<'a> {
+    fn len(&self) -> usize { self.bytes.len() }
+    fn part(&self, at: usize) -> &[u8] { &self.bytes[at..] }
+    fn seam(&self, at: usize) -> bool { false }
+}
+
+pub struct Segments<'a> {
+    parts: Vec<&'a [u8]>,
+    width: usize,
+    size: usize,
+}
+
+pub fn split<'a>(bytes: &'a [u8], width: usize) -> Segments<'a> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    while start < bytes.len() {
+        let end = (start + width).min(bytes.len());
+        parts.push(&bytes[start..end]);
+        start = end;
+    }
+    Segments { parts, width, size: bytes.len() }
+}
+
+impl<'a> View for Segments<'a> {
+    fn len(&self) -> usize { self.size }
+    fn part(&self, at: usize) -> &[u8] { &self.parts[at / self.width][at % self.width..] }
+    fn seam(&self, at: usize) -> bool { at > 0 && at % self.width == 0 }
+}
+
+pub trait Provider {
+    type Window: View;
+    fn window(&self) -> &Self::Window;
+    fn offset(&self) -> usize;
+}
+
+pub struct Block<T> {
+    pub data: T,
+    pub base: usize,
+}
+
+impl<T: View> Provider for Block<T> {
+    type Window = T;
+    fn window(&self) -> &T { &self.data }
+    fn offset(&self) -> usize { self.base }
+}
+
+pub fn fragments<'a, W: View>(view: &'a W, start: usize, end: usize) -> Vec<&'a [u8]> {
+    let mut parts = Vec::new();
+    let mut at = start;
+    while at < end {
+        let part = view.part(at);
+        let n = (end - at).min(part.len());
+        parts.push(&part[..n]);
+        at += n;
+    }
+    parts
+}
+
+// Report the absolute span plus one byte of context on either side
+// when available, clipped to the record.
+pub fn context<P: Provider>(block: &P, a: usize, b: usize) -> (usize, usize, usize, usize) {
+    let base = block.offset();
+    (base + a, base + b, a.saturating_sub(1), (b + 1).min(block.window().len()))
+}

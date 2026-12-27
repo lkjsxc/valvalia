@@ -114,3 +114,13 @@ impl Filter {
         false
     }
 }
+
+// Rule policies outlive their input cursor. Only the parsed globs
+// move into the callable, never the capability that supplied them.
+pub struct Policy {
+    pub allows: Box<dyn Fn(&[u8]) -> bool>,
+}
+
+pub fn policy(filter: Filter) -> Policy {
+    Policy { allows: Box::new(move |path| filter.accepts(path)) }
+}

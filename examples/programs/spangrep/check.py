@@ -25,7 +25,7 @@ def invoke(args, data=b"", codes=(0,)):
 
 def emit(source, name, entry="main.vva"):
     digest = hashlib.sha256(Path(COMPILER).read_bytes())
-    digest.update(entry.encode())
+    digest.update(os.fsencode((source / entry).resolve()))
     for path in sorted(source.glob("*.vva")):
         digest.update(path.name.encode())
         digest.update(hashlib.sha256(path.read_bytes()).digest())
@@ -625,10 +625,15 @@ PEER = "f80a831ffd84ffffd2f04de14cd9644b58bacb57"
 
 def editor():
     source = "examples/programs/piecetext"
-    with tempfile.TemporaryDirectory(dir=BUILD) as work:
-        archive = invoke(["git", "archive", PEER, source, "LICENSE", "NOTICE"]).stdout
-        invoke(["tar", "-xf", "-", "-C", work], archive)
-        return emit(Path(work) / source, "piece")
+    # Keep the entry path fixed across engines, but repopulate from the
+    # pinned object each time and bind the IR key to the extracted bytes.
+    work = BUILD / ("peer-" + PEER)
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    archive = invoke(["git", "archive", PEER, source, "LICENSE", "NOTICE"]).stdout
+    invoke(["tar", "-xf", "-", "-C", work], archive)
+    return emit(work / source, "piece")
 
 
 def xhex(data):
@@ -844,10 +849,523 @@ def bundle_check(ir, peer, engine, case):
                          saved, changed, Path(path).name)
 
 
+def blob(data):
+    return b"%d\n" % len(data) + data
+
+
+def spec_for(rules, include=(), exclude=(), chunk=2):
+    return (filter_header(include, exclude).split(b"\n", 1)[1]
+            + pattern_file(rules, chunk=chunk).split(b"\n", 1)[1])
+
+
+def identity(spec, files):
+    return blob(spec) + b"".join(blob(k.encode()) + blob(v) for k, v in sorted(files.items()))
+
+
+def tickets(ir, engine):
+    files = {"a\n": b"ab\x00", "x/y": b"ac\n", "z": b"abc"}
+    spec = spec_for(TIE)
+
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, files)
+
+        def page(token, config=spec):
+            return forest(ir, engine, root, b"ticket\n2\n" + blob(config) + blob(token))
+
+        token = b""
+        for start in (0, 2, 3):
+            result = page(token)
+            index = min(start + 2, 3)
+            expected = b"SG1\n%d\n" % index + identity(spec, files)
+            rows = by_page(files, TIE, start, 2)
+            compare("ticket", result, rows + b"K:" + blob(expected))
+            token = result[-len(expected):]
+            if start == 0:
+                saved = token
+        for path in files:
+            (root / path).write_bytes(b"x" * len(files[path]))
+            compare("changed bytes", page(saved), b"E:stale:2\n")
+            populate(root, files)
+        compare("changed rule", page(saved, spec.replace(b"X", b"Q")), b"E:stale:2\n")
+        compare("truncated", page(saved[:-1]), b"E:stale:2\n")
+        (root / "z").rename(root / "w")
+        compare("renamed", page(saved), b"E:stale:2\n")
+
+
+def walk_answer(files, pattern):
+    answer = []
+    for name, data in sorted(files.items()):
+        answer.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        for line, a, b, hit in grep(pattern, data)[0]:
+            answer.append(b"M:%d:%d:%d\n" % (line, a, b))
+            for i, span in enumerate(capture_answer(pattern, hit), 1):
+                if span is not None:
+                    answer.append(b"G:%d:%d:%d\n" % (i, a + span[0], a + span[1]))
+    return b"".join(answer)
+
+
+def slices_of_work(ir, engine):
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        run = lambda data: forest(ir, engine, root, data)
+        files = {"a": b"a"*48 + b"\naaaab abaab", "z": b"b\naaaab"}
+        populate(root, files)
+        for pattern in (b"a+b", b"((a|aa)*)(a?)", b"((aa|a)*)(a?)"):
+            if pattern != b"a+b":
+                files["a"] = b"aaaaaaaa\naaaab abaab"
+                populate(root, files)
+            request = b"walk\n" + pattern + b"\n"
+            full = run(request + b"99999\n")
+            rows, count = full.rsplit(b"D:", 1)
+            compare("nonempty capture order", rows, walk_answer(files, pattern))
+            if pattern == b"a+b":
+                # 48 + ... + 2 probes on the first line alone.
+                assert int(count) > sum(range(2, 49))
+            for budget in ((7, 41) if pattern == b"a+b" else (1, 7)):
+                data = request + (b"%d\n" % budget) * (int(count)//budget + 1)
+                parts = run(data).splitlines(keepends=True)
+                stops = [row for row in parts if row.startswith(b"P:")]
+                assert stops[0] == b"P:0:1:0:%d:%d\n" % (budget, budget)
+                assert [int(x.split(b":")[-1]) for x in stops] == list(range(budget, int(count), budget))
+                compare("resumed", b"".join(x for x in parts if not x.startswith(b"P:")), full)
+        compare("zero allowance", run(b"walk\na\n0\n"), b"E:work:0\n")
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                   "--grant", "out", "--grant", "threads=1", "--grant", f"root={work}"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                proc.stdin.write(b"walk\na+b\n7\n")
+                proc.stdin.flush()
+                expected = b"F:1:a\nP:0:1:0:7:7\n"
+                compare("pause", read_exact(proc.stdout, len(expected)), expected)
+                (root / "z").write_bytes(b"c\naaaab")
+                tail, _ = proc.communicate(b"9999\n", timeout=90)
+                assert proc.returncode == 0
+                compare("late change", tail, b"E:stale:7\n")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+
+def window_row(i, start, end, data, base=0):
+    capture = data[start:end]
+    context = data[max(0, start-1):end+1]
+    return b"R:%d:%d:%d:%d:%d:" % (i, base+start, base+end, len(capture), len(context)) + capture + context + b"\n"
+
+
+def window_checks(ir, engine):
+    source = BUILD / "reset"
+    source.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, source / path.name)
+    runner = source / "stride.vva"
+    good = runner.read_text()
+    step = "let byte = text.part(self.pos)[0];"
+    assert good.count(step) == 1
+    runner.write_text(good.replace(step, """if text.seam(self.pos) {
+                    self.closure.start(m, false, false, &mut self.current);
+                }
+                """ + step))
+    reset = emit(source, "reset", "forest.vva")
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, {"f": b"abc"})
+        header = b"F:1:f\n"
+        expected = header + window_row(0, 0, 3, b"abc")
+        for width in (0, 2, 3):
+            data = b"windows\n%d\nabc\n" % width
+            compare("carry", forest(ir, engine, work, data), expected)
+            wrong = forest(reset, engine, work, data)
+            compare("reset at seam", wrong, header if width == 2 else expected)
+            assert (wrong != expected) == (width == 2)
+        print("abc [0,3) across ab|c, mutant absent, contiguous both [0,3)")
+        row = b".abc!"
+        populate(root, {"f": b"xyz\n" + row})
+        wanted = header + b"".join(window_row(i, a, b, row, 4)
+                                   for i, a, b in [(0, 1, 4), (1, 1, 3), (2, 3, 4)])
+        for width in (0, 1, 2, 4, 16384):
+            data = b"windows\n%d\n(ab)(c)\n" % width
+            compare("borrowed context", forest(ir, engine, root, data), wanted)
+        compare("chunk limit", forest(ir, engine, root, b"windows\n16385\n"), b"E:chunk:16385\n")
+
+
+def merged_context(ir, engine):
+    files = {"a": b"X\n1\n2\nX\n4\n5\n6\nX\nX\n9\n10\n11\n12\nX",
+             "b": b"X\n\nX\n\n\x00\n", "empty": b"", "z/one": b"none"}
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        for before, after, pattern in [(1, 1, b"X"), (2, 0, b"^X"), (0, 3, b"X"),
+                                       (0, 0, b"X"), (1024, 1, b"^$"), (1, 2, b".*")]:
+            rows = []
+            for path, data in sorted(files.items()):
+                rows.append(b"F:%d:%s\n" % (len(path), path.encode()))
+                rows.append(invoke(["grep", "-aEn", "-B", str(before), "-A", str(after),
+                                    "-e", pattern], data, (0, 1)).stdout)
+            request = b"context\n%d\n%d\n%s\n" % (before, after, pattern)
+            compare("line context", forest(ir, engine, work, request), b"".join(rows))
+        compare("context bound", forest(ir, engine, work, b"context\n0\n1025\n"), b"E:context:1025\n")
+
+
+def policy_checks(ir, engine):
+    files = {"a/b.log": b"ab", "a/c.log": b"ac\n", "a-": b"a",
+             "other": b"none", "deep/x/b.log": b"ab\n", "b.log": b"ab"}
+    filters = [([b"*.log", b"a-"], [b"a/b.log", b"b.log"]),
+               ([b"a/b.log", b"*/b.log", b"b.log", b"a/c.log"], [b"deep/*"])]
+    enabled = {"a-": [1], "a/b.log": [2], "a/c.log": [1, 2],
+               "b.log": [2], "deep/x/b.log": [1]}
+    request = b"policy\n2\n" + b"".join(filter_header(a, b).split(b"\n", 1)[1] for a, b in filters)
+    request += pattern_file(TIE).split(b"\n", 1)[1]
+    expected = []
+    for key, ids in sorted(enabled.items()):
+        expected.append(b"F:%d:%s\n" % (len(key), key.encode()))
+        for index in ids:
+            expected.append(b"I:%d\n" % index)
+            spans, selected = grep(TIE[index-1][1], files[key])
+            for line in selected:
+                expected.append(b"S:%d\n" % line)
+                for number, a, b, hit in spans:
+                    if number == line:
+                        expected.append(b"M:%d:%d:%d:%d:%s\n" % (line, a, b, len(hit), hit))
+            expected.append(b"C:%d\n" % len(selected))
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        compare("policy", forest(ir, engine, work, request), b"".join(expected))
+        compare("too many", forest(ir, engine, work, b"policy\n17\n"), b"E:policies:17\n")
+        spec = spec_for(TIE, [b"*"])
+        token = b"SG1\n1\n" + identity(spec, files)
+        result = forest(ir, engine, work, b"ticket\n1\n" + blob(spec) + blob(b""))
+        assert result.endswith(b"K:" + blob(token))
+        for changed in (spec_for(TIE), spec_for(TIE, [b"*.log"])):
+            data = b"ticket\n1\n" + blob(changed) + blob(token)
+            compare("policy identity", forest(ir, engine, work, data), b"E:stale:1\n")
+
+
+def paired_answer(files, rules):
+    out = []
+    for name, data in sorted(files.items()):
+        out.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        hits = [(a, b, i, hit) for i, (_, pattern, _) in enumerate(rules, 1)
+                for _, a, b, hit in grep(pattern, data)[0]]
+        for a, b, i, _ in merge(hits):
+            out.append(b"W:%d:%d:%d\n" % (i, a, b))
+        script, _, _ = piece_answer(data, rules, Path(name).name)
+        out.append(b"B:" + blob(script))
+    return b"".join(out)
+
+
+def file_pairs(ir, engine):
+    files = {"a/x": b"ac ab ab", "a-": b"a:23 ab\n", "z": b"no"}
+    rules = TIE + [(b"key", b"([a-z]+):([0-9]+)", rb"\2<\1>")]
+    only = [(b"one", b"a", b"long")]
+    boundary = {"a": b"a", "b": b"a\n" + b"x"*20 + b"a"}
+    for inputs, patterns, work, wanted in [
+            (files, rules, 4096, paired_answer(files, rules)),
+            (boundary, only, 22, paired_answer(boundary, only)),
+            (boundary, only, 21, b"E:work-file:2\n"),
+            (boundary, only, 0, b"E:work-file:1\n")]:
+        with tempfile.TemporaryDirectory(dir=BUILD) as root:
+            populate(Path(root), inputs)
+            request = b"%d\n" % work + spec_for(patterns)
+            for mode, width in [(b"serial", 1), (b"pairs", 1), (b"pairs", 2)]:
+                actual = forest(ir, engine, root, mode + b"\n" + request, width)
+                compare((mode, width, work), actual, wanted)
+
+
+def long_records(ir, engine):
+    with tempfile.TemporaryDirectory(dir=BUILD) as root:
+        files = Path(root)
+        header = b"F:1:f\n"
+        for size, mode, limit, accepted in [(16384, b"windows", 0, True),
+                                            (16385, b"windows", 0, False),
+                                            (16385, b"long", 16385, True),
+                                            (16386, b"long", 16385, False)]:
+            row = b"x"*(size-3) + b"abc"
+            populate(files, {"f": row})
+            request = mode + b"\n1024\n" + (b"%d\n" % limit if limit else b"") + b"(abc)$\n"
+            expected = header
+            if accepted:
+                if limit:
+                    expected += b"L:0:%d\n" % size
+                expected += b"".join(window_row(i, size-3, size, row) for i in (0, 1))
+            else:
+                expected += b"E:line:%d\n" % (limit or 16384)
+            compare("long boundary", forest(ir, engine, root, request), expected)
+        populate(files, {"f": b"ab\n\nabc\n\n"})
+        rows = b"L:0:2\nL:3:3\nL:4:7\n" + window_row(0, 0, 3, b"abc", 4) + b"L:8:8\n"
+        compare("delimiters", forest(ir, engine, root, b"long\n2\n262144\n^abc$\n"), header+rows)
+        compare("limit", forest(ir, engine, root, b"long\n2\n262145\n"), b"E:record-limit:262145\n")
+
+
+def nul_records(ir, engine):
+    samples = {"a\nfile": b"\0ab\nab\0\0a\nab\0tailab", "other": b"ab\0", "empty": b""}
+    expected = []
+    for name, data in sorted(samples.items()):
+        expected.append(b"F:" + name.encode() + b"\0")
+        offset = 0
+        spans = []
+        for record in data.split(b"\0"):
+            if offset == len(data):
+                break
+            expected.append(b"L:%d:%d\n" % (offset, offset + len(record)))
+            pos = 0
+            while (start := record.find(b"ab", pos)) != -1:
+                pos = start + 2
+                expected.append(window_row(0, start, pos, record, offset))
+                spans.append(b"%d:ab\0" % (offset + start))
+            offset += len(record) + 1
+        compare("grep -az", invoke(["grep", "-azbo", "-e", "ab"], data, (0, 1)).stdout, b"".join(spans))
+    with tempfile.TemporaryDirectory(dir=BUILD) as root:
+        populate(Path(root), samples)
+        for width in (0, 2):
+            request = b"nul\n%d\n6\nab\n" % width
+            compare("nul", forest(ir, engine, root, request), b"".join(expected))
+        prefix = b"F:a\nfile\0L:0:0\n"
+        compare("nul bound", forest(ir, engine, root, b"nul\n1\n4\nab\n"), prefix+b"E:line:5\n")
+
+
+def checkpoints(_, engine):
+    ir = emit(HERE, "checkpoint", "checkpoint.vva")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        base = Path(tmp)
+        root, config, state = [base / name for name in ("root", "config", "state")]
+        for path in (root, config, state):
+            path.mkdir()
+        files = {"a": b"ab\nba\n", "b": b"a"}
+        populate(root, files)
+        spec = b"a\n"
+        populate(config, {"pattern": spec})
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out",
+                   "--grant", f"root={root}", "--grant", f"state={state}", "--grant", f"config={config}"]
+
+        def run(generation, count=1):
+            return invoke(command, b"%d\n%d\n0\n" % (generation, count)).stdout
+
+        key = identity(spec, files)
+        messages = [b"M:0:0:1\n", b"M:0:4:5\n", b"M:1:0:1\n"]
+        positions = [(0, 3, 2), (1, 0, 4), (2, 0, 5)]
+
+        def image(n):
+            file, offset, work = positions[n-1]
+            return (b"SG2\n%d\n%d\n%d\n0\n%d\n" % (n, file, offset, work)
+                    + blob(key) + blob(messages[n-1]))
+
+        def reply(n):
+            return b"C:%d:%d:%d:%d\n" % ((n,) + positions[n-1]) + messages[n-1]
+
+        live = state / "scan"
+        compare("first checkpoint", run(0), reply(1))
+        compare("exact state", live.read_bytes(), image(1))
+        for path, original in [(root / "a", files["a"]), (config / "pattern", spec)]:
+            (base / "changed").write_bytes(b"b" + original[1:])
+            (base / "changed").replace(path)
+            compare("stale input", run(1), b"E:stale:1\n")
+            compare("unchanged checkpoint", live.read_bytes(), image(1))
+            path.write_bytes(original)
+        compare("stale writer", run(0), b"E:generation:1\n")
+        compare("next file", run(1), reply(2))
+        compare("last unterminated", run(2), reply(3))
+        compare("eof", run(3), b"C:3:2:0:5\n")
+
+        phases = [b"locked\n", b"written\n", b"synced\n", b"renamed\n", b"committed\n"]
+        for stop in range(len(phases)):
+            live.write_bytes(image(1))
+            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                try:
+                    proc.stdin.write(b"1\n1\n1\n")
+                    for index, phase in enumerate(phases[:stop+1]):
+                        proc.stdin.flush()
+                        compare("barrier", read_exact(proc.stdout, len(phase)), phase)
+                        if index == 0 and stop == 0:
+                            compare("second writer", run(1), b"E:busy:0\n")
+                        if index < stop:
+                            proc.stdin.write(b"go\n")
+                    if stop in (1, 2):
+                        compare("pending image", (state / "pending").read_bytes(), image(2))
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait(timeout=30)
+            visible = 1 if stop < 3 else 2
+            compare("restart image", live.read_bytes(), image(visible))
+            compare("restart reply", run(visible, 0), reply(visible))
+            compare("resume", run(visible), reply(visible+1))
+
+            # Independent loss model starts from a durable old image.
+            # Unsynced pending data and its directory entry disappear.
+            # Between rename and directory sync consider both names durable in turn.
+            recovered = [1] if stop < 3 else ([1, 2] if stop == 3 else [2])
+            for version in recovered:
+                (state / "pending").unlink(missing_ok=True)
+                live.write_bytes(image(version))
+                compare("loss model", run(version), reply(version+1))
+                compare("loss model state", live.read_bytes(), image(version+1))
+
+
+def review_fields(spec, versions):
+    return blob(spec) + b"%d\n" % len(versions) + b"".join(b"%d\n" % v for v in versions)
+
+
+def review_bytes(files, rules, spec, versions):
+    result = b"SG3\n" + blob(identity(spec, files)) + b"%d\n" % len(files)
+    for version, (name, data) in zip(versions, sorted(files.items()), strict=True):
+        hits = [(a, b, i, hit) for i, (_, pattern, _) in enumerate(rules, 1)
+                for _, a, b, hit in grep(pattern, data)[0]]
+        edits = list(merge(hits))
+        result += blob(name.encode()) + b"%d\n%d\n" % (version, len(edits))
+        frozen = bytearray(data)
+        changes = []
+        for a, b, i, hit in edits:
+            assert data[a:b] == hit
+            _, pattern, template = rules[i-1]
+            text = expand(template, hit, capture_answer(pattern, hit))
+            result += b"%d\n%d\n%d\n" % (i, a, b) + blob(hit) + blob(text)
+            changes.append((a, b, text))
+        for a, b, text in reversed(changes):
+            frozen[a:b] = text
+        compare("reverse splice", frozen, piece_answer(data, rules, Path(name).name)[1])
+    return result
+
+
+def reviews(ir, engine):
+    files = {"a": b"ab\n", "dir/b": b"log:45 ab\nfoo:0", "z": b""}
+    rules = TIE + [(b"key", b"([a-z]+):([0-9]+)", rb"\2<\1>")]
+    versions = [0, 42, 7]
+    spec = spec_for(rules)
+    fields = review_fields(spec, versions)
+    expected = review_bytes(files, rules, spec, versions)
+    with tempfile.TemporaryDirectory(dir=BUILD) as root:
+        populate(Path(root), files)
+        run = lambda data: forest(ir, engine, root, data, 2)
+        result = run(b"review\n" + fields)
+        compare("review", result, b"V:" + blob(expected))
+        supplied = result[2:]
+        accept = b"accept\n" + fields
+        compare("all accepted", run(accept + supplied), b"H\n" + paired_answer(files, rules))
+        for changed in [supplied[:-1] + b"1", blob(expected.replace(b"45<log>", b"54<log>"))]:
+            compare("altered plan", run(accept + changed), b"H\nE:plan-mismatch:0\n")
+        compare("stale revision", run(b"accept\n" + review_fields(spec, [0, 43, 7]) + supplied),
+                b"H\nE:plan-mismatch:0\n")
+        compare("plan cap", run(accept + b"4194305\n"), b"H\nE:length:4194304\n")
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out",
+                   "--grant", "threads=2", "--grant", f"root={root}"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                proc.stdin.write(accept)
+                proc.stdin.flush()
+                compare("review barrier", read_exact(proc.stdout, 2), b"H\n")
+                changed = Path(root) / "next"
+                changed.write_bytes(files["dir/b"].replace(b"45", b"46"))
+                changed.replace(Path(root) / "dir/b")
+                tail, _ = proc.communicate(supplied, timeout=90)
+                assert proc.returncode == 0
+                compare("no partial scripts", tail, b"E:stale:0\n")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=30)
+
+
+def editor_history(ir, engine):
+    peer = editor()
+    files = {"a/t": b"ab\r\nac\r\nab", "b/t": b"log:45 ab", "no": b"-",
+             "seam": b"\rx\n"}
+    rules = [(b"remove", b"x", b"")] + TIE + [(b"key", b"([a-z]+):([0-9]+)", rb"\2<\1>")]
+    spec = spec_for(rules)
+    versions = [0]*len(files)
+    fields = review_fields(spec, versions)
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, files)
+        run = lambda data: forest(ir, engine, root, data)
+        offer = run(b"review\n" + fields)
+        compare("fresh offer", offer, b"V:" + blob(review_bytes(files, rules, spec, versions)))
+        stale = review_fields(spec, [0, 1, 0, 0])
+        compare("nonzero base", run(b"apply\n"+stale+offer[2:]), b"E:revision:2\n")
+        result = run(b"apply\n"+fields+offer[2:])
+        assert result.startswith(b"H\n")
+        result = result[2:]
+        for name, original in sorted(files.items()):
+            path = root / name
+            script, changed, edited = piece_answer(original, rules, path.name)
+            commands = b"export\n"
+            replies = b"ok %s\n" % xhex(changed)
+            if edited:
+                commands += b"undo\nexport\nredo 1\nexport\n"
+                replies = (b"ok %d\n" % len(changed) + replies + b"ok 0\nok %s\nok 1\n" % xhex(original) + replies)
+            header = b"F:%d:%s\n" % (len(name), name.encode())
+            assert result.startswith(header)
+            result = result[len(header):]
+            while result.startswith(b"W:"):
+                result = result.split(b"\n", 1)[1]
+            size, result = result.split(b"\n", 1)
+            assert size == b"B:%d" % (len(script) + len(commands))
+            n = int(size[2:])
+            actual, result = result[:n], result[n:]
+            compare("peer input", actual, script + commands)
+            with tempfile.TemporaryDirectory(dir=BUILD) as dest:
+                output = invoke([COMPILER, "run", peer, "--engine", engine, "--grant", "input",
+                                 "--grant", "out", "--grant", f"source={path.parent}",
+                                 "--grant", f"dest={dest}"], actual).stdout
+                compare("peer undo and redo", output, replies)
+                compare("unchanged source", path.read_bytes(), original)
+        assert result == b""
+        bad = spec_for([(b"all", b".", b"y")])
+        compare("bisected CRLF", run(b"review\n"+review_fields(bad, versions)), b"E:crlf:3\n")
+
+
+def reverse_pages(ir, engine):
+    files = {"a": b"aaaa\naa", "d/b": b"aaa\naaaab"}
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        def run(index, stop, n, budget, pattern):
+            data = b"reverse\n%d\n%d\n%d\n%d\n%s\n" % (index, stop, n, budget, pattern)
+            return forest(ir, engine, work, data)
+        for pattern in (b"aa", b"a+$", b"aa|a", b"nomatch"):
+            rows = [(i, a, b) for i, path in enumerate(sorted(files))
+                    for _, a, b, _ in grep(pattern, files[path])[0]]
+            for stop, count in [(0, 1024), (2, 3), (6, 2), (9, 1), (9, 4)]:
+                wanted = [r for r in rows if (r[0], r[2]) <= (1, stop)][-count:][::-1]
+                result, steps = run(1, stop, count, 500, pattern).rsplit(b"D:", 1)
+                compare("reverse cursor", result, b"".join(b"M:%d:%d:%d\n" % r for r in wanted))
+                assert 0 <= int(steps) <= 500
+        compare("last work", run(0, 4, 1, 4, b"a"), b"M:0:3:4\nD:4\n")
+        compare("exhaustion", run(0, 4, 1, 3, b"a"), b"E:work:3\n")
+        compare("count", run(1, 0, 1025, 1, b"a"), b"E:count:1025\n")
+        compare("position", run(1, 10, 1, 1, b"a"), b"E:position:10\n")
+
+
+def resumed_union(ir, engine):
+    rules = TIE + [(b"duplicate", b"a.", b""), (b"late", b"b+", b""),
+                   (b"long", b"ab+", b""), (b"nullable", b"a*", b"")]
+    files = {"a": b"abbba\nab\n", "dir/b": b"ab baaabb", "z": b""}
+    expected = []
+    for name, data in sorted(files.items()):
+        expected.append(b"F:%d:%s\n" % (len(name), name.encode()))
+        hits = [(a, -b, i) for i, (_, pattern, _) in enumerate(rules, 1)
+                for _, a, b, _ in grep(pattern, data)[0]]
+        expected.extend(b"M:%d:%d:%d\n" % (i, a, -b) for a, b, i in sorted(hits))
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        request = b"union\n" + spec_for(rules)
+        def run(data):
+            return forest(ir, engine, work, request + data)
+        full = run(b"10000\n")
+        rows, count = full.rsplit(b"D:", 1)
+        compare("ordered union", rows, b"".join(expected))
+        for n in (3, 11, 31):
+            result = run((b"%d\n" % n)*(int(count)//n+1)).splitlines(keepends=True)
+            paused = [line.split(b":") for line in result if line.startswith(b"P:")]
+            assert [int(p[-1]) for p in paused] == list(range(n, int(count), n))
+            assert any(int(p[3]) > 1 for p in paused)
+            compare("exact resumed union", b"".join(r for r in result if not r.startswith(b"P:")), full)
+        compare("late zero", run(b"1\n0\n"), b"F:1:a\nP:0:1:1:0:1:1\nE:work:0\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 27))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -879,10 +1397,42 @@ def main():
     extended = list(long_lines()) if args.through >= 6 else []
     if extended:
         total += len(extended) + 4
+    additions = []
+    if args.through >= 14:
+        additions.append(tickets)
+    if args.through >= 15:
+        additions.append(slices_of_work)
+    if args.through >= 16:
+        additions.append(window_checks)
+    if args.through >= 17:
+        additions.append(merged_context)
+    if args.through >= 18:
+        additions.append(policy_checks)
+    if args.through >= 19:
+        additions.append(file_pairs)
+    if args.through >= 20:
+        additions.append(long_records)
+    if args.through >= 21:
+        additions.append(nul_records)
+    if args.through >= 22:
+        additions.append(checkpoints)
+    if args.through >= 23:
+        additions.append(reviews)
+    if args.through >= 24:
+        additions.append(editor_history)
+    if args.through >= 25:
+        additions.append(reverse_pages)
+    if args.through >= 26:
+        additions.append(resumed_union)
+    total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
         if trees:
             directory_ir = emit(HERE, "forest", "forest.vva")
+            for test in additions:
+                test(directory_ir, args.engine)
+                done += 1
+                print(test.__name__, "complete")
             if args.through >= 12:
                 for width in (1, 2):
                     held_pages(directory_ir, args.engine, width)

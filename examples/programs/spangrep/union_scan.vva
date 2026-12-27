@@ -1,0 +1,57 @@
+// A paused rule owns its frontier. Completed streams for the current
+// line stay in memory until the final rule has reached its end.
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::stride::{self, Event};
+use crate::winners::{self, Memory, Range};
+
+pub fn run<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let filter = crate::paths::read(src)?;
+    let plan = crate::rules::read(src, true)?;
+    let held = crate::snapshot::hold(root, &filter)?;
+    let mut left = crate::walk::budget(src)?;
+    let mut work = 0usize;
+    for i in 0..held.files.len() {
+        let file = &held.files[i];
+        let mut input = crate::slices::cursor(&file.bytes);
+        let mut reader = crate::lines::begin();
+        crate::header(out, file);
+        while let Some(line) = reader.read(&mut input)? {
+            let data = crate::windows::Flat { bytes: &line.text };
+            let mut lists = Vec::new();
+            for j in 0..plan.rules.len() {
+                let machine = &plan.rules[j].machine;
+                let mut runner = stride::begin(machine);
+                let mut spans = Vec::new();
+                loop {
+                    let before = left;
+                    let event = runner.advance(machine, &data, &mut left);
+                    work += before - left;
+                    match event {
+                        Event::Done => break,
+                        Event::Hit(a, b) => spans.push(Range {
+                            id: j + 1, start: line.base + a, end: line.base + b,
+                        }),
+                        Event::Pause => {
+                            out.write(format!("P:{}:{}:{}:{}:{}:{}\n",
+                                i, line.number, j + 1, runner.start, runner.pos, work).as_bytes());
+                            left = crate::walk::budget(src)?;
+                            let fresh = crate::snapshot::hold(root, &filter)?;
+                            if !crate::snapshot::same(&held, &fresh) {
+                                return Err(fault("stale", work));
+                            }
+                        }
+                    }
+                }
+                lists.push(Memory { spans });
+            }
+            for hit in winners::ordered(&lists, true) {
+                out.write(format!("M:{}:{}:{}\n", hit.id, hit.start, hit.end).as_bytes());
+            }
+        }
+    }
+    out.write(format!("D:{}\n", work).as_bytes());
+    Ok(())
+}

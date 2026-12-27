@@ -1,0 +1,79 @@
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::wire::number;
+
+struct Row {
+    text: Vec<u8>,
+    selected: bool,
+    index: usize,
+}
+
+struct Band {
+    start: usize,
+    stop: usize,
+}
+
+fn combine(mut bands: Vec<Band>, next: Band) -> Vec<Band> {
+    if let Some(last) = bands.last_mut() {
+        if next.start <= last.stop {
+            last.stop = last.stop.max(next.stop);
+            return bands;
+        }
+    }
+    bands.push(next);
+    bands
+}
+
+// Half-open ranges admit equality at the join. A gap of even one
+// unrequested row preserves a separate group in the grep stream.
+fn groups(rows: &[Row], before: usize, after: usize) -> Vec<Band> {
+    let count = rows.len();
+    let mid = count / 2;
+    let empty: Vec<Band> = Vec::new();
+    rows[..mid].iter().filter(|row| row.selected)
+        .chain(rows[mid..].iter().filter(|row| row.selected))
+        .map(|row| Band {
+            start: row.index.saturating_sub(before),
+            stop: (row.index + after + 1).min(count),
+        })
+        .fold(empty, combine)
+}
+
+pub fn run<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let before = number(src)?;
+    let after = number(src)?;
+    if before.max(after) > 1024 {
+        return Err(fault("context", before.max(after)));
+    }
+    let pattern = cursor::pattern(src)?;
+    let machine = crate::graph::compile(&pattern)?;
+    let held = crate::snapshot::hold(root, &crate::paths::all())?;
+    for file in &held.files {
+        let mut search = crate::matching::begin(&machine, crate::cache::NORMAL);
+        let mut reader = crate::lines::begin();
+        let mut input = crate::slices::cursor(&file.bytes);
+        let mut rows = Vec::new();
+        while let Some(line) = reader.read(&mut input)? {
+            let selected = search.find(&line.text).selected;
+            let index = line.number - 1;
+            rows.push(Row { text: line.text, selected, index });
+        }
+        crate::header(out, file);
+        let mut first = true;
+        for band in groups(&rows, before, after) {
+            if !first {
+                out.write(b"--\n");
+            }
+            first = false;
+            for row in &rows[band.start..band.stop] {
+                let marker = if row.selected { ":" } else { "-" };
+                out.write(format!("{}{}", row.index + 1, marker).as_bytes());
+                out.write(&row.text);
+                out.write(b"\n");
+            }
+        }
+    }
+    Ok(())
+}

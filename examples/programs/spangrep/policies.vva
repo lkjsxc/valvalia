@@ -1,0 +1,39 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::paths;
+use crate::wire::number;
+
+// Report all matching policy IDs, including multiple applicable
+// declarations on one file. Exclusion is local to a declaration.
+pub fn run<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let n = number(src)?;
+    if n == 0 || n > 16 {
+        return Err(fault("policies", n));
+    }
+    let mut selectors = Vec::new();
+    for _ in 0..n {
+        selectors.push(paths::policy(paths::read(src)?));
+    }
+    let plan = crate::rules::read(src, true)?;
+    if plan.rules.len() != n {
+        return Err(fault("policies", plan.rules.len()));
+    }
+    let held = crate::snapshot::hold(root, &paths::all())?;
+    for file in &held.files {
+        let mut first = true;
+        for i in 0..n {
+            if !(selectors[i].allows)(&file.name) {
+                continue;
+            }
+            if first {
+                crate::header(out, file);
+                first = false;
+            }
+            out.write(format!("I:{}\n", i + 1).as_bytes());
+            crate::search(out, file, &plan.rules[i].machine)?;
+        }
+    }
+    Ok(())
+}

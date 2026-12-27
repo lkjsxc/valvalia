@@ -7,7 +7,7 @@ use crate::rules;
 use crate::snapshot::{self, Source};
 use crate::winners::Range;
 
-const DOCUMENT: usize = 65536;
+pub const DOCUMENT: usize = 65536;
 const INSERTED: usize = 131072;
 const SCRIPT: usize = 1048576;
 const HEX: &[u8] = b"0123456789abcdef";
@@ -53,7 +53,7 @@ impl Batch {
         Ok(())
     }
 
-    fn finish(self, file: &Source, name: &[u8]) -> Result<Vec<u8>, Fault> {
+    pub fn finish(self, file: &Source, name: &[u8]) -> Result<Vec<u8>, Fault> {
         if file.bytes.len() - self.removed + self.inserted > DOCUMENT {
             return Err(fault("result", DOCUMENT));
         }
@@ -108,7 +108,11 @@ pub fn prepare(
     if file.bytes.len() > DOCUMENT {
         return Err(fault("bytes", DOCUMENT));
     }
-    let mut pending = Batch { command: Vec::new(), inserted: 0, removed: 0 };
+    let mut pending = empty();
     many::search(many::Delivery::Edit(&mut pending), plan, file)?;
     pending.finish(file, name)
+}
+
+pub fn empty() -> Batch {
+    Batch { command: Vec::new(), inserted: 0, removed: 0 }
 }

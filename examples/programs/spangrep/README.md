@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 13
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 26
 done
 ```
 
@@ -128,8 +128,9 @@ totals over iterators, calls the stored replacement closure, then clears the
 block. The boxed closure captures the owned parsed template. No erased call
 or capability enters a scan.
 
-The Python harness requires GNU grep and the selected compiler. It caches
-emitted valvalia IR under `target/spangrep` by compiler and source digest.
+The Python 3.10+ harness requires GNU grep and the selected compiler. It
+caches emitted valvalia IR under `target/spangrep` by compiler digest,
+absolute entry path and source digest. Run one check at a time.
 For the shared grammar it runs C-locale `grep -aEnbo` and `grep -aEn`
 independently and splices replacements from reported offsets. The
 [pattern list](patterns.txt) is tested against all 31 lines of length
@@ -150,6 +151,19 @@ zero through four over a and b. Each stage includes the previous stages.
 | 11 | Include and exclude precedence |
 | 12 | Held pages and replay at widths 1 and 2 |
 | 13 | Directory export, sibling names and late refusal |
+| 14 | Exact ticket replay and stale sources |
+| 15 | Work slicing and changed-file refusal at a pause |
+| 16 | Borrowed captures, segmented views and the reset mutant |
+| 17 | Joined context against GNU grep |
+| 18 | Per-pattern path policies and changed filters |
+| 19 | Serial and paired file budgets, including late failure |
+| 20 | Configurable record ceiling and captures across the old limit |
+| 21 | NUL framing and GNU grep binary offsets |
+| 22 | Process interruption, checkpoint contention and modeled loss |
+| 23 | Exact plans, expansions and second-file replacement |
+| 24 | Piece Text undo, redo and revision refusal |
+| 25 | Reverse cursors and bounded match retention |
+| 26 | Resumable ordered union against separate searches |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -375,3 +389,206 @@ relative path. Validation covers the entire bundle. Applying the scripts
 still creates an independent transaction per file. Stage 13 feeds the
 framed scripts to the editor after searching at both worker widths and
 checks that a bad last file leaks no earlier script.
+
+## Saved file positions
+
+Run the [ticket fixture](ticket.txt) with the directory entry.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native --grant root="$p/sample" --grant input --grant out --grant threads=1 <"$p/ticket.txt"
+```
+
+Use LF after the mode `ticket` and page size. Then send two blobs. Each
+blob is its decimal length, LF and that many raw bytes. Send the filter
+request without its mode (up to 20000 bytes), then the previous ticket
+(up to 320000 bytes, empty to start). The reply is a page without N or H,
+then K, a colon and a ticket blob. Store only complete tickets privately.
+SG1 tickets contain the next index, declaration blob and alternating path
+and content blobs of the entire filtered snapshot. Replay compares the
+canonical bytes before any page output. A mismatch gives E:stale:index.
+This checks exact content, including earlier files. It assumes a trusted
+ticket store and stable enumeration. Indexes are seekable and unsigned.
+
+## Work slices
+
+Except for checkpoint.vva, the modes below use forest.vva with the same
+grants as the ticket example. Numbers are unsigned decimal with at most
+ten digits. Inputs use LF after each field except raw blob payloads.
+
+The directory mode `walk` reads one capture expression and a positive work
+allowance, each followed by LF. It searches for nonempty spans only. After
+each F header it reports M:line:start:end and participating G:id:start:end
+using absolute offsets. A pause P:file-index:line:start:position:work gives
+the zero-based file index, one-based line, line-relative candidate and
+next byte, and cumulative work. Supply another positive allowance to resume.
+The program reopens and compares the entire tree before continuing.
+E:stale:work ends the session on change. D:work completes the scan.
+
+Each unit is one byte transition of the full active state set. The
+[stride scanner](stride.vva) saves both the set and its best accepting
+end. It never uses the reverse table. The charge excludes initial closures,
+line reads, revalidation and capture replay. It bounds forward transitions,
+not elapsed time. Up to ten decimal digits per allowance.
+
+## Borrowed windows
+
+Send `windows`, segment width and capture pattern as three LF-terminated
+fields to the directory entry. Zero uses one flat view. Widths 1–16384
+split each record into views. Each F header precedes nonempty hits.
+R:id:start:end:length:context-length: is followed by the exact capture,
+its context and LF. Group 0 is the whole hit. Only participating groups
+follow. Context extends one byte each way inside the record. The limit
+is one million forward transitions per record. E:work gives the absolute
+next byte. A record and all its fragments are released together.
+
+## Line context
+
+Directory mode `context` takes three lines after the mode. Supply the
+number of lines before and after (each 0–1024), then the expression.
+Within each F frame, selected lines use a decimal line number and colon,
+neighbors a number and hyphen. Both include the line bytes and LF.
+Separate groups with two hyphens and LF only across a gap. Half-open
+ranges meeting exactly at an endpoint form one group. This mode retains
+all rows of one bounded file at a time, including empty rows.
+
+## Per-pattern paths
+
+Use directory mode `policy`, the number of policies (1–16), one include
+and exclude list pair per policy, then the capture declaration fields
+starting at cache capacity. The counts must agree. Each stored predicate
+owns its parsed globs. A path with at least one enabled expression gets
+one F header, then I:id and tree search records for each enabled ID in
+declaration order. The tree byte quota covers even disabled files here.
+The ticket operation uses one shared filter and binds its original bytes,
+including changes leaving the same selected names.
+
+## File pairs
+
+The directory modes `pairs` and `serial` take a decimal forward transition
+budget per file, then the fields of filter. Both use the work scanner
+without a cache and ordinary LF line chunks. Each sorted path gets an F
+header, W:id:start:end per winning edit, then B, a colon and a script blob.
+No records are published until every script passes the bundle limits.
+E:work-file:index names the first exhausted file, starting at 1. Each
+worker owns its rows and returns them at the join. Only the parent calls
+the format closures. No channel or independently scheduled service
+participates. Widths 1 and 2 exercise scheduling permission only.
+
+## Longer bounded records
+
+Directory mode `long` inserts a record limit (0–262144) between width
+and expression. It emits L:base:end before each record, excluding the
+delimiter. An empty file has no records. Each LF completes one, including
+an empty record, and a final nonempty suffix needs no LF. Both window
+modes now borrow their pieces directly from held file storage. A piece
+starts every width bytes within a record. Metadata uses one slice per
+piece. The first excess byte gives E:line with its absolute offset.
+The windows mode keeps its 16384-byte line ceiling.
+
+## Zero-delimited input
+
+Directory mode `nul` has the same width, length limit and pattern fields
+as long mode. NUL ends a record. LF is ordinary record data. Each path is
+framed as F, a colon, UTF-8 path bytes and a NUL. L and R retain their
+ordinary format. Read the byte counts of both R payloads before consuming
+the final LF. Offsets include all prior separators. ASCII rules still
+apply. Use GNU grep with -az on common expressions to compare hits.
+
+## Durable record checkpoints
+
+Use a private, trusted, local Linux state directory, separate from the
+regular source tree and config directory. All writers must cooperate.
+The [checkpoint entry](checkpoint.vva) reads one expression with a final LF
+from config/pattern and accepts three LF-terminated decimal fields. Supply
+the expected generation (initially 0), a record count (1–262144, or 0 to
+replay the last reply) and barrier flag 0. For example, run from the root.
+
+```sh
+p=examples/programs/spangrep
+mkdir -p target
+work=$(mktemp -d target/span-state.XXXXXX)
+mkdir "$work/config" "$work/state"
+printf 'ab\n' >"$work/config/pattern"
+for generation in 0 1; do
+    printf '%s\n1\n0\n' "$generation" | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/checkpoint.vva" --engine native --grant root="$p/sample" --grant config="$work/config" --grant state="$work/state" --grant input --grant out
+done
+```
+
+C:generation:file-index:offset:work precedes M:file-index:start:end records
+for the committed page. Indices start at zero. The next cursor points to a
+record boundary or file count at EOF. Reaching EOF again leaves generation
+unchanged. A wrong generation reports the current generation. After a lost
+reply request count zero at that generation. Deduplicate by generation.
+The scan keeps exact pattern, paths and bytes with the last reply (1 MiB
+maximum) and cumulative work. A changed snapshot or expression is stale.
+Each LF record may use up to the whole tree byte quota and one million
+transitions. Change to a fresh state directory to start another scan.
+
+Writers hold a nonblocking exclusive advisory lock on writer, discard
+leftover pending, write a private pending file, sync it, atomically rename
+to scan and sync the directory. Never remove writer during use. With atomic
+same-directory rename and reliable file and directory fsync, a process
+restart sees the new generation from rename onward. Loss of unsynced
+directory entries may retain the old generation until directory sync.
+A failed directory sync reports uncertain, requiring inspection and a
+successful sync before relying on durability. Stable source trees and
+trusted state are assumptions. No filesystem-wide transaction is provided.
+For interruption tests flag 1 emits locked, written, synced, renamed and
+committed lines at reached steps and waits for a go line at each. The
+checker kills only its private processes and models unsynced loss separately.
+
+## Multi-file review
+
+Use directory mode `review` followed by a declaration blob as for ticket,
+a file count and one decimal caller revision per selected path in byte
+order. These are caller assertions, independent of file timestamps.
+Numbers end with LF. The reply is V, a colon and a private plan blob.
+The SG3 line precedes a blob holding the declaration blob and every
+selected path and file as alternating blobs. The file count follows,
+then per file a path blob, version and change count. Each change has
+rule ID, absolute start and end, original blob and expansion blob. Limit
+the plan to 4 MiB and each file to one million forward transitions.
+Ordinary paired script limits also apply.
+
+Send the same fields under `accept`. H and LF indicate that the first
+snapshot and plan are ready. Send the review blob alone. Exact comparison
+and a second held read precede all script frames. A plan mismatch,
+changed tree or other rejection yields no script. Successful output
+uses the pairs format. Keep inputs stable after validation. The protocol
+only validates a whole batch for export. Applying separate scripts
+cannot guarantee an atomic multi-file commit.
+
+## Editor round trips
+
+Use `apply` in place of accept for newly opened Piece Text documents.
+Each revision must be zero or E:revision identifies the first incompatible
+file (starting at 1). This mode emits verified scripts for the pinned peer.
+It adds export after the single batch, then undo, export, redo 1 and export.
+Unchanged documents get only export. Script and bundle caps include these
+commands. Feed the B blobs to separate peer invocations as for bundle with
+one source parent and a fresh destination per file. Files must remain equal
+to the accepted snapshot until opened. The scripts do not save to disk.
+
+## Previous matches
+
+Directory mode `reverse` takes five lines. Supply a sorted zero-based file
+index, exclusive byte end, result count (1–1024), work allowance and
+expression. M:file:start:end records come newest first, followed by D:work.
+Search earlier files and the cursor file in forward order with the normal
+line bound. Retain the last requested number of hits ending at or before
+the cursor. A crossing match is omitted and the cursor never becomes an
+artificial end anchor. Use the oldest returned file and start as the next
+cursor. This rescans the prefix and stores only a bounded ring of results.
+Insufficient work returns E:work:allowance without any matches.
+
+## Resumable pattern union
+
+The directory mode `union` takes filter and capture declaration fields,
+then the same positive work allowances as walk. Pauses add a one-based
+pattern ID between line and candidate start. After a complete record the
+program emits every M:id:start:end, including duplicates and overlaps
+between different expressions. Each expression still chooses nonoverlapping
+spans. Sort by start, decreasing end and increasing ID. This mode retains
+up to 16 match streams for one line, revalidates selected files after each
+pause and reports total forward work with D. It emits no edits.

@@ -1,0 +1,67 @@
+// Each charged unit advances one ordered frontier by one byte. No
+// reverse lookahead or cache can change the charge at a pause boundary.
+use crate::graph::Machine;
+use crate::states::{self, Closure, Frontier};
+
+pub enum Event {
+    Hit(usize, usize),
+    Pause,
+    Done,
+}
+
+pub struct Runner {
+    closure: Closure,
+    current: Frontier,
+    next: Frontier,
+    ready: bool,
+    pub start: usize,
+    pub pos: usize,
+    best: Option<usize>,
+}
+
+pub fn begin(machine: &Machine) -> Runner {
+    Runner {
+        closure: states::scratch(machine.facts.states),
+        current: states::empty(),
+        next: states::empty(),
+        ready: false,
+        start: 0,
+        pos: 0,
+        best: None,
+    }
+}
+
+impl Runner {
+    #[authority()]
+    pub fn advance<W: crate::windows::View>(&mut self, m: &Machine, text: &W, left: &mut usize) -> Event {
+        while self.start + m.facts.minimum <= text.len() {
+            if !self.ready {
+                self.pos = self.start;
+                self.best = None;
+                self.closure.start(m, self.pos == 0, self.pos == text.len(), &mut self.current);
+                self.ready = true;
+            }
+            while self.pos < text.len() && !self.current.active.is_empty() {
+                if *left == 0 {
+                    return Event::Pause;
+                }
+                *left -= 1;
+                let byte = text.part(self.pos)[0];
+                self.pos += 1;
+                self.closure.step(m, &self.current, byte, self.pos == text.len(), &mut self.next);
+                if self.next.accepting {
+                    self.best = Some(self.pos);
+                }
+                std::mem::swap(&mut self.current, &mut self.next);
+            }
+            self.ready = false;
+            if let Some(end) = self.best {
+                let start = self.start;
+                self.start = end;
+                return Event::Hit(start, end);
+            }
+            self.start += 1;
+        }
+        Event::Done
+    }
+}

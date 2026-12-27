@@ -1,0 +1,138 @@
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::snapshot::Snapshot;
+use crate::stream::Stream;
+use crate::wire::{self, number};
+
+pub struct Position {
+    pub generation: usize,
+    pub file: usize,
+    pub offset: usize,
+    pub work: usize,
+}
+
+pub struct ImageData {
+    pub position: Position,
+    pub reply: Vec<u8>,
+}
+
+pub fn open_lock(state: &mut Directory) -> Result<File, Fault> {
+    let mut lock = match state.open_append("writer") {
+        Ok(file) => file,
+        Err(_) => return Err(fault("lock", 0)),
+    };
+    match lock.lock_exclusive() {
+        Ok(_) => Ok(lock),
+        Err(11i64) => Err(fault("busy", 0)),
+        Err(_) => Err(fault("lock", 1)),
+    }
+}
+
+pub fn barrier(
+    manual: usize, src: &mut Stream, out: &mut Stdout, name: &[u8],
+) -> Result<(), Fault> {
+    if manual == 1 {
+        out.write(name);
+        if &cursor::field(src, 2)?[..] != b"go" {
+            return Err(fault("barrier", 0));
+        }
+    }
+    Ok(())
+}
+
+fn read(file: &mut File) -> Result<Vec<u8>, Fault> {
+    let mut buf = [0u8; 4096];
+    let mut bytes = Vec::new();
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err(fault("checkpoint", bytes.len())),
+        };
+        if n == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() + n > 1400000 {
+            return Err(fault("checkpoint", 1400000));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+}
+
+pub fn load(state: &mut Directory, key: &[u8], held: &Snapshot) -> Result<ImageData, Fault> {
+    let mut file = match state.open_regular("scan") {
+        Ok(file) => file,
+        Err(2i64) => {
+            let position = Position { generation: 0, file: 0, offset: 0, work: 0 };
+            return Ok(ImageData { position, reply: Vec::new() });
+        }
+        Err(_) => return Err(fault("checkpoint", 0)),
+    };
+    let bytes = read(&mut file)?;
+    let mut src = crate::slices::cursor(&bytes);
+    if &cursor::field(&mut src, 3)?[..] != b"SG2" {
+        return Err(fault("checkpoint", 0));
+    }
+    let generation = number(&mut src)?;
+    let index = number(&mut src)?;
+    let offset = number(&mut src)?;
+    // At most 262144 rows times one million transitions, wider than
+    // the ten-digit request field. Persist millions and remainder.
+    let high = number(&mut src)?;
+    let low = number(&mut src)?;
+    let identity = wire::blob(&mut src, 320000)?;
+    if identity[..] != key[..] {
+        return Err(fault("stale", generation));
+    }
+    let reply = wire::blob(&mut src, 1048576)?;
+    if src.next_byte()?.is_some() || generation > 262144 || index > held.files.len()
+        || high > 262144 || low >= 1000000 {
+        return Err(fault("checkpoint", generation));
+    }
+    if index < held.files.len() {
+        let text = &held.files[index].bytes;
+        if offset > text.len() || (offset != 0 && text[offset - 1] != 10) {
+            return Err(fault("position", offset));
+        }
+    } else if offset != 0 {
+        return Err(fault("position", offset));
+    }
+    let position = Position { generation, file: index, offset, work: high * 1000000 + low };
+    Ok(ImageData { position, reply })
+}
+
+pub fn publish(
+    state: &mut Directory, image: &ImageData, key: &[u8],
+    manual: usize, src: &mut Stream, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let p = &image.position;
+    let header = format!("SG2\n{}\n{}\n{}\n{}\n{}\n",
+        p.generation, p.file, p.offset, p.work / 1000000, p.work % 1000000);
+    let mut bytes = header.as_bytes().to_vec();
+    wire::append(&mut bytes, key);
+    wire::append(&mut bytes, &image.reply);
+    match state.remove("pending") {
+        Ok(_) | Err(2i64) => {}
+        Err(_) => return Err(fault("cleanup", p.generation)),
+    }
+    let mut temp = match state.create_private("pending") {
+        Ok(file) => file,
+        Err(_) => return Err(fault("create", p.generation)),
+    };
+    if temp.write_all(&bytes).is_err() {
+        return Err(fault("write", p.generation));
+    }
+    barrier(manual, src, out, b"written\n")?;
+    if temp.sync().is_err() {
+        return Err(fault("sync", p.generation));
+    }
+    barrier(manual, src, out, b"synced\n")?;
+    if state.rename("pending", "scan").is_err() {
+        return Err(fault("rename", p.generation));
+    }
+    barrier(manual, src, out, b"renamed\n")?;
+    if state.sync().is_err() {
+        return Err(fault("uncertain", p.generation));
+    }
+    barrier(manual, src, out, b"committed\n")?;
+    Ok(())
+}

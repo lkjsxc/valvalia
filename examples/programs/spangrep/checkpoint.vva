@@ -1,0 +1,124 @@
+// Checkpoints commit at whole record boundaries. The last answer stays
+// available to a returning reader even if delivery died after rename.
+mod analysis;
+mod classes;
+mod cursor;
+mod diagnostics;
+mod grammar;
+mod graph;
+mod linker;
+mod named;
+mod paths;
+mod slices;
+mod snapshot;
+mod states;
+mod stream;
+mod stride;
+mod syntax;
+mod windows;
+mod wire;
+mod journal;
+
+use cursor::{self, Cursor};
+use diagnostics::{Fault, fault};
+use journal::Position;
+use snapshot::Snapshot;
+use stride::Event;
+
+fn scan(
+    held: &Snapshot, machine: &graph::Machine, position: &mut Position, mut count: usize,
+) -> Result<Vec<u8>, Fault> {
+    let mut answer = Vec::new();
+    while position.file < held.files.len() {
+        let bytes = &held.files[position.file].bytes;
+        if position.offset == bytes.len() {
+            position.file += 1;
+            position.offset = 0;
+            continue;
+        }
+        if count == 0 {
+            break;
+        }
+        let start = position.offset;
+        let mut end = start;
+        while end < bytes.len() && bytes[end] != 10 {
+            if bytes[end] > 127 {
+                return Err(fault("ascii", end));
+            }
+            end += 1;
+        }
+        let window = windows::Flat { bytes: &bytes[start..end] };
+        let mut runner = stride::begin(machine);
+        let mut left = 1000000;
+        loop {
+            match runner.advance(machine, &window, &mut left) {
+                Event::Hit(a, b) => {
+                    let row = format!("M:{}:{}:{}\n", position.file, start + a, start + b);
+                    if answer.len() + row.len() > 1048576 {
+                        return Err(fault("reply", 1048576));
+                    }
+                    answer.extend_from_slice(row.as_bytes());
+                }
+                Event::Pause => return Err(fault("work", start + runner.pos)),
+                Event::Done => break,
+            }
+        }
+        position.work += 1000000 - left;
+        position.offset = (end + 1).min(bytes.len());
+        count -= 1;
+    }
+    Ok(answer)
+}
+
+fn run(
+    root: &mut ReadDirectory, config: &mut ReadDirectory, state: &mut Directory,
+    src: &mut stream::Stream, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let expected = wire::number(src)?;
+    let count = wire::number(src)?;
+    let manual = wire::number(src)?;
+    if count > 262144 || manual > 1 {
+        return Err(fault("request", 0));
+    }
+    let lock = journal::open_lock(state)?;
+    journal::barrier(manual, src, out, b"locked\n")?;
+    let mut file = match config.open("pattern") {
+        Ok(file) => file,
+        Err(_) => return Err(fault("pattern-file", 0)),
+    };
+    let spec = snapshot::read(&mut file, 257)?;
+    let mut raw = slices::cursor(&spec);
+    let pattern = cursor::pattern(&mut raw)?;
+    if raw.next_byte()?.is_some() {
+        return Err(fault("pattern-file", 1));
+    }
+    let machine = graph::compile(&pattern)?;
+    let held = snapshot::hold(root, &paths::all())?;
+    let key = wire::identity(&spec, &held);
+    let mut current = journal::load(state, &key, &held)?;
+    if expected != current.position.generation {
+        return Err(fault("generation", current.position.generation));
+    }
+    if count > 0 && current.position.file < held.files.len() {
+        current.reply = scan(&held, &machine, &mut current.position, count)?;
+        current.position.generation += 1;
+        journal::publish(state, &current, &key, manual, src, out)?;
+    }
+    let p = &current.position;
+    out.write(format!("C:{}:{}:{}:{}\n", p.generation, p.file, p.offset, p.work).as_bytes());
+    if count == 0 || expected != p.generation {
+        out.write(&current.reply);
+    }
+    drop(lock);
+    Ok(())
+}
+
+pub fn main(
+    mut root: ReadDirectory, mut config: ReadDirectory, mut state: Directory,
+    input: Stdin, mut out: Stdout,
+) {
+    let mut src = stream::open(input);
+    if let Err(error) = run(&mut root, &mut config, &mut state, &mut src, &mut out) {
+        diagnostics::write(&mut out, error);
+    }
+}
