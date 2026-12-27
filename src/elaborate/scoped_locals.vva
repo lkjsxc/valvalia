@@ -15,6 +15,8 @@ pub(super) struct Body {
     pub(super) parameters: Vec<Annotation>,
     pub(super) results: Vec<ResultLeaf>,
     pub(super) calls: BTreeMap<usize, Vec<Requirement>>,
+    /// The jumps of the source, for the order in which their cleanups drop.
+    pub(super) exits: Vec<super::array_drop_order::Exit>,
 }
 impl Body {
     pub(super) fn is_empty(&self) -> bool {
@@ -67,6 +69,7 @@ impl Body {
             calls.insert(at, requirements);
         }
         self.calls = calls;
+        super::array_drop_order::move_exits(&mut self.exits, moved);
     }
     pub(super) fn remap_places(&mut self, remap: &super::closures::CaptureRemap<'_>) -> Result<()> {
         let mut index = 0;

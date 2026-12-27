@@ -113,7 +113,10 @@ valvalia traps without unwinding; the selected failing destructor agrees.
 The source lowering splits definite fixed-array owner drops into checked
 `drop-if` operations: process intact runs and potentially moved slots from
 right to left, preserve increasing index order within each intact run, recur
-into partially moved array children, then retire the owner shell. A conditional
+into partially moved array children, then retire the owner shell. The potentially moved
+slots are those that the function moves anywhere, and all `return`s share one drop, as do the
+breaks and the continues of a loop
+([fixture](../conformance/affine_arrays/rest_order_other_paths.vva)). A conditional
 whole-array scope cleanup can find an absent owner. Elaboration refuses it with
 `E_UNSUPPORTED` when whole and partial moves of that array reach it on
 different paths. In a struct, tuple or box it does so only when one path can
