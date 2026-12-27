@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 28
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 28
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 29
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 29
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 28). Both run three fixed cases first,
+`--stage N` for one stage (1 to 29). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -470,3 +470,10 @@ IDs are scoped to a single journal timeline (one process without store).
 Registration refuses counter exhaustion. Byte access stops at a saturated
 total. IDs grant no authority. The original range and chunk formats
 remain available for clients that already track membership.
+
+`frames NAME FIRST WIDTH` pages the THR1 sequence starting at FIRST
+with width 1..4 and the existing payload cap. Request one past the last
+frame for the empty end page (NEXT zero). Checkpoint 29 exports Build
+Mill at `dc77774c968d35aba175f7cec28a14cb5dccde5a` with LICENSE and NOTICE.
+[Its adapter](mill_pages.vva) pages real build events through an identical
+copy of [the library](window.vva). Run `--stage 29` to reproduce both.

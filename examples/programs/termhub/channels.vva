@@ -16,6 +16,7 @@ mod script;
 mod syntax;
 mod membership;
 mod transcript;
+mod window;
 mod selection;
 mod subscription;
 mod queue;

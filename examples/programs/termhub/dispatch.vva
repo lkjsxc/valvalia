@@ -142,6 +142,11 @@ impl Hub {
         if c.verb == "member" || c.verb == "bytes" {
             return super::transcript::read(&self.book, &self.logs, c, out);
         }
+        if c.verb == "frames" {
+            let i = self.book.slot(c.args[0])?;
+            return super::export::frames(c.args[0], &self.logs[i], c.args[1].parse::<usize>().ok()?,
+                c.args[2].parse::<usize>().ok()?, out);
+        }
         if c.verb == "range" || c.verb == "chunk" {
             let i = self.book.slot(c.args[0])?;
             let first = c.args[1].parse::<usize>().ok()?;
