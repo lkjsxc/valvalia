@@ -57,19 +57,21 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
         };
         let job = Local { spec: node.spec, parts: &parts };
         let key = record::key(&job, dependencies);
-        let bytes = match cache::lookup(work, current, node.spec, &key) {
+        let (bytes, encoded) = match cache::lookup(work, current, node.spec, &key) {
             Ok(result) => {
                 trace.decision(node.spec.name.as_str(), "exact");
                 result
             }
             Err(reason) => {
                 trace.decision(node.spec.name.as_str(), reason);
-                engine.run(&job)?
+                let result = engine.run(&job)?;
+                let encoded = record::encode(&key, &result);
+                (result, encoded)
             }
         };
         staged.push(Artifact {
             id, name: node.spec.output.clone(), target: node.spec.name.clone(),
-            record: record::encode(&key, &bytes), bytes,
+            record: encoded, bytes,
         });
     }
     engine.finish()?;

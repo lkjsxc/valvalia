@@ -1,0 +1,43 @@
+use crate::encoding::{Cursor, field, number};
+use crate::error::{Fault, fault};
+
+// One message is one kernel packet. A request has room for 64 length
+// prefixes, one separator and 16 KiB of normalized input bytes.
+pub const CAPACITY: usize = 17000;
+pub const JOB: u8 = 1;
+pub const RESULT: u8 = 2;
+pub const TOO_LARGE: u8 = 3;
+pub const STOP: u8 = 4;
+pub const FINISHED: u8 = 5;
+
+pub struct Frame<'a> {
+    pub tag: u8,
+    pub job: usize,
+    pub payload: &'a [u8],
+}
+
+pub fn encode(tag: u8, job: usize, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = b"BM01".to_vec();
+    bytes.push(tag);
+    number(&mut bytes, job);
+    field(&mut bytes, payload);
+    bytes
+}
+
+pub fn decode(bytes: &[u8], expected: usize) -> Result<Frame<'_>, Fault> {
+    if bytes.len() > CAPACITY || bytes.len() < 13 {
+        return Err(fault("frame-size", expected));
+    }
+    if &bytes[..4] != b"BM01" {
+        return Err(fault("frame-version", expected));
+    }
+    let tag = bytes[4];
+    let mut cursor = Cursor { offset: 5 };
+    let job = cursor.number(bytes).ok_or(fault("frame-id", expected))?;
+    if job != expected {
+        return Err(fault("frame-id", expected));
+    }
+    let payload = cursor.field(bytes).ok_or(fault("frame-length", expected))?;
+    if cursor.offset != bytes.len() { return Err(fault("frame-length", expected)); }
+    Ok(Frame { tag, job, payload })
+}

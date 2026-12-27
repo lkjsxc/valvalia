@@ -1,0 +1,108 @@
+use crate::error::{Fault, fault};
+use crate::local::{Executor, Local};
+use crate::{dispatch, frame};
+
+pub struct Remote {
+    child: Worker,
+    clock: Clock,
+    deadline: usize,
+    completed: usize,
+    buffer: [u8; frame::CAPACITY],
+}
+
+fn now(clock: &mut Clock) -> Result<usize, Fault> {
+    clock.nanoseconds().map_err(|_| fault("clock", 0))
+}
+
+pub fn attach(image: &mut Image, mut clock: Clock) -> Result<Remote, Fault> {
+    let deadline = now(&mut clock)?.checked_add(60_000_000_000usize)
+        .ok_or(fault("clock", 0))?;
+    let child = image.spawn(deadline).map_err(|_| fault("spawn", 0))?;
+    Ok(Remote {
+        child,
+        clock,
+        deadline,
+        completed: 0,
+        buffer: [0u8; frame::CAPACITY],
+    })
+}
+
+fn transport(errno: i64, sequence: usize) -> Fault {
+    if errno == 110 { return fault("deadline", sequence); }
+    fault("channel", sequence)
+}
+
+impl Remote {
+    fn timely(&mut self, sequence: usize) -> Result<(), Fault> {
+        if now(&mut self.clock)? >= self.deadline {
+            return Err(fault("deadline", sequence));
+        }
+        Ok(())
+    }
+
+    fn exchange(&mut self, sequence: usize, bytes: &[u8]) -> Result<usize, Fault> {
+        self.timely(sequence)?;
+        let sent = self.child.send(bytes, self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if sent != bytes.len() { return Err(fault("short-send", sequence)); }
+        let n = self.child.receive(&mut self.buffer, self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if n == 0 { return Err(fault("early-exit", sequence)); }
+        self.timely(sequence)?;
+        Ok(n)
+    }
+
+    // The OS status records traps and signals. The entry's i64 return
+    // value travels separately on descriptor 3, including a normal failure.
+    fn result(&mut self, sequence: usize) -> Result<(), Fault> {
+        let mut result = self.child.result().map_err(|_| fault("worker-result", sequence))?;
+        let mut bytes = [0u8; 9];
+        let mut used = 0usize;
+        while used < bytes.len() {
+            let n = result.read(&mut bytes[used..])
+                .map_err(|_| fault("worker-result", sequence))?;
+            if n == 0 { break; }
+            used += n;
+        }
+        if used != 8 || bytes[..8] != 0i64.to_le_bytes()[..] {
+            return Err(fault("worker-result", sequence));
+        }
+        Ok(())
+    }
+
+    // Used on any error before normal shutdown. Terminate also reaps a
+    // previously exited child. Dropping the attached handle is the backstop.
+    pub fn abort(&mut self) {
+        let _ = self.child.terminate();
+    }
+}
+
+impl Executor for Remote {
+    fn run(&mut self, job: &Local) -> Result<Vec<u8>, Fault> {
+        let sequence = self.completed + 1;
+        let request = dispatch::request(job, sequence);
+        let n = self.exchange(sequence, &request)?;
+        let response = frame::decode(&self.buffer[..n], sequence)?;
+        let answer = dispatch::accept(job, &response)?;
+        self.completed = sequence;
+        Ok(answer)
+    }
+
+    fn finish(&mut self) -> Result<(), Fault> {
+        let sequence = self.completed + 1;
+        let stop = frame::encode(frame::STOP, sequence, b"");
+        let n = self.exchange(sequence, &stop)?;
+        let ack = frame::decode(&self.buffer[..n], sequence)?;
+        if ack.tag != frame::FINISHED || !ack.payload.is_empty() {
+            return Err(fault("shutdown", sequence));
+        }
+        let trailing = self.child.receive(&mut self.buffer, self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if trailing != 0 { return Err(fault("trailing", sequence)); }
+        let status = self.child.wait(self.deadline)
+            .map_err(|errno| transport(errno, sequence))?;
+        if status != 0 { return Err(fault("worker-status", sequence)); }
+        self.result(sequence)?;
+        self.timely(sequence)
+    }
+}

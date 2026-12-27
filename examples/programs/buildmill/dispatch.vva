@@ -1,0 +1,50 @@
+use crate::encoding::{field, number};
+use crate::error::{Fault, fault};
+use crate::frame::{self, Frame};
+use crate::local::Local;
+use crate::recipe::LIMIT;
+
+// Only normalized arguments cross the boundary. No paths, identity keys,
+// source handles, or output handles appear in a worker request.
+pub fn request(job: &Local, sequence: usize) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.push(job.spec.kind);
+    field(&mut payload, &job.spec.separator);
+    number(&mut payload, job.parts.len());
+    for part in job.parts {
+        field(&mut payload, part);
+    }
+    frame::encode(frame::JOB, sequence, &payload)
+}
+
+// A well-framed answer can still be the wrong size for the actual job.
+fn expected_length(job: &Local) -> usize {
+    let mut size = 0usize;
+    for part in job.parts {
+        size += part.len();
+    }
+    if job.spec.kind == 2 {
+        size += (job.parts.len() - 1) * job.spec.separator.len();
+    }
+    if job.spec.kind == 3 {
+        size += job.parts.len() * 2;
+    }
+    size
+}
+
+pub fn accept(job: &Local, response: &Frame) -> Result<Vec<u8>, Fault> {
+    let expected = expected_length(job);
+    if response.tag == frame::TOO_LARGE {
+        if expected <= LIMIT || !response.payload.is_empty() {
+            return Err(fault("frame-refusal", response.job));
+        }
+        return Err(fault("output-size", job.spec.line));
+    }
+    if response.tag != frame::RESULT {
+        return Err(fault("frame-tag", response.job));
+    }
+    if expected > LIMIT || expected != response.payload.len() {
+        return Err(fault("result-length", response.job));
+    }
+    Ok(response.payload.to_vec())
+}

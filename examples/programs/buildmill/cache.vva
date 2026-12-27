@@ -15,7 +15,7 @@ fn read(dir: &mut Directory, leaf: &str, limit: usize) -> Option<Vec<u8>> {
 }
 
 pub fn lookup(work: &mut Directory, current: u8, spec: &Target,
-              key: &Key) -> Result<Vec<u8>, &'static str> {
+              key: &Key) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
     if current == 0 { return Err("cold"); }
     let mut cache = work.open_directory(format!("cache{}", current).as_str())
         .map_err(|_| "absent")?;
@@ -25,7 +25,7 @@ pub fn lookup(work: &mut Directory, current: u8, spec: &Target,
         .map_err(|_| "artifact")?;
     let actual = read(&mut tree, spec.output.as_str(), LIMIT).ok_or("artifact")?;
     if expected != actual.as_slice() { return Err("artifact"); }
-    Ok(actual)
+    Ok((actual, bytes))
 }
 
 // All selected files were checked individually. A larger set means that

@@ -3,7 +3,7 @@ use crate::local::Local;
 use crate::recipe::LIMIT;
 
 pub const MAX_RECORD: usize = 131072;
-const MAGIC: &[u8] = b"MILL02";
+const MAGIC: &[u8] = b"MILL03";
 
 pub struct Key {
     kind: u8,
@@ -39,6 +39,21 @@ pub fn key(job: &Local, dependencies: Vec<u8>) -> Key {
     }
 }
 
+// Adler-32 covers the key and value together. A flipped input byte must
+// not turn the old key into the next build's key. This damage check never
+// replaces the exact comparisons below.
+fn checksum(data: &[u8]) -> usize {
+    let mut a = 1usize;
+    let mut b = 0usize;
+    // At most 128 KiB, so even the unreduced second sum is below
+    // 2^42 on the 64-bit execution host. Reduce once per record.
+    for &byte in data {
+        a += byte as usize;
+        b += a;
+    }
+    (b % 65521usize) * 65536usize + a % 65521usize
+}
+
 pub fn encode(key: &Key, result: &[u8]) -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
     bytes.push(key.kind);
@@ -47,6 +62,8 @@ pub fn encode(key: &Key, result: &[u8]) -> Vec<u8> {
     field(&mut bytes, &key.ordered);
     field(&mut bytes, &key.dependencies);
     field(&mut bytes, result);
+    let check = checksum(&bytes);
+    number(&mut bytes, check);
     bytes
 }
 
@@ -68,7 +85,10 @@ fn parse(data: &[u8]) -> Option<Entry<'_>> {
     let ordered = cursor.field(data)?;
     let dependencies = cursor.field(data)?;
     let result = cursor.field(data)?;
+    let end = cursor.offset;
+    let check = cursor.number(data)?;
     if cursor.offset != data.len() || result.len() > LIMIT { return None; }
+    if checksum(&data[..end]) != check { return None; }
     Some(Entry { kind, output, separator, ordered, dependencies, result })
 }
 
