@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 11
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -129,6 +129,17 @@ Image program and license files with git archive and run `pack`, `check`,
 `list` and one `get` per file with separate source and dest grants. Validate
 path, inode, link count and size before comparing raw payloads. An error-like
 prefix can be ordinary file content.
+
+### Incremental exchange
+
+`delta ACTIONS` uses the first ACTIONS receipts as an agreed prefix.
+The reply is `delta 1 ACTIONS COUNT`, the 32-byte SHA-256 of the prefix's
+canonical bundle, COUNT new action frames and the 32-byte SHA-256 of
+the complete target bundle. Send `receive` followed by this reply to
+a store containing exactly that prefix. Any difference in the prefix,
+replayed replies or final digest rejects the entire transfer. Repeating
+a nonempty transfer fails the base check. Compare the receiver's bundle
+if a reply is lost. Digests check agreement without authenticating a sender.
 
 ### Edits
 
@@ -265,7 +276,7 @@ a functioning filesystem. They make no prediction about power loss.
   Cold opens replay the whole history. Stream reads can reuse a checked
   history only after comparing metadata and every referenced body under lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–10 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–11 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte

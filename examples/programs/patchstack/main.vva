@@ -1,3 +1,4 @@
+mod transfer;
 mod archive;
 mod merge;
 mod unified;
@@ -125,6 +126,11 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
         None => return Err(at("missing", 0)),
     };
     let (mut history, pool) = reopen(store, &bytes, cache)?;
+    if words.len() == 1 && words[0] == "receive" {
+        transfer::receive(&mut history, &request[pos..])?;
+        publication::finish(&guard, store, &history, false)?;
+        return Ok(exchange::summary(&history));
+    }
     if words.len() == 1 && words[0] == "preview" {
         return update(&guard, store, &mut history, &request[pos..], true);
     }

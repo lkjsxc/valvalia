@@ -1021,10 +1021,48 @@ class Test:
         assert walk(second / "tree") == at_limit and walk(self.store) == before
 
 
+    def stage11(self):
+        model = Oracle(self)
+        model.fork("branch", "review")
+        base = model.bundle()
+        model.change("first", "review", model.trees[0] | {"a": b"aQde"},
+                     record("splice", "a", b"bc", b"Q", 1))
+        model.change("second", "main", model.trees[1], operation="pick", source=1)
+        end = model.bundle()
+        delta = b"delta 1 1 2\n" + hashlib.sha256(base).digest()
+        for key in ("first", "second"):
+            request, reply = model.actions[key]
+            delta += f"action {len(request)}\n".encode() + request + reply
+        delta += hashlib.sha256(end).digest()
+        for width in (1, 2):
+            self.close()
+            self.width = width
+            self.expect(b"delta 1\n", delta)
+        self.expect(b"delta 3\n", b"delta 1 3 0\n" + hashlib.sha256(end).digest() * 2)
+        self.expect(b"delta 4\n", b"error base 4\n")
+        self.reset()
+        self.expect(b"import\n" + base.replace(b"branch review", b"branch Review").replace(
+            b"forked review", b"forked Review").replace(b"review 0", b"Review 0"), b"verified 1 2 1\n")
+        before = walk(self.store)
+        self.expect(b"receive\n" + delta, b"error base 1\n")
+        assert walk(self.store) == before
+        self.reset()
+        self.expect(b"import\n" + base, b"verified 1 2 1\n")
+        before = walk(self.store)
+        self.expect(b"receive\n" + delta[:-1] + bytes([delta[-1] ^ 1]), b"error target 2\n")
+        self.expect(b"receive\n" + delta.replace(b"written 2", b"written 3"), b"error reply 1\n")
+        assert walk(self.store) == before
+        self.expect(b"receive\n" + delta, model.summary())
+        self.expect(b"bundle\n", end)
+        self.expect(b"receive\n" + delta, b"error base 3\n")
+        self.expect(b"snapshots\n", model.snapshots())
+        assert walk(self.store) == model.storage()
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
