@@ -1647,10 +1647,49 @@ def closed(ir, engine):
         print(f"{engine} {PEER} 3 periods, 9 SQLite frames at both widths, immutable January")
 
 
+def stage26():
+    rows = [("A", 5, "", "one", ""), ("B", 3, "", "two", ""),
+            ("A", -2, "", "r1", "one"), ("A", 7, "", "three", ""),
+            ("A", -3, "", "r2", "one")]
+    query = "REVERSALS,A1:E5\n"
+    data = "IMPORT,5\n" + "".join(line(*row) for row in rows) + query
+    ok = ("SUBTOTAL,A,7,4,4,0\nSUBTOTAL,B,3,1,1,0\n"
+          "BALANCE,one,B1,0\nBALANCE,two,B2,3\nBALANCE,three,B4,7\n")
+    expected = "OK,0\n" + ok
+    for i, (addr, value, error) in enumerate([("B5", -4, "EXCESS,B5"), ("E5", "r1", "PRIOR,E5"),
+                                             ("E3", "three", "PRIOR,E3"), ("A3", "B", "SKU,E3"),
+                                             ("D5", "r1", "DUP,D5"), ("B5", 0, "SIGN,B5")]):
+        data += line("SET", i*2, addr, value) + query + line("UNDO", i*2+1) + query
+        expected += line("OK", i*2+1) + "ERR," + error + "\n" + line("OK", i*2+2) + ok
+    yield data, expected
+    yield (f"IMPORT,2\nA,{MAX},,x\nA,{MIN},,y,x\nREVERSALS,A1:E2\n", "OK,0\nERR,EXCESS,B2\n")
+
+
+def reverse_control(ir, engine):
+    rng = random.Random(SEED)
+    balances = {}
+    rows = []
+    for i in range(36):
+        live = [key for key, left in balances.items() if left]
+        if not live or rng.randrange(3) == 0:
+            n, target = rng.randrange(1, 100), ""
+            balances[f"d{i}"] = n
+        else:
+            target = rng.choice(live)
+            n = -rng.randrange(1, balances[target]+1)
+            balances[target] += n
+        rows.append(("A", n, "", f"d{i}", target))
+    data = line("IMPORT", len(rows)) + "".join(line(*row) for row in rows) + line("REVERSALS", f"A1:E{len(rows)}")
+    expected = "OK,0\n" + line("SUBTOTAL", "A", sum(balances.values()), len(rows), len(rows), 0)
+    expected += "".join(line("BALANCE", k, f"B{int(k[1:])+1}", n) for k, n in balances.items())
+    assert_equal(expected, execute(ir, engine, data))
+    print(f"{engine} 36 deliveries and partial reversals")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 26), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 27), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1668,14 +1707,14 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25, stage26]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
             group = list(generate())
             cases.extend(group)
             if generate in (sixth, seventh, eighth, eleventh, twelfth, thirteenth,
-                            fourteenth, fifteenth, stage16, stage18, stage20, stage22):
+                            fourteenth, fifteenth, stage16, stage18, stage20, stage22, stage26):
                 batches.append(group)
             else:
                 batches.extend([case] for case in group)
@@ -1691,7 +1730,7 @@ def main():
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
                                (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
                                (20, paired_summary), (21, ledgers), (23, competing),
-                               (24, power), (25, closed)]:
+                               (24, power), (25, closed), (26, reverse_control)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)

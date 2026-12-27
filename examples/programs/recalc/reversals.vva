@@ -1,0 +1,66 @@
+//! A reversal has its own identity and consumes only the unreturned
+//! balance of an earlier positive delivery of the same SKU.
+use crate::{address, csv, export, ranges, reader, reconcile};
+use crate::book::Book;
+use crate::expression::Value;
+
+struct Entry {
+    id: String,
+    sku: String,
+    balance: Option<i64>,
+    first: usize,
+}
+
+fn problem(book: &Book, reason: &str, id: usize) -> String {
+    format!("{},{}", reason, address::name(&book.labels, id))
+}
+
+fn text(book: &Book, id: usize) -> Result<String, String> {
+    let value: Value = reader::fetch(book, id);
+    if !matches!(value, Value::Text) { return Err(problem(book, "CELL", id)); }
+    let field = export::displayed(book, id, value);
+    if field.is_empty() { return Err(problem(book, "CELL", id)); }
+    Ok(field)
+}
+
+pub fn validate(book: &Book, request: &str, out: &mut String) -> Result<(), String> {
+    let rect = ranges::parse(&book.labels, request).ok_or(String::from("RECT"))?;
+    if rect.width != 5 || rect.height > 128 { return Err(String::from("SHAPE")); }
+    let mut entries: Vec<Entry> = Vec::new();
+    for i in 0..rect.height {
+        let first = rect.member(i*5);
+        let sku = text(book, first)?;
+        let quantity: Value = reader::fetch(book, first+1);
+        let Value::Number(n) = quantity else { return Err(problem(book, "CELL", first+1)) };
+        let id = text(book, first+3)?;
+        if entries.iter().any(|e| e.id == id) { return Err(problem(book, "DUP", first+3)); }
+        let target: Value = reader::fetch(book, first+4);
+        let balance = if matches!(target, Value::Empty) {
+            if n <= 0 { return Err(problem(book, "SIGN", first+1)); }
+            Some(n)
+        } else {
+            if n >= 0 { return Err(problem(book, "SIGN", first+1)); }
+            let prior = text(book, first+4)?;
+            let p = entries.iter().position(|e| e.id == prior).ok_or(problem(book, "PRIOR", first+4))?;
+            if entries[p].sku != sku { return Err(problem(book, "SKU", first+4)); }
+            let remaining = entries[p].balance.ok_or(problem(book, "PRIOR", first+4))?;
+            // Opposite signs keep this addition in range, even at i64::MIN.
+            let after = remaining + n;
+            if after < 0 { return Err(problem(book, "EXCESS", first+1)); }
+            entries[p].balance = Some(after);
+            None
+        };
+        entries.push(Entry { id, sku, balance, first });
+    }
+    let area = format!("{}:{}", address::name(&book.labels, rect.first),
+        address::name(&book.labels, rect.member(rect.len()-3)));
+    reconcile::totals(book, &area, false, out)?;
+    for entry in &entries {
+        if let Some(left) = entry.balance {
+            out.push_str("BALANCE,");
+            csv::write(out, &entry.id);
+            out.push_str(&format!(",{},{}\n", address::name(&book.labels, entry.first+1), left));
+        }
+    }
+    Ok(())
+}

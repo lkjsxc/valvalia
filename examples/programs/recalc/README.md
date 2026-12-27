@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
 ```
 
 ## Records and cells
@@ -446,3 +446,14 @@ text SKU, nullable i64 actual and declared totals, and text reason.
 All three files use the audit encoding and per-table bounds. A closed
 name cannot be reused. The checker compares both left joins and the
 discrepancy scan with SQLite for all three snapshots after a late delivery.
+
+## Reversals
+
+Use `REVERSALS,A1:E5` on up to 128 deliveries. Append a unique nonempty
+text ID and an optional prior ID to each SKU, quantity and note. Positive
+deliveries leave the last field blank. A reversal must be negative and
+reference an earlier positive delivery of the same SKU. Partial reversals
+can continue until the remaining balance reaches zero. An invalid row
+or intermediate subtotal overflow rejects the entire query. The result
+gives SUBTOTAL rows followed by BALANCE for each original ID, its
+quantity address and remaining amount in input order.
