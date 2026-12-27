@@ -1405,7 +1405,7 @@ implementations such a [mixed result](../tests/conformance/static_fields/reject_
 and so is one with a static view [behind a borrowed one](../tests/conformance/static_fields/reject_result_parts_behind.vva),
 `Vec<&'a &'static str>`.
 
-A field or a parameter may be declared `&'static T`:
+Fields, parameters and local bindings can require `&'static T`.
 
 ```rust
 enum Fault { Expected(&'static str), Number }
@@ -1439,8 +1439,9 @@ The analysis considers all writers of a collection even after a removal.
 [Assignment through a mutable owner](../tests/conformance/static_fields/assignment_through_owner.vva)
 checks the incoming reference. A separate mutable borrow of the slot
 is still unsupported.
-Static local annotations, aliases, bounds and promises behind another reference
-remain unsupported. `&[]` of bytes is static data, as `b""` is.
+A [local annotation](../tests/conformance/static_fields/locals.vva) checks the
+initializer and every later write, including a [call through a mutable alias](../tests/conformance/static_fields/reject_local_alias.vva).
+Static aliases, bounds and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.
 [Static fields and calls](../tests/conformance/static_fields/).
 Direct IR can express mixed per-leaf maps. [Static view](../tests/reference/static_view.vva).
 
@@ -2839,7 +2840,19 @@ None. Loans persist across moving/dropping/replacing descriptors; checked curren
 holders/descendants retain permissions. Elided annotations allow shorter reborrows;
 undeclared names reject even in dead source. Storage annotations constrain earlier
 and later contents through exact transfer identities and backward requirements,
-then a private verifier checks reachable stores. These observations only restrict.
+then a private verifier checks reachable stores. For a local `Vec<&'a str>`,
+the reference must outlive `'a` on [push](../tests/conformance/declared_lifetimes/reject_local_push.vva),
+[indexed assignment](../tests/conformance/declared_lifetimes/reject_local_index.vva)
+and writes through an [alias](../tests/conformance/declared_lifetimes/reject_local_alias.vva)
+or [helper](../tests/conformance/declared_lifetimes/reject_local_call.vva).
+The same rule covers [map keys](../tests/conformance/declared_lifetimes/reject_local_key.vva).
+When a write through [a mutable iterator or a split slice](../tests/conformance/declared_lifetimes/bounded_stores.vva)
+can reach several slots, the shared reference must satisfy the lifetime of
+every possible destination. A short reference is refused through either
+[the iterator](../tests/conformance/declared_lifetimes/reject_iter_store.vva)
+or [the split](../tests/conformance/declared_lifetimes/reject_split_store.vva).
+Moving the vector into a [fresh binding](../tests/conformance/declared_lifetimes/local_stores.vva)
+can shorten its element lifetime. These observations only restrict.
 
 Typed views retain their visible leaf regions separately from referent origins.
 Shared descriptor views may shorten access without shortening the original;

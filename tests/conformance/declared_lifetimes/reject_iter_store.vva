@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0597"}
+fn update<'a>(text: &'a str) {
+    let local = String::from("local");
+    let mut words: Vec<&'a str> = vec![text];
+    for word in words.iter_mut() {
+        *word = &local;
+    }
+}
+pub fn probe() -> usize { update("old"); 42 }

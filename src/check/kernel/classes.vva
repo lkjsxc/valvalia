@@ -221,28 +221,42 @@ pub(super) fn crosses(types: &[Type], mut ty: usize, path: &[Projection]) -> boo
 pub(super) fn addresses(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
 ) -> Result<Vec<Origin>, Diagnostic> {
-    let (results, unmatched) = below(state, types, function, place, line)?;
-    if !unmatched.is_empty() { return Err(no_class(line)); }
-    Ok(results)
+    let found = search(state, types, function, place, false, line)?;
+    if !found.unmatched.is_empty() { return Err(no_class(line)); }
+    Ok(found.addresses)
 }
 fn no_class(line: usize) -> Diagnostic {
     error(line, "E_BORROW", "stored view has no matching class under its bound")
 }
-// Those classes, and each bound that has none of them below it.
-fn below(
-    state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
-) -> Result<(Vec<Origin>, Vec<SourceBound>), Diagnostic> {
+
+struct Found {
+    addresses: Vec<Origin>,
+    // Each bound that has no class for the view, nor a reference that leads to one.
+    unmatched: Vec<SourceBound>,
+    // Whether the search followed every reference the view can lie behind.
+    complete: bool,
+}
+
+// With `follow`, a bound also stands for what lies behind the shared references
+// stored in it. Their loans name that storage, and each is a bound again. Only a
+// read may follow them: nothing is written through a shared reference.
+fn search(
+    state: &State, types: &[Type], function: &Function, place: &Place, follow: bool, line: usize,
+) -> Result<Found, Diagnostic> {
     let mut ty = function.locals[place.local].ty;
+    let mut wanted = ty;
     let mut through = 0usize;
     for (i, projection) in place.projections.iter().enumerate() {
-        if matches!(types[ty].kind, TypeKind::Ref { .. }) { through = i + 1; }
+        let reference = matches!(types[ty].kind, TypeKind::Ref { .. });
         ty = concrete_step(types, ty, projection)
             .ok_or_else(|| error(line, "E_BORROW", "invalid stored view path"))?;
+        if reference { through = i + 1; wanted = ty; }
     }
     let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
     let resolved = resolve_place(state, types, function, &prefix);
     let mut results = Vec::new();
     let mut unmatched = Vec::new();
+    let mut complete = true;
     for bound in resolved.sources {
         let mut owner = bound.origin.clone();
         let Some(root) = base(types, function, &owner.root) else { results.push(owner); continue; };
@@ -252,30 +266,76 @@ fn below(
                 .ok_or_else(|| error(line, "E_BORROW", "unresolved stored view path"))?;
             results.push(owner);
         } else {
-            let mut storage = root;
-            for p in &owner.projections {
-                storage = concrete_step(types, storage, p)
-                    .ok_or_else(|| error(line, "E_BORROW", "invalid stored view bound"))?;
-            }
             let mut matched = false;
-            for (path, mutable) in reference_paths(types, storage) {
-                if mutable || projected_type(types, storage, &path) != Some(ty) { continue; }
-                let mut raw = owner.projections.clone();
-                raw.extend_from_slice(&path);
-                let projections = class_path(types, root, &raw)
-                    .ok_or_else(|| error(line, "E_BORROW", "unresolved stored view bound"))?;
-                results.push(Origin { root: owner.root.clone(), projections });
-                matched = true;
+            let mut pending = vec![owner];
+            let mut seen: BTreeSet<Origin> = BTreeSet::new();
+            while let Some(owner) = pending.pop() {
+                if !seen.insert(owner.clone()) { continue; }
+                let Some(root) = base(types, function, &owner.root) else {
+                    results.push(owner);
+                    matched = true;
+                    continue;
+                };
+                let mut storage = root;
+                for p in &owner.projections {
+                    storage = concrete_step(types, storage, p)
+                        .ok_or_else(|| error(line, "E_BORROW", "invalid stored view bound"))?;
+                }
+                for (path, mutable) in reference_paths(types, storage) {
+                    if mutable || projected_type(types, storage, &path) != Some(ty) { continue; }
+                    let projections = below(types, root, &owner, &path, line)?;
+                    results.push(Origin { root: owner.root.clone(), projections });
+                    matched = true;
+                }
+                if !follow || !passes_reference(types, storage, wanted, false) { continue; }
+                match stored_referents(state, types, &owner, root, storage, wanted, line)? {
+                    // References that no path has stored yet lead to no view.
+                    Some(referents) => {
+                        if referents.is_empty() { matched = true; }
+                        pending.extend_from_slice(&referents);
+                    }
+                    None => complete = false,
+                }
             }
             if !matched { unmatched.push(bound); }
         }
     }
-    Ok((results, unmatched))
+    Ok(Found { addresses: results, unmatched, complete })
+}
+fn below(types: &[Type], root: usize, owner: &Origin, path: &[Projection], line: usize)
+    -> Result<Vec<Projection>, Diagnostic> {
+    let mut raw = owner.projections.clone();
+    raw.extend_from_slice(path);
+    class_path(types, root, &raw).ok_or_else(|| error(line, "E_BORROW", "unresolved stored view bound"))
+}
+// The storage behind each reference in a bound that can lead to a referent of
+// type `wanted`. None if a loan does not name it: in parameter storage, where the
+// reference has no loan, behind an exclusive reference, whose loan does not say
+// what was stored through it, and where a view has no path.
+fn stored_referents(
+    state: &State, types: &[Type], owner: &Origin, root: usize, storage: usize, wanted: usize, line: usize,
+) -> Result<Option<Vec<Origin>>, Diagnostic> {
+    let Root::Local(local) = owner.root else { return Ok(None); };
+    let Some(inside) = class_path(types, root, &owner.projections) else { return Ok(None); };
+    if unnamed_views(types, storage) || leaves_owner(types, root, &inside) { return Ok(None); }
+    let mut result = Vec::new();
+    for (path, mutable) in reference_paths(types, storage) {
+        let Some(view) = projected_type(types, storage, &path) else { return Ok(None); };
+        if !passes_reference(types, view, wanted, false) { continue; }
+        if mutable { return Ok(None); }
+        let slot = Place { local, projections: below(types, root, owner, &path, line)? };
+        match state.loans.get(&slot) {
+            Some(loan) => for source in &loan.sources { result.push(source.origin.clone()); },
+            None => if !grouped(&slot.projections) && !state.absent_references.contains(&slot) { return Ok(None); },
+        }
+    }
+    Ok(Some(result))
 }
 
 // Whether each bound that a place is reached through stores views of the type
-// at that place. A view copied from there is then one of those, and it keeps
-// their loans, not the loan of the storage they were read from.
+// at that place, or `search` finds them all behind the references stored there.
+// A view copied from there is then one of those, and it keeps their loans, not
+// the loan of the storage they were read from.
 // This relies on a result lying in its bound or behind a reference stored
 // there: a referent made in the call (`Box::leak`) would need its own loans.
 pub(super) fn stored_below(state: &State, types: &[Type], function: &Function, place: &Place) -> bool {
@@ -288,6 +348,7 @@ pub(super) fn stored_below(state: &State, types: &[Type], function: &Function, p
     }
     let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
     let mut found = false;
+    let mut behind = false;
     for bound in resolve_place(state, types, function, &prefix).sources {
         if bound.exact { continue; }
         let Some(mut storage) = base(types, function, &bound.origin.root) else { continue; };
@@ -298,10 +359,18 @@ pub(super) fn stored_below(state: &State, types: &[Type], function: &Function, p
         // A cell, a guard or an erased value can hold views that have no path.
         if unnamed_views(types, storage) { return false; }
         if !reference_paths(types, storage).iter().any(|(path, mutable)|
-            !*mutable && projected_type(types, storage, path) == Some(ty)) { return false; }
+            !*mutable && projected_type(types, storage, path) == Some(ty)) { behind = true; }
         found = true;
     }
-    found
+    if !behind { return found; }
+    match search(state, types, function, place, true, 0) {
+        Ok(views) => views.complete && views.unmatched.is_empty() && views.addresses.iter().any(|address| match address.root {
+            Root::Local(local) =>
+                state.loans.get(&Place { local, projections: address.projections.clone() }).is_some(),
+            _ => true,
+        }),
+        Err(_) => false,
+    }
 }
 
 // A bounded result may lie behind a reference stored in its source, where the
@@ -418,12 +487,12 @@ pub(super) fn read(
     state: &State, types: &[Type], function: &Function, place: &Place, holder: &Place, line: usize,
 ) -> Result<Option<Loan>, Diagnostic> {
     let mut result: Option<Loan> = None;
+    let found = search(state, types, function, place, true, line)?;
     // A bound without such a class can still lead to the view, through a
     // reference stored in it. Then the whole bound is kept below.
     let passed = passed_bounds(state, types, function, place, false, line)?;
-    let (found, unmatched) = below(state, types, function, place, line)?;
-    if unmatched.iter().any(|bound| !passed.contains(bound)) { return Err(no_class(line)); }
-    for address in found {
+    if found.unmatched.iter().any(|bound| !passed.contains(bound)) { return Err(no_class(line)); }
+    for address in found.addresses {
         let mut next = if let Root::Local(local) = address.root {
             let slot = Place { local, projections: address.projections };
             let Some(loan) = state.loans.get(&slot) else {
@@ -446,6 +515,11 @@ pub(super) fn read(
         if let Some(old) = &result { join(&mut next, old); }
         result = Some(next);
     }
+    // Where no path has stored a view yet, an optional one is absent. A plain one
+    // keeps the whole bound, as no value stands for its absence.
+    let plain = !grouped(&holder.projections)
+        && !holder.projections.iter().any(|step| matches!(step, Projection::VariantField(_, _)));
+    if found.complete && found.unmatched.is_empty() && (result.is_some() || !plain) { return Ok(result); }
     // The classes above are not all this read can find. Keep the whole bound
     // and its links as well, with every store declared below it.
     if !passed.is_empty() {
@@ -596,6 +670,7 @@ pub(super) fn external(
 
 pub(super) fn write(
     state: &mut State, types: &[Type], function: &Function, place: &Place, loan: &Loan, line: usize,
+    locals: &mut Option<&mut scoped::LocalPass<'_>>,
 ) -> Result<(), Diagnostic> {
     if !passed_bounds(state, types, function, place, true, line)?.is_empty() {
         return Err(error(line, "E_BORROW", "stored view may lie behind an exclusive reference in its bound"));
@@ -607,6 +682,12 @@ pub(super) fn write(
             Root::Local(local) => {
                 let mut next = loan.clone();
                 next.holder = Place { local, projections: address.projections.clone() };
+                // A store can change a local other than the instruction's result.
+                // Report the same class the loan enters, even through an alias.
+                if let Some(pass) = locals.as_mut() {
+                    let pass = &mut **pass;
+                    pass.written(&next.holder);
+                }
                 install(state, next, types, function, line)?;
                 validate_stored_view(state, &address, line)?;
             }
@@ -707,10 +788,11 @@ pub(super) fn entry_stores(state: &mut State, types: &[Type], function: &Functio
 pub(super) fn call(
     state: &mut State, types: &[Type], function: &Function, callee: &Function, args: &[usize],
     returned: &[Loan], instruction: usize, line: usize,
+    locals: &mut Option<&mut scoped::LocalPass<'_>>,
 ) -> Result<(), Diagnostic> {
     if !has_stores(&callee.return_source) { return Ok(()); }
     for (place, loan) in transfers(state, types, function, callee, args, returned, instruction, line)? {
-        write(state, types, function, &place, &loan, line)?;
+        write(state, types, function, &place, &loan, line, locals)?;
     }
     Ok(())
 }

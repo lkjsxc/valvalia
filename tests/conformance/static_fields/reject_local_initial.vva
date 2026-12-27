@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+pub fn probe() -> usize {
+    let short = String::from("short");
+    let pages: Vec<&'static str> = vec![short.as_str()];
+    pages.len()
+}

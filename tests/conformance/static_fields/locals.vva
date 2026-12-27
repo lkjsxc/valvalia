@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+use std::collections::BTreeMap;
+
+fn collate(mut pages: Vec<&'static str>, rest: Vec<&'static str>) -> Vec<&'static str> {
+    for page in rest { pages.push(page); }
+    pages
+}
+pub fn probe() -> usize {
+    let text: &'static str = "oak";
+    let words: [&'static str; 2] = [text, "fir"];
+    let page: Option<&'static str> = Some(words[1]);
+    let numbers: Vec<&'static usize> = vec![&37];
+    let pages: Vec<&'static str> = collate(vec![text], vec![page.unwrap()]);
+    let mut index: BTreeMap<&'static str, usize> = BTreeMap::new();
+    index.insert("all", pages.len());
+    *numbers[0] + index["all"] + pages[1].len()
+}
