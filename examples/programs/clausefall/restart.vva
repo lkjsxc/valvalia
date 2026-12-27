@@ -1,0 +1,11 @@
+// One-based sequence 1 1 2 1 1 2 4 ... . Each complete block
+// consists of two copies of the previous block and a new power of two.
+pub fn luby(mut index: usize) -> usize {
+    let mut span = 1;
+    while span < index { span = span * 2 + 1; }
+    while index != span {
+        span /= 2;
+        if index > span { index -= span; }
+    }
+    (span + 1) / 2
+}

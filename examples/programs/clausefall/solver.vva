@@ -8,11 +8,13 @@ pub struct Stats {
     pub conflicts: usize,
     pub decisions: usize,
     pub skipped: usize,
+    pub restarts: usize,
+    pub deleted: usize,
 }
 
 impl Stats {
     pub fn new() -> Self {
-        Stats { conflicts: 0, decisions: 0, skipped: 0 }
+        Stats { conflicts: 0, decisions: 0, skipped: 0, restarts: 0, deleted: 0 }
     }
 }
 
@@ -20,17 +22,26 @@ pub fn solve(f: &Formula, stats: &mut Stats) -> Option<Vec<i32>> {
     let mut t = Trail::new(f.vars);
     let mut order = Order::new(f.vars);
     let mut arena = Arena::new(f, &mut t)?;
+    let scale = if f.vars < 20 { 2 } else { 64 };
+    let mut budget = scale;
     loop {
         if let Some(id) = arena.propagate(&mut t) {
             stats.conflicts += 1;
             if t.limits.is_empty() { return None; }
-            let cut = analyze(&arena, &t, id, &mut order);
+            let cut = analyze(&mut arena, &t, id, &mut order);
             order.decay();
             stats.skipped += t.limits.len() - cut.jump - 1;
             t.undo(cut.jump, &mut order);
             let unit = cut.clause[0];
             let reason = arena.add(cut.clause);
             assert!(t.assign(unit, Some(reason)));
+            budget -= 1;
+            if budget == 0 {
+                stats.restarts += 1;
+                if !t.limits.is_empty() { t.undo(0, &mut order); }
+                stats.deleted += arena.reduce(&t, f.clauses.len());
+                budget = scale * crate::restart::luby(stats.restarts + 1);
+            }
         } else {
             if let Some(lit) = order.choose(&t.values) {
                 stats.decisions += 1;

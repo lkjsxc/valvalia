@@ -4,6 +4,7 @@ use crate::trail::Trail;
 pub struct Arena {
     pub clauses: Vec<Vec<i32>>,
     lists: Vec<Vec<usize>>,
+    pub activity: Vec<usize>,
 }
 
 fn index(lit: i32) -> usize {
@@ -15,6 +16,7 @@ impl Arena {
     pub fn new(f: &Formula, t: &mut Trail) -> Option<Self> {
         let mut arena = Arena {
             clauses: Vec::new(),
+            activity: Vec::new(),
             lists: vec![Vec::new(); 2 * (f.vars + 1)],
         };
         for clause in &f.clauses {
@@ -33,6 +35,7 @@ impl Arena {
             self.lists[index(clause[1])].push(id);
         }
         self.clauses.push(clause);
+        self.activity.push(0);
         id
     }
 
@@ -69,5 +72,40 @@ impl Arena {
             }
         }
         None
+    }
+}
+
+impl Arena {
+    // Stable IDs allow reasons and proof events to outlive a collection.
+    // Release the literal storage and unlink both watches immediately.
+    fn detach(&mut self, id: usize, slot: usize) {
+        let lit = self.clauses[id][slot];
+        let list = &mut self.lists[index(lit)];
+        for i in 0..list.len() {
+            if list[i] == id {
+                list.swap_remove(i);
+                return;
+            }
+        }
+        panic!("missing watch");
+    }
+
+    pub fn reduce(&mut self, t: &Trail, original: usize) -> usize {
+        let mut locked = vec![false; self.clauses.len()];
+        for &lit in &t.order {
+            if let Some(id) = t.reason[var(lit)] { locked[id] = true; }
+        }
+        let mut deleted = 0;
+        for id in original..self.clauses.len() {
+            if self.clauses[id].len() < 2 { continue; }
+            if !locked[id] && self.activity[id] == 0 {
+                self.detach(id, 0);
+                self.detach(id, 1);
+                self.clauses[id] = Vec::new();
+                deleted += 1;
+            }
+            self.activity[id] /= 2;
+        }
+        deleted
     }
 }

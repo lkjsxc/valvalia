@@ -10,7 +10,7 @@ pub struct Cut {
 
 // Resolve the latest marked variable until precisely one path to
 // the current level remains. A reason contains its implied literal.
-pub fn analyze(arena: &Arena, trail: &Trail, conflict: usize, order: &mut Order) -> Cut {
+pub fn analyze(arena: &mut Arena, trail: &Trail, conflict: usize, order: &mut Order) -> Cut {
     let level = trail.limits.len();
     let mut seen = vec![false; trail.values.len()];
     let mut clause = vec![0i32];
@@ -19,6 +19,7 @@ pub fn analyze(arena: &Arena, trail: &Trail, conflict: usize, order: &mut Order)
     let mut cursor = trail.order.len();
     let mut id = conflict;
     loop {
+        arena.activity[id] += 2;
         for &lit in &arena.clauses[id] {
             let v = var(lit);
             let depth = trail.levels[v];
