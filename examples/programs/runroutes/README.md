@@ -1,8 +1,8 @@
 # Run Routes
 
 From the repository root, select a built valvalia compiler. The demo starts
-a private archive and Cache Log, prints two build records with hit counts
-and stops both. It needs Python 3, Git with the pinned writer commit,
+a private archive and Cache Log, reports cache hits, publishes through
+build 10, restarts the archive and prints the replay and rebuilt index. It needs Python 3, Git with the pinned writer commit,
 tar and Linux loopback.
 
 ```sh
@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 21 for snapshots, routing, comparison, publication,
+stage number from 1 to 22 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 21
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 22
 ```
 
 ## Snapshot
@@ -423,3 +423,13 @@ nonblocking sockets every 5 ms with a 15 s request or write limit and
 60 s between complete stream writes. Stop closes every socket. Tests
 stall acknowledgements across 17 updates and trickle a second stream
 one byte at a time. They measure application backlog, not kernel buffers.
+
+## Rebuilding after reset
+
+GET or HEAD `/index?generation=N` exports the entire retained manifest
+in run order with its generation. Omit the query for the current one.
+Pin each artifact request to that number. If a view expires (404),
+discard the partial export and begin again. [Deployment checks](check_deploy.py)
+publish 19 builds, restart the Cache Log writer at 7 and the archive at
+13, then compare three final local indexes and bytes with the archive.
+The relay keeps one granted endpoint while the writer restarts.

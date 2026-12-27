@@ -48,7 +48,7 @@ impl Server {
                 Answer::Json(format!("{{\"generation\":{}}}", self.store.current.number))
             }
             Action::Generation => Answer::Json(format!("{{\"generation\":{current}}}")),
-            Action::Artifact | Action::List | Action::Detail | Action::History =>
+            Action::Index | Action::Artifact | Action::List | Action::Detail | Action::History =>
                 dispatch::respond(&hit, &self.store, &request, b""),
             _ => Answer::Error(404u16),
         };

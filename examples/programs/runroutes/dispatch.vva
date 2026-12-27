@@ -68,6 +68,7 @@ pub fn respond(hit: &Hit<Action>, store: &Store, request: &Request, body: &[u8])
     let runs = &view.runs;
     match hit.route.id {
         Action::Cache | Action::Events | Action::Prepare | Action::Commit | Action::Refresh | Action::Generation => Answer::Error(400u16),
+        Action::Index => Answer::Json(serialize::index(view)),
         Action::Batch => lookup(runs, body),
         Action::Review | Action::History | Action::Changes | Action::List => Answer::Error(400u16),
         Action::Triple => crate::triple::respond(runs, body),

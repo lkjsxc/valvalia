@@ -81,3 +81,17 @@ pub fn event(view: &crate::history::Event) -> String {
     out.push_str("]}");
     out
 }
+
+// The catalog limits the number of rows and names. Return one complete
+// manifest so clients can replace their local index after losing history.
+pub fn index(view: &crate::generations::View) -> String {
+    let mut text = format!("{{\"generation\":{},\"runs\":[", view.number);
+    let mut comma = "";
+    for run in &view.runs {
+        text.push_str(comma);
+        text.push_str(&record(run));
+        comma = ",";
+    }
+    text.push_str("]}");
+    text
+}
