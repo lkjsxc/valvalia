@@ -3,6 +3,7 @@ mod carry;
 mod groups;
 mod workers;
 mod counts;
+mod selection;
 mod address;
 mod reconcile;
 mod reversals;
@@ -284,6 +285,19 @@ fn session(threads: Threads, root: &mut Directory, input: &mut Stdin, output: &m
                     Ok(data) => data,
                     Err(reason) => format!("ERR,{}\n", reason),
                 };
+            }
+            "PREPARE" | "SELECT" if args.len() == 3 => {
+                response(&mut out, book.version, selection::update(root, &book, &args));
+            }
+            "OPENING" if args.len() == 1 => {
+                match selection::restore(root) {
+                    Ok((next, header)) => {
+                        book = next;
+                        journal = snapshot::start(&book);
+                        out = format!("{}\nOK,0\n", header);
+                    }
+                    Err(reason) => response(&mut out, book.version, Err(reason)),
+                }
             }
             "RULE" | "RULES" | "EXCEPTIONS" => {
                 out = match exceptions::run(&book, &mut rules, &args) {

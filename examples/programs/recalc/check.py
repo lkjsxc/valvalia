@@ -2034,6 +2034,43 @@ def allocations(ir, engine):
     expected += "OK,18\nOK,18\n" + line(*prior)
     return compare(ir, engine, [(data, expected)])
 
+def interrupt_selection(ir, engine):
+    start = ("IMPORT,2\nA,7\nB,8\nSET,0,PLAN!A1,A\nARCHIVE,jan,A1:C2,PLAN!A1:B1\n"
+             "PREPARE,jan,1\nSELECT,jan,1\n")
+    fix = ("BATCH,1,2\nB1,9\nB2,6\nARCHIVE,late,A1:C2,PLAN!A1:B1\nPREPARE,late,2\n")
+    initial = "OK,0\n" + "OK,1\n"*4
+    count = 0
+    for selected in (False, True):
+        with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+            root = Path(folder)
+            client = interactive(ir, engine, root)
+            try:
+                exchange(client, start + fix, initial + "OK,2\n"*3)
+                old = (root/".opening").read_bytes()
+                new = (root/".pending").read_bytes()
+                if selected:
+                    exchange(client, "SELECT,late,2\n", "OK,2\n")
+            finally:
+                stop_client(client)
+            assert client.returncode < 0
+            expected = new if selected else old
+            assert (root/".opening").read_bytes() == expected
+            for image, tag, values in [(old, "OPENING,jan,1", [7, 8]), (new, "OPENING,late,2", [9, 6])]:
+                header, workbook, *records = image.decode().splitlines()
+                assert header == tag
+                body = "".join(row+"\n" for row in records)
+                assert workbook == f"WORKBOOK,1,4,{zlib.adler32(body.encode())}"
+                assert list(csv.reader(records)) == [["A1", "'A"], ["B1", str(values[0])],
+                                                    ["A2", "'B"], ["B2", str(values[1])]]
+            answer = "OPENING,late,2\nOK,0\nA,9\nB,6\n" if selected else "OPENING,jan,1\nOK,0\nA,7\nB,8\n"
+            script = "OPENING\nCSV,A1:B2\n"
+            count += assert_equal(answer*2, execute(ir, engine, script*2, root))
+            # A separately injected mixed revision must preserve the live workbook.
+            (root/".opening").write_bytes(new.split(b"\n", 1)[0]+b"\n"+old.split(b"\n", 1)[1])
+            count += assert_equal("OK,0\nERR,IMAGE\n99\n", execute(ir, engine, "IMPORT,1\n99\nOPENING\nCSV,A1\n", root))
+    print("two interrupted selections and mixed-revision injection")
+    return count
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -2099,8 +2136,9 @@ CONTROLS = [
     (38, seal),
     (39, contracts),
     (40, allocations),
+    (41, interrupt_selection),
 ]
-LAST = 40
+LAST = 41
 
 
 def batches(stages, focused):

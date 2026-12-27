@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 28
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 28
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 41
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 41
 ```
 
 ## Records and cells
@@ -498,7 +498,7 @@ declared units.
 
 ## Focused checks
 
-Replace `--through 28` with `--stage 29` to exercise selection alone.
+Replace `--through 41` with `--stage 29` to exercise selection alone.
 Use exactly one option. Each focused run adds first:03 (arithmetic),
 first:11 (53 columns) and first:04 (unfinished sum), numbered from one.
 The full run includes every earlier case and control once. Counts include
@@ -583,3 +583,21 @@ refusal and the return trap for counting a single match twice.
 `ALLOCATE,v,-5,A1:C1` writes -2, -2, -1 as one undoable edit.
 It replaces up to 128 cells in row-major order. Division truncates
 toward zero and the first cells receive one signed remainder unit each.
+
+## Restart at selection
+
+Use a private single-writer directory with stable archives. After ARCHIVE,
+`PREPARE,jan,1` writes and syncs a complete opening and its source identity
+in .pending. `SELECT,jan,1` checks that candidate against the current
+workbook and archive, renames it to .opening and syncs the directory.
+Neither command changes the live book. `OPENING` revalidates every byte
+against that archive, reports its identity and replaces the live book
+at revision zero. It ignores pending data. Repeated recovery loads the
+same corrected balances without applying a delta twice.
+
+Checkpoint 41 kills the waiting process after each acknowledged command.
+After PREPARE the prior selection survives. After SELECT the new one
+survives. It also injects a mixed image. Assume atomic same-directory
+rename and working file and directory sync. A sync error after rename
+leaves uncertain durability. The separate session model at checkpoint 24
+drops unsynced bytes and names. Neither test simulates physical power loss.
