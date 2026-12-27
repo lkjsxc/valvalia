@@ -31,7 +31,9 @@ Temporary compiler copies are removed when the command exits.
 Native driver-root registration is checked before bootstrap. After the fixed
 point, independent suites run within the total worker allowance. The default is
 four workers; two and three are also supported. Import precedence reserves two
-slots for its existing pool. Macro-pattern parity reserves two slots and the
+slots for its existing pool. Qualified recovery, fragment integrity and match footprint
+each compile a whole compiler tree in over 3 GiB, so they run one after another beside the
+other suites. Macro-pattern parity reserves two slots and the
 macro-import case runner uses one slot. Timings record wall-clock duration.
 The outer nontermination watchdog allows twenty minutes by default, including
 the parser, cache, edit and unit controls after a configuration matrix. The

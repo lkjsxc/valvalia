@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/tools" "$scratch/bin"
-for script in tools/*.sh; do : > "$scratch/$script"; done
+for script in tools/*.sh tools/*.py; do : > "$scratch/$script"; done
 cp tools/handoff-check.sh "$scratch/tools/"
 cd "$scratch"
 cat > producer <<'EOF'
@@ -18,6 +18,10 @@ case $scenario in
     timeout) exec sleep 5 ;;
 esac
 EOF
+
+for label in qualified-recovery fragment-integrity match-footprint; do
+    echo 'sleep 0.3' > "tools/$label-test.sh"
+done
 
 # Record both watchdogs in each suite's log. Shorten only the sleeping
 # command's deadline and let the system timeout deliver its real status.
@@ -52,7 +56,15 @@ row_failure() {
     awk -v status="$1" '$1 == "trait-authority" && $3 == status && $4 == 1 { found=1 }
         END { exit !found }' target/handoff-check.*/timings.tsv
 }
+one_large_at_a_time() {
+    cat target/handoff-check.*/{qualified-recovery,fragment-integrity,match-footprint}.time | sort -n |
+        awk '$1 < end { exit 1 } { end = $2; rows++ } END { if (rows != 3) exit 1 }' ||
+        { echo 'large suites overlapped or did not run' >&2; exit 1; }
+}
+VALVALIA_GATE_JOBS=4 run_rows default 0
+one_large_at_a_time
 run_rows default 0
+one_large_at_a_time
 budgets attributes-cfg 1200
 budgets specification-contracts 3600
 budgets trait-authority 1200 600

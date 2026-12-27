@@ -24,6 +24,8 @@ work=$(mktemp -d "$PWD/target/handoff-check.XXXXXX")
 started_ns=$(date +%s%N)
 declare -A weights=() labels=() starts=()
 active=0 failed=0 completed=0
+# Suites that compile a whole compiler tree take over 3 GiB each: one at a time.
+large_queue=() large_running=
 printf 'suite\tseconds\tstatus\tworkers\n' > "$work/timings.tsv"
 
 cleanup() {
@@ -140,9 +142,17 @@ wait_finished() {
     fi
     active=$((active - weight))
     completed=$((completed + 1))
+    [[ $label != "$large_running" ]] || large_running=
     unset 'weights[$finished]' 'labels[$finished]' 'starts[$finished]'
 }
+next_large() {
+    [[ -z $large_running ]] && ((${#large_queue[@]})) || return 0
+    large_running=${large_queue[0]}
+    large_queue=("${large_queue[@]:1}")
+    launch 1 "$large_running" bash "tools/$large_running-test.sh" "$compiler"
+}
 launch() {
+    next_large
     local weight=$1 label=$2
     shift 2
     local watchdog=1200s
@@ -215,9 +225,7 @@ launch 2 macro-patterns env VALVALIA_MACRO_PATTERN_JOBS=2 bash tools/macro-patte
 launch 1 macro-imports bash -euc 'handoff_macro_imports "$@"' -- "$compiler"
 launch 1 generated-macro-definitions timeout --kill-after=10s 270s bash tools/generated-macro-definitions-test.sh "$compiler"
 launch 1 impl-member-macros bash tools/impl-member-macros-test.sh "$compiler"
-launch 1 qualified-recovery bash tools/qualified-recovery-test.sh "$compiler"
-launch 1 fragment-integrity bash tools/fragment-integrity-test.sh "$compiler"
-launch 1 match-footprint bash tools/match-footprint-test.sh "$compiler"
+large_queue=(qualified-recovery fragment-integrity match-footprint)
 [[ -z $baseline ]] || launch 1 baseline-bootstrap bash -euc 'handoff_baseline "$@"' -- "$work"
 launch 1 partial-import bash tools/partial-import-test.sh "$compiler"
 launch 1 macro-statements bash tools/macro-statement-test.sh "$compiler"
@@ -246,7 +254,8 @@ launch 1 independence sh tools/check-independence.sh
 launch 2 import-precedence bash tools/import-precedence-test.sh "$compiler"
 # All three partial-check parts ran once. attributes-cfg includes attribute-parser
 # (48 controls on both engines plus two native depth checks).
-while ((active)); do wait_finished; done
+next_large
+while ((active)); do wait_finished; next_large; done
 ((failed == 0)) || exit 1
 elapsed_ns=$(($(date +%s%N) - started_ns))
 awk -v ns="$elapsed_ns" -v jobs="$jobs" -v suites="$completed" -v logs="$work" \
