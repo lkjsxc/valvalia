@@ -130,7 +130,7 @@ pub fn publish(held: &Snapshot, packets: &[Packet], out: &mut Stdout) {
 pub fn run<C: Cursor<u8>>(
     root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, paired: bool,
 ) -> Result<(), Fault> {
-    let work = crate::ticket::number(src)?;
+    let work = crate::wire::number(src)?;
     let filter = crate::paths::read(src)?;
     let plan = rules::read(src, true)?;
     let held = snapshot::hold(root, &filter)?;

@@ -4,7 +4,7 @@ use crate::graph;
 use crate::lines;
 use crate::snapshot;
 use crate::stride::{self, Event};
-use crate::ticket::number;
+use crate::wire::number;
 use crate::winners::Range;
 
 fn budget<C: Cursor<u8>>(src: &mut C) -> Result<usize, Fault> {

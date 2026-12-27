@@ -1124,10 +1124,88 @@ def nul_records(ir, engine):
         compare("nul bound", forest(ir, engine, root, b"nul\n1\n4\nab\n"), prefix+b"E:line:5\n")
 
 
+def checkpoints(_, engine):
+    ir = emit(HERE, "checkpoint", "checkpoint.vva")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        base = Path(tmp)
+        root, config, state = [base / name for name in ("root", "config", "state")]
+        for path in (root, config, state):
+            path.mkdir()
+        files = {"a": b"ab\nba\n", "b": b"a"}
+        populate(root, files)
+        spec = b"a\n"
+        populate(config, {"pattern": spec})
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out",
+                   "--grant", f"root={root}", "--grant", f"state={state}", "--grant", f"config={config}"]
+
+        def run(generation, count=1):
+            return invoke(command, b"%d\n%d\n0\n" % (generation, count)).stdout
+
+        key = identity(spec, files)
+        messages = [b"M:0:0:1\n", b"M:0:4:5\n", b"M:1:0:1\n"]
+        positions = [(0, 3, 2), (1, 0, 4), (2, 0, 5)]
+
+        def image(n):
+            file, offset, work = positions[n-1]
+            return (b"SG2\n%d\n%d\n%d\n0\n%d\n" % (n, file, offset, work)
+                    + blob(key) + blob(messages[n-1]))
+
+        def reply(n):
+            return b"C:%d:%d:%d:%d\n" % ((n,) + positions[n-1]) + messages[n-1]
+
+        live = state / "scan"
+        compare("first checkpoint", run(0), reply(1))
+        compare("exact state", live.read_bytes(), image(1))
+        for path, original in [(root / "a", files["a"]), (config / "pattern", spec)]:
+            (base / "changed").write_bytes(b"b" + original[1:])
+            (base / "changed").replace(path)
+            compare("stale input", run(1), b"E:stale:1\n")
+            compare("unchanged checkpoint", live.read_bytes(), image(1))
+            path.write_bytes(original)
+        compare("stale writer", run(0), b"E:generation:1\n")
+        compare("next file", run(1), reply(2))
+        compare("last unterminated", run(2), reply(3))
+        compare("eof", run(3), b"C:3:2:0:5\n")
+
+        phases = [b"locked\n", b"written\n", b"synced\n", b"renamed\n", b"committed\n"]
+        for stop in range(len(phases)):
+            live.write_bytes(image(1))
+            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                try:
+                    proc.stdin.write(b"1\n1\n1\n")
+                    for index, phase in enumerate(phases[:stop+1]):
+                        proc.stdin.flush()
+                        compare("barrier", read_exact(proc.stdout, len(phase)), phase)
+                        if index == 0 and stop == 0:
+                            compare("second writer", run(1), b"E:busy:0\n")
+                        if index < stop:
+                            proc.stdin.write(b"go\n")
+                    if stop in (1, 2):
+                        compare("pending image", (state / "pending").read_bytes(), image(2))
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait(timeout=30)
+            visible = 1 if stop < 3 else 2
+            compare("restart image", live.read_bytes(), image(visible))
+            compare("restart reply", run(visible, 0), reply(visible))
+            compare("resume", run(visible), reply(visible+1))
+
+            # Independent loss model starts from a durable old image.
+            # Unsynced pending data and its directory entry disappear.
+            # Between rename and directory sync consider both names durable in turn.
+            recovered = [1] if stop < 3 else ([1, 2] if stop == 3 else [2])
+            for version in recovered:
+                (state / "pending").unlink(missing_ok=True)
+                live.write_bytes(image(version))
+                compare("loss model", run(version), reply(version+1))
+                compare("loss model state", live.read_bytes(), image(version+1))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 22))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 23))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1176,6 +1254,8 @@ def main():
         additions.append(long_records)
     if args.through >= 21:
         additions.append(nul_records)
+    if args.through >= 22:
+        additions.append(checkpoints)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

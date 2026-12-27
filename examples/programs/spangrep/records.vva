@@ -39,11 +39,11 @@ fn scan<P: Provider>(block: &P, machine: &Machine, out: &mut Stdout) -> Result<(
 pub fn search<C: Cursor<u8>>(
     root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, extended: bool, nul: bool,
 ) -> Result<(), Fault> {
-    let width = crate::ticket::number(src)?;
+    let width = crate::wire::number(src)?;
     if width > 16384 {
         return Err(fault("chunk", width));
     }
-    let limit = if extended { crate::ticket::number(src)? } else { crate::lines::MAX_LINE };
+    let limit = if extended { crate::wire::number(src)? } else { crate::lines::MAX_LINE };
     if limit > 262144 {
         return Err(fault("record-limit", limit));
     }

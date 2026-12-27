@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 21
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 22
 done
 ```
 
@@ -476,3 +476,46 @@ framed as F, a colon, UTF-8 path bytes and a NUL. L and R retain their
 ordinary format. Read the byte counts of both R payloads before consuming
 the final LF. Offsets include all prior separators. ASCII rules still
 apply. Use GNU grep with -az on common expressions to compare hits.
+
+## Durable record checkpoints
+
+Use a private, trusted, local Linux state directory, separate from the
+regular source tree and config directory. All writers must cooperate.
+The [checkpoint entry](checkpoint.vva) reads one expression with a final LF
+from config/pattern and accepts three LF-terminated decimal fields. Supply
+the expected generation (initially 0), a record count (1–262144, or 0 to
+replay the last reply) and barrier flag 0. For example, run from the root.
+
+```sh
+p=examples/programs/spangrep
+mkdir -p target
+work=$(mktemp -d target/span-state.XXXXXX)
+mkdir "$work/config" "$work/state"
+printf 'ab\n' >"$work/config/pattern"
+for generation in 0 1; do
+    printf '%s\n1\n0\n' "$generation" | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/checkpoint.vva" --engine native --grant root="$p/sample" --grant config="$work/config" --grant state="$work/state" --grant input --grant out
+done
+```
+
+C:generation:file-index:offset:work precedes M:file-index:start:end records
+for the committed page. Indices start at zero. The next cursor points to a
+record boundary or file count at EOF. Reaching EOF again leaves generation
+unchanged. A wrong generation reports the current generation. After a lost
+reply request count zero at that generation. Deduplicate by generation.
+The scan keeps exact pattern, paths and bytes with the last reply (1 MiB
+maximum) and cumulative work. A changed snapshot or expression is stale.
+Each LF record may use up to the whole tree byte quota and one million
+transitions. Change to a fresh state directory to start another scan.
+
+Writers hold a nonblocking exclusive advisory lock on writer, discard
+leftover pending, write a private pending file, sync it, atomically rename
+to scan and sync the directory. Never remove writer during use. With atomic
+same-directory rename and reliable file and directory fsync, a process
+restart sees the new generation from rename onward. Loss of unsynced
+directory entries may retain the old generation until directory sync.
+A failed directory sync reports uncertain, requiring inspection and a
+successful sync before relying on durability. Stable source trees and
+trusted state are assumptions. No filesystem-wide transaction is provided.
+For interruption tests flag 1 emits locked, written, synced, renamed and
+committed lines at reached steps and waits for a go line at each. The
+checker kills only its private processes and models unsynced loss separately.

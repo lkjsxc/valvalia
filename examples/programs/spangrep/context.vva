@@ -1,6 +1,6 @@
 use crate::cursor::{self, Cursor};
 use crate::diagnostics::{Fault, fault};
-use crate::ticket::number;
+use crate::wire::number;
 
 struct Row {
     text: Vec<u8>,

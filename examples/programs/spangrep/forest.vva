@@ -11,6 +11,7 @@ mod piece;
 mod paths;
 mod pages;
 mod ticket;
+mod wire;
 mod stride;
 mod windows;
 mod records;

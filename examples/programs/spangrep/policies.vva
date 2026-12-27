@@ -1,7 +1,7 @@
 use crate::cursor::Cursor;
 use crate::diagnostics::{Fault, fault};
 use crate::paths;
-use crate::ticket::number;
+use crate::wire::number;
 
 // Report all matching policy IDs, including multiple applicable
 // declarations on one file. Exclusion is local to a declaration.
