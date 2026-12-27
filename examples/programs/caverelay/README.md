@@ -273,3 +273,31 @@ reconnects the same seat with `connected`. Use sync to recover accepted
 orders. Four reconnects and 256 messages total. A 30-second monotonic
 deadline from start or last tick change cancels the session, as do transport
 errors including blocked writes. Silence never supplies a wait.
+
+## Persistent season
+
+Use the season grants above. Run [the season demo](fixtures/history.txt)
+with a fresh store. A new process with the same pack and store can
+repeat `audit` to see the unlocked levels followed by all replay traces.
+
+* `begin` creates a campaign if none exists. The open list follows pack
+  order. A win opens direct successors, a live or lost attempt never does.
+* `record attempt ID trackA trackB` appends a replay of an unlocked
+  mission. Attempt numbers run from 1 to 32 in order. Past entries
+  remain available, including live prefixes. Recover an interrupted play
+  by taking the tracks from the attempt record or reusing them as planner
+  prefixes. Save a continuation under the next number.
+* `show attempt` returns the attempt number and mission ID, then initial
+  state, every tick with its acceptance mask, and final Q. `audit`
+  replays all attempts. Each read validates the entire file first.
+
+The canonical UTF-8 `campaign` file (at most 32768 bytes) begins with
+`season1 packBytes`, LF, exact pack bytes and LF. Each record command
+is followed on the same line by S and Q. The last line lists open IDs.
+Every command, state, score and unlock is regenerated before acceptance.
+The file detects inconsistent edits but carries no proof of authorship.
+The single writer stages a private file named `pending`, syncs, renames
+and syncs the directory. An abandoned pending file is ignored and
+replaced on the next write. A final sync failure means the new name may
+already be visible. Stage 9 checks restoration, staging failures, alternate
+runs, terminal priority, score and pack substitution and the history limit.

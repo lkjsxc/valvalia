@@ -80,3 +80,6 @@ def season(through, target, run):
         if through >= 7:
             from resume_check import interruptions
             interruptions(run, root)
+        if through >= 9:
+            from history_check import history
+            history(run, root)

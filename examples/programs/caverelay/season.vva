@@ -1,3 +1,4 @@
+mod history;
 mod storage;
 mod checkpoint;
 mod planner;
@@ -42,6 +43,7 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
 
 fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
     match row[0] {
+        "begin" | "record" | "show" | "audit" => history::command(pack, store, row),
         "plan" | "pause" | "resume" => planner::command(pack, store, row),
         "play" => {
             arity(row, 4)?;

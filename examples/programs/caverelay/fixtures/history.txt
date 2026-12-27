@@ -1,0 +1,10 @@
+begin
+record 1 11 5226 0000
+record 2 11 5226 1000
+record 3 11 00000 00000
+record 4 22 20000 52226
+record 5 33 9000 5226
+record 6 44 77 52
+plan 44 77 52 2 64 128 ?? ??
+record 7 44 7700 5226
+audit
