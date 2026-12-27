@@ -1057,13 +1057,16 @@ def run(engine, stage):
     if stage >= 23:
         check_download.resume(c, engine, download)
     if stage >= 24:
-        check_download.partial(c, engine, emit(HERE, function="cached_download"), peer)
+        transfers = emit(HERE, function="cached_download")
+        check_download.partial(c, engine, transfers, peer)
+    if stage >= 25:
+        check_download.pressure(c, engine, transfers, peer)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 25))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 26))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

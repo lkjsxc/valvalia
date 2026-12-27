@@ -205,3 +205,79 @@ def partial(c, engine, ir, peer):
             c.verify(wait_idle(port)["partial"], 0)
             for n in (1, 3):
                 c.verify(cache.raw(c, upstream, cache.command(b"GET", f"{n}/r7/log".encode())), cache.bulk(data[n]))
+
+
+def pressure(c, engine, ir, peer):
+    import contextlib
+    import time
+    import check_cache as cache
+    import check_publish as pub
+    from check_feed import History
+
+    publisher = c.emit(c.HERE, function="publish")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp, contextlib.ExitStack() as stack:
+        root, store = Path(tmp)/"root", Path(tmp)/"store"
+        root.mkdir()
+        store.mkdir()
+        history = History()
+        for n in range(1, 11):
+            c.generation(root, n, sample(n))
+            history.publish(n, sample(n))
+        c.publish(root, 1)
+        upstream = stack.enter_context(cache.writer(c, peer, engine, store))
+        for n in range(32):
+            c.verify(cache.raw(c, upstream, cache.command(b"SET", f"seed{n}".encode(), b"")), b"+OK\r\n")
+        port = stack.enter_context(c.server(ir, engine, root, download=True, peer=upstream, publishing=True))
+        streams = {}
+        for n in range(1, 10):
+            if n != 1:
+                c.publish(root, n)
+                c.fetch(port, "/refresh", dict(generation=n), "POST")
+            if n in (1, 2, 3, 9):
+                streams[n] = subscriber(c, stack, port, f"s{n}")
+        c.verify(get(c, port, "/events?subscriber=fifth", []), expected(9, b"", 400))
+        c.verify(get(c, port, "/drain?subscriber=fifth", []), expected(9, b"", 404))
+        c.verify(get(c, port, "/drain?subscriber=", []), expected(9, b"", 400))
+        with pub.paused(c, publisher, engine, root, 9, 10) as writer:
+            for step in pub.STEPS[:-1]:
+                pub.barrier(c, writer, step)
+                if step != "CURRENT renamed":
+                    pub.resume(writer)
+            c.fetch(port, "/generation", dict(generation=9))
+            c.fetch(port, "/refresh", dict(generation=10), "POST")
+            data = history.artifact(10)
+            c.verify(get(c, port, LOG, [("Range", "bytes=1-")]), expected(10, data, 206, (1, 3)))
+            for n, action in [(1, "reset"), (2, "reset"), (3, "replay"), (9, "replay")]:
+                c.fetch(port, f"/drain?subscriber=s{n}", dict(cursor=n, waiting=True, latest=10,
+                                                             next=action, view=n == 9))
+            c.fetch(port, "/drain", dict(active=4, pending=4, peak=4, resets=0))
+            until = time.monotonic()+c.TIMEOUT
+            counts = cache.stats(c, port)["cache"]
+            while counts["pending"] and time.monotonic() < until:
+                time.sleep(0.02)
+                counts = cache.stats(c, port)["cache"]
+            c.verify(counts, dict(pending=0, hits=0, misses=1, fills=0, served=0, conflicts=0,
+                                  failed=0, bypass=1, cancelled=0))
+            c.verify(cache.raw(c, upstream, cache.command(b"GET", b"10/r7/log")), cache.NULL)
+            c.verify(cache.raw(c, upstream, cache.command(b"STATUS")), cache.bulk(b"0 32 32"))
+            pub.resume(writer)
+            pub.barrier(c, writer, "CURRENT durable")
+            pub.resume(writer)
+            c.verify(writer.communicate(timeout=c.TIMEOUT)[0], b"published 10\n")
+            c.verify(writer.returncode, 0)
+        for n, stream in streams.items():
+            c.read_event(stream, c.event_frame(n, len(sample(n))))
+            ack(c, port, f"s{n}", n)
+            for frame in history.after(n):
+                c.read_event(stream, frame)
+            ack(c, port, f"s{n}", 10)
+            c.fetch(port, f"/drain?subscriber=s{n}", dict(cursor=10, waiting=False, latest=10,
+                                                         next="current", view=True))
+        c.fetch(port, "/drain", dict(active=4, pending=0, peak=4, resets=2))
+        with c.server(ir, engine, root, download=True, publishing=True, peer=upstream) as restored:
+            runs = sample(10)
+            current = dict(generation=10, runs=len(runs), records=[c.record(k, runs) for k in sorted(runs)])
+            path = "/history?after=9&budget=4096"
+            c.fetch(restored, path, dict(events=[current], cursor=10))
+            c.verify(get(c, restored, path+"&projects=core", []), expected(10, b"", 404))
+            c.fetch(restored, "/history?after=10&budget=4096&projects=core", dict(events=[], cursor=10))

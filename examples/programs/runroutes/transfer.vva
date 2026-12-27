@@ -37,6 +37,7 @@ impl Server {
             return self.windows.acknowledge(&request.query).unwrap_or(ranges::error("400 Bad Request"));
         }
         if request.raw_path == "/drain" && request.method == "GET" {
+            if !request.query.is_empty() { return self.windows.progress(&request.query, &self.store); }
             return self.windows.stats();
         }
         let Ok(hit) = admission::select(&self.table, &request) else {

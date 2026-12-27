@@ -97,3 +97,27 @@ impl Windows {
         }
     }
 }
+
+// Report what accepting this batch now would entail. Do not consume it,
+// enqueue work, or infer artifact availability from the event ring.
+impl Windows {
+    pub fn progress(&self, query: &str, store: &crate::generations::Store) -> Vec<u8> {
+        let Some(name) = query.strip_prefix("subscriber=") else { return ranges::error("400 Bad Request"); };
+        if !names::token(name) { return ranges::error("400 Bad Request"); }
+        for item in &self.items {
+            if item.name != name { continue; }
+            let Some(id) = names::number(&item.cursor) else { return ranges::error("400 Bad Request"); };
+            let action = match crate::replay::classify(&store.feed, id) {
+                crate::replay::Position::Current => "current",
+                crate::replay::Position::Replay => "replay",
+                crate::replay::Position::Reset => "reset",
+            };
+            let view = store.get(id).is_some();
+            let latest = store.feed.revision();
+            let waiting = item.awaiting;
+            let text = format!("{{\"cursor\":{id},\"waiting\":{waiting},\"latest\":{latest},\"next\":\"{action}\",\"view\":{view}}}");
+            return ranges::message("200 OK", "Content-Type: application/json\r\n", text.as_bytes(), false);
+        }
+        ranges::error("404 Not Found")
+    }
+}

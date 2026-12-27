@@ -2,8 +2,8 @@
 
 From the repository root, select a built valvalia compiler. The demo starts
 a private archive and Cache Log, reports cache hits, publishes through
-build 10, restarts the archive and prints the replay and rebuilt index. It needs Python 3, Git with the pinned writer commit,
-tar and Linux loopback.
+build 10, restarts the archive and prints the replay and rebuilt index.
+It needs Python 3, Git with the pinned writer commit, tar and Linux loopback.
 
 ```sh
 export VALVALIA_COMPILER="$PWD/target/valvalia"
@@ -22,14 +22,15 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 24 for snapshots, routing, comparison, publication,
-events, cache checks, change exports and three-way comparison. The runner
+stage number from 1 to 25 for snapshots, routing, comparison, publication,
+events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
+publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 24
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 25
 ```
 
 ## Snapshot
@@ -349,8 +350,8 @@ return owned strings in source order. No worker messaging is required.
 
 Prepare and sync immutable `gN` files, their directories and the parent
 before publication. Grant the [publisher](publisher.vva) read and write
-access to the same private live root. Pass the expected parent and the new number. For example,
-with generation 2 active and generation 3 prepared, run
+access to the same private live root. Pass the expected parent and the
+new number. With generation 2 active and generation 3 prepared, run
 
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry publish --engine native \
@@ -360,7 +361,8 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry publish --
 It validates the target, writes and syncs `.pending`, renames it to
 `HISTORY`, syncs the directory, then repeats for `CURRENT`. A gap
 starts a new history. The successful selector rename makes the new
-build visible. A failed sync leaves the outcome uncertain. Reopen the
+build visible. Check stdout for `published N` before relying on success.
+The publisher also returns normally on a reported error. A failed sync leaves the outcome uncertain. Reopen the
 root before deciding whether to publish again. A private test argument
 `step` requires a plus byte on stdin after each reported operation.
 
@@ -453,3 +455,15 @@ per 206 turn. GET /cache wraps normal counters in `cache`, with
 `partial` for unfinished 206 writes and `overlap` for refreshes during
 those writes. The check requires two such refreshes before finishing
 the old response, then compares both stored objects with the archive.
+
+## Per-stream recovery
+
+On either download entry, GET `/drain?subscriber=NAME` reports the
+last batch cursor, whether it awaits acknowledgement, the latest
+generation, the action after acknowledgement (`current`, `replay` or
+`reset`) and whether that batch cursor still has a view. A missing
+name returns 404. A malformed query returns 400. This snapshot pins
+nothing. Read a complete batch before acknowledging even if the
+server already reports its cursor. The final test holds four streams
+open during publication with the writer full and compares these
+predictions with the actual events.
