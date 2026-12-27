@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The field of a returned record has the region that the parameter names.
+struct Row<'r> { label: &'r str }
+fn name<'r, 'b>(rows: &mut Vec<Row<'r>>, label: &'b str) {
+    rows.get_mut(0).unwrap().label = label;
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let mut rows = vec![Row { label: "a" }];
+    name(&mut rows, &old);
+    rows[0].label.len()
+}

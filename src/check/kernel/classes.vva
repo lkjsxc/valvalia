@@ -229,6 +229,96 @@ fn no_class(line: usize) -> Diagnostic {
     error(line, "E_BORROW", "stored view has no matching class under its bound")
 }
 
+/// Where a view of `wanted` can point inside `root`, by class. None when a type
+/// that views itself gives no finite answer, or a referent hides its contents.
+/// With `exclusive`, only what an exclusive reference can show: nothing behind
+/// a shared one.
+pub(super) fn occurrences(types: &[Type], root: usize, wanted: usize, exclusive: bool) -> Option<Vec<Vec<Projection>>> {
+    let mut pending: Vec<(usize, Vec<Projection>)> = vec![(root, Vec::new())];
+    let mut seen: BTreeSet<(usize, Vec<Projection>)> = BTreeSet::new();
+    let mut result = Vec::new();
+    while let Some((ty, path)) = pending.pop() {
+        let path = class_path(types, root, &path)?;
+        if !seen.insert((ty, path.clone())) { continue; }
+        if seen.len() > 256usize || path.len() > 32usize { return None; }
+        let fits = match (&types[ty].kind, &types[wanted].kind) {
+            (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
+                TypeKind::Slice { inner: element, .. }) => inner == element,
+            // One value can be viewed as a slice of its own type.
+            (_, TypeKind::Slice { inner: element, .. }) if ty == *element && path.last() != Some(&Projection::Each) => return None,
+            _ => ty == wanted,
+        };
+        if fits && !result.contains(&path) { result.push(path.clone()); }
+        let mut children: Vec<(Projection, usize)> = Vec::new();
+        match &types[ty].kind {
+            TypeKind::Ref { mutable: false, .. } if exclusive => {}
+            TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner } => children.push((Projection::Deref, *inner)),
+            TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. } =>
+                children.push((Projection::Each, *inner)),
+            TypeKind::Struct { fields, .. } => {
+                for (index, field) in fields.iter().enumerate() { children.push((Projection::Field(index), field.ty)); }
+            }
+            TypeKind::Enum { variants, .. } => {
+                for (tag, variant) in variants.iter().enumerate() {
+                    for (index, field) in variant.fields.iter().enumerate() {
+                        children.push((Projection::VariantField(tag, index), field.ty));
+                    }
+                }
+            }
+            TypeKind::Dyn { .. } | TypeKind::Function { .. } | TypeKind::Guard { .. } => return None,
+            TypeKind::Cell { inner } | TypeKind::RefCell { inner } => if is_view(types, *inner) { return None; },
+            _ => {}
+        }
+        for (projection, child) in children {
+            if !is_view(types, child) { continue; }
+            let mut next = path.clone();
+            next.push(projection);
+            pending.push((child, next));
+        }
+    }
+    Some(result)
+}
+fn unknown(line: usize) -> Diagnostic {
+    error(line, "E_BORROW", "a store has no known storage")
+}
+/// The storage that a place behind returned exclusive references stands for.
+/// A bound names what the reference was made from, and the reference shows
+/// something of its own type there. One list holds the places of one bound.
+pub(super) fn stands_for(
+    state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
+) -> Result<Vec<Vec<Origin>>, Diagnostic> {
+    let mut ty = function.locals[place.local].ty;
+    let mut wanted = ty;
+    let mut through = 0usize;
+    for (i, projection) in place.projections.iter().enumerate() {
+        let reference = matches!(types[ty].kind, TypeKind::Ref { .. });
+        ty = concrete_step(types, ty, projection).ok_or_else(|| unknown(line))?;
+        if reference { through = i + 1; wanted = ty; }
+    }
+    let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
+    let mut results = Vec::new();
+    for bound in resolve_place(state, types, function, &prefix).sources {
+        let owner = bound.origin;
+        let Some(root) = base(types, function, &owner.root) else { continue; };
+        let mut found = vec![Vec::new()];
+        if !bound.exact {
+            let mut storage = root;
+            for step in &owner.projections { storage = concrete_step(types, storage, step).ok_or_else(|| unknown(line))?; }
+            found = occurrences(types, storage, wanted, true).ok_or_else(|| unknown(line))?;
+        }
+        let mut places = Vec::new();
+        for path in found {
+            let mut projections = owner.projections.clone();
+            projections.extend_from_slice(&path);
+            projections.extend_from_slice(&place.projections[through..]);
+            let projections = class_path(types, root, &projections).ok_or_else(|| unknown(line))?;
+            places.push(Origin { root: owner.root.clone(), projections });
+        }
+        results.push(places);
+    }
+    Ok(results)
+}
+
 struct Found {
     addresses: Vec<Origin>,
     // Each bound that has no class for the view, nor a reference that leads to one.
