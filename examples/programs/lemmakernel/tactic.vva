@@ -207,3 +207,12 @@ pub fn demo(text: &str, sequence: bool) -> String {
         Err(e) => format!("error {}\n", e.reason),
     }
 }
+
+pub struct Interactive {}
+
+impl crate::script::Tactics for Interactive {
+    fn solve(k: &mut Kernel, text: &str, sequence: bool) -> Result<usize, Failure> {
+        let (id, _) = prove(k, text, sequence)?;
+        Ok(id)
+    }
+}

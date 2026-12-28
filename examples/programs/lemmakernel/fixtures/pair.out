@@ -1,0 +1,7 @@
+f forall z0. P(z0) -> Q(z0) |- P(a) -> Q(a)
+q forall z0. P(z0) -> Q(z0), P(a) |- Q(a)
+r a = b, forall z0. P(z0) -> Q(z0), P(a) |- Q(b)
+---
+pb a = b, P(a) |- P(b)
+g forall z0. P(z0) -> Q(z0) |- P(b) -> Q(b)
+qb forall z0. P(z0) -> Q(z0), a = b, P(a) |- Q(b)

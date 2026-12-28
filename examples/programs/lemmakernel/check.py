@@ -164,6 +164,76 @@ fn main() {
               f"wall={time.monotonic()-start:.3f}s", flush=True)
 
 
+def observe_workers(work):
+    """On Linux count threads of the program itself, outside the language."""
+    import time
+    binary = work / "pair"
+    run([V, "build", HERE / "parallel.vva", "--no-store", "--grant", "input",
+         "--grant", "out", "--grant", "threads=2", "-o", binary])
+    count = 4096
+    rows = "".join(f"r{i} impe f p\n" for i in range(count))
+    block = "".join(f"r{i} A -> B, A |- B\n" for i in range(count))
+    data = "f assume : A -> B\np assume : A\n---\n" + rows + "---\n" + rows
+    expected = (block + "---\n" + block).encode()
+    with tempfile.TemporaryFile(dir=work) as source, tempfile.TemporaryFile(dir=work) as sink:
+        source.write(data.encode())
+        source.seek(0)
+        peak = 0
+        with subprocess.Popen([binary], cwd=work, stdin=source, stdout=sink) as proc:
+            tasks = Path(f"/proc/{proc.pid}/task")
+            deadline = time.monotonic() + 20
+            while proc.poll() is None:
+                if time.monotonic() >= deadline:
+                    proc.kill()
+                    raise TimeoutError("native paired proof workload")
+                try:
+                    peak = max(peak, len(list(tasks.iterdir())))
+                except FileNotFoundError:
+                    break
+                time.sleep(0.0005)
+            if proc.wait() != 0:
+                raise AssertionError("native paired process failed")
+        sink.seek(0)
+        if sink.read() != expected or peak != 2:
+            raise AssertionError(("paired output or thread count", peak))
+    print(f"native observed {peak} threads, {2 * count} checked applications")
+
+
+def paired(engine, work):
+    # Use the same worker model with ordinary ordered calls as a Rust reference.
+    source = (HERE / "parallel.vva").read_text().split("    par {")[0]
+    source += """
+    (batch::check(axioms, left), batch::check(axioms, right))
+}
+fn main() {
+    use std::io::Read;
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input).unwrap();
+    print!("{}", batch::run(&input));
+}
+"""
+    rust = work / "parallel.rs"
+    rust.write_text(source)
+    model = work / "many"
+    run(["rustc", "--edition=2021", "-Awarnings", rust, "-o", model])
+    header, left, right = (HERE / "fixtures/pair.in").read_bytes().split(b"\n---\n")
+    first, second = (HERE / "fixtures/pair.out").read_bytes().split(b"---\n")
+    command = [V, "run", HERE / "parallel.vva", "--no-store", "--engine", engine,
+               "--grant", "input", "--grant", "out"]
+    for a, b, x, y in [(left, right, first, second), (right, left, second, first)]:
+        data = b"\n---\n".join([header, a.rstrip(), b.rstrip()]) + b"\n"
+        expected = x + b"---\n" + y
+        if run([model], data) != expected:
+            raise AssertionError("Rust sequential batch differs")
+        for width in (1, 2):
+            result = run(command + ["--grant", f"threads={width}"], data)
+            if result != expected:
+                raise AssertionError((engine, width, expected, result))
+    print("both script orders, widths 1 and 2 match Rust and expected output")
+    if engine == "native":
+        observe_workers(work)
+
+
 def check(engine, through, work):
     model = rust_model(work)
     command = [V, "run", HERE / "main.vva", "--no-store", "--engine", engine,
@@ -186,6 +256,8 @@ def check(engine, through, work):
         if actual != expected:
             raise AssertionError("".join(difflib.unified_diff(
                 expected.decode().splitlines(True), actual.decode().splitlines(True))))
+    if through >= 13:
+        paired(engine, work)
     if through >= 10:
         records(command, model)
     if through >= 5:
@@ -202,7 +274,7 @@ if __name__ == "__main__":
         raise SystemExit("run without -O so oracle assertions remain active")
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:

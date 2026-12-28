@@ -1,0 +1,11 @@
+all assume : forall x. P(x) -> Q(x)
+seed assume : P(a)
+eq assume : a = b
+---
+f alle all : a
+q impe f seed
+r eqe eq q
+---
+pb eqe eq seed
+g alle all : b
+qb impe g pb

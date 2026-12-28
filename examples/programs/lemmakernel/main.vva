@@ -37,7 +37,7 @@ fn run(input: &str) -> String {
                 }
                 current = None;
             } else {
-                out.push_str(&proof.line(line));
+                out.push_str(&proof.line::<tactic::Interactive>(line));
             }
             continue;
         }

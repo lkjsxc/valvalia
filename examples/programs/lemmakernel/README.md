@@ -14,8 +14,8 @@ UTF-8 text on standard input and writes results on standard output.
 d=examples/programs/lemmakernel
 "$VALVALIA_COMPILER" run "$d/main.vva" --no-store --engine native \
   --grant input --grant out < "$d/fixtures/08.in"
-python3 -B "$d/check.py" interpreter --through 12
-python3 -B "$d/check.py" native --through 12
+python3 -B "$d/check.py" interpreter --through 13
+python3 -B "$d/check.py" native --through 13
 ```
 
 The harness requires Python 3 and Rust 2021 (`rustc` on PATH), builds under
@@ -93,6 +93,7 @@ For inspection outside a script use `terms`, `subst`, `parse FORMULA`,
 `auto FORMULA` or `then FORMULA`. The latter two display pending subgoals.
 `step RULE INDEX... : ARG` uses zero-based primitive slots, including those
 created by derived steps. `reset` clears these slots.
+
 ## Proof records
 
 Change the opening line to `record NAME` to append a certificate to a
@@ -151,3 +152,28 @@ and clearing assumptions. It also compares both compilers on four lifetime
 or ownership errors. A goal view survives a pop, two exclusive borrows of
 the table overlap, a builder consumes its saved proofs twice, and an
 iterator escapes its formula. Each passing twin must compile.
+
+## Two scripts with shared axioms
+
+```sh
+d=examples/programs/lemmakernel
+"$VALVALIA_COMPILER" run "$d/parallel.vva" --no-store --engine native \
+  --grant input --grant out --grant threads=2 < "$d/fixtures/pair.in"
+```
+
+The batch format has three sections separated by a line containing
+`---` with LF line endings. Write named `assume` steps in the first
+section. Each remaining section contains one script body without the
+`proof` and `end` lines. Both read the same checked axiom source. Each
+worker builds local term handles, assumptions and proof history. Axioms
+stay visible as hypotheses in results. The output contains the two
+transcripts in input order with a separator. An error in one script stops
+only that script.
+
+The worker supports primitive rules, derived rules and `norm`. The
+parallel call graph must be statically closed, so use the sequential
+entry for `auto` and `then` with boxed closures. Width one runs in order.
+The interpreter provides the reference execution. On Linux x86-64
+stage 13 compares both orders at widths one and two on both engines.
+For a separate native run it samples the executable's own thread count
+via Linux procfs and checks every line of 8,192 implication eliminations.

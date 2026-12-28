@@ -29,6 +29,12 @@ pub fn read(line: &str) -> Instruction<'_> {
     }
 }
 
+// A sequential session can run erased tactic closures. A worker gets
+// a statically selected policy so its call graph stays closed.
+pub trait Tactics {
+    fn solve(k: &mut Kernel, text: &str, sequence: bool) -> Result<usize, Failure>;
+}
+
 impl Script {
     pub fn new() -> Script {
         Script {
@@ -40,7 +46,7 @@ impl Script {
         }
     }
 
-    fn execute(&mut self, op: &Instruction) -> Result<usize, Failure> {
+    fn execute<T: Tactics>(&mut self, op: &Instruction) -> Result<usize, Failure> {
         if op.rule.is_empty() { return fail("missing rule"); }
         if self.slots.contains_key(op.label) { return fail("duplicate name"); }
         let mut refs = Vec::new();
@@ -59,19 +65,18 @@ impl Script {
         }
         if op.rule == "auto" || op.rule == "then" {
             if !refs.is_empty() { return fail("unexpected premises"); }
-            let (id, _) = crate::tactic::prove(&mut self.kernel, op.arg, op.rule == "then")?;
-            return Ok(id);
+            return T::solve(&mut self.kernel, op.arg, op.rule == "then");
         }
         crate::derived::apply(&mut self.kernel, op.rule, refs, op.arg)
     }
 
-    pub fn line(&mut self, line: &str) -> String {
+    pub fn line<T: Tactics>(&mut self, line: &str) -> String {
         if self.failed || line.is_empty() || line.starts_with("//") {
             return String::new();
         }
         self.number += 1;
         let op = read(line);
-        match self.execute(&op) {
+        match self.execute::<T>(&op) {
             Ok(id) => {
                 self.slots.insert(op.label.to_string(), id);
                 format!("{} {}{}\n", op.label, self.kernel.get(id).text(), self.note)
