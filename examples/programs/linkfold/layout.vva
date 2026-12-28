@@ -17,7 +17,7 @@ fn aligned(start: usize, align: usize) -> usize {
 }
 
 // Group equal names without perturbing input order inside each group.
-pub fn build(objects: &[Object], marks: &crate::live::Marks, trace: bool, out: &mut String) -> Result<Layout, Fault> {
+pub fn build(objects: &[Object], marks: &crate::live::Marks, mode: u8, out: &mut String) -> Result<Layout, Fault> {
     let mut groups: BTreeMap<&str, Vec<Piece>> = BTreeMap::new();
     let mut bases = Vec::new();
     for (file, obj) in objects.iter().enumerate() {
@@ -28,21 +28,25 @@ pub fn build(objects: &[Object], marks: &crate::live::Marks, trace: bool, out: &
         }
     }
 
-    let mut bytes = Vec::new();
+    let mut image = Layout { bases, bytes: Vec::new() };
     for (name, group) in &groups {
+        if *name == ".str" && mode >= 7 {
+            crate::pool::merge(objects, group, &mut image, mode == 7, out)?;
+            continue;
+        }
         for id in group {
             let part = &objects[id.file].sections[id.section];
-            let base = aligned(bytes.len(), part.align);
+            let base = aligned(image.bytes.len(), part.align);
             if base + part.data.len() > 16777216 {
                 return Err(Fault { kind: "capacity", at: base });
             }
-            while bytes.len() < base { bytes.push(0u8); }
-            bases[id.file][id.section] = base;
-            bytes.extend_from_slice(part.data);
-            if trace {
+            while image.bytes.len() < base { image.bytes.push(0u8); }
+            image.bases[id.file][id.section] = base;
+            image.bytes.extend_from_slice(part.data);
+            if mode == 4 {
                 out.push_str(&format!("map {} {} {} {} {}\n", name, id.file, id.section, base, part.data.len()));
             }
         }
     }
-    Ok(Layout { bases, bytes })
+    Ok(image)
 }

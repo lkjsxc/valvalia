@@ -172,9 +172,18 @@ fn solve(data: &[u8]) -> R<String> {
                 if active{groups.push((name,f,s))}
             }
         }
-        groups.sort();
+        groups.sort_by_key(|&(name,f,s)| (name, if name==".str" && data[0]>=7 {65535-files[f].sec[s].2.len()}else{0},f,s));
+        let mut pool:Vec<(&[u8],usize)>=vec![];
         for (name,f,s) in groups{
             let (_,align,bytes)=&files[f].sec[s];
+            if name==".str" && data[0]>=7 {
+                let addr=pool.iter().find(|(x,_)|x.ends_with(bytes)).map(|(x,p)|p+x.len()-bytes.len()).unwrap_or_else(||{
+                    let p=image.len();pool.push((bytes,p));image.extend(bytes);p
+                });
+                base[f][s]=addr;
+                if data[0]==7{writeln!(out,"string {f} {s} {addr}").unwrap()}
+                continue
+            }
             image.resize(image.len().next_multiple_of(*align),0u8);
             base[f][s]=image.len();
             if data[0]==4{writeln!(out,"map {name} {f} {s} {} {}",image.len(),bytes.len()).unwrap()}
@@ -205,7 +214,7 @@ fn solve(data: &[u8]) -> R<String> {
                     }else{writeln!(out,"overflow {name} {f} {s} {x}").unwrap()}
                 }
             }
-            if out.is_empty(){writeln!(out,"bytes {image:?}").unwrap()}
+            if out.is_empty() || data[0]==7{writeln!(out,"bytes {image:?}").unwrap()}
             return Ok(out)
         }
         for (f,o) in files.iter().enumerate(){

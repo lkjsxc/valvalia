@@ -48,3 +48,8 @@ Overflow reports name, input, section and offset.
 
 Request 6 follows relocations from the global _start definition. It prints
 keep or drop for every section in file order.
+
+Request 7 merges .str contributions before patching. Each must be one
+NUL-terminated byte string with byte alignment and no patches of its own.
+Longest strings go first, with input order breaking ties. References to
+a suffix or duplicate use the first matching end.

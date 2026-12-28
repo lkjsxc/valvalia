@@ -1,3 +1,4 @@
+mod pool;
 mod live;
 mod reloc;
 mod absolute;
@@ -38,7 +39,7 @@ fn request(data: &[u8], out: &mut String) -> Result<(), object::Fault> {
             live::report(&marks, out);
             return Ok(());
         }
-        let mut image = layout::build(&objects, &marks, mode == 4, out)?;
+        let mut image = layout::build(&objects, &marks, mode, out)?;
         if mode == 4 { return Ok(()); }
         if reloc::patch(&objects, &marks, &table, &mut image, out)? {
             out.push_str(&format!("bytes {:?}\n", image.bytes));

@@ -122,6 +122,15 @@ def cases(stage):
                 [(s, 0, 0, j, 0) for s, j in enumerate([1, 0, 3, 2])])
     yield link(6, graph), "keep 0 0\nkeep 0 1\ndrop 0 2\ndrop 0 3\n"
 
+    if stage < 7:
+        return
+    words = [b"end\0", b"weekend\0", b"weekend\0", b"tend\0", b"\0"]
+    strings = obj([(".str", 0, w) for w in words], [("suffix", 3, 0, 1)])
+    ref = obj([("t", 0, bytes(2))], [("suffix", 0, 0, 0)], [(0, 0, 0, 0, 0)])
+    merged = b"weekend\0tend\0"
+    offsets = "".join(f"string 0 {i} {merged.index(words[i])}\n" for i in [1, 2, 3, 0, 4])
+    yield link(7, strings, ref), offsets + f"bytes {list(merged + pack('<H', 5))}\n"
+
 
 def run(argv, data):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
