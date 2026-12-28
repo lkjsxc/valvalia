@@ -1,0 +1,77 @@
+use crate::arena::{Arena, empty};
+use crate::edit::{EditError, Operation, Replica, prepare, render};
+use crate::clock::WIDTH;
+
+pub enum Error {
+    Syntax,
+    Edit(EditError),
+}
+
+impl From<EditError> for Error {
+    fn from(e: EditError) -> Error {
+        Error::Edit(e)
+    }
+}
+
+fn number(s: &str) -> Result<usize, Error> {
+    s.parse::<usize>().map_err(|_| Error::Syntax)
+}
+
+pub struct Replay {
+    docs: Vec<Arena>,
+    log: Vec<Operation>,
+}
+
+pub fn start() -> Replay {
+    let mut docs = Vec::new();
+    for _ in 0..WIDTH {
+        docs.push(empty());
+    }
+    Replay { docs, log: Vec::new() }
+}
+
+impl Replay {
+    pub fn step(&mut self, w: &[&str]) -> Result<String, Error> {
+        if w.len() == 1 && w[0] == "reset" {
+            *self = start();
+            return Ok(String::new());
+        }
+        if w.len() < 2 {
+            return Err(Error::Syntax);
+        }
+        let site = number(w[1])?;
+        if site >= WIDTH {
+            return Err(Error::Syntax);
+        }
+        if w[0] == "show" && w.len() == 2 {
+            return Ok(format!("{} {}\n", site, render(&self.docs[site])));
+        }
+        let value = if w[0] == "ins" && w.len() == 4 {
+            let mut chars = w[3].chars();
+            let c = chars.next().ok_or(Error::Syntax)?;
+            if chars.next().is_some() {
+                return Err(Error::Syntax);
+            }
+            Some(c)
+        } else if w[0] == "del" && w.len() == 3 {
+            None
+        } else {
+            return Err(Error::Syntax);
+        };
+        let at = number(w[2])?;
+        let op = prepare(&self.docs[site], site, at, value)?;
+        let row = format!("op {} {}\n", self.log.len(), op.describe());
+        self.docs[site].integrate(op.clone());
+        self.log.push(op);
+        Ok(row)
+    }
+}
+
+pub fn dispatch(state: &mut Replay, words: &[&str]) -> String {
+    match state.step(words) {
+        Ok(row) => row,
+        Err(Error::Edit(EditError::Position)) => "error position\n".to_string(),
+        Err(Error::Edit(EditError::Exhausted)) => "error exhausted\n".to_string(),
+        Err(Error::Syntax) => "error syntax\n".to_string(),
+    }
+}

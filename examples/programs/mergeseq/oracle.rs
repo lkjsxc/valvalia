@@ -32,12 +32,72 @@ fn between(a: &[usize], b: &[usize], site: usize, tick: usize) -> Vec<usize> {
     result
 }
 
+use std::collections::BTreeMap;
+type Key = Vec<usize>;
+#[derive(Clone)]
+struct Op {
+    site: usize,
+    tick: usize,
+    key: Key,
+    value: Option<char>,
+    needs: [usize;8],
+}
+#[derive(Default,Clone)]
+struct Doc {
+    rows: BTreeMap<Key, (char,Option<(usize,usize)>)>,
+    clock: [usize;8],
+}
+
+impl Doc {
+    fn apply(&mut self, op: &Op) {
+        debug_assert!(self.clock.iter().zip(op.needs).all(|(a,b)| *a>=b));
+        self.clock[op.site] = op.tick;
+        match op.value {
+            Some(c) => { self.rows.insert(op.key.clone(),(c,None)); }
+            None => self.rows.get_mut(&op.key).unwrap().1 = Some((op.site,op.tick)),
+        }
+    }
+    fn render(&self) -> String {
+        let text: String = self.rows.values().filter(|r| r.1.is_none()).map(|r|r.0).collect();
+        let sum = text.chars().fold(0usize, |n,c| (n*257+c as usize)%1000000007);
+        format!("[{text}] {sum}")
+    }
+    fn edit(&mut self, site:usize, at:usize, value:Option<char>) -> Option<Op> {
+        let keys: Vec<_> = self.rows.iter().filter(|(_,r)|r.1.is_none()).map(|(k,_)| k.as_slice()).collect();
+        if at > keys.len() {return None}
+        let tick = self.clock[site]+1;
+        let key = if value.is_some() {
+            let l = keys.get(at.wrapping_sub(1)).copied().unwrap_or_default();
+            let r = keys.get(at).copied().unwrap_or_default();
+            between(l,r,site,tick)
+        } else { keys.get(at)?.to_vec() };
+        let op = Op {site,tick,key,value,needs:self.clock};
+        self.apply(&op);
+        Some(op)
+    }
+}
+
 fn main() {
+    let mut docs = vec![Doc::default();8];
+    let mut ops: Vec<Op> = vec![];
     let mut ids = vec![vec![]];
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         let w: Vec<_> = line.split_whitespace().collect();
         match w[0] {
+            "reset" => { docs = vec![Doc::default();8]; ops.clear(); }
+            "show" => println!("{} {}",w[1],docs[w[1].parse::<usize>().unwrap()].render()),
+            "ins" | "del" => {
+                let site:usize = w[1].parse().unwrap();
+                let at = w[2].parse().unwrap();
+                let c = w.get(3).and_then(|s|s.chars().next());
+                if let Some(op) = docs[site].edit(site, at, c) {
+                    let kind = c.map(|c|format!("+{c}")).unwrap_or("-".into());
+                    let key = op.key.iter().map(usize::to_string).collect::<Vec<_>>().join(".");
+                    println!("op {} {site}:{} {kind} {key}",ops.len(),op.tick);
+                    ops.push(op);
+                } else {println!("error position")}
+            }
             "clock" => clock(&w),
             "id" => {
                 let n: Vec<usize> = w[1..].iter().map(|s| s.parse().unwrap()).collect();
