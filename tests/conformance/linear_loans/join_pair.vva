@@ -1,0 +1,20 @@
+// expect: value 322323
+linear struct Ticket { n: i32 }
+impl Ticket {
+    fn new(n: i32) -> Self { Self { n } }
+    fn end(self) -> i32 { let Ticket { n } = self; n }
+}
+type Pair = (Ticket, Ticket);
+fn order(p: Pair, swap: bool, split: bool) -> Pair {
+    if swap { (p.1, p.0) } else if split { (p.0, p.1) } else { p }
+}
+pub fn probe() -> i32 {
+    let mut i = 0;
+    let mut result = 0;
+    while i < 3 {
+        let (x, y) = order((Ticket::new(2), Ticket::new(3)), i == 0, i == 1);
+        result = result * 100 + x.end() * 10 + y.end();
+        i += 1;
+    }
+    result
+}
