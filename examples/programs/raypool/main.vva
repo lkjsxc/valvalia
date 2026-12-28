@@ -1,3 +1,6 @@
+mod worker;
+mod batch;
+mod pool;
 mod sampling;
 mod dispatch;
 mod queue;
@@ -86,6 +89,10 @@ fn execute(line: &str, clock: &mut Clock, world: &mut scene::Scene, cam: &mut ca
             f.end()?;
             sampling::report(world, cam, x, y, settings, out);
         }
+        "pool" => {
+            let batch = batch::read(*cam, &mut f)?;
+            pool::render(world, &batch, out);
+        }
         "render" => {
             let plan = grid::plan(cam, &mut f)?;
             let frame = frame::sequential(world, cam, plan);
@@ -105,7 +112,7 @@ fn execute(line: &str, clock: &mut Clock, world: &mut scene::Scene, cam: &mut ca
     Ok(())
 }
 
-pub fn main(mut clock: Clock, mut input: Stdin, mut out: Stdout) {
+pub fn main(threads: Threads, mut clock: Clock, mut input: Stdin, mut out: Stdout) {
     let mut world = scene::empty();
     let mut cam = camera::default_camera();
     let mut chunk = [0u8; 512];

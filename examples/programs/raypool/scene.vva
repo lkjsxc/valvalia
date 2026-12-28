@@ -15,7 +15,7 @@ pub enum Body {
     Face(triangle::Triangle),
 }
 
-fn intersect(surface: &dyn Surface, ray: Ray) -> Option<(f64, V)> {
+fn intersect<S: Surface>(surface: &S, ray: Ray) -> Option<(f64, V)> {
     surface.contact(ray)
 }
 

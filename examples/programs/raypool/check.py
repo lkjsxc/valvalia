@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -65,6 +66,8 @@ def cases(stage):
         data += (HERE / "fixtures/jobs.txt").read_text()
     if stage >= 11:
         data += (HERE / "fixtures/speed.txt").read_text()
+    if stage >= 13:
+        data += (HERE / "fixtures/pool.txt").read_text()
     return data
 
 
@@ -138,9 +141,68 @@ def ownership(engine, tmp):
     print(f"{engine} 5 passing twins and 5 located refusals matched Rust", flush=True)
 
 
-def check(engine, stage, tmp, mutant):
+def camera_geometry(text):
+    rays = [list(map(float, r.split()[1:])) for r in text.splitlines() if r.startswith("ray ")]
+    assert all(abs(math.hypot(*d) - 1) < 1e-9 for d in rays)
+    # The second camera faces (-3,1,3). Derive each basis analytically.
+    f = [-3 / math.sqrt(19), 1 / math.sqrt(19), 3 / math.sqrt(19)]
+    right = [1 / math.sqrt(2), 0, 1 / math.sqrt(2)]
+    up = [1 / math.sqrt(38), 6 / math.sqrt(38), -1 / math.sqrt(38)]
+    directions = [[-2, 2, 3], [0, 0, 1], [2, -2, 3]]
+    for x, y in [(-0.75, -0.25), (0.75, 0.25)]:
+        directions.append([a + b*x + c*y for a, b, c in zip(f, right, up)])
+    for ray, d in zip(rays, directions, strict=True):
+        assert math.dist(ray, [v/math.hypot(*d) for v in d]) < 1e-9
+    # The unit ball lies four units down +Z. Check the entire interval
+    # selection independently of the second implementation's quadratic.
+    rows = text.splitlines()
+    start = next(i for i, row in enumerate(rows) if row.startswith("hit "))
+    assert rows[start:start+6] == ["hit 7 1", "hit 7 4", "miss", "hit 7 5", "miss", "hit 7 3"]
+
+
+def observe_threads(tmp, oracle):
+    # Linux-only observation, separate from the deterministic command checks.
+    # File streams avoid pipe backpressure during the /proc sampling loop.
+    scene = (HERE / "fixtures/pool.txt").read_text().split("pool ", 1)[0]
+    data = scene + "pool 8 2 16 4 64 64 13 0 0 14 64 64 15 64 64 16\n"
+    expected = run([oracle], data)
+    (tmp / "input").write_text(data)
+    for width in (1, 2):
+        binary = tmp / f"workers{width}"
+        run([COMPILER, "build", HERE / "main.vva", "--grant", "clock",
+             "--grant", "input", "--grant", "out", "--grant", f"threads={width}",
+             "-o", binary])
+        with (tmp / "input").open() as source, (tmp / "output").open("w") as sink:
+            with subprocess.Popen([binary], stdin=source, stdout=sink) as proc:
+                tasks = Path(f"/proc/{proc.pid}/task")
+                peak = 0
+                deadline = time.monotonic() + 45
+                try:
+                    while proc.poll() is None:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("worker observation")
+                        try:
+                            peak = max(peak, len(list(tasks.iterdir())))
+                        except FileNotFoundError:
+                            break
+                        time.sleep(0.0005)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait()
+                assert proc.returncode == 0
+        compare((tmp / "output").read_text(), expected)
+        print(f"native width {width} observed peak {peak} tasks, all pixels matched")
+        assert peak == width
+
+
+def check(engine, stage, tmp, mutant, observe):
     oracle = tmp / "oracle"
     run(["rustc", "--edition=2021", HERE / "oracle.rs", "-o", oracle])
+    if observe:
+        assert engine == "native" and stage == 13
+        observe_threads(tmp, oracle)
+        return
     data = cases(stage)
     want = run([oracle], data)
     cmd = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
@@ -150,6 +212,8 @@ def check(engine, stage, tmp, mutant):
         return
     if stage >= 12:
         ownership(engine, tmp)
+    if stage >= 13:
+        cmd += ["--grant", "threads=1"]
     got = run(cmd, data)
     if stage >= 11:
         rows = got.splitlines()
@@ -159,19 +223,26 @@ def check(engine, stage, tmp, mutant):
         got = "".join(r + "\n" for r in rows if not r.startswith("elapsed "))
     compare(got, want)
     coverage(got)
-    if stage >= 2:
-        rays = [list(map(float, r.split()[1:])) for r in got.splitlines() if r.startswith("ray ")]
-        assert all(abs(math.hypot(*d) - 1) < 1e-9 for d in rays)
-        assert math.dist(rays[0], [-2/math.sqrt(17), 2/math.sqrt(17), 3/math.sqrt(17)]) < 1e-9
+    if stage >= 3:
+        camera_geometry(got)
+    if stage >= 13:
+        pool = (HERE / "fixtures/pool.txt").read_text()
+        cmd[-1] = "threads=2"
+        parallel = run(cmd, pool)
+        compare(parallel, run([oracle], pool))
+        coverage(parallel)
+        assert got.endswith(parallel)
+        print(f"{engine} both widths matched ({len(parallel.splitlines())} pool rows)")
     print(f"PASS {engine} through {stage} ({len(want.splitlines())} rows)")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     parser.add_argument("--mutant", action="store_true")
+    parser.add_argument("--observe-threads", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
-        check(args.engine, args.through, Path(folder), args.mutant)
+        check(args.engine, args.through, Path(folder), args.mutant, args.observe_threads)

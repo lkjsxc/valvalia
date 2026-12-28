@@ -1,0 +1,73 @@
+// Both lanes own their admission state. No lock, alias or erased callable
+// crosses the fork. A single pending slot survives frame boundaries.
+use crate::batch::Batch;
+use crate::grid::Rect;
+use crate::queue::{Admission, Queue, bounded};
+use crate::scene::Scene;
+use crate::tile::{blank, fill, Tile};
+
+struct Work<F: FnOnce(&Scene, &mut Tile)> {
+    frame: usize,
+    rect: Rect,
+    render: F,
+}
+
+pub struct Completion {
+    pub frame: usize,
+    pub tile: Tile,
+}
+
+pub struct Lane {
+    pub results: Vec<Completion>,
+    pub accepted: usize,
+    pub removed: usize,
+}
+
+fn complete<F: FnOnce(&Scene, &mut Tile)>(
+    world: &Scene,
+    queue: &mut Queue<Work<F>>,
+    results: &mut Vec<Completion>,
+) {
+    let work = queue.take().unwrap();
+    let mut tile = blank(work.rect);
+    (work.render)(world, &mut tile);
+    results.push(Completion { frame: work.frame, tile });
+}
+
+pub fn run(world: &Scene, batch: &Batch, lane: usize) -> Lane {
+    let mut queue = bounded(1);
+    let mut results = Vec::new();
+    for frame in 0..batch.requests.len() {
+        let request = batch.requests[frame];
+        let plan = request.plan;
+        let mut id = lane;
+        while id < plan.grid.jobs() {
+            if queue.pending() == 1 {
+                complete(world, &mut queue, &mut results);
+            }
+            let camera = request.camera;
+            let settings = plan.settings;
+            let job = Work {
+                frame,
+                rect: plan.grid.rectangle(id),
+                render: move |scene: &Scene, tile: &mut Tile| {
+                    fill(scene, &camera, settings, tile);
+                },
+            };
+            match queue.offer(job) {
+                Admission::Accepted => {}
+                _ => assert!(false),
+            }
+            id += 2;
+        }
+    }
+    queue.close();
+    while !queue.drained() {
+        complete(world, &mut queue, &mut results);
+    }
+    Lane {
+        results,
+        accepted: queue.accepted(),
+        removed: queue.removed(),
+    }
+}

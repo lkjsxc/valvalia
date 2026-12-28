@@ -102,3 +102,63 @@ both compilers' refusal codes plus the valvalia source locations. The
 queue guard is a user-defined exclusive borrow and the sender owns a
 vector. These cases test move and loan rules without requiring host locks
 or a channel library.
+
+## Worker batches
+
+`pool SIDE DEPTH SAMPLES N W H SEED ...` supplies N triples. Each triple
+uses the current camera pose and scale. Supply 1 through 8 frames totalling
+at most 16,384 pixels. Each dimension is at most 128. A 0×0 frame emits a
+frame header with no jobs. Following the frames,
+`joined N EVEN ODD TOTAL PIXELS` counts the jobs removed by the two lanes
+and the completed pixels. See [pool.txt](fixtures/pool.txt).
+
+One scoped `par` spans every frame in a batch. The two calls share the
+scene and request slice. The first processes even tile IDs and the second
+processes odd IDs. Each owns a capacity-one queue reused across frames.
+Both close admission and drain pending work before returning. The caller
+groups borrowed tiles by frame after the join, checks every rectangle,
+completion count and visit count, and emits rows in frame order.
+
+The compiler rejects `std::sync::Mutex` and calls through erased interfaces
+inside `par`. Consequently each lane admits its own jobs. The batch has
+two pending slots in total and no work stealing. Its captured jobs have
+concrete closure types. The standalone queue script exercises boxed
+`FnOnce`. A new batch starts a new fork. Native width two permits the
+runtime to start a sibling. Width one and the interpreter execute the arms
+in order. No grant above two can increase this program's concurrency.
+
+## Reproduction
+
+The checks need Python 3.10 or later and `rustc`. Scratch files go under
+the checkout's `target/`. The compiler must use its embedded library.
+
+```sh
+D=examples/programs/raypool
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$D/check.py" "$engine" --through 13
+    nice -n 19 ionice -c 3 python3 -B "$D/check.py" "$engine" --through 6 --mutant
+done
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 13 --observe-threads
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
+    --grant input --grant out --grant clock --grant threads=2 < "$D/fixtures/pool.txt"
+```
+
+`--through N` runs the cumulative cases through stage N, from vectors (1)
+to workers (13). The [Rust oracle](oracle.rs) scans all shapes by ID,
+traces recursively and evaluates frames sequentially. Python checks
+camera geometry, sphere intervals and tile coverage separately. Finite
+floats use 1e-9 absolute or relative tolerance in scene units. IDs,
+offsets, colour channels and job counts are exact. Elapsed times are
+checked for positive values and reported separately.
+
+`--mutant` runs only the [shadow case](fixtures/shadow.txt) and replaces the
+upper bound with infinity in a temporary copy. The first sample must change
+from unblocked RGB 204 102 51 to a black sample blocked by object 4.
+The second sample must remain blocked by object 8.
+
+`--observe-threads` builds native executables at widths one and two. It
+samples the Linux process's task directory while tracing a larger batch and
+checks all output against Rust. This extra observation needs a readable
+`/proc` and a host that actually launches the sibling. A scheduling fallback
+or missed observation can fail this check even when all numerical results
+agree.

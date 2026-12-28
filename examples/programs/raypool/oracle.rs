@@ -469,6 +469,19 @@ fn main() {
             "render" => world.render(cam, a.id(), a.id(), a.id(), a.id()),
             "queue" => world.script(cam, &mut a),
             "bench" => world.render(cam, a.id(), a.id(), a.id(), a.id()),
+            "pool" => {
+                let (side, depth, samples, n) = (a.id(), a.id(), a.id(), a.id());
+                let (mut even, mut odd, mut area) = (0, 0, 0);
+                for _ in 0..n {
+                    let (w, h, seed) = (a.id(), a.id(), a.id());
+                    let jobs = w.div_ceil(side) * h.div_ceil(side);
+                    area += w * h;
+                    even += jobs.div_ceil(2);
+                    odd += jobs / 2;
+                    world.render(Camera { w, h, ..cam }, side, depth, samples, seed);
+                }
+                println!("joined {n} {even} {odd} {} {area}", even + odd);
+            }
             _ => error("command"),
         }
     }

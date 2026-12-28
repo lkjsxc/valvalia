@@ -1,0 +1,68 @@
+// Requests share a scene and projection. Framing and random seed can change.
+// Bound the aggregate area as well as the number of requests so a batch of
+// one-pixel tiles has a finite upper bound on its retained buffers.
+use crate::camera::Camera;
+use crate::error::Fault;
+use crate::fields::Fields;
+use crate::grid::{grid, Plan};
+use crate::sampling::Settings;
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub camera: Camera,
+    pub plan: Plan,
+}
+
+pub struct Batch {
+    pub requests: Vec<Request>,
+    pub jobs: usize,
+    pub area: usize,
+}
+
+fn request(
+    f: &mut Fields,
+    mut camera: Camera,
+    side: usize,
+    depth: usize,
+    samples: usize,
+) -> Result<Request, Fault> {
+    let width = f.index(128)?;
+    let height = f.index(128)?;
+    let seed = f.index(4294967295)?;
+    if (width == 0) != (height == 0) {
+        return Err(Fault::Range);
+    }
+    camera.width = width;
+    camera.height = height;
+    let plan = Plan {
+        grid: grid(width, height, side),
+        settings: Settings { depth, samples, seed },
+    };
+    Ok(Request { camera, plan })
+}
+
+pub fn read(camera: Camera, f: &mut Fields) -> Result<Batch, Fault> {
+    let side = f.index(128)?;
+    let depth = f.index(4)?;
+    let samples = f.index(16)?;
+    let count = f.index(8)?;
+    if side == 0 || count == 0 { return Err(Fault::Range); }
+    if samples != 1 && samples != 4 && samples != 16 {
+        return Err(Fault::Range);
+    }
+
+    let mut batch = Batch {
+        requests: Vec::with_capacity(count),
+        jobs: 0,
+        area: 0,
+    };
+    for _ in 0..count {
+        let next = request(f, camera, side, depth, samples)?;
+        batch.area += next.plan.grid.area();
+        if batch.area > 16384 { return Err(Fault::Capacity); }
+        batch.jobs += next.plan.grid.jobs();
+        batch.requests.push(next);
+    }
+    f.end()?;
+    Ok(batch)
+}
