@@ -37,6 +37,9 @@ loan set and empty host authority, with deterministic serial semantics.
 [Scoped tasks](language.md#scoped-tasks) keep the wait inside the fork
 and require the owner to consume the result. Both jobs can propose
 changes to one value. Its owner applies them after both shared loans end.
+[Message batches](language.md#ordered-message-batches) give each producer
+one private output. Publish messages at the join in producer and send
+order so that no task can wait for a peer or observe scheduling.
 Foreign code runs in confined processes. Evaluate mutable views in
 containers, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.

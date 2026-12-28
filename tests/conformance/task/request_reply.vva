@@ -1,0 +1,19 @@
+// expect: value 4925
+use std::task;
+struct Request { id: usize, number: Box<usize> }
+struct Reply { id: usize, square: usize }
+fn main(threads: Threads) -> usize {
+    let requests: Vec<Request> = task::phase(vec![7usize, 5], |n, tx| {
+        tx.send(Request { id: n + 1, number: Box::new(n) });
+    });
+    let replies: Vec<Reply> = task::phase(requests, |request, tx| {
+        let n = *request.number;
+        tx.send(Reply { id: request.id, square: n * n });
+    });
+    let checked: Vec<usize> = task::phase(replies, |reply, tx| {
+        let n = reply.id - 1;
+        assert_eq!(reply.square, n * n);
+        tx.send(reply.square);
+    });
+    checked[0] * 100 + checked[1]
+}
