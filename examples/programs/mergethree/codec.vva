@@ -1,0 +1,55 @@
+// Request fields are hexadecimal so embedded NUL and LF need no quoting.
+pub enum FieldError {
+    Missing,
+    Odd,
+    BadDigit,
+    TooLong,
+}
+
+pub trait Decode<T> {
+    type Error;
+    fn decode(&self, raw: &[T]) -> Result<Vec<u8>, Self::Error>;
+}
+
+pub struct Hex;
+
+fn nibble(b: u8) -> Result<u8, FieldError> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err(FieldError::BadDigit),
+    }
+}
+
+pub fn bytes(raw: &[u8]) -> Result<Vec<u8>, FieldError> {
+    if raw == b"-" {
+        return Ok(Vec::new());
+    }
+    if raw.is_empty() {
+        return Err(FieldError::Missing);
+    }
+    if raw.len() % 2 != 0 {
+        return Err(FieldError::Odd);
+    }
+    if raw.len() > 2 * 1024 * 1024 {
+        return Err(FieldError::TooLong);
+    }
+    let mut decoded = Vec::with_capacity(raw.len() / 2);
+    let mut i = 0;
+    while i < raw.len() {
+        let high = nibble(raw[i])?;
+        let low = nibble(raw[i + 1])?;
+        decoded.push(high * 16 + low);
+        i += 2;
+    }
+    Ok(decoded)
+}
+
+pub fn hex(out: &mut String, bytes: &[u8]) {
+    let digits = b"0123456789abcdef";
+    for b in bytes {
+        out.push(digits[(*b / 16) as usize] as char);
+        out.push(digits[(*b % 16) as usize] as char);
+    }
+}

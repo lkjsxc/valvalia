@@ -1,0 +1,31 @@
+mod codec;
+mod request;
+mod lines;
+
+use request::{Request, Error};
+
+fn execute(req: &Request) -> Result<String, Error> {
+    let base = lines::split(&req.fields[0])?;
+    match req.op {
+        b'L' if req.fields.len() == 1 => Ok(lines::report(&base)),
+        _ => Err(Error::Syntax),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    for line in bytes.split(|b| *b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let result = match request::parse(line) {
+            Ok(req) => execute(&req),
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(s) => out.write(s.as_bytes()),
+            Err(e) => out.write(request::describe(e).as_bytes()),
+        }
+        out.write(b"\n");
+    }
+}

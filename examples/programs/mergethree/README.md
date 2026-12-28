@@ -1,0 +1,14 @@
+# Merge Three
+
+Run from the repository root with VALVALIA_COMPILER pointing at valvalia.
+
+```sh
+echo 'L 610d0a62' | "$VALVALIA_COMPILER" run examples/programs/mergethree/main.vva --engine interpreter --grant input --grant out
+python3 -B examples/programs/mergethree/check.py native --through 1
+```
+
+One LF-delimited request per line, fields separated by single spaces. Encode each
+source as hexadecimal or a dash for empty. L takes one source and returns the
+line count and half-open byte spans with C (CRLF), L (LF) or U (unterminated),
+then the exact bytes in hex. Each source is limited to 1 MiB and 2048 lines.
+The complete batch must fit in memory. Only stdin and stdout are used.

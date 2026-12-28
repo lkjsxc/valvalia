@@ -1,0 +1,69 @@
+"""Batch comparisons against independent Rust and Python witnesses."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+TARGET = ROOT / 'target'
+COMPILER = os.environ['VALVALIA_COMPILER']
+
+
+def call(command, data=b''):
+    result = subprocess.run(command, input=data, cwd=ROOT, stdout=subprocess.PIPE,
+                            timeout=50)
+    result.check_returncode()
+    return result.stdout
+
+
+def packet(op, *fields):
+    return ' '.join([op] + [x.hex() or '-' for x in fields])
+
+
+def cases(stage):
+    yield from (HERE / 'fixtures/lines.txt').read_text().splitlines()
+
+
+def verify(case, answer):
+    op, *raw = case.split()
+    fields = [bytes.fromhex(x) if x != '-' else b'' for x in raw]
+    if op == 'L':
+        recovered = b''.join(bytes.fromhex(x.split('=')[1]) for x in answer.split()[2:])
+        assert recovered == fields[0]
+
+
+def compare(engine, oracle, requests, source=HERE):
+    data = ('\n'.join(requests) + '\n').encode()
+    expected = call([oracle], data).decode().splitlines()
+    assert len(expected) == len(requests) > 0
+    command = [COMPILER, 'run', source / 'main.vva', '--engine', engine,
+               '--grant', 'input', '--grant', 'out']
+    start = time.monotonic()
+    observed = call(command, data).decode().splitlines()
+    elapsed = time.monotonic() - start
+    for case, want, got in zip(requests, expected, observed, strict=True):
+        if want != got:
+            raise AssertionError(f'{case[:200]}\nwant {want[:500]}\n got {got[:500]}')
+        verify(case, got)
+    return elapsed
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('engine', choices=['interpreter', 'native'])
+    parser.add_argument('--through', type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    TARGET.mkdir(exist_ok=True)
+    requests = list(cases(args.through))
+    with tempfile.TemporaryDirectory(dir=TARGET) as work:
+        oracle = Path(work) / 'oracle'
+        call(['rustc', '--edition=2021', HERE / 'oracle.rs', '-o', oracle])
+        elapsed = compare(args.engine, oracle, requests)
+        print(f'{args.engine} through {args.through} complete {len(requests)}/{len(requests)} {elapsed:.3f}s')
+
+
+if __name__ == '__main__':
+    main()

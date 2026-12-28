@@ -1,0 +1,51 @@
+use crate::codec::{Decode, Hex, FieldError};
+
+impl Decode<u8> for Hex {
+    type Error = FieldError;
+    fn decode(&self, raw: & [u8]) -> Result<Vec<u8>, FieldError> {
+        crate::codec::bytes(raw)
+    }
+}
+
+pub enum Error {
+    Field(FieldError),
+    Syntax,
+    Size,
+}
+
+impl From<FieldError> for Error {
+    fn from(e: FieldError) -> Self {
+        Error::Field(e)
+    }
+}
+
+pub fn describe(e: Error) -> &'static str {
+    match e {
+        Error::Syntax => "error syntax",
+        Error::Field(FieldError::Missing) => "error missing",
+        Error::Field(FieldError::Odd) => "error odd",
+        Error::Field(FieldError::BadDigit) => "error digit",
+        Error::Field(FieldError::TooLong) => "error bytes",
+        Error::Size => "error lines",
+    }
+}
+
+pub struct Request {
+    pub op: u8,
+    pub fields: Vec<Vec<u8>>,
+}
+
+pub fn parse(line: &[u8]) -> Result<Request, Error> {
+    if line.len() < 2 || line[1] != b' ' {
+        return Err(Error::Syntax);
+    }
+    let mut fields = Vec::new();
+    let decoder = Hex;
+    for field in line[2..].split(|b| *b == b' ') {
+        if fields.len() == 3 {
+            return Err(Error::Syntax);
+        }
+        fields.push(decoder.decode(field)?);
+    }
+    Ok(Request { op: line[0], fields })
+}
