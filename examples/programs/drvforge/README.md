@@ -14,12 +14,21 @@ network, host mounts or added privileges.
 docker pull nixos/nix:2.24.11
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --entry texts --engine native --grant args --grant out -- foo abc
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 2
+  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 3
 done
 ```
 
 Stage 2 compares five [ATerms](https://nix.dev/manual/nix/latest/protocols/derivation-aterm)
-with the files in Nix's store. It supplies the output paths from Nix to
-isolate serialization. Output tuples and environment fields are sorted.
+with the files in Nix's store. Stage 3 adds a second output to
+exercise output masking. Output tuples and environment fields are sorted.
 [Derivation serialization](https://github.com/NixOS/nix/blob/2.24.11/src/libstore/derivations.cc)
 escapes quotes, backslashes, tabs, newlines and carriage returns.
+
+The main entry writes files with their computed store basenames into an
+empty directory. It grants no access to the actual store. The comparison
+checks every basename and every byte, including all output paths.
+
+```sh
+mkdir -p target/drvs
+"$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --engine native --grant args --grant files=target/drvs -- 3
+```

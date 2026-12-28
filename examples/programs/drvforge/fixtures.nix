@@ -1,3 +1,4 @@
+through:
 let
   shell = name: script: extra: derivation ({
     inherit name;
@@ -11,4 +12,6 @@ in [
   (shell "escapes" "a\tb\n\"c\"\r\\" {})
   (shell "unicode" "echo λ" {})
   (shell "fields" "echo ok" { z = "last"; a = "first"; })
-]
+] ++ (if through >= 3 then [
+  (shell "two" "echo hello > $out" { outputs = [ "out" "dev" ]; })
+] else [])
