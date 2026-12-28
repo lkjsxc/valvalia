@@ -16,6 +16,13 @@ pub enum Reason {
     Duplicate,
     Count,
     Trailing,
+    Opcode,
+    Stack,
+    DivideByZero,
+    IntegerOverflow,
+    Export,
+    End,
+    Fuel,
 }
 
 #[derive(Debug, Copy, Clone)]

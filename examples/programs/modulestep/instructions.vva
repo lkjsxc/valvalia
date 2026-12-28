@@ -1,0 +1,57 @@
+use crate::module::Module;
+use crate::reader::{Error, Reader, Reason, fail};
+
+pub struct Op {
+    pub tag: u8,
+    pub at: usize,
+    pub arg: u64,
+}
+
+struct Stream<'a> {
+    input: Reader<'a>,
+    failed: bool,
+}
+
+impl<'a> Stream<'a> {
+    fn decode(&mut self) -> Result<Op, Error> {
+        let r = &mut self.input;
+        let at = r.at();
+        let tag = r.byte()?;
+        let arg = match tag {
+            32..=34 => r.size()? as u64,
+            65 => r.leb(32, true)? as u32 as u64,
+            66 => r.leb(64, true)?,
+            11 | 26 | 69..=90 | 103..=138 | 167 | 172 | 173 => 0u64,
+            _ => return Err(fail(Reason::Opcode, at)),
+        };
+        Ok(Op { tag, at, arg })
+    }
+}
+
+impl<'a> Iterator for Stream<'a> {
+    type Item = Result<Op, Error>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed || self.input.left() == 0 { return None; }
+        let item = self.decode();
+        self.failed = item.is_err();
+        Some(item)
+    }
+}
+
+fn instructions<'a>(code: &'a [u8], start: usize) -> impl Iterator<Item = Result<Op, Error>> + 'a {
+    Stream { input: Reader::new(code, start), failed: false }
+}
+
+pub fn compile(m: &Module) -> Result<Vec<Vec<Op>>, Error> {
+    let mut result = Vec::new();
+    for b in &m.bodies {
+        let mut ops = Vec::new();
+        for item in instructions(b.code, b.start) {
+            let op = item?;
+            if ops.len() == 4096 { return Err(fail(Reason::Limit, op.at)); }
+            ops.push(op);
+        }
+        result.push(ops);
+    }
+    Ok(result)
+}

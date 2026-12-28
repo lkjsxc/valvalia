@@ -44,6 +44,7 @@ fn request(tag: u8, data: &[u8]) -> Answer<String> {
         4 => Ok(sections(data)?.iter().fold("sections".to_owned(), |s, (id, r)|
             format!("{s} {id}@{}+{}", r.offset, r.data.len()))),
         5 => Ok(parse(data)?.describe()),
+        6 => execute(data),
         _ => Err(("Request", 0)),
     }
 }
@@ -181,4 +182,65 @@ fn parse(bytes: &[u8]) -> Answer<Wasm<'_>> {
     }
     if w.code.len() != w.funcs.len() - w.imports.len() { return Err(("Count", bytes.len())); }
     Ok(w)
+}
+
+fn arithmetic(op: u8, stack: &mut Vec<u64>, at: usize) -> Answer<u64> {
+    let width = if matches!(op,80..=90|121..=138) { 64 } else { 32 };
+    let modulo = 1i128 << width;
+    let signed = |n: i128| if n*2 >= modulo { n-modulo } else { n };
+    let mut pop = || stack.pop().unwrap() as i128;
+    let y = if matches!(op,70..=79|81..=90|106..=120|124..=138) { pop() } else { 0 };
+    let x = pop();
+    let (a,b) = (signed(x),signed(y));
+    let count = y % width;
+    let v = match op {
+        69..=90 => return Ok(match (op-69)%11 {
+            0 => x==0, 1 => x==y, 2 => x!=y, 3 => a<b, 4 => x<y, 5 => a>b,
+            6 => x>y, 7 => a<=b, 8 => x<=y, 9 => a>=b, _ => x>=y,
+        } as u64),
+        167 => x & 0xffffffff,
+        172 => return Ok(a as u64),
+        173 => x,
+        _ => match (op-103)%18 {
+            0 => (x as u64).leading_zeros() as i128 - (64-width),
+            1 => width.min((x as u64).trailing_zeros() as i128),
+            2 => x.count_ones() as i128,
+            3 => x+y, 4 => x-y, 5 => a*b,
+            6..=9 if y==0 => return Err(("DivideByZero",at)),
+            6 if a == -modulo/2 && b == -1 => return Err(("IntegerOverflow",at)),
+            6 => a/b, 7 => x/y, 8 => a%b, 9 => x%y,
+            10 => x&y, 11 => x|y, 12 => x^y, 13 => x<<count,
+            14 => a>>count, 15 => x>>count,
+            16 => (x<<count)|(x>>(width-count)),
+            _ => (x>>count)|(x<<(width-count)),
+        }
+    };
+    Ok(v.rem_euclid(modulo) as u64)
+}
+
+fn call(w: &Wasm, f: usize, mut vars: Vec<u64>) -> Answer<u64> {
+    let (locals, offset, data) = &w.code[f-w.imports.len()];
+    let mut r = Input { data, offset: *offset };
+    vars.resize(vars.len() + locals.len(), 0);
+    let mut s = Vec::new();
+    while !r.data.is_empty() {
+        let at = r.offset;
+        let op = r.byte()?;
+        match op {
+            11 => return Ok(s.pop().unwrap_or(0)),
+            26 => { s.pop().unwrap(); }
+            32 => s.push(vars[r.size()?]),
+            33 => vars[r.size()?] = s.pop().unwrap(),
+            34 => vars[r.size()?] = *s.last().unwrap(),
+            65 => s.push(r.int(32,true)? as u32 as u64),
+            66 => s.push(r.int(64,true)? as u64),
+            _ => { let z = arithmetic(op, &mut s, at)?; s.push(z); }
+        }
+    }
+    Err(("End", r.offset))
+}
+fn execute(data: &[u8]) -> Answer<String> {
+    let w = parse(data)?;
+    let f = w.exports.iter().find(|(k,_)| k=="run").ok_or(("Export",0))?.1;
+    Ok(format!("= {}", call(&w, f, vec![])?))
 }

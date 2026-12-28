@@ -1,0 +1,61 @@
+use crate::module::{decode, Module, Ty};
+use crate::instructions::{compile, Op};
+use crate::reader::{Error, Reason, fail};
+use crate::integer;
+
+fn pop(stack: &mut Vec<u64>, at: usize) -> Result<u64, Error> {
+    match stack.pop() {
+        Some(x) => Ok(x),
+        None => Err(fail(Reason::Stack, at)),
+    }
+}
+
+fn invoke(m: &Module, program: &[Vec<Op>], f: usize, mut locals: Vec<u64>) -> Result<u64, Error> {
+    let signature = &m.types[m.functions[f]];
+    if locals.len() != signature.args.len() || f < m.imports.len() {
+        return Err(fail(Reason::Type, 0));
+    }
+    let index = f - m.imports.len();
+    let body = &m.bodies[index];
+    for _ in &body.locals { locals.push(0); }
+    let ops = &program[index];
+    let mut stack = Vec::new();
+    let mut pc = 0usize;
+    while pc < ops.len() {
+        let op = &ops[pc];
+        let at = op.at;
+        let arg = op.arg as usize;
+        pc += 1;
+        match op.tag {
+            11 => {
+                if signature.result == Ty::Void { return Ok(0); }
+                return pop(&mut stack, at);
+            }
+            26 => { pop(&mut stack, at)?; }
+            32..=34 => {
+                if arg >= locals.len() { return Err(fail(Reason::Index, at)); }
+                if op.tag != 32 { locals[arg] = pop(&mut stack, at)?; }
+                if op.tag != 33 { stack.push(locals[arg]); }
+            }
+            65 | 66 => stack.push(op.arg),
+            _ => {
+                let b = if integer::unary(op.tag) { 0 } else { pop(&mut stack, at)? };
+                let a = pop(&mut stack, at)?;
+                stack.push(integer::eval(op.tag, a, b, at)?);
+            }
+        }
+    }
+    Err(fail(Reason::End, body.start + body.code.len()))
+}
+
+pub fn run(bytes: &[u8]) -> Result<String, Error> {
+    let m = decode(bytes)?;
+    let program = compile(&m)?;
+    for export in &m.exports {
+        if export.name == "run" {
+            let result = invoke(&m, &program, export.function, Vec::new())?;
+            return Ok(format!("= {result}"));
+        }
+    }
+    Err(fail(Reason::Export, 0))
+}

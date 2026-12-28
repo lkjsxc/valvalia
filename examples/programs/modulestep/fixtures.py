@@ -38,6 +38,11 @@ def cases(stage):
     for i, data in enumerate(tables()):
         yield f"tables/{i}", 5, data, None
 
+    if stage < 4:
+        return
+    for name, data, answer in integer_cases():
+        yield name, 6, data, answer
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -92,3 +97,41 @@ def tables():
     yield wasm([b'\x04\x00'])
     for payload in [b'\1\x60\1\x7b', b'\1\x60\0\2', b'\1\x40', b'\0\0']:
         yield module((1, payload))
+
+
+def const(n, wide=False):
+    return bytes([66 if wide else 65]) + leb(n, True)
+
+
+def simple(ops, result='i', locals_='', extra=()):
+    return wasm([code(ops + b'\x0b', locals_)], [sig('', result)], extra=extra)
+
+
+def integer_cases():
+    for width, ty, cmp0, base in [(32, 'i', 69, 103), (64, 'l', 80, 121)]:
+        mask = 2**width - 1
+        low = -(2**(width - 1))
+        for x, y in [(1, width + 1), (low, -1), (-7, 0), (-1, 3), (-low - 1, -3)]:
+            a, b, c = x & mask, y & mask, y % width
+            first = const(x, width == 64)
+            both = first + const(y, width == 64)
+            for i, v in enumerate([not a, a == b, a != b, x < y, a < b, x > y, a > b,
+                                   x <= y, a <= b, x >= y, a >= b]):
+                ops = (first if i == 0 else both) + bytes([cmp0 + i])
+                yield f'cmp{width}/{i}/{x}', simple(ops), f'= {int(v)}'
+            q = (abs(x) // abs(y)) * (1 if x*y >= 0 else -1) if y else 0
+            values = [width - a.bit_length(), (a & -a).bit_length() - 1 if a else width,
+                      a.bit_count(), a+b, a-b, a*b, q, a//(b or 1), x-q*y, a%(b or 1),
+                      a&b, a|b, a^b, a<<c, x>>c, a>>c, (a<<c)|(a>>(width-c)),
+                      (a>>c)|(a<<(width-c))]
+            for i, v in enumerate(values):
+                ops = (first if i < 3 else both) + bytes([base + i])
+                data = simple(ops, ty)
+                answer = f'= {v & mask}'
+                if 6 <= i <= 9 and not y:
+                    answer = f'! DivideByZero {len(data)-2}'
+                if i == 6 and x == low and y == -1:
+                    answer = f'! IntegerOverflow {len(data)-2}'
+                yield f'int{width}/{base+i}/{x}/{y}', data, answer
+    for op, wide, answer in [(167, True, 2**32-1), (172, False, 2**64-1), (173, False, 2**32-1)]:
+        yield f'cast/{op}', simple(const(-1, wide) + bytes([op]), 'i' if wide else 'l'), f'= {answer}'

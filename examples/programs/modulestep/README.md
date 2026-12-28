@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 3
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 4
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -28,3 +28,9 @@ a structural dump, so bodies may still fail validation. Each standard
 vector has at most 128 entries, with at most 16 arguments, one result,
 256 local groups and 256 extra locals per body. Names use up to 64 printable
 non-space ASCII bytes. Only functions can be imported and exported.
+
+Tag 6 invokes the nullary export `run`. Results are unsigned decimal bits
+prefixed by `= ` (zero for void). Trap offsets locate the opcode. Integer
+constants, comparisons, counts, arithmetic, shifts, rotates, i32.wrap_i64,
+i64.extend_i32_s/u, drop and locals are supported. Bodies are limited to
+4096 instructions. Use well-typed straight-line code for execution.
