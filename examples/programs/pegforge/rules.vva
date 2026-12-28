@@ -170,7 +170,7 @@ impl Grammar for Rules {
     }
 }
 
-pub fn run(request: &str) -> String {
+pub fn run(request: &str, cached: bool, stats: bool) -> String {
     let (grammar, text) = match request.split_once(':') {
         Some(pair) => pair,
         None => return String::from("syntax"),
@@ -179,9 +179,14 @@ pub fn run(request: &str) -> String {
         Ok(rules) => rules,
         Err(e) => return e,
     };
-    let mut state = engine::new(text);
-    match state.whole(&rules) {
+    let mut state = engine::new(text, cached);
+    let output = match state.whole(&rules) {
         Ok(root) => state.tree.render(root),
         Err(e) => crate::diagnostic::render(text, e),
+    };
+    if stats {
+        format!("{} {output}", state.memo.stats())
+    } else {
+        output
     }
 }

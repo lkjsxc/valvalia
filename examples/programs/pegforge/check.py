@@ -35,6 +35,17 @@ STAGES = [
 ]
 
 
+PREFIXES = [
+    "A=Bx|By;B=abc:abcy", "A=Bx|By;B=abc:abcz",
+    "A=Bx|By;B=abc:abcx", "A=Bx|By;B=abc:abdz",
+    "A=BC|BD;B=abc;C=x;D=y:abcy", "A=AB:x",
+]
+STAGES.append([op + body for body in PREFIXES for op in "Rr"] +
+              [s[0].lower() + s[1:] for stage in STAGES[5:9]
+               for s in stage if s[0] in "XKR"] +
+              ["Z" + s for s in PREFIXES[:4]])
+
+
 def output(cmd):
     return subprocess.check_output(cmd, timeout=40, text=True).splitlines()
 

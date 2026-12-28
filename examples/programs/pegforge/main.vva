@@ -1,3 +1,4 @@
+mod memo;
 mod diagnostic;
 mod config;
 mod keys;
@@ -34,9 +35,10 @@ fn run(request: &str) -> String {
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
         b'H' => diagnostic::probe(s),
-        b'K' => config::run(s),
-        b'X' => expression::run(s),
-        b'R' => rules::run(s),
+        b'K' | b'k' => config::run(s, request.starts_with("k")),
+        b'X' | b'x' => expression::run(s, request.starts_with("x")),
+        b'Z' => rules::run(s, true, true),
+        b'R' | b'r' => rules::run(s, request.starts_with("r"), false),
         b'?' | b'*' | b'+' => {
             let quantifier = match request.as_bytes()[0] {
                 b'?' => Quantifier::Optional,

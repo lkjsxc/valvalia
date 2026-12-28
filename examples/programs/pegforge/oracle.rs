@@ -2,6 +2,14 @@ mod data;
 mod math;
 mod named;
 fn answer(cmd: u8, s: &str) -> String {
+    if cmd==b'Z' {
+        // These cases have two rules. A calls B again only if B or x failed.
+        let text=s.split_once(':').unwrap().1;
+        let success=usize::from(text.starts_with("abc") && !text.starts_with("abcx"));
+        let failure=usize::from(!text.starts_with("abc"));
+        return format!("entries 2 hits {success} misses {failure} {}",answer(b'R',s))
+    }
+    let cmd=cmd.to_ascii_uppercase();
     let raw: String = match cmd {
         b'H' if s.starts_with(['y','z']) => "ok 1".into(),
         b'H' if s.starts_with("abc") => "err 0 exclusion|y".into(),

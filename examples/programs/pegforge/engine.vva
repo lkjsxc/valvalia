@@ -10,14 +10,20 @@ pub trait Grammar {
 pub struct Session<'a> {
     pub text: &'a str,
     pub tree: Tree,
+    pub memo: crate::memo::Memo,
     depth: usize,
+    remaining: usize,
+    stopped: bool,
 }
 
-pub fn new(text: &str) -> Session {
+pub fn new(text: &str, cached: bool) -> Session {
     Session {
         text,
         tree: Tree { nodes: Vec::new() },
         depth: 0,
+        memo: crate::memo::new(cached),
+        remaining: 100_000,
+        stopped: false,
     }
 }
 
@@ -27,12 +33,21 @@ pub fn error(at: usize, expected: &str) -> Failure {
 
 impl<'a> Session<'a> {
     pub fn call<G: Grammar>(&mut self, grammar: &G, rule: usize, at: usize) -> Result<usize, Failure> {
-        if self.depth >= 512 {
-            return Err(error(at, "depth"));
+        if self.stopped || self.depth >= 512 || self.remaining == 0 {
+            self.stopped = true;
+            return Err(error(at, "limit"));
+        }
+        self.remaining -= 1;
+        if let Some(value) = self.memo.find(rule, at) {
+            return value;
         }
         self.depth += 1;
         let result = grammar.apply(self, rule, at);
         self.depth -= 1;
+        if self.stopped {
+            return Err(error(at, "limit"));
+        }
+        self.memo.record(rule, at, &result);
         result
     }
 

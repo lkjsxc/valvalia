@@ -103,8 +103,8 @@ fn solve(state: &mut Session, grammar: &Expression) -> Result<(usize, i64), Prob
     Ok((root, value))
 }
 
-pub fn run(text: &str) -> String {
-    let mut state = engine::new(text);
+pub fn run(text: &str, cached: bool) -> String {
+    let mut state = engine::new(text, cached);
     match solve(&mut state, &Expression {}) {
         Ok((root, value)) => format!("{} = {value}", state.tree.render(root)),
         Err(Problem::Syntax(e)) => crate::diagnostic::render(text, e),
