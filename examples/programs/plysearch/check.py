@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import speed
+import ownership
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -222,6 +223,8 @@ def check(args, work):
     total = 0
     if args.speed_only:
         return speed.measure(run, verify, cmd, rust, args.engine)
+    if args.through >= 12:
+        ownership.check(work, V, args.engine, RUST, run)
     if args.through >= 10:
         for case in ["replacement", "deliveries"]:
             script = (HERE / f"fixtures/{case}.in").read_text()
@@ -242,7 +245,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 12), default=11)
+    parser.add_argument("--through", type=int, choices=range(1, 13), default=12)
     parser.add_argument("--speed-only", action="store_true")
     args = parser.parse_args()
     target = ROOT / "target"

@@ -1,0 +1,11 @@
+fn moves<'a>(cells: &'a [i32]) -> impl Iterator<Item = &'a i32> + 'a {
+    cells.iter().filter(|x| **x > 0)
+}
+fn play(cells: &mut [i32]) { cells[0] = 0; }
+pub fn main() {
+    let mut cells = [1, 2];
+    let mut iter = moves(&cells);
+    assert_eq!(*iter.next().unwrap(), 1);
+    drop(iter);
+    play(&mut cells);
+}

@@ -120,3 +120,15 @@ IR loading, native emission when selected, stdin and output. They exclude
 source compilation to IR, rustc -O and Python verification. Small Rust
 times include substantial process overhead. The cumulative check verifies
 the same answers with no timing threshold.
+
+## Ownership checks
+
+The five programs in `fixtures/ownership` pass together. The harness changes
+one use in each copy and checks the failure site and diagnostic. Both
+languages reject a second undo, a write while a board iterator is live,
+two arms writing one slot and use of a transferred line. Rust uses scoped
+threads for the two writes. Both passing iterators are explicitly dropped.
+Valvalia additionally rejects a cutoff that skips undo. In the Rust
+translation the ordinary record may be dropped. Linearity alone cannot
+prove correct restoration, pairing with the right board or freshness of
+a worker's answer. The traces and the delivery checks cover those cases.

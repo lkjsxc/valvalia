@@ -1,0 +1,10 @@
+struct Table { a: usize, b: usize }
+fn store(slot: &mut usize) -> usize {
+    *slot = 1;
+    *slot
+}
+pub fn main() {
+    let mut t = Table { a: 0, b: 0 };
+    let (a,b) = par { store(&mut t.a), store(&mut t.b) };
+    assert_eq!(a + b, 2);
+}
