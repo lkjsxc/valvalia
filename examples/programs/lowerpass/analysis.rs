@@ -260,3 +260,77 @@ pub fn intervals(text: &str) {
         println!("stop");
     }
 }
+
+// Timed single-block subset. This generator has only inputs and additions,
+// no joins, no edge copies, and no register pressure above three.
+pub fn speed(source: &str) {
+    let start = std::time::Instant::now();
+    let mut programs = super::parse(source).unwrap();
+    let program = programs.pop().unwrap();
+    let mut scratch = String::new();
+    let g = super::graph(&program, &mut scratch);
+    super::dominators(&g, &mut scratch);
+    assert_eq!(g.order, vec![0]);
+    let mut f = Body::default();
+    let mut names = [0usize; 32];
+    for w in &program.blocks[0] {
+        let field = |i: usize| w[i].parse::<usize>().unwrap();
+        let dst = field(1);
+        if w[0] == "ret" {
+            f.exits.push(vec![names[dst], names[field(2)]]);
+            break;
+        }
+        let id = f.defs.len() + 1;
+        let (args, literal) = match w[0].as_str() {
+            "in" => (vec![], field(2) as i32),
+            "add" => (vec![names[field(2)], names[field(3)]], 0),
+            _ => unreachable!(),
+        };
+        f.defs.insert(
+            id,
+            Def {
+                block: 0,
+                op: w[0].clone(),
+                args,
+                literal,
+            },
+        );
+        names[dst] = id;
+    }
+    f.edges.push(vec![]);
+    fold(&mut f);
+    common(&mut f);
+    dead(&mut f);
+    let mut ends = BTreeMap::new();
+    for (&id, d) in &f.defs {
+        ends.insert(id, id);
+        for &v in &d.args {
+            ends.insert(v, id);
+        }
+    }
+    for &v in &f.exits[0] {
+        ends.insert(v, usize::MAX);
+    }
+    let mut active = [0; 4];
+    let mut places = BTreeMap::new();
+    let mut words = vec![];
+    for (&id, d) in &f.defs {
+        let reg = active.iter().position(|&end| end < id).unwrap();
+        active[reg] = ends[&id];
+        places.insert(id, reg);
+        let args: Vec<_> = d.args.iter().map(|v| places[v]).collect();
+        words.push((reg, args, d.literal));
+    }
+    let mut regs = [0i32; 4];
+    for (reg, args, imm) in words {
+        regs[reg] = if args.is_empty() {
+            program.args[imm as usize]
+        } else {
+            regs[args[0]].wrapping_add(regs[args[1]])
+        };
+    }
+    let x = regs[places[&f.exits[0][0]]];
+    let y = regs[places[&f.exits[0][1]]];
+    println!("total {}", start.elapsed().as_nanos());
+    println!("output {x} {y}");
+}

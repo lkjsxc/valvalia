@@ -23,10 +23,40 @@ pub struct Common {
     pub dominates: Vec<Bits>,
 }
 
+// A repeated expression must have an equal largest operand number.
+// This cheaper necessary condition often disproves every match without
+// building a table of expression keys or any per-expression vectors.
+fn distinct(f: &Function) -> bool {
+    let mut seen = vec![false; f.size];
+    let mut inputs = [false; 2];
+    let mut literals: HashMap<i32, bool> = HashMap::new();
+    for b in &f.blocks {
+        for i in &b.code {
+            match i.op {
+                Op::Input => {
+                    let key = i.imm as usize;
+                    if inputs[key] { return false; }
+                    inputs[key] = true;
+                }
+                Op::Literal => {
+                    if literals.insert(i.imm, true).is_some() { return false; }
+                }
+                _ => {
+                    let key = if i.x.0 > i.y.0 { i.x.0 } else { i.y.0 };
+                    if seen[key] { return false; }
+                    seen[key] = true;
+                }
+            }
+        }
+    }
+    true
+}
+
 impl Pass<Function> for Common {
     type Analysis = Plan;
     fn run(&self, f: &Function) -> Plan {
         let mut edits = passes::plan(f, "common");
+        if distinct(f) { return edits; }
         let mut defs: Vec<Option<Definition>> = vec![None; f.size];
         for (index, b) in f.blocks.iter().enumerate() {
             for i in &b.code {

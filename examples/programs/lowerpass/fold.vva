@@ -37,10 +37,25 @@ fn simplify(i: Inst, known: &[Option<i32>], rules: &[Rule]) -> Action {
     Action::Keep
 }
 
+// Without a copy or a source of constants no rule can fire.
+fn candidates(f: &Function) -> bool {
+    for b in &f.blocks {
+        for i in &b.code {
+            match i.op {
+                Op::Literal | Op::Copy => return true,
+                Op::Input => {}
+                _ => if i.x.0 == 0 || i.y.0 == 0 { return true; },
+            }
+        }
+    }
+    false
+}
+
 impl Pass<Function> for Fold {
     type Analysis = Plan;
     fn run(&self, f: &Function) -> Plan {
         let mut edits = passes::plan(f, "fold");
+        if !candidates(f) { return edits; }
         let mut known: Vec<Option<i32>> = vec![None; f.size];
         known[0] = Some(0);
         let rules = identities();

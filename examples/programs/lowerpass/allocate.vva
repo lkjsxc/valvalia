@@ -44,7 +44,13 @@ fn select(active: &[Option<Interval>], incoming: Interval) -> Option<usize> {
 
 pub fn scan(size: usize, ranges: &[Interval]) -> Allocation {
     let mut order = ranges.to_vec();
-    order.sort_by_key(|r| r.start);
+    // SSA numbering often already follows instruction order.
+    for j in 1..order.len() {
+        if order[j].start < order[j - 1].start {
+            order.sort_by_key(|r| r.start);
+            break;
+        }
+    }
     let mut active: Vec<Option<Interval>> = vec![None; WIDTH];
     let mut alloc = Allocation {
         locations: vec![Place::Zero; size],

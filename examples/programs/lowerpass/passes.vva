@@ -39,6 +39,7 @@ impl Plan {
     }
 
     pub fn apply(&self, f: &mut Function) {
+        if self.actions.iter().all(|a| matches!(a, Action::Keep)) { return; }
         // Every alias already names a retained definition. Rewrite all
         // operands before compacting either instruction or phi indices.
         if self.actions.iter().any(|a| matches!(a, Action::Alias(_))) {
@@ -66,13 +67,18 @@ impl Plan {
     }
 }
 
-pub fn optimize(f: &mut Function, dom: &crate::dominators::Dominance, stage: usize, text: &mut String) {
+pub fn pipeline(dom: &crate::dominators::Dominance, stage: usize) -> Vec<Box<dyn Rewrite>> {
     let mut pipeline: Vec<Box<dyn Rewrite>> = Vec::new();
     pipeline.push(Box::new(crate::fold::Fold {}));
     if stage >= 7 {
         pipeline.push(Box::new(crate::common::Common { dominates: dom.sets.clone() }));
         pipeline.push(Box::new(crate::dead::Dead {}));
     }
+    pipeline
+}
+
+pub fn optimize(f: &mut Function, dom: &crate::dominators::Dominance, stage: usize, text: &mut String) {
+    let pipeline = pipeline(dom, stage);
     for pass in &pipeline {
         let edits = pass.analyze(f);
         edits.apply(f);
@@ -80,7 +86,7 @@ pub fn optimize(f: &mut Function, dom: &crate::dominators::Dominance, stage: usi
     }
 }
 
-trait Rewrite {
+pub trait Rewrite {
     fn analyze(&self, f: &Function) -> Plan;
 }
 

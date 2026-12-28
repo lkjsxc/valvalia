@@ -6,15 +6,24 @@ struct Row<'a> {
     words: Vec<&'a str>,
 }
 
-fn rows<'a>(text: &'a str) -> Vec<Row<'a>> {
-    let mut result = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        let words: Vec<&str> = line.split_ascii_whitespace().collect();
-        if !words.is_empty() {
-            result.push(Row { line: i + 1, words });
+// Keep only the current row of borrowed fields. Retaining every row until
+// the end of the parse makes the interpreter revisit a growing view tree.
+struct Cursor<'a> {
+    lines: std::str::Lines<'a>,
+    line: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn next_row(&mut self) -> Option<Row<'a>> {
+        while let Some(line) = self.lines.next() {
+            self.line += 1;
+            let words: Vec<&str> = line.split_ascii_whitespace().collect();
+            if !words.is_empty() {
+                return Some(Row { line: self.line, words });
+            }
         }
+        None
     }
-    result
 }
 
 impl<'a> Row<'a> {
@@ -85,17 +94,27 @@ impl<'a> Row<'a> {
     }
 }
 
-fn read_block(lines: &[Row<'_>], pos: &mut usize, id: usize) -> Result<Block, Error> {
-    let head = &lines[*pos];
+fn read_block(head: &Row<'_>, input: &mut Cursor<'_>, id: usize) -> Result<Block, Error> {
     head.expect("block", 2)?;
     if head.number(1)? != id as i32 || id >= 512 {
         return Err(fail(head.line, 2, "label"));
     }
-    *pos += 1;
     let mut code = Vec::new();
-    while *pos < lines.len() {
-        let row = &lines[*pos];
-        *pos += 1;
+    // Reuse the decoded instruction on repeated identical source lines.
+    // Block exits never enter this cache.
+    let mut previous = "";
+    let mut decoded: Option<Inst> = None;
+    while let Some(line) = input.lines.next() {
+        input.line += 1;
+        if line == previous {
+            if let Some(i) = decoded {
+                code.push(i);
+                continue;
+            }
+        }
+        let words: Vec<&str> = line.split_ascii_whitespace().collect();
+        if words.is_empty() { continue; }
+        let row = Row { line: input.line, words };
         let exit = match row.words[0] {
             "go" => {
                 row.expect("go", 2)?;
@@ -111,7 +130,10 @@ fn read_block(lines: &[Row<'_>], pos: &mut usize, id: usize) -> Result<Block, Er
             }
             "block" | "end" => return Err(fail(row.line, 1, "exit")),
             _ => {
-                code.push(row.instruction()?);
+                let i = row.instruction()?;
+                decoded = Some(i);
+                previous = line;
+                code.push(i);
                 continue;
             }
         };
@@ -135,32 +157,33 @@ fn check_edges(exit: Exit, count: usize, line: usize) -> Result<(), Error> {
 }
 
 pub fn parse(text: &str) -> Result<Vec<Function>, Error> {
-    let lines = rows(text);
+    let mut input = Cursor { lines: text.lines(), line: 0 };
     let mut result = Vec::new();
-    let mut pos = 0;
-    if lines.is_empty() { return Err(fail(1, 1, "fn")); }
-    while pos < lines.len() {
-        let header = &lines[pos];
+    while let Some(header) = input.next_row() {
         header.expect("fn", 3)?;
         let first = header.number(1)?;
         let second = header.number(2)?;
-        pos += 1;
         let mut blocks = Vec::new();
         let mut ends = Vec::new();
-        while pos < lines.len() && lines[pos].words[0] != "end" {
-            let id = blocks.len();
-            let block = read_block(&lines, &mut pos, id)?;
+        loop {
+            let Some(head) = input.next_row() else {
+                if blocks.is_empty() { return Err(fail(header.line, 1, "empty")); }
+                return Err(fail(header.line, 1, "end"));
+            };
+            if head.words[0] == "end" {
+                if blocks.is_empty() { return Err(fail(header.line, 1, "empty")); }
+                head.expect("end", 1)?;
+                break;
+            }
+            let block = read_block(&head, &mut input, blocks.len())?;
             blocks.push(block);
-            ends.push(lines[pos - 1].line);
+            ends.push(input.line);
         }
-        if blocks.is_empty() { return Err(fail(header.line, 1, "empty")); }
-        if pos == lines.len() { return Err(fail(header.line, 1, "end")); }
-        lines[pos].expect("end", 1)?;
-        pos += 1;
         for i in 0..blocks.len() {
             check_edges(blocks[i].exit, blocks.len(), ends[i])?;
         }
         result.push(Function { first, second, original: blocks.len(), blocks, size: 32 });
     }
+    if result.is_empty() { return Err(fail(1, 1, "fn")); }
     Ok(result)
 }

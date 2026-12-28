@@ -145,6 +145,9 @@ fn reference(s: &str, stage: usize) -> String {
 fn main() {
     let mut source = String::new();
     io::stdin().read_to_string(&mut source).unwrap();
+    if std::env::args().nth(1).as_deref() == Some("speed") {
+        return analysis::speed(&source);
+    }
     if std::env::args().nth(1).as_deref() == Some("intervals") {
         return analysis::intervals(&source);
     }

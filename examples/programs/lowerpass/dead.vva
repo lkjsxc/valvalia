@@ -20,6 +20,25 @@ impl Pass<Function> for Dead {
     type Analysis = Plan;
     fn run(&self, f: &Function) -> Plan {
         let mut edits = passes::plan(f, "dead");
+        if f.blocks.len() == 1 {
+            // Entry cannot be a branch target. There are no phi nodes
+            // or backedges, so a single reverse sweep reaches all roots.
+            let b = &f.blocks[0];
+            let mut live = vec![false; f.size];
+            if let Exit::Return(x, y) = b.exit {
+                live[x.0] = true;
+                live[y.0] = true;
+            }
+            for i in b.code.iter().rev() {
+                if live[i.dst.0] || i.op == Op::Div {
+                    live[i.x.0] = true;
+                    live[i.y.0] = true;
+                } else {
+                    edits.actions[i.dst.0] = Action::Delete;
+                }
+            }
+            return edits;
+        }
         let mut deps: Vec<Vec<Value>> = Vec::new();
         let mut pending = Vec::new();
         for v in 0..f.size { deps.push(Vec::new()); }

@@ -1,3 +1,4 @@
+mod validate;
 mod allocate;
 mod emit;
 mod machine;
@@ -30,8 +31,10 @@ fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     dominators::show(&dom, text);
     if stage < 5 { return; }
     ssa::convert(f, &cfg, &dom);
+    validate::ssa(f, &cfg, &dom);
     display::dump(f, "ssa", text);
     if stage >= 6 { passes::optimize(f, &dom, stage, text); }
+    if stage >= 6 { validate::ssa(f, &cfg, &dom); }
     if stage < 8 { return; }
     lower::leave(f, &cfg);
     display::dump(f, "lower", text);
@@ -40,6 +43,7 @@ fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     live::show(&ranges, text);
     if stage < 10 { return; }
     let alloc = allocate::scan(f.size, &ranges);
+    validate::locations(f, &alloc, &ranges);
     allocate::show(&alloc, text);
     let code = emit::compile(f, &alloc);
     machine::show(&code, text);

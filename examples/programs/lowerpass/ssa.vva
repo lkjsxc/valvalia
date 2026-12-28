@@ -80,7 +80,7 @@ fn rename(
 }
 
 pub fn convert(f: &mut Function, g: &Graph, dom: &Dominance) {
-    place(f, dom);
+    if dom.frontier.iter().any(|df| !df.is_empty()) { place(f, dom); }
     f.size = 1;
     let initial = vec![Value(0); 32];
     rename(f, g, dom, BlockId(0), &initial);

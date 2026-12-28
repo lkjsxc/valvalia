@@ -99,6 +99,24 @@ impl Pass<Function> for Analyze {
         for i in 0..f.size {
             ranges.push(Interval { value: Value(i), start: usize::MAX, end: 0 });
         }
+        if f.blocks.len() == 1 {
+            // In a straight line, the first and last mentions are exact.
+            let b = &f.blocks[0];
+            for (j, i) in b.code.iter().enumerate() {
+                // In this block each nonzero value is defined once,
+                // before its uses. Mentions arrive in increasing order.
+                ranges[i.dst.0].start = j;
+                ranges[i.dst.0].end = j;
+                ranges[i.x.0].end = j;
+                ranges[i.y.0].end = j;
+            }
+            if let Exit::Return(x, y) = b.exit {
+                extend(&mut ranges, x, b.code.len());
+                extend(&mut ranges, y, b.code.len());
+            }
+            ranges.retain(|r| r.start != usize::MAX);
+            return ranges;
+        }
         let mut rows = Vec::new();
         let mut point = 0;
         for b in &f.blocks {

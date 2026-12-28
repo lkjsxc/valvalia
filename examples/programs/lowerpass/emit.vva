@@ -69,6 +69,11 @@ fn instruction(i: Inst, alloc: &Allocation, code: &mut Vec<Word>) {
     let dest = alloc.get(i.dst);
     let left = alloc.get(i.x);
     let right = alloc.get(i.y);
+    if let (Place::Register(d), Place::Register(x), Place::Register(y)) = (dest, left, right) {
+        // Unused operands always name zero, so this is a binary instruction.
+        code.push(Word::Binary(i.op, d, x, y));
+        return;
+    }
     temps.reserve(dest);
     temps.reserve(left);
     temps.reserve(right);

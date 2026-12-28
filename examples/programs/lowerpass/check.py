@@ -1,4 +1,5 @@
 """Cumulative differential checks. Run at the repository root."""
+from speed import measure
 from verify import inspect, counts, intervals, machines
 import argparse
 import difflib
@@ -24,6 +25,10 @@ def cases():
     yield "spacing", "  fn  001 -8\n\nblock 0\n lit 7 -2147483648\nret 7 0\nend"
     for path in sorted((HERE / "fixtures").glob("*.lp")):
         yield path.stem, path.read_text()
+    # Force a second bit-vector word and keep its highest value live
+    # across both successors. No original input is a compile-time constant.
+    yield "wide", ("fn 2 -3\nblock 0\nin 0 0\nin 1 1\n" + "add 0 0 1\n" * 70 +
+                   "br 0 1 2\nblock 1\nret 0 1\nblock 2\nret 1 0\nend")
     rng = random.Random(4288)
     for n in range(16):
         lines = [f"fn {rng.randint(-25, 25)} {rng.randint(-25, 25)}",
@@ -105,13 +110,16 @@ def check(engine, stage, tmp, mutate):
         compare(name, want, inspect(name, stage, want, got))
     if stage >= 6:
         counts(oracle, run, actual, ["fold"] if stage == 6 else ["fold", "common", "dead"])
+    if stage >= 11:
+        measure("rust", 24, oracle)
+        measure(engine, 24)
     print(f"PASS {engine} through {stage} complete {len(specimens)}/{len(specimens)} cases")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:
