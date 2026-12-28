@@ -8,11 +8,7 @@ use crate::{ir, interpreter};
 use std::collections::BTreeMap;
 
 pub struct Image {
-    program: ir::Program,
-    function_units: Vec<usize>,
-    function_families: Vec<Option<ir::PackageFrame>>,
-    type_units: Vec<Option<usize>>,
-    client_functions: usize,
+    selection: interpreter::Selection,
 }
 
 fn problem(message: &str) -> Diagnostic {
@@ -181,23 +177,20 @@ pub fn link_provider_with_packages(name: &str, mut client: ir::Program, provider
         if target < client_functions { client.functions[target] = value; function_families[target] = family; }
         else { client.functions.push(value); function_units.push(0usize); function_families.push(family); }
     }
-    Ok(Image { program: client, function_units, function_families, type_units, client_functions })
+    // A host may enter only a symbol selected in the client's input.
+    let selection = interpreter::Selection::bind(client, client_functions, function_units, type_units, function_families);
+    Ok(Image { selection })
 }
 
 impl Image {
-    pub fn program(&self) -> &ir::Program { &self.program }
+    pub fn program(&self) -> &ir::Program { self.selection.program() }
+    pub fn selection(&self) -> &interpreter::Selection { &self.selection }
     pub fn run_granted<H: interpreter::Host>(&self, entry: usize, grants: &[ir::EntryGrant], host: &mut H)
         -> Result<interpreter::RunResult, interpreter::RunError> {
-        let index = self.entry_index(entry);
-        interpreter::run_with_package_origins_and_grants(&self.program, index, &self.function_units, &self.type_units, &self.function_families, grants, host)
-    }
-    fn entry_index(&self, entry: usize) -> usize {
-        if entry < self.client_functions { entry } else { self.program.functions.len() }
+        interpreter::run_selected(self.program(), &self.selection, entry, &[0u64; 0], Some(grants), host)
     }
     pub fn run<H: interpreter::Host>(&self, entry: usize, arguments: &[u64], host: &mut H)
         -> Result<interpreter::RunResult, interpreter::RunError> {
-        // The public entry is always a symbol selected in the client's input.
-        let index = self.entry_index(entry);
-        interpreter::run_with_package_origins(&self.program, index, arguments, host, &self.function_units, &self.type_units, &self.function_families)
+        interpreter::run_selected(self.program(), &self.selection, entry, arguments, None, host)
     }
 }

@@ -1,0 +1,10 @@
+// expect: reject E_SEAL 9
+// Forwarding is allowed, but the private field itself still opens only for members.
+sealed struct Bal { why: &'static str }
+impl Bal {
+    fn issue() -> Bal { Bal { why: "paid" } }
+    fn open(&self) -> &'static str { self.why }
+}
+fn forward(b: &Bal) -> &'static str { b.open() }
+fn steal(b: &Bal) -> &'static str { b.why }
+pub fn probe() -> usize { let b = Bal::issue(); forward(&b).len() + steal(&b).len() }

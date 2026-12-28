@@ -15,6 +15,7 @@ macro_rules! signed {
         if $t::MIN.wrapping_abs() != $t::MIN || (-5 as $t).wrapping_abs() != 5 || $t::MAX.wrapping_abs() != $t::MAX { return 7; }
         if $t::MIN.saturating_abs() != $t::MAX || (-5 as $t).saturating_abs() != 5 || (0 as $t).saturating_abs() != 0 { return 8; }
         if $t::MIN.saturating_neg() != $t::MAX || $t::MAX.saturating_neg() != $t::MIN + 1 || (-5 as $t).saturating_neg() != 5 { return 9; }
+        if $t::MIN.checked_abs().is_some() || ($t::MIN + 1).checked_abs() != Some($t::MAX) || (-5 as $t).checked_abs() != Some(5) || (0 as $t).checked_abs() != Some(0) || $t::MAX.checked_abs() != Some($t::MAX) { return 15; }
         if $t::MIN.checked_ilog2().is_some() || (-1 as $t).checked_ilog10().is_some() { return 10; }
     };
 }
@@ -31,6 +32,7 @@ pub fn probe() -> i32 {
     every!(u8, 7, 2); every!(u16, 15, 4); every!(u32, 31, 9); every!(u64, 63, 19); every!(u128, 127, 38); every!(usize, 63, 19);
     signed!(i8); signed!(i16); signed!(i32); signed!(i64); signed!(i128); signed!(isize);
     unsigned!(u8); unsigned!(u16); unsigned!(u32); unsigned!(u64); unsigned!(u128); unsigned!(usize);
+    if (2i64).checked_sub(5).and_then(|gap| gap.checked_abs()) != Some(3) { return 16; }
     if u32::wrapping_shl(1, 33) != 2 || i32::checked_neg(7) != Some(-7) { return 14; }
     0
 }

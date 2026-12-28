@@ -538,6 +538,13 @@ owner cannot be substituted for each other. The independent interpreter limits
 each certified frame to its exact family and mapped Option envelopes. The
 helper runs under its ordinary local principal.
 
+The linker keeps the remapped program, its client entry range, the principal
+of each function and sealed type, and each package frame in one immutable
+selection. Before executing a linked entry the interpreter checks that the
+program equals the selected program and the entry belongs to the client
+symbol table. A table from a different program fails even if the function
+and type counts match.
+
 A returned view can borrow the receiver, as in `Stack<T>::peek(&self) ->
 Option<&T>`. A lifetime-only sealed struct such as `Reader<'a>` uses ordinary
 owner operations and the existing view-origin rules. The affine package

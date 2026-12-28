@@ -232,7 +232,7 @@
   `rotate_left`, `reverse_bits`, `BITS`, ...) and the arithmetic family (`abs`,
   `saturating_sub`/`_mul`, `overflowing_add`/`_sub`, `checked_shl`/`_shr`,
   `ilog2`/`ilog10`, `isqrt`, `next_power_of_two`, `wrapping_neg`/`_shl`/`_abs`,
-  `saturating_neg`/`_abs`, `checked_neg`/`_ilog2`/`_ilog10`/`_next_power_of_two`)
+  `saturating_neg`/`_abs`, `checked_neg`/`_abs`/`_ilog2`/`_ilog10`/`_next_power_of_two`)
   on every width as checked source providers; Rust 1.97 agrees with debug
   assertions on and off.
   [Bits](../tests/conformance/pass/integer_bits.vva) ·
