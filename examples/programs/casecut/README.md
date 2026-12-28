@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 4
-python3 -B examples/programs/casecut/check.py native --through 4
+python3 -B examples/programs/casecut/check.py interpreter --through 5
+python3 -B examples/programs/casecut/check.py native --through 5
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -38,3 +38,7 @@ Begin at min(2,n) parts, commit the first matching failure code and restart.
 After a miss double G up to n, stopping on a miss at n or empty input.
 The cut record gives ID, round, trial, unit, G, current half-open byte
 range and verdict. The done record gives ID, final hex and original offsets.
+
+`both` in the unit field runs lines then bytes on the confirmed survivors.
+A completed byte pass rules out any single deletion retaining this code
+with a deterministic driver. It gives no guarantee of global minimum size.

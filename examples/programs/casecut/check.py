@@ -187,7 +187,7 @@ def reference(data, mode="byte", driver=judge, ident=1):
         log.append(f"skip {ident} {original}")
         return log, kept
     round_id = 0
-    for unit in [mode]:
+    for unit in (["line","byte"] if mode == "both" else [mode]):
         g = 2
         while kept:
             rows = units(kept, unit)
@@ -234,6 +234,59 @@ def reductions(c):
     for data, driver in [(b'a,"b,c",d',csv_driver), (b'abc', lambda s:"fail E"), (b'', lambda s:"fail E")]:
         log, _ = reference(data, driver=driver)
         c.check(f"run 1 pipe byte {encoded(data)}\n"+replies(log), lines(log))
+
+
+def minimal(data, answer, driver):
+    assert driver(data) == answer
+    assert all(driver(data[:i]+data[i+1:]) != answer for i in range(len(data)))
+
+
+def mutation(c):
+    import shutil
+    wrong = c.root / "wrong"
+    wrong.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, wrong/path.name)
+    p = wrong/"search.vva"
+    source = p.read_text()
+    assert source.count("answer == target") == 1
+    p.write_text(source.replace("answer == target", "match answer { Verdict::Fail(_) => true, _ => false }"))
+    fixture = "run 1 local byte 414243\n"
+    expected = lines(reference(b"ABC")[0])
+    right = capture(c.cmd, fixture)
+    bad = capture(c.compile(wrong), fixture)
+    compare(right, expected)
+    try:
+        compare(bad, expected)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("accepted wrong code")
+    def evidence(text):
+        rows = text.splitlines()
+        return next(x for x in rows if x.startswith("cut ")), rows[-1]
+    assert evidence(right) == ("cut 1 2 2 byte 3 1 2 fail X", "done 1 4143 0,2")
+    assert evidence(bad) == ("cut 1 1 1 byte 2 0 1 fail Y", "done 1 42 1")
+    assert "ask 1 1 1 4243\nsay 1 1 1 fail Y\ncut 1 1 1 " in bad
+    assert judge(b"B") == "fail Y" and judge(b"AC") == "fail X"
+    print("ABC accepted", evidence(right), "mutant rejected", evidence(bad), flush=True)
+    c.count += 2
+
+
+@stage
+def two_pass(c):
+    import itertools
+    cases = [bytes(word) for n in range(4) for word in itertools.product(b"ABC", repeat=n)]
+    cases.extend([b"a\nA\nB\nC\nz", b"\0\nA\n\nC\n", b"B\0C\nB", b"xxAxxxCxx"])
+    requests = expected = ""
+    for i,data in enumerate(cases):
+        log, rest = reference(data, "both", ident=i)
+        if judge(data).startswith("fail"):
+            minimal(payload(rest), judge(data), judge)
+        requests += f"run {i} local both {encoded(data)}\n"
+        expected += lines(log)
+    c.check(requests, expected)
+    mutation(c)
 
 
 def main():

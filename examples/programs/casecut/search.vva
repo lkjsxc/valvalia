@@ -1,5 +1,5 @@
 use crate::cuts::{self, Cut, Unit};
-use crate::wire::{self, Fault, Key, Verdict};
+use crate::wire::{self, Key, Verdict};
 
 // Only the owner changes the confirmed failure. Trial coordinates are
 // valid through one round and refer to the current byte vector.
@@ -10,12 +10,13 @@ pub struct Case {
     pub target: Verdict,
     pub round: usize,
     pub unit: Unit,
+    both: bool,
     pub parts: usize,
     pub finished: bool,
 }
 
 impl Case {
-    pub fn new(id: usize, data: Vec<u8>, unit: Unit, target: Verdict) -> Case {
+    pub fn new(id: usize, data: Vec<u8>, unit: Unit, both: bool, target: Verdict) -> Case {
         let size = data.len();
         Case {
             id,
@@ -24,6 +25,7 @@ impl Case {
             target,
             round: 1,
             unit,
+            both,
             parts: 2,
             finished: size == 0,
         }
@@ -68,7 +70,12 @@ impl Case {
             None => {
                 out.write(format!("miss {id} {round} {mode} {parts}\n").as_bytes());
                 if self.parts == count {
-                    self.finished = true;
+                    if self.both && self.unit == Unit::Line {
+                        self.unit = Unit::Byte;
+                        self.parts = 2;
+                    } else {
+                        self.finished = true;
+                    }
                 } else {
                     self.parts = count.min(2 * self.parts);
                 }

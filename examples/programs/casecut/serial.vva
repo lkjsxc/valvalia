@@ -8,6 +8,7 @@ pub struct Request {
     pub data: Vec<u8>,
     pub builtin: bool,
     pub unit: Unit,
+    pub both: bool,
 }
 
 pub fn parse(fields: &[&str]) -> Result<Request, Fault> {
@@ -19,12 +20,12 @@ pub fn parse(fields: &[&str]) -> Result<Request, Fault> {
         _ => return Err(Fault::Syntax),
     };
     let unit = match fields[3] {
-        "line" => Unit::Line,
+        "line" | "both" => Unit::Line,
         "byte" => Unit::Byte,
         _ => return Err(Fault::Syntax),
     };
     let data = wire::decode(fields[4])?;
-    Ok(Request { id, data, builtin, unit })
+    Ok(Request { id, data, builtin, unit, both: fields[3] == "both" })
 }
 
 pub fn ask(input: &mut Stdin, out: &mut Stdout, builtin: bool, key: Key, pair: &Pieces<'_>) -> Result<Verdict, Fault> {
@@ -44,7 +45,7 @@ pub fn begin(input: &mut Stdin, out: &mut Stdout, request: Request) -> Result<Op
     let original = Pieces { left: &request.data, right: b"" };
     let target = ask(input, out, request.builtin, key, &original)?;
     match target {
-        Verdict::Fail(_) => Ok(Some(Case::new(request.id, request.data, request.unit, target))),
+        Verdict::Fail(_) => Ok(Some(Case::new(request.id, request.data, request.unit, request.both, target))),
         _ => {
             out.write(format!("skip {} {}\n", request.id, target.text()).as_bytes());
             Ok(None)
