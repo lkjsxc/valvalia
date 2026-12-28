@@ -4,7 +4,10 @@ pub struct Error {
 }
 
 pub fn fail(name: &str, at: usize) -> Error {
-    Error { name: name.to_string(), at }
+    Error {
+        name: name.to_string(),
+        at,
+    }
 }
 
 impl From<crate::bits::Short> for Error {

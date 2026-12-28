@@ -1,6 +1,6 @@
 //! A member contains two header bytes, exactly one DEFLATE stream
 //! and a big-endian checksum. The framing layer never inflates data.
-use crate::error::{Error, fail};
+use crate::error::{fail, Error};
 use crate::fragments::Input;
 
 pub struct Envelope {
@@ -49,7 +49,7 @@ impl Collector {
         }
         if self.seen < end {
             let n = (end - self.seen).min(part.len() - at);
-            self.body.extend_from_slice(&part[at..at+n]);
+            self.body.extend_from_slice(&part[at..at + n]);
             at += n;
             self.seen += n;
         }
@@ -74,9 +74,11 @@ pub fn collect(input: &Input) -> Result<Envelope, Error> {
         window: 0,
         seen: 0,
     };
-    input.groups.iter().flat_map(|batch| batch.parts.iter()).try_fold((), |_, piece| {
-        c.accept(*piece, end)
-    })?;
+    input
+        .groups
+        .iter()
+        .flat_map(|batch| batch.parts.iter())
+        .try_fold((), |_, piece| c.accept(*piece, end))?;
     Ok(Envelope {
         window: c.window,
         payload: c.body,

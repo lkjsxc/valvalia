@@ -1,7 +1,7 @@
 //! Marginal bit costs starting at a byte boundary. Count the stored
 //! alignment but leave final transport padding out of the comparison.
 use crate::block::Books;
-use crate::classes::{classify, length_bits, distance_bits};
+use crate::classes::{classify, distance_bits, length_bits};
 use crate::dynamic::Plan;
 use crate::lz::Token;
 
@@ -18,7 +18,10 @@ impl Cost {
 
 pub fn stored(size: usize) -> Cost {
     let blocks = if size == 0 { 1 } else { (size + 65534) / 65535 };
-    Cost { header: 40 * blocks, body: size * 8 }
+    Cost {
+        header: 40 * blocks,
+        body: size * 8,
+    }
 }
 
 pub trait Rates {
@@ -56,7 +59,7 @@ impl Rates for Books {
     }
 }
 
-fn payload(tokens: &[Token], rates: &dyn Rates) -> usize {
+fn payload<R: Rates>(tokens: &[Token], rates: &R) -> usize {
     let mut total = rates.literal(256);
     for t in tokens {
         if t.distance == 0 {
@@ -71,7 +74,10 @@ fn payload(tokens: &[Token], rates: &dyn Rates) -> usize {
 }
 
 pub fn fixed(tokens: &[Token]) -> Cost {
-    Cost { header: 3, body: payload(tokens, &Fixed {}) }
+    Cost {
+        header: 3,
+        body: payload(tokens, &Fixed {}),
+    }
 }
 
 pub fn dynamic(plan: &Plan, tokens: &[Token]) -> Cost {
@@ -79,7 +85,10 @@ pub fn dynamic(plan: &Plan, tokens: &[Token]) -> Cost {
     for run in &plan.runs {
         header += plan.header.lengths[run.sym] as usize + run.width;
     }
-    Cost { header, body: payload(tokens, &plan.books) }
+    Cost {
+        header,
+        body: payload(tokens, &plan.books),
+    }
 }
 
 pub struct Quote {
@@ -103,11 +112,20 @@ impl Quote {
     }
 
     pub fn describe(&self) -> String {
-        format!("{} {} {} {}", self.plain.bits(), self.fixed.bits(),
-                self.dynamic.bits(), self.winner())
+        format!(
+            "{} {} {} {}",
+            self.plain.bits(),
+            self.fixed.bits(),
+            self.dynamic.bits(),
+            self.winner()
+        )
     }
 }
 
 pub fn quote(size: usize, tokens: &[Token], plan: &Plan) -> Quote {
-    Quote { plain: stored(size), fixed: fixed(tokens), dynamic: dynamic(plan, tokens) }
+    Quote {
+        plain: stored(size),
+        fixed: fixed(tokens),
+        dynamic: dynamic(plan, tokens),
+    }
 }

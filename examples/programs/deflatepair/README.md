@@ -18,6 +18,9 @@ A longer record stops the driver. The first byte string accepts groups
 joined with `+`, including a repeated byte such as `41*65535` (decimal
 count). Expansion stops at 300000 bytes. This keeps transport out of
 the large stored-block tests.
+The plain input limit for compression, costs and match traces is 131072
+bytes. Inspecting a trace or table can produce a longer reply than an
+input record. Commands take exactly the listed number of fields.
 
 ## Inspection commands
 
@@ -31,7 +34,10 @@ the large stored-block tests.
   values. Distance zero marks a literal. Otherwise the first value gives
   length. The encoder searches the 64 most recent positions with the same
   three-byte hash within 32768 bytes. Ties prefer the nearest source.
-  Positions skipped over by matches also enter the chain.
+  Skipped positions enter the chain whenever later searches need them.
+  For an exactly periodic suffix whose last period has distinct hash
+  buckets, every first probe reaches the same distance. In that case
+  the parser can emit the remaining matches directly.
 - `expand DATA LENGTH DISTANCE` appends a single overlapping match and
   returns the full output with compact runs. This and `unstore` limit
   output to 131072 bytes. Limit and distance errors give output byte offsets.
@@ -147,3 +153,45 @@ accompanied by the expected diagnostic and each `_ok` twin must compile.
 | Hold two exclusive references to the same window slot | E_BORROW | E0499 | Split into disjoint ranges |
 | Read a writer after consuming it | E_MOVE | E0382 | Read the returned bytes |
 | Keep a callback borrowing an expired chunk | E_BORROW | E0597 | Move the chunk into the callback |
+
+## Independent members
+
+`batch DATA MODE BUDGET` processes up to 128 independent members.
+Each input and output is a concatenation of four-byte little-endian
+lengths followed by exactly that many bytes. A zero-length payload is
+an empty member. `-` gives an empty batch. Use a compression mode for
+plain inputs or `decode` for zlib inputs. BUDGET is the maximum combined
+reply size, including length prefixes, from 0 to 300000 bytes. Each
+plain member is limited to 131072 bytes. A failure publishes one error
+for the entire batch. Prefix and member-size errors give offsets in the
+input. Member errors and budget failures identify zero-based members.
+
+Two arms share one immutable request and hold their own results until
+the join. Each arm can retain up to one BUDGET of member data plus working
+storage for the current member. A collector at the join applies the combined
+budget and publishes in input order. `serial` uses the same division with
+sequential calls. The stage 13 check compares both replies with individual
+`zip` calls and asks Rust to decode each result. On Linux the native test
+also samples the built program's own task directory in `/proc` to check
+that a second task is present while processing repeated batches.
+
+### Direct invocation
+
+```sh
+printf '%s\n' 'batch 00000000020000004142 auto 100' 'inflate 73840000' |
+    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" \
+    --engine native --grant input --grant out --grant threads=2
+```
+
+Expected responses are
+
+```text
+0800000078010300000000010a00000078017374020000c60084
+41414141414141
+```
+
+The driver needs `input` and `out`. Add `threads=2` for two arms on a
+native host. Without the grant, or under reference execution, the same
+program can run sequentially. Use `--through N` to stop at any check stage
+from 1 to 13. The Python checks use temporary paths under `target/`.
+No compiler or library build is needed.

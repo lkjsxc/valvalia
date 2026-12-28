@@ -28,7 +28,11 @@ fn attempt(freq: &[usize], bound: u8) -> Option<Vec<u8>> {
     let mut nodes = Vec::new();
     for sym in 0..freq.len() {
         if freq[sym] > 0 {
-            nodes.push(Node { weight: freq[sym], symbol: sym, parent: 0 });
+            nodes.push(Node {
+                weight: freq[sym],
+                symbol: sym,
+                parent: 0,
+            });
         }
     }
     nodes.sort_by_key(|node| node.weight);
@@ -47,10 +51,14 @@ fn attempt(freq: &[usize], bound: u8) -> Option<Vec<u8>> {
         let weight = nodes[a].weight + nodes[b].weight;
         nodes[a].parent = parent;
         nodes[b].parent = parent;
-        nodes.push(Node { weight, symbol: 0, parent: 0 });
+        nodes.push(Node {
+            weight,
+            symbol: 0,
+            parent: 0,
+        });
     }
     let mut depths = vec![0u8; nodes.len()];
-    for i in (0..nodes.len()-1).rev() {
+    for i in (0..nodes.len() - 1).rev() {
         let n = depths[nodes[i].parent] + 1;
         if n > bound {
             return None;
@@ -102,5 +110,8 @@ pub fn payload(tokens: &[Token]) -> Result<Books, Error> {
     trim(&mut dist, 1);
     let a = codes::build(&limited(&mut lit, 15), 15, true)?;
     let b = codes::build(&limited(&mut dist, 15), 15, true)?;
-    Ok(Books { lit: a, dist: Some(b) })
+    Ok(Books {
+        lit: a,
+        dist: Some(b),
+    })
 }

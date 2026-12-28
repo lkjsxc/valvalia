@@ -113,6 +113,16 @@ def cases(stage):
         yield "unzip 7801030000000001 0 1", None
         yield "unzip 7801030000000001 0 0", "err fragment 0"
         yield "unzip 7801030000000001 131073 1", "err bound 131072"
+    if stage >= 13:
+        yield "pack 00 extra", "err record 0"
+        yield "zip 00+ fixed", "err run 1"
+        yield "fixed 00*131073", "err limit 131072"
+        yield "inflate 0302", "err distance 0"
+        yield "unzip 7801010100feff4100420042 0 1", "err limit 0"
+        # Stored A followed by a non-byte-aligned fixed copy from that block.
+        yield "inflate 000100feff41830000", "41414141414141"
+        for mode in ("stored", "fixed", "dynamic", "auto"):
+            yield f"raw 616263616263 {mode}", "616263616263"
 
 
 def compact(q):
@@ -189,13 +199,16 @@ class Exchange:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as td:
         model = Path(td) / "model"
         run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model], b"")
         tests = list(cases(args.through))
+        if args.through >= 13:
+            import workers
+            tests.extend(workers.requests())
         exchange = None
         if args.through >= 10:
             exchange = Exchange(args.engine, Path(td), model)
@@ -207,7 +220,7 @@ def main():
         if args.through >= 6:
             reads = []
             for (q, _), response in zip(tests, expected):
-                if q.split()[0] in ("fixed", "fixed-trace"):
+                if q.split()[0] in ("fixed", "fixed-trace") and not response.startswith("err "):
                     reads.append("inflate " + response.split()[0])
             more = "".join(q + "\n" for q in reads).encode()
             answers = run([model], more).decode().splitlines()
@@ -218,11 +231,20 @@ def main():
             expected.extend(answers)
         cmd = [COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
                "--grant", "input", "--grant", "out"]
+        if args.through >= 13:
+            cmd.extend(["--grant", "threads=2"])
         actual = run(cmd, data).decode().splitlines()
         assert len(actual) == len(expected), (len(actual), len(expected))
         winners = set()
+        if args.through >= 13:
+            responses = {q: got for (q, _), got in zip(tests, actual)}
+            workers.ordered(responses, run, model)
+            if args.engine == "native":
+                workers.observe(COMPILER, Path(td), run)
         for (q, _), got, want in zip(tests, actual, expected):
-            if q.startswith("zip "):
+            if q.startswith("raw "):
+                got = hx(zlib.decompress(bytes.fromhex(got), -15))
+            if q.startswith("zip ") and not want.startswith("err "):
                 stream = bytes.fromhex(got)
                 check = run([model], f"unzip {got} 131072 2\n".encode()).decode().strip()
                 assert check == want
@@ -245,6 +267,8 @@ def main():
                 got = lens + " " + ts
             if q.startswith(("store ", "unstore ", "expand ", "inflate ", "unzip ")):
                 got = expand(got)
+            if want == "ordered":
+                continue
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))
         if args.through >= 12:

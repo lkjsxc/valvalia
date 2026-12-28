@@ -1,10 +1,8 @@
 use crate::bits::Reader;
-use crate::error::{Error, fail};
+use crate::error::{fail, Error};
 use crate::{block, history, stored};
 
-pub fn raw(data: &[u8], limit: usize, window: usize, stored_only: bool)
-    -> Result<Vec<u8>, Error>
-{
+pub fn raw(data: &[u8], limit: usize, window: usize, stored_only: bool) -> Result<Vec<u8>, Error> {
     let mut h = history::new(limit);
     h.allowed = window;
     let mut r = Reader { data, pos: 0 };

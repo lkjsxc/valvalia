@@ -1,5 +1,5 @@
 //! Bounded, dictionary-free members. FLEVEL is informational.
-use crate::error::{Error, fail};
+use crate::error::{fail, Error};
 use crate::{adler, encode, fragments, frame, inflate};
 
 pub fn compress(data: &[u8], mode: &str) -> Result<Vec<u8>, Error> {

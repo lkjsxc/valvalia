@@ -1,6 +1,6 @@
 use crate::bits::{start, Writer};
 use crate::cost::{self, Quote};
-use crate::error::{Error, fail};
+use crate::error::{fail, Error};
 use crate::{block, dynamic, lz, stored};
 
 pub const MAX: usize = 131072;

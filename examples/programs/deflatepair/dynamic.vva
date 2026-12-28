@@ -1,10 +1,10 @@
 //! Dynamic headers describe two alphabets with a third, shorter alphabet.
 use crate::bits::{Reader, Writer};
 use crate::block::{self, Books};
-use crate::codes::{Book, build};
-use crate::error::{Error, fail};
+use crate::codes::{build, Book};
+use crate::error::{fail, Error};
 use crate::lz::Token;
-use crate::runs::{self, ORDER, Run};
+use crate::runs::{self, Run, ORDER};
 use crate::weights;
 
 pub struct Plan {
@@ -41,7 +41,13 @@ pub fn plan(tokens: &[Token]) -> Result<Plan, Error> {
     while count > 4 && header.lengths[ORDER[count - 1]] == 0 {
         count -= 1;
     }
-    Ok(Plan { books, lengths, runs, header, count })
+    Ok(Plan {
+        books,
+        lengths,
+        runs,
+        header,
+        count,
+    })
 }
 
 impl Plan {

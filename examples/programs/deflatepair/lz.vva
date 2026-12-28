@@ -40,7 +40,7 @@ impl<const N: usize> Chain<N> {
                 return false;
             }
         }
-        data[at..] == data[at-distance..data.len()-distance]
+        data[at..] == data[at - distance..data.len() - distance]
     }
 
     fn remember(&mut self, data: &[u8], at: usize) {
@@ -67,7 +67,10 @@ impl<const N: usize> Chain<N> {
                     len += 1;
                 }
                 if len > best {
-                    result = Token { value: len, distance: at - pos };
+                    result = Token {
+                        value: len,
+                        distance: at - pos,
+                    };
                     best = len;
                     if best == end {
                         break;
@@ -97,7 +100,10 @@ pub fn parse(data: &[u8]) -> Vec<Token> {
             if chain.periodic(data, i, token.distance) {
                 while i + 3 <= data.len() {
                     let value = (data.len() - i).min(258);
-                    tokens.push(Token { value, distance: token.distance });
+                    tokens.push(Token {
+                        value,
+                        distance: token.distance,
+                    });
                     i += value;
                 }
                 break;

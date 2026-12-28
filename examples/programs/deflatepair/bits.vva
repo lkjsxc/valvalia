@@ -11,7 +11,9 @@ pub struct Reader<'a> {
 impl<'a> Reader<'a> {
     pub fn take(&mut self, width: usize) -> Result<usize, Short> {
         if self.pos + width > self.data.len() * 8 {
-            return Err(Short { at: self.data.len() * 8 });
+            return Err(Short {
+                at: self.data.len() * 8,
+            });
         }
         let mut value = 0usize;
         let mut done = 0;
@@ -33,7 +35,10 @@ pub struct Writer {
 }
 
 pub fn start() -> Writer {
-    Writer { data: Vec::new(), pos: 0 }
+    Writer {
+        data: Vec::new(),
+        pos: 0,
+    }
 }
 
 impl Writer {
@@ -61,9 +66,9 @@ pub trait Field<T>: Width {
     fn get(bytes: &[T]) -> Self::Item;
 }
 
-pub fn fields<'a, F: Width + Field<u8, Item = usize>>(data: &'a [u8])
-    -> Result<(Writer, &'a [u8]), Short>
-{
+pub fn fields<'a, F: Width + Field<u8, Item = usize>>(
+    data: &'a [u8],
+) -> Result<(Writer, &'a [u8]), Short> {
     let end = data.len() / 3 * 3;
     let w = data[..end].chunks(3).try_fold(start(), |mut w, row| {
         let n = row[0] as usize;
@@ -77,9 +82,10 @@ pub fn fields<'a, F: Width + Field<u8, Item = usize>>(data: &'a [u8])
 }
 
 // The suffix starts at the next byte, skipping any final padding bits.
-pub fn read_fields<'a, F: Width>(data: &'a [u8], widths: &[u8])
-    -> Result<(Vec<u8>, usize, &'a [u8]), crate::error::Error>
-{
+pub fn read_fields<'a, F: Width>(
+    data: &'a [u8],
+    widths: &[u8],
+) -> Result<(Vec<u8>, usize, &'a [u8]), crate::error::Error> {
     let mut r = Reader { data, pos: 0 };
     let values = widths.iter().try_fold(Vec::new(), |mut values, &width| {
         if width as usize > <F as Width>::MAX {

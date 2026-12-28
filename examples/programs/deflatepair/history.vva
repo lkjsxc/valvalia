@@ -1,6 +1,6 @@
 //! Only the last N output bytes can be addressed. For every emitted byte
 //! the ring is updated before reading the next source, even across wrap.
-use crate::error::{Error, fail};
+use crate::error::{fail, Error};
 use crate::lz::WINDOW;
 
 pub struct History<const N: usize> {
@@ -11,7 +11,12 @@ pub struct History<const N: usize> {
 }
 
 pub fn new(limit: usize) -> History<WINDOW> {
-    History { ring: vec![0u8; WINDOW], out: Vec::new(), limit, allowed: WINDOW }
+    History {
+        ring: vec![0u8; WINDOW],
+        out: Vec::new(),
+        limit,
+        allowed: WINDOW,
+    }
 }
 
 impl<const N: usize> History<N> {
@@ -22,8 +27,8 @@ impl<const N: usize> History<N> {
         let begin = end - count;
         let slot = begin % N;
         let first = count.min(N - slot);
-        self.ring[slot..slot+first].copy_from_slice(&self.out[begin..begin+first]);
-        self.ring[..count-first].copy_from_slice(&self.out[begin+first..]);
+        self.ring[slot..slot + first].copy_from_slice(&self.out[begin..begin + first]);
+        self.ring[..count - first].copy_from_slice(&self.out[begin + first..]);
     }
 
     pub fn push(&mut self, b: u8) -> Result<(), Error> {
@@ -50,8 +55,9 @@ impl<const N: usize> History<N> {
         if prefix > 0 {
             let offset = (base - distance) % N;
             let first = prefix.min(N - offset);
-            self.out.extend_from_slice(&self.ring[offset..offset+first]);
-            self.out.extend_from_slice(&self.ring[..prefix-first]);
+            self.out
+                .extend_from_slice(&self.ring[offset..offset + first]);
+            self.out.extend_from_slice(&self.ring[..prefix - first]);
             self.sync(base);
         }
         for i in prefix..len {

@@ -1,25 +1,26 @@
 mod text;
 use text::hex;
-mod stored;
-mod lz;
-mod history;
-mod codes;
-mod classes;
+mod adler;
+mod bits;
 mod block;
-mod inflate;
-mod dynamic;
-mod weights;
-mod runs;
+mod classes;
+mod codes;
 mod cost;
+mod dynamic;
 mod encode;
+mod error;
 mod fragments;
 mod frame;
+mod history;
+mod inflate;
+mod lz;
+mod members;
+mod runs;
+mod stored;
+mod weights;
 mod zlib;
-mod adler;
-mod error;
-mod bits;
 
-use error::{Error, fail};
+use error::{fail, Error};
 
 struct Word {}
 impl bits::Width for Word {
@@ -33,16 +34,24 @@ impl bits::Field<u8> for Word {
 }
 
 fn nibble(b: u8, i: usize) -> Result<u8, Error> {
-    if b >= 48 && b <= 57 { return Ok(b - 48); }
-    if b >= 97 && b <= 102 { return Ok(b - 87); }
+    if b >= 48 && b <= 57 {
+        return Ok(b - 48);
+    }
+    if b >= 97 && b <= 102 {
+        return Ok(b - 87);
+    }
     Err(fail("hex", i))
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
-    if s == "-" { return Ok(out); }
+    if s == "-" {
+        return Ok(out);
+    }
     let bytes = s.as_bytes();
-    if bytes.len() % 2 != 0 { return Err(fail("hex", bytes.len())); }
+    if bytes.len() % 2 != 0 {
+        return Err(fail("hex", bytes.len()));
+    }
     for i in 0..bytes.len() / 2 {
         let at = 2 * i;
         out.push(nibble(bytes[at], at)? * 16 + nibble(bytes[at + 1], at + 1)?);
@@ -53,12 +62,17 @@ fn unhex(s: &str) -> Result<Vec<u8>, Error> {
 // For long uniform data, allow hex runs separated by '+'.
 // The repeated part is one byte, so a small request cannot multiply a large buffer.
 fn sequence(s: &str) -> Result<Vec<u8>, Error> {
-    if !s.contains('+') && !s.contains('*') { return unhex(s); }
+    if !s.contains('+') && !s.contains('*') {
+        return unhex(s);
+    }
     let mut data = Vec::new();
     for part in s.split('+') {
+        if part.is_empty() { return Err(fail("run", data.len())); }
         if let Some((byte, count)) = part.split_once('*') {
             let val = unhex(byte)?;
-            let Ok(n) = count.parse::<usize>() else { return Err(fail("run", data.len())); };
+            let Ok(n) = count.parse::<usize>() else {
+                return Err(fail("run", data.len()));
+            };
             if val.len() != 1 || n > 300000 - data.len() {
                 return Err(fail("run", data.len()));
             }
@@ -84,8 +98,10 @@ fn compact(data: &[u8]) -> String {
         i += 1;
         // Equality with the same span shifted by one extends the
         // current run without touching every byte in the driver.
-        while i + 1024 <= data.len() && data[i] == byte
-            && data[i..i+1024] == data[i-1..i+1023] {
+        while i + 1024 <= data.len()
+            && data[i] == byte
+            && data[i..i + 1024] == data[i - 1..i + 1023]
+        {
             i += 1024;
         }
         while i < data.len() && data[i] == byte {
@@ -96,8 +112,10 @@ fn compact(data: &[u8]) -> String {
                 result.push_str(&hex(&data[start..first]));
                 result.push('+');
             }
-            result.push_str(&format!("{}*{}", hex(&data[first..first+1]), i - first));
-            if i < data.len() { result.push('+'); }
+            result.push_str(&format!("{}*{}", hex(&data[first..first + 1]), i - first));
+            if i < data.len() {
+                result.push('+');
+            }
             start = i;
         }
     }
@@ -108,36 +126,54 @@ fn compact(data: &[u8]) -> String {
 }
 
 fn execute(words: &[&str]) -> Result<String, Error> {
-    if words.len() < 2 { return Err(fail("record", 0)); }
+    if words.len() < 2 {
+        return Err(fail("record", 0));
+    }
+    let fields = match words[0] {
+        "read" | "codes" | "raw" | "zip" => 3,
+        "expand" | "unzip" | "batch" | "serial" => 4,
+        _ => 2,
+    };
+    if words.len() != fields {
+        return Err(fail("record", 0));
+    }
     let data = sequence(words[1])?;
+    match words[0] {
+        "store" | "fixed" | "dynamic" | "matches" | "cost" if data.len() > encode::MAX => {
+            return Err(fail("limit", encode::MAX));
+        }
+        _ => {}
+    }
     match words[0] {
         "store" => {
             let mut w = bits::start();
             stored::write(&mut w, &data);
             Ok(compact(&w.data))
         }
-        "unstore" => Ok(compact(&inflate::raw(&data, 131072, lz::WINDOW, true)?)),
+        "unstore" => Ok(compact(&inflate::raw(&data, encode::MAX, lz::WINDOW, true)?)),
         "pack" => {
             let (w, rest) = bits::fields::<Word>(&data)?;
             Ok(format!("{} {} {}", hex(&w.data), w.pos, hex(rest)))
         }
-        "read" if words.len() == 3 => {
+        "read" => {
             let widths = unhex(words[2])?;
             let (values, used, rest) = bits::read_fields::<Word>(&data, &widths)?;
             Ok(format!("{} {} {}", hex(&values), used, hex(rest)))
         }
         "matches" => Ok(hex(&lz::trace(&lz::parse(&data)))),
-        "expand" if words.len() == 4 => {
+        "expand" => {
             let len = number(words[2])?;
             let dist = number(words[3])?;
-            let mut h = history::new(131072);
-            if data.len() > h.limit { return Err(fail("limit", 0)); }
+            let mut h = history::new(encode::MAX);
+            if data.len() > h.limit {
+                return Err(fail("limit", 0));
+            }
             h.out = data;
             h.sync(0);
             h.copy(len, dist)?;
             Ok(compact(&h.out))
         }
-        "codes" if words.len() == 3 => codes::exercise(&data, &unhex(words[2])?),
+        "codes" => codes::exercise(&data, &unhex(words[2])?),
         "fixed" => {
             let mut w = bits::start();
             block::fixed_block(&mut w, &lz::parse(&data))?;
@@ -145,18 +181,23 @@ fn execute(words: &[&str]) -> Result<String, Error> {
         }
         "fixed-trace" => {
             let mut w = bits::start();
-            let tokens = block::from_trace(&data, 131072)?;
+            let tokens = block::from_trace(&data, encode::MAX)?;
             block::fixed_block(&mut w, &tokens)?;
             Ok(format!("{} {}", hex(&w.data), w.pos))
         }
-        "inflate" => Ok(compact(&inflate::raw(&data, 131072, lz::WINDOW, false)?)),
+        "inflate" => Ok(compact(&inflate::raw(&data, encode::MAX, lz::WINDOW, false)?)),
         "dynamic" => {
             let mut w = bits::start();
             let tokens = lz::parse(&data);
             let plan = dynamic::plan(&tokens)?;
             plan.write(&mut w, &tokens);
-            Ok(format!("{} {} {} {}", hex(&w.data), w.pos,
-                       hex(&plan.lengths), hex(&lz::trace(&tokens))))
+            Ok(format!(
+                "{} {} {} {}",
+                hex(&w.data),
+                w.pos,
+                hex(&plan.lengths),
+                hex(&lz::trace(&tokens))
+            ))
         }
         "limit-tree" => {
             if data.is_empty() || data.len() > 572 || data.len() % 2 != 0 {
@@ -166,19 +207,25 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             for row in data.chunks(2) {
                 freq.push(u16::from_le_bytes([row[0], row[1]]) as usize);
             }
-            if freq.iter().all(|v| *v == 0) { return Err(fail("empty", 0)); }
+            if freq.iter().all(|v| *v == 0) {
+                return Err(fail("empty", 0));
+            }
             Ok(hex(&weights::limited(&mut freq, 15)))
         }
         "cost" => {
             let (quote, w) = encode::choose(&data)?;
             Ok(format!("{} {}", quote.describe(), hex(&w.data)))
         }
-        "raw" if words.len() == 3 => Ok(hex(&encode::raw(&data, words[2])?.data)),
-        "zip" if words.len() == 3 => Ok(hex(&zlib::compress(&data, words[2])?)),
-        "unzip" if words.len() == 4 => {
+        "raw" => Ok(hex(&encode::raw(&data, words[2])?.data)),
+        "zip" => Ok(hex(&zlib::compress(&data, words[2])?)),
+        "unzip" => {
             let limit = number(words[2])?;
             let stride = number(words[3])?;
             Ok(compact(&zlib::decompress(&data, limit, stride)?))
+        }
+        "batch" | "serial" => {
+            let req = members::parse(&data, words[2], number(words[3])?)?;
+            Ok(hex(&members::process(&req, words[0] == "batch")?))
         }
         _ => Err(fail("record", 0)),
     }
@@ -197,13 +244,18 @@ fn line(bytes: &[u8], out: &mut Stdout) {
     out.write(b"\n");
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut buf = [0u8; 4096];
     let mut record = Vec::new();
     loop {
-        let Ok(n) = input.read(&mut buf) else { out.write(b"err input 0\n"); return; };
+        let Ok(n) = input.read(&mut buf) else {
+            out.write(b"err input 0\n");
+            return;
+        };
         if n == 0 {
-            if !record.is_empty() { line(&record, &mut out); }
+            if !record.is_empty() {
+                line(&record, &mut out);
+            }
             return;
         }
         for &b in &buf[..n] {
@@ -221,6 +273,8 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
 }
 
 fn number(text: &str) -> Result<usize, Error> {
-    let Ok(n) = text.parse::<usize>() else { return Err(fail("number", 0)); };
+    let Ok(n) = text.parse::<usize>() else {
+        return Err(fail("number", 0));
+    };
     Ok(n)
 }

@@ -1,6 +1,6 @@
 //! Stored blocks restart on a byte boundary after every three-bit header.
-use crate::bits::{Writer, Reader};
-use crate::error::{Error, fail};
+use crate::bits::{Reader, Writer};
+use crate::error::{fail, Error};
 
 pub fn write(w: &mut Writer, data: &[u8]) {
     let mut offset = 0;

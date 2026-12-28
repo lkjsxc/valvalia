@@ -1,7 +1,7 @@
 //! The repeat stream crosses the boundary between literal and distance lengths.
 use crate::bits::Reader;
 use crate::codes::Book;
-use crate::error::{Error, fail};
+use crate::error::{fail, Error};
 
 pub const ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
@@ -14,7 +14,11 @@ pub struct Run {
 }
 
 fn literal(sym: usize) -> Run {
-    Run { sym, extra: 0, width: 0 }
+    Run {
+        sym,
+        extra: 0,
+        width: 0,
+    }
 }
 
 pub fn encode(lengths: &[u8]) -> Vec<Run> {
@@ -34,14 +38,26 @@ pub fn encode(lengths: &[u8]) -> Vec<Run> {
         while left >= 3 {
             if value != 0 {
                 let n = left.min(6);
-                runs.push(Run { sym: 16, extra: n - 3, width: 2 });
+                runs.push(Run {
+                    sym: 16,
+                    extra: n - 3,
+                    width: 2,
+                });
                 left -= n;
             } else if left < 11 {
-                runs.push(Run { sym: 17, extra: left - 3, width: 3 });
+                runs.push(Run {
+                    sym: 17,
+                    extra: left - 3,
+                    width: 3,
+                });
                 left = 0;
             } else {
                 let n = left.min(138);
-                runs.push(Run { sym: 18, extra: n - 11, width: 7 });
+                runs.push(Run {
+                    sym: 18,
+                    extra: n - 11,
+                    width: 7,
+                });
                 left -= n;
             }
         }
