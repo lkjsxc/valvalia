@@ -75,3 +75,17 @@ Locations are zero-based. Syntax, number, escape, limit and reversed refer
 to receipt byte offsets. Base, left, right, kind and region refer to region
 indices. Origin, source, offset, length and piece refer to piece indices.
 Byte refers to a decoded offset. Decimal fields have at most seven digits.
+
+### Cost and timings
+
+Myers stores the previous diagonal row for D. Reconstruction saves earlier
+rows too, at most (base lines + 1) times (side lines + 1) coordinates.
+After 16 edits the search counts equal lines at identical offsets. Keeping
+just those lines is feasible, so an optimal script cannot use more insertions
+or deletions than that alignment. Clipping leaves all optimal ties available.
+Time is O((N+M)(D+1)) line comparisons plus parsing and output. Long equal
+prefixes within individual lines can make a comparison expensive.
+
+Add `--part speed` to time freshly emitted IR against Rust for 500 mostly
+equal lines, 100 repeated lines, 60 alternating conflicts and two reductions.
+One wall time per input includes IR loading and engine startup.

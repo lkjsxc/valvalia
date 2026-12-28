@@ -16,13 +16,14 @@ pub fn between(base: &[&[u8]], side: &[&[u8]]) -> Script {
     let mut j = trace.deletes;
     let mut x = base.len();
     let mut steps = Vec::with_capacity(base.len() + side.len());
-    for row in trace.rows.iter().rev() {
-        let start = advance(row, j);
+    for (d, row) in trace.rows.iter().enumerate().rev() {
+        let column = j - crate::frontier::first(d, trace.insert_limit);
+        let start = advance(row, column);
         while x > start {
             steps.push(KEEP);
             x -= 1;
         }
-        if deletion(row, j) {
+        if deletion(row, column) {
             steps.push(DROP);
             x -= 1;
             j -= 1;

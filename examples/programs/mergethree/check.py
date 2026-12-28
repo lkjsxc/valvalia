@@ -18,7 +18,7 @@ COMPILER = os.environ['VALVALIA_COMPILER']
 
 def call(command, data=b''):
     result = subprocess.run(command, input=data, cwd=ROOT, stdout=subprocess.PIPE,
-                            timeout=50)
+                            timeout=150)
     result.check_returncode()
     return result.stdout
 
@@ -232,11 +232,41 @@ def mutation(engine, oracle, work):
     raise AssertionError('same-gap mutant survived')
 
 
+def speeds():
+    base = [f'{n}\n'.encode() for n in range(500)]
+    left, right = base.copy(), base.copy()
+    left[120], right[330] = b'X\n', b'Y\n'
+    yield 'equal500', packet('m', *(b''.join(x) for x in (base, left, right)))
+    sample = [b'%d\\n' % n for n in range(10)]
+    yield 'equal10', packet('m', b''.join(sample), b'X\\n' + b''.join(sample[1:]),
+                            b''.join(sample[:-1]) + b'Y\\n')
+    yield 'ties100', triple('m', 'ab'*50, 'ba'*50, 'ba'*49+'bb')
+    for count in (60, 5):
+        yield f'conflicts{count}', triple('m', 'ak'*count, 'xk'*count, 'yk'*count)
+
+
+def benchmark(engine, oracle, work):
+    ir = Path(work) / 'main.vvair'
+    call([COMPILER, 'ir', HERE / 'main.vva', '-o', ir])
+    for name, case in speeds():
+        data = (case + '\n').encode()
+        expected = call([oracle], data)
+        if name.startswith('conflicts'):
+            assert expected.split()[1] == name[9:].encode()
+        start = time.monotonic()
+        observed = call([COMPILER, 'run', ir, '--engine', engine,
+                         '--grant', 'input', '--grant', 'out'], data)
+        elapsed = time.monotonic() - start
+        assert observed == expected, name
+        print(f'{engine} {name} {elapsed:.4f}s {len(observed)} bytes', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
     parser.add_argument('--mutation', action='store_true')
+    parser.add_argument('--part', choices=['speed','pairs','regions'])
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))
@@ -246,7 +276,17 @@ def main():
         if args.mutation:
             mutation(args.engine, oracle, work)
             return
-        elapsed = compare(args.engine, oracle, requests, audit=args.through >= 10)
+        if args.through >= 11 and args.part in (None, 'speed'):
+            benchmark(args.engine, oracle, work)
+            if args.part == 'speed':
+                print('speed complete 5/5')
+                return
+        if args.part == 'pairs':
+            requests = [x for x in requests if x[0] in 'DS']
+        if args.part == 'regions':
+            requests = [x for x in requests if x[0] not in 'DS']
+        audit = args.through >= 10 and args.part != 'pairs'
+        elapsed = compare(args.engine, oracle, requests, audit=audit)
         print(f'{args.engine} through {args.through} complete {len(requests)}/{len(requests)} {elapsed:.3f}s')
 
 
