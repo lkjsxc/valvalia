@@ -1,0 +1,37 @@
+use crate::components::{Position, Velocity};
+use crate::store::Store;
+
+pub trait Lookup<T> {
+    type Key;
+    fn fetch(&self, id: Self::Key) -> Option<&T>;
+}
+
+struct Joined<'a> {
+    id: usize,
+    p: &'a Position,
+    v: &'a Velocity,
+    mass: Option<&'a i32>,
+}
+
+
+fn rows<'a, V: Lookup<Velocity, Key = usize>, M: Lookup<i32, Key = usize>>(
+    pos: &'a Store<Position>, vel: &'a V, mass: &'a M,
+) -> impl Iterator<Item = Joined<'a>> + 'a {
+    pos.keys.iter().zip(pos.data.iter()).filter_map(move |(&id, p)| {
+        let v = vel.fetch(id)?;
+        Some(Joined { id, p, v, mass: mass.fetch(id) })
+    })
+}
+
+pub fn report(pos: &Store<Position>, vel: &Store<Velocity>, mass: &Store<i32>, log: &mut String) {
+    let mut found: Vec<Joined> = rows(pos, vel, mass).collect();
+    found.sort_by_key(|r| r.id);
+    for r in found {
+        log.push_str(&format!("row {} {} {} {} {} ", r.id, r.p.x, r.p.y, r.v.dx, r.v.dy));
+        match r.mass {
+            Some(m) => log.push_str(&format!("{}\n", *m)),
+            None => log.push_str("-\n"),
+        }
+    }
+    log.push_str("end\n");
+}

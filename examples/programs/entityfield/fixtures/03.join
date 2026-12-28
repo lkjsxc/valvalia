@@ -1,0 +1,19 @@
+new
+new
+new
+new
+p 3 1 1
+p 0 0 0
+v 2 4 4
+v 1 7 8
+mass 2 4
+join
+v 3 1 2
+p 2 0 10
+v 0 -2 4
+join
+del 2
+new
+v 258 2 3
+p 258 0 1
+join

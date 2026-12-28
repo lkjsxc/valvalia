@@ -1,3 +1,12 @@
+use crate::query::Lookup;
+
+impl<T> Lookup<T> for Store<T> {
+    type Key = usize;
+    fn fetch(&self, id: usize) -> Option<&T> {
+        self.get(id)
+    }
+}
+
 use crate::ids::{CAPACITY, slot};
 
 // The missing sentinel cannot be a dense row.

@@ -5,6 +5,7 @@ use std::io::{self, BufRead};
 struct Field {
     generations: Vec<i32>,
     alive: BTreeMap<i32, i32>,
+    mass: BTreeMap<i32, i32>,
     free: Vec<i32>,
     rows: [Vec<i32>; 2],
     values: [BTreeMap<i32, (i32, i32)>; 2],
@@ -27,6 +28,7 @@ impl Field {
 
     fn release(&mut self, id: i32) -> bool {
         let Some(i) = self.alive.remove(&id) else { return false };
+        self.mass.remove(&id);
         for col in 0..2 { self.erase(col, id); }
         let generation = &mut self.generations[i as usize];
         if *generation < 2 {
@@ -81,6 +83,19 @@ impl Field {
                         println!("{tag} {i} {key}");
                     }
                 }
+            }
+            "mass" => {
+                if self.alive.contains_key(&a[0]) { self.mass.insert(a[0], a[1]); }
+                else { println!("stale {}", a[0]); }
+            }
+            "join" => {
+                for (key, (x, y)) in &self.values[0] {
+                    if let Some((dx, dy)) = self.values[1].get(key) {
+                        let m = self.mass.get(key).map_or("-".to_string(), |m| m.to_string());
+                        println!("row {key} {x} {y} {dx} {dy} {m}");
+                    }
+                }
+                println!("end");
             }
             _ => panic!("{op}"),
         }

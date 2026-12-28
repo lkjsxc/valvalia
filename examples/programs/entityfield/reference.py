@@ -69,6 +69,16 @@ class Field:
             for tag, rows in self.rows.items():
                 for index, key in enumerate(rows):
                     emit(tag.upper(), index, key)
+        elif op == "mass":
+            if a[0] in self.live:
+                self.live[a[0]]["m"] = a[1]
+            else:
+                emit("stale", a[0])
+        elif op == "join":
+            for key, row in sorted(self.live.items()):
+                if "p" in row and "v" in row:
+                    emit("row", key, *row["p"], *row["v"], row.get("m", "-"))
+            emit("end")
         else:
             raise ValueError(op)
 

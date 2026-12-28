@@ -2,10 +2,12 @@ mod store;
 mod components;
 use store::Store;
 use components::{Position, Velocity};
+mod query;
 mod ids;
 use ids::Pool;
 
 struct Field {
+    mass: Store<i32>,
     pool: Pool,
     pos: Store<Position>,
     vel: Store<Velocity>,
@@ -14,6 +16,7 @@ struct Field {
 impl Field {
     fn new() -> Field {
         Field {
+            mass: Store::empty(),
             pool: Pool::new(),
             pos: Store::empty(),
             vel: Store::empty(),
@@ -21,6 +24,7 @@ impl Field {
     }
 
     fn clear(&mut self, id: usize) {
+        self.mass.remove(id);
         self.pos.remove(id);
         self.vel.remove(id);
     }
@@ -84,6 +88,15 @@ impl Field {
             }
             "inspect" => self.inspect(a[0] as usize, log),
             "audit" => self.audit(log),
+            "mass" => {
+                let id = a[0] as usize;
+                if self.pool.contains(id) {
+                    self.mass.put(id, a[1]);
+                } else {
+                    log.push_str(&format!("stale {id}\n"));
+                }
+            }
+            "join" => query::report(&self.pos, &self.vel, &self.mass, log),
             _ => log.push_str("unknown\n"),
         }
     }
