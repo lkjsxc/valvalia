@@ -28,6 +28,7 @@ fn main() {
             "blocks" => blocks(log),
             "bitmap" => bitmap(log),
             "inode" => inode(log),
+            "extent" => extent(log),
             _ => panic!("{mode}"),
         }
     }
@@ -74,6 +75,26 @@ fn inode(log: &str) {
             let mut bad = b;
             bad[bit/8] ^= 1<<(bit%8);
             print!("{}", (checksum(&bad[..62]) == u16::from_le_bytes([bad[62],bad[63]]) as usize) as u8);
+        }
+        println!();
+    }
+}
+
+fn extent(log: &str) {
+    let mut disk = std::collections::BTreeMap::new();
+    for line in log.lines() {
+        let w: Vec<usize> = line.split_whitespace().map(|v| v.parse().unwrap()).collect();
+        for j in 0..w[2] { disk.insert(w[0]+j, w[1]+j); }
+        let mut skip = 0;
+        for (&s,&d) in &disk {
+            if s < skip { continue; }
+            let mut n = 1;
+            while disk.get(&(s+n)) == Some(&(d+n)) { n+=1; }
+            print!("{s}:{d}+{n} ");
+            skip = s+n;
+        }
+        for k in 0..12 {
+            match disk.get(&k) { Some(p)=>print!(" {p}"), None=>print!(" -") }
         }
         println!();
     }
