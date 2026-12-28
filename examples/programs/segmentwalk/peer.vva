@@ -59,7 +59,7 @@ impl Peer {
             let action = old.accept(port.now, h, self.local, self.remote);
             self.update(port, before, action)?;
             if self.state.name() == "open" && h.kind != SYN && h.kind != SYN_ACK {
-                self.sender.acknowledge(Seq(h.ack));
+                self.sender.acknowledge(Seq(h.ack), port.now, port.side, port.log);
                 if h.kind == wire::DATA {
                     self.receiver.insert(Seq(h.seq), packet.payload, port.now, port.side, port.log);
                     self.control(port, wire::ACK)?;

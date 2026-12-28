@@ -1,0 +1,82 @@
+// Absolute deadlines disambiguate revolutions. A callback only produces
+// a ticket. The sender validates its original transmission tick against
+// the live scoreboard before doing any work.
+use crate::seq::Seq;
+
+pub struct Ticket {
+    pub start: Seq,
+    pub sent: usize,
+}
+
+struct Alarm {
+    due: usize,
+    fire: Box<dyn FnOnce() -> Ticket>,
+}
+
+pub struct Wheel {
+    slots: Vec<Vec<Alarm>>,
+}
+
+const SLOTS: usize = 16;
+
+impl Wheel {
+    pub fn new() -> Wheel {
+        let mut slots = Vec::new();
+        for _ in 0..SLOTS {
+            slots.push(Vec::new());
+        }
+        Wheel { slots }
+    }
+
+    pub fn arm(&mut self, start: Seq, sent: usize, delay: usize) {
+        let due = sent + delay;
+        self.slots[due % SLOTS].push(Alarm {
+            due,
+            fire: Box::new(move || Ticket { start, sent }),
+        });
+    }
+
+    pub fn expire(&mut self, now: usize) -> Vec<Ticket> {
+        let slot = &mut self.slots[now % SLOTS];
+        let mut ready = Vec::new();
+        let mut i = 0;
+        while i < slot.len() {
+            if slot[i].due <= now {
+                let alarm = slot.remove(i);
+                ready.push((alarm.fire)());
+            } else {
+                i += 1;
+            }
+        }
+        ready
+    }
+}
+
+// Tick resolution, floor after each update. Deviation is measured
+// against the OLD mean, otherwise the update understates variation.
+pub struct Estimate {
+    mean: usize,
+    deviation: usize,
+}
+
+impl Estimate {
+    pub fn new() -> Estimate {
+        Estimate { mean: 0, deviation: 0 }
+    }
+
+    pub fn sample(&mut self, ticks: usize) {
+        if self.mean == 0 {
+            self.mean = ticks;
+            self.deviation = ticks / 2;
+        } else {
+            let delta = self.mean.max(ticks) - self.mean.min(ticks);
+            self.deviation = (3 * self.deviation + delta) / 4;
+            self.mean = (7 * self.mean + ticks) / 8;
+        }
+    }
+
+    pub fn timeout(&self) -> usize {
+        if self.mean == 0 { return 4; }
+        (self.mean + 4 * self.deviation).max(3).min(64)
+    }
+}

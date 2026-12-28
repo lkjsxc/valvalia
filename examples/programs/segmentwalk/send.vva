@@ -1,5 +1,6 @@
 use crate::link::{Link, Port};
 use crate::ring::Ring;
+use crate::timer::{Wheel, Estimate};
 use crate::seq::Seq;
 use crate::wire::{DATA, Fields, Fault};
 
@@ -7,10 +8,14 @@ use crate::wire::{DATA, Fields, Fault};
 pub struct Record {
     pub start: Seq,
     pub size: usize,
+    delay: usize,
+    retried: bool,
     pub time: usize,
 }
 
 pub struct Sender {
+    wheel: Wheel,
+    estimate: Estimate,
     base: Seq,
     ring: Ring,
     outstanding: Vec<Record>,
@@ -21,6 +26,8 @@ pub struct Sender {
 impl Sender {
     pub fn new(base: Seq, capacity: usize, mss: usize) -> Sender {
         Sender {
+            wheel: Wheel::new(),
+            estimate: Estimate::new(),
             base,
             ring: Ring::new(capacity),
             outstanding: Vec::new(),
@@ -43,13 +50,18 @@ impl Sender {
         self.outstanding.iter()
     }
 
-    pub fn acknowledge(&mut self, ack: Seq) {
+    pub fn acknowledge(&mut self, ack: Seq, now: usize, side: &str, log: &mut String) {
         if !ack.covered(self.base, self.sent) || ack == self.base { return; }
         let count = self.pending().take_while(|r| (r.start + r.size).before(ack)
             || r.start + r.size == ack).count();
         if count == 0 { return; }
         let last = &self.outstanding[count - 1];
         if last.start + last.size != ack { return; }
+        if !self.outstanding[..count].iter().any(|record| record.retried) {
+            let sample = now - last.time;
+            self.estimate.sample(sample);
+            log.push_str(&format!("rtt {} {} {} {}\n", now, side, sample, self.estimate.timeout()));
+        }
         for _ in 0..count {
             self.outstanding.remove(0);
         }
@@ -61,6 +73,25 @@ impl Sender {
 
     pub fn flush<L: Link<Fields, Error = Fault>>(&mut self, port: &mut Port<'_, L>,
             ack: Seq, window: u16) -> Result<(), Fault> {
+        for ticket in self.wheel.expire(port.now) {
+            for record in &mut self.outstanding {
+                if record.start == ticket.start && record.time == ticket.sent {
+                    record.delay = (2 * record.delay).min(64);
+                    record.time = port.now;
+                    record.retried = true;
+                    let fields = Fields {
+                        kind: DATA,
+                        seq: record.start.0,
+                        ack: ack.0,
+                        window,
+                    };
+                    port.log.push_str(&format!("retry {} {} {} {}\n",
+                        port.now, port.side, record.start.0, record.delay));
+                    port.transmit(fields, self.ring.peek(record.start - self.base, record.size))?;
+                    self.wheel.arm(record.start, port.now, record.delay);
+                }
+            }
+        }
         while self.sent < self.ring.len() && self.sent < 16 {
             let size = self.mss.min(self.ring.len() - self.sent).min(16 - self.sent);
             let start = self.next();
@@ -71,7 +102,9 @@ impl Sender {
                 window,
             };
             port.transmit(fields, self.ring.peek(self.sent, size))?;
-            self.outstanding.push(Record { start, size, time: port.now });
+            let delay = self.estimate.timeout();
+            self.wheel.arm(start, port.now, delay);
+            self.outstanding.push(Record { start, size, time: port.now, delay, retried: false });
             self.sent += size;
         }
         Ok(())

@@ -82,7 +82,9 @@ struct Node {
     received: Vec<u8>,
     base: usize,
     cursor: usize,
-    inflight: Vec<(usize,usize,usize)>,
+    mean: usize,
+    variation: usize,
+    inflight: Vec<Outstanding>,
     active: bool,
     phase: usize,
     retry: usize,
@@ -157,7 +159,19 @@ impl Sim {
                 if node.phase==3 && p.kind!=SYN && p.kind!=SYN_ACK {
                     let ack=p.ack-1;
                     if ack>node.base && ack<=node.cursor {
-                        node.inflight.retain(|&(_,end,_)| end>ack);
+                        let retired:Vec<_>=node.inflight.iter().filter(|r|r.end<=ack).collect();
+                        if retired.iter().all(|r|r.tries==1) {
+                            let sample=now-retired.last().unwrap().time;
+                            if node.mean==0 {
+                                node.mean=sample;
+                                node.variation=sample/2;
+                            } else {
+                                node.variation=(node.variation*3+sample.abs_diff(node.mean))/4;
+                                node.mean=(node.mean*7+sample)/8;
+                            }
+                            println!("rtt {now} {side} {sample} {}",node.rto());
+                        }
+                        node.inflight.retain(|r|r.end>ack);
                         node.base=ack;
                     }
                     if p.kind==1 {
@@ -174,10 +188,26 @@ impl Sim {
                 node.send(now,i,if node.phase==1 { SYN } else { SYN_ACK },&mut output);
             }
             if node.phase==3 {
+                let mut due=Vec::new();
+                for record in &mut node.inflight {
+                    if record.time+record.interval==now {
+                        record.interval=(record.interval*2).min(64);
+                        due.push((record.time,record.order,record.start,record.end,record.interval));
+                        record.time=now;
+                        record.tries+=1;
+                    }
+                }
+                due.sort();
+                for (_,_,start,end,delay) in due {
+                    let seq=ISN[i].wrapping_add(start as u32+1);
+                    println!("retry {now} {side} {seq} {delay}");
+                    node.data(now,i,start,end,&mut output);
+                    node.inflight.iter_mut().find(|r|r.start==start).unwrap().order=node.count;
+                }
                 while node.cursor<node.queued.len().min(node.base+16) {
                     let start=node.cursor;
                     let end=(start+4).min(node.queued.len()).min(node.base+16);
-                    node.inflight.push((start,end,now));
+                    node.inflight.push(Outstanding{start,end,time:now,interval:node.rto(),tries:1,order:node.count+1});
                     node.data(now,i,start,end,&mut output);
                     node.cursor=end;
                 }
@@ -192,7 +222,13 @@ impl Sim {
 
 type Output = Vec<(usize,Packet)>;
 
+struct Outstanding {
+    start:usize, end:usize, time:usize, interval:usize, tries:usize, order:usize,
+}
 impl Node {
+    fn rto(&self)->usize {
+        if self.mean==0 {4} else {(self.mean+self.variation*4).clamp(3,64)}
+    }
     fn name(&self)->&str {
         ["listen","calling","confirming","open"][self.phase]
     }

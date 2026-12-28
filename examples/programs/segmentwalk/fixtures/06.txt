@@ -1,0 +1,50 @@
+state 0 A calling
+tx 0 A 1 2 4294967292 0 16 0 1 0
+rx 1 B 2 4294967292 0 16 0
+state 1 B confirming
+tx 1 B 1 3 17 4294967293 16 0 1 0
+rx 2 A 3 17 4294967293 16 0
+state 2 A open
+tx 2 A 2 4 4294967293 18 16 0 1 0
+tx 2 A 3 1 4294967293 18 16 4 1 0
+rx 3 B 4 4294967293 18 16 0
+state 3 B open
+rx 3 B 1 4294967293 18 16 4
+deliver 3 B 4294967293 7761726d
+tx 3 B 2 4 18 1 16 0 1 0
+rx 4 A 4 18 1 16 0
+rtt 4 A 2 6
+tx 6 A 4 1 1 18 16 4 0 0
+retry 12 A 1 12
+tx 12 A 5 1 1 18 16 4 0 0
+retry 24 A 1 24
+tx 24 A 6 1 1 18 16 4 0 0
+retry 48 A 1 48
+tx 48 A 7 1 1 18 16 4 1 0
+rx 49 B 1 1 18 16 4
+deliver 49 B 1 6c617465
+tx 49 B 3 4 18 5 16 0 1 0
+rx 50 A 4 18 5 16 0
+end 56 open open
+bytes A= B=7761726d6c617465
+state 0 A calling
+tx 0 A 1 2 4294967292 0 16 0 1 0
+rx 1 B 2 4294967292 0 16 0
+state 1 B confirming
+tx 1 B 1 3 17 4294967293 16 0 1 0
+rx 2 A 3 17 4294967293 16 0
+state 2 A open
+tx 2 A 2 4 4294967293 18 16 0 1 0
+tx 2 A 3 1 4294967293 18 16 4 1 0
+rx 3 B 4 4294967293 18 16 0
+state 3 B open
+rx 3 B 1 4294967293 18 16 4
+deliver 3 B 4294967293 6f6e6365
+tx 3 B 2 4 18 1 16 0 0 0
+retry 6 A 4294967293 8
+tx 6 A 4 1 4294967293 18 16 4 1 0
+rx 7 B 1 4294967293 18 16 4
+tx 7 B 3 4 18 1 16 0 1 0
+rx 8 A 4 18 1 16 0
+end 12 open open
+bytes A= B=6f6e6365

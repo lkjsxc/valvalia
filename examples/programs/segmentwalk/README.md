@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 5
-python3 -B examples/programs/segmentwalk/check.py native --through 5
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 6
+python3 -B examples/programs/segmentwalk/check.py native --through 6
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -46,3 +46,14 @@ segment size is four bytes. Pending data waits for open. A deliver line
 gives the first sequence and bytes in hex. Nonempty runs also print both
 received streams in hex after end. Acknowledgments name the next byte,
 including SYN's one sequence number. Fixture 05 wraps in both data and ACK.
+
+## Data timers
+
+The 16-slot wheel runs after arrivals. The first interval is four ticks.
+An rtt line reports the sample and new timeout. Use the last segment
+of a newly acknowledged run only if none in the run was retransmitted.
+Initialize mean to the sample and deviation to half of it. Blend absolute
+error into deviation at 1/4 and sample into mean at 1/8, rounding down.
+Clamp mean plus four deviations to 3..64. Each retry line gives sequence
+and doubled interval capped at 64. Fixture 06 covers a wheel revolution
+and loss of an ACK.
