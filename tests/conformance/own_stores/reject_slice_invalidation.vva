@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+#[derive(Clone, Copy)]
+struct Token<'a> { text: &'a str }
+struct Parser<'a> { tokens: &'a [Token<'a>], index: usize }
+impl<'a> Parser<'a> {
+    fn current(&self) -> Token<'a> { self.tokens[self.index] }
+    fn call(&mut self, name: Token<'a>) { self.index += name.text.len(); }
+    fn parse(&mut self) { let token = self.current(); self.call(token); }
+}
+pub fn probe() -> usize {
+    let mut name = "x".to_string();
+    let tokens = vec![Token { text: "x" }];
+    let mut parser = Parser { tokens: &tokens, index: 0 };
+    parser.call(Token { text: &name });
+    name.clear();
+    parser.index
+}
