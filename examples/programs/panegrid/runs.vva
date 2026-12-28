@@ -94,11 +94,16 @@ pub fn visit<'a, S: Sink<u64>>(mut it: Runs<'a>, reverse: bool, sink: &mut S, ol
     loop {
         let next = if reverse { it.next_back() } else { it.next() };
         match next {
-            Some(run) => {
-                paint(old, &run);
-                sink.send(run)?;
-            }
-            None => return Ok(()),
+            Some(run) => sink.send(run)?,
+            None => break,
         }
     }
+    // No prefix of a failed frame can advance the baseline. Rewind
+    // the span cursor only after all sends succeed.
+    it.front = 0;
+    it.back = it.spans.len();
+    while let Some(run) = it.next() {
+        paint(old, &run);
+    }
+    Ok(())
 }

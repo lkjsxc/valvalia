@@ -8,6 +8,7 @@ pub struct Pane {
     pub id: usize,
     pub screen: Screen<80>,
     pub history: History<80>,
+    pub window: crate::window::Window,
     pub stream: crate::stream::Stream,
     pub left: usize,
     pub top: usize,
@@ -21,6 +22,7 @@ pub fn create(a: &[usize]) -> Pane {
         top: a[3],
         screen: row::screen::<80>(a[4], a[5]),
         history: history::ring::<80>(a[6]),
+        window: crate::window::full(),
         stream: crate::stream::start(),
         visible: true,
     }
@@ -42,6 +44,7 @@ fn apply(p: &mut Pane, e: Event, style: usize, rules: &[glyph::Width]) {
                 s.y += 1;
             }
         }
+        Event::Glyph(0) => {}
         Event::Glyph(n) => row::put(s, n, style, glyph::columns(rules, n)),
     }
 }
@@ -64,6 +67,8 @@ pub fn edit(p: &mut Pane, a: &[usize], rules: &[glyph::Width], out: &mut String)
         12 => row::position(&mut p.screen, a[2], a[3]),
         13 => write(p, a, rules, out),
         14 => history::scroll(&mut p.screen, &mut p.history, a[2], a[3], a[4]),
+        29 => crate::window::scroll_to(p, a[2]),
+        31 => crate::window::crop(p, a[2], a[3], a[4], a[5]),
         26 => feed(p, a, rules, out),
         27 => {
             if let Some(offset) = crate::stream::end(&mut p.stream) {

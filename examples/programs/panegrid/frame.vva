@@ -12,7 +12,7 @@ pub fn blank(width: usize, height: usize) -> Frame {
 }
 
 pub fn bounds(p: &Pane) -> Rect {
-    geometry::rect(p.left, p.top, p.screen.width, p.screen.rows.len())
+    crate::window::bounds(p)
 }
 
 pub fn layer(f: &mut Frame, p: &Pane, clip: Rect) {
@@ -22,7 +22,7 @@ pub fn layer(f: &mut Frame, p: &Pane, clip: Rect) {
     let area = geometry::intersect(bounds(p), clip);
     let owner = (p.id as u64) << 56;
     for y in area.y..area.end_y {
-        let src = &p.screen.rows[y - p.top].cells;
+        let src = &crate::window::line(p, y - p.top).cells;
         let base = (y - 24) * f.width;
         for x in area.x..area.end_x {
             f.cells[base + (x - 80)] = owner | src[x - p.left];
@@ -69,16 +69,17 @@ pub fn redraw(f: &mut Frame, panes: &[Pane], clip: Rect, damage: &crate::dirty::
             continue;
         }
         for p in panes {
-            if !p.visible || y + 24 < p.top || y + 24 >= p.top + p.screen.rows.len() {
+            let crop = bounds(p);
+            if !p.visible || y + 24 < crop.y || y + 24 >= crop.end_y {
                 continue;
             }
-            let left = x0.max(clip.x).max(p.left);
-            let right = x1.min(clip.end_x).min(p.left + p.screen.width);
+            let left = x0.max(clip.x).max(crop.x);
+            let right = x1.min(clip.end_x).min(crop.end_x);
             if right <= left {
                 continue;
             }
             let owner = (p.id as u64) << 56;
-            let src = &p.screen.rows[y + 24 - p.top].cells;
+            let src = &crate::window::line(p, y + 24 - p.top).cells;
             for x in left..right {
                 row[x - 80] = owner | src[x - p.left];
             }

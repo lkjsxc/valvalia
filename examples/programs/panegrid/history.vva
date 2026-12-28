@@ -58,3 +58,15 @@ pub fn resize<const N: usize>(h: &mut History<N>, width: usize, old: usize) {
         crate::resize::truncate(line, width, old);
     }
 }
+
+pub fn len<const N: usize>(h: &History<N>) -> usize {
+    h.slots.len()
+}
+
+// One-based distance from the end. Only window rows with distance
+// between 1 and the number of retained lines reach this operation.
+pub fn from_end<const N: usize>(h: &History<N>, distance: usize) -> &Row<N> {
+    let n = h.slots.len();
+    let index = (h.head + n - distance) % n;
+    &h.slots[index]
+}

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 from replay import verify
-from speed import suite
+from speed import workload
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parents[2] / "target" / "panegrid"
@@ -15,9 +15,24 @@ def run(args, data=b"", timeout=45):
         raise SystemExit(p.returncode)
     return p.stdout
 
-def check(engine, stage):
+def check(engine, stage, part):
     WORK.mkdir(parents=True, exist_ok=True)
     run(["rustc", "--edition=2021", HERE/"reference.rs", "-o", WORK/"reference"])
+    cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE/"main.vva",
+           "--engine", engine, "--grant", "input", "--grant", "out"]
+    if part in ("all", "fixtures", "sparse", "scroll", "move"):
+        compare(engine, stage, part, cmd)
+    if stage >= 12 and part in ("all", "loans"):
+        import verdicts
+        verdicts.compare(HERE, WORK)
+    if stage >= 13 and part in ("all", "paired"):
+        import paired
+        paired.compare(HERE, WORK, cmd, run)
+    print(engine, part, "complete through", stage)
+
+
+def fixtures(stage):
+    scenes = b""
     data = (HERE/"fixtures/cells.log").read_bytes()
     if stage >= 2:
         for line in (HERE/"fixtures/bytes.hex").read_text().splitlines():
@@ -46,16 +61,25 @@ def check(engine, stage):
     if stage >= 13:
         data += (HERE/"fixtures/stream.log").read_bytes()
         data += (HERE/"fixtures/edges.log").read_bytes()
-    if stage >= 11:
-        cases = suite(120)
+        data += (HERE/"fixtures/window.log").read_bytes()
+    return data, scenes
+
+
+def compare(engine, stage, part, cmd):
+    if part in ("all", "fixtures"):
+        data, scenes = fixtures(stage)
+    else:
+        data, scenes = b"", b""
+    paths = []
+    if stage >= 11 and part != "fixtures":
+        paths = ["sparse", "scroll", "move"] if part == "all" else [part]
+        cases = b"".join(workload(path, 120) for path in paths)
         data += cases
         scenes += cases
     expected = run([WORK/"reference"], data)
     (WORK/"expected").write_bytes(expected)
-    cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE/"main.vva",
-           "--engine", engine, "--grant", "input", "--grant", "out"]
-    if stage >= 11:
-        actual = benchmark(engine, cmd, data)
+    if paths:
+        actual = benchmark(engine, cmd, data, paths)
     else:
         actual = run(cmd, data)
     (WORK/"actual").write_bytes(actual)
@@ -66,24 +90,26 @@ def check(engine, stage):
             if a != b:
                 raise SystemExit(f"line {i} got {a[:160]!r} expected {b[:160]!r}")
         raise SystemExit(f"length {len(actual)} expected {len(expected)}")
-    if stage >= 12:
-        import verdicts
-        verdicts.compare(HERE, WORK)
-    if stage >= 13:
-        import paired
-        paired.compare(HERE, WORK, cmd, run)
-    print(engine, "complete", stage, "of", stage, len(expected.splitlines()), "records")
+    print(engine, len(expected.splitlines()), "records matched")
 
-def benchmark(engine, cmd, data):
+
+def benchmark(engine, cmd, data, paths):
     result = run(cmd + ["--entry", "timed", "--grant", "clock"], data, timeout=180)
     elapsed = [int(row[2:]) for row in result.splitlines() if row.startswith(b"T ")]
-    assert len(elapsed) >= 3 and min(elapsed[-3:]) > 0
-    print(engine, "120 frames/path, sparse/scroll/move ns", *elapsed[-3:])
+    intervals = elapsed[-len(paths):]
+    assert len(intervals) == len(paths) and min(intervals) > 0
+    print(engine, "120 frames/path,", "/".join(paths), "ns", *intervals)
     return b"".join(row for row in result.splitlines(True) if not row.startswith(b"T "))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parts = {"all": 1, "fixtures": 1, "sparse": 11, "scroll": 11, "move": 11,
+             "loans": 12, "paired": 13}
+    parser.add_argument("--part", default="all", choices=parts)
     args = parser.parse_args()
-    check(args.engine, args.through)
+    if args.through < parts[args.part]:
+        parser.error("part starts after selected stage")
+    check(args.engine, args.through, args.part)

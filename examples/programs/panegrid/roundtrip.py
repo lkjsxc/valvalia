@@ -5,8 +5,11 @@ from check import HERE, WORK, run
 from replay import frames
 
 def dumps(log):
-    return b"".join(("G " + " ".join(map(str, full)) + "\n").encode()
-                    for _, _, full in frames(log))
+    result = bytearray()
+    for _, canvas, full in frames(log):
+        canvas[:] = full
+        result += ("G " + " ".join(map(str, full)) + "\n").encode()
+    return bytes(result)
 
 def check(engine):
     WORK.mkdir(parents=True, exist_ok=True)

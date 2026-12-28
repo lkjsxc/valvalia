@@ -53,6 +53,12 @@ pub fn before(d: &mut Damage, p: &Pane, a: &[usize]) {
     if !p.visible {
         return;
     }
+    if p.window.back > 0 {
+        // A scroll can rotate retained history into view even when a
+        // small subregion of the live screen was addressed.
+        mark(d, frame::bounds(p));
+        return;
+    }
     let s = &p.screen;
     match a[0] {
         26 => mark(d, frame::bounds(p)),
@@ -73,7 +79,7 @@ pub fn before(d: &mut Damage, p: &Pane, a: &[usize]) {
             }
             mark(d, geometry::rect(p.left, p.top + a[2], used, a[3] - a[2]));
         }
-        16 | 17 | 20 => mark(d, frame::bounds(p)),
+        16 | 17 | 20 | 29 | 31 => mark(d, frame::bounds(p)),
         25 => {
             let x = (p.left + s.x).saturating_sub(1);
             mark(d, geometry::rect(x, p.top + s.y, a[2] + 2, 1));
@@ -83,7 +89,7 @@ pub fn before(d: &mut Damage, p: &Pane, a: &[usize]) {
 }
 
 pub fn after(d: &mut Damage, p: &Pane, op: usize) {
-    if p.visible && (op == 16 || op == 17 || op == 20) {
+    if p.visible && (op == 16 || op == 17 || op == 20 || op == 31) {
         mark(d, frame::bounds(p));
     }
 }

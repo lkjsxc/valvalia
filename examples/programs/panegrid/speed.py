@@ -16,6 +16,3 @@ def workload(which, count):
         lines += ["22 0"]
     lines += ["19"]
     return ("\n".join(lines)+"\n").encode()
-
-def suite(count=120):
-    return b"".join(workload(path, count) for path in ["sparse","scroll","move"])

@@ -29,6 +29,7 @@ fn snapshot(p: &Pane) -> Pane {
         top: p.top,
         visible: p.visible,
         history: history::ring::<80>(0),
+        window: p.window,
         stream: crate::stream::start(),
         screen: Screen {
             width: s.width,
