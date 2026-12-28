@@ -1,3 +1,4 @@
+mod channel;
 mod timer;
 mod executor;
 mod rounds;
@@ -9,4 +10,5 @@ pub fn main(mut args: Arguments, mut out: Stdout) {
     out.write(rounds::demo().as_bytes());
     if stage >= 2 { out.write(wake::demo().as_bytes()); }
     if stage >= 3 { out.write(timer::demo().as_bytes()); }
+    if stage >= 4 { out.write(channel::demo().as_bytes()); }
 }

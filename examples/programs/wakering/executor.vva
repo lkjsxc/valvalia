@@ -1,6 +1,7 @@
 //! One slot per task. Only the executor may invoke a slot's poll method.
 use crate::wake::Waker;
 use crate::timer::Clock;
+use crate::channel::Channel;
 use std::rc::Rc;
 use std::collections::VecDeque;
 
@@ -27,6 +28,7 @@ impl<T: Task<Context, Output = usize>> Runnable for Erase<T> {
 pub struct Context {
     pub current: usize,
     pub clock: Clock,
+    pub ports: Vec<Channel>,
     pub log: String,
     ready: VecDeque<usize>,
     queued: Vec<bool>,
@@ -70,6 +72,7 @@ impl Pool {
             cx: Context {
                 current: 0,
                 clock: Clock::new(),
+                ports: Vec::new(),
                 log: String::new(),
                 ready: VecDeque::new(),
                 queued: Vec::new(),

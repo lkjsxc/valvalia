@@ -33,19 +33,37 @@ def timers():
     return "".join(trace).encode()
 
 
+def channels():
+    # Ordered list of actions. Each successful write enables one read.
+    trace = ["0 poll 0\n0 empty 0\n"]
+    for i in range(1, 6):
+        op = "put" if i == 1 else "blocked"
+        trace.append(f"{i} poll {i}\n{i} {op} {10+i}\n")
+    for i in range(1, 4):
+        trace.append(f"0 poll 0\n0 get {10+i}\n")
+        op = "refused" if i == 3 else "put"
+        trace.append(f"{i+1} poll {i+1}\n{i+1} {op} {11+i}\n")
+    trace.append("0 poll 0\n0 end 3\n5 poll 5\n5 refused 15\n")
+    for i, result in enumerate([3, 11, 12, 13, 0, 0]):
+        trace.append(f"{i} result {result}\n")
+    return ("".join(trace) + "peak 1\n").encode()
+
+
 def expected(stage):
     answer = (HERE / "rounds.txt").read_bytes()
     if stage >= 2:
         answer += (HERE / "wake.txt").read_bytes()
     if stage >= 3:
         answer += timers()
+    if stage >= 4:
+        answer += channels()
     return answer
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
