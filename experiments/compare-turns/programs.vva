@@ -160,38 +160,35 @@ fn greedy<T: Tape>(tape: &mut T) -> Option<Motion> {
 
 // A second implementation with one pending command and no nested reads.
 enum Pending { Empty, A, B, Ab }
-fn delayed<T: Tape>(tape: &mut T) -> Option<Motion> {
-    let mut motion = Motion { commands: String::new(), position: 0 };
-    let mut pending = Pending::Empty;
-    while let Some(byte) = tape.next_byte() {
-        match pending {
-            Pending::Empty => {}
-            Pending::A => {
-                if byte == b'b' { pending = Pending::Ab; continue; }
-                motion.record(Command::Step);
-            }
-            Pending::B => {
-                if byte != b'c' { return None; }
-                motion.record(Command::Reset);
-                pending = Pending::Empty;
-                continue;
-            }
-            Pending::Ab => {
-                if byte == b'c' {
-                    motion.record(Command::Step);
-                    motion.record(Command::Reset);
-                    pending = Pending::Empty;
-                    continue;
-                }
-                motion.record(Command::Jump);
-            }
+fn take_byte(motion: &mut Motion, pending: Pending, byte: u8) -> Option<Pending> {
+    match pending {
+        Pending::Empty => {}
+        Pending::A => {
+            if byte == b'b' { return Some(Pending::Ab); }
+            motion.record(Command::Step);
         }
-        pending = match byte {
-            b'a' => Pending::A,
-            b'b' => Pending::B,
-            _ => return None,
-        };
+        Pending::B => {
+            if byte != b'c' { return None; }
+            motion.record(Command::Reset);
+            return Some(Pending::Empty);
+        }
+        Pending::Ab => {
+            if byte == b'c' {
+                motion.record(Command::Step);
+                motion.record(Command::Reset);
+                return Some(Pending::Empty);
+            }
+            motion.record(Command::Jump);
+        }
     }
+    match byte {
+        b'a' => Some(Pending::A),
+        b'b' => Some(Pending::B),
+        _ => None,
+    }
+}
+
+fn finish(mut motion: Motion, pending: Pending) -> Option<Motion> {
     match pending {
         Pending::Empty => {}
         Pending::A => motion.record(Command::Step),
@@ -199,6 +196,18 @@ fn delayed<T: Tape>(tape: &mut T) -> Option<Motion> {
         Pending::Ab => motion.record(Command::Jump),
     }
     Some(motion)
+}
+
+fn delayed<T: Tape>(tape: &mut T) -> Option<Motion> {
+    let mut motion = Motion { commands: String::new(), position: 0 };
+    let mut pending = Pending::Empty;
+    while let Some(byte) = tape.next_byte() {
+        pending = match take_byte(&mut motion, pending, byte) {
+            Some(p) => p,
+            None => return None,
+        };
+    }
+    finish(motion, pending)
 }
 
 // Each finite word denotes a complete line. Send exactly one EOF reply.

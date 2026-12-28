@@ -1,0 +1,162 @@
+// | separates two nonempty chunks, $ closes the input. The last chunk
+// closes at EOF itself. A legal prefix need not contain the final EOF.
+#[derive(Clone, Copy)]
+enum Choice { Byte(u8), ChunkEnd, Eof }
+
+fn parse_choices(word: &[u8]) -> Option<Vec<Choice>> {
+    let mut events = Vec::new();
+    let mut inside = false;
+    let mut closed = false;
+    for &byte in word {
+        if closed { return None; }
+        match byte {
+            b'a' | b'b' | b'c' => {
+                events.push(Choice::Byte(byte));
+                inside = true;
+            }
+            b'|' if inside => {
+                events.push(Choice::ChunkEnd);
+                inside = false;
+            }
+            b'$' if inside || events.is_empty() => {
+                events.push(Choice::Eof);
+                closed = true;
+            }
+            _ => return None,
+        }
+    }
+    Some(events)
+}
+
+trait Chunks { fn read(&mut self) -> Choice; }
+
+// Short Tape still sees only bytes and one None. A boundary alone cannot
+// resume its pending lookahead with None.
+fn original<C: Chunks>(input: &mut C) -> Option<Motion> {
+    let mut turn = suspend decode(_);
+    loop {
+        turn = match turn {
+            Tape::next_byte(k) => {
+                let reply = loop {
+                    match input.read() {
+                        Choice::Byte(b) => break Some(b),
+                        Choice::ChunkEnd => {}
+                        Choice::Eof => break None,
+                    }
+                };
+                k.resume(reply)
+            }
+            Done(answer) => return answer,
+        };
+    }
+}
+
+fn extra_read<C: Chunks>(input: &mut C) -> Option<Motion> {
+    let answer = original(input);
+    input.read();
+    answer
+}
+
+// One faulty change to the pending-command decoder. At the first boundary
+// only, turn a pending ab into a Jump before looking at the following byte.
+fn decode_chunks<C: Chunks>(input: &mut C, early: bool) -> Option<Motion> {
+    let mut motion = Motion { commands: String::new(), position: 0 };
+    let mut pending = Pending::Empty;
+    let mut first = true;
+    loop {
+        match input.read() {
+            Choice::Byte(b) => {
+                pending = match take_byte(&mut motion, pending, b) {
+                    Some(p) => p,
+                    None => return None,
+                };
+            }
+            Choice::ChunkEnd => {
+                if first && early && matches!(pending, Pending::Ab) {
+                    motion.record(Command::Jump);
+                    pending = Pending::Empty;
+                }
+                first = false;
+            }
+            Choice::Eof => return finish(motion, pending),
+        }
+    }
+}
+
+fn carry<C: Chunks>(input: &mut C) -> Option<Motion> { decode_chunks(input, false) }
+fn commit<C: Chunks>(input: &mut C) -> Option<Motion> { decode_chunks(input, true) }
+
+fn send(turn: suspend Chunks -> Option<Motion>, event: Choice) -> suspend Chunks -> Option<Motion> {
+    match turn {
+        Chunks::read(k) => k.resume(event),
+        Done(answer) => Done(answer),
+    }
+}
+
+// Stage a complete chunk before delivering it. A decoder can fail early,
+// but we publish its answer only when the observer closes the input.
+fn drive(mut turn: suspend Chunks -> Option<Motion>, choices: &[Choice], close_line: bool) -> Option<String> {
+    let mut chunk = Vec::new();
+    let mut closed = false;
+    for &event in choices {
+        match event {
+            Choice::Byte(b) => { chunk.push(b); continue; }
+            Choice::ChunkEnd => {}
+            Choice::Eof => closed = true,
+        }
+        for &b in &chunk { turn = send(turn, Choice::Byte(b)); }
+        chunk.clear();
+        turn = send(turn, event);
+    }
+    if !closed {
+        if !close_line || (chunk.is_empty() && !choices.is_empty()) { return None; }
+        for &b in &chunk { turn = send(turn, Choice::Byte(b)); }
+        turn = send(turn, Choice::Eof);
+    }
+    match turn {
+        Done(Some(motion)) => Some(format!("[{}] {}", motion.commands, motion.position)),
+        Done(None) => Some("error".to_string()),
+        Chunks::read(_) => None,
+    }
+}
+
+mod explicit {
+    use super::{Choice, Chunks, Motion, drive};
+    pub fn observe(turn: suspend Chunks -> Option<Motion>, choices: &[Choice]) -> Option<String> {
+        drive(turn, choices, false)
+    }
+}
+
+mod implicit {
+    use super::{Choice, Chunks, Motion, drive};
+    pub fn observe(turn: suspend Chunks -> Option<Motion>, choices: &[Choice]) -> Option<String> {
+        drive(turn, choices, true)
+    }
+}
+
+use explicit::observe as watch;
+
+#[authority()]
+fn compare(index: usize, word: &[u8]) -> (Answer, Answer) {
+    match parse_choices(word) {
+        Some(events) => pairs(index, &events),
+        None => (Some(("invalid".to_string(), String::new())), Some(("invalid".to_string(), String::new()))),
+    }
+}
+
+// Each line is a word in the replay encoding. # advances to the next
+// comparison. Consume the whole matrix, even after a differing observation.
+fn main(mut input: Stdin, mut out: Stdout) {
+    let data = input.read_to_end().unwrap();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    for i in 0..data.len() {
+        if data[i] == b'\n' {
+            if i == start + 1 && data[start] == b'#' { index += 1; }
+            else { sample(&mut out, index, &data[start..i]); }
+            start = i + 1;
+        }
+    }
+    assert_eq!(start, data.len());
+    assert_eq!(index + 1, COMPARISONS);
+}
