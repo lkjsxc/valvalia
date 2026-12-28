@@ -23,10 +23,12 @@ def request(path, method=b"GET", fields=b"", body=b""):
     return method+b" "+path+b" HTTP/1.1\r\nHost:x\r\n"+fields+b"\r\n"+body
 
 
-def response(body=b"", status=b"200 OK", head=False, close=False):
+def response(body=b"", status=b"200 OK", head=False, close=False, allow=None):
     result = b"HTTP/1.1 "+status+b"\r\n"
     if not status.startswith(b"204"):
         result += b"Content-Length: %d\r\nContent-Type: application/octet-stream\r\n" % len(body)
+    if allow:
+        result += b"Allow: "+allow+b"\r\n"
     result += b"Connection: "+(b"close" if close else b"keep-alive")+b"\r\n\r\n"
     return result if head else result+body
 
@@ -48,6 +50,8 @@ def fixtures(through):
     ]:
         case(1, raw, answer, splits=range(len(raw) + 1))
 
+    for invalid in (b"/echo/%", b"/echo/%gf", b"/echo/[", b"/echo/\\"):
+        case(1, request(invalid), b"400")
     if through < 2:
         return
     host = b"Host:x\r\n"
@@ -72,6 +76,10 @@ def fixtures(through):
         target = b"/"+b"x"*(n-14)
         case(2, b"GET "+target+b" HTTP/1.1\r\n"+host+b"\r\n", b"host:x\n" if n==256 else b"414")
 
+    for valid in (b"[::1]:8080", b"loop.test:65535", b"127.0.0.1", b"a"*63):
+        case(2, good+b"Host:"+valid+b"\r\n\r\n", b"host:"+valid+b"\n")
+    for invalid in (b"a"*64, b"[:::]", b"site:65536", b"-site", b"a..b", b"site:"):
+        case(2, good+b"Host:"+invalid+b"\r\n\r\n", b"400")
     if through < 3:
         return
     for payload in (b"", b"a\0b\xff", b"p"*2048):
@@ -100,6 +108,9 @@ def fixtures(through):
         return
     for method, path, answer in [
         (b"GET", b"/item/new", b"new "),
+        (b"GET", b"/item/:id", b"lookup :id"),
+        (b"GET", b"/echo/:text", b"echo :text"),
+        (b"GET", b"/echo/a%2Fb?x", b"echo a%2Fb"),
         (b"GET", b"/item/1?q", b"lookup 1"),
         (b"HEAD", b"/echo/abc", b"echo abc"),
         (b"POST", b"/echo/abc", b"post abc"),
@@ -138,6 +149,8 @@ def fixtures(through):
         case(8, request(b"/empty"), response(status=b"204 No Content"), width)
         case(8, request(b"/no"), response(b"Not Found", b"404 Not Found"), width)
 
+    for path, allow in [(b"/item/3", b"GET, HEAD"), (b"/echo/a", b"GET, HEAD, POST")]:
+        case(8, request(path, b"PUT"), response(b"Method Not Allowed", b"405 Method Not Allowed", allow=allow))
     if through < 9:
         return
     one = request(b"/echo/one")
@@ -152,6 +165,8 @@ def fixtures(through):
     for bad in (b"GET / HTTP/1.1\r\n\r\n"+three, b"GET /"):
         case(9, one+bad, summary(1, True, a+response(b"Bad Request", b"400 Bad Request", close=True), bad), 3)
 
+    expect = request(b"/echo/a", b"POST", b"Expect: 100-continue\r\nContent-Length: 10\r\n")
+    case(9, expect, summary(0, True, response(b"Expectation Failed", b"417 Expectation Failed", close=True), expect), 3)
     if through < 10:
         return
     chunk = request(b"/echo/b", b"POST", b"Transfer-Encoding: chunked\r\n",
@@ -213,10 +228,27 @@ def timings(engine, oracle):
     assert not timed
 
 
+def paired_cases():
+    a = request(b"/echo/red")
+    b = request(b"/item/2")
+    upload = request(b"/echo/u", b"POST", b"Content-Length: 1025\r\n", b"u"*1025)
+    chunk = request(b"/echo/u", b"POST", b"Transfer-Encoding: chunked\r\n", b"1\r\nz\r\n0\r\n\r\n")
+    first = (a+b)*32
+    first_wire = ((response(b"red")+response(b"silver"))*31
+                  +response(b"red")+response(b"silver", close=True))
+    second = upload+chunk+request(b"/item/3", b"HEAD")+request(b"/empty")
+    second_wire = (response(b"Content Too Large", b"413 Content Too Large")
+                   +response(b"z")+response(b"gold", head=True)+response(status=b"204 No Content"))
+    first_prefix = len((response(b"red")+response(b"silver"))*16)
+    second_prefix = len(response(b"Content Too Large", b"413 Content Too Large"))
+    return [(first, first_wire, 64, True, 0, len(first)//2+len(a)-1, first_prefix),
+            (second, second_wire, 4, False, 1, len(upload)+len(chunk)-1, second_prefix)]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=12)
+    parser.add_argument("--through", type=int, default=13)
     parser.add_argument("--timings-only", action="store_true")
     args = parser.parse_args()
     schedules = fixtures(args.through)
@@ -232,11 +264,18 @@ def main():
         verify("rust", run([oracle], data), CASES)
         cmd = [COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
                "--grant", "input", "--grant", "out"]
-        verify(args.engine, run(cmd, data), CASES)
+        oversized = struct.pack(">BBHH", 1, 0, 0, 8193)
+        verify(args.engine, run(cmd, data+oversized), CASES+[(0, 0, 0, oversized, b"oversized record")])
         if schedules:
             sockets.exercise(COMPILER, HERE, args.engine, schedules)
         if args.through >= 12:
             ownership.check(COMPILER, ROOT, tmp)
+        if args.through >= 13:
+            batch = paired_cases()
+            replay = [(13, 64, 0, raw, summary(n, close, wire, b""))
+                      for raw, wire, n, close, *_ in batch]
+            verify("Rust pairs", run([oracle], encode(replay)), replay)
+            sockets.paired(COMPILER, HERE, args.engine, batch)
         print(f"{args.engine} through {args.through} PASS {len(CASES)} replay cases with Rust")
 
 

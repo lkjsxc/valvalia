@@ -42,7 +42,7 @@ pub fn parse(input: &[u8], start: usize) -> Result<Headers<'_>, u16> {
         }
         let item = field(&input[pos..end - 2])?;
         if item.name.eq_ignore_ascii_case("host") {
-            if host || item.value.is_empty() || item.value.bytes().any(|c| c <= 32 || c == 44) {
+            if host || !crate::syntax::host(item.value) {
                 return Err(400);
             }
             host = true;

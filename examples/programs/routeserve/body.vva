@@ -31,9 +31,16 @@ pub fn framing(headers: &Headers) -> Result<Framing, u16> {
             }
             declared = Some(length(field.value)?);
         }
+        if field.name.eq_ignore_ascii_case("expect") {
+            return Err(417);
+        }
         if field.name.eq_ignore_ascii_case("connection") {
             for tag in field.value.split(',') {
-                if tag.trim().eq_ignore_ascii_case("close") {
+                let name = tag.trim();
+                if name.is_empty() || !name.bytes().all(crate::line::token) {
+                    return Err(400);
+                }
+                if name.eq_ignore_ascii_case("close") {
                     close = true;
                 }
             }

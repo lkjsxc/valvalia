@@ -1,5 +1,5 @@
 use crate::handler::{Content, Response};
-use crate::{handler, middleware, router};
+use crate::{handler, router};
 
 pub fn phrase(code: u16) -> &'static str {
     match code {
@@ -10,6 +10,7 @@ pub fn phrase(code: u16) -> &'static str {
         405 => "Method Not Allowed",
         413 => "Content Too Large",
         414 => "URI Too Long",
+        417 => "Expectation Failed",
         431 => "Request Header Fields Too Large",
         505 => "HTTP Version Not Supported",
         _ => "Internal Server Error",
@@ -17,28 +18,41 @@ pub fn phrase(code: u16) -> &'static str {
 }
 
 pub fn error(code: u16) -> Response<'static> {
-    Response { status: code, content: Content::Borrowed(phrase(code).as_bytes()) }
+    Response { allow: "", status: code, content: Content::Borrowed(phrase(code).as_bytes()) }
 }
 
-pub fn reply<'a>(
+pub trait Policy {
+    fn plan(&mut self, name: &'static str, value: &str, size: usize) -> Result<handler::Plan, handler::Failure>;
+}
+
+pub fn reply<'a, P: Policy>(
     method: &str,
     target: &'a str,
     body: &'a [u8],
-    filters: &mut middleware::Filters,
+    filters: &mut P,
 ) -> Response<'a> {
     let route = match router::choose(method, target, false) {
         Ok(route) => route,
+        Err(405) => {
+            let mut response = error(405);
+            response.allow = if router::choose("POST", target, false).is_ok() {
+                "GET, HEAD, POST"
+            } else {
+                "GET, HEAD"
+            };
+            return response;
+        }
         Err(code) => return error(code),
     };
-    let visit = filters.enter(route.handler, body.len());
-    if !visit.allowed {
-        return error(413);
-    }
-    match handler::dispatch(&route, body) {
+    let result = match filters.plan(route.handler, route.parameter, body.len()) {
+        Ok(plan) => handler::finish(plan, &route, body),
+        Err(problem) => Err(problem),
+    };
+    match result {
         Ok(response) => response,
         Err(problem) => {
             let (status, text) = handler::error(problem);
-            Response { status, content: Content::Owned(text.into_bytes()) }
+            Response { allow: "", status, content: Content::Owned(text.into_bytes()) }
         }
     }
 }
@@ -72,6 +86,11 @@ impl Writer {
             let length = format!("Content-Length: {}\r\n", response.bytes().len());
             self.send(length.as_bytes());
             self.send(b"Content-Type: application/octet-stream\r\n");
+        }
+        if !response.allow.is_empty() {
+            self.send(b"Allow: ");
+            self.send(response.allow.as_bytes());
+            self.send(b"\r\n");
         }
         if close {
             self.send(b"Connection: close\r\n");

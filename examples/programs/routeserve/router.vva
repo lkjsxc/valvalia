@@ -32,7 +32,7 @@ fn capture<'a>(pattern: &str, actual: &[&'a str]) -> Option<(&'a str, usize)> {
     let expected: Vec<_> = segments(pattern).collect();
     match (expected.as_slice(), actual) {
         ([a], [x]) if a == x => Some(("", 1)),
-        ([a, b], [x, y]) if a == x && b == y => Some(("", 2)),
+        ([a, b], [x, y]) if a == x && !b.starts_with(':') && b == y => Some(("", 2)),
         ([a, b], [x, y]) if a == x && b.starts_with(':') && !y.is_empty() => Some((*y, 1)),
         _ => None,
     }

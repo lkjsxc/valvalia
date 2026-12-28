@@ -1,3 +1,5 @@
+mod syntax;
+mod records;
 mod reader;
 mod connection;
 mod response;
@@ -77,23 +79,17 @@ fn replay(stage: u8, raw: &[u8], split: usize, option: u8) -> Vec<u8> {
     }
 }
 
-fn word(input: &[u8], offset: usize) -> usize {
-    input[offset] as usize * 256 + input[offset + 1] as usize
-}
-
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let bytes = input.read_to_end().unwrap();
-    let mut pos = 0;
-    while pos + 6 <= bytes.len() {
-        let size = word(&bytes, pos + 4);
-        let start = pos + 6;
-        if size > 8192 || start + size > bytes.len() {
-            return;
-        }
-        let reply = replay(bytes[pos], &bytes[start..start + size], word(&bytes, pos + 2), bytes[pos + 1]);
-        let prefix = [(reply.len() / 256) as u8, reply.len() as u8];
-        out.write(&prefix);
-        out.write(&reply);
-        pos = start + size;
+    loop {
+        let record = match records::next(&mut input) {
+            Ok(Some(record)) => record,
+            Ok(None) => return,
+            Err(error) => {
+                records::error(&mut out, error);
+                return;
+            }
+        };
+        let reply = replay(record.stage, &record.data, record.split, record.option);
+        records::emit(&mut out, &reply);
     }
 }

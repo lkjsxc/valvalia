@@ -74,3 +74,13 @@ pub fn trace(input: &[u8], limit: usize) -> Result<Vec<u8>, u16> {
     }
     Ok(output)
 }
+
+impl crate::response::Policy for Filters {
+    fn plan(&mut self, name: &'static str, value: &str, size: usize) -> Result<handler::Plan, handler::Failure> {
+        let visit = self.enter(name, size);
+        if !visit.allowed {
+            return Err(handler::Failure::TooBig);
+        }
+        handler::dynamic(name, value)
+    }
+}

@@ -1,3 +1,5 @@
+mod syntax;
+mod records;
 mod reader;
 mod connection;
 mod response;
@@ -13,28 +15,21 @@ mod line;
 
 // The same bounded records as replay, with a monotonic timing for each
 // record. Do not charge fixture I/O or compilation to the parser.
-fn word(input: &[u8], offset: usize) -> usize {
-    input[offset] as usize * 256 + input[offset + 1] as usize
-}
 
 pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
-    let bytes = input.read_to_end().unwrap();
-    let mut pos = 0;
-    while pos + 6 <= bytes.len() {
-        let size = word(&bytes, pos + 4);
-        let start = pos + 6;
-        if size > 8192 || start + size > bytes.len() {
-            return;
-        }
-        let requests = bytes[pos + 1] as usize;
-        let split = word(&bytes, pos + 2);
+    loop {
+        let record = match records::next(&mut input) {
+            Ok(Some(record)) => record,
+            Ok(None) => return,
+            Err(error) => {
+                records::error(&mut out, error);
+                return;
+            }
+        };
         let before = clock.nanoseconds().unwrap();
-        let reply = connection::replay(&bytes[start..start + size], requests, split);
+        let reply = connection::replay(&record.data, record.option as usize, record.split);
         let elapsed = clock.nanoseconds().unwrap() - before;
         out.write(format!("{}\n", elapsed).as_bytes());
-        let prefix = [(reply.len() / 256) as u8, reply.len() as u8];
-        out.write(&prefix);
-        out.write(&reply);
-        pos = start + size;
+        records::emit(&mut out, &reply);
     }
 }

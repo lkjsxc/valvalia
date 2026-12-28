@@ -20,13 +20,18 @@ pub fn open(budget: usize) -> Connection {
     }
 }
 
-struct Complete {
-    used: usize,
-    close: bool,
-    wire: Vec<u8>,
+pub struct Complete {
+    pub used: usize,
+    pub close: bool,
+    pub wire: Vec<u8>,
 }
 
-fn serve(reader: &mut reader::Reader, input: &[u8], last: bool, filters: &mut middleware::Filters) -> Result<Complete, u16> {
+pub fn serve<P: response::Policy>(
+    reader: &mut reader::Reader,
+    input: &[u8],
+    last: bool,
+    filters: &mut P,
+) -> Result<Complete, u16> {
     let body = reader.read(input)?;
     let line = line::parse(input)?;
     let close = last || body.close;
@@ -36,7 +41,7 @@ fn serve(reader: &mut reader::Reader, input: &[u8], last: bool, filters: &mut mi
     Ok(Complete { used: body.end, close, wire: writer.bytes })
 }
 
-fn rejection(code: u16, head: bool) -> Vec<u8> {
+pub fn rejection(code: u16, head: bool) -> Vec<u8> {
     let mut writer = response::Writer { width: 4096, bytes: Vec::new() };
     writer.serialize(&response::error(code), head, true);
     writer.bytes
