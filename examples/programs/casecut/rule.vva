@@ -1,0 +1,46 @@
+use crate::wire::Verdict;
+
+// A byte matcher can carry configuration and still remain pure. The
+// automaton crosses the cut exactly once without joining the two halves.
+struct Rule<F> {
+    matches: F,
+}
+
+trait Policy {
+    fn same(&self, a: u8, b: u8) -> bool;
+}
+
+impl<F: Fn(u8, u8) -> bool> Policy for Rule<F> {
+    fn same(&self, a: u8, b: u8) -> bool {
+        (self.matches)(a, b)
+    }
+}
+
+struct Scan {
+    before: bool,
+    fallback: bool,
+}
+
+impl Scan {
+    fn feed<M: Policy>(&mut self, rule: &M, part: &[u8]) -> bool {
+        for &b in part {
+            if self.before && rule.same(b, b'C') { return true; }
+            if rule.same(b, b'A') { self.before = true; }
+            if rule.same(b, b'B') { self.fallback = true; }
+        }
+        false
+    }
+}
+
+pub fn judge(left: &[u8], right: &[u8]) -> Verdict {
+    let start = b'A';
+    let rule = Rule { matches: move |a: u8, b: u8| a >= start && a == b };
+    let mut scan = Scan { before: false, fallback: false };
+    if scan.feed(&rule, left) || scan.feed(&rule, right) {
+        Verdict::Fail(b'X')
+    } else if scan.fallback {
+        Verdict::Fail(b'Y')
+    } else {
+        Verdict::Pass
+    }
+}

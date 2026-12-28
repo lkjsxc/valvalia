@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 1
-python3 -B examples/programs/casecut/check.py native --through 1
+python3 -B examples/programs/casecut/check.py interpreter --through 2
+python3 -B examples/programs/casecut/check.py native --through 2
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -20,3 +20,9 @@ are unsigned decimal with at most nine digits and no leading zero. Bytes
 are lowercase hex or `-` for empty, up to 4096 bytes. Maximum input frame
 8448 bytes excluding LF. An error ends the session. EOF is clean only
 between commands. No command execution, file access or ambient authority.
+
+`builtin ID HEX` probes locally. The rule returns X when A precedes C,
+otherwise Y if B occurs, otherwise pass. The pipe driver in check.py tests
+one ASCII CSV row with comma separators, double quotes around whole fields
+and doubled embedded quotes. It disallows CR and LF. A malformed row is
+invalid. A difference from naive splitting in field count gives failure F.

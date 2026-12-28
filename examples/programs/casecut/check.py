@@ -66,6 +66,73 @@ def cases(c):
         c.check(text, "error " + reason + "\n")
 
 
+def encoded(data):
+    return data.hex() or "-"
+
+
+def judge(data):
+    if b"A" in data and b"C" in data.split(b"A", 1)[1]:
+        return "fail X"
+    return "fail Y" if b"B" in data else "pass"
+
+
+def csv_driver(data):
+    import csv
+    import re
+    field = rb'(?:"(?:[^"]|"")*"|[^",]*)'
+    if any(b < 32 or b > 126 for b in data) or not re.fullmatch(field + rb"(?:," + field + rb")*", data):
+        return "invalid"
+    row = next(csv.reader([data.decode()], strict=True)) if data else [""]
+    return "fail F" if len(row) != len(data.split(b",")) else "pass"
+
+
+def live(c, exchanges):
+    import select
+    import time
+    deadline = time.monotonic() + 12
+    p = sp.Popen(c.cmd, stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)
+    try:
+        for send, expect in exchanges:
+            if send:
+                p.stdin.write(send.encode())
+            row = bytearray()
+            while not row.endswith(b"\n"):
+                if not select.select([p.stdout], [], [], max(0, deadline-time.monotonic()))[0]:
+                    raise TimeoutError(expect)
+                byte = p.stdout.read(1)
+                if not byte:
+                    raise EOFError(expect)
+                row.extend(byte)
+            compare(row.decode(), expect)
+        compare(p.communicate(timeout=4)[0].decode(), "")
+        assert p.returncode == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+    c.count += 1
+
+
+@stage
+def drivers(c):
+    samples = [b"", b"A", b"CA", b"AC", b"B", b"BAC", b"ABC", b"\0A\nC", b"BBCA"]
+    text = "".join(f"builtin {i} {encoded(s)}\n" for i,s in enumerate(samples))
+    expected = "".join(f"{'start' if judge(s).startswith('fail') else 'skip'} {i} {judge(s)}\n"
+                       for i,s in enumerate(samples))
+    c.check(text, expected)
+    def csv_cases():
+        for i, (data, expected) in enumerate([(b"", "pass"), (b'a,"b,c"', "fail F"),
+                                            (b'"a""b",c,', "pass"), (b'"x', "invalid"),
+                                            (b'a"b', "invalid"), (b'"x"y', "invalid"),
+                                            (b'"a,b"\n', "invalid")]):
+            yield f"probe {i} {encoded(data)}\n", f"ask {i} 0 0 {encoded(data)}\n"
+            verdict = csv_driver(data)
+            assert verdict == expected
+            status = "start" if expected == "fail F" else "skip"
+            yield f"say {i} 0 0 {verdict}\n", f"{status} {i} {expected}\n"
+    live(c, csv_cases())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])

@@ -1,13 +1,18 @@
+mod rule;
 mod wire;
 use wire::{Fault, Key, Verdict};
 
 fn command(input: &mut Stdin, out: &mut Stdout, line: &str) -> Result<(), Fault> {
     let fields = wire::words(line)?;
-    if fields.len() != 3 || fields[0] != "probe" { return Err(Fault::Syntax); }
+    if fields.len() != 3 || (fields[0] != "probe" && fields[0] != "builtin") { return Err(Fault::Syntax); }
     let id = wire::number(fields[1])?;
     let data = wire::decode(fields[2])?;
     let key = Key { id, round: 0, trial: 0 };
-    let verdict = wire::exchange(input, out, key, &data, b"")?;
+    let verdict = if fields[0] == "builtin" {
+        rule::judge(&data, b"")
+    } else {
+        wire::exchange(input, out, key, &data, b"")?
+    };
     let state = match verdict {
         Verdict::Fail(_) => "start",
         _ => "skip",
