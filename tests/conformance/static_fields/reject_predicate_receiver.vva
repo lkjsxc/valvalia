@@ -1,0 +1,14 @@
+// expect: reject E_BORROW 13
+// witness: {}
+struct Paper { name: &'static str }
+
+fn count<F: Fn(&Paper) -> bool>(papers: &[Paper], keep: F) -> usize {
+    papers.iter().filter(|p: &&Paper| keep(p)).count()
+}
+
+fn keep(p: &'static Paper) -> bool { p.name.len() == 1 }
+
+pub fn probe() -> usize {
+    let rows = [Paper { name: "a" }];
+    count(&rows, keep)
+}

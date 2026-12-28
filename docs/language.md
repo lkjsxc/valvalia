@@ -2904,6 +2904,11 @@ that takes `&Record` can be passed to `map`. A function that demands
 ([case](../tests/conformance/static_fields/named_item.vva)).
 The field keeps the same guarantee when a callback reaches it through
 [a capture or a borrowed record](../tests/conformance/static_fields/callbacks.vva).
+A [generic predicate](../tests/conformance/static_fields/generic_predicate.vva)
+with the bound `Fn(&Record) -> bool` can inspect such a field inside a closure.
+The field [still needs static data](../tests/conformance/static_fields/reject_predicate_input.vva).
+A predicate that [requires a static borrow of the record](../tests/conformance/static_fields/reject_predicate_receiver.vva)
+cannot satisfy this bound.
 A callback that [writes a shorter view](../tests/conformance/static_fields/reject_callback.vva)
 into the field fails the same check as any other writer.
 

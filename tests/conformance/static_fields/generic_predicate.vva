@@ -1,0 +1,12 @@
+// expect: value 2
+// witness: {}
+struct Paper { name: &'static str }
+
+fn count<F: Fn(&Paper) -> bool>(papers: &[Paper], keep: F) -> usize {
+    papers.iter().filter(|p: &&Paper| keep(p)).count()
+}
+
+pub fn probe() -> usize {
+    let rows = [Paper { name: "a" }, Paper { name: "bc" }, Paper { name: "d" }];
+    count(&rows, |p: &Paper| p.name.len() == 1)
+}
