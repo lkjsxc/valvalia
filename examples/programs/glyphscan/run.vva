@@ -1,0 +1,119 @@
+// Advances, tracking and pair adjustments share the pen's 26.6 scale.
+use crate::cache::Key;
+use crate::errors::{fault, Fault};
+use crate::fixed::Dot;
+
+pub trait Metrics {
+    fn index(&self, ch: u8) -> usize;
+    fn advance(&self, id: usize) -> i32;
+    fn pair(&self, left: usize, right: usize) -> i32;
+}
+
+pub struct Style {
+    pub size: i32,
+    pub extra: Box<dyn Fn(u8) -> i32>,
+}
+
+// Tracking applies to ink characters only. Spaces are separate justification
+// opportunities, whose expansion depends on the whole line.
+pub fn style(size: i32, tracking: i32) -> Result<Style, Fault> {
+    if size < 1 || size > 63 || tracking < 0 || tracking > 4096 {
+        return Err(fault(19, 0));
+    }
+    Ok(Style {
+        size,
+        extra: Box::new(move |ch| if ch == 32 { 0 } else { tracking }),
+    })
+}
+
+#[derive(Clone, Copy)]
+pub struct Placement {
+    pub code: u8,
+    pub id: usize,
+    pub x: Dot,
+    pub end: Dot,
+}
+
+impl Placement {
+    pub fn locate(self, size: i32, offset: Dot) -> Option<(i32, Key)> {
+        let x = (self.x + offset)?.0;
+        let phase = x & 63;
+        Some((
+            (x - phase) / 64,
+            Key {
+                id: self.id,
+                size,
+                phase,
+            },
+        ))
+    }
+}
+
+pub struct Run<'a> {
+    pub text: &'a [u8],
+    pub glyphs: Vec<Placement>,
+    pub width: Dot,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pen {
+    pub x: Dot,
+    previous: Option<usize>,
+}
+
+pub fn origin() -> Pen {
+    Pen {
+        x: Dot(0),
+        previous: None,
+    }
+}
+
+impl Pen {
+    pub fn step(
+        &mut self,
+        metrics: &dyn Metrics,
+        style: &Style,
+        code: u8,
+        at: usize,
+    ) -> Result<Placement, Fault> {
+        let id = metrics.index(code);
+        let pair = match self.previous {
+            Some(prev) => metrics.pair(prev, id),
+            None => 0,
+        };
+        let unit = style.size * 8;
+        let delta = Dot(pair * unit);
+        let x = match self.x + &delta {
+            Some(v) => v,
+            None => return Err(fault(20, at)),
+        };
+        let step = metrics.advance(id) * unit + (style.extra)(code);
+        let end = match x + Dot(step) {
+            Some(v) => v,
+            None => return Err(fault(20, at)),
+        };
+        self.previous = Some(id);
+        self.x = end;
+        Ok(Placement { code, id, x, end })
+    }
+}
+
+pub fn shape<'a>(
+    metrics: &dyn Metrics,
+    style: &Style,
+    text: &'a [u8],
+) -> Result<Run<'a>, Fault> {
+    if text.len() > 65535 {
+        return Err(fault(21, text.len()));
+    }
+    let mut pen = origin();
+    let mut glyphs = Vec::with_capacity(text.len());
+    for i in 0..text.len() {
+        glyphs.push(pen.step(metrics, style, text[i], i)?);
+    }
+    Ok(Run {
+        text,
+        glyphs,
+        width: pen.x,
+    })
+}

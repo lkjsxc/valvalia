@@ -1,0 +1,59 @@
+use crate::fixed::{narrow, quotient, Dot, Factor, Round};
+use crate::outline::{Point, Segment};
+
+pub struct Vector<const N: usize> {
+    pub values: [Dot; N],
+}
+
+pub struct Matrix<const R: usize, const C: usize> {
+    pub rows: [[Factor; C]; R],
+}
+
+impl<const R: usize, const C: usize> Matrix<R, C> {
+    pub fn apply(&self, vector: &Vector<C>) -> Option<Vector<R>> {
+        let mut values = [Dot(0); R];
+        for r in 0..R {
+            // Accumulate at full precision. Only round the complete dot product.
+            let mut sum = 0i64;
+            for c in 0..C {
+                let lhs = self.rows[r][c].0 as i64;
+                let rhs = vector.values[c].0 as i64;
+                sum = sum.checked_add(lhs * rhs)?;
+            }
+            values[r] = Dot(narrow(quotient(sum, 65536, Round::Even))?);
+        }
+        Some(Vector { values })
+    }
+}
+
+pub type Affine = Matrix<2, 3>;
+
+// The last column is in pixels. The homogeneous coordinate is exactly one.
+pub fn transform(scale: Factor, shear: Factor, x: Dot, y: Dot) -> Option<Affine> {
+    let tx = Factor(narrow(x.0 as i64 * 1024)?);
+    let ty = Factor(narrow(y.0 as i64 * 1024)?);
+    Some(Matrix {
+        rows: [[scale, shear, tx], [Factor(0), scale, ty]],
+    })
+}
+
+fn point(matrix: &Affine, p: Point) -> Option<Point> {
+    let input = Vector {
+        values: [Dot(p.x), Dot(p.y), Dot(64)],
+    };
+    let out = matrix.apply(&input)?;
+    Some(Point {
+        x: out.values[0].0,
+        y: out.values[1].0,
+    })
+}
+
+pub fn project(matrix: &Affine, source: &[Segment]) -> Option<Vec<Segment>> {
+    let mut result = Vec::with_capacity(source.len());
+    for edge in source {
+        let a = point(matrix, edge.a)?;
+        let b = point(matrix, edge.b)?;
+        result.push(Segment { a, b });
+    }
+    Some(result)
+}

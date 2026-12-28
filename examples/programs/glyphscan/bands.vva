@@ -1,0 +1,142 @@
+mod stream;
+// Input is a little-endian band height followed by one GP1 page.
+// A batch contains at most as many draws as cache slots. During the fill
+// pass LRU cannot evict a key touched in this batch. During the paint pass
+// no worker mutates the cache.
+mod rect;
+mod page;
+mod paint;
+mod layout;
+mod run;
+mod cache;
+mod fraction;
+mod scan;
+mod bitmap;
+mod affine;
+mod outline;
+mod errors;
+mod font;
+mod fixed;
+
+use crate::bitmap::Bitmap;
+use crate::cache::{Cache, Handle};
+use crate::errors::{fault, Fault};
+use crate::page::{Draw, Page};
+use crate::paint::{band, Ink};
+
+const BATCH: usize = 32;
+
+struct Stamp<'a> {
+    x: i32,
+    y: i32,
+    ink: Ink,
+    image: &'a Bitmap,
+}
+
+struct Tile<'a> {
+    top: usize,
+    height: usize,
+    stamps: Vec<&'a Stamp<'a>>,
+}
+
+fn prepare(cache: &mut Cache<'_>, draws: &[Draw]) -> Result<Vec<Handle>, Fault> {
+    let mut handles = Vec::with_capacity(draws.len());
+    for item in draws {
+        handles.push(cache.fill(item.key)?.handle);
+    }
+    Ok(handles)
+}
+
+fn borrow<'a>(cache: &'a Cache<'_>, draws: &[Draw], handles: &[Handle])
+              -> Result<Vec<Stamp<'a>>, Fault> {
+    let mut stamps = Vec::with_capacity(draws.len());
+    for i in 0..draws.len() {
+        let item = draws[i];
+        let image = match cache.get(handles[i]) {
+            Some(value) => value,
+            None => return Err(fault(18, handles[i].slot)),
+        };
+        if image.width != 0 && image.height != 0 && item.ink.opacity != 0 {
+            stamps.push(Stamp { x: item.x, y: item.y, ink: item.ink, image });
+        }
+    }
+    Ok(stamps)
+}
+
+fn tiles<'a>(stamps: &'a [Stamp<'a>], height: usize, step: usize) -> Vec<Tile<'a>> {
+    let mut tiles = Vec::new();
+    let mut top = 0usize;
+    while top < height {
+        let bottom = (top + step).min(height);
+        let selected = stamps.iter().filter(|s| {
+            s.y < bottom as i32 && s.y + s.image.height as i32 > top as i32
+        }).collect::<Vec<_>>();
+        tiles.push(Tile { top, height: bottom - top, stamps: selected });
+        top = bottom;
+    }
+    tiles
+}
+
+fn draw_tile(pixels: &mut [u8], width: usize, tile: &Tile<'_>) -> Result<(), Fault> {
+    let mut target = band(pixels, width, tile.top)?;
+    for stamp in &tile.stamps {
+        target.stamp(stamp.image, stamp.x, stamp.y, stamp.ink);
+    }
+    Ok(())
+}
+
+fn draw_pair(pixels: &mut [u8], width: usize, a: &Tile<'_>, b: &Tile<'_>)
+             -> Result<(), Fault> {
+    let (first, second) = pixels.split_at_mut(width * a.height);
+    let (left, right) = par {
+        draw_tile(first, width, a),
+        draw_tile(second, width, b)
+    };
+    left?;
+    right
+}
+
+fn apply(pixels: &mut [u8], width: usize, tiles: &[Tile<'_>]) -> Result<(), Fault> {
+    let mut i = 0usize;
+    while i < tiles.len() {
+        let a = &tiles[i];
+        let start = a.top * width;
+        if i + 1 == tiles.len() {
+            draw_tile(&mut pixels[start..], width, a)?;
+            break;
+        }
+        let b = &tiles[i + 1];
+        let end = (b.top + b.height) * width;
+        draw_pair(&mut pixels[start..end], width, a, b)?;
+        i += 2;
+    }
+    Ok(())
+}
+
+fn render(page: &Page<'_>, step: usize) -> Result<Vec<u8>, Fault> {
+    if step == 0 || step > 4096 { return Err(fault(29, step)); }
+    let draws = page::plan(page)?;
+    let mut cache = Cache::new(&page.face, BATCH)?;
+    let mut pixels = vec![page.paper; page.width * page.height];
+    for batch in draws.chunks(BATCH) {
+        let handles = prepare(&mut cache, batch)?;
+        let stamps = borrow(&cache, batch, &handles)?;
+        let schedule = tiles(&stamps, page.height, step);
+        apply(&mut pixels, page.width, &schedule)?;
+    }
+    Ok(page::pgm(page.width, page.height, &pixels))
+}
+
+fn file(bytes: &[u8]) -> Result<Vec<u8>, Fault> {
+    if bytes.len() < 2 { return Err(fault(24, 0)); }
+    let page = page::decode(&bytes[2..])?;
+    render(&page, font::word(bytes, 0))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let result = match stream::load(&mut input, stream::PAGE_LIMIT + 2) {
+        Ok(data) => file(&data),
+        Err(e) => Err(e),
+    };
+    stream::report(&mut out, result);
+}

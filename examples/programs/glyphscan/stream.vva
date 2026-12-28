@@ -1,0 +1,37 @@
+// GP1 has 11 header bytes and up to 255 block headers of 14 bytes.
+// The embedded font and the concatenated text each have a u16 bound.
+// Read in chunks, stopping at the first byte beyond the representation.
+use crate::errors::{fault, Fault};
+
+pub const PAGE_LIMIT: usize = 11 + 255 * 14 + 65535 + 65535;
+
+pub fn load(input: &mut Stdin, limit: usize) -> Result<Vec<u8>, Fault> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let remaining = limit - data.len();
+        let request = buf.len().min(remaining + 1);
+        let count = match input.read(&mut buf[..request]) {
+            Ok(n) => n,
+            Err(errno) => return Err(fault(31, errno as usize)),
+        };
+        if count == 0 {
+            return Ok(data);
+        }
+        if count > remaining {
+            return Err(fault(30, limit));
+        }
+        data.extend_from_slice(&buf[..count]);
+    }
+}
+
+pub fn report(out: &mut Stdout, result: Result<Vec<u8>, Fault>) {
+    match result {
+        Ok(image) => {
+            out.write(&image);
+        }
+        Err(e) => {
+            out.write(format!("error {} {}\n", e.code, e.at).as_bytes());
+        }
+    }
+}

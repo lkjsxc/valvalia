@@ -1,0 +1,206 @@
+// Both encodings have a signed 32-bit payload. Widen before every operation.
+// The product of any two payloads fits in i64, including MIN * MIN.
+use std::ops::{Add, Div, Mul, Sub};
+
+#[derive(Clone, Copy)]
+pub struct Dot(pub i32);
+
+#[derive(Clone, Copy)]
+pub struct Factor(pub i32);
+
+#[derive(Clone, Copy)]
+pub enum Round {
+    Floor,
+    Ceil,
+    Truncate,
+    Even,
+}
+
+// Requires a positive denominator. Compare the remainder to its complement
+// to avoid doubling it. A negative tie rounds towards the even neighbour too.
+pub fn quotient(n: i64, d: i64, mode: Round) -> i64 {
+    let q = n / d;
+    let r = n % d;
+    if r == 0 {
+        return q;
+    }
+    let sign = if n < 0 { -1i64 } else { 1i64 };
+    match mode {
+        Round::Floor => {
+            if r < 0 {
+                q - 1
+            } else {
+                q
+            }
+        }
+        Round::Ceil => {
+            if r > 0 {
+                q + 1
+            } else {
+                q
+            }
+        }
+        Round::Truncate => q,
+        Round::Even => {
+            let a = r * sign;
+            if a > d - a || (a == d - a && q % 2 != 0) {
+                q + sign
+            } else {
+                q
+            }
+        }
+    }
+}
+
+pub fn narrow(n: i64) -> Option<i32> {
+    if n < -2147483648i64 || n > 2147483647i64 {
+        None
+    } else {
+        Some(n as i32)
+    }
+}
+
+fn ratio(a: i32, b: i32, unit: i64) -> Option<i32> {
+    let n = a as i64 * unit;
+    let d = b as i64;
+    if d == 0 {
+        return None;
+    }
+    if d < 0 {
+        narrow(quotient(-n, -d, Round::Even))
+    } else {
+        narrow(quotient(n, d, Round::Even))
+    }
+}
+
+impl Dot {
+    pub fn round(self, mode: Round) -> i32 {
+        quotient(self.0 as i64, 64, mode) as i32
+    }
+
+    pub fn integer(n: i32) -> Option<Dot> {
+        narrow(n as i64 * 64).map(Dot)
+    }
+}
+
+impl Add for Dot {
+    type Output = Option<Dot>;
+    fn add(self, rhs: Dot) -> Option<Dot> {
+        narrow(self.0 as i64 + rhs.0 as i64).map(Dot)
+    }
+}
+
+impl<'a> Add<&'a Dot> for Dot {
+    type Output = Option<Dot>;
+    fn add(self, rhs: &'a Dot) -> Option<Dot> {
+        self + *rhs
+    }
+}
+
+impl Sub for Dot {
+    type Output = Option<Dot>;
+    fn sub(self, rhs: Dot) -> Option<Dot> {
+        narrow(self.0 as i64 - rhs.0 as i64).map(Dot)
+    }
+}
+
+impl<'a> Sub<&'a Dot> for Dot {
+    type Output = Option<Dot>;
+    fn sub(self, rhs: &'a Dot) -> Option<Dot> {
+        self - *rhs
+    }
+}
+
+impl Mul for Dot {
+    type Output = Option<Dot>;
+    fn mul(self, rhs: Dot) -> Option<Dot> {
+        narrow(quotient(self.0 as i64 * rhs.0 as i64, 64, Round::Even)).map(Dot)
+    }
+}
+
+impl<'a> Mul<&'a Dot> for Dot {
+    type Output = Option<Dot>;
+    fn mul(self, rhs: &'a Dot) -> Option<Dot> {
+        self * *rhs
+    }
+}
+
+impl Div for Dot {
+    type Output = Option<Dot>;
+    fn div(self, rhs: Dot) -> Option<Dot> {
+        ratio(self.0, rhs.0, 64).map(Dot)
+    }
+}
+
+impl<'a> Div<&'a Dot> for Dot {
+    type Output = Option<Dot>;
+    fn div(self, rhs: &'a Dot) -> Option<Dot> {
+        self / *rhs
+    }
+}
+
+impl Factor {
+    pub fn round(self, mode: Round) -> i32 {
+        quotient(self.0 as i64, 65536, mode) as i32
+    }
+
+    pub fn integer(n: i32) -> Option<Factor> {
+        narrow(n as i64 * 65536).map(Factor)
+    }
+}
+
+impl Add for Factor {
+    type Output = Option<Factor>;
+    fn add(self, rhs: Factor) -> Option<Factor> {
+        narrow(self.0 as i64 + rhs.0 as i64).map(Factor)
+    }
+}
+
+impl<'a> Add<&'a Factor> for Factor {
+    type Output = Option<Factor>;
+    fn add(self, rhs: &'a Factor) -> Option<Factor> {
+        self + *rhs
+    }
+}
+
+impl Sub for Factor {
+    type Output = Option<Factor>;
+    fn sub(self, rhs: Factor) -> Option<Factor> {
+        narrow(self.0 as i64 - rhs.0 as i64).map(Factor)
+    }
+}
+
+impl<'a> Sub<&'a Factor> for Factor {
+    type Output = Option<Factor>;
+    fn sub(self, rhs: &'a Factor) -> Option<Factor> {
+        self - *rhs
+    }
+}
+
+impl Mul for Factor {
+    type Output = Option<Factor>;
+    fn mul(self, rhs: Factor) -> Option<Factor> {
+        narrow(quotient(self.0 as i64 * rhs.0 as i64, 65536, Round::Even)).map(Factor)
+    }
+}
+
+impl<'a> Mul<&'a Factor> for Factor {
+    type Output = Option<Factor>;
+    fn mul(self, rhs: &'a Factor) -> Option<Factor> {
+        self * *rhs
+    }
+}
+
+impl Div for Factor {
+    type Output = Option<Factor>;
+    fn div(self, rhs: Factor) -> Option<Factor> {
+        ratio(self.0, rhs.0, 65536).map(Factor)
+    }
+}
+
+impl<'a> Div<&'a Factor> for Factor {
+    type Output = Option<Factor>;
+    fn div(self, rhs: &'a Factor) -> Option<Factor> {
+        self / *rhs
+    }
+}

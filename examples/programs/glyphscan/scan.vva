@@ -1,0 +1,249 @@
+// Integrate exactly between consecutive events in a horizontal scan.
+// Edge crossings are events too, so winding transitions cannot swap order
+// inside a strip. Horizontal edges have zero signed area.
+use crate::errors::{fault, Fault};
+use crate::fraction::{int, Q};
+use crate::outline::Segment;
+
+pub trait Sink<T> {
+    type Error;
+    fn span(&mut self, row: usize, x: usize, values: &[T]) -> Result<(), Self::Error>;
+}
+
+#[derive(Clone, Copy)]
+struct Active {
+    low: i32,
+    high: i32,
+    slope: Q,
+    intercept: Q,
+    direction: i32,
+}
+
+impl Active {
+    fn x(self, y: Q) -> Q {
+        self.intercept + self.slope * y
+    }
+}
+
+fn active(s: Segment) -> Active {
+    let slope = int(s.b.x - s.a.x) / int(s.b.y - s.a.y);
+    Active {
+        low: s.a.y.min(s.b.y),
+        high: s.a.y.max(s.b.y),
+        slope,
+        intercept: int(s.a.x) - slope * int(s.a.y),
+        direction: if s.b.y > s.a.y { 1 } else { -1 },
+    }
+}
+
+fn insert(events: &mut Vec<Q>, y: Q) {
+    let mut i = events.len();
+    while i > 0 && y.less(events[i - 1]) {
+        i -= 1;
+    }
+    if i == 0 || events[i - 1].less(y) {
+        events.insert(i, y);
+    }
+}
+
+fn cuts(edges: &[Active], top: i32) -> Result<Vec<Q>, Fault> {
+    let bottom = top + 64;
+    let mut events = vec![int(top), int(bottom)];
+    for i in 0..edges.len() {
+        let a = edges[i];
+        insert(&mut events, int(a.low.max(top)));
+        insert(&mut events, int(a.high.min(bottom)));
+        for j in 0..i {
+            let b = edges[j];
+            let delta = a.slope - b.slope;
+            if delta.n == 0 {
+                continue;
+            }
+            let y = (b.intercept - a.intercept) / delta;
+            if y.d == 0 {
+                return Err(fault(10, i));
+            }
+            let lower = top.max(a.low).max(b.low);
+            let upper = bottom.min(a.high).min(b.high);
+            if int(lower).less(y) && y.less(int(upper)) {
+                insert(&mut events, y);
+            }
+        }
+    }
+    Ok(events)
+}
+
+// Mean of max(0, linear(a,b)) on the unit interval. Opposite signs
+// give a triangle with a rational base.
+fn ramp(a: Q, b: Q) -> Q {
+    if a.d == 0 || b.d == 0 {
+        return Q { n: 0, d: 0 };
+    }
+    if a.positive() {
+        if b.n >= 0 {
+            return (a + b) / int(2);
+        }
+        return a * a / (int(2) * (a - b));
+    }
+    if b.positive() {
+        return b * b / (int(2) * (b - a));
+    }
+    int(0)
+}
+
+fn right_area(left: i32, x0: Q, x1: Q, height: Q) -> Q {
+    let l = int(left);
+    let r = int(left + 64);
+    if !l.less(x0) && !l.less(x1) {
+        return int(64) * height;
+    }
+    if !x0.less(r) && !x1.less(r) {
+        return int(0);
+    }
+    let a = ramp(r - x0, r - x1);
+    let b = ramp(l - x0, l - x1);
+    (a - b) * height
+}
+
+#[derive(Clone, Copy)]
+struct Hit {
+    x: Q,
+    edge: Active,
+}
+
+fn strip(edges: &[Active], start: Q, end: Q, sums: &mut [Q]) -> Result<(), Fault> {
+    let mid = (start + end) / int(2);
+    if mid.d == 0 {
+        return Err(fault(10, 0));
+    }
+    let mut sorted: Vec<Hit> = Vec::new();
+    for &edge in edges {
+        if int(edge.low).less(mid) && mid.less(int(edge.high)) {
+            let x = edge.x(mid);
+            if x.d == 0 {
+                return Err(fault(10, 0));
+            }
+            let mut i = sorted.len();
+            while i > 0 && sorted[i - 1].x.less(x) {
+                i -= 1;
+            }
+            sorted.insert(i, Hit { x, edge });
+        }
+    }
+    let mut winding = 0;
+    for hit in sorted {
+        let before = winding;
+        winding += hit.edge.direction;
+        if before != 0 && winding != 0 {
+            continue;
+        }
+        let sign = if before == 0 { -1 } else { 1 };
+        let x0 = hit.edge.x(start);
+        let x1 = hit.edge.x(end);
+        if x0.d == 0 || x1.d == 0 {
+            return Err(fault(10, 0));
+        }
+        for col in 0..sums.len() {
+            let area = right_area(col as i32 * 64, x0, x1, end - start);
+            let next = sums[col] + int(sign) * area;
+            sums[col] = next;
+        }
+    }
+    if winding != 0 {
+        return Err(fault(11, 0));
+    }
+    Ok(())
+}
+
+// Store a line once. A half-open range of row indices refers to it.
+// The intersection of [low, high) with a row must have positive height.
+// Preflight the row limit before allocating the full index.
+struct Table {
+    edges: Vec<Active>,
+    rows: Vec<Vec<usize>>,
+}
+
+fn touched(line: Segment, height: usize) -> (usize, usize) {
+    let low = line.a.y.min(line.b.y).max(0);
+    let high = line.a.y.max(line.b.y).min(height as i32 * 64);
+    if high <= low {
+        return (0, 0);
+    }
+    ((low / 64) as usize, ((high + 63) / 64) as usize)
+}
+
+fn index(lines: &[Segment], height: usize) -> Result<Table, Fault> {
+    let mut counts = vec![0usize; height];
+    let mut count = 0usize;
+    for &line in lines {
+        let (first, last) = touched(line, height);
+        if first < last {
+            count += 1;
+        }
+        for y in first..last {
+            if counts[y] == 128 {
+                return Err(fault(12, y));
+            }
+            counts[y] += 1;
+        }
+    }
+    let mut rows: Vec<Vec<usize>> = Vec::with_capacity(height);
+    for length in counts {
+        rows.push(Vec::with_capacity(length));
+    }
+    let mut edges = Vec::with_capacity(count);
+    for &line in lines {
+        let (first, last) = touched(line, height);
+        if first == last {
+            continue;
+        }
+        let slot = edges.len();
+        edges.push(active(line));
+        for y in first..last {
+            rows[y].push(slot);
+        }
+    }
+    Ok(Table { edges, rows })
+}
+
+fn row(table: &Table, width: usize, y: usize) -> Result<Vec<u8>, Fault> {
+    let indices = &table.rows[y];
+    if indices.is_empty() {
+        return Ok(vec![0u8; width]);
+    }
+    let mut edges = Vec::with_capacity(indices.len());
+    for &slot in indices {
+        edges.push(table.edges[slot]);
+    }
+    let top = y as i32 * 64;
+    let events = cuts(&edges, top)?;
+    let mut sums = vec![int(0); width];
+    for i in 1..events.len() {
+        strip(&edges, events[i - 1], events[i], &mut sums)?;
+    }
+    let mut result = Vec::with_capacity(width);
+    for sum in sums {
+        match sum.grey() {
+            Some(value) => result.push(value),
+            None => return Err(fault(10, y)),
+        }
+    }
+    Ok(result)
+}
+
+pub fn render<S: Sink<u8, Error = Fault>>(
+    lines: &[Segment],
+    w: usize,
+    h: usize,
+    sink: &mut S,
+) -> Result<(), Fault> {
+    if w > 256 || h > 256 {
+        return Err(fault(12, w));
+    }
+    let table = index(lines, h)?;
+    for y in 0..h {
+        let pixels = row(&table, w, y)?;
+        sink.span(y, 0, &pixels)?;
+    }
+    Ok(())
+}

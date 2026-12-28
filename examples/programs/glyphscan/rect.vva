@@ -1,0 +1,70 @@
+// An axis-aligned box needs no active edge list. Recognize the contour
+// exactly, including its close command. Other shapes take the general path.
+use crate::bitmap::Bitmap;
+use crate::font::Glyph;
+
+#[derive(Clone, Copy)]
+pub struct BoxShape {
+    pub left: i32,
+    pub right: i32,
+    pub top: i32,
+    pub bottom: i32,
+}
+
+pub fn rectangle(glyph: &Glyph<'_>) -> Option<BoxShape> {
+    let b = glyph.commands;
+    if b.len() != 13 || b[0] != 0 || b[3] != 1 || b[6] != 1 || b[9] != 1 || b[12] != 3 {
+        return None;
+    }
+    let across = b[2] == b[5] && b[4] == b[7] && b[8] == b[11] && b[10] == b[1];
+    let down = b[1] == b[4] && b[5] == b[8] && b[7] == b[10] && b[11] == b[2];
+    if !across && !down {
+        return None;
+    }
+    Some(BoxShape {
+        left: b[1].min(b[7]) as i32,
+        right: b[1].max(b[7]) as i32,
+        top: b[2].min(b[8]) as i32,
+        bottom: b[2].max(b[8]) as i32,
+    })
+}
+
+fn extent(start: i32, end: i32, pixel: i32) -> i32 {
+    let lo = start.max(pixel * 64);
+    let hi = end.min(pixel * 64 + 64);
+    (hi - lo).max(0)
+}
+
+pub fn coverage(area: i32) -> u8 {
+    ((area * 255 + 2048) / 4096) as u8
+}
+
+impl BoxShape {
+    pub fn scale(self, size: i32, phase: i32) -> BoxShape {
+        let unit = size * 8;
+        BoxShape {
+            left: self.left * unit + phase,
+            right: self.right * unit + phase,
+            top: self.top * unit,
+            bottom: self.bottom * unit,
+        }
+    }
+
+    pub fn image(self) -> Bitmap {
+        let width = ((self.right + 63) / 64) as usize;
+        let height = ((self.bottom + 63) / 64) as usize;
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in 0..height {
+            let dy = extent(self.top, self.bottom, y as i32);
+            for x in 0..width {
+                let dx = extent(self.left, self.right, x as i32);
+                pixels.push(coverage(dx * dy));
+            }
+        }
+        Bitmap {
+            width,
+            height,
+            pixels,
+        }
+    }
+}

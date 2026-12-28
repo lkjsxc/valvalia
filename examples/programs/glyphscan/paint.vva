@@ -1,0 +1,99 @@
+// Grey samples are linear intensities. Opacity and coverage are each
+// 0..255. Keep the combined weight at full precision until the final divide.
+use crate::bitmap::Bitmap;
+use crate::errors::{fault, Fault};
+
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub value: u8,
+    pub opacity: u8,
+}
+
+pub fn blend(dst: u8, ink: Ink, coverage: u8) -> u8 {
+    let alpha = ink.opacity as u32 * coverage as u32;
+    let light = (65025 - alpha) * dst as u32 + alpha * ink.value as u32;
+    ((light + 32512) / 65025) as u8
+}
+
+// A band borrows consecutive full rows. All positions at the public
+// interface are page coordinates, independent of the split point.
+pub struct Band<'a> {
+    width: usize,
+    top: i32,
+    height: usize,
+    pixels: &'a mut [u8],
+}
+
+pub fn band(data: &mut [u8], width: usize, top: usize) -> Result<Band<'_>, Fault> {
+    if width == 0 || width > 4096 || data.len() % width != 0 {
+        return Err(fault(23, width));
+    }
+    let height = data.len() / width;
+    if height > 4096 || top > 4096 - height {
+        return Err(fault(23, top));
+    }
+    Ok(Band {
+        width,
+        top: top as i32,
+        height,
+        pixels: data,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct Window {
+    source: usize,
+    dest: usize,
+    length: usize,
+}
+
+fn clip(pos: i64, len: usize, bound: usize) -> Option<Window> {
+    let left = pos.max(0);
+    let right = (pos + len as i64).min(bound as i64);
+    if right <= left {
+        return None;
+    }
+    Some(Window {
+        source: (left - pos) as usize,
+        dest: left as usize,
+        length: (right - left) as usize,
+    })
+}
+
+fn span(target: &mut [u8], coverage: &[u8], ink: Ink) {
+    for x in 0..coverage.len() {
+        let a = coverage[x];
+        if a != 0 {
+            target[x] = blend(target[x], ink, a);
+        }
+    }
+}
+
+impl<'a> Band<'a> {
+    pub fn intersects(&self, y: i32, height: i32) -> bool {
+        y < self.top + self.height as i32 && y as i64 + height as i64 > self.top as i64
+    }
+
+    pub fn stamp(&mut self, image: &Bitmap, x: i32, y: i32, ink: Ink) {
+        if ink.opacity == 0 {
+            return;
+        }
+        let cols = match clip(x as i64, image.width, self.width) {
+            Some(c) => c,
+            None => return,
+        };
+        let rows = match clip(y as i64 - self.top as i64, image.height, self.height) {
+            Some(r) => r,
+            None => return,
+        };
+        for row in 0..rows.length {
+            let src = (row + rows.source) * image.width + cols.source;
+            let dst = (row + rows.dest) * self.width + cols.dest;
+            span(
+                &mut self.pixels[dst..dst + cols.length],
+                &image.pixels[src..src + cols.length],
+                ink,
+            );
+        }
+    }
+}
