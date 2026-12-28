@@ -1,3 +1,7 @@
+mod bits;
+mod passes;
+mod dominators;
+use passes::Pass;
 mod graph;
 mod execute;
 mod model;
@@ -11,6 +15,9 @@ fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     if stage < 3 { return; }
     let cfg = graph::build(f);
     graph::show(&cfg, text);
+    if stage < 4 { return; }
+    let dom = dominators::Compute {}.run(&cfg);
+    dominators::show(&dom, text);
 }
 
 fn batch(source: &str, stage: usize) -> String {

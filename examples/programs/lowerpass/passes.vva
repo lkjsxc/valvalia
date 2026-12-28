@@ -1,0 +1,4 @@
+pub trait Pass<T> {
+    type Analysis;
+    fn run(&self, input: &T) -> Self::Analysis;
+}

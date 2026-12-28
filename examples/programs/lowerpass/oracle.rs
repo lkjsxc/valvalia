@@ -128,7 +128,10 @@ fn reference(s: &str, stage: usize) -> String {
                 if stage >= 2 {
                     writeln!(out, "source {}", run(&f)).unwrap();
                     if stage >= 3 {
-                        graph(&f, &mut out);
+                        let g = graph(&f, &mut out);
+                        if stage >= 4 {
+                            dominators(&g, &mut out);
+                        }
                     }
                 }
             }
@@ -238,4 +241,35 @@ fn graph(f: &Program, out: &mut String) -> Graph {
         .unwrap();
     }
     Graph { succ, pred, order }
+}
+
+// Remove each candidate in turn. Nodes that disappear are dominated by it.
+fn dominators(g: &Graph, out: &mut String) {
+    let n = g.succ.len();
+    let dominates: Vec<Vec<bool>> = (0..n)
+        .map(|missing| {
+            let mut lost = vec![true; n];
+            let mut todo = vec![0];
+            while let Some(b) = todo.pop() {
+                if b != missing && lost[b] {
+                    lost[b] = false;
+                    todo.extend(&g.succ[b]);
+                }
+            }
+            lost
+        })
+        .collect();
+    for b in 0..n {
+        let idom = (0..n)
+            .find(|&d| {
+                d != b
+                    && dominates[d][b]
+                    && (0..n).all(|x| x == b || !dominates[x][b] || dominates[x][d])
+            })
+            .unwrap_or(0);
+        let frontier: Vec<_> = (0..n)
+            .filter(|&j| (b == j || !dominates[b][j]) && g.pred[j].iter().any(|&p| dominates[b][p]))
+            .collect();
+        writeln!(out, "dom {b} {idom} df{}", fmt_ids(&frontier)).unwrap();
+    }
 }
