@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 from reader import Claim, Reader, path
 from transport import derive, parse, pattern, require
@@ -93,25 +94,49 @@ def options():
     return parser
 
 
-def main():
-    parser = options()
-    parser.add_argument("--out", type=Path, required=True, help="new output directory")
-    parser.add_argument("sources", type=Path, nargs="+", help="fragments in source order")
-    args = parser.parse_args()
-    args.out.mkdir(parents=True)
-    data, claims = Trial(args.out, args.compiler, args.pace).expand(args.sources)
-    reader = Reader()
-    status = 0
+def approvals(files):
+    maps = {}
+    for file in files:
+        text = file.read_text(encoding="ascii")
+        via = text.partition("\n")[0]
+        require(re.fullmatch(NAME, via) and via not in maps, f"invalid or duplicate map: {file}")
+        maps[via] = text
+    return maps
+
+
+def report(reader, data, claims, maps):
+    answers = [(c, reader.audit(data, c, maps.get(c.via))) for c in claims]
+    status = max({"accepted": 0, "refused": 1, "unknown": 2}[a.verdict] for _, a in answers)
     shown = set()
-    for claim in claims:
-        answer = reader.audit(data, claim)
+    for claim, answer in answers:
+        if status and answer.verdict == "accepted":
+            continue
         if answer.mapping and claim.via not in shown:
             print(claim.via, ", ".join(f"out{path(q)} <- input{path(p)}"
                                        for q, p in answer.mapping))
             shown.add(claim.via)
         print(claim.candidate, answer.verdict, answer.detail)
-        status = max(status, {"accepted": 0, "refused": 1, "unknown": 2}[answer.verdict])
     return status
+
+
+def main():
+    parser = options()
+    parser.add_argument("--out", type=Path, required=True, help="new output directory")
+    parser.add_argument("--map", type=Path, action="append", required=True,
+                        help="approved paths, once per conversion")
+    parser.add_argument("sources", type=Path, nargs="+", help="fragments in source order")
+    args = parser.parse_args()
+    maps = approvals(args.map)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    require(not args.out.exists(), f"choose a new directory: {args.out}")
+    with tempfile.TemporaryDirectory(dir=args.out.parent) as directory:
+        stage = Path(directory) / "unit"
+        stage.mkdir()
+        data, claims = Trial(stage, args.compiler, args.pace).expand(args.sources)
+        status = report(Reader(), data, claims, maps)
+        if not status:
+            stage.rename(args.out)
+        return status
 
 
 if __name__ == "__main__":
