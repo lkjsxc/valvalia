@@ -31,6 +31,7 @@ fn main() {
             "extent" => extent(log),
             "directory" => directory(log),
             "paths" => paths(log),
+            "journal" => journal(log),
             _ => panic!("{mode}"),
         }
     }
@@ -157,5 +158,22 @@ fn paths(log: &str) {
             }
         }
         println!("node {}",names.iter().find(|(s,_)| *s == stack.join("/")).unwrap().1);
+    }
+}
+
+fn journal(log: &str) {
+    let mut image = [0u8;192];
+    let n = log.lines().count();
+    for cut in 0..=n {
+        if cut == n {
+            for line in log.lines() {
+                let (id,seed) = line.split_once(' ').unwrap();
+                let off = id.parse::<usize>().unwrap() * 64;
+                for j in 0..64 { image[off+j] = seed.parse::<u8>().unwrap() ^ j as u8; }
+            }
+        }
+        print!("cut {cut} {} ",if cut==n {n} else {0});
+        for b in image { print!("{b:02x}"); }
+        println!();
     }
 }
