@@ -1,0 +1,21 @@
+// expect: value 123
+use std::task;
+struct Worker { log: Vec<usize>, closed: bool }
+impl Drop for Worker {
+    fn drop(&mut self) { assert!(self.closed); }
+}
+fn start() -> task::Pool<Worker> {
+    let mut states = Vec::new();
+    for _ in 0..3 { states.push(Worker { log: Vec::new(), closed: false }); }
+    task::Pool::new(states).round(|i, state| state.log.push(i + 1))
+}
+fn main(threads: Threads) -> usize {
+    let empty: Vec<Worker> = Vec::new();
+    assert!(task::Pool::new(empty).shutdown().is_empty());
+    let mut result = 0;
+    for mut state in start().shutdown() {
+        result = result * 10 + state.log.pop().unwrap();
+        state.closed = true;
+    }
+    result
+}

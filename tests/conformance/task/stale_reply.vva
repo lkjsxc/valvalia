@@ -1,0 +1,10 @@
+// expect: reject E_PRIVACY 7
+use std::task;
+fn main() -> usize {
+    let pool = task::Pool::new(vec![0usize]);
+    let (pool, stale) = pool.request(|_, _, version| version);
+    let pool = pool.round(|_, state| *state += 1);
+    let value = stale.values[0];
+    pool.shutdown();
+    value
+}

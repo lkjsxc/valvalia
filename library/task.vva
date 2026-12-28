@@ -72,3 +72,103 @@ pub fn phase<I, T, F: Fn(I, &mut Sender<T>)>(inputs: Vec<I>, produce: F) -> Vec<
     }
     messages
 }
+
+/// One stable state per worker. A normal exit must return the pool or shut it down.
+pub sealed struct Pool<S> {
+    ticket: Ticket,
+    states: Vec<S>,
+    owner: u64,
+    version: usize,
+}
+
+/// Replies stay sealed until checked by their owner.
+pub sealed struct Replies<T> {
+    owner: u64,
+    version: usize,
+    values: Vec<T>,
+}
+
+impl<T> Replies<T> {
+    fn new(owner: u64, version: usize, values: Vec<T>) -> Self {
+        Self { owner, version, values }
+    }
+
+    fn checked(self, owner: u64, version: usize) -> Option<Vec<T>> {
+        if self.owner == owner && self.version == version { Some(self.values) } else { None }
+    }
+}
+
+impl<S> Pool<S> {
+    pub fn new(states: Vec<S>) -> Self {
+        // Allocate an identity on the caller, outside all parallel work.
+        let identity = crate::arena::Arena::<(), ()>::new();
+        Self { ticket: Ticket::issue(), states, owner: identity.owner(), version: 0 }
+    }
+
+    /// Visit each worker in place. Every round supersedes all preceding replies.
+    pub fn round<F: Fn(usize, &mut S)>(mut self, visit: F) -> Self {
+        self.version += 1;
+        crate::slice::par_for_each(&mut self.states, visit);
+        self
+    }
+
+    // One output slot per worker. Only the owner calls receive, after the join.
+    // Reuse the state vector's allocation when moving workers back at the end.
+    fn drive<T, F: Fn(usize, &mut S, usize) -> Option<T>, G: FnMut(usize, T)>(
+        mut self, next: F, mut receive: G, repeat: bool,
+    ) -> Self {
+        self.version += 1;
+        let version = self.version;
+        let mut slots = Vec::with_capacity(self.states.len());
+        while let Some(state) = self.states.pop() {
+            slots.push((state, true, None::<T>));
+        }
+        slots.reverse();
+        loop {
+            crate::slice::par_for_each(&mut slots, |index, slot| {
+                if slot.1 { slot.2 = next(index, &mut slot.0, version); }
+            });
+            let mut more = false;
+            for (index, slot) in slots.iter_mut().enumerate() {
+                if let Some(message) = slot.2.take() {
+                    receive(index, message);
+                    more = true;
+                } else {
+                    slot.1 = false;
+                }
+            }
+            if !repeat || !more { break; }
+        }
+        for (state, _, _) in slots { self.states.push(state); }
+        self
+    }
+
+    /// Send the same new version to every worker and collect one reply per state.
+    pub fn request<T, F: Fn(usize, &mut S, usize) -> T>(self, work: F) -> (Self, Replies<T>) {
+        let mut values = Vec::with_capacity(self.states.len());
+        let pool = self.drive(|i, state, version| Some(work(i, state, version)),
+            |_, value| values.push(value), false);
+        let replies = Replies::new(pool.owner, pool.version, values);
+        (pool, replies)
+    }
+
+    /// Pull one message per live worker, then deliver in index order before
+    /// pulling again. None retires that worker for the rest of this stream.
+    pub fn stream<T, F: Fn(usize, &mut S) -> Option<T>, G: FnMut(usize, T)>(
+        self, next: F, receive: G,
+    ) -> Self {
+        self.drive(|index, state, _| next(index, state), receive, true)
+    }
+
+    /// Only the latest round of this pool can supply values. Drop all others.
+    pub fn accept<T>(self, replies: Replies<T>) -> (Self, Option<Vec<T>>) {
+        let values = replies.checked(self.owner, self.version);
+        (self, values)
+    }
+
+    /// All calls have joined. Return the final states to the owner in index order.
+    pub fn shutdown(self) -> Vec<S> {
+        self.ticket.consume();
+        self.states
+    }
+}
