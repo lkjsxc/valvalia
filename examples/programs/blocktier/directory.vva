@@ -1,0 +1,136 @@
+use std::fmt::Write;
+use crate::tier::{Block, Fault, fault};
+
+pub struct Entry<'a> {
+    pub id: usize,
+    pub name: &'a str,
+    pub slot: usize,
+}
+
+pub struct Cursor<'a> {
+    pub page: &'a Block,
+}
+
+pub fn check_name(name: &str) -> Result<(), Fault> {
+    if name.is_empty() || name.len() > 14 || name == "." || name == ".." ||
+       name.contains('/') || name.contains('\0') {
+        return Err(fault("name", name.len()));
+    }
+    Ok(())
+}
+
+impl<'a> Cursor<'a> {
+    pub fn entry(&self, slot: usize) -> Result<Option<Entry<'a>>, Fault> {
+        if slot >= 4 { return Err(fault("slot", slot)); }
+        let pos = slot * 16;
+        let n = self.page[pos] as usize;
+        if n == 0 { return Ok(None); }
+        if n > 14 { return Err(fault("length", slot)); }
+        let name = match std::str::from_utf8(&self.page[pos+2..pos+2+n]) {
+            Ok(s) => s,
+            Err(_) => return Err(fault("utf8", slot)),
+        };
+        check_name(name)?;
+        Ok(Some(Entry { id: self.page[pos+1] as usize, name, slot }))
+    }
+
+    pub fn find(&self, name: &str) -> Result<Entry<'a>, Fault> {
+        for slot in 0..4 {
+            if let Some(e) = self.entry(slot)? {
+                if e.name == name { return Ok(e); }
+            }
+        }
+        Err(fault("missing", 0))
+    }
+
+    pub fn entries(&self) -> Result<Vec<Entry<'a>>, Fault> {
+        let mut entries = Vec::new();
+        for slot in 0..4 {
+            if let Some(e) = self.entry(slot)? { entries.push(e); }
+        }
+        Ok(entries)
+    }
+}
+
+fn fill(page: &mut Block, slot: usize, name: &str, id: usize) {
+    let pos = slot * 16;
+    for i in pos..pos+16 { page[i] = 0; }
+    page[pos] = name.len() as u8;
+    page[pos+1] = id as u8;
+    page[pos+2..pos+2+name.len()].copy_from_slice(name.as_bytes());
+}
+
+pub fn insert(page: &mut Block, name: &str, id: usize) -> Result<usize, Fault> {
+    check_name(name)?;
+    if id > 255 { return Err(fault("id", id)); }
+    let cursor = Cursor { page };
+    let mut empty = 4;
+    for slot in 0..4 {
+        match cursor.entry(slot)? {
+            Some(e) => if e.name == name { return Err(fault("exists", slot)); },
+            None => if empty == 4 { empty = slot; },
+        }
+    }
+    if empty == 4 { return Err(fault("dir-full", 4)); }
+    fill(page, empty, name, id);
+    Ok(id)
+}
+
+pub fn remove(page: &mut Block, name: &str) -> Result<usize, Fault> {
+    let entry = Cursor { page }.find(name)?;
+    let slot = entry.slot;
+    let id = entry.id;
+    fill(page, slot, "", 0);
+    Ok(id)
+}
+
+pub fn rename(page: &mut Block, from: &str, to: &str) -> Result<usize, Fault> {
+    check_name(to)?;
+    let cursor = Cursor { page };
+    let entry = cursor.find(from)?;
+    let slot = entry.slot;
+    let id = entry.id;
+    if from != to && cursor.find(to).is_ok() { return Err(fault("exists", slot)); }
+    fill(page, slot, to, id);
+    Ok(id)
+}
+
+fn listing(page: &Block, out: &mut String) -> Result<(), Fault> {
+    let cursor = Cursor { page };
+    let entries = cursor.entries()?;
+    let mut names: Vec<&str> = entries.iter().map(|e| e.name).collect();
+    for item in &entries {
+        write!(out, " {}={}", item.name, item.id).unwrap();
+    }
+    names.sort();
+    out.push_str(" |");
+    for name in names { write!(out, " {}", name).unwrap(); }
+    out.push_str("\n");
+    Ok(())
+}
+
+pub fn run(log: &str, out: &mut String) -> Result<(), Fault> {
+    let mut page = [0u8; 64];
+    for line in log.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        let result = match w.len() {
+            3 => if w[0] == "add" {
+                insert(&mut page, w[1], crate::number(w[2])?)
+            } else {
+                rename(&mut page, w[1], w[2])
+            },
+            2 => if w[0] == "remove" {
+                remove(&mut page, w[1])
+            } else {
+                Ok(Cursor { page: &page }.find(w[1])?.id)
+            },
+            _ => return Err(fault("directory", 0)),
+        };
+        match result {
+            Ok(id) => write!(out, "{}", id).unwrap(),
+            Err(e) => out.push_str(&e.what),
+        }
+        listing(&page, out)?;
+    }
+    Ok(())
+}

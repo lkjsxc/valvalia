@@ -1,0 +1,13 @@
+directory
+add zebra 3
+add ant 1
+add c 2
+lookup ant
+rename zebra b
+rename c ant
+add d 4
+add e 5
+remove ant
+add apple 6
+remove fish
+add b 3

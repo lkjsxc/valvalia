@@ -29,6 +29,7 @@ fn main() {
             "bitmap" => bitmap(log),
             "inode" => inode(log),
             "extent" => extent(log),
+            "directory" => directory(log),
             _ => panic!("{mode}"),
         }
     }
@@ -96,6 +97,43 @@ fn extent(log: &str) {
         for k in 0..12 {
             match disk.get(&k) { Some(p)=>print!(" {p}"), None=>print!(" -") }
         }
+        println!();
+    }
+}
+
+fn directory(log: &str) {
+    let mut slots = [None;4];
+    let mut ids = std::collections::BTreeMap::new();
+    for line in log.lines() {
+        let w: Vec<_> = line.split_whitespace().collect();
+        let a = w[1];
+        let old = ids.get(a).copied();
+        let pos = slots.iter().position(|v| *v == Some(a));
+        match w[0] {
+            "add" if old.is_some() => print!("exists"),
+            "add" if ids.len()==4 => print!("dir-full"),
+            "add" => {
+                *slots.iter_mut().find(|s| s.is_none()).unwrap() = Some(a);
+                ids.insert(a,w[2]);
+                print!("{}", w[2]);
+            }
+            _ if old.is_none()=>print!("missing"),
+            "rename" if ids.contains_key(w[2])=>print!("exists"),
+            op=>{
+                print!("{}",old.unwrap());
+                if op!="lookup" {
+                    ids.remove(a);
+                    slots[pos.unwrap()]=None;
+                    if op=="rename" {
+                        slots[pos.unwrap()] = Some(w[2]);
+                        ids.insert(w[2],old.unwrap());
+                    }
+                }
+            }
+        }
+        for s in slots.iter().flatten() { print!(" {s}={}",ids[s]); }
+        print!(" |");
+        for name in ids.keys() { print!(" {name}"); }
         println!();
     }
 }

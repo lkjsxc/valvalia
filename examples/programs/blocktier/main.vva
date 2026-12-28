@@ -1,3 +1,4 @@
+mod directory;
 mod extent;
 mod inode;
 mod bitmap;
@@ -62,6 +63,7 @@ fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
             "bitmap" => bitmap::run(log, out)?,
             "inode" => inode::run(log, out)?,
             "extent" => extent::run(log, out)?,
+            "directory" => directory::run(log, out)?,
             _ => return Err(fault("mode", 0)),
         }
     }
