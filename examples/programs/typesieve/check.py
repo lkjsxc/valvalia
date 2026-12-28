@@ -1,0 +1,75 @@
+"""Compare written answers, the shared Rust witness and a single valvalia engine."""
+import argparse
+import difflib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+TARGET = Path("target").resolve()
+TARGET.mkdir(exist_ok=True)
+COMPILER = os.environ["VALVALIA_COMPILER"]
+
+
+def witness(tmp):
+    # Let rustc see the same source, substituting only the capability entry.
+    for file in HERE.glob("*.vva"):
+        (tmp / file.with_suffix(".rs").name).symlink_to(file)
+    modules = (HERE / "main.vva").read_text().split("pub fn main")[0]
+    root = tmp / "model.rs"
+    root.write_text(modules + """
+fn main() {
+    let input = std::io::read_to_string(std::io::stdin()).unwrap();
+    print!("{}", driver::batch(&input));
+}
+""")
+    exe = tmp / "rust"
+    subprocess.run(["rustc", "--edition=2021", "-Awarnings", root, "-o", exe],
+                   check=True, timeout=30)
+    return [exe]
+
+
+def command(engine, main=HERE / "main.vva"):
+    return [COMPILER, "run", main, "--engine", engine, "--no-store",
+            "--grant", "input", "--grant", "out"]
+
+
+def compare(cmd, data, want, name, timeout=45):
+    start = time.monotonic()
+    result = subprocess.run(cmd, input=data.encode(), stdout=subprocess.PIPE,
+                            timeout=timeout, check=True)
+    elapsed = time.monotonic() - start
+    got = result.stdout.decode()
+    if got != want:
+        print("".join(difflib.unified_diff(want.splitlines(True),
+              got.splitlines(True), "expected", name))[:2500], file=sys.stderr)
+        raise AssertionError(name)
+    print(f"{name} {elapsed:.3f}s", flush=True)
+    return elapsed
+
+
+def check(engine, stage, tmp):
+    cases = []
+    for i in range(1, stage + 1):
+        rows = (HERE / f"{i:02d}.jsonl").read_text().splitlines()
+        assert rows
+        cases.extend(map(json.loads, rows))
+    data = "\n%%\n".join(mode + "\n" + text for mode, text, _ in cases)
+    want = "".join(answer + "\n" for _, _, answer in cases)
+    rust = witness(tmp)
+    compare(rust, data, want, "rust")
+    compare(command(engine), data, want, engine)
+    print(f"complete through {stage} {len(cases)}/{len(cases)} cases")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(dir=TARGET) as directory:
+        check(args.engine, args.through, Path(directory))

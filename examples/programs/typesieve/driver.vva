@@ -1,0 +1,20 @@
+use crate::syntax::{tree, Error};
+use crate::parser::parse;
+
+fn run(mode: &str, text: &str) -> Result<String, Error> {
+    let nodes = parse(text)?;
+    Ok(tree(&nodes, nodes.len() - 1))
+}
+
+pub fn batch(text: &str) -> String {
+    let mut out = String::new();
+    for case in text.split("\n%%\n") {
+        let Some((mode, source)) = case.split_once('\n') else { continue; };
+        match run(mode, source) {
+            Ok(value) => out.push_str(&value),
+            Err(e) => out.push_str(&format!("{}:{} {}", e.at.line, e.at.col, e.message)),
+        }
+        out.push('\n');
+    }
+    out
+}

@@ -1,0 +1,8 @@
+mod syntax;
+mod parser;
+mod driver;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    out.write(driver::batch(&text).as_bytes());
+}
