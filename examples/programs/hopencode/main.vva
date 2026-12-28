@@ -1,3 +1,4 @@
+mod word;
 mod layout;
 mod flat;
 mod roundtrip;

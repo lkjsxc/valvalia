@@ -179,7 +179,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), default=11)
+    parser.add_argument("--through", type=int, choices=range(1, 13), default=12)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -209,6 +209,9 @@ def main():
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:
+        if args.through >= 12:
+            import mistakes
+            mistakes.check(Path(directory))
         model = rust_model(Path(directory))
         engine = [os.environ["VALVALIA_COMPILER"], "run", HERE / "main.vva", "--no-store",
                   "--engine", args.engine, "--grant", "input", "--grant", "out"]

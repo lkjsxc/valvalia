@@ -158,7 +158,11 @@ fn candidate(out: &mut Vec<u8>, row: Row, ins: Ins<'_>, size: u8, near: bool) ->
     if row.code >= 256 { out.push(15); }
     out.push((row.code & 255) as u8 + (extra & 7));
     if has_rm { modrm(out, field, target); }
-    little(out, imm, count);
+    if count == 4 {
+        crate::word::field(imm as i32).write(out);
+    } else {
+        little(out, imm, count);
+    }
     true
 }
 

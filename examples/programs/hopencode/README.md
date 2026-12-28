@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 11
-python3 -B examples/programs/hopencode/check.py native --through 11
+python3 -B examples/programs/hopencode/check.py interpreter --through 12
+python3 -B examples/programs/hopencode/check.py native --through 12
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -76,3 +76,8 @@ including the delimiter and proof that no operand requires relocation. A
 symbolic reference switches back to ordinary linking. These workloads measure
 block reuse and countdown acceleration. They do not measure arbitrary distinct
 instructions or 50 million decoder calls.
+
+Stage 12 checks five invalid programs and their valid twins with both
+compilers. The width example takes the real `word.vva` definition. Static
+callers must supply an i32 field. Text operands are dynamically checked before
+the encoder narrows their bits.

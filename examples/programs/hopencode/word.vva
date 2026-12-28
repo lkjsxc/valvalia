@@ -1,0 +1,15 @@
+// The encoder validates the signed or unsigned interpretation first. Once
+// selected, a 32-bit field cannot accidentally consume a full-width integer.
+pub struct Immediate32 {
+    pub value: i32,
+}
+
+pub fn field(value: i32) -> Immediate32 {
+    Immediate32 { value }
+}
+
+impl Immediate32 {
+    pub fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.value.to_le_bytes());
+    }
+}
