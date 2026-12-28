@@ -157,6 +157,32 @@ fn solve(data: &[u8]) -> R<String> {
                 }
             }
         }
+        if data[0]>=5 {
+            for (f,o) in files.iter().enumerate(){
+                for &(s,x,k,j,add) in &o.rel{
+                    let (name,bind,_,_)=&o.sym[j];
+                    let (_,a,b)=if *bind==1{(1,f,j)}else{winners[name]};
+                    let (_,_,sec,off)=files[a].sym[b];
+                    let p=base[f][s]+x;
+                    let v=(base[a][sec]+off) as i64+add;
+                    let result=match k {
+                        0=>u16::try_from(v).ok().map(|x|x.to_le_bytes().to_vec()),
+                        1=>i16::try_from(v-p as i64).ok().map(|x|x.to_le_bytes().to_vec()),
+                        _ if (0..1<<24).contains(&v)=>{
+                            let old=u32::from_le_bytes(image[p..p+4].try_into().unwrap());
+                            let raw=(old&0xf000f000)|(v as u32&4095)|((v as u32&0xfff000)<<4);
+                            Some(raw.to_le_bytes().to_vec())
+                        }
+                        _=>None
+                    };
+                    if let Some(bytes)=result{
+                        image[p..p+bytes.len()].copy_from_slice(&bytes);
+                    }else{writeln!(out,"overflow {name} {f} {s} {x}").unwrap()}
+                }
+            }
+            if out.is_empty(){writeln!(out,"bytes {image:?}").unwrap()}
+            return Ok(out)
+        }
         for (f,o) in files.iter().enumerate(){
             for (j,(n,k,_,v)) in o.sym.iter().enumerate(){
                 if *k==1 || winners.get(n)==Some(&(*k,f,j)){

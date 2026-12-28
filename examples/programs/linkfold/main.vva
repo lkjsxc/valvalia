@@ -1,3 +1,7 @@
+mod reloc;
+mod absolute;
+mod relative;
+mod split;
 mod layout;
 mod archive;
 mod symbols;
@@ -28,7 +32,11 @@ fn request(data: &[u8], out: &mut String) -> Result<(), object::Fault> {
             symbols::report(&objects, &table, out);
             return Ok(());
         }
-        let image = layout::build(&objects, mode == 4, out)?;
+        let mut image = layout::build(&objects, mode == 4, out)?;
+        if mode == 4 { return Ok(()); }
+        if reloc::patch(&objects, &table, &mut image, out)? {
+            out.push_str(&format!("bytes {:?}\n", image.bytes));
+        }
     }
     Ok(())
 }

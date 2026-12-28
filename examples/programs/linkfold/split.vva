@@ -1,0 +1,23 @@
+use crate::reloc::{Reloc, Overflow, put16};
+
+pub struct Split {}
+
+impl Reloc<i64> for Split {
+    type Width = u32;
+    type Error = Overflow;
+
+    fn encode(&self, value: i64, place: i64) -> Result<u32, Overflow> {
+        if value < 0 || value > 16777215 { return Err(Overflow {}); }
+        Ok(value as u32)
+    }
+
+    fn write(&self, encoded: u32, bytes: &mut [u8], at: usize) {
+        // Each instruction keeps its opcode in the top four bits.
+        for i in 0..2usize {
+            let offset = at + 2 * i;
+            let opcode = (bytes[offset + 1] as u16 & 240) << 8;
+            let field = ((encoded >> (12 * i)) & 4095) as u16;
+            put16(bytes, offset, opcode | field);
+        }
+    }
+}

@@ -1,0 +1,18 @@
+use crate::reloc::{Reloc, Overflow, put16};
+
+pub struct Relative {}
+
+impl Reloc<i64> for Relative {
+    type Width = i16;
+    type Error = Overflow;
+
+    fn encode(&self, value: i64, place: i64) -> Result<i16, Overflow> {
+        let delta = value - place;
+        if delta < -32768 || delta > 32767 { return Err(Overflow {}); }
+        Ok(delta as i16)
+    }
+
+    fn write(&self, encoded: i16, bytes: &mut [u8], at: usize) {
+        put16(bytes, at, encoded as u16);
+    }
+}

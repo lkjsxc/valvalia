@@ -53,6 +53,16 @@ def layout(parts):
     return memory, bases, report
 
 
+def patch(memory, place, kind, value):
+    if kind == 2:
+        for offset in (place, place + 2):
+            memory[offset] = value % 256
+            memory[offset+1] = memory[offset+1] & 240 | value // 256 % 16
+            value //= 4096
+    else:
+        memory[place:place+2] = pack("<h", value-place) if kind else pack("<H", value)
+
+
 def cases(stage):
     sample = obj([("t", 2, b"\x00\xff")], [("x", 3, 0, 1)], [(0, 0, 1, 0, -9)])
     yield b"\1" + sample, "L 1 1 1 1\nS t 4 [0, 255]\nY x 3 0 1\nR 0 0 1 0 -9\n"
@@ -91,6 +101,19 @@ def cases(stage):
     parts = [[("z", 3, b"hi"), ("a", 0, b"1")],
              [("a", 2, b""), ("z", 1, b"xyz"), ("b", 0, b"q")]]
     yield link(4, *map(obj, parts)), layout(parts)[2]
+
+    if stage < 5:
+        return
+    parts = [[("t", 0, b"\0\0\0\0\xff\xa5\xff\xc1")], [("t", 2, b"!")]]
+    fixes = [(0, 0, 0, 0, 3), (0, 2, 1, 0, -9), (0, 4, 2, 0, 0x4321)]
+    image, base, _ = layout(parts)
+    for _, x, k, _, add in fixes:
+        patch(image, x, k, base[1, 0] + add)
+    yield link(5, obj(parts[0], [("foo", 0, 0, 0)], fixes),
+               obj(parts[1], [("foo", 3, 0, 0)])), f"bytes {list(image)}\n"
+    errors = [(0, 0, 0, 0, -1), (0, 2, 1, 0, -32768), (0, 4, 2, 0, -1)]
+    yield link(5, obj(parts[0], [("zero", 1, 0, 0)], errors)), (
+        "overflow zero 0 0 0\noverflow zero 0 0 2\noverflow zero 0 0 4\n")
 
 
 def run(argv, data):

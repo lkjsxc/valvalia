@@ -39,3 +39,9 @@ Earlier archives are closed. Request 3 prints input and member indices.
 Request 4 prints section name, file, section, start and length. Groups
 sort by ASCII name, then input order. Even empty sections align the next
 address. Padding is zero. The output payload limit is 16 MiB.
+
+Request 5 patches and prints the payload. Kind 0 stores the unsigned
+16-bit symbol address plus addend. Kind 1 subtracts the patched address
+and stores a signed 16-bit displacement. Kind 2 divides an unsigned 24-bit
+value across the low 12 bits of successive words, least significant first.
+Overflow reports name, input, section and offset.
