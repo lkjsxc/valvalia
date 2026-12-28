@@ -1,0 +1,50 @@
+state 0 A calling
+tx 0 A 1 2 4294967292 0 16 0 1 0
+rx 1 B 2 4294967292 0 16 0
+state 1 B confirming
+tx 1 B 1 3 17 4294967293 16 0 1 0
+rx 2 A 3 17 4294967293 16 0
+state 2 A open
+tx 2 A 2 4 4294967293 18 16 0 1 0
+tx 2 A 3 1 4294967293 18 16 4 4 0
+tx 2 A 4 1 1 18 16 4 1 0
+rx 3 B 4 4294967293 18 16 0
+state 3 B open
+rx 3 B 1 1 18 16 4
+held 3 B 4294967293 1+4
+tx 3 B 2 4 18 4294967293 16 0 1 6
+rx 4 A 4 18 4294967293 16 0
+state 6 A draining
+retry 6 A 4294967293 8
+tx 6 A 5 1 4294967293 18 16 4 1 0
+retry 6 A 1 8
+tx 6 A 6 1 1 18 16 4 1 0
+rx 6 B 1 4294967293 18 16 4
+deliver 6 B 4294967293 31323334
+deliver 6 B 1 35363738
+tx 6 B 3 4 18 5 16 0 1 0
+rx 7 A 4 18 5 16 0
+state 7 A fin-wait
+tx 7 A 7 6 5 18 16 0 1 0
+rx 7 B 1 4294967293 18 16 4
+ignore 7 B 4294967293
+tx 7 B 4 4 18 5 16 0 0 0
+rx 7 B 1 1 18 16 4
+ignore 7 B 1
+tx 7 B 5 4 18 5 16 0 1 0
+rx 8 A 4 18 5 16 0
+rx 8 B 6 5 18 16 0
+state 8 B passive
+tx 8 B 6 4 18 6 16 0 1 0
+state 8 B closing
+tx 8 B 7 6 18 6 16 0 1 0
+rx 9 A 4 18 4294967293 16 0
+rx 9 A 4 18 6 16 0
+state 9 A half-closed
+rx 9 A 6 18 6 16 0
+state 9 A closed
+tx 9 A 8 4 6 19 16 0 1 0
+rx 10 B 4 6 19 16 0
+state 10 B closed
+end 33 closed closed
+bytes A= B=3132333435363738

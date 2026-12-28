@@ -1,0 +1,9 @@
+struct Ring { bytes: Vec<u8>, head: usize }
+fn lend(r: &Ring) -> &[u8] { &r.bytes[r.head..] }
+fn ack(r: &mut Ring) { r.head += 1; }
+pub fn main() {
+    let mut ring = Ring { bytes: vec![42u8], head: 0 };
+    let payload = lend(&ring);
+    assert_eq!(payload[0], 42);
+    ack(&mut ring);
+}

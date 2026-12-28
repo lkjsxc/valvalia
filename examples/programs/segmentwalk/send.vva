@@ -1,0 +1,159 @@
+use crate::link::{Link, Port};
+use crate::ring::Ring;
+use crate::timer::{Timers, Estimate};
+use crate::seq::Seq;
+use crate::wire::{DATA, Fields, Fault};
+
+// One record per outstanding wire segment. Data stays in the ring.
+pub struct Record {
+    pub start: Seq,
+    pub size: usize,
+    delay: usize,
+    retried: bool,
+    pub time: usize,
+}
+
+pub struct Sender {
+    pub timers: Timers,
+    estimate: Estimate,
+    base: Seq,
+    ring: Ring,
+    outstanding: Vec<Record>,
+    // Even the oldest delayed duplicate and both control bytes must
+    // stay within one comparable half of the sequence space.
+    accepted: usize,
+    sent: usize,
+    pub credit: usize,
+    probe_due: usize,
+    mss: usize,
+}
+
+impl Sender {
+    pub fn new(base: Seq, capacity: usize, mss: usize) -> Sender {
+        Sender {
+            timers: Timers::new(),
+            estimate: Estimate::new(),
+            base,
+            ring: Ring::new(capacity),
+            outstanding: Vec::new(),
+            accepted: 0,
+            sent: 0,
+            credit: 16,
+            probe_due: 0,
+            mss,
+        }
+    }
+
+    pub fn remaining(&self) -> usize {
+        2147483645 - self.accepted
+    }
+
+    pub fn enqueue(&mut self, data: &[u8]) -> bool {
+        if data.len() > self.ring.space() || data.len() > self.remaining() {
+            return false;
+        }
+        self.accepted += data.len();
+        self.ring.write(data);
+        true
+    }
+
+    pub fn queued(&self) -> usize {
+        self.ring.len()
+    }
+
+    pub fn timeout(&self) -> usize {
+        self.estimate.timeout()
+    }
+
+    pub fn drained(&self) -> bool {
+        self.ring.len() == 0
+    }
+
+    pub fn base(&self) -> Seq {
+        self.base
+    }
+
+    pub fn next(&self) -> Seq {
+        self.base + self.sent
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = &Record> + '_ {
+        self.outstanding.iter()
+    }
+
+    pub fn acknowledge(&mut self, ack: Seq, now: usize, side: &str, log: &mut String) {
+        if !ack.covered(self.base, self.sent) || ack == self.base { return; }
+        let count = self.pending().take_while(|r| (r.start + r.size).before(ack)
+            || r.start + r.size == ack).count();
+        if count == 0 { return; }
+        let last = &self.outstanding[count - 1];
+        if last.start + last.size != ack { return; }
+        if !self.outstanding[..count].iter().any(|record| record.retried) {
+            let sample = now - last.time;
+            self.estimate.sample(sample);
+            log.push_str(&format!("rtt {} {} {} {}\n", now, side, sample, self.estimate.timeout()));
+        }
+        for _ in 0..count {
+            self.outstanding.remove(0);
+        }
+        let bytes = ack - self.base;
+        self.ring.consume(bytes);
+        self.sent -= bytes;
+        self.base = ack;
+    }
+
+    pub fn flush<L: Link<Fields, Error = Fault>>(&mut self, port: &mut Port<'_, L>,
+            ack: Seq, window: u16) -> Result<(), Fault> {
+        for ticket in self.timers.take() {
+            for record in &mut self.outstanding {
+                if record.start == ticket.start && record.time == ticket.sent {
+                    record.delay = (2 * record.delay).min(64);
+                    record.time = port.now;
+                    record.retried = true;
+                    let fields = Fields {
+                        kind: DATA,
+                        seq: record.start.0,
+                        ack: ack.0,
+                        window,
+                    };
+                    port.log.push_str(&format!("retry {} {} {} {}\n",
+                        port.now, port.side, record.start.0, record.delay));
+                    port.transmit(fields, self.ring.peek(record.start - self.base, record.size))?;
+                    self.timers.arm(record.start, port.now, record.delay);
+                }
+            }
+        }
+        if self.credit == 0 && self.sent < self.ring.len() && port.now >= self.probe_due {
+            let fields = Fields {
+                kind: crate::wire::PROBE,
+                seq: self.next().0,
+                ack: ack.0,
+                window,
+            };
+            port.transmit(fields, crate::ring::Parts { first: b"", second: b"" })?;
+            self.probe_due = port.now + 4;
+        }
+        while self.sent < self.ring.len() && self.sent < self.credit {
+            let size = self.mss.min(self.ring.len() - self.sent).min(self.credit - self.sent);
+            let start = self.next();
+            let fields = Fields {
+                kind: DATA,
+                seq: start.0,
+                ack: ack.0,
+                window,
+            };
+            port.transmit(fields, self.ring.peek(self.sent, size))?;
+            let delay = self.estimate.timeout();
+            self.timers.arm(start, port.now, delay);
+            self.outstanding.push(Record { start, size, time: port.now, delay, retried: false });
+            self.sent += size;
+        }
+        Ok(())
+    }
+}
+
+impl Record {
+    pub fn due(&self) -> usize {
+        self.time + self.delay
+    }
+}

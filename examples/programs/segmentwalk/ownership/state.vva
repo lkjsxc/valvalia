@@ -1,0 +1,12 @@
+enum State { Opening(Vec<u8>), Open }
+fn transition(old: State) -> State {
+    match old {
+        State::Opening(bytes) => { assert_eq!(bytes.len(), 1); State::Open }
+        State::Open => State::Open,
+    }
+}
+pub fn main() {
+    let state = State::Opening(vec![1u8]);
+    let next = transition(state);
+    let _last = transition(state);
+}

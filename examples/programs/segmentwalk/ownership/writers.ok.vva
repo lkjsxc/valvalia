@@ -1,0 +1,7 @@
+pub fn main() {
+    let mut packet = [0u8; 16];
+    let first = &mut packet[..];
+    first[0] = 1;
+    let second = &mut packet[..];
+    second[1] = 2;
+}

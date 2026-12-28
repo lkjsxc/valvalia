@@ -1,0 +1,48 @@
+use crate::wire;
+
+pub fn header(log: &mut String) {
+    let fields = wire::Fields { kind: wire::DATA, seq: 4294967294, ack: 42, window: 256 };
+    let mut packet = wire::encode(fields, b"ab", b"c").ok().unwrap();
+    for byte in &packet {
+        log.push_str(&format!("{} ", byte));
+    }
+    let data = wire::decode(&packet).ok().unwrap();
+    let h = data.header.fields();
+    log.push_str(&format!("| {} {} {} {} {}\n", h.kind, h.seq, h.ack, h.window, data.payload.len()));
+    for i in 0..packet.len() {
+        for bit in 0..8 {
+            packet[i] ^= 1u8 << bit;
+            if wire::decode(&packet).is_err() {
+                log.push('x');
+            } else {
+                log.push('!');
+            }
+            packet[i] ^= 1u8 << bit;
+        }
+    }
+    log.push('\n');
+}
+
+pub fn sequence(log: &mut String) {
+    for x in [0u32, 1, 4294967293, 4294967295] {
+        let a = crate::seq::Seq(x);
+        for n in [0usize, 1, 4, 65535, 2147483647, 2147483648, 2147483649] {
+            let b = a + n;
+            log.push_str(&format!("{} + {} = {} {} {} {}\n",
+                x, n, b.0, b - a, a.before(b), b.before(a)));
+        }
+    }
+}
+
+pub fn ring(log: &mut String) {
+    let mut queue = crate::ring::Ring::new(7);
+    for remove in [0usize, 3, 2, 7, 1, 4, 6] {
+        queue.consume(remove);
+        let n = queue.write(b"ABCDEF");
+        let parts = queue.peek(0, queue.len());
+        let slices = vec![parts.first, parts.second];
+        let bytes: Vec<u8> = slices.iter().flat_map(|s| s.iter().copied()).collect();
+        log.push_str(&format!("{} {} {} {}\n",
+            remove, n, parts.first.len(), std::str::from_utf8(&bytes).unwrap()));
+    }
+}

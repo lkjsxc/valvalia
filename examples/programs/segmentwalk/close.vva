@@ -1,0 +1,83 @@
+// Each direction closes independently. A remote FIN requests a passive
+// close after local writes drain. Keep the final ACK available until end.
+use crate::seq::Seq;
+
+enum Local {
+    Writing,
+    Draining,
+    Waiting(Seq, usize),
+    Finished,
+}
+
+pub struct Shutdown {
+    local: Local,
+    remote: bool,
+}
+
+impl Shutdown {
+    pub fn new() -> Shutdown {
+        Shutdown { local: Local::Writing, remote: false }
+    }
+
+    pub fn writable(&self) -> bool {
+        matches!(self.local, Local::Writing)
+    }
+
+    pub fn request(&mut self) {
+        if self.writable() {
+            self.local = Local::Draining;
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match &self.local {
+            Local::Writing => "open",
+            Local::Draining if self.remote => "passive",
+            Local::Draining => "draining",
+            Local::Waiting(_, _) if self.remote => "closing",
+            Local::Waiting(_, _) => "fin-wait",
+            Local::Finished if self.remote => "closed",
+            Local::Finished => "half-closed",
+        }
+    }
+
+    pub fn next(&self, data_end: Seq) -> Seq {
+        match &self.local {
+            Local::Waiting(_, _) | Local::Finished => data_end + 1,
+            _ => data_end,
+        }
+    }
+
+    pub fn finish_input(&mut self, start: Seq, next: &mut Seq) {
+        if self.remote || start != *next { return; }
+        *next = start + 1;
+        self.remote = true;
+        self.request();
+    }
+
+    pub fn acknowledge(&mut self, ack: Seq) {
+        if let Local::Waiting(start, _) = &self.local {
+            if ack == *start + 1 {
+                self.local = Local::Finished;
+            }
+        }
+    }
+
+    pub fn poll(&mut self, drained: bool, next: Seq, now: usize) -> bool {
+        let send = match &self.local {
+            Local::Draining => drained,
+            Local::Waiting(_, due) => now >= *due,
+            _ => false,
+        };
+        if send {
+            self.local = Local::Waiting(next, now + 4);
+        }
+        send
+    }
+
+    pub fn trace(&self, before: &str, now: usize, side: &str, log: &mut String) {
+        if before != self.name() {
+            log.push_str(&format!("state {} {} {}\n", now, side, self.name()));
+        }
+    }
+}

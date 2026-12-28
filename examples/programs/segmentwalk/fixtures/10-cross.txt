@@ -1,0 +1,68 @@
+state 0 A calling
+tx 0 A 1 2 4294967292 0 16 0 0 0
+state 0 B calling
+tx 0 B 1 2 17 0 16 0 1 6
+rx 1 A 2 17 0 16 0
+state 1 A confirming
+tx 1 A 2 3 4294967292 18 16 0 1 0
+rx 2 B 3 4294967292 18 16 0
+state 2 B open
+tx 2 B 2 4 18 4294967293 16 0 3 0
+tx 2 B 3 1 18 4294967293 16 4 1 0
+tx 2 B 4 1 22 4294967293 16 4 1 0
+tx 2 B 5 1 26 4294967293 16 2 1 0
+rx 3 A 1 18 4294967293 16 4
+state 3 A open
+deliver 3 A 18 736f7574
+tx 3 A 3 4 4294967293 22 16 0 1 0
+rx 3 A 1 22 4294967293 16 4
+deliver 3 A 22 68626f75
+tx 3 A 4 4 4294967293 26 16 0 1 0
+rx 3 A 1 26 4294967293 16 2
+deliver 3 A 26 6e64
+tx 3 A 5 4 4294967293 28 16 0 1 0
+tx 3 A 6 1 4294967293 28 16 4 1 0
+tx 3 A 7 1 1 28 16 4 1 0
+tx 3 A 8 1 5 28 16 2 1 0
+rx 4 B 4 4294967293 22 16 0
+rtt 4 B 2 6
+rx 4 B 4 4294967293 26 16 0
+rtt 4 B 2 3
+rx 4 B 4 4294967293 28 16 0
+rtt 4 B 2 3
+rx 4 B 1 4294967293 28 16 4
+deliver 4 B 4294967293 6e6f7274
+tx 4 B 6 4 28 1 16 0 1 0
+rx 4 B 1 1 28 16 4
+deliver 4 B 1 68626f75
+tx 4 B 7 4 28 5 16 0 1 0
+rx 4 B 1 5 28 16 2
+deliver 4 B 5 6e64
+tx 4 B 8 4 28 7 16 0 1 0
+rx 5 A 4 18 4294967293 16 0
+rx 5 A 4 28 1 16 0
+rtt 5 A 2 6
+rx 5 A 4 28 5 16 0
+rtt 5 A 2 3
+rx 5 A 4 28 7 16 0
+rtt 5 A 2 3
+rx 6 A 2 17 0 16 0
+tx 6 A 9 4 7 28 16 0 1 0
+rx 7 B 4 7 28 16 0
+state 18 B draining
+state 18 B fin-wait
+tx 18 B 9 6 28 7 16 0 1 0
+rx 19 A 6 28 7 16 0
+state 19 A passive
+tx 19 A 10 4 7 29 16 0 1 0
+state 19 A closing
+tx 19 A 11 6 7 29 16 0 1 0
+rx 20 B 4 7 29 16 0
+state 20 B half-closed
+rx 20 B 6 7 29 16 0
+state 20 B closed
+tx 20 B 10 4 29 8 16 0 1 0
+rx 21 A 4 29 8 16 0
+state 21 A closed
+end 30 closed closed
+bytes A=736f757468626f756e64 B=6e6f727468626f756e64

@@ -1,0 +1,82 @@
+use crate::command::{Action, Command, Side};
+use crate::error::Error;
+use crate::schedule::{Scheduler, Station};
+
+pub struct WorldPair {
+    a: Station,
+    b: Station,
+    scheduler: Scheduler,
+}
+
+fn send(station: &mut Station, bytes: &[u8]) -> Result<(), Error> {
+    if !station.peer.close.writable() { return Err(Error::Closed); }
+    if bytes.len() > station.peer.sender.remaining() { return Err(Error::Limit); }
+    if !station.peer.sender.enqueue(bytes) { return Err(Error::Full); }
+    Ok(())
+}
+
+impl WorldPair {
+    pub fn new() -> WorldPair {
+        WorldPair {
+            a: Station::new(4294967292, 17),
+            b: Station::new(17, 4294967292),
+            scheduler: Scheduler::new(),
+        }
+    }
+
+    fn change(&mut self, side: Side, action: Action<'_>, log: &mut String) -> Result<(), Error> {
+        let station = match side {
+            Side::A => &mut self.a,
+            Side::B => &mut self.b,
+        };
+        match action {
+            Action::Open => station.peer.active = true,
+            Action::Window(width) => {
+                station.peer.receiver.window = width;
+                station.peer.advertise = station.peer.state.is_open();
+            }
+            Action::Close => {
+                let phase = station.peer.close.name();
+                station.peer.close.request();
+                station.peer.close.trace(phase, self.scheduler.now, side.name(), log);
+            }
+            Action::Send(bytes) => send(station, bytes)?,
+            Action::Binary(bytes) => send(station, &bytes)?,
+            Action::Fault(rule) => station.link.rules.push(rule),
+        }
+        Ok(())
+    }
+
+    fn end(&mut self, log: &mut String) {
+        log.push_str(&format!("end {} {} {}\n",
+            self.scheduler.now, self.a.peer.name(), self.b.peer.name()));
+        let a = &self.a.peer.receiver.bytes;
+        let b = &self.b.peer.receiver.bytes;
+        if !a.is_empty() || !b.is_empty() {
+            log.push_str(&format!("bytes A={} B={}\n",
+                crate::receive::hex(a), crate::receive::hex(b)));
+        }
+        let mode = self.scheduler.mode;
+        *self = WorldPair::new();
+        self.scheduler.mode = mode;
+    }
+
+    pub fn command(&mut self, line: &str, log: &mut String) -> Result<(), Error> {
+        match crate::command::parse(line)? {
+            Command::Empty => {}
+            Command::End => self.end(log),
+            Command::Change(side, action) => self.change(side, action, log)?,
+            Command::Schedule(mode) => self.scheduler.mode = mode,
+            Command::Advance(count) => {
+                self.scheduler.ticks(count, &mut self.a, &mut self.b, log)?;
+            }
+            Command::Snapshot => {
+                let now = self.scheduler.now;
+                crate::snapshot::station(now, "A", &self.a.peer, &self.a.output, log)?;
+                crate::snapshot::station(now, "B", &self.b.peer, &self.b.output, log)?;
+            }
+            Command::Bulk(count) => crate::bulk::transfer(count, log)?,
+        }
+        Ok(())
+    }
+}

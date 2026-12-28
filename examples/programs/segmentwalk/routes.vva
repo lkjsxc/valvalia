@@ -1,0 +1,63 @@
+use crate::link::{Flight, Link, Route};
+use crate::ring::Parts;
+use crate::wire::{encode, Fields, Fault};
+
+pub struct Perfect {}
+
+impl Link<Fields> for Perfect {
+    type Error = Fault;
+    fn send(&self, index: usize, h: Fields, body: Parts<'_>) -> Result<Flight, Fault> {
+        Ok(Flight {
+            bytes: encode(h, body.first, body.second)?,
+            route: Route { delay: 1, duplicate: 0 },
+        })
+    }
+}
+
+pub struct Rule {
+    pub ordinal: usize,
+    pub route: Route,
+}
+
+pub struct Scripted {
+    pub rules: Vec<Rule>,
+}
+
+impl Link<Fields> for Scripted {
+    type Error = Fault;
+    fn send(&self, index: usize, h: Fields, body: Parts<'_>) -> Result<Flight, Fault> {
+        let mut flight = Perfect {}.send(index, h, body)?;
+        for rule in &self.rules {
+            if rule.ordinal == index {
+                flight.route = rule.route;
+            }
+        }
+        Ok(flight)
+    }
+}
+
+// Deterministic stratified loss. Each group of 50 transmissions drops
+// exactly one, chosen from its ordinal and the direction's seed.
+pub struct Lossy {
+    pub seed: usize,
+}
+
+impl Lossy {
+    pub fn drops(&self, index: usize) -> bool {
+        let ordinal = index - 1;
+        let group = ordinal / 50;
+        let position = (self.seed + group * 17 + group * group * 3) % 50;
+        ordinal % 50 == position
+    }
+}
+
+impl Link<Fields> for Lossy {
+    type Error = Fault;
+    fn send(&self, index: usize, h: Fields, body: Parts<'_>) -> Result<Flight, Fault> {
+        let mut flight = Perfect {}.send(index, h, body)?;
+        if self.drops(index) {
+            flight.route.delay = 0;
+        }
+        Ok(flight)
+    }
+}

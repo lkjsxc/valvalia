@@ -1,0 +1,127 @@
+use crate::seq::Seq;
+
+// Retransmissions preserve segment boundaries. Sorted by forward offset
+// from next, never by the raw wire value. A gap can span sequence zero.
+pub struct Saved {
+    pub start: Seq,
+    pub data: Vec<u8>,
+}
+
+impl Saved {
+    fn end(&self) -> Seq {
+        self.start + self.data.len()
+    }
+}
+
+pub struct Receiver {
+    // The next window announcement can be smaller than an earlier one.
+    // Outstanding data may have been sent under the earlier promise.
+    promised: usize,
+    pub window: u16,
+    pub verbose: bool,
+    pub next: Seq,
+    pub bytes: Vec<u8>,
+    early: Vec<Saved>,
+}
+
+impl Receiver {
+    pub fn new(first: Seq) -> Receiver {
+        Receiver {
+            promised: 0,
+            window: 16,
+            verbose: true,
+            next: first,
+            bytes: Vec::new(),
+            early: Vec::new(),
+        }
+    }
+
+    pub fn buffered(&self) -> impl Iterator<Item = &Saved> + '_ {
+        self.early.iter()
+    }
+
+    pub fn advertised(&mut self) {
+        self.promised = self.span();
+    }
+
+    fn span(&self) -> usize {
+        self.promised.max(self.window as usize)
+    }
+
+    fn advance(&mut self, end: Seq) {
+        let delivered = end - self.next;
+        self.promised = self.promised.saturating_sub(delivered);
+        self.next = end;
+    }
+
+    // Only the contiguous prefix is committed by a cumulative ACK.
+    fn boundary(&self) -> Seq {
+        let mut end = self.next;
+        for segment in &self.early {
+            if segment.start != end { break; }
+            end = segment.end();
+        }
+        end
+    }
+
+    fn save(&mut self, start: Seq, data: &[u8]) -> bool {
+        let offset = start - self.next;
+        let width = self.span();
+        if offset >= width || data.len() > width - offset { return false; }
+        let mut at = 0;
+        while at < self.early.len() {
+            let other = &self.early[at];
+            if start.before(other.start) {
+                if other.start - start < data.len() { return false; }
+                break;
+            }
+            if start - other.start < other.data.len() { return false; }
+            at += 1;
+        }
+        self.early.insert(at, Saved { start, data: data.to_vec() });
+        true
+    }
+
+    pub fn insert(&mut self, start: Seq, data: &[u8], now: usize, side: &str, log: &mut String) {
+        // Fast path: avoid a temporary owned reassembly record on
+        // the common in-order path. The wire view lives through the copy.
+        if self.early.is_empty() && start == self.next && data.len() <= self.span() {
+            if self.verbose {
+                log.push_str(&format!("deliver {} {} {} {}\n", now, side, start.0, hex(data)));
+            }
+            self.bytes.extend_from_slice(data);
+            self.advance(self.next + data.len());
+            return;
+        }
+        if !self.save(start, data) {
+            log.push_str(&format!("ignore {} {} {}\n", now, side, start.0));
+            return;
+        }
+        let end = self.boundary();
+        while !self.early.is_empty() && self.early[0].start.before(end) {
+            let segment = self.early.remove(0);
+            if self.verbose {
+                log.push_str(&format!("deliver {} {} {} {}\n", now, side, segment.start.0, hex(&segment.data)));
+            }
+            self.bytes.extend_from_slice(&segment.data);
+        }
+        self.advance(end);
+        if !self.early.is_empty() {
+            log.push_str(&format!("held {} {} {}", now, side, self.next.0));
+            for segment in &self.early {
+                log.push_str(&format!(" {}+{}", segment.start.0, segment.data.len()));
+            }
+            log.push('\n');
+        }
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    let digits = b"0123456789abcdef";
+    let mut result = String::new();
+    for b in bytes {
+        result.push(digits[(*b >> 4) as usize] as char);
+        result.push(digits[(*b & 15) as usize] as char);
+    }
+    result
+}

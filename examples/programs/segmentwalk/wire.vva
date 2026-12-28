@@ -1,0 +1,108 @@
+// Segment Walk wire version 1. Little endian fields, no alignment assumptions.
+pub const HEADER: usize = 16;
+pub const DATA: u8 = 1;
+pub const SYN: u8 = 2;
+pub const SYN_ACK: u8 = 3;
+pub const ACK: u8 = 4;
+pub const PROBE: u8 = 5;
+pub const FIN: u8 = 6;
+
+pub enum Fault {
+    Truncated,
+    Version,
+    Kind,
+    Length,
+    Checksum,
+}
+
+#[derive(Clone, Copy)]
+pub struct Fields {
+    pub kind: u8,
+    pub seq: u32,
+    pub ack: u32,
+    pub window: u16,
+}
+
+pub struct Header<'a> {
+    bytes: &'a [u8],
+}
+
+pub struct Segment<'a> {
+    pub header: Header<'a>,
+    pub payload: &'a [u8],
+}
+
+struct Writer<'a> {
+    bytes: &'a mut [u8],
+}
+
+fn sum(bytes: &[u8]) -> u16 {
+    // Each summand is at most 255 and payloads fit the dot intrinsic.
+    let ones = vec![1i8; bytes.len()];
+    std::simd::i32_dot_u8_i8(bytes, &ones) as u16
+}
+
+fn checksum(bytes: &[u8]) -> u16 {
+    sum(&bytes[..14]).wrapping_add(sum(&bytes[HEADER..]))
+}
+
+fn word(bytes: &[u8], pos: usize) -> u16 {
+    u16::from_le_bytes([bytes[pos], bytes[pos + 1]])
+}
+
+fn long(bytes: &[u8], pos: usize) -> u32 {
+    u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+}
+
+impl Header<'_> {
+    pub fn fields(&self) -> Fields {
+        Fields {
+            kind: self.bytes[1],
+            seq: long(self.bytes, 2),
+            ack: long(self.bytes, 6),
+            window: word(self.bytes, 10),
+        }
+    }
+}
+
+impl Writer<'_> {
+    fn start(&mut self, fields: Fields, size: u16) {
+        self.bytes[0] = 1;
+        self.bytes[1] = fields.kind;
+        self.bytes[2..6].copy_from_slice(&fields.seq.to_le_bytes());
+        self.bytes[6..10].copy_from_slice(&fields.ack.to_le_bytes());
+        self.bytes[10..12].copy_from_slice(&fields.window.to_le_bytes());
+        self.bytes[12..14].copy_from_slice(&size.to_le_bytes());
+    }
+
+    fn seal(&mut self, value: u16) {
+        self.bytes[14..16].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+pub fn encode(fields: Fields, first: &[u8], second: &[u8]) -> Result<Vec<u8>, Fault> {
+    if first.len() > 65535 || second.len() > 65535 - first.len() {
+        return Err(Fault::Length);
+    }
+    let size = first.len() + second.len();
+    let mut bytes = Vec::with_capacity(HEADER + size);
+    bytes.resize(HEADER, 0u8);
+    Writer { bytes: &mut bytes[..] }.start(fields, size as u16);
+    bytes.extend_from_slice(first);
+    bytes.extend_from_slice(second);
+    let value = checksum(&bytes);
+    Writer { bytes: &mut bytes[..HEADER] }.seal(value);
+    Ok(bytes)
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Segment<'_>, Fault> {
+    if bytes.len() < HEADER { return Err(Fault::Truncated); }
+    if bytes[0] != 1 { return Err(Fault::Version); }
+    if bytes[1] < DATA || bytes[1] > FIN { return Err(Fault::Kind); }
+    if word(bytes, 12) as usize != bytes.len() - HEADER { return Err(Fault::Length); }
+    if word(bytes, 14) != checksum(bytes) { return Err(Fault::Checksum); }
+    Ok(Segment {
+        header: Header { bytes: &bytes[..HEADER] },
+        payload: &bytes[HEADER..],
+    })
+}
