@@ -75,7 +75,7 @@ impl WorldPair {
         if words.is_empty() { return Ok(()); }
         let cmd = words[0];
         if cmd == "end" && words.len() == 1 {
-            log.push_str(&format!("end {} {} {}\n", self.now, self.a.peer.state.name(), self.b.peer.state.name()));
+            log.push_str(&format!("end {} {} {}\n", self.now, self.a.peer.name(), self.b.peer.name()));
             if !self.a.peer.receiver.bytes.is_empty() || !self.b.peer.receiver.bytes.is_empty() {
                 log.push_str(&format!("bytes A={} B={}\n",
                     crate::receive::hex(&self.a.peer.receiver.bytes),
@@ -100,7 +100,13 @@ impl WorldPair {
                 side.peer.receiver.window = width as u16;
                 side.peer.advertise = side.peer.state.name() == "open";
             }
+            "close" if words.len() == 2 => {
+                let phase = side.peer.close.name();
+                side.peer.close.request();
+                side.peer.close.trace(phase, self.now, words[1], log);
+            }
             "send" if words.len() == 3 => {
+                if !side.peer.close.writable() { return Err(Error::Syntax); }
                 if !side.peer.sender.enqueue(words[2].as_bytes()) { return Err(Error::Limit); }
             }
             "open" if words.len() == 2 => side.peer.active = true,

@@ -46,6 +46,10 @@ impl Sender {
         true
     }
 
+    pub fn drained(&self) -> bool {
+        self.ring.len() == 0
+    }
+
     pub fn base(&self) -> Seq {
         self.base
     }

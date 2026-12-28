@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 8
-python3 -B examples/programs/segmentwalk/check.py native --through 8
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 9
+python3 -B examples/programs/segmentwalk/check.py native --through 9
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -76,3 +76,10 @@ new data. An open receiver sends changes in an ACK. A blocked sender
 probes every four ticks, so loss of the reopening ACK is recoverable.
 An in-flight segment outside a shrunken span must wait for enough space
 for that whole segment. Fixture 08 drops the reopening update.
+
+`close A` stops accepting writes for A. Once all its bytes are acknowledged
+A sends FIN and retries every four ticks until acknowledged. The other end
+automatically drains its own queued stream and closes. A FIN consumes one
+sequence number. Closed endpoints still answer duplicate FIN until end.
+Use a new case for a new connection. Fixture 09 exercises active, passive,
+simultaneous, dropped and in-flight closes.

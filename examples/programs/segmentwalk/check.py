@@ -32,7 +32,7 @@ def inspect(output):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = parser.parse_args()
     compiler = os.environ["VALVALIA_COMPILER"]
     inputs = sorted(FIX.glob("*.sw"))

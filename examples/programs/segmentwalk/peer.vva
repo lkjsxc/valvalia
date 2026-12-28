@@ -9,6 +9,7 @@ use crate::wire::{self, Fields, Fault, SYN, SYN_ACK};
 pub struct Peer {
     local: Seq,
     remote: Seq,
+    pub close: crate::close::Shutdown,
     pub sender: Sender,
     pub receiver: Receiver,
     pub state: State,
@@ -21,6 +22,7 @@ impl Peer {
         Peer {
             local: Seq(local),
             remote: Seq(remote),
+            close: crate::close::Shutdown::new(),
             sender: Sender::new(Seq(local) + 1, 65535, 4),
             receiver: Receiver::new(Seq(remote) + 1),
             state: State::Listen,
@@ -29,11 +31,25 @@ impl Peer {
         }
     }
 
+    pub fn name(&self) -> &'static str {
+        if self.state.name() == "open" {
+            self.close.name()
+        } else {
+            self.state.name()
+        }
+    }
+
     fn control<L: Link<Fields, Error = Fault>>(&self, port: &mut Port<'_, L>, kind: u8) -> Result<(), Fault> {
         if kind == 0 { return Ok(()); }
         let fields = Fields {
             kind,
-            seq: if kind == SYN || kind == SYN_ACK { self.local.0 } else { self.sender.next().0 },
+            seq: if kind == SYN || kind == SYN_ACK {
+                self.local.0
+            } else if kind == wire::FIN {
+                self.sender.next().0
+            } else {
+                self.close.next(self.sender.next()).0
+            },
             ack: if kind == SYN { 0 } else { self.receiver.next.0 },
             window: self.receiver.window,
         };
@@ -65,7 +81,13 @@ impl Peer {
             self.update(port, before, action)?;
             if self.state.name() == "open" && h.kind != SYN && h.kind != SYN_ACK {
                 self.sender.acknowledge(Seq(h.ack), port.now, port.side, port.log);
-                if h.kind == wire::PROBE {
+                let phase = self.close.name();
+                self.close.acknowledge(Seq(h.ack));
+                if h.kind == wire::FIN {
+                    self.close.finish_input(Seq(h.seq), &mut self.receiver.next);
+                }
+                self.close.trace(phase, port.now, port.side, port.log);
+                if h.kind == wire::PROBE || h.kind == wire::FIN {
                     self.control(port, wire::ACK)?;
                 }
                 if h.kind == wire::DATA {
@@ -84,6 +106,11 @@ impl Peer {
                 self.advertise = false;
             }
             self.sender.flush(port, self.receiver.next, self.receiver.window)?;
+            let phase = self.close.name();
+            if self.close.poll(self.sender.drained(), self.sender.next(), port.now) {
+                self.close.trace(phase, port.now, port.side, port.log);
+                self.control(port, wire::FIN)?;
+            }
         }
         Ok(())
     }

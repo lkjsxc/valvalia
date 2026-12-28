@@ -90,6 +90,10 @@ struct Node {
     credit: usize,
     probe_due: usize,
     advertise: bool,
+    closing: bool,
+    remote: bool,
+    fin: Option<usize>,
+    finished: bool,
     active: bool,
     phase: usize,
     retry: usize,
@@ -129,6 +133,12 @@ impl Sim {
             [cmd,side,rest @ ..] => {
                 let node=&mut self.pair[usize::from(*side=="B")];
                 match *cmd {
+                    "close"=>{
+                        if !node.closing {
+                            node.closing=true;
+                            println!("state {} {} draining",self.time,side);
+                        }
+                    }
                     "window"=>{
                         node.window=Some(rest[0].parse().unwrap());
                         node.advertise=node.phase==3;
@@ -186,7 +196,14 @@ impl Sim {
                         node.inflight.retain(|r|r.end>ack);
                         node.base=ack;
                     }
-                    if p.kind==5 { node.send(now,i,ACK,&mut output); }
+                    let old=node.shutdown();
+                    if node.fin.is_some() && p.ack==node.cursor+2 { node.finished=true; }
+                    if p.kind==6 && p.seq==node.received.len()+1 {
+                        node.remote=true;
+                        node.closing=true;
+                    }
+                    node.transition(now,i,old);
+                    if p.kind==5 || p.kind==6 { node.send(now,i,ACK,&mut output); }
                     if p.kind==1 {
                         let wire=|n:usize| ISN[1-i].wrapping_add(n as u32+1);
                         let offset=p.seq-1;
@@ -246,6 +263,13 @@ impl Sim {
                     node.data(now,i,start,end,&mut output);
                     node.cursor=end;
                 }
+                if node.closing && !node.finished && node.base==node.queued.len() &&
+                        node.fin.map_or(true, |sent| now>=sent+4) {
+                    let old=node.shutdown();
+                    node.fin=Some(now);
+                    node.transition(now,i,old);
+                    node.send(now,i,6,&mut output);
+                }
             }
             for (at,p) in output {
                 self.events.entry(at).or_default().push((1-i,p));
@@ -265,7 +289,22 @@ impl Node {
     fn rto(&self)->usize {
         if self.mean==0 {4} else {(self.mean+self.variation*4).clamp(3,64)}
     }
+    fn transition(&self,now:usize,i:usize,old:&str) {
+        if self.shutdown()!=old { println!("state {now} {} {}",SIDE[i],self.shutdown()); }
+    }
+    fn shutdown(&self)->&'static str {
+        match (self.closing,self.remote,self.fin.is_some(),self.finished) {
+            (_,true,_,true)=>"closed",
+            (_,false,_,true)=>"half-closed",
+            (_,true,true,_)=>"closing",
+            (_,false,true,_)=>"fin-wait",
+            (_,true,_,_)=>"passive",
+            (true,_,_,_)=>"draining",
+            _=>"open",
+        }
+    }
     fn name(&self)->&str {
+        if self.phase==3 { return self.shutdown(); }
         ["listen","calling","confirming","open"][self.phase]
     }
     fn set(&mut self,now:usize,i:usize,phase:usize){
@@ -276,11 +315,11 @@ impl Node {
     }
     fn send(&mut self,now:usize,i:usize,kind:u8,output:&mut Output){
         if kind==SYN || kind==SYN_ACK { self.retry=now+4; }
-        let p=Packet { kind, seq:if kind==ACK || kind==5 { self.cursor+1 } else { 0 },ack:self.received.len()+1,win:self.width(),data:Vec::new() };
+        let p=Packet { kind, seq:if kind==6 { self.cursor+1 } else if kind==ACK || kind==5 { self.cursor+1+usize::from(self.fin.is_some()) } else { 0 },ack:self.received.len()+1+usize::from(self.remote),win:self.width(),data:Vec::new() };
         self.post(now,i,p,output);
     }
     fn data(&mut self,now:usize,i:usize,start:usize,end:usize,output:&mut Output){
-        let p=Packet {kind:1,seq:start+1,ack:self.received.len()+1,win:self.width(),data:self.queued[start..end].to_vec()};
+        let p=Packet {kind:1,seq:start+1,ack:self.received.len()+1+usize::from(self.remote),win:self.width(),data:self.queued[start..end].to_vec()};
         self.post(now,i,p,output);
     }
     fn post(&mut self,now:usize,i:usize,p:Packet,output:&mut Output){
