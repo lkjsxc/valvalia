@@ -14,6 +14,7 @@ impl Saved {
 }
 
 pub struct Receiver {
+    pub window: u16,
     pub next: Seq,
     pub bytes: Vec<u8>,
     early: Vec<Saved>,
@@ -21,7 +22,7 @@ pub struct Receiver {
 
 impl Receiver {
     pub fn new(first: Seq) -> Receiver {
-        Receiver { next: first, bytes: Vec::new(), early: Vec::new() }
+        Receiver { window: 16, next: first, bytes: Vec::new(), early: Vec::new() }
     }
 
     // Only the contiguous prefix is committed by a cumulative ACK.
@@ -36,7 +37,8 @@ impl Receiver {
 
     fn save(&mut self, start: Seq, data: &[u8]) -> bool {
         let offset = start - self.next;
-        if offset >= 16 || data.len() > 16 - offset { return false; }
+        let width = self.window as usize;
+        if offset >= width || data.len() > width - offset { return false; }
         let mut at = 0;
         while at < self.early.len() {
             let other = &self.early[at];

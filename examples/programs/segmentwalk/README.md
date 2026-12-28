@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 7
-python3 -B examples/programs/segmentwalk/check.py native --through 7
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 8
+python3 -B examples/programs/segmentwalk/check.py native --through 8
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -68,3 +68,11 @@ Run `python3 -B examples/programs/segmentwalk/mutation.py interpreter`
 and repeat with native after running check.py. In a temporary source copy
 this removes only the gap stop in the cumulative ACK calculation. The
 unchanged delivery oracle must reject AAAACCCC in place of AAAABBBBCCCC.
+
+`window B 5` sets B's advertised receive span from the cumulative ACK
+(default 16, range 0..65535). Buffered out-of-order bytes already lie
+inside the span. The sender subtracts outstanding bytes before sending
+new data. An open receiver sends changes in an ACK. A blocked sender
+probes every four ticks, so loss of the reopening ACK is recoverable.
+An in-flight segment outside a shrunken span must wait for enough space
+for that whole segment. Fixture 08 drops the reopening update.

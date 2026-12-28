@@ -94,6 +94,12 @@ impl WorldPair {
             _ => return Err(Error::Syntax),
         };
         match cmd {
+            "window" if words.len() == 3 => {
+                let width = number(words[2])?;
+                if width > 65535 { return Err(Error::Limit); }
+                side.peer.receiver.window = width as u16;
+                side.peer.advertise = side.peer.state.name() == "open";
+            }
             "send" if words.len() == 3 => {
                 if !side.peer.sender.enqueue(words[2].as_bytes()) { return Err(Error::Limit); }
             }

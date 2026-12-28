@@ -12,6 +12,7 @@ pub struct Peer {
     pub sender: Sender,
     pub receiver: Receiver,
     pub state: State,
+    pub advertise: bool,
     pub active: bool,
 }
 
@@ -23,6 +24,7 @@ impl Peer {
             sender: Sender::new(Seq(local) + 1, 65535, 4),
             receiver: Receiver::new(Seq(remote) + 1),
             state: State::Listen,
+            advertise: false,
             active: false,
         }
     }
@@ -33,7 +35,7 @@ impl Peer {
             kind,
             seq: if kind == SYN || kind == SYN_ACK { self.local.0 } else { self.sender.next().0 },
             ack: if kind == SYN { 0 } else { self.receiver.next.0 },
-            window: 16,
+            window: self.receiver.window,
         };
         port.transmit(fields, Parts { first: b"", second: b"" })
     }
@@ -54,12 +56,18 @@ impl Peer {
             let h = packet.header.fields();
             port.log.push_str(&format!("rx {} {} {} {} {} {} {}\n",
                 port.now, port.side, h.kind, h.seq, h.ack, h.window, packet.payload.len()));
+            if h.kind == SYN || h.kind == SYN_ACK || !Seq(h.ack).before(self.sender.base()) {
+                self.sender.credit = h.window as usize;
+            }
             let old = std::mem::replace(&mut self.state, State::Listen);
             let before = old.name();
             let action = old.accept(port.now, h, self.local, self.remote);
             self.update(port, before, action)?;
             if self.state.name() == "open" && h.kind != SYN && h.kind != SYN_ACK {
                 self.sender.acknowledge(Seq(h.ack), port.now, port.side, port.log);
+                if h.kind == wire::PROBE {
+                    self.control(port, wire::ACK)?;
+                }
                 if h.kind == wire::DATA {
                     self.receiver.insert(Seq(h.seq), packet.payload, port.now, port.side, port.log);
                     self.control(port, wire::ACK)?;
@@ -71,7 +79,11 @@ impl Peer {
         let action = old.alarm(port.now, self.active);
         self.update(port, before, action)?;
         if self.state.name() == "open" {
-            self.sender.flush(port, self.receiver.next, 16)?;
+            if self.advertise {
+                self.control(port, wire::ACK)?;
+                self.advertise = false;
+            }
+            self.sender.flush(port, self.receiver.next, self.receiver.window)?;
         }
         Ok(())
     }

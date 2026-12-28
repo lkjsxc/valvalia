@@ -86,6 +86,10 @@ struct Node {
     mean: usize,
     variation: usize,
     inflight: Vec<Outstanding>,
+    window: Option<usize>,
+    credit: usize,
+    probe_due: usize,
+    advertise: bool,
     active: bool,
     phase: usize,
     retry: usize,
@@ -125,6 +129,10 @@ impl Sim {
             [cmd,side,rest @ ..] => {
                 let node=&mut self.pair[usize::from(*side=="B")];
                 match *cmd {
+                    "window"=>{
+                        node.window=Some(rest[0].parse().unwrap());
+                        node.advertise=node.phase==3;
+                    }
                     "send"=>node.queued.extend(rest[0].as_bytes()),
                     "open"=>node.active=true,
                     "duplicate"=>{node.rules.insert(rest[0].parse().unwrap(),(1,rest[1].parse().unwrap()));}
@@ -146,6 +154,7 @@ impl Sim {
             let mut output=Vec::new();
             for (_,p) in due.iter().filter(|(to,_)|*to==i) {
                 println!("rx {now} {side} {}",p.fields(1-i));
+                if p.kind==SYN || p.kind==SYN_ACK || p.ack>node.base { node.credit=p.win; }
                 if p.kind==SYN {
                     if node.phase==3 {
                         node.send(now,i,ACK,&mut output);
@@ -177,10 +186,11 @@ impl Sim {
                         node.inflight.retain(|r|r.end>ack);
                         node.base=ack;
                     }
+                    if p.kind==5 { node.send(now,i,ACK,&mut output); }
                     if p.kind==1 {
                         let wire=|n:usize| ISN[1-i].wrapping_add(n as u32+1);
                         let offset=p.seq-1;
-                        if offset<node.received.len() || node.early.contains_key(&offset) {
+                        if offset+p.data.len()>node.received.len()+node.width() || offset<node.received.len() || node.early.contains_key(&offset) {
                             println!("ignore {now} {side} {}",wire(offset));
                         } else {
                             node.early.insert(offset,p.data.clone());
@@ -205,6 +215,10 @@ impl Sim {
                 node.send(now,i,if node.phase==1 { SYN } else { SYN_ACK },&mut output);
             }
             if node.phase==3 {
+                if node.advertise {
+                    node.send(now,i,ACK,&mut output);
+                    node.advertise=false;
+                }
                 let mut due=Vec::new();
                 for record in &mut node.inflight {
                     if record.time+record.interval==now {
@@ -221,9 +235,13 @@ impl Sim {
                     node.data(now,i,start,end,&mut output);
                     node.inflight.iter_mut().find(|r|r.start==start).unwrap().order=node.count;
                 }
-                while node.cursor<node.queued.len().min(node.base+16) {
+                if node.credit==0 && node.cursor<node.queued.len() && now>=node.probe_due {
+                    node.send(now,i,5,&mut output);
+                    node.probe_due=now+4;
+                }
+                while node.cursor<node.queued.len().min(node.base+node.credit) {
                     let start=node.cursor;
-                    let end=(start+4).min(node.queued.len()).min(node.base+16);
+                    let end=(start+4).min(node.queued.len()).min(node.base+node.credit);
                     node.inflight.push(Outstanding{start,end,time:now,interval:node.rto(),tries:1,order:node.count+1});
                     node.data(now,i,start,end,&mut output);
                     node.cursor=end;
@@ -243,6 +261,7 @@ struct Outstanding {
     start:usize, end:usize, time:usize, interval:usize, tries:usize, order:usize,
 }
 impl Node {
+    fn width(&self)->usize { self.window.unwrap_or(16) }
     fn rto(&self)->usize {
         if self.mean==0 {4} else {(self.mean+self.variation*4).clamp(3,64)}
     }
@@ -257,11 +276,11 @@ impl Node {
     }
     fn send(&mut self,now:usize,i:usize,kind:u8,output:&mut Output){
         if kind==SYN || kind==SYN_ACK { self.retry=now+4; }
-        let p=Packet { kind, seq:if kind==ACK { self.cursor+1 } else { 0 },ack:self.received.len()+1,win:16,data:Vec::new() };
+        let p=Packet { kind, seq:if kind==ACK || kind==5 { self.cursor+1 } else { 0 },ack:self.received.len()+1,win:self.width(),data:Vec::new() };
         self.post(now,i,p,output);
     }
     fn data(&mut self,now:usize,i:usize,start:usize,end:usize,output:&mut Output){
-        let p=Packet {kind:1,seq:start+1,ack:self.received.len()+1,win:16,data:self.queued[start..end].to_vec()};
+        let p=Packet {kind:1,seq:start+1,ack:self.received.len()+1,win:self.width(),data:self.queued[start..end].to_vec()};
         self.post(now,i,p,output);
     }
     fn post(&mut self,now:usize,i:usize,p:Packet,output:&mut Output){

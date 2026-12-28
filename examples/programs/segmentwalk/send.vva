@@ -20,6 +20,8 @@ pub struct Sender {
     ring: Ring,
     outstanding: Vec<Record>,
     sent: usize,
+    pub credit: usize,
+    probe_due: usize,
     mss: usize,
 }
 
@@ -32,6 +34,8 @@ impl Sender {
             ring: Ring::new(capacity),
             outstanding: Vec::new(),
             sent: 0,
+            credit: 16,
+            probe_due: 0,
             mss,
         }
     }
@@ -40,6 +44,10 @@ impl Sender {
         if data.len() > self.ring.space() { return false; }
         self.ring.write(data);
         true
+    }
+
+    pub fn base(&self) -> Seq {
+        self.base
     }
 
     pub fn next(&self) -> Seq {
@@ -92,8 +100,18 @@ impl Sender {
                 }
             }
         }
-        while self.sent < self.ring.len() && self.sent < 16 {
-            let size = self.mss.min(self.ring.len() - self.sent).min(16 - self.sent);
+        if self.credit == 0 && self.sent < self.ring.len() && port.now >= self.probe_due {
+            let fields = Fields {
+                kind: crate::wire::PROBE,
+                seq: self.next().0,
+                ack: ack.0,
+                window,
+            };
+            port.transmit(fields, crate::ring::Parts { first: b"", second: b"" })?;
+            self.probe_due = port.now + 4;
+        }
+        while self.sent < self.ring.len() && self.sent < self.credit {
+            let size = self.mss.min(self.ring.len() - self.sent).min(self.credit - self.sent);
             let start = self.next();
             let fields = Fields {
                 kind: DATA,
