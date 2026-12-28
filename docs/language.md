@@ -1971,7 +1971,11 @@ Definition checking solves structural constraints over lexical binding/expressio
 Assignments/returns, signatures, composite literals, fields, aliases, projections and scalar patterns check. Expected types flow inward. Equality assertions constrain both operands just as
 `==` and `!=` do, including generic arguments such as `Some(4)` compared with an
 `Option<u32>`. Unsuffixed integers default after known constraints propagate.
-Unequal byte-string branches passed to &[u8] need &b"..."[..] views. A later `insert("key".to_string())` supplies the element type of
+When an `if` expression is expected to give a slice reference, each branch
+[converts separately](../tests/conformance/value_slice/branches.vva). For example,
+a parameter of type `&[u8]` accepts [byte strings of different lengths](../tests/diagnostics/conditional_byte_slices.vva).
+If a local infers its type from two borrowed arrays, their [lengths must agree](../tests/conformance/value_slice/reject_branch_length.vva).
+A later `insert("key".to_string())` supplies the element type of
 [`BTreeSet::new()`](../tests/diagnostics/set_constructor_inference.vva).
 An empty `vec![]`, `Vec::new()` or `Vec::with_capacity(n)` also takes a
 [reference element](../tests/conformance/late_vectors/) from a later use.

@@ -1568,11 +1568,12 @@ impl Infer<'_, '_, '_> {
         if self.common_turn(from, to, span)? { return Ok(()); }
         self.unify(from, to, span)
     }
-    // A written object type lets each arm supply a different implementation.
-    // Keep concrete branches joined directly when there is no such context.
-    fn object_target(&self, expected: Option<Variable>) -> Option<Variable> {
+    // A slice accepts different array lengths, just as an object accepts
+    // different implementations. Coerce each branch to the declared type.
+    fn branch_target(&self, expected: Option<Variable>) -> Option<Variable> {
         let target = expected?;
         let interface = match self.shape(target)? {
+            Shape::Ref(_, inner) if matches!(self.shape(inner), Some(Shape::Slice(_))) => return Some(target),
             Shape::Ref(_, inner) | Shape::Box(inner) => inner,
             Shape::Nominal(owner, args) if self.shared_owner(owner) && args.len() == 1usize => args[0usize],
             _ => return None,
@@ -1581,6 +1582,22 @@ impl Infer<'_, '_, '_> {
             Some(Shape::Dyn(_) | Shape::Function(_, _, a::CallableForm::Object(_))) => Some(target),
             _ => None,
         }
+    }
+    // A call or field can supply a slice type after visiting the arguments.
+    // Keep a common result open for borrowed arrays and vectors, including
+    // a nested branch whose own coercions are still waiting on its result.
+    fn slice_branches(&self, first: Variable, second: Variable) -> bool {
+        let mut borrowed = false;
+        for value in [first, second] {
+            match self.shape(value) {
+                Some(Shape::Ref(_, inner)) if matches!(self.shape(inner), Some(Shape::Array(..) | Shape::Vec(_))) => {
+                    borrowed = true;
+                }
+                None if !self.named_open(value) && !self.coerced_by[self.definition.root(value)].is_empty() => {}
+                _ => return false,
+            }
+        }
+        borrowed
     }
     fn may_join(&self, value: Variable) -> bool {
         matches!(self.shape(value), Some(Shape::Nominal(owner, _)) if super::suspend::joins(self.source, owner))
@@ -3100,8 +3117,9 @@ impl Infer<'_, '_, '_> {
                 } else {
                     self.atom("()")
                 };
-                let target = self.object_target(expected);
-                if target.is_some() || self.may_join(first) || self.may_join(second) {
+                let target = self.branch_target(expected);
+                if target.is_some() || self.may_join(first) || self.may_join(second)
+                    || self.slice_branches(first, second) {
                     let result = target.unwrap_or_else(|| self.unknown());
                     self.coerce(first, result, span)?;
                     self.coerce(second, result, span)?;

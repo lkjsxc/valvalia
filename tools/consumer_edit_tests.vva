@@ -11,15 +11,7 @@ pub fn run(world: &mut World, executable: &File, directory: &mut Directory,
     config: &Config, report: &mut Report) -> Result<(), String> {
     let mut values: Vec<ValueRequest> = Vec::new();
     let cases = vec![
-        case("byte-branches-edit.vva", include_str!("../tests/diagnostics/conditional_byte_slices.vva"), "probe", "4\n", "conditional byte strings have different array lengths"),
         case("reborrow-edit.vva", include_str!("../tests/diagnostics/mutable_generic_reborrow.vva"), "probe", "2\n", "generic mutable argument action is moved"),
-        case("byte-branches-once.vva", r#"fn length(bytes: &[u8]) -> usize { bytes.len() }
-pub fn probe() -> usize {
-    let mut calls = 0usize;
-    let size = length(if { calls += 1usize; false } { b"true" } else { b"false" });
-    calls * 10usize + size
-}
-"#, "probe", "15\n", "conditional byte strings have different array lengths"),
     ];
     for item in cases {
         write(directory, &item.name, item.source.as_bytes())?;
@@ -87,8 +79,17 @@ pub fn probe(mut names: BTreeSet<String>) -> usize {
         report.require(rejected.status == 1 && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unsafe consumer rewrite for {name}: {}", display_bytes(&rejected.errors)));
     }
-    // A view that has ended does not keep its owner from being returned.
-    let returned: Vec<(String, String, String, String)> = vec![
+    let admitted: Vec<(String, String, String, String)> = vec![
+        // The parameter supplies the slice type. The condition is evaluated once.
+        ("byte-branches.vva".to_string(), include_str!("../tests/diagnostics/conditional_byte_slices.vva").to_string(), "probe".to_string(), "4\n".to_string()),
+        ("byte-branches-once.vva".to_string(), r#"fn length(bytes: &[u8]) -> usize { bytes.len() }
+pub fn probe() -> usize {
+    let mut calls = 0usize;
+    let size = length(if { calls += 1usize; false } { b"true" } else { b"false" });
+    calls * 10usize + size
+}
+"#.to_string(), "probe".to_string(), "15\n".to_string()),
+        // A view that has ended does not keep its owner from being returned.
         ("owner-returned.vva".to_string(), include_str!("../tests/diagnostics/subslice_owner_return.vva").to_string(), "probe".to_string(), "1\n".to_string()),
         ("owner-computed-bound.vva".to_string(), r#"fn start() -> usize { 1usize }
 struct Message { bytes: Vec<u8>, length: usize }
@@ -126,7 +127,7 @@ pub fn main(mut world: World) {
 }
 "#.to_string(), "main".to_string(), "RD\n".to_string()),
     ];
-    for (name, source, entry, expected) in returned {
+    for (name, source, entry, expected) in admitted {
         write(directory, &name, source.as_bytes())?;
         values.push(ValueRequest { name, entry, expected });
     }

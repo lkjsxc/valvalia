@@ -1,0 +1,27 @@
+// expect: value 0
+// witness: {}
+fn marker(short: bool) -> &'static [u8] {
+    if short { b"clear" } else { b"queued" }
+}
+
+fn width(bytes: &[u8]) -> usize { bytes.len() }
+
+fn check(flag: bool) -> usize {
+    let text: &[u8] = if flag { marker(true) } else { b"" };
+    if text.len() != (if flag { 5 } else { 0 }) { return 1; }
+    let numbers = vec![1u8, 2];
+    if width(if flag { &numbers } else { b"x" }) != (if flag { 2 } else { 1 }) { return 2; }
+    if width(if flag { b"x" } else if text.is_empty() { b"yz" } else { b"" })
+        != (if flag { 1 } else { 2 }) { return 3; }
+    let mut a = [2u8];
+    let mut b = [4u8, 5];
+    let slice: &mut [u8] = if flag { &mut a } else { &mut b };
+    slice[0] += 1;
+    if a[0] != (if flag { 3 } else { 2 }) || b[0] != (if flag { 4 } else { 5 }) { return 4; }
+    0
+}
+
+pub fn probe() -> usize {
+    if marker(false).len() != 6 { return 5; }
+    check(true) + 10 * check(false)
+}

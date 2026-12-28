@@ -1,7 +1,7 @@
 //! Conservative source edits for diagnostics reported after type/ownership analysis.
-use crate::ast::{self as a, Expr, Pattern, Stmt, Type};
+use crate::ast::{self as a, Expr, Pattern, Type};
 use crate::diagnostic::{Diagnostic, Edit};
-use super::borrow_edits::{encloses, function_at, primary, qualified};
+use super::borrow_edits::{encloses, function_at, primary};
 
 fn named_path(program: &a::Program, expression: usize, name: &str) -> bool {
     matches!(&program.exprs[expression].kind, Expr::Path(path) if path.name == name && path.args.is_empty())
@@ -19,69 +19,6 @@ fn unique_binding(program: &a::Program, function: usize, name: &str, expected: u
         }
     }
     count == expected
-}
-
-fn byte_slice(program: &a::Program, ty: usize, names: &crate::resolve::Resolver<'_>) -> bool {
-    let Type::Ref { mutable: false, inner, .. } = program.types[ty].kind else { return false; };
-    let Type::Slice(element) = program.types[inner].kind else { return false; };
-    let node = &program.types[element];
-    let Type::Path(path) = &node.kind else { return false; };
-    if !path.args.is_empty() || names.type_name(node.scope, &path.name, node.span).ok() != Some("u8".to_string()) { return false; }
-    for item in &program.structs { if qualified(&item.module, &item.name) == "u8" { return false; } }
-    for item in &program.enums { if qualified(&item.module, &item.name) == "u8" { return false; } }
-    for item in &program.aliases { if qualified(&item.module, &item.name) == "u8" { return false; } }
-    true
-}
-
-fn slice_argument(program: &a::Program, expression: usize, names: &crate::resolve::Resolver<'_>) -> bool {
-    for node in &program.exprs {
-        let Expr::Call { callee, args } = &node.kind else { continue; };
-        let Expr::Path(path) = &program.exprs[*callee].kind else { continue; };
-        let callee_node = &program.exprs[*callee];
-        if !path.name.contains("::") {
-            let Some(owner) = function_at(program, node.span) else { continue; };
-            if !unique_binding(program, owner, &path.name, 0usize) { continue; }
-            let mut shadowed = false;
-            for parameter in &program.functions[owner].params {
-                if parameter.name == path.name { shadowed = true; }
-            }
-            if shadowed { continue; }
-        }
-        let Ok(callee) = names.value_path(callee_node.scope, path, callee_node.span) else { continue; };
-        for (index, argument) in args.iter().enumerate() {
-            if *argument != expression { continue; }
-            for (function_id, function) in program.functions.iter().enumerate() {
-                let mut method = false;
-                for implementation in &program.impls { if implementation.methods.contains(&function_id) { method = true; } }
-                for declaration in &program.traits { if declaration.methods.contains(&function_id) { method = true; } }
-                if method { continue; }
-                if qualified(&function.module, &function.name) != callee.name
-                    || !function.generics.is_empty() || index >= function.params.len() { continue; }
-                if byte_slice(program, function.params[index].ty, names) { return true; }
-            }
-        }
-    }
-    false
-}
-
-fn branch_slices(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
-    let names = crate::resolve::Resolver::new(program).ok()?;
-    for (id, node) in program.exprs.iter().enumerate() {
-        let Expr::If { then_block, otherwise: Some(other), .. } = node.kind else { continue; };
-        let Some(left) = program.blocks[then_block].tail else { continue; };
-        let Expr::Block(other) = program.exprs[other].kind else { continue; };
-        let Some(right) = program.blocks[other].tail else { continue; };
-        let (Expr::Bytes(a), Expr::Bytes(b)) = (&program.exprs[left].kind, &program.exprs[right].kind) else { continue; };
-        if a.len() == b.len() || !primary(problem, node.span) || !slice_argument(program, id, &names) { continue; }
-        let mut edits = Vec::new();
-        for expression in vec![left, right] {
-            let span = program.exprs[expression].span;
-            edits.push(Edit { start: span.start, end: span.start, replacement: "(&".to_string() });
-            edits.push(Edit { start: span.end, end: span.end, replacement: "[..])".to_string() });
-        }
-        return Some(("conditional byte strings have different array lengths; a slice parameter needs both branches converted to &[u8]; help: write &b\"...\"[..] in each branch (docs/language.md, Inference, generics and traits)".to_string(), edits));
-    }
-    None
 }
 
 fn repeated_reborrow(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
@@ -126,18 +63,12 @@ fn repeated_reborrow(program: &a::Program, problem: &Diagnostic) -> Option<(Stri
     None
 }
 
-fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
-    if problem.code == "E_TYPE" { return branch_slices(program, problem); }
-    if problem.code == "E_MOVE" { return repeated_reborrow(program, problem); }
-    None
-}
-
 pub(super) fn complete(program: &a::Program, problems: &mut [Diagnostic]) {
     let mut index = 0usize;
     while index < problems.len() {
         let problem = &mut problems[index];
-        if problem.edits.is_empty() {
-            if let Some((message, edits)) = advice(program, problem) {
+        if problem.code == "E_MOVE" && problem.edits.is_empty() {
+            if let Some((message, edits)) = repeated_reborrow(program, problem) {
                 problem.message = format!("{}; {message}", problem.message);
                 problem.edits = edits;
             }

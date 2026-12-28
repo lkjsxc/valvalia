@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 5
+// witness: {"rustCode":"E0308"}
+fn width(bytes: &[u8]) -> usize { bytes.len() }
+pub fn probe() -> usize {
+    let bytes = if true { b"yes" } else { b"no" };
+    width(bytes)
+}
