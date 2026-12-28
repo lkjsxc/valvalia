@@ -83,3 +83,21 @@ stack, 256 return addresses and a 100,000 instruction limit.
 The mutation check copies the sources under target and changes the relative
 base to the section start. For the first call the operand is at 3, the
 function at 8 and the invalid sentinel at 11. Only an error at 11 counts.
+
+Request 11 retains all sections and emits the indexed binary alone followed
+by newline, dot and newline. The timed batch links 400 objects with 100
+global definitions and 300 relocations each. Each symbol anchors two
+relative operands and one split field. The harness compares every byte
+against Python and an optimized Rust build. It subtracts an empty invocation
+to estimate interpreter startup. Native uses a separately built executable.
+Timing includes input and output and is sensitive to other host work.
+
+    python3 -B examples/programs/linkfold/check.py native --through 11
+    python3 -B examples/programs/linkfold/check.py interpreter --through 11
+
+For per-phase nanoseconds the separate profile.vva entry takes an additional
+clock grant. Only this entry needs time authority. Its reply contains timings
+and the same binary image, verified independently. Choose 1–400 objects.
+
+    python3 -B examples/programs/linkfold/check.py interpreter --profile 1
+    python3 -B examples/programs/linkfold/check.py native --profile 400

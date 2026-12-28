@@ -23,3 +23,15 @@ pub fn frame<'a>(bytes: &'a [u8], at: &mut usize) -> Result<&'a [u8], Short> {
     let hi = word(bytes, at)?;
     take(bytes, at, lo + hi * 65536)
 }
+
+// Freeze one owned allocation per input. Retained name views then borrow
+// only that file, and files remain independently readable by workers.
+pub fn files(data: &[u8], start: usize) -> Result<Vec<Vec<u8>>, Short> {
+    let mut at = start;
+    let mut arena = Vec::new();
+    while at < data.len() {
+        let part = frame(data, &mut at)?;
+        arena.push(part.to_vec());
+    }
+    Ok(arena)
+}

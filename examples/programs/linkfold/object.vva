@@ -84,13 +84,26 @@ pub fn decode<'a>(data: &'a [u8]) -> Result<Object<'a>, Fault> {
         }
         symbols.push(Symbol { name: label, bind, section, value });
     }
-    let mut fixes = Vec::new();
+    let mut fixes = Vec::with_capacity(nr.min((data.len() - pos) / 8));
     for _ in 0..nr {
-        let section = byte(data, &mut pos)? as usize;
-        let at = word(data, &mut pos)?;
-        let kind = byte(data, &mut pos)?;
-        let symbol = word(data, &mut pos)?;
-        let raw = word(data, &mut pos)? as i64;
+        // Read a full record at once. Keep the field start in short-input
+        // diagnostics, including when the missing byte is the high byte.
+        let left = data.len() - pos;
+        if left < 8 {
+            let field = match left {
+                2 => 1usize,
+                5 => 4usize,
+                7 => 6usize,
+                _ => left,
+            };
+            return Err(Fault { kind: "short", at: pos + field });
+        }
+        let section = data[pos] as usize;
+        let at = data[pos + 1] as usize + 256 * data[pos + 2] as usize;
+        let kind = data[pos + 3];
+        let symbol = data[pos + 4] as usize + 256 * data[pos + 5] as usize;
+        let raw = data[pos + 6] as i64 + 256 * data[pos + 7] as i64;
+        pos += 8;
         let add = if raw < 32768 { raw } else { raw - 65536 };
         if kind > 2 { return Err(Fault { kind: "kind", at: pos - 5 }); }
         let width = if kind == 2 { 4usize } else { 2usize };

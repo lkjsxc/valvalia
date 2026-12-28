@@ -8,27 +8,44 @@ pub struct Id {
 }
 
 pub struct Table<'a> {
+    pub duplicates: bool,
     pub defs: HashMap<&'a str, Id>,
 }
 
 pub fn resolve<'a>(objects: &[Object<'a>]) -> Table<'a> {
-    let mut defs: HashMap<&str, Id> = HashMap::new();
+    let mut count = 0usize;
+    for obj in objects { count += obj.symbols.len(); }
+    let mut defs: HashMap<&str, Id> = HashMap::with_capacity(count);
+    let mut duplicates = false;
     for (file, obj) in objects.iter().enumerate() {
         for (slot, sym) in obj.symbols.iter().enumerate() {
             if sym.bind < 2 { continue; }
             if let Some(old) = defs.get(sym.name) {
                 let prior = &objects[old.file].symbols[old.slot];
+                if sym.bind == 3 && prior.bind == 3 { duplicates = true; }
                 if !replaces(sym, prior) { continue; }
             }
             defs.insert(sym.name, Id { file, slot });
         }
     }
-    Table { defs }
+    Table { defs, duplicates }
 }
 
 pub fn target(table: &Table, sym: &Symbol, file: usize, slot: usize) -> Option<Id> {
-    if sym.bind == 1 { return Some(Id { file, slot }); }
+    if sym.bind == 1 || (sym.bind == 3 && !table.duplicates) { return Some(Id { file, slot }); }
     table.defs.get(sym.name).copied()
+}
+
+// Most successful links need no formatted listing. Only unresolved
+// references and competing strong definitions can make the report fail.
+pub fn valid(objects: &[Object], table: &Table) -> bool {
+    if table.duplicates { return false; }
+    for obj in objects {
+        for sym in &obj.symbols {
+            if sym.bind == 0 && !table.defs.contains_key(sym.name) { return false; }
+        }
+    }
+    true
 }
 
 // Report in declaration order. A local key never participates in global lookup.

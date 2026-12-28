@@ -28,18 +28,22 @@ pub fn encode(objects: &[Object], marks: &Marks, table: &Table,
         return Err(Fault { kind: "entry", at: 0 });
     };
     let entry = address(memory, objects, *start);
-    let mut exports = Vec::new();
+    let mut exports = Vec::with_capacity(table.defs.len());
+    let mut ordered = true;
+    let mut previous = "";
     for (file, obj) in objects.iter().enumerate() {
         for (slot, sym) in obj.symbols.iter().enumerate() {
             if sym.bind < 2 { continue; }
             if sym.bind != 4 && !marks[file][sym.section] { continue; }
-            let winner = table.defs.get(sym.name).unwrap();
+            let Some(winner) = crate::symbols::target(table, sym, file, slot) else { continue };
             if winner.file == file && winner.slot == slot {
-                exports.push((sym.name, address(memory, objects, *winner)));
+                if sym.name < previous { ordered = false; }
+                previous = sym.name;
+                exports.push((sym.name, address(memory, objects, winner)));
             }
         }
     }
-    exports.sort();
+    if !ordered { exports.sort(); }
     let mut data = vec![76u8, 70, 1];
     put(&mut data, entry);
     put(&mut data, memory.bytes.len());
@@ -54,7 +58,7 @@ pub fn encode(objects: &[Object], marks: &Marks, table: &Table,
 }
 
 // Only the bytes cross the boundary between linker and loader.
-pub fn read<'a>(data: &'a [u8]) -> Result<Loaded<'a>, Fault> {
+pub fn read<'a>(data: &'a [u8], keep_index: bool) -> Result<Loaded<'a>, Fault> {
     let mut pos = 0usize;
     if take(data, &mut pos, 3)? != b"LF\x01" {
         return Err(Fault { kind: "header", at: 0 });
@@ -83,7 +87,7 @@ pub fn read<'a>(data: &'a [u8]) -> Result<Loaded<'a>, Fault> {
             return Err(Fault { kind: "address", at: pos - 4 });
         }
         if label == "_start" && value == entry { found = true; }
-        exports.push((label, value));
+        if keep_index { exports.push((label, value)); }
     }
     if !found { return Err(Fault { kind: "index", at: 11 }); }
     let payload = take(data, &mut pos, length)?;

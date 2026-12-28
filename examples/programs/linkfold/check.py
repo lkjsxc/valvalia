@@ -3,6 +3,7 @@ import argparse
 from itertools import permutations
 import os
 import shutil
+from time import perf_counter
 from pathlib import Path
 from struct import pack
 import subprocess
@@ -198,6 +199,14 @@ def cases(stage):
     yield from programs()
 
 
+    if stage < 11:
+        return
+    unsorted = obj([("t", 0, b"\0\1\2")],
+                   [("z", 3, 0, 2), ("_start", 3, 0, 0), ("a", 3, 0, 1)])
+    yield link(9, unsorted), packed_image(
+        b"\0\1\2", {"_start": 0, "z": 2, "a": 1}, "map t 0 0 0 3\n")
+
+
 def run(argv, data):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
                           timeout=45, check=True).stdout
@@ -228,6 +237,62 @@ def mutation(command):
         print("section base" if wrong else "patch place", got.splitlines()[0].decode())
 
 
+def workload(count):
+    files, exports = [], {}
+    memory = bytearray()
+    for f in range(count):
+        symbols, fixes = [], []
+        for i in range(100):
+            label = f"s{f:03d}_{i:02d}" if i or f else "_start"
+            exports[label] = len(memory)
+            symbols.append((label, 3, 0, 8*i))
+            p = len(memory)
+            memory += bytes(8)
+            for x, k, add in [(0, 1, 0), (2, 1, -3), (4, 2, 1)]:
+                fixes.append((0, 8*i+x, k, i, add))
+                patch(memory, p+x, k, p+add)
+        files.append(obj([("t", 0, bytes(800))], symbols, fixes))
+    binary = packed_image(memory, exports, "")[0:-1].encode("latin1")
+    return frame(link(11, *files)), binary[binary.index(b"LF\1"):] + b"\n.\n"
+
+
+def timed(argv, data, expected):
+    start = perf_counter()
+    result = subprocess.run(argv, input=data, stdout=subprocess.PIPE,
+                            check=True, timeout=10800)
+    elapsed = perf_counter()-start
+    if result.stdout != expected:
+        raise SystemExit(f"speed answer differs, got {len(result.stdout)} bytes")
+    return elapsed
+
+
+def benchmark(command, engine, model, count=400):
+    data, expected = workload(count)
+    if engine == "native":
+        native = WORK / "program"
+        run([COMPILER, "build", command[2], "--grant", "input",
+             "--grant", "out", "-o", native], b"")
+        command = [native]
+    rust = timed([model], data, expected)
+    empty = timed(command, b"", b"")
+    full = timed(command, data, expected)
+    print(f"{count} objects {len(expected)} bytes Rust {rust:.4f}s {engine} "
+          f"empty {empty:.4f}s full {full:.4f}s delta {full-empty:.4f}s "
+          f"ratio {(full-empty)/rust:.2f}", flush=True)
+
+
+def profile(engine, count):
+    data, expected = workload(count)
+    command = [COMPILER, "run", HERE / "profile.vva", "--engine", engine,
+               "--grant", "input", "--grant", "out", "--grant", "clock"]
+    raw = subprocess.run(command, input=data, stdout=subprocess.PIPE,
+                         check=True, timeout=10800).stdout
+    times, _, image = raw.partition(b"\n")
+    if image != expected[:-3]:
+        raise SystemExit(f"profile failed {times!r}")
+    print(f"{engine} {count} objects in ns", times.decode(), flush=True)
+
+
 def check(engine, stage):
     examples = list(cases(stage))
     data = b"".join(frame(b) for b, _ in examples)
@@ -235,7 +300,7 @@ def check(engine, stage):
     (WORK / "requests").write_bytes(data)
     (WORK / "expected").write_bytes(expected)
     model = WORK / "model"
-    run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model], b"")
+    run(["rustc", "-O", "--edition=2021", HERE / "model.rs", "-o", model], b"")
     command = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
                "--grant", "input", "--grant", "out"]
     for label, argv in [("Rust", [model]), (engine, command)]:
@@ -247,12 +312,19 @@ def check(engine, stage):
             raise SystemExit(f"{label} case {i} got {a[i:i+1]!r} expected {b[i:i+1]!r}")
     if stage >= 10:
         mutation(command)
+    if stage >= 11:
+        benchmark(command, engine, model)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--through", type=int, choices=range(1, 12))
+    action.add_argument("--profile", type=int, choices=range(1, 401), metavar="OBJECTS")
     args = parser.parse_args()
-    check(args.engine, args.through)
+    if args.profile:
+        profile(args.engine, args.profile)
+    else:
+        check(args.engine, args.through)
