@@ -253,6 +253,48 @@ fn diff(store: &Store, a: &str, b: &str) {
     println!("loaded {}", loaded.len());
 }
 
+// Compute shortest distance directly on the edit graph, keeping the whole
+// cost matrix. Diagonals are legal only for equal lines.
+fn lines(a: &[u8], b: &[u8]) {
+    let split = |c: &u8| *c == 10;
+    let x: Vec<_> = a.split_inclusive(split).collect();
+    let y: Vec<_> = b.split_inclusive(split).collect();
+    let (n, m) = (x.len(), y.len());
+    let mut d = vec![vec![0; m + 1]; n + 1];
+    for i in (0..=n).rev() {
+        for j in (0..=m).rev() {
+            d[i][j] = if i == n {
+                m - j
+            } else if j == m {
+                n - i
+            } else if x[i] == y[j] {
+                d[i + 1][j + 1]
+            } else {
+                1 + d[i + 1][j].min(d[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut result = Vec::<u8>::new();
+    while i < n || j < m {
+        if i < n && j < m && x[i] == y[j] {
+            result.extend(x[i]);
+            println!("={}", hex(x[i]));
+            i += 1;
+            j += 1;
+        } else if i < n && d[i][j] == d[i + 1][j] + 1 {
+            println!("-{}", hex(x[i]));
+            i += 1;
+        } else {
+            result.extend(y[j]);
+            println!("+{}", hex(y[j]));
+            j += 1;
+        }
+    }
+    assert_eq!(result, b);
+    println!("edits {} {}", d[0][0], hex(&result));
+}
+
 fn main() {
     let mut paths = Paths::new();
     let mut head = String::from("main");
@@ -279,7 +321,7 @@ fn main() {
                 println!("loose {key}");
             }
         } else if let Some(args) = line.strip_prefix("add ") {
-            let (path, value) = args.split_once(' ').unwrap();
+            let (path, value) = args.split_once(' ').unwrap_or((args, ""));
             let id = save(&mut store, b'B', &unhex(value));
             paths.insert(path.to_owned(), id.clone());
             println!("add {path} {id}");
@@ -345,6 +387,9 @@ fn main() {
         } else if let Some(args) = line.strip_prefix("diff ") {
             let (a, b) = args.split_once(' ').unwrap();
             diff(&store, &refs[a], &refs[b]);
+        } else if let Some(args) = line.strip_prefix("lines ") {
+            let (a, b) = args.split_once(' ').unwrap();
+            lines(&store[&paths[a]][5..], &store[&paths[b]][5..]);
         } else {
             panic!("unexpected command {line}");
         }

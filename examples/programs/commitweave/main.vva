@@ -1,3 +1,4 @@
+mod lines;
 mod diff;
 mod history;
 mod refs;
@@ -72,7 +73,7 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: 
         return Ok(output);
     }
     if let Some(rest) = line.strip_prefix("add ") {
-        let (path, bytes) = rest.split_once(' ').ok_or(error::bad("add", 0))?;
+        let (path, bytes) = rest.split_once(' ').unwrap_or((rest, ""));
         tree::check_path(path)?;
         let raw = object::blob(&codec::unhex(bytes)?);
         let id = cache.write(store, raw)?;
@@ -114,6 +115,9 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: 
     }
     if let Some(args) = line.strip_prefix("diff ") {
         return diff::trees(args, store, cache, refs);
+    }
+    if let Some(args) = line.strip_prefix("lines ") {
+        return lines::compare(work, cache, args);
     }
     Err(error::bad("command", 0))
 }

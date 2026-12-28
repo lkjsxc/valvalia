@@ -10,6 +10,34 @@ def frame(tag, body):
     return tag + len(body).to_bytes(4, "big") + body
 
 
+def line_script(old, new):
+    from functools import lru_cache
+    import re
+
+    def split(data):
+        return re.findall(rb"[^\n]*\n|[^\n]+$", data)
+
+    x, y = split(old), split(new)
+
+    @lru_cache(None)
+    def solve(i, j):
+        if i == len(x):
+            return [("+", b) for b in y[j:]]
+        if j == len(y):
+            return [("-", b) for b in x[i:]]
+        if x[i] == y[j]:
+            return [("=", x[i])] + solve(i + 1, j + 1)
+        delete = [("-", x[i])] + solve(i + 1, j)
+        insert = [("+", y[j])] + solve(i, j + 1)
+        return min(delete, insert, key=lambda ops: sum(k != "=" for k, _ in ops))
+
+    script = solve(0, 0)
+    assert b"".join(b for k, b in script if k != "+") == old
+    assert b"".join(b for k, b in script if k != "-") == new
+    edits = sum(k != "=" for k, _ in script)
+    return "".join(k + b.hex() + "\n" for k, b in script) + f"edits {edits} {new.hex()}\n"
+
+
 class Model:
     def __init__(self, store):
         self.store = store
@@ -109,7 +137,7 @@ class Model:
     def command(self, line):
         cmd, _, args = line.partition(" ")
         if cmd == "add":
-            path, data = args.split(" ", 1)
+            path, _, data = args.partition(" ")
             key = self.put(b"B", bytes.fromhex(data))
             self.paths[path] = key
             return f"add {path} {key}\n"
@@ -155,6 +183,8 @@ class Model:
             return self.history(args)
         if cmd == "diff":
             return self.diff(*args.split())
+        if cmd == "lines":
+            return line_script(*(self.store[self.paths[p]][5:] for p in args.split()))
         raise ValueError(line)
 
     def fixture(self, path):

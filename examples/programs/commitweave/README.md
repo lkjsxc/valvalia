@@ -100,3 +100,17 @@ fresh cache. Commit lookup uses the existing arena. Blobs are compared by
 name. Equal tree names stop descent before either side is opened. The Rust
 check walks both complete snapshots and counts unique tree names at paths
 where the two directory maps disagree.
+
+## Line edits
+
+`lines OLD_PATH NEW_PATH` reads two files in the work tree. Use `add PATH`
+without data for a zero-byte file. Split on LF and keep the terminator,
+leaving other bytes untouched. Each step prints `=`, `-` or `+` and the
+hexadecimal bytes of one line. The final `edits` line gives the number of
+insertions and deletions and the reconstructed blob in hex.
+
+A longest common subsequence gives a shortest script with unit insertion
+and deletion costs. Equal lines take priority, then deletion wins a tie.
+Two rows of lengths and a byte of traceback per pair of lines bound the
+table. More than 4,194,304 pairs returns `line-grid` before allocation.
+The applier checks context and source exhaustion without using the target.

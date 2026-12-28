@@ -1,0 +1,12 @@
+add old 610a620a610a630a
+add new 620a610a620a640a
+add binary 00ff0a0a610d0a62
+add final 00ff0a0a610a620a
+add zero
+lines old new
+lines new old
+lines old old
+lines binary final
+lines zero binary
+lines final zero
+lines zero zero

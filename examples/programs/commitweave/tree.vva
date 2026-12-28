@@ -182,3 +182,18 @@ pub fn listing(work: &Work) -> String {
     }
     output
 }
+
+// Resolve a file from the working snapshot without copying its contents.
+pub fn contents<'a>(work: &Work, cache: &'a Arena, path: &str) -> Result<&'a [u8], Fault> {
+    for leaf in &work.leaves {
+        if leaf.path == path {
+            if leaf.id.is_empty() { return Err(bad("directory", 0)); }
+            let slot = cache.find(&leaf.id)?;
+            return match object::decode(&cache.items[slot].raw)? {
+                Object::Blob(data) => Ok(data),
+                _ => Err(bad("blob", slot)),
+            };
+        }
+    }
+    Err(bad("absent", 0))
+}
