@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// What `replace` returns has the type of its operands, whose number is still open.
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait First { fn pick(self) -> usize; }
+impl<T: Number> First for T { fn pick(self) -> usize { 1 } }
+trait Second { fn pick(&self) -> usize; }
+impl<T> Second for T { fn pick(&self) -> usize { 2 } }
+pub fn main() -> usize { std::mem::replace(&mut 4, 5).pick() }

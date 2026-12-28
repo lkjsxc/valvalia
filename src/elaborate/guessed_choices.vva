@@ -1,0 +1,640 @@
+//! The check of a chosen method against the types that a literal could have had.
+//! Rust looks a method up while a literal in the receiver is still open: a method
+//! of an earlier receiver form is left only if no type of the literal has it. Here
+//! the choice is made with the final types. So once it is made, each method in an
+//! earlier form, or tied with it, that fails for the default type of a literal is
+//! asked again with every other type, all its bounds at once. If one fits, the
+//! choice would be a guess, and the call is refused. The same holds if the bounds
+//! of a method that is not taken gave the literal its type. A type that a later
+//! statement gives is not looked at here: the choice counts it.
+use super::{Builder, Result, a, err, ir, methods};
+use super::definition_types::{DefinitionTypes, OpenReceiver};
+use super::generic_check::BuiltinMethod;
+use super::primitive_methods::{Receiver, candidates};
+use super::reference_methods::{Supplied, builtin_form, implemented_trait, supplied};
+use crate::generics::TraitIdentity;
+use std::collections::BTreeMap;
+
+/// How many numbers of one receiver are tried in every combination.
+const TRIED: usize = 3usize;
+
+/// The method that a call takes: whose it is, its receiver form and its supplier.
+struct Chosen {
+    owner: usize, form: Receiver, implementation: Option<usize>, provider: Option<TraitIdentity>, inherent: bool,
+    /// Whether it belongs to what the owner dereferences to, as `first` of a Vec.
+    view: bool,
+}
+
+/// A method that the default types exclude, and the receiver type that it takes.
+struct Excluded { position: usize, implementation: usize, method: usize }
+
+/// How many types a number without one may take.
+pub(super) fn number_kinds(float: bool) -> usize { if float { 2usize } else { 12usize } }
+
+/// The type of this index among them. The default is the first.
+pub(super) fn number_kind(float: bool, index: usize) -> &'static str {
+    if float { return if index == 0usize { "f64" } else { "f32" }; }
+    match index {
+        0usize => "i32", 1usize => "u8", 2usize => "i8", 3usize => "u16", 4usize => "i16", 5usize => "u32",
+        6usize => "u64", 7usize => "i64", 8usize => "usize", 9usize => "isize", 10usize => "u128", _ => "i128",
+    }
+}
+
+impl Builder<'_, '_> {
+    /// An instance repeats the choice that its definition has made and checked.
+    fn choice_open(&self, expression: a::ExprId) -> bool {
+        let Some(source) = self.source_function else { return false; };
+        match self.compiler.definition_types.get(&source) {
+            Some(definition) => definition.guessed(expression)
+                && (self.compiler.contracts.is_some() || !self.compiler.method_selections.contains_key(&expression)),
+            None => false,
+        }
+    }
+
+    pub(super) fn confirm_source(&mut self, expression: a::ExprId, owner: usize, method: usize, span: a::Span) -> Result<()> {
+        if !self.choice_open(expression) { return Ok(()); }
+        let a::FunctionOwner::Implementation(implementation) = self.compiler.source.function_owner(a::FunctionId { index: method })
+            else { return Ok(()); };
+        self.confirm_implementation(expression, owner, implementation.index, method, span)
+    }
+
+    pub(super) fn confirm_witness(&mut self, expression: a::ExprId, owner: usize, identity: &TraitIdentity, name: &str,
+        span: a::Span) -> Result<()> {
+        if !self.choice_open(expression) { return Ok(()); }
+        if let Some(witness) = self.compiler.implementation_witness(owner, identity) {
+            if let Some(method) = crate::generics::implementation_method(self.compiler.source, witness.implementation, name) {
+                return self.confirm_implementation(expression, owner, witness.implementation, method, span);
+            }
+        }
+        self.confirm_builtin(expression, owner, name, span)
+    }
+
+    fn confirm_implementation(&mut self, expression: a::ExprId, owner: usize, implementation: usize, method: usize,
+        span: a::Span) -> Result<()> {
+        let mut substitutions = BTreeMap::new();
+        substitutions.insert("Self".to_string(), owner);
+        let Some(form) = self.receiver_form(method, owner, &substitutions) else { return Ok(()); };
+        let name = self.compiler.source.functions[method].name.clone();
+        let inherent = methods::own_member(self.compiler.source, implementation, &name);
+        let provider = implemented_trait(self.compiler.source, implementation);
+        let view = methods::view_member(self.compiler.source, implementation, &name);
+        self.confirm_choice(expression, &name, Chosen { owner, form, implementation: Some(implementation), provider, inherent, view }, span)
+    }
+
+    /// Whether the equations of this implementation are those of a method that the call
+    /// does not take. The library writes one method for a Vec and for its slice.
+    fn left_behind(&self, implementation: usize, chosen: &Chosen) -> bool {
+        let Some(taken) = chosen.implementation else { return true; };
+        let source = self.compiler.source;
+        implementation != taken && !(source.impls[implementation].module.starts_with("$std") && source.impls[taken].module.starts_with("$std")
+            && implemented_trait(source, implementation) == chosen.provider)
+    }
+
+    /// The same for a method that the compiler supplies.
+    pub(super) fn confirm_builtin(&mut self, expression: a::ExprId, owner: usize, name: &str, span: a::Span) -> Result<()> {
+        if !self.choice_open(expression) { return Ok(()); }
+        let chosen = match BuiltinMethod::named(name) {
+            Some(method) => Chosen { owner, form: builtin_form(method), implementation: None,
+                provider: Some(TraitIdentity::Builtin(method.required().to_string())), inherent: false, view: false },
+            None => {
+                let kind = if self.compiler.applications.contains_key(&owner) { methods::Receiver::Other }
+                    else { methods::receiver(&self.compiler.types[owner].kind) };
+                let given = supplied(kind, name);
+                let form = match given { Supplied::Inherent(form) => form, _ => Receiver::Shared };
+                Chosen { owner, form, implementation: None, provider: None, inherent: true, view: given == Supplied::View }
+            }
+        };
+        self.confirm_choice(expression, name, chosen, span)
+    }
+
+    fn confirm_choice(&mut self, expression: a::ExprId, name: &str, chosen: Chosen, span: a::Span) -> Result<()> {
+        let Some(source) = self.source_function else { return Ok(()); };
+        // The definition types the receiver while the compiler resolves its parts.
+        let Some(definition) = self.compiler.definition_types.remove(&source) else { return Ok(()); };
+        let checked = self.check_choice(&definition, expression, name, &chosen, span);
+        self.compiler.definition_types.insert(source, definition);
+        checked
+    }
+
+    fn check_choice(&mut self, definition: &DefinitionTypes, expression: a::ExprId, name: &str, chosen: &Chosen,
+        span: a::Span) -> Result<()> {
+        if definition.literal_sources_of(expression).iter().any(|index| self.left_behind(*index, chosen)) {
+            return Err(err(span, "E_TRAIT", &format!(
+                "cannot choose a method {name}: the bounds of another one, which does not apply, gave a number its type; help: write the type of the number, as in 4u16")));
+        }
+        let Some(mut open) = definition.open_receiver(expression) else { return Ok(()); };
+        if open.derived && self.members_by_number() { open.fixed = true; }
+        let mut kinds: Vec<Vec<usize>> = Vec::new();
+        let mut types = Vec::new();
+        for (_, literal) in &open.literals {
+            let kind = self.number_types(literal.float);
+            types.push(kind[0usize]);
+            kinds.push(kind);
+        }
+        let Some(steps) = self.typed_steps(definition, &open, &types, span) else { return Ok(()); };
+        let taken = match chosen.form {
+            Receiver::Shared => self.compiler.reference(chosen.owner, false),
+            Receiver::Mutable => self.compiler.reference(chosen.owner, true),
+            _ => chosen.owner,
+        };
+        let mut last = steps.iter().position(|step: &usize| *step == taken).unwrap_or(steps.len());
+        if chosen.view {
+            // The method belongs to the next type on the way.
+            let owner = steps.iter().position(|step: &usize| *step == chosen.owner).unwrap_or(steps.len());
+            last = owner + 3usize + match chosen.form { Receiver::Shared => 1usize, Receiver::Mutable => 2usize, _ => 0usize };
+        }
+        // Rust knows no method of a number itself while its type is open: there a trait's
+        // method is taken in whatever form it has.
+        let own = chosen.implementation.is_none_or(|index| self.compiler.source.impls[index].module.starts_with("$std"))
+            && self.own_number(chosen.owner, name) && self.open_step(definition, &open, &types, &kinds, chosen.owner, &steps, span);
+        if own { last = steps.len(); }
+        let mut excluded = Vec::new();
+        let mut named = Vec::new();
+        for position in 0..steps.len() {
+            if position > last { break; }
+            // The two references to a type have the candidates of the type.
+            if position % 3usize == 0usize { named = self.named_candidates(steps[position], name); }
+            for index in 0..named.len() {
+                let implementation = named[index];
+                if position == last && !self.contends(implementation, chosen, name) { continue; }
+                let Some(method) = crate::generics::implementation_method(self.compiler.source, implementation, name) else { continue; };
+                if definition.ruled_out(expression, implementation, position) { continue; }
+                if !open.projected && !self.possible(implementation, method, steps[position]) { continue; }
+                let candidate = Excluded { position, implementation, method };
+                if !self.applies(&candidate, steps[position], span) { excluded.push(candidate); continue; }
+                if own && !self.compiler.source.impls[implementation].module.starts_with("$std") {
+                    let call = self.path_call(implementation, name);
+                    return Err(err(span, "E_TRAIT", &format!(
+                        "cannot choose a method {name}: a number without a type has only those of traits; help: write {call}, or the type of the number")));
+                }
+            }
+        }
+        for candidate in &excluded {
+            let written = !self.compiler.source.impls[candidate.implementation].module.starts_with("$std");
+            let header = self.header(candidate, steps[candidate.position], span);
+            if open.fixed && written && header.is_some() {
+                if self.item_apart(candidate, &header, span) { continue; }
+                return Err(self.undecided(name, "the type of the receiver depends on a number without a type", span));
+            }
+            // Only a number that a bound or the header asks about can make a difference.
+            let mut asked = Vec::new();
+            for index in 0..types.len() {
+                let mut varied = types.clone();
+                varied[index] = kinds[index][1usize];
+                let Some(steps) = self.typed_steps(definition, &open, &varied, span) else { asked.push(index); continue; };
+                if candidate.position >= steps.len() { continue; }
+                let other = self.header(candidate, steps[candidate.position], span);
+                if self.asks(candidate.implementation, &header, &other) { asked.push(index); }
+            }
+            if asked.len() > TRIED {
+                if written && (header.is_some() || self.header_after_one(definition, &open, candidate, &types, &kinds, span)) {
+                    return Err(self.undecided(name, &format!("gave up after {TRIED} numbers without a type in the receiver"), span));
+                }
+                continue;
+            }
+            let mut fitting: Vec<Vec<usize>> = Vec::new();
+            let mut turn = vec![0usize; asked.len()];
+            while next_turn(&mut turn, &asked, &kinds) {
+                let mut varied = types.clone();
+                for index in 0..asked.len() { varied[asked[index]] = kinds[asked[index]][turn[index]]; }
+                let Some(steps) = self.typed_steps(definition, &open, &varied, span) else { continue; };
+                if candidate.position >= steps.len() || !self.applies(candidate, steps[candidate.position], span) { continue; }
+                fitting.push(varied);
+                // Of several numbers the first fitting types are named, of one all.
+                if asked.len() > 1usize { break; }
+            }
+            if fitting.is_empty() { continue; }
+            if open.derived { return Err(self.undecided(name, "the type of the receiver depends on a number without a type", span)); }
+            // A number that has this method itself needs the trait's name as well.
+            if self.own_number(steps[candidate.position / 3usize * 3usize], name) {
+                let call = self.path_call(candidate.implementation, name);
+                return Err(err(span, "E_TRAIT", &format!(
+                    "cannot choose a method {name}: a number without a type has only those of traits; help: write {call} with the type of the number, as in {}", if open.literals[0usize].1.float { "1.5f32" } else { "4u16" })));
+            }
+            let mut help = String::new();
+            for varied in &fitting {
+                if !help.is_empty() { help.push_str(" or "); }
+                help.push_str(&self.written_numbers(&open, varied, &types));
+            }
+            return Err(err(span, "E_TRAIT", &format!(
+                "cannot choose a method {name}: the default type of a number rules out an earlier one, which another type would have; help: write {help}")));
+        }
+        Ok(())
+    }
+
+    /// Whether another type for one number, or one type for all, makes the header fit.
+    fn header_after_one(&mut self, definition: &DefinitionTypes, open: &OpenReceiver, candidate: &Excluded, types: &[usize],
+        kinds: &[Vec<usize>], span: a::Span) -> bool {
+        for changed in 0..types.len() + 1usize {
+            for kind in 1..kinds[0usize].len() {
+                let mut varied = types.to_vec();
+                for index in 0..varied.len() {
+                    if (index == changed || changed == types.len()) && kind < kinds[index].len() { varied[index] = kinds[index][kind]; }
+                }
+                let Some(steps) = self.typed_steps(definition, open, &varied, span) else { continue; };
+                if candidate.position < steps.len() && self.header(candidate, steps[candidate.position], span).is_some() { return true; }
+            }
+        }
+        false
+    }
+
+    /// Whether a number of this type has a method of this name itself.
+    fn own_number(&self, ty: usize, name: &str) -> bool {
+        matches!(self.compiler.types[ty].kind, ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64)
+            && self.compiler.primitive_name(ty).is_some_and(|primitive| super::primitive_methods::method(primitive, name).is_some())
+    }
+
+    /// Whether the type at the place of this one is an open number itself.
+    fn open_step(&mut self, definition: &DefinitionTypes, open: &OpenReceiver, types: &[usize], kinds: &[Vec<usize>], owner: usize,
+        steps: &[usize], span: a::Span) -> bool {
+        let Some(position) = steps.iter().position(|step: &usize| *step == owner) else { return false; };
+        for index in 0..types.len() {
+            let mut varied = types.to_vec();
+            varied[index] = kinds[index][1usize];
+            let Some(other) = self.typed_steps(definition, open, &varied, span) else { continue; };
+            if position < other.len() && other[position] == varied[index] { return true; }
+        }
+        false
+    }
+
+    /// The call of this method by the name of its trait.
+    fn path_call(&self, implementation: usize, name: &str) -> String {
+        let source = self.compiler.source;
+        if let Some(ty) = source.impls[implementation].trait_ty {
+            if let a::Type::Path(path) = &source.types[ty].kind { return format!("{}::{name}(..)", path.name); }
+        }
+        format!("Trait::{name}(..)")
+    }
+
+    /// Whether a bound with an associated type, as `Iterator<Item = f64>`, fails for
+    /// every type of the numbers: they change no whole number into another type.
+    fn item_apart(&mut self, candidate: &Excluded, header: &Option<BTreeMap<String, usize>>, span: a::Span) -> bool {
+        let Some(substitutions) = header else { return false; };
+        if self.members_by_number() { return false; }
+        let source = self.compiler.source;
+        for parameter in &source.impls[candidate.implementation].generics {
+            let Some(receiver) = substitutions.get(&parameter.name).copied() else { continue; };
+            for bound in &parameter.bounds {
+                let a::Type::Path(path) = &source.types[*bound].kind else { continue; };
+                let Some(declaration) = path.declaration else { continue; };
+                let a::Item::Trait(owner) = source.declarations[declaration].item else { continue; };
+                if source.declarations[declaration].name == "$std::iter::Iterator" && self.shared_foreign(receiver) { return true; }
+                if !path.args.is_empty() { continue; }
+                for binding in &path.bindings {
+                    let Ok(wanted) = self.compiler.resolve(binding.value, substitutions) else { continue; };
+                    let Ok(given) = self.compiler.associated_type_for_trait(receiver, owner, &binding.name, span) else { continue; };
+                    if self.apart(given, wanted) { return true; }
+                }
+            }
+        }
+        // The same for a bound on a member, as `I::Item: Shape`. What the enclosing item
+        // states about a parameter is not among the implementations.
+        let mut environment = substitutions.clone();
+        if self.compiler.prepare_parameter_associated(&source.impls[candidate.implementation].generics, &mut environment).is_err() { return false; }
+        for predicate in &source.impls[candidate.implementation].predicates {
+            let Ok(given) = self.compiler.resolve(predicate.target, &environment) else { continue; };
+            let alternatives = match self.compiler.primitive_name(given) {
+                Some("i32") => self.number_types(false),
+                Some("f64") => self.number_types(true),
+                Some(_) => vec![given],
+                None => Vec::new(),
+            };
+            let plain = !self.compiler.depends_on_rigid(given);
+            for bound in &predicate.bounds {
+                let Some(owner) = self.program_trait(*bound) else { continue; };
+                if plain && !self.may_meet(given, owner, 0usize) { return true; }
+                if !alternatives.is_empty() && alternatives.iter().all(|ty| self.compiler.check_where_bound(*ty, *bound, &environment, span).is_err()) { return true; }
+            }
+        }
+        false
+    }
+
+    /// The trait of a bound, if the program declares it and gives it no arguments here.
+    fn program_trait(&self, bound: a::TypeId) -> Option<usize> {
+        let source = self.compiler.source;
+        let a::Type::Path(path) = &source.types[bound].kind else { return None; };
+        let owner = self.trait_of(bound)?;
+        if !path.args.is_empty() || super::library_file(source, source.traits[owner].span.file) { None } else { Some(owner) }
+    }
+
+    fn trait_of(&self, bound: a::TypeId) -> Option<usize> {
+        let source = self.compiler.source;
+        let a::Type::Path(path) = &source.types[bound].kind else { return None; };
+        match source.declarations[path.declaration?].item { a::Item::Trait(owner) => Some(owner), _ => None }
+    }
+
+    /// Whether an implementation of this trait may be for this type, whatever its numbers are.
+    fn may_meet(&self, ty: usize, owner: usize, depth: usize) -> bool {
+        let source = self.compiler.source;
+        for index in 0..source.impls.len() {
+            let implementation = &source.impls[index];
+            let Some(written) = implementation.trait_ty else { continue; };
+            if self.trait_of(written) != Some(owner) || !self.alike(index, implementation.target, ty) { continue; }
+            // One for every type asks the same of its bounds.
+            let mut fails = false;
+            if let Some(parameter) = crate::generics::blanket_parameter(source, implementation) {
+                for bound in &implementation.generics[parameter].bounds {
+                    let Some(next) = self.program_trait(*bound) else { continue; };
+                    fails |= depth < 8usize && !self.may_meet(ty, next, depth + 1usize);
+                }
+            }
+            if !fails { return true; }
+        }
+        false
+    }
+
+    /// A shared reference to a type that the program does not declare. It is no iterator:
+    /// the program cannot make it one. It can for `&dyn Shape`.
+    fn shared_foreign(&self, ty: usize) -> bool {
+        let ir::TypeKind::Ref { inner, mutable: false } = self.compiler.types[ty].kind else { return false; };
+        match self.compiler.applications.get(&inner) {
+            Some((name, _)) => name.starts_with("$std"),
+            None => self.compiler.opaque_recipe(inner).is_some()
+                || !matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) && !self.compiler.depends_on_rigid(inner),
+        }
+    }
+
+    /// Whether these types differ also if another type of an untyped number replaces
+    /// each default in the first.
+    fn apart(&self, given: usize, wanted: usize) -> bool {
+        if given == wanted { return false; }
+        let number = |kind: &ir::TypeKind| matches!(kind, ir::TypeKind::Int { .. });
+        let float = |kind: &ir::TypeKind| matches!(kind, ir::TypeKind::F32 | ir::TypeKind::F64);
+        let first = &self.compiler.types[given].kind;
+        let second = &self.compiler.types[wanted].kind;
+        match (first, second) {
+            (ir::TypeKind::Ref { inner, .. }, ir::TypeKind::Ref { inner: other, .. }) | (ir::TypeKind::Vec { inner }, ir::TypeKind::Vec { inner: other }) =>
+                self.apart(*inner, *other),
+            _ => number(first) && float(second) || float(first) && number(second)
+                || number(first) && number(second) && self.compiler.primitive_name(given) != Some("i32")
+                || (number(first) || float(first)) && matches!(second, ir::TypeKind::Bool | ir::TypeKind::Ref { .. } | ir::TypeKind::Vec { .. }),
+        }
+    }
+
+    /// Whether the program gives a trait's associated type by the type of a number, so
+    /// that another type of a literal can change any type that depends on it.
+    fn members_by_number(&self) -> bool {
+        let source = self.compiler.source;
+        for implementation in &source.impls {
+            if implementation.associated.is_empty() || implementation.module.starts_with("$std") { continue; }
+            if !implementation.predicates.is_empty() || implementation.generics.iter().any(|parameter| !parameter.bounds.is_empty()) { return true; }
+            let mut pending = vec![implementation.target];
+            if let Some(bound) = implementation.trait_ty { pending.push(bound); }
+            while let Some(ty) = pending.pop() {
+                match &source.types[ty].kind {
+                    a::Type::Path(path) => {
+                        if path.declaration.is_none() && (super::primitive_methods::integer(&path.name) || matches!(path.name.as_str(), "f32" | "f64")) { return true; }
+                        pending.extend_from_slice(&path.args);
+                    }
+                    a::Type::Ref { inner, .. } | a::Type::Array { inner, .. } | a::Type::Slice(inner) => pending.push(*inner),
+                    a::Type::Tuple(parts) => pending.extend_from_slice(parts),
+                    _ => return true,
+                }
+            }
+        }
+        false
+    }
+
+    fn undecided(&self, name: &str, reason: &str, span: a::Span) -> a::Diagnostic {
+        err(span, "E_TRAIT", &format!("cannot choose a method {name}: {reason}; help: write the types of the numbers, as in 4u16"))
+    }
+
+    /// Whether the implementation asks anything of a parameter that differs between
+    /// these two matches of its header, or fits only one of the types.
+    fn asks(&self, implementation: usize, first: &Option<BTreeMap<String, usize>>, second: &Option<BTreeMap<String, usize>>) -> bool {
+        let (Some(first), Some(second)) = (first, second) else { return first.is_some() != second.is_some() || first.is_none(); };
+        let implementation = &self.compiler.source.impls[implementation];
+        for parameter in &implementation.generics {
+            if first.get(&parameter.name) != second.get(&parameter.name)
+                && (!parameter.bounds.is_empty() || !implementation.predicates.is_empty()) { return true; }
+        }
+        false
+    }
+
+    /// The types of a number without a type, its default first.
+    fn number_types(&self, float: bool) -> Vec<usize> {
+        let mut types = Vec::new();
+        for index in 0..number_kinds(float) {
+            if let Some(ty) = self.compiler.type_names.get(&number_kind(float, index).to_string()) { types.push(*ty); }
+        }
+        types
+    }
+
+    /// The receiver types that method lookup tries, in its order: each type on the
+    /// way of dereferences, then a shared and an exclusive reference to it.
+    fn typed_steps(&mut self, definition: &DefinitionTypes, open: &OpenReceiver, types: &[usize], span: a::Span) -> Option<Vec<usize>> {
+        let substitutions = self.sub.clone();
+        let mut current = definition.typed_receiver(open, types, self.compiler, &substitutions, span)?;
+        let mut steps = Vec::new();
+        loop {
+            steps.push(current);
+            let shared = self.compiler.reference(current, false);
+            steps.push(shared);
+            // There is no exclusive view of text or of a callable here.
+            let lent = !matches!(self.compiler.types[current].kind, ir::TypeKind::Str | ir::TypeKind::Function { .. });
+            steps.push(if lent { self.compiler.reference(current, true) } else { shared });
+            let next = match self.compiler.types[current].kind {
+                ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. } =>
+                    Some(self.compiler.intern(String::new(), ir::TypeKind::Slice { inner, mutable: false })),
+                _ => match self.compiler.pointee(current) {
+                    Some(next) => Some(next),
+                    None => self.compiler.called_target(current, span).ok().flatten(),
+                },
+            };
+            let Some(next) = next else { return Some(steps); };
+            if steps.len() > 3usize * super::deref_methods::LIMIT || steps.contains(&next) { return Some(steps); }
+            current = next;
+        }
+    }
+
+    /// The implementations with a method of this name that may take this type or a
+    /// reference to it. A number can turn into another one, so its own type does not
+    /// narrow them. Those for a reference have no name, so they are in every answer.
+    fn named_candidates(&self, receiver: usize, name: &str) -> Vec<usize> {
+        let named = match self.compiler.types[receiver].kind { ir::TypeKind::Ref { inner, .. } => inner, _ => receiver };
+        let open = matches!(self.compiler.types[named].kind,
+            ir::TypeKind::Ref { .. } | ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64);
+        let mut found = if open { candidates(self.compiler.source, &self.compiler.implementations, None, name) }
+            else { self.compiler.implementations.receiver_method_candidates(self.compiler.source, &self.compiler.types,
+                &self.compiler.applications, named, name) };
+        // Neither a number nor a slice, an array or a tuple is a struct or an enum.
+        if open || self.unnamed(named) {
+            found.retain(|candidate: &usize| !self.nominal(self.compiler.source.impls[*candidate].target));
+        }
+        found
+    }
+
+    /// Whether the method may take this receiver with any types for its numbers. Only
+    /// what no number can change is compared: most methods of a name differ in that.
+    fn possible(&self, implementation: usize, method: usize, receiver: usize) -> bool {
+        let source = self.compiler.source;
+        let target = source.impls[implementation].target;
+        let Some(parameter) = source.functions[method].params.first() else { return false; };
+        // How the method takes itself: by value or by reference, if that is written plainly.
+        let own = |ty: a::TypeId| matches!(&source.types[ty].kind, a::Type::Path(path) if path.name == "Self" && path.qualification.is_none());
+        let (value, borrowed) = match &source.types[parameter.ty].kind {
+            a::Type::Ref { inner, mutable, .. } if own(*inner) => (false, Some(*mutable)),
+            _ if own(parameter.ty) => (true, None),
+            _ => (true, Some(true)),
+        };
+        if value && self.alike(implementation, target, receiver) { return true; }
+        match self.compiler.types[receiver].kind {
+            ir::TypeKind::Ref { inner, mutable } => borrowed.is_some_and(|wanted| value || wanted == mutable) && self.alike(implementation, target, inner),
+            // A view of a slice or a text is a type of its own.
+            ir::TypeKind::Slice { .. } | ir::TypeKind::Str | ir::TypeKind::Dyn { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether a written type may be this type, numbers and parameters aside.
+    fn alike(&self, implementation: usize, target: a::TypeId, ty: usize) -> bool {
+        let source = self.compiler.source;
+        let mut pending = vec![(target, ty)];
+        while let Some((written, ty)) = pending.pop() {
+            let kind = &self.compiler.types[ty].kind;
+            let unnamed = self.unnamed(ty);
+            let builtin = matches!(kind, ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64 | ir::TypeKind::Ref { .. }
+                | ir::TypeKind::Array { .. } | ir::TypeKind::Vec { .. } | ir::TypeKind::Slice { .. });
+            match &source.types[written].kind {
+                a::Type::Ref { inner, .. } => match kind {
+                    ir::TypeKind::Ref { inner: actual, .. } => pending.push((*inner, *actual)),
+                    ir::TypeKind::Slice { .. } | ir::TypeKind::Str | ir::TypeKind::Dyn { .. } => {}
+                    _ => return false,
+                },
+                a::Type::Array { inner, .. } => match kind {
+                    ir::TypeKind::Array { inner: actual, .. } => pending.push((*inner, *actual)),
+                    _ => return false,
+                },
+                a::Type::Slice(inner) => match kind {
+                    ir::TypeKind::Slice { inner: actual, .. } => pending.push((*inner, *actual)),
+                    _ => if builtin { return false; },
+                },
+                a::Type::Tuple(parts) => match kind {
+                    ir::TypeKind::Struct { fields, .. } if unnamed => {
+                        if fields.len() != parts.len() { return false; }
+                        for index in 0..parts.len() { pending.push((parts[index], fields[index].ty)); }
+                    }
+                    _ => if builtin { return false; },
+                },
+                a::Type::Path(path) => {
+                    if path.qualification.is_some() || path.declaration.is_none()
+                        && source.impls[implementation].generics.iter().any(|parameter| parameter.name == path.name) { continue; }
+                    if self.nominal(written) {
+                        if builtin || unnamed && matches!(kind, ir::TypeKind::Struct { .. }) { return false; }
+                        if let (Some((name, _)), Some(declaration)) = (self.compiler.applications.get(&ty), path.declaration) {
+                            if *name != source.declarations[declaration].name { return false; }
+                        }
+                    } else if path.declaration.is_none() && path.name == "Vec" {
+                        match kind {
+                            ir::TypeKind::Vec { inner: actual } => if path.args.len() == 1usize { pending.push((path.args[0], *actual)); },
+                            _ => if builtin { return false; },
+                        }
+                    } else if path.declaration.is_none() && (super::primitive_methods::integer(&path.name)
+                        || matches!(path.name.as_str(), "f32" | "f64" | "bool" | "char")) {
+                        let same = match kind {
+                            ir::TypeKind::Bool => path.name == "bool",
+                            ir::TypeKind::Char => path.name == "char",
+                            ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64 => !matches!(path.name.as_str(), "bool" | "char"),
+                            ir::TypeKind::Ref { .. } | ir::TypeKind::Array { .. } | ir::TypeKind::Vec { .. } | ir::TypeKind::Slice { .. } => false,
+                            ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. } => false,
+                            _ => true,
+                        };
+                        if !same { return false; }
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// A type without a declaration, as a tuple. That one is shown with its parts.
+    fn unnamed(&self, ty: usize) -> bool {
+        let name = &self.compiler.types[ty].name;
+        (name.is_empty() || name.starts_with('(')) && !self.compiler.applications.contains_key(&ty)
+    }
+
+    fn nominal(&self, target: a::TypeId) -> bool {
+        let a::Type::Path(path) = &self.compiler.source.types[target].kind else { return false; };
+        path.qualification.is_none() && path.declaration.is_some_and(|declaration|
+            matches!(self.compiler.source.declarations[declaration].item, a::Item::Struct(_) | a::Item::Enum(_)))
+    }
+
+    /// Whether this implementation in the same receiver form would keep the call from
+    /// the chosen method. The type's own comes first, and one trait is one candidate.
+    fn contends(&self, implementation: usize, chosen: &Chosen, name: &str) -> bool {
+        if chosen.inherent { return false; }
+        methods::own_member(self.compiler.source, implementation, name)
+            || implemented_trait(self.compiler.source, implementation) != chosen.provider
+    }
+
+    /// What the header of the implementation says if the method takes a receiver of
+    /// this type, bounds aside. None if it does not.
+    fn header(&mut self, candidate: &Excluded, receiver: usize, span: a::Span) -> Option<BTreeMap<String, usize>> {
+        let source = self.compiler.source;
+        let implementation = &source.impls[candidate.implementation];
+        let mut owners = vec![(receiver, Receiver::Value)];
+        if let ir::TypeKind::Ref { inner, mutable } = self.compiler.types[receiver].kind {
+            owners.push((inner, if mutable { Receiver::Mutable } else { Receiver::Shared }));
+        }
+        for (owner, form) in owners {
+            let mut substitutions = BTreeMap::new();
+            if !self.compiler.infer_type_bindings(implementation.target, owner, &mut substitutions).unwrap_or(false) { continue; }
+            substitutions.insert("Self".to_string(), owner);
+            if self.compiler.resolve(implementation.target, &substitutions).ok() != Some(owner)
+                || self.receiver_form(candidate.method, owner, &substitutions) != Some(form) { continue; }
+            if implementation.trait_ty.is_some() { if !self.trait_available(implementation, owner, span) { continue; } }
+            else if self.compiler.method_access(candidate.method, self.scope, span).is_err() { continue; }
+            return Some(substitutions);
+        }
+        None
+    }
+
+    /// Whether the method takes a receiver of this type: its header fits, and every
+    /// bound holds or may hold in Rust.
+    fn applies(&mut self, candidate: &Excluded, receiver: usize, span: a::Span) -> bool {
+        let Some(mut substitutions) = self.header(candidate, receiver, span) else { return false; };
+        // As in the choice itself, a bound may tell an argument that the receiver does not.
+        let source = self.compiler.source;
+        let missing = source.impls[candidate.implementation].generics.iter()
+            .any(|parameter: &a::GenericParam| !parameter.lifetime && !substitutions.contains_key(&parameter.name));
+        if missing && self.compiler.infer_implementation_arguments(candidate.implementation, &mut substitutions).is_err() { return false; }
+        self.compiler.implementation_bounds(candidate.implementation, &substitutions).is_ok()
+            || self.compiler.open_library_bounds(candidate.implementation, &substitutions, false)
+    }
+
+    /// The literals as they have to be written for these types.
+    fn written_numbers(&self, open: &OpenReceiver, types: &[usize], defaults: &[usize]) -> String {
+        let mut text = String::new();
+        for index in 0..types.len() {
+            if types[index] == defaults[index] { continue; }
+            if !text.is_empty() { text.push_str(" and "); }
+            let ty = self.compiler.display_type(types[index]);
+            let digits = match open.literals[index].1.written {
+                Some(expression) => match &self.compiler.source.exprs[expression].kind {
+                    a::Expr::Int(digits) | a::Expr::Float(digits) => Some(digits.clone()),
+                    _ => None,
+                },
+                None => None,
+            };
+            match digits {
+                Some(digits) if digits.ends_with(".") => text.push_str(&format!("{digits}0{ty}")),
+                Some(digits) => text.push_str(&format!("{digits}{ty}")),
+                None => text.push_str(&format!("the number as {ty}")),
+            }
+        }
+        text
+    }
+}
+
+/// The next combination. False after the last one.
+fn next_turn(turn: &mut Vec<usize>, asked: &[usize], kinds: &[Vec<usize>]) -> bool {
+    let mut index = turn.len();
+    while index > 0usize {
+        index -= 1usize;
+        turn[index] += 1usize;
+        if turn[index] < kinds[asked[index]].len() { return true; }
+        turn[index] = 0usize;
+    }
+    false
+}

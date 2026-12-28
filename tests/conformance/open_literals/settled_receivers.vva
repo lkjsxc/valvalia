@@ -1,0 +1,33 @@
+// expect: value 22222224
+// witness: {}
+// What is known besides the number decides: a written i32 next to it, a function's or a
+// closure's own types, the target of a `Deref`, and items that no type of the number fits.
+trait Small {}
+impl Small for u8 {}
+trait Number {}
+impl<T: Small> Number for T {}
+struct Deep<T>(T);
+impl<T> std::ops::Deref for Deep<T> { type Target = T; fn deref(&self) -> &T { &self.0 } }
+trait Pair { fn go(self) -> usize; }
+impl<T: Number, U> Pair for (T, U, u8) { fn go(self) -> usize { 1 } }
+impl<T: Number, F: Fn(T) -> T> Pair for (T, F) { fn go(self) -> usize { 1 } }
+impl<T: Number, F: Fn(bool) -> T> Pair for (F, T, bool) { fn go(self) -> usize { 1 } }
+trait Any { fn go(&self) -> usize; }
+impl<T> Any for T { fn go(&self) -> usize { 2 } }
+trait Largest { fn max(&self, other: i32) -> i32; }
+impl<T: Number> Largest for T { fn max(&self, _other: i32) -> i32 { 99 } }
+trait Flags { fn sum_up(self) -> usize; }
+impl<I: Iterator> Flags for I where I::Item: Flag { fn sum_up(self) -> usize { 1 } }
+trait Flag {}
+impl Flag for bool {}
+trait Rest { fn sum_up(&self) -> usize; }
+impl<T> Rest for T { fn sum_up(&self) -> usize { 2 } }
+fn same(x: i32) -> i32 { x }
+fn items<T>(x: T) -> impl Iterator<Item = T> { vec![x].into_iter() }
+pub fn probe() -> usize {
+    let k: i32 = 5;
+    Deep(4).max(2) as usize + 10 * (k, (1..4).len(), 1u8).go() + 100 * (4, same).go()
+        + 1000 * (4, |x: i32| -> i32 { x }).go() + 10000 * items(4).sum_up()
+        + 100000 * vec![4].into_iter().map(|x| (x, 1)).sum_up() + 1000000 * (k, 4.cmp(&5), 1u8).go()
+        + 10000000 * (|_: bool| 4i32, 5, true).go()
+}

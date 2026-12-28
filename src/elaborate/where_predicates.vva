@@ -132,9 +132,9 @@ impl Compiler<'_> {
         }
         let arguments = identity.arguments();
         let operator = name.starts_with("$std::ops::");
-        // The library declares every operator that Rust has for numbers. A type that was
-        // open at the call proves nothing: Rust may have read another one from the bound.
-        if operator && !late && self.number(ty) && arguments.iter().all(|argument: &usize| self.number(*argument)) { return false; }
+        // The library declares every operator and every From that Rust has between numbers. A type
+        // that was open at the call proves nothing: Rust may have read another one from the bound.
+        if (operator || name == "$std::convert::From") && !late && self.number(ty) && arguments.iter().all(|argument: &usize| self.number(*argument)) { return false; }
         if arguments.is_empty() { return self.undeclared(ty, &name, &identity); }
         if complete_trait(&name) { return false; }
         // Rust's library has no implementation that names a type of the program, except

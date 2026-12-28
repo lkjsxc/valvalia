@@ -1,0 +1,14 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// The items of the iterator make 5 an i32 for the first `go`, whose bound then fails. A method
+// that is not taken must not leave a type behind. With `5i32` the second one is taken.
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+struct Beside<A, B>(A, B);
+trait First { fn go(self) -> usize; }
+impl<T: Number, I: Iterator<Item = T>> First for Beside<I, T> { fn go(self) -> usize { 1 } }
+trait Second { fn go(&self) -> usize; }
+impl<T> Second for T { fn go(&self) -> usize { 2 } }
+pub fn main() -> usize { Beside(vec![4i32].into_iter(), 5).go() }

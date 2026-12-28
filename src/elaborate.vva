@@ -30,6 +30,7 @@ mod diagnostic_edits;
 mod floats;
 mod format_args;
 mod generic_check;
+mod guessed_choices;
 mod packages;
 mod qualified_paths;
 mod associated_types;
@@ -6033,6 +6034,7 @@ impl Builder<'_, '_> {
             }
         }
         if let Some(value) = self.wrapping_method(&target, base, name, _types, args, span)? {
+            self.confirm_builtin(expression, base, name, span)?;
             return Ok(value);
         }
         if let Some(value) = self.generic_method(expression, &target, base, name, _types, args, start)? {
@@ -6041,6 +6043,7 @@ impl Builder<'_, '_> {
         let receiver_kind = if self.compiler.applications.contains_key(&base) { methods::Receiver::Other }
             else { methods::receiver(&self.compiler.types[base].kind) };
         let direct = methods::direct(receiver_kind, name);
+        if direct.is_some() { self.confirm_builtin(expression, base, name, span)?; }
         if direct == Some(methods::Direct::FloatBits) {
             let single = self.compiler.types[base].kind == ir::TypeKind::F32;
             if !args.is_empty() || !_types.is_empty() {
@@ -6110,6 +6113,7 @@ impl Builder<'_, '_> {
         }
         if let Some(method) = generic_check::BuiltinMethod::named(name) {
             if selection.is_some() || self.builtin_method_available(base, name, dereferences, span)? {
+                self.confirm_builtin(expression, base, name, span)?;
                 if self.compiler.contracts.is_some() {
                     self.compiler.method_selections.insert(
                         expression,
@@ -6453,6 +6457,7 @@ impl Builder<'_, '_> {
                     ));
                 }
                 let (index, sub, application) = candidates[0].clone();
+                self.confirm_source(expression, base, index, span)?;
                 if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(expression, index); }
                 if self.compiler.contracts.is_some() {
                     self.compiler

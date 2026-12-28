@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// The first method asks about four numbers. The combinations are not all tried.
+struct W<T> { v: T }
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<A: Number, B: Number, C: Number, D: Number> Pick for (A, B, C, D) { fn pick(self) -> usize { 1 } }
+trait Other { fn pick(&self) -> usize; }
+impl<T> Other for T { fn pick(&self) -> usize { 2 } }
+pub fn main() -> usize { (1, 2, 3, 4).pick() }

@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// `pop` takes the vector by `&mut`, so a trait's method that takes it by `&` comes first. With
+// `vec![4u16]` Rust calls that one, and with `vec![4i32]` the method of Vec.
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Peek { fn pop(&self) -> Option<usize>; }
+impl<T: Number> Peek for Vec<T> { fn pop(&self) -> Option<usize> { None } }
+pub fn main() -> usize { let mut v = vec![4]; v.pop().is_some() as usize }

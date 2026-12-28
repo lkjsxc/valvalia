@@ -63,6 +63,23 @@ implementations of one trait [leave the default](../tests/conformance/open_liter
 If the receiver may get its type only after the call and that type lacks an operator of the method's bound, the call
 [is an error](../tests/conformance/open_literals/reject_late_receiver.vva); a type known at the call
 [leads on](../tests/conformance/open_literals/method_known_receiver.vva) to the next method.
+A later method is taken only when every earlier one is ruled out, and the default type of a number rules out
+nothing. Where another type of the number would have an earlier method, the call
+[is an error](../tests/conformance/open_literals/reject_guessed_method.vva) that names it: write `4u16`. This also holds
+[behind a `Deref`](../tests/conformance/open_literals/reject_guessed_deref.vva) and before the
+[methods of a vector](../tests/conformance/open_literals/reject_guessed_vector.vva). While a number has no type, Rust knows
+none of its own methods, so [a trait's method of that name](../tests/conformance/open_literals/reject_guessed_own.vva) is an error here.
+So is a call whose number got its type [from a method that is not taken](../tests/conformance/open_literals/reject_guessed_source.vva),
+one whose number is [held by a closure](../tests/conformance/open_literals/reject_guessed_closure.vva), and one where an earlier
+method asks about [more than three numbers](../tests/conformance/open_literals/reject_guessed_many.vva). An array's
+[length from a function](../tests/conformance/open_literals/reject_guessed_length.vva) rules out nothing.
+An earlier method that no type of the number has [is passed over](../tests/conformance/open_literals/unfit_candidates.vva)
+and types nothing, [whatever else the receiver holds](../tests/conformance/open_literals/settled_receivers.vva), also where one bound leaves the number a single type that
+[fails another](../tests/conformance/open_literals/clashing_bounds.vva). Rust stops with an error at some of these calls,
+where it does not work out that no type fits. The first method that fits
+[types the number](../tests/conformance/open_literals/number_receiver_forms.vva), in the order of the receiver forms.
+Valvalia chooses by the type a value has in the end, Rust by what it knows at the call. So a program is accepted
+whose number [gets its type later](../tests/conformance/open_literals/late_choice.vva), and Rust may refuse that type.
 Inside generic code the one bound that a parameter declares for a trait types the literal:
 `V: FromIterator<u64>` makes the items collected into `V` u64
 ([case](../tests/conformance/open_literals/declared_bound.vva)); two bounds that

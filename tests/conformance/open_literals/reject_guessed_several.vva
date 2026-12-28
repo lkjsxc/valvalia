@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// Two types fit the first `pick`. Rust takes it, then the default for 4, which does not fit.
+struct W<T> { v: T }
+trait Small {}
+impl Small for u8 {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<T: Number> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+pub fn main() -> usize { (&W { v: 4 }).pick() }

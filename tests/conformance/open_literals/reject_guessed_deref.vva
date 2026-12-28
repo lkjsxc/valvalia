@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// The number lies behind a `Deref` of the program. Its default type does not lead past the
+// `pick` of `Item<u16>` there either.
+struct Item<T> { value: T }
+struct Holder<T> { item: T }
+impl<T> std::ops::Deref for Holder<T> { type Target = T; fn deref(&self) -> &T { &self.item } }
+impl Item<u16> { fn pick(&self) -> usize { 1 } }
+trait Second { fn pick(&self) -> usize; }
+impl<T> Second for Item<T> { fn pick(&self) -> usize { 2 } }
+pub fn main() -> usize { Holder { item: Item { value: 4 } }.pick() }

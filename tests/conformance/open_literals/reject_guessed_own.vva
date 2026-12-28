@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// Rust knows no method of a number itself while the number has no type, so it calls the
+// trait's `abs`. An i32 has its own, which would come first here.
+trait Distance { fn abs(self) -> i32; }
+impl Distance for i32 { fn abs(self) -> i32 { 99 } }
+pub fn main() -> usize { 4.abs() as usize }

@@ -22,6 +22,7 @@ mod source_types;
 mod selection;
 mod semantic;
 pub(super) use source_types::builtin_atom;
+pub(super) use literal_methods::OpenReceiver;
 
 type Variable = usize;
 fn context(mut problem: a::Diagnostic, message: &str) -> a::Diagnostic {
@@ -72,6 +73,30 @@ impl Shape {
             | Self::Closure(_, v) | Self::FunctionItem(_, v) | Self::Opaque(_, _, v) => v.clone(),
             _ => Vec::new(),
         }
+    }
+    /// The same type with other parts, for a type that is built only from them.
+    fn rebuilt(&self, parts: Vec<Variable>) -> Option<Self> {
+        Some(match self {
+            Self::Vec(_) => Self::Vec(parts[0usize]),
+            Self::Box(_) => Self::Box(parts[0usize]),
+            Self::Ref(mutable, _) => Self::Ref(*mutable, parts[0usize]),
+            Self::Slice(_) => Self::Slice(parts[0usize]),
+            Self::Array(_, _) => Self::Array(parts[0usize], parts[1usize]),
+            Self::Tuple(_) => Self::Tuple(parts),
+            Self::Nominal(declaration, _) => Self::Nominal(*declaration, parts),
+            Self::FunctionItem(function, _) => Self::FunctionItem(*function, parts),
+            Self::Function(_, _, form) => {
+                let mut parameters = parts;
+                let result = parameters.pop()?;
+                Self::Function(parameters, result, form.clone())
+            }
+            Self::Projection(declaration, member, _, _) => {
+                let mut arguments = parts;
+                let receiver = arguments.remove(0usize);
+                Self::Projection(*declaration, member.clone(), receiver, arguments)
+            }
+            _ => return None,
+        })
     }
     fn primitive(&self) -> super::methods::Receiver {
         use super::methods::Receiver;
@@ -201,6 +226,17 @@ pub(super) struct DefinitionTypes {
     call_applications: BTreeMap<a::ExprId, CallApplication>,
     owner_calls: BTreeMap<a::ExprId, OwnerCall>,
     late_receivers: BTreeSet<a::ExprId>,
+    /// By method call, a copy of a receiver that holds numbers only their default
+    /// types. In the copy these numbers stay open, except inside a closure or an opaque
+    /// type and where a default settled a call before: the second part tells of such. See `guessed_choices`.
+    open_receivers: BTreeMap<a::ExprId, (Variable, bool)>,
+    open_literals: BTreeMap<Variable, OpenLiteral>,
+    derived_receivers: BTreeSet<a::ExprId>,
+    /// By method call, the implementations that no type of the numbers lets apply, and
+    /// the receiver form: three for each reference on the way, as in `typed_steps`.
+    ruled_out: BTreeMap<a::ExprId, BTreeSet<(usize, usize)>>,
+    /// By method call, the implementations whose equations gave a number its type.
+    literal_sources: BTreeMap<a::ExprId, BTreeSet<usize>>,
     direct_iterators: BTreeSet<a::ExprId>,
     defaulted_indices: BTreeSet<a::ExprId>,
     operator_arguments: BTreeMap<a::ExprId, Variable>,
@@ -209,6 +245,12 @@ pub(super) struct DefinitionTypes {
     local_paths: Vec<(a::ExprId, super::semantic::LocalTarget)>,
     semantic_bindings: Vec<(a::PatternId, Variable)>,
     dimension_equations: Vec<(Variable, Variable, a::Span)>,
+}
+/// A number without a type, and the first literal that writes it.
+#[derive(Clone)]
+pub(super) struct OpenLiteral {
+    pub(super) float: bool,
+    pub(super) written: Option<a::ExprId>,
 }
 #[derive(Clone)]
 pub(super) struct MethodApplication {
@@ -727,6 +769,8 @@ struct Infer<'a, 'b, 'd> {
     trait_headers: Vec<Recorded>,
     /// Bounds of selected implementations that were read to type a literal.
     literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
+    /// What `surely_lacks` has answered in the question that it is asked now.
+    lacking: BTreeMap<String, bool>,
     /// Indices in trait_headers of bounds stated by the enclosing item.
     declared_bounds: Vec<usize>,
     /// The positions there of the header of the implementation around the item.
@@ -756,6 +800,10 @@ struct Infer<'a, 'b, 'd> {
     /// another is solved belongs to the same place, which `turn` holds.
     turns: Vec<usize>,
     turn: Option<usize>,
+    /// The method call and the implementation whose equations each obligation
+    /// belongs to, and those that are read or solved now.
+    causes: Vec<Option<(a::ExprId, usize)>>,
+    cause: Option<(a::ExprId, usize)>,
     /// The next free place.
     places: usize,
     /// Coercions that no other constraint decides, by place.
@@ -1257,6 +1305,7 @@ impl Infer<'_, '_, '_> {
                 }
             };
             if merge {
+                if sa.is_some() != sb.is_some() { self.note_literal_source(if sa.is_none() { a } else { b }); }
                 for equation in self.join_roots(a, b, sa.or(sb)) {
                     pending.push(equation);
                 }
@@ -1652,6 +1701,7 @@ impl Infer<'_, '_, '_> {
         let turn = self.turn.unwrap_or(self.places);
         if self.turn.is_none() { self.places += 1; }
         self.turns.push(turn);
+        self.causes.push(self.cause);
         self.queued.push(false);
         // Register the dependency when created, before another expression asks
         // whether this result has a producer whose type is still unresolved.
@@ -2815,6 +2865,10 @@ impl Infer<'_, '_, '_> {
                         // The library signature gives both operands one type.
                         let function = self.names.library_function("mem", "swap", span)?;
                         self.call_signature(None, function, &path.args, &values, span)?
+                    } else if path.declaration.is_none() && matches!(path.name.as_str(), "std::mem::replace" | "mem::replace")
+                        && values.len() == 2usize {
+                        let function = self.names.library_function("mem", "replace", span)?;
+                        self.call_signature(None, function, &path.args, &values, span)?
                     } else if path.declaration.is_none()
                         && matches!(path.name.as_str(), "char::from_u32" | "std::char::from_u32")
                     {
@@ -3961,8 +4015,10 @@ impl Infer<'_, '_, '_> {
                 let first = self.obligations.len();
                 let turn = self.turn;
                 self.turn = Some(self.turns[id]);
+                let cause = std::mem::replace(&mut self.cause, self.causes[id]);
                 let done = self.solve_obligation(id, obligation)?;
                 self.turn = turn;
+                self.cause = cause;
                 if let Some(call) = method {
                     self.locate_call_bounds(first, call);
                 }
@@ -4054,8 +4110,10 @@ impl Infer<'_, '_, '_> {
                 self.obligations[id] = None;
                 let turn = self.turn;
                 self.turn = Some(self.turns[id]);
+                let cause = std::mem::replace(&mut self.cause, self.causes[id]);
                 self.coerce_known(source, target, span)?;
                 self.turn = turn;
+                self.cause = cause;
                 self.solve()?;
             }
         }
@@ -4117,6 +4175,7 @@ impl Infer<'_, '_, '_> {
                 }
             }
         }
+        let open = self.keep_open_receivers()?;
         // All known source constraints get a chance to propagate before numeric
         // defaults. A blocked operation supplies no guessed method signature.
         let span = a::Span::default();
@@ -4133,6 +4192,7 @@ impl Infer<'_, '_, '_> {
             self.unify(id, ty, span)?;
         }
         self.solve()?;
+        self.note_defaulted_receivers(&open);
         // Several implementations fit an operator's literal operand: its default
         // type chooses among them, as in Rust. An operand of another kind is
         // still open here and needs an annotation.
@@ -4192,7 +4252,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
         projection_headers: Vec::new(),
         projection_bindings: BTreeMap::new(),
         projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(), method_receivers: Vec::new(),
-        trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
+        trait_headers: Vec::new(), literal_bounds_read: Vec::new(), lacking: BTreeMap::new(),
         declared_bounds: Vec::new(), own_bounds: (0usize, 0usize), lifetime_bounds: BTreeSet::new(),
         cloned_parameters: Vec::new(),
         ordered_types: Vec::new(),
@@ -4213,6 +4273,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
             call_applications: BTreeMap::new(),
             owner_calls: BTreeMap::new(),
             late_receivers: BTreeSet::new(),
+            open_receivers: BTreeMap::new(), open_literals: BTreeMap::new(), derived_receivers: BTreeSet::new(), ruled_out: BTreeMap::new(), literal_sources: BTreeMap::new(),
             direct_iterators: BTreeSet::new(),
             defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), once_closures: BTreeSet::new(),
             closures: BTreeMap::new(), local_paths: Vec::new(), semantic_bindings: Vec::new(), dimension_equations: Vec::new(),
@@ -4224,7 +4285,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
         obligations: Vec::new(),
         queue: Vec::new(),
         fallback: BTreeSet::new(),
-        turns: Vec::new(),
+        turns: Vec::new(), causes: Vec::new(), cause: None,
         turn: None,
         places: 0,
         alternatives: BTreeSet::new(),
@@ -4379,7 +4440,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             projection_headers: Vec::new(),
             projection_bindings: BTreeMap::new(),
             projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(), method_receivers: Vec::new(),
-            trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
+            trait_headers: Vec::new(), literal_bounds_read: Vec::new(), lacking: BTreeMap::new(),
             declared_bounds: Vec::new(), own_bounds: (0usize, 0usize), lifetime_bounds: BTreeSet::new(),
             cloned_parameters: Vec::new(),
             ordered_types: Vec::new(),
@@ -4400,6 +4461,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 call_applications: BTreeMap::new(),
                 owner_calls: BTreeMap::new(),
                 late_receivers: BTreeSet::new(),
+                open_receivers: BTreeMap::new(), open_literals: BTreeMap::new(), derived_receivers: BTreeSet::new(), ruled_out: BTreeMap::new(), literal_sources: BTreeMap::new(),
                 direct_iterators: BTreeSet::new(),
                 defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), once_closures: BTreeSet::new(),
                 closures: BTreeMap::new(),
@@ -4413,7 +4475,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             obligations: Vec::new(),
             queue: Vec::new(),
             fallback: BTreeSet::new(),
-            turns: Vec::new(),
+            turns: Vec::new(), causes: Vec::new(), cause: None,
             turn: None,
             places: 0,
             alternatives: BTreeSet::new(),

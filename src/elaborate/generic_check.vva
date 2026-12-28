@@ -2048,6 +2048,7 @@ impl super::Builder<'_, '_> {
                 "specialized receiver lacks its checked trait contract",
             ));
         }
+        self.confirm_witness(expression, base, identity, &name, span)?;
         if identity.declaration().is_some() {
             // Use the same implementation/default-body and associated-type
             // environment as a qualified call, retaining the recorded autoderef.
@@ -2143,6 +2144,7 @@ impl super::Builder<'_, '_> {
             let name = self.compiler.source.functions[index].name.clone();
             return Err(self.open_library_problem(expression, owner, &substitutions, &problem, &name, span).unwrap_or(problem));
         }
+        self.confirm_source(expression, base, index, span)?;
         if let Some(values) = self.lent_values(expression, index, target, base, span)? { return Ok(values); }
         self.source_method_with_application(
             target,

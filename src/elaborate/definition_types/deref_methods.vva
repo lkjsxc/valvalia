@@ -165,7 +165,7 @@ impl Infer<'_, '_, '_> {
     }
 
     /// Whether no later equation can make these two types equal.
-    fn differs(&self, left: Variable, right: Variable) -> bool {
+    pub(super) fn differs(&self, left: Variable, right: Variable) -> bool {
         match (self.shape(left), self.shape(right)) {
             (Some(Shape::Atom(left)), Some(Shape::Atom(right))) => left != right,
             (Some(Shape::Nominal(left, first)), Some(Shape::Nominal(right, second))) => left != right
