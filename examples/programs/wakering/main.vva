@@ -1,3 +1,4 @@
+mod timer;
 mod executor;
 mod rounds;
 mod wake;
@@ -7,4 +8,5 @@ pub fn main(mut args: Arguments, mut out: Stdout) {
     let stage = std::str::from_utf8(&argv[0]).unwrap().parse::<usize>().unwrap();
     out.write(rounds::demo().as_bytes());
     if stage >= 2 { out.write(wake::demo().as_bytes()); }
+    if stage >= 3 { out.write(timer::demo().as_bytes()); }
 }

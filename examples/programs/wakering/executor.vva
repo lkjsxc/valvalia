@@ -1,5 +1,6 @@
 //! One slot per task. Only the executor may invoke a slot's poll method.
 use crate::wake::Waker;
+use crate::timer::Clock;
 use std::rc::Rc;
 use std::collections::VecDeque;
 
@@ -25,6 +26,7 @@ impl<T: Task<Context, Output = usize>> Runnable for Erase<T> {
 
 pub struct Context {
     pub current: usize,
+    pub clock: Clock,
     pub log: String,
     ready: VecDeque<usize>,
     queued: Vec<bool>,
@@ -67,6 +69,7 @@ impl Pool {
         Pool {
             cx: Context {
                 current: 0,
+                clock: Clock::new(),
                 log: String::new(),
                 ready: VecDeque::new(),
                 queued: Vec::new(),
@@ -88,7 +91,14 @@ impl Pool {
     }
 
     pub fn run(&mut self) {
-        while let Some(id) = self.cx.ready.pop_front() {
+        loop {
+            if self.cx.ready.is_empty() {
+                if !self.cx.clock.advance() { break; }
+                while let Some(target) = self.cx.clock.due() {
+                    self.cx.wake(&target);
+                }
+            }
+            let id = self.cx.ready.pop_front().unwrap();
             self.cx.current = id;
             self.cx.queued[id] = false;
             assert!(self.results[id].is_none());

@@ -24,17 +24,28 @@ def compare(name, actual, expected):
     print(f"{name} matched {len(actual.splitlines())} lines", flush=True)
 
 
+def timers():
+    deadlines = [(i * 37 + 11) % 23 for i in range(200)]
+    trace = [f"{i} poll {i}\n" for i in range(200)]
+    for t, i in sorted((t, i) for i, t in enumerate(deadlines)):
+        trace.append(f"{i} poll {i}\n{i} fire {t}\n")
+    trace.extend(f"{i} result {t}\n" for i, t in enumerate(deadlines))
+    return "".join(trace).encode()
+
+
 def expected(stage):
     answer = (HERE / "rounds.txt").read_bytes()
     if stage >= 2:
         answer += (HERE / "wake.txt").read_bytes()
+    if stage >= 3:
+        answer += timers()
     return answer
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
