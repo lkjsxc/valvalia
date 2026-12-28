@@ -54,6 +54,13 @@ impl Case {
     }
 
     pub fn advance(&mut self, out: &mut Stdout, count: usize, winner: Option<Winner>) {
+        let decision = self.decide(count, winner);
+        out.write(decision.as_bytes());
+        out.write(b"\n");
+    }
+
+    pub fn decide(&mut self, count: usize, winner: Option<Winner>) -> String {
+        let decision;
         let id = self.id;
         let round = self.round;
         let mode = self.unit.name();
@@ -64,11 +71,11 @@ impl Case {
                 let lo = found.cut.lo;
                 let hi = found.cut.hi;
                 let code = found.verdict.text();
-                out.write(format!("cut {id} {round} {trial} {mode} {parts} {lo} {hi} {code}\n").as_bytes());
+                decision = format!("cut {id} {round} {trial} {mode} {parts} {lo} {hi} {code}");
                 self.retain(found.cut);
             }
             None => {
-                out.write(format!("miss {id} {round} {mode} {parts}\n").as_bytes());
+                decision = format!("miss {id} {round} {mode} {parts}");
                 if self.parts == count {
                     if self.both && self.unit == Unit::Line {
                         self.unit = Unit::Byte;
@@ -82,12 +89,18 @@ impl Case {
             }
         }
         self.round += 1;
+        decision
     }
 
     pub fn result(&self, out: &mut Stdout) {
+        out.write(self.summary().as_bytes());
+        out.write(b"\n");
+    }
+
+    pub fn summary(&self) -> String {
         let bytes = wire::hex(&self.data, b"");
         let kept = cuts::positions(&self.offsets, Cut { lo: 0, hi: 0 });
-        out.write(format!("done {} {bytes} {kept}\n", self.id).as_bytes());
+        format!("done {} {bytes} {kept}", self.id)
     }
 }
 

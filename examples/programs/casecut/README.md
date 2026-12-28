@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 9
-python3 -B examples/programs/casecut/check.py native --through 9
+python3 -B examples/programs/casecut/check.py interpreter --through 10
+python3 -B examples/programs/casecut/check.py native --through 10
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -69,3 +69,21 @@ that does not fit is never issued. `unfinished ID VERDICT HEX OFFSETS`
 reports the last confirmed failure and makes no minimality claim. Missing
 answers abort. Treat output as incomplete after a write trap or process
 failure, even if an earlier request or decision was visible.
+
+## Replay and independent verification
+
+Save the command and stdout of a batch, unique or limit run. Prefix its
+command with `replay ` and feed the saved output immediately after it.
+For example, from the repository root use the same run command as above
+with stdin redirected from examples/programs/casecut/fixtures/replay.txt.
+The program regenerates every request, end marker, decision, result and
+count. It checks local verdicts too. Pipe verdicts supply the evidence for
+the decisions. Replay certifies consistency only. A mismatch reports its
+one-based record number. Malformed frames and missing records use protocol
+errors. Saved result frames with offsets may span 32768 bytes. The next
+line after a complete transcript starts another command.
+
+For a fresh check use `audit ID CODE HEX` with the external driver. The
+program checks the final failure again and, if it matches, asks separately
+about every single deletion. It reports lost, minimal, or each removable
+index and a redundant count. Only a completed audit supports the claim.

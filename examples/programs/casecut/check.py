@@ -442,6 +442,55 @@ def budgets(c):
     c.count += 1
 
 
+def audit(data, driver, code, ident=1):
+    text = f"audit {ident} {code} {encoded(data)}\n"
+    log = []
+    def check(candidate, r, t):
+        key = f"{ident} {r} {t}"
+        answer = driver(candidate)
+        log.extend([f"ask {key} {encoded(candidate)}", f"say {key} {answer}"])
+        return answer
+    if check(data,0,0) != f"fail {code}":
+        log.append(f"lost {ident} {driver(data)}")
+    else:
+        count = 0
+        for i in range(len(data)):
+            if check(data[:i]+data[i+1:],1,i+1) == f"fail {code}":
+                count += 1
+                log.append(f"removable {ident} {i}")
+        log.append(f"redundant {ident} {count}" if count else f"minimal {ident} {len(data)}")
+    return text+replies(log), lines(log)
+
+
+@stage
+def replays(c):
+    trace, _ = batch_log([(1,b"ABC")],unique=True)
+    fixture = "replay unique 1 local byte 414243\n"
+    compare((FIX/"replay.txt").read_text(), fixture+trace)
+    saved = capture(c.cmd,fixture.removeprefix("replay "))
+    compare(saved,trace)
+    c.check(fixture+saved, f"verified {len(trace.splitlines())}\n")
+    for old,new in [("ask 1 1 1 4243","ask 1 1 1 4242"),
+                    ("ask 1 1 2","ask 1 1 3"), ("say 1 2 2 fail X","say 1 2 2 fail Y"),
+                    ("cut 1 2 2","cut 1 2 3")]:
+        assert trace.count(old) == 1
+        row = trace[:trace.index(old)].count("\n")+1
+        c.check(fixture+trace.replace(old,new),f"error replay {row}\n")
+    for budget in [2,100]:
+        cases = [(1,b'a,"b,c"'), (2,b'not"csv')]
+        cmd = f"limit {budget} 1 pipe both {encoded(cases[0][1])} 2 {encoded(cases[1][1])}\n"
+        trace, incoming = batch_log(cases,"both",csv_driver,"reverse",True,budget)
+        saved = capture(c.cmd,cmd+incoming)
+        compare(saved,trace)
+        c.check("replay "+cmd+saved, f"verified {len(trace.splitlines())}\n")
+        if budget == 100:
+            final = bytes.fromhex(next(x.split()[2] for x in trace.splitlines() if x.startswith("done 1")))
+            minimal(final,"fail F",csv_driver)
+            c.check(*audit(final,csv_driver,"F"))
+    for data in [b"AC", b"ABC", b"AB", b"AACC"]:
+        c.check(*audit(data,judge,"X"))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])

@@ -12,6 +12,7 @@ pub enum Fault {
     Number,
     Identity,
     Duplicate,
+    Replay(usize),
     Verdict,
 }
 
@@ -25,6 +26,7 @@ impl Fault {
             Fault::Hex => "hex",
             Fault::Number => "number",
             Fault::Identity => "identity",
+            Fault::Replay(_) => "replay",
             Fault::Duplicate => "duplicate",
             Fault::Verdict => "verdict",
         }
@@ -36,6 +38,10 @@ impl From<i64> for Fault {
 }
 
 pub fn line(input: &mut Stdin) -> Result<Option<String>, Fault> {
+    frame(input, MAX_LINE)
+}
+
+pub fn frame(input: &mut Stdin, maximum: usize) -> Result<Option<String>, Fault> {
     let mut frame = Vec::new();
     let mut byte = [0u8; 1];
     loop {
@@ -48,7 +54,7 @@ pub fn line(input: &mut Stdin) -> Result<Option<String>, Fault> {
             return Ok(Some(String::from_utf8(frame).unwrap()));
         }
         if b < 32 || b > 126 { return Err(Fault::Syntax); }
-        if frame.len() == MAX_LINE { return Err(Fault::Limit); }
+        if frame.len() == maximum { return Err(Fault::Limit); }
         frame.push(b);
     }
 }

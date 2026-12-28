@@ -1,3 +1,4 @@
+use crate::journal::Journal;
 // A round has one slot per logical deletion. Trial zero is reserved
 // for establishing the failure. No reply is allowed to cross a barrier.
 use crate::budget::Budget;
@@ -52,20 +53,21 @@ impl Lane {
 
     // Capacity is reserved for an entire distinct set or for none of it.
     // An exhausted lane is removed from both the issuer and collector.
-    pub fn admit(&mut self, budget: Budget, out: &mut Stdout) {
-        if !self.active { return; }
+    pub fn admit(&mut self, budget: Budget, log: &mut Journal) -> Result<(), Fault> {
+        if !self.active { return Ok(()); }
         if budget.admits(self.meter.queries, self.queries) {
             self.meter.issued(self.slots.len(), self.queries);
-            return;
+            return Ok(());
         }
         let id = self.case.id;
         let verdict = self.case.target.text();
         let bytes = wire::hex(&self.case.data, b"");
         let offsets = cuts::positions(&self.case.offsets, Cut { lo: 0, hi: 0 });
-        out.write(format!("unfinished {id} {verdict} {bytes} {offsets}\n").as_bytes());
-        self.meter.report(id, out);
+        log.record(format!("unfinished {id} {verdict} {bytes} {offsets}"))?;
+        log.record(self.meter.report(id))?;
         self.slots.clear();
         self.active = false;
+        Ok(())
     }
 
     fn plan(&mut self) {
@@ -105,22 +107,23 @@ impl Lane {
         Ok(())
     }
 
-    fn original(&mut self, out: &mut Stdout) {
+    fn original(&mut self, log: &mut Journal) -> Result<(), Fault> {
         let verdict = self.slots[0].answer.unwrap();
         match verdict {
             Verdict::Fail(_) => {
                 self.case.target = verdict;
                 self.case.round = 1;
                 if self.case.finished {
-                    self.case.result(out);
+                    log.record(self.case.summary())?;
                     self.active = false;
                 }
             }
             _ => {
-                out.write(format!("skip {} {}\n", self.case.id, verdict.text()).as_bytes());
+                log.record(format!("skip {} {}", self.case.id, verdict.text()))?;
                 self.active = false;
             }
         }
+        Ok(())
     }
 
     fn winner(&self) -> Option<Winner> {
@@ -133,28 +136,22 @@ impl Lane {
         None
     }
 
-    pub fn settle(&mut self, out: &mut Stdout) {
-        if !self.active { return; }
+    pub fn settle(&mut self, log: &mut Journal, builtin: bool) -> Result<(), Fault> {
+        if !self.active { return Ok(()); }
+        log.verdicts(self, builtin)?;
         group::expand(&mut self.slots);
-        // Canonical order makes the transcript independent of delivery.
-        for i in 0..self.slots.len() {
-            let slot = &self.slots[i];
-            if slot.first != i { continue; }
-            let verdict = slot.answer.unwrap();
-            out.write(format!("say {} {}\n", slot.key.text(), verdict.text()).as_bytes());
-        }
         if self.case.round == 0 {
-            self.original(out);
-            if !self.active { self.meter.report(self.case.id, out); }
-            return;
+            self.original(log)?;
+        } else {
+            let winner = self.winner();
+            log.record(self.case.decide(self.count, winner))?;
+            if winner.is_some() { self.meter.replaced(self.case.data.len()); }
+            if self.case.finished {
+                log.record(self.case.summary())?;
+                self.active = false;
+            }
         }
-        let winner = self.winner();
-        self.case.advance(out, self.count, winner);
-        if winner.is_some() { self.meter.replaced(self.case.data.len()); }
-        if self.case.finished {
-            self.case.result(out);
-            self.meter.report(self.case.id, out);
-            self.active = false;
-        }
+        if !self.active { log.record(self.meter.report(self.case.id))?; }
+        Ok(())
     }
 }

@@ -66,11 +66,11 @@ impl Meter {
         self.copied += size;
     }
 
-    pub fn report(&self, id: usize, out: &mut Stdout) {
+    pub fn report(&self, id: usize) -> String {
         let trials = self.trials;
         let queries = self.queries;
         let commits = self.commits;
         let copied = self.copied;
-        out.write(format!("stats {id} {trials} {queries} {commits} {copied}\n").as_bytes());
+        format!("stats {id} {trials} {queries} {commits} {copied}")
     }
 }
