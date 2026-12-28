@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0034"}
+// Both traits consume exactly the Box<u8> at this call.
+trait A { fn take(self: Box<Self>) -> usize; }
+impl A for u8 { fn take(self: Box<Self>) -> usize { 1 } }
+trait B { fn take(self) -> usize; }
+impl B for Box<u8> { fn take(self) -> usize { 2 } }
+pub fn probe() -> usize { Box::new(4u8).take() }

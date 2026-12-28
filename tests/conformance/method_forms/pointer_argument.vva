@@ -1,0 +1,13 @@
+// expect: value 112
+// witness: {}
+use std::marker::PhantomData;
+trait First { fn go(self) -> usize; }
+impl<T> First for PhantomData<fn(T) -> T> { fn go(self) -> usize { 1 } }
+trait Second { fn go(&self) -> usize; }
+impl<T> Second for T { fn go(&self) -> usize { 2 } }
+
+pub fn probe() -> usize {
+    let same = PhantomData::<fn(u8) -> u8>;
+    let other = PhantomData::<fn(u8) -> u16>;
+    same.go() * 100 + First::go(same) * 10 + other.go()
+}

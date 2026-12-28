@@ -2049,7 +2049,12 @@ impl super::Builder<'_, '_> {
                 ));
             }
         };
-        if !self.compiler.satisfies_identity(base, identity) {
+        let owner = match identity.declaration() {
+            Some(id) => named_method(self.compiler.source, &self.compiler.source.traits[id].methods, &name)
+                .map(|method| self.method_self(method, base)).unwrap_or(base),
+            None => base,
+        };
+        if !self.compiler.satisfies_identity(owner, identity) {
             return Err(err(
                 span,
                 "E_TRAIT",
@@ -2060,7 +2065,7 @@ impl super::Builder<'_, '_> {
             // Use the same implementation/default-body and associated-type
             // environment as a qualified call, retaining the recorded autoderef.
             let selection = self.compiler.method_selections.get(&expression).cloned();
-            let instance = self.compiler.declared_associated_method(base, identity, &name,
+            let instance = self.compiler.declared_associated_method(owner, identity, &name,
                 expression, span, span, &self.sub);
             if let Some(selection) = selection {
                 self.compiler.method_selections.insert(expression, selection);
@@ -2130,12 +2135,13 @@ impl super::Builder<'_, '_> {
         })?;
         let implementation = self.compiler.source.impls[owner].clone();
         let mut substitutions = BTreeMap::new();
-        self.infer_type(implementation.target, base, &mut substitutions)?;
-        substitutions.insert("Self".to_string(), base);
+        let implemented = self.method_self(index, base);
+        self.infer_type(implementation.target, implemented, &mut substitutions)?;
+        substitutions.insert("Self".to_string(), implemented);
         if self
             .compiler
             .resolve(implementation.target, &substitutions)?
-            != base
+            != implemented
         {
             return Err(err(
                 span,
@@ -2323,7 +2329,7 @@ impl super::Builder<'_, '_> {
         let mut substitutions = instance.substitutions;
         self.compiler.method_access(index, self.scope, span)?;
         let definition = self.compiler.source.functions[index].clone();
-        substitutions.insert("Self".to_string(), base);
+        substitutions.insert("Self".to_string(), self.method_self(index, base));
         let parameters = type_parameter_indices(&definition.generics);
         if !types.is_empty() {
             if types.len() != parameters.len() {

@@ -1,0 +1,10 @@
+// expect: reject E_MOVE
+// witness: {"rustCode":"E0382"}
+trait A { fn take(self: Box<Self>) -> usize; }
+impl A for u8 { fn take(self: Box<Self>) -> usize { 1 } }
+trait B { fn take(&self) -> usize; }
+impl<T> B for T { fn take(&self) -> usize { 2 } }
+pub fn probe() -> usize {
+    let p = Box::new(4u8);
+    p.take() + p.take()
+}

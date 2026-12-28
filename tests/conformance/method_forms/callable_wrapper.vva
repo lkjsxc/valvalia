@@ -1,0 +1,13 @@
+// expect: value 11
+// witness: {}
+struct W<T>(T);
+trait First { fn go(self) -> usize; }
+impl<T: Fn(u8) -> u8> First for W<T> { fn go(self) -> usize { 1 } }
+trait Second { fn go(&self) -> usize; }
+impl<T> Second for T { fn go(&self) -> usize { 2 } }
+fn identity(x: u8) -> u8 { x }
+pub fn probe() -> usize {
+    let f: &dyn Fn(u8) -> u8 = &identity;
+    let g: Box<dyn Fn(u8) -> u8> = Box::new(identity);
+    W(f).go() * 10 + W(g).go()
+}

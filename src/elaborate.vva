@@ -6030,6 +6030,8 @@ impl Builder<'_, '_> {
         }
         if selection.is_none() {
             loop {
+                selection = self.owned_method(base, name, expression, span)?;
+                if selection.is_some() { break; }
                 if let Some((steps, inner)) = self.box_contents(base, name, expression, span)? {
                     for _ in 0..steps { target.projections.push(ir::Projection::Deref); }
                     dereferences += steps;
@@ -6045,10 +6047,12 @@ impl Builder<'_, '_> {
             }
             // Views of a box and calls through `dyn` return before the choice is complete.
             if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.steps.insert(expression, (dereferences, None)); }
-            if let Some(value) = self.box_view(expression, &target, base, dereferences, name, _types, args, span)? {
-                return Ok(value);
+            if selection.is_none() {
+                if let Some(value) = self.box_view(expression, &target, base, dereferences, name, _types, args, span)? {
+                    return Ok(value);
+                }
+                selection = self.primitive_method_selection(base, name, expression, span)?;
             }
-            selection = self.primitive_method_selection(base, name, expression, span)?;
             if selection.is_none() {
                 selection = self.reference_method_selection(base, name, expression, span)?;
             }

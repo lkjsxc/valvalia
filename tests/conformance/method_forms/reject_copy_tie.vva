@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0034"}
+struct W(u8);
+trait A { fn take(self) -> usize; }
+impl<T: Copy> A for T { fn take(self) -> usize { 1 } }
+trait B { fn take(&self) -> usize; }
+impl<T> B for T { fn take(&self) -> usize { 2 } }
+pub fn probe() -> usize { W(4).take() }

@@ -1,0 +1,16 @@
+// expect: value 4722
+// witness: {}
+use std::rc::Rc;
+trait TakeBox { fn take(self: Box<Self>) -> u8; }
+impl TakeBox for u8 { fn take(self: Box<Self>) -> u8 { *self } }
+trait TakeRc { fn take(self: Rc<Self>) -> u8; }
+impl TakeRc for u8 { fn take(self: Rc<Self>) -> u8 { *self } }
+trait Borrow { fn take(&self) -> usize; }
+impl<T> Borrow for T { fn take(&self) -> usize { 2 } }
+
+pub fn probe() -> usize {
+    let first: u8 = Box::new(4u8).take();
+    let second: u8 = Rc::new(7u8).take();
+    first as usize * 1000 + second as usize * 100
+        + Box::new(4u16).take() * 10 + Rc::new(7u16).take()
+}
