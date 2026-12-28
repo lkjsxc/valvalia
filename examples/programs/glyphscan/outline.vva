@@ -1,5 +1,5 @@
-use crate::font::Glyph;
 use crate::fixed::{quotient, Round};
+use crate::font::Glyph;
 
 // Coordinates are raw 26.6 values. Pre-transform inputs in [0,2048]
 // leave room for the second difference and all midpoint sums.
@@ -66,7 +66,11 @@ impl<'a> Iterator for Edges<'a> {
                 self.pen = b;
                 return Some(Edge::Quad(Segment { a, b }, control));
             } else {
-                let b = if tag == 3 { self.start } else { self.next_point() };
+                let b = if tag == 3 {
+                    self.start
+                } else {
+                    self.next_point()
+                };
                 self.pen = b;
                 return Some(Edge::Line(Segment { a, b }));
             }

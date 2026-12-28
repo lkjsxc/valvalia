@@ -33,17 +33,19 @@ pub fn transform(scale: Factor, shear: Factor, x: Dot, y: Dot) -> Option<Affine>
     let tx = Factor(narrow(x.0 as i64 * 1024)?);
     let ty = Factor(narrow(y.0 as i64 * 1024)?);
     Some(Matrix {
-        rows: [
-            [scale, shear, tx],
-            [Factor(0), scale, ty],
-        ],
+        rows: [[scale, shear, tx], [Factor(0), scale, ty]],
     })
 }
 
 fn point(matrix: &Affine, p: Point) -> Option<Point> {
-    let input = Vector { values: [Dot(p.x), Dot(p.y), Dot(64)] };
+    let input = Vector {
+        values: [Dot(p.x), Dot(p.y), Dot(64)],
+    };
     let out = matrix.apply(&input)?;
-    Some(Point { x: out.values[0].0, y: out.values[1].0 })
+    Some(Point {
+        x: out.values[0].0,
+        y: out.values[1].0,
+    })
 }
 
 pub fn project(matrix: &Affine, source: &[Segment]) -> Option<Vec<Segment>> {

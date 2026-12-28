@@ -1,6 +1,6 @@
 // Both encodings have a signed 32-bit payload. Widen before every operation.
 // The product of any two payloads fits in i64, including MIN * MIN.
-use std::ops::{Add, Sub, Mul, Div};
+use std::ops::{Add, Div, Mul, Sub};
 
 #[derive(Clone, Copy)]
 pub struct Dot(pub i32);
@@ -21,11 +21,25 @@ pub enum Round {
 pub fn quotient(n: i64, d: i64, mode: Round) -> i64 {
     let q = n / d;
     let r = n % d;
-    if r == 0 { return q; }
+    if r == 0 {
+        return q;
+    }
     let sign = if n < 0 { -1i64 } else { 1i64 };
     match mode {
-        Round::Floor => if r < 0 { q - 1 } else { q },
-        Round::Ceil => if r > 0 { q + 1 } else { q },
+        Round::Floor => {
+            if r < 0 {
+                q - 1
+            } else {
+                q
+            }
+        }
+        Round::Ceil => {
+            if r > 0 {
+                q + 1
+            } else {
+                q
+            }
+        }
         Round::Truncate => q,
         Round::Even => {
             let a = r * sign;
@@ -49,7 +63,9 @@ pub fn narrow(n: i64) -> Option<i32> {
 fn ratio(a: i32, b: i32, unit: i64) -> Option<i32> {
     let n = a as i64 * unit;
     let d = b as i64;
-    if d == 0 { return None; }
+    if d == 0 {
+        return None;
+    }
     if d < 0 {
         narrow(quotient(-n, -d, Round::Even))
     } else {

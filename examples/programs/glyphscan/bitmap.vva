@@ -1,6 +1,6 @@
 use crate::errors::{fault, Fault};
-use crate::scan::{render, Sink};
 use crate::outline::Segment;
+use crate::scan::{render, Sink};
 
 pub struct Bitmap {
     pub width: usize,
@@ -21,8 +21,14 @@ impl Sink<u8> for Bitmap {
 }
 
 pub fn mask(lines: &[Segment], w: usize, h: usize) -> Result<Bitmap, Fault> {
-    if w > 256 || h > 256 { return Err(fault(12, w)); }
-    let mut result = Bitmap { width: w, height: h, pixels: vec![0u8; w * h] };
+    if w > 256 || h > 256 {
+        return Err(fault(12, w));
+    }
+    let mut result = Bitmap {
+        width: w,
+        height: h,
+        pixels: vec![0u8; w * h],
+    };
     render(lines, w, h, &mut result)?;
     Ok(result)
 }

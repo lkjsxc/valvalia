@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import fixtures
 
-MAX = 12
+MAX = 13
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = ROOT / "target/glyphscan"
@@ -55,6 +55,7 @@ def check(engine, stage):
         model = WORK / "model"
         run(["rustc", "--edition=2021", "-Awarnings", subset("model.rs", stage), "-o", model])
         expected += run([model], input=data)
+        data = b"GSQ" + data
         if stage >= 5:
             sampled = expected
             block = sampled.split(b"MASK\n")[1][:192]
@@ -86,7 +87,15 @@ def check(engine, stage):
         speed.measure(engine, 200000, run, COMPILER, HERE, WORK, split=stage > 11)
     if stage >= 12:
         import twins
-        twins.controls(WORK, COMPILER)
+        twins.controls(WORK, COMPILER, engine)
+    if stage >= 13:
+        for height in (7, 16):
+            result = run([COMPILER, "run", (HERE / "bands.vva").relative_to(ROOT),
+                          "--engine", engine, *grants, "--grant", "threads=2"],
+                         input=height.to_bytes(2, "little")+data)
+            if result != image:
+                raise ValueError(f"split mismatch {height} rows")
+            print(f"{height}-row bands matched {len(image)} bytes")
     print(f"{engine} through {stage} complete {len(expected)} bytes")
 
 

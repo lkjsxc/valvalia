@@ -32,7 +32,12 @@ pub fn band(data: &mut [u8], width: usize, top: usize) -> Result<Band<'_>, Fault
     if height > 4096 || top > 4096 - height {
         return Err(fault(23, top));
     }
-    Ok(Band { width, top: top as i32, height, pixels: data })
+    Ok(Band {
+        width,
+        top: top as i32,
+        height,
+        pixels: data,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -45,7 +50,9 @@ struct Window {
 fn clip(pos: i64, len: usize, bound: usize) -> Option<Window> {
     let left = pos.max(0);
     let right = (pos + len as i64).min(bound as i64);
-    if right <= left { return None; }
+    if right <= left {
+        return None;
+    }
     Some(Window {
         source: (left - pos) as usize,
         dest: left as usize,
@@ -68,7 +75,9 @@ impl<'a> Band<'a> {
     }
 
     pub fn stamp(&mut self, image: &Bitmap, x: i32, y: i32, ink: Ink) {
-        if ink.opacity == 0 { return; }
+        if ink.opacity == 0 {
+            return;
+        }
         let cols = match clip(x as i64, image.width, self.width) {
             Some(c) => c,
             None => return,
@@ -80,8 +89,11 @@ impl<'a> Band<'a> {
         for row in 0..rows.length {
             let src = (row + rows.source) * image.width + cols.source;
             let dst = (row + rows.dest) * self.width + cols.dest;
-            span(&mut self.pixels[dst..dst + cols.length],
-                 &image.pixels[src..src + cols.length], ink);
+            span(
+                &mut self.pixels[dst..dst + cols.length],
+                &image.pixels[src..src + cols.length],
+                ink,
+            );
         }
     }
 }

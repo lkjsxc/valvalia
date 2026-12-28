@@ -6,11 +6,24 @@ use crate::errors::{fault, Fault};
 use crate::font::Font;
 use crate::rect::rectangle;
 
-fn cached(face: &Font<'_>, id: usize, size: i32, phases: [i32; 2],
-          output: &mut [u8]) -> Result<(), Fault> {
+fn cached(
+    face: &Font<'_>,
+    id: usize,
+    size: i32,
+    phases: [i32; 2],
+    output: &mut [u8],
+) -> Result<(), Fault> {
     let mut cache = Cache::new(face, 2)?;
-    let first = cache.fill(Key { id, size, phase: phases[0] })?;
-    let second = cache.fill(Key { id, size, phase: phases[1] })?;
+    let first = cache.fill(Key {
+        id,
+        size,
+        phase: phases[0],
+    })?;
+    let second = cache.fill(Key {
+        id,
+        size,
+        phase: phases[1],
+    })?;
     let mut samples = [[0u8; 2]; 2];
     let handles = [first.handle, second.handle];
     for j in 0..2 {
@@ -36,8 +49,14 @@ fn cached(face: &Font<'_>, id: usize, size: i32, phases: [i32; 2],
     Ok(())
 }
 
-pub fn marks(face: &Font<'_>, id: usize, size: i32, phases: [i32; 2],
-             reuse: bool, output: &mut [u8]) -> Result<(), Fault> {
+pub fn marks(
+    face: &Font<'_>,
+    id: usize,
+    size: i32,
+    phases: [i32; 2],
+    reuse: bool,
+    output: &mut [u8],
+) -> Result<(), Fault> {
     if id >= face.glyphs.len() || output.len() % 2 != 0 || size < 1 || size > 63 {
         return Err(fault(28, id));
     }
@@ -50,9 +69,13 @@ pub fn marks(face: &Font<'_>, id: usize, size: i32, phases: [i32; 2],
         return Err(fault(28, id));
     }
     for phase in phases {
-        if phase < 0 || phase >= 64 { return Err(fault(14, id)); }
+        if phase < 0 || phase >= 64 {
+            return Err(fault(14, id));
+        }
     }
-    if reuse { return cached(face, id, size, phases, output); }
+    if reuse {
+        return cached(face, id, size, phases, output);
+    }
     let height = rect.bottom - rect.top;
     let width = rect.right - rect.left;
     let weight = height * 255;
@@ -60,7 +83,13 @@ pub fn marks(face: &Font<'_>, id: usize, size: i32, phases: [i32; 2],
     while i < output.len() {
         let x = phases[(i >> 1) & 1];
         let cut = 64 - rect.left - x;
-        let left = if cut < 0 { 0 } else if cut > width { width } else { cut };
+        let left = if cut < 0 {
+            0
+        } else if cut > width {
+            width
+        } else {
+            cut
+        };
         output[i] = ((left * weight + 2048) >> 12) as u8;
         output[i + 1] = (((width - left) * weight + 2048) >> 12) as u8;
         i += 2;

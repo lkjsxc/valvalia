@@ -48,28 +48,39 @@ fn outline(data: &[u8], base: usize) -> Result<(), Fault> {
         open = tag != 3;
         i += size;
     }
-    if open { return Err(fault(6, base + i)); }
+    if open {
+        return Err(fault(6, base + i));
+    }
     Ok(())
 }
 
 pub fn read(bytes: &[u8]) -> Result<Font<'_>, Fault> {
     let header = take(bytes, 0, 10)?;
-    if &header[..3] != b"GS1" { return Err(fault(2, 0)); }
+    if &header[..3] != b"GS1" {
+        return Err(fault(2, 0));
+    }
     let count = header[3] as usize;
     let start = word(header, 4);
     let middle = word(header, 6);
     let end = word(header, 8);
-    if count == 0 || start != 10 || start > middle || middle > end ||
-        end > bytes.len() || bytes.len() > 65535 ||
-        (middle - start) % 2 != 0 || (bytes.len() - end) % 3 != 0 {
+    if count == 0
+        || start != 10
+        || start > middle
+        || middle > end
+        || end > bytes.len()
+        || bytes.len() > 65535
+        || (middle - start) % 2 != 0
+        || (bytes.len() - end) % 3 != 0
+    {
         return Err(fault(3, 4));
     }
     let map = &bytes[start..middle];
     let pairs = &bytes[end..];
     let mut pos = start;
     while pos < middle {
-        if bytes[pos + 1] as usize >= count ||
-            (pos != start && bytes[pos - 2] >= bytes[pos]) {
+        if bytes[pos + 1] as usize >= count
+            || (pos != start && bytes[pos - 2] >= bytes[pos])
+        {
             return Err(fault(4, pos));
         }
         pos += 2;
@@ -77,7 +88,9 @@ pub fn read(bytes: &[u8]) -> Result<Font<'_>, Fault> {
 
     let mut glyphs = Vec::new();
     for _ in 0..count {
-        if end - pos < 3 { return Err(fault(5, pos)); }
+        if end - pos < 3 {
+            return Err(fault(5, pos));
+        }
         let advance = bytes[pos] as i32;
         let len = word(bytes, pos + 1);
         if advance == 0 || advance > 64 || len > end - pos - 3 {
@@ -89,12 +102,17 @@ pub fn read(bytes: &[u8]) -> Result<Font<'_>, Fault> {
         glyphs.push(Glyph { advance, commands });
         pos += len;
     }
-    if pos != end { return Err(fault(5, pos)); }
+    if pos != end {
+        return Err(fault(5, pos));
+    }
     while pos < bytes.len() {
         let left = bytes[pos] as usize;
         let right = bytes[pos + 1] as usize;
-        if left >= count || right >= count ||
-            bytes[pos + 2] > 32 || (pos > end && word(bytes, pos - 3) >= word(bytes, pos)) {
+        if left >= count
+            || right >= count
+            || bytes[pos + 2] > 32
+            || (pos > end && word(bytes, pos - 3) >= word(bytes, pos))
+        {
             return Err(fault(8, pos));
         }
         pos += 3;
@@ -109,8 +127,14 @@ impl<'a> Font<'a> {
         while first < last {
             let mid = (last + first) / 2;
             let code = self.map[2 * mid];
-            if ch == code { return self.map[2 * mid + 1] as usize; }
-            if ch < code { last = mid; } else { first = mid + 1; }
+            if ch == code {
+                return self.map[2 * mid + 1] as usize;
+            }
+            if ch < code {
+                last = mid;
+            } else {
+                first = mid + 1;
+            }
         }
         0
     }
@@ -120,8 +144,12 @@ impl<'a> Font<'a> {
         let mut i = 0usize;
         while i < self.pairs.len() {
             let pair = word(self.pairs, i);
-            if key == pair { return self.pairs[i + 2] as i32 - 16; }
-            if key < pair { break; }
+            if key == pair {
+                return self.pairs[i + 2] as i32 - 16;
+            }
+            if key < pair {
+                break;
+            }
             i += 3;
         }
         0

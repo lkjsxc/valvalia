@@ -13,8 +13,12 @@ pub fn int(v: i32) -> Q {
 }
 
 fn reduce(num: i128, den: i128) -> Q {
-    if den == 0 { return Q { n: 0, d: 0 }; }
-    if num == 0 { return int(0); }
+    if den == 0 {
+        return Q { n: 0, d: 0 };
+    }
+    if num == 0 {
+        return int(0);
+    }
     let mut a = if num < 0 { -num } else { num };
     let mut b = if den < 0 { -den } else { den };
     while b != 0 {
@@ -29,7 +33,10 @@ fn reduce(num: i128, den: i128) -> Q {
     if n <= -bound || n >= bound || d >= bound {
         Q { n: 0, d: 0 }
     } else {
-        Q { n: n as i64, d: d as i64 }
+        Q {
+            n: n as i64,
+            d: d as i64,
+        }
     }
 }
 
@@ -43,13 +50,19 @@ impl Q {
     }
 
     pub fn clamp(self) -> Q {
-        if self.n < 0 { return int(0); }
-        if int(4096).less(self) { return int(4096); }
+        if self.n < 0 {
+            return int(0);
+        }
+        if int(4096).less(self) {
+            return int(4096);
+        }
         self
     }
 
     pub fn grey(self) -> Option<u8> {
-        if self.d == 0 { return None; }
+        if self.d == 0 {
+            return None;
+        }
         let value = self.clamp();
         let den = value.d as i128 * 4096;
         Some(((value.n as i128 * 255 + den / 2) / den) as u8)
@@ -59,8 +72,10 @@ impl Q {
 impl Add for Q {
     type Output = Q;
     fn add(self, b: Q) -> Q {
-        reduce(self.n as i128 * b.d as i128 + self.d as i128 * b.n as i128,
-               self.d as i128 * b.d as i128)
+        reduce(
+            self.n as i128 * b.d as i128 + self.d as i128 * b.n as i128,
+            self.d as i128 * b.d as i128,
+        )
     }
 }
 
@@ -81,7 +96,9 @@ impl Mul for Q {
 impl Div for Q {
     type Output = Q;
     fn div(self, b: Q) -> Q {
-        if b.d == 0 { return b; }
+        if b.d == 0 {
+            return b;
+        }
         reduce(self.n as i128 * b.d as i128, self.d as i128 * b.n as i128)
     }
 }

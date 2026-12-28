@@ -1,7 +1,7 @@
 // An axis-aligned box needs no active edge list. Recognize the contour
 // exactly, including its close command. Other shapes take the general path.
-use crate::font::Glyph;
 use crate::bitmap::Bitmap;
+use crate::font::Glyph;
 
 #[derive(Clone, Copy)]
 pub struct BoxShape {
@@ -13,13 +13,14 @@ pub struct BoxShape {
 
 pub fn rectangle(glyph: &Glyph<'_>) -> Option<BoxShape> {
     let b = glyph.commands;
-    if b.len() != 13 || b[0] != 0 || b[3] != 1 || b[6] != 1 ||
-        b[9] != 1 || b[12] != 3 {
+    if b.len() != 13 || b[0] != 0 || b[3] != 1 || b[6] != 1 || b[9] != 1 || b[12] != 3 {
         return None;
     }
     let across = b[2] == b[5] && b[4] == b[7] && b[8] == b[11] && b[10] == b[1];
     let down = b[1] == b[4] && b[5] == b[8] && b[7] == b[10] && b[11] == b[2];
-    if !across && !down { return None; }
+    if !across && !down {
+        return None;
+    }
     Some(BoxShape {
         left: b[1].min(b[7]) as i32,
         right: b[1].max(b[7]) as i32,
@@ -60,6 +61,10 @@ impl BoxShape {
                 pixels.push(coverage(dx * dy));
             }
         }
-        Bitmap { width, height, pixels }
+        Bitmap {
+            width,
+            height,
+            pixels,
+        }
     }
 }

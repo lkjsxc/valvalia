@@ -1,27 +1,60 @@
 use crate::fixed::{Dot, Factor, Round};
 
 fn show(x: Option<i32>) -> i64 {
-    match x { Some(v) => v as i64, None => 2147483648i64 }
+    match x {
+        Some(v) => v as i64,
+        None => 2147483648i64,
+    }
 }
 
 pub fn numbers(out: &mut Stdout) {
-    let values = [-2147483648i32, -98304, -96, -32, -1, 0, 1, 32, 96, 98304, 2147483647];
+    let values = [
+        -2147483648i32,
+        -98304,
+        -96,
+        -32,
+        -1,
+        0,
+        1,
+        32,
+        96,
+        98304,
+        2147483647,
+    ];
     for &n in &values {
         for &m in &values {
             let a = Dot(n);
             let b = Dot(m);
             let x = Factor(n);
             let y = Factor(m);
-            out.write(format!("{} {} {} {} {} {} {} {}\n",
-                show((a + &b).map(|v| v.0)), show((a - b).map(|v| v.0)),
-                show((a * &b).map(|v| v.0)), show((a / b).map(|v| v.0)),
-                a.round(Round::Floor), a.round(Round::Ceil),
-                a.round(Round::Truncate), a.round(Round::Even)).as_bytes());
-            out.write(format!("{} {} {} {} {} {} {} {}\n",
-                show((x + y).map(|v| v.0)), show((x - &y).map(|v| v.0)),
-                show((x * y).map(|v| v.0)), show((x / &y).map(|v| v.0)),
-                x.round(Round::Floor), x.round(Round::Ceil),
-                x.round(Round::Truncate), x.round(Round::Even)).as_bytes());
+            out.write(
+                format!(
+                    "{} {} {} {} {} {} {} {}\n",
+                    show((a + &b).map(|v| v.0)),
+                    show((a - b).map(|v| v.0)),
+                    show((a * &b).map(|v| v.0)),
+                    show((a / b).map(|v| v.0)),
+                    a.round(Round::Floor),
+                    a.round(Round::Ceil),
+                    a.round(Round::Truncate),
+                    a.round(Round::Even)
+                )
+                .as_bytes(),
+            );
+            out.write(
+                format!(
+                    "{} {} {} {} {} {} {} {}\n",
+                    show((x + y).map(|v| v.0)),
+                    show((x - &y).map(|v| v.0)),
+                    show((x * y).map(|v| v.0)),
+                    show((x / &y).map(|v| v.0)),
+                    x.round(Round::Floor),
+                    x.round(Round::Ceil),
+                    x.round(Round::Truncate),
+                    x.round(Round::Even)
+                )
+                .as_bytes(),
+            );
         }
     }
 }
@@ -31,7 +64,9 @@ pub fn fields(face: &crate::font::Font<'_>, out: &mut Stdout) {
         out.write(format!("map {} {}\n", pair[0], face.lookup(pair[0])).as_bytes());
     }
     for glyph in &face.glyphs {
-        out.write(format!("glyph {} {}\n", glyph.advance, glyph.commands.len()).as_bytes());
+        out.write(
+            format!("glyph {} {}\n", glyph.advance, glyph.commands.len()).as_bytes(),
+        );
         out.write(glyph.commands);
     }
     for pair in face.pairs.chunks(3) {
@@ -44,18 +79,22 @@ pub fn fields(face: &crate::font::Font<'_>, out: &mut Stdout) {
 pub fn lines(face: &crate::font::Font<'_>, out: &mut Stdout) {
     for glyph in &face.glyphs {
         for s in crate::outline::flatten(glyph) {
-            out.write(format!("L {} {} {} {}\n", s.a.x, s.a.y, s.b.x, s.b.y).as_bytes());
+            out.write(
+                format!("L {} {} {} {}\n", s.a.x, s.a.y, s.b.x, s.b.y).as_bytes(),
+            );
         }
     }
 }
 
 pub fn transforms(face: &crate::font::Font<'_>, out: &mut Stdout) {
-    use crate::affine::{transform, project};
+    use crate::affine::{project, transform};
     let m = transform(Factor(98304), Factor(-8192), Dot(-23), Dot(41)).unwrap();
     for glyph in &face.glyphs {
         let src = crate::outline::flatten(glyph);
         for s in project(&m, &src).unwrap() {
-            out.write(format!("T {} {} {} {}\n", s.a.x, s.a.y, s.b.x, s.b.y).as_bytes());
+            out.write(
+                format!("T {} {} {} {}\n", s.a.x, s.a.y, s.b.x, s.b.y).as_bytes(),
+            );
         }
     }
 }
@@ -73,19 +112,34 @@ pub fn trace(face: &crate::font::Font<'_>, out: &mut Stdout) {
     use crate::cache::{Action, Cache, Key};
     let mut cache = Cache::new(face, 2).unwrap();
     let mut saved = Vec::new();
-    for (id, size, phase) in [(1usize,8,0), (2,9,0), (1,8,0), (1,8,17),
-                              (1,9,17), (1,8,17), (3,11,31)] {
+    for (id, size, phase) in [
+        (1usize, 8, 0),
+        (2, 9, 0),
+        (1, 8, 0),
+        (1, 8, 17),
+        (1, 9, 17),
+        (1, 8, 17),
+        (3, 11, 31),
+    ] {
         let entry = cache.fill(Key { id, size, phase }).unwrap();
         match entry.action {
-            Action::Hit => { out.write(b"H\n"); }
-            Action::Miss => { out.write(b"M\n"); }
+            Action::Hit => {
+                out.write(b"H\n");
+            }
+            Action::Miss => {
+                out.write(b"M\n");
+            }
             Action::Evict(k) => {
                 out.write(format!("E {} {} {}\n", k.id, k.size, k.phase).as_bytes());
             }
         }
         saved.push(entry.handle);
         for &h in &saved {
-            if cache.get(h).is_some() { out.write(b"+"); } else { out.write(b"-"); }
+            if cache.get(h).is_some() {
+                out.write(b"+");
+            } else {
+                out.write(b"-");
+            }
         }
         let image = cache.get(entry.handle).unwrap();
         out.write(&image.pixels);
@@ -98,8 +152,13 @@ pub fn pens(face: &crate::font::Font<'_>, out: &mut Stdout) {
         let run = crate::run::shape(face, &style, b"AVAO V?B").unwrap();
         for glyph in &run.glyphs {
             let (x, key) = glyph.locate(size, Dot(-13)).unwrap();
-            out.write(format!("P {} {} {} {} {}\n",
-                glyph.id, glyph.x.0, glyph.end.0, x, key.phase).as_bytes());
+            out.write(
+                format!(
+                    "P {} {} {} {} {}\n",
+                    glyph.id, glyph.x.0, glyph.end.0, x, key.phase
+                )
+                .as_bytes(),
+            );
         }
     }
 }
@@ -111,8 +170,13 @@ pub fn breaks(face: &crate::font::Font<'_>, out: &mut Stdout) {
         let mode = crate::layout::alignment(n).unwrap();
         let paragraph = crate::layout::wrap(face, &style, text, 28 * 64, mode).unwrap();
         for line in &paragraph.lines {
-            out.write(format!("W {} {} {} {} ", line.start, line.offset.0,
-                              line.run.width.0, line.final_line).as_bytes());
+            out.write(
+                format!(
+                    "W {} {} {} {} ",
+                    line.start, line.offset.0, line.run.width.0, line.final_line
+                )
+                .as_bytes(),
+            );
             out.write(line.run.text);
             for p in &line.run.glyphs {
                 out.write(format!(" {}", p.x.0).as_bytes());
@@ -127,9 +191,25 @@ pub fn composite(face: &crate::font::Font<'_>, out: &mut Stdout) {
     let mut image = vec![213u8; 63];
     let shape = crate::cache::raster(&face.glyphs[2], 9, 25).unwrap();
     let mut target = band(&mut image, 9, 0).unwrap();
-    for (x, y) in [(-3,-4), (5,-3), (-2,3), (6,4), (1,0), (-20,0)] {
-        target.stamp(&shape, x, y, Ink { value: 17, opacity: 183 });
+    for (x, y) in [(-3, -4), (5, -3), (-2, 3), (6, 4), (1, 0), (-20, 0)] {
+        target.stamp(
+            &shape,
+            x,
+            y,
+            Ink {
+                value: 17,
+                opacity: 183,
+            },
+        );
     }
-    target.stamp(&shape, 0, 1, Ink { value: 255, opacity: 71 });
+    target.stamp(
+        &shape,
+        0,
+        1,
+        Ink {
+            value: 255,
+            opacity: 71,
+        },
+    );
     out.write(&image);
 }

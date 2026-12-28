@@ -93,16 +93,22 @@ impl<'a> Cache<'a> {
     }
 
     pub fn get(&self, handle: Handle) -> Option<&Bitmap> {
-        if handle.slot >= self.entries.len() { return None; }
+        if handle.slot >= self.entries.len() {
+            return None;
+        }
         let slot = &self.entries[handle.slot];
-        if slot.generation != handle.generation { return None; }
+        if slot.generation != handle.generation {
+            return None;
+        }
         Some(&slot.image)
     }
 
     // Never roll the clock back or reuse a generation. A failed raster
     // cannot eject a resident entry.
     pub fn fill(&mut self, key: Key) -> Result<Lookup, Fault> {
-        if key.id >= self.face.glyphs.len() { return Err(fault(16, key.id)); }
+        if key.id >= self.face.glyphs.len() {
+            return Err(fault(16, key.id));
+        }
         let now = match self.clock.checked_add(1) {
             Some(n) => n,
             None => return Err(fault(17, 0)),
@@ -113,27 +119,43 @@ impl<'a> Cache<'a> {
                 self.clock = now;
                 self.entries[i].used = now;
                 return Ok(Lookup {
-                    handle: Handle { slot: i, generation: self.entries[i].generation },
+                    handle: Handle {
+                        slot: i,
+                        generation: self.entries[i].generation,
+                    },
                     action: Action::Hit,
                 });
             }
-            if self.entries[i].used < self.entries[oldest].used { oldest = i; }
+            if self.entries[i].used < self.entries[oldest].used {
+                oldest = i;
+            }
         }
         let image = raster(&self.face.glyphs[key.id], key.size, key.phase)?;
-        let entry = Slot { key, generation: now, used: now, image };
+        let entry = Slot {
+            key,
+            generation: now,
+            used: now,
+            image,
+        };
         self.clock = now;
         if self.entries.len() < self.capacity {
             let slot = self.entries.len();
             self.entries.push(entry);
             Ok(Lookup {
-                handle: Handle { slot, generation: now },
+                handle: Handle {
+                    slot,
+                    generation: now,
+                },
                 action: Action::Miss,
             })
         } else {
             let old = self.entries[oldest].key;
             self.entries[oldest] = entry;
             Ok(Lookup {
-                handle: Handle { slot: oldest, generation: now },
+                handle: Handle {
+                    slot: oldest,
+                    generation: now,
+                },
                 action: Action::Evict(old),
             })
         }

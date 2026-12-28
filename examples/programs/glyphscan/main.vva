@@ -1,34 +1,40 @@
-mod rect;
+mod affine;
+mod bitmap;
+mod cache;
+mod errors;
+mod fixed;
+mod font;
+mod fraction;
+mod layout;
+mod outline;
 mod page;
 mod paint;
-mod layout;
-mod run;
-mod cache;
-mod fraction;
-mod scan;
-mod bitmap;
-mod affine;
-mod outline;
-mod errors;
-mod font;
-mod fixed;
 mod probes;
+mod rect;
+mod run;
+mod scan;
+mod stream;
 
 pub fn main(mut out: Stdout, mut input: Stdin) {
-    let data = input.read_to_end().unwrap();
-    if data.starts_with(b"GP1") {
-        match page::file(&data) {
-            Ok(image) => { out.write(&image); }
-            Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
+    let data = match stream::load(&mut input, stream::PAGE_LIMIT) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            stream::report(&mut out, Err(e));
+            return;
         }
+    };
+    if !data.starts_with(b"GSQ") {
+        stream::report(&mut out, page::file(&data));
         return;
     }
     probes::numbers(&mut out);
-    let mut at = 0usize;
+    let mut at = 3usize;
     while at + 2 <= data.len() {
         let len = font::word(&data, at);
         at += 2;
-        if len > data.len() - at { break; }
+        if len > data.len() - at {
+            break;
+        }
         match font::read(&data[at..at + len]) {
             Ok(face) => {
                 probes::fields(&face, &mut out);
@@ -40,7 +46,9 @@ pub fn main(mut out: Stdout, mut input: Stdin) {
                 probes::breaks(&face, &mut out); // stage 8
                 probes::composite(&face, &mut out); // stage 9
             }
-            Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
+            Err(e) => {
+                out.write(format!("error {} {}\n", e.code, e.at).as_bytes());
+            }
         }
         at += len;
     }

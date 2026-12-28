@@ -55,7 +55,11 @@ impl<'a> Reader<'a> {
 
     fn signed(&mut self) -> Result<i32, Fault> {
         let raw = self.number()? as i32;
-        if raw > 32767 { Ok(raw - 65536) } else { Ok(raw) }
+        if raw > 32767 {
+            Ok(raw - 65536)
+        } else {
+            Ok(raw)
+        }
     }
 
     fn block(&mut self) -> Result<Block<'a>, Fault> {
@@ -93,7 +97,9 @@ impl<'a> Reader<'a> {
 
 pub fn decode(bytes: &[u8]) -> Result<Page<'_>, Fault> {
     let mut reader = Reader { bytes, pos: 0 };
-    if reader.take(3)? != b"GP1" { return Err(fault(26, 0)); }
+    if reader.take(3)? != b"GP1" {
+        return Err(fault(26, 0));
+    }
     let width = reader.number()?;
     let height = reader.number()?;
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
@@ -112,11 +118,21 @@ pub fn decode(bytes: &[u8]) -> Result<Page<'_>, Fault> {
     for _ in 0..count {
         let block = reader.block()?;
         total += block.text.len();
-        if total > 65535 { return Err(fault(21, reader.pos)); }
+        if total > 65535 {
+            return Err(fault(21, reader.pos));
+        }
         blocks.push(block);
     }
-    if reader.pos != bytes.len() { return Err(fault(27, reader.pos)); }
-    Ok(Page { width, height, paper, face, blocks })
+    if reader.pos != bytes.len() {
+        return Err(fault(27, reader.pos));
+    }
+    Ok(Page {
+        width,
+        height,
+        paper,
+        face,
+        blocks,
+    })
 }
 
 // Resolve the layout once. Entries carry a key and integral origin, allowing
@@ -133,7 +149,13 @@ pub fn plan(page: &Page<'_>) -> Result<Vec<Draw>, Fault> {
     let mut draws = Vec::new();
     for block in &page.blocks {
         let settings = style(block.size, block.tracking)?;
-        let paragraph = wrap(&page.face, &settings, block.text, block.measure * 64, block.mode)?;
+        let paragraph = wrap(
+            &page.face,
+            &settings,
+            block.text,
+            block.measure * 64,
+            block.mode,
+        )?;
         let mut y = block.y;
         for line in &paragraph.lines {
             let base = Dot(block.x * 64 + line.offset.0);
@@ -142,8 +164,17 @@ pub fn plan(page: &Page<'_>) -> Result<Vec<Draw>, Fault> {
                     Some(pair) => pair,
                     None => return Err(fault(20, line.start)),
                 };
-                if x < page.width as i32 && x > -256 && y < page.height as i32 && y > -256 {
-                    draws.push(Draw { key, x, y, ink: block.ink });
+                if x < page.width as i32
+                    && x > -256
+                    && y < page.height as i32
+                    && y > -256
+                {
+                    draws.push(Draw {
+                        key,
+                        x,
+                        y,
+                        ink: block.ink,
+                    });
                 }
             }
             y += block.leading;
@@ -164,8 +195,13 @@ fn paint(target: &mut Band<'_>, face: &Font<'_>, draws: &[Draw]) -> Result<(), F
     Ok(())
 }
 
-pub fn rows(data: &mut [u8], width: usize, top: usize, face: &Font<'_>,
-            draws: &[Draw]) -> Result<(), Fault> {
+pub fn rows(
+    data: &mut [u8],
+    width: usize,
+    top: usize,
+    face: &Font<'_>,
+    draws: &[Draw],
+) -> Result<(), Fault> {
     let mut target = band(data, width, top)?;
     paint(&mut target, face, draws)
 }

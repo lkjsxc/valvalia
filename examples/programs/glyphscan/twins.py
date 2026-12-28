@@ -72,26 +72,26 @@ SITES = {
 }
 
 
-def controls(work, compiler):
+def controls(work, compiler, engine):
+    folder = work / "twins"
+    folder.mkdir(exist_ok=True)
     for name, (src, bad, good, rust_code) in CASES.items():
         assert src.count(bad) == 1
         for passes, text in [(False, src), (True, src.replace(bad, good))]:
-            file = work / (name + ("_ok" if passes else "_bad") + ".vva")
-            file.write_text(text)
-            for cmd in ([compiler, "check", file],
-                        ["rustc", "--edition=2021", "--emit=metadata", "--out-dir", work, file]):
-                p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-                log = p.stderr + p.stdout
-                print(file.stem, Path(cmd[0]).name, p.returncode, log.splitlines()[:1])
-                if (p.returncode == 0) != passes:
-                    raise ValueError(log)
-                code = rust_code if cmd[0] == "rustc" else SITES[name]
-                if not passes and code not in log:
-                    raise ValueError(log)
+            file = folder / (name + ("_ok" if passes else "_bad") + ".vva")
+            site, _, code = SITES[name].split(":")
+            outcome = "output" if passes else f"reject {code.strip()} {site}"
+            file.write_text(text + "// expect: " + outcome + "\n")
+            cmd = ["rustc", "--edition=2021", "--emit=metadata", "--out-dir", work, file]
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            if (p.returncode == 0) != passes or (not passes and rust_code not in p.stderr):
+                raise ValueError(p.stderr)
+    cmd = [compiler, "test", folder, "--jobs", "1", "--engine", engine]
+    subprocess.run(cmd, timeout=25, check=True)
     print("complete 5/5 twins on both compilers")
 
 
 if __name__ == "__main__":
     from check import WORK, COMPILER
     WORK.mkdir(parents=True, exist_ok=True)
-    controls(WORK, COMPILER)
+    controls(WORK, COMPILER, "interpreter")
