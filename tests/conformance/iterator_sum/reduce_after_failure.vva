@@ -1,0 +1,33 @@
+// expect: value 0
+// As with collect, a failed item ends the adapter even for a custom reduction
+// that keeps asking for more. Rust 1.101.0 can resume here.
+use std::iter::{Product, Sum};
+
+struct Poll;
+fn poll<I: Iterator<Item = usize>>(mut items: I) -> Poll {
+    for _ in 0..3 { assert!(items.next().is_none()); }
+    Poll
+}
+impl Sum<usize> for Poll {
+    fn sum<I: Iterator<Item = usize>>(items: I) -> Self { poll(items) }
+}
+impl Product<usize> for Poll {
+    fn product<I: Iterator<Item = usize>>(items: I) -> Self { poll(items) }
+}
+
+pub fn probe() -> usize {
+    let mut values = [Err(7u8), Ok(3usize), Err(8)].into_iter();
+    let sum: Result<Poll, u8> = values.by_ref().sum();
+    if sum.err() != Some(7) || values.next() != Some(Ok(3)) { return 1; }
+    let mut values = [Err(7u8), Ok(3usize), Err(8)].into_iter();
+    let product: Result<Poll, u8> = values.by_ref().product();
+    if product.err() != Some(7) || values.next() != Some(Ok(3)) { return 2; }
+
+    let mut values = [None, Some(3usize), None].into_iter();
+    let sum: Option<Poll> = values.by_ref().sum();
+    if sum.is_some() || values.next() != Some(Some(3)) { return 3; }
+    let mut values = [None, Some(3usize), None].into_iter();
+    let product: Option<Poll> = values.by_ref().product();
+    if product.is_some() || values.next() != Some(Some(3)) { return 4; }
+    0
+}

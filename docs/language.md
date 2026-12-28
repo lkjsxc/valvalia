@@ -4331,8 +4331,12 @@ If it stops earlier, collection succeeds. With `by_ref()`, the caller keeps the
 including any later failure. This also works for
 [borrowed items](../tests/conformance/iterator_sum/collect_prefix_views.vva)
 and [mutable items](../tests/conformance/iterator_sum/collect_poll.vva).
-If the source itself yields no item, a destination that polls it again can
-still see later items.
+
+After a [failed item](../tests/conformance/iterator_sum/collect_after_failure.vva),
+each further call to `next()` by the destination returns `None` without
+reading the source. With Rust 1.101.0 those calls can consume later items
+and replace the first error. If the source iterator itself returns `None`,
+both languages allow a later call to yield another item.
 
 When [the error type `E` contains a view](../tests/conformance/iterator_sum/collect_view_error.vva),
 valvalia still buffers successes until the first error or the end of the input
@@ -4368,8 +4372,10 @@ float sums start from -0.0 as in Rust 1.97. The result can differ
 from the item type. For example, `impl Sum<u8> for Count` supports both
 `values.sum::<Count>()` and `<Count as Sum<u8>>::sum(values)` for an
 iterator of bytes. `Option<T>` and `Result<T, E>` [sum and multiply](../tests/conformance/iterator_sum/options_and_results.vva)
-items of the same form wherever T does. The first `None` or `Err` is the result, the source
-is not read past it, and an overflow before it [still traps](../tests/conformance/iterator_sum/trap_before_error.vva).
+items of the same form wherever T does. The first `None` or `Err` is the result.
+As with `collect`, [extra calls to `next()`](../tests/conformance/iterator_sum/reduce_after_failure.vva)
+by a custom reduction leave the tail unread, even where Rust 1.101.0 resumes.
+An overflow before the failure [still traps](../tests/conformance/iterator_sum/trap_before_error.vva).
 An error type that holds a view, `&'static str` among them, is refused here
 (`E_BORROW`), though Rust accepts it: use an owned error, or collect into
 `Result<Vec<_>, _>` and sum that. A [borrowed item implementation](../tests/conformance/iterator_sum/borrowed_items.vva)

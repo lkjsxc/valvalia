@@ -1,0 +1,32 @@
+// expect: value 0
+// Rust 1.101.0 can resume on the third poll and replace the first error.
+use std::cell::Cell;
+use std::iter::FromIterator;
+
+struct Poll;
+impl FromIterator<usize> for Poll {
+    fn from_iter<I: IntoIterator<Item = usize>>(items: I) -> Self {
+        let mut it = items.into_iter();
+        assert_eq!(it.next(), Some(1));
+        for _ in 0..4 { assert!(it.next().is_none()); }
+        Poll
+    }
+}
+
+pub fn probe() -> usize {
+    let mut results = vec![Ok(1usize), Err(7u8), Ok(3), Err(8), Ok(5)].into_iter();
+    let result: Result<Poll, u8> = results.by_ref().collect();
+    if result.err() != Some(7) || results.len() != 3 { return 1; }
+    if results.next() != Some(Ok(3)) || results.next() != Some(Err(8)) { return 2; }
+
+    let mut options = vec![Some(1usize), None, Some(3), None, Some(5)].into_iter();
+    let option: Option<Poll> = options.by_ref().collect();
+    if option.is_some() || options.len() != 3 { return 3; }
+    if options.next() != Some(Some(3)) || options.next() != Some(None) { return 4; }
+
+    let seen = Cell::new(0usize);
+    let inspected: Result<Poll, u8> = vec![Ok(1usize), Err(7u8), Ok(3)].into_iter()
+        .inspect(|_| seen.set(seen.get() + 1)).collect();
+    if inspected.err() != Some(7) || seen.get() != 2 { return 5; }
+    0
+}
