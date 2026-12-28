@@ -62,6 +62,9 @@ pub fn raster(glyph: &Glyph<'_>, size: i32, phase: i32) -> Result<Bitmap, Fault>
     if size < 1 || size > 63 || phase < 0 || phase >= 64 {
         return Err(fault(14, 0));
     }
+    if let Some(rect) = crate::rect::rectangle(glyph) {
+        return Ok(rect.scale(size, phase).image());
+    }
     let scale = Factor(size * 8192);
     let matrix = match transform(scale, Factor(0), Dot(phase), Dot(0)) {
         Some(m) => m,

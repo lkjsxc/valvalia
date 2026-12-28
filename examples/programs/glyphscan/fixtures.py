@@ -72,3 +72,9 @@ def page():
 if __name__ == "__main__":
     import sys
     sys.stdout.buffer.write(page())
+
+
+def dot_batch(count):
+    shape = rect(0, 0, 1, 1)
+    return (pack("<I", count) + b"GS1" + pack("<BHHH", 1, 10, 12, 15+len(shape))
+            + bytes([46, 0]) + pack("<BH", 2, len(shape)) + shape)

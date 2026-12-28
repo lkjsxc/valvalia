@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import fixtures
 
-MAX = 10
+MAX = 11
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = ROOT / "target/glyphscan"
@@ -81,6 +81,9 @@ def check(engine, stage):
         if image != reference:
             raise ValueError(f"PGM mismatch {image[:40]!r}")
         print(f"page matched {len(image)} bytes")
+    if stage >= 11:
+        import speed
+        speed.measure(engine, 200000, run, COMPILER, HERE, WORK)
     print(f"{engine} through {stage} complete {len(expected)} bytes")
 
 

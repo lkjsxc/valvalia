@@ -1,0 +1,69 @@
+// Rasterize a strip of tiny marks in two-pixel cells. The inputs share a
+// shape and size. Each cell can select either of two fractional origins.
+// Pin both cached masks for the duration of this read-only run.
+use crate::cache::{Cache, Key};
+use crate::errors::{fault, Fault};
+use crate::font::Font;
+use crate::rect::rectangle;
+
+fn cached(face: &Font<'_>, id: usize, size: i32, phases: [i32; 2],
+          output: &mut [u8]) -> Result<(), Fault> {
+    let mut cache = Cache::new(face, 2)?;
+    let first = cache.fill(Key { id, size, phase: phases[0] })?;
+    let second = cache.fill(Key { id, size, phase: phases[1] })?;
+    let mut samples = [[0u8; 2]; 2];
+    let handles = [first.handle, second.handle];
+    for j in 0..2 {
+        let image = match cache.get(handles[j]) {
+            Some(value) => value,
+            None => return Err(fault(18, j)),
+        };
+        for k in 0..image.pixels.len() {
+            samples[j][k] = image.pixels[k];
+        }
+    }
+    let mut filled = output.len().min(4);
+    for i in 0..filled {
+        output[i] = samples[i / 2][i % 2];
+    }
+    // Copy an integral number of periods, except on the last pass.
+    while filled < output.len() {
+        let n = filled.min(output.len() - filled);
+        let (prefix, rest) = output.split_at_mut(filled);
+        rest[..n].copy_from_slice(&prefix[..n]);
+        filled += n;
+    }
+    Ok(())
+}
+
+pub fn marks(face: &Font<'_>, id: usize, size: i32, phases: [i32; 2],
+             reuse: bool, output: &mut [u8]) -> Result<(), Fault> {
+    if id >= face.glyphs.len() || output.len() % 2 != 0 || size < 1 || size > 63 {
+        return Err(fault(28, id));
+    }
+    let design = match rectangle(&face.glyphs[id]) {
+        Some(value) => value,
+        None => return Err(fault(28, id)),
+    };
+    let rect = design.scale(size, 0);
+    if rect.right > 64 || rect.bottom > 64 {
+        return Err(fault(28, id));
+    }
+    for phase in phases {
+        if phase < 0 || phase >= 64 { return Err(fault(14, id)); }
+    }
+    if reuse { return cached(face, id, size, phases, output); }
+    let height = rect.bottom - rect.top;
+    let width = rect.right - rect.left;
+    let weight = height * 255;
+    let mut i = 0usize;
+    while i < output.len() {
+        let x = phases[(i >> 1) & 1];
+        let cut = 64 - rect.left - x;
+        let left = if cut < 0 { 0 } else if cut > width { width } else { cut };
+        output[i] = ((left * weight + 2048) >> 12) as u8;
+        output[i + 1] = (((width - left) * weight + 2048) >> 12) as u8;
+        i += 2;
+    }
+    Ok(())
+}

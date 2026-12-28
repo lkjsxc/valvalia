@@ -1,0 +1,31 @@
+mod rect;
+mod strip;
+// Timing excludes font validation, startup, buffer allocation and output.
+// Every sample writes all rendered pixels to stdout after timing.
+mod fixed;
+mod font;
+mod errors;
+mod affine;
+mod outline;
+mod fraction;
+mod scan;
+mod bitmap;
+mod cache;
+mod run;
+
+use crate::font::{read, word};
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let data = input.read_to_end().unwrap();
+    let count = word(&data, 0) + 65536 * word(&data, 2);
+    let face = read(&data[4..]).unwrap();
+    for size in [4, 6, 8] {
+        for cached in [false, true] {
+            let mut pixels = vec![0u8; count * 2];
+            let start = clock.nanoseconds().unwrap();
+            strip::marks(&face, 0, size, [0, 8], cached, &mut pixels).unwrap();
+            let elapsed = clock.nanoseconds().unwrap() - start;
+            out.write(format!("{} {} {} {}\n", size, cached, count, elapsed).as_bytes());
+            out.write(&pixels);
+        }
+    }
+}
