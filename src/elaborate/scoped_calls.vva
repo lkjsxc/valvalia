@@ -1,11 +1,20 @@
 //! Fixed callable regions in the discarded definition program. Region variables
 //! belong to declarations; type equality never identifies their scopes.
-use super::origins::Label;
+use super::origins::{Label, RegionLeaf};
 use super::{Compiler, Instance, PendingFunction, Result, a, err, ir};
 use crate::check::scoped::{NamedLeaf, Region, Requirement, Scope};
 use std::collections::{BTreeMap, BTreeSet};
 
 type RegionBindings = BTreeMap<Label, BTreeSet<Region>>;
+
+/// Collected while checking a declaration or a direct call. These
+/// substitutions are obligations on the caller, never solver assumptions.
+#[derive(Default)]
+pub(super) struct Forwarding {
+    pub(super) source: Option<usize>,
+    pub(super) regions: BTreeMap<String, Region>,
+    pub(super) recursive: BTreeSet<String>,
+}
 
 fn region(scope: usize, name: &str) -> Region {
     Region {
@@ -538,8 +547,60 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    /// A named input at the callee can stand for a caller's fixed input.
+    /// Match the entire resolved application except for the two region names.
+    /// Fresh and independently established applications need no such equation.
+    pub(super) fn forwarded_bound(&mut self, ty: usize, bound: a::TypeId,
+        substitutions: &BTreeMap<String, usize>, inputs: &mut Forwarding) -> Result<bool> {
+        let Some(callee) = inputs.source else { return Ok(false); };
+        let (path, span, name) = {
+            let node = &self.source.types[bound];
+            let a::Type::Path(path) = &node.kind else { return Ok(false); };
+            if !path.bindings.is_empty() || self.source.relaxed_bounds.contains(&bound) { return Ok(false); }
+            let Some(requested) = crate::generics::trait_regions::argument(self.source, path) else { return Ok(false); };
+            let a::TraitRegion::Function(scope, name) = requested.region else { return Ok(false); };
+            let contracts = self.contracts.as_ref().unwrap();
+            if scope != callee || !contracts.parameters.contains(&ty) {
+                return Ok(false);
+            }
+            (path.clone(), node.span, name)
+        };
+        let identity = self.trait_identity(ty, &path, substitutions, span)?;
+        let crate::generics::TraitIdentity::Applied(owner, arguments, Some(needed)) = &identity
+            else { return Ok(false); };
+        self.trait_argument_contract(ty, &identity, span)?;
+        let satisfied = self.satisfies_identity(ty, &identity);
+        let contracts = self.contracts.as_ref().unwrap();
+        let Some(given) = contracts.rigid.get(&ty) else { return Ok(satisfied); };
+        if callee == contracts.active_scope {
+            // The exact premise proves the trait at this one lifetime. A fresh
+            // bound or an independent implementation needs no such restriction.
+            if satisfied && given.contains(&identity) {
+                inputs.recursive.insert(name);
+            }
+            return Ok(satisfied);
+        }
+        if satisfied { return Ok(true); }
+        let mut fixed: Option<Region> = None;
+        for assumption in given {
+            let crate::generics::TraitIdentity::Applied(other, values, Some(input)) = assumption else { continue; };
+            if owner != other || arguments != values || needed.position != input.position { continue; }
+            let a::TraitRegion::Function(caller, lifetime) = &input.region else { continue; };
+            if *caller != contracts.active_scope || fixed.is_some() { return Ok(false); }
+            fixed = Some(region(*caller, lifetime));
+        }
+        let Some(fixed) = fixed else { return Ok(false); };
+        if let Some(previous) = inputs.regions.insert(name, fixed.clone()) {
+            if previous != fixed {
+                return Err(err(span, "E_TRAIT", "one input lifetime cannot stand for two different fixed trait arguments"));
+            }
+        }
+        Ok(true)
+    }
+
     fn source_requirements(
         &self,
+        target: usize,
         instance: &Instance,
         function: &ir::Function,
     ) -> Result<Vec<Requirement>> {
@@ -550,6 +611,11 @@ impl Compiler<'_> {
         // The caller's own `T: Trait<'x>` proves this function's bound, so the
         // lifetime this bound names is the caller's 'x.
         if let Some(contracts) = &self.contracts {
+            if let Some(names) = contracts.recursive_inputs.get(&target) {
+                for name in names {
+                    insert_region(&mut bindings, Label::Lifetime(name.clone()), region(instance.source, name));
+                }
+            }
             for application in crate::generics::trait_lifetimes::applications(self.source, instance.source) {
                 let Some(ty) = instance.substitutions.get(&application.subject) else { continue; };
                 let Some(regions) = contracts.trait_lifetimes.get(&(*ty, application.owner)) else { continue; };
@@ -563,6 +629,25 @@ impl Compiler<'_> {
         // If 'long: 'short and the call fixes 'short to an enclosing region,
         // every 'long argument must outlive that same enclosing obligation.
         let edges = self.region_edges(instance.source);
+        let forwarded = match &self.contracts {
+            Some(contracts) => contracts.forwarded.get(&target),
+            None => None,
+        };
+        if let Some(inputs) = forwarded {
+            let source = &self.source.functions[instance.source];
+            // Input origins prove a lower bound. A returned view or a second
+            // fixed region could also demand the opposite inequality.
+            if self.has_view(function.result) || crate::resolve::trait_regions::uses_lifetime(self.source, source.result) {
+                return Err(err(source.span, "E_UNSUPPORTED", "forwarding a fixed trait input requires a result without views"));
+            }
+            for (name, fixed) in inputs {
+                let label = Label::Lifetime(name.clone());
+                if edges.contains_key(&region(instance.source, name)) || bindings.contains_key(&label) {
+                    return Err(err(source.span, "E_UNSUPPORTED", "forwarding needs an independent trait input lifetime"));
+                }
+                insert_region(&mut bindings, label, fixed.clone());
+            }
+        }
         loop {
             let mut changed = false;
             for (long, shorts) in &edges {
@@ -600,6 +685,7 @@ impl Compiler<'_> {
                 type_regions.get_mut(&name).unwrap().insert(region);
             }
         }
+        let mut supplied: BTreeSet<String> = BTreeSet::new();
         for (argument, parameter) in self.source.functions[instance.source]
             .params
             .iter()
@@ -608,6 +694,14 @@ impl Compiler<'_> {
             for leaf in
                 self.region_leaves(instance.source, parameter.ty, function.locals[argument].ty)
             {
+                if let (Some(inputs), Label::Lifetime(name)) = (forwarded, &leaf.label) {
+                    if inputs.contains_key(name) {
+                        if leaf.mutable_storage {
+                            return Err(err(parameter.span, "E_UNSUPPORTED", "a forwarded trait input cannot name mutable storage"));
+                        }
+                        supplied.insert(name.clone());
+                    }
+                }
                 let mut regions = if leaf.label == Label::Static {
                     // Every constructor and write must establish this field's
                     // promise. A capture that reaches it need only live until
@@ -636,6 +730,10 @@ impl Compiler<'_> {
                     });
                 }
             }
+        }
+        if forwarded.is_some_and(|inputs| supplied.len() != inputs.len()) {
+            return Err(err(self.source.functions[instance.source].span, "E_UNSUPPORTED",
+                "a forwarded trait bound needs an input carrying its lifetime"));
         }
         Ok(normalize(requirements))
     }
@@ -712,13 +810,44 @@ impl Compiler<'_> {
         })
     }
 
-    /// Whether the body can mix two declared regions in the storage of one.
+    /// Whether the body can mix two declared regions in the storage of one. A
+    /// class that holds several regions of an exchanged type has no name here.
     fn mixes_regions(&self, index: usize, scope: &Scope) -> bool {
-        if scope.exchanged || !self.stores_views(index) { return false; }
+        if !self.stores_views(index) { return false; }
         let mut regions: BTreeSet<Region> = BTreeSet::new();
         for (leaf, region) in &scope.parameters { if !scope.unnamed.contains(leaf) { regions.insert(region.clone()); } }
         for annotation in &scope.annotations.bindings { regions.insert(annotation.region.clone()); }
         regions.len() > 1usize
+    }
+
+    /// The leaves of a type, and those behind each view that a type parameter
+    /// brings. The parameter is one type at each of its places, so equal labels
+    /// have equal regions at every depth. Those behind another view are marked.
+    fn leaves_behind(&self, root: usize, leaves: Vec<RegionLeaf>) -> Vec<(Vec<ir::Projection>, Label, bool)> {
+        let mut found = Vec::new();
+        let mut pending: Vec<(Vec<ir::Projection>, Label, Vec<usize>)> = Vec::new();
+        for leaf in leaves { pending.push((leaf.path, leaf.label, Vec::new())); }
+        pending.reverse();
+        while let Some((path, label, chain)) = pending.pop() {
+            found.push((path.clone(), label.clone(), !chain.is_empty()));
+            let Label::Parameter(name, relative) = &label else { continue; };
+            let Some(view) = crate::check::projected_type(&self.types, root, &path) else { continue; };
+            let ir::TypeKind::Ref { inner, .. } = &self.types[view].kind else { continue; };
+            if chain.contains(&view) { continue; }
+            for (step, _) in crate::check::reference_paths(&self.types, *inner) {
+                let mut deeper = path.clone();
+                deeper.push(ir::Projection::Deref);
+                deeper.extend_from_slice(&step);
+                let Some(deeper) = crate::check::class_path(&self.types, root, &deeper) else { continue; };
+                let mut within = relative.clone();
+                within.push(ir::Projection::Deref);
+                within.extend_from_slice(&step);
+                let mut around = chain.clone();
+                around.push(view);
+                pending.push((deeper, Label::Parameter(name.clone(), within), around));
+            }
+        }
+        found
     }
 
     /// The views that a callee returns or stores, with the inputs that supply
@@ -728,13 +857,23 @@ impl Compiler<'_> {
         let function = &self.functions[target];
         let source = &self.source.functions[callee.source];
         let mut named = Vec::new();
-        let Some(ir::ReturnSource::Leaves(contract)) = &function.return_source else { return named; };
+        // A result with an omitted region names one input, not its leaves.
+        let mut elides = false;
+        let contract = match &function.return_source {
+            Some(ir::ReturnSource::Leaves(contract)) => contract.clone(),
+            Some(ir::ReturnSource::Parameter { index, projections }) => {
+                elides = true;
+                self.parameter_leaves(&function.locals, function.result, *index, projections)
+            }
+            _ => return named,
+        };
         let Ok(elided) = self.return_elision(callee.source, &function.locals, function.result) else { return named; };
-        let result = self.region_leaves(callee.source, source.result, function.result);
+        let result = self.leaves_behind(function.result, self.region_leaves(callee.source, source.result, function.result));
         let mut inputs = Vec::new();
         for (index, parameter) in source.params.iter().enumerate() {
-            for leaf in self.region_leaves(callee.source, parameter.ty, function.locals[index].ty) {
-                inputs.push((ir::InputLeaf { index, projections: leaf.path }, leaf.label));
+            let ty = function.locals[index].ty;
+            for (path, label, deeper) in self.leaves_behind(ty, self.region_leaves(callee.source, parameter.ty, ty)) {
+                inputs.push((ir::InputLeaf { index, projections: path }, label, deeper));
             }
         }
         let edges = self.region_edges(callee.source);
@@ -743,27 +882,27 @@ impl Compiler<'_> {
             let (Some(long), Some(short)) = (named_region(callee.source, long), named_region(callee.source, short)) else { return false; };
             reaches(&edges, long, &short)
         };
-        for leaf in contract {
+        for leaf in &contract {
             let ir::LeafOrigin::Inputs { inputs: from, .. } = &leaf.origin else { continue; };
-            let mut outputs: Vec<(Vec<ir::Projection>, Label)> = Vec::new();
+            let mut outputs: Vec<(Vec<ir::Projection>, Label, bool)> = Vec::new();
             if let Some(parameter) = leaf.store {
-                for (input, label) in &inputs {
-                    if input.index == parameter { outputs.push((input.projections.clone(), label.clone())); }
+                for (input, label, deeper) in &inputs {
+                    if input.index == parameter { outputs.push((input.projections.clone(), label.clone(), *deeper)); }
                 }
             } else {
-                for output in &result {
-                    let mut label = output.label.clone();
+                for (path, label, deeper) in &result {
+                    let mut label = label.clone();
                     if matches!(label, Label::Elided { .. }) {
                         if let Some(known) = &elided { label = known.clone(); }
                     }
-                    outputs.push((output.path.clone(), label));
+                    outputs.push((path.clone(), label, *deeper));
                 }
             }
             let mut certain = true;
             let mut open = false;
             let mut associated = false;
             let mut behind: BTreeMap<Vec<ir::Projection>, Option<Vec<(ir::InputLeaf, bool)>>> = BTreeMap::new();
-            for (path, label) in &outputs {
+            for (path, label, deeper) in &outputs {
                 if !path.starts_with(&leaf.projections) { continue; }
                 if path.len() == leaf.projections.len() {
                     associated = matches!(label, Label::Associated(_, _));
@@ -771,7 +910,7 @@ impl Compiler<'_> {
                         // No name ties a type parameter to an input of another
                         // type. The body takes the view from there, so a bound does.
                         let mut known = matches!(label, Label::Parameter(_, _));
-                        for (candidate, other) in &inputs {
+                        for (candidate, other, _) in &inputs {
                             if candidate == input && covers(other, label) { known = true; }
                         }
                         certain &= known;
@@ -780,16 +919,31 @@ impl Compiler<'_> {
                 }
                 let mut supplied = Vec::new();
                 if !matches!(label, Label::Static | Label::Unknown) {
-                    for (input, other) in &inputs {
+                    for (input, other, _) in &inputs {
                         if covers(other, label) { supplied.push((input.clone(), other == label)); }
                     }
                 }
                 let known = *label == Label::Static || !supplied.is_empty();
+                // The name of a type parameter does not reach a source with another
+                // name, as the items of an iterator. The view comes from there.
+                if *deeper && *label != Label::Static {
+                    let mut reached = known;
+                    for source in from {
+                        let mut found = false;
+                        for (input, _) in &supplied {
+                            found |= input.index == source.index && input.projections.len() > source.projections.len()
+                                && input.projections.starts_with(&source.projections);
+                        }
+                        reached &= found;
+                    }
+                    if !reached { continue; }
+                }
                 open |= !known;
                 behind.insert(path[leaf.projections.len()..].to_vec(), if known { Some(supplied) } else { None });
             }
             // An associated type hides which of its inputs hold the view.
             if associated { certain = !open; }
+            if elides { certain = false; }
             named.push(NamedLeaf { store: leaf.store, projections: leaf.projections.clone(), certain, behind });
         }
         named
@@ -881,7 +1035,7 @@ impl Compiler<'_> {
         let mut calls = BTreeMap::new();
         let mut failures = BTreeMap::new();
         for (function, instance) in &instances {
-            match self.source_requirements(instance, &self.functions[*function]) {
+            match self.source_requirements(*function, instance, &self.functions[*function]) {
                 Ok(requirements) => {
                     if !requirements.is_empty() {
                         calls.insert(*function, requirements);

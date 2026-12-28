@@ -2856,6 +2856,25 @@ binder in `T: for<'a> Trait<&'a X>` requires the application for any input
 region. Inline bounds and where clauses share this rule, including
 `where for<'a> T: Trait<&'a X>`.
 
+A direct call to a generic function can
+[pass on a fixed bound](../tests/conformance/trait_regions/forward_input.vva).
+For example, given `T: Read<&'a str>`, a helper can require
+[`T: Read<&'x str>`](../tests/conformance/trait_regions/forward_where.vva).
+The caller's bound fixes `'x` to `'a`. Every input for `'x` must live that
+long, including a [second input](../tests/conformance/trait_regions/reject_forward_second.vva).
+Neither an [unrelated lifetime](../tests/conformance/trait_regions/reject_forward_unrelated.vva)
+nor a [short local borrow](../tests/conformance/trait_regions/reject_forward_local.vva)
+suffices. This rule requires a unique matching bound, an independent input
+lifetime and a result without views.
+
+A [recursive call](../tests/conformance/trait_regions/recursive_fixed.vva)
+that uses its own fixed bound must respect the same lifetime. A borrow of a
+[local vector](../tests/conformance/trait_regions/reject_recursive_fixed.vva)
+is too short, including with [explicit type arguments](../tests/conformance/trait_regions/reject_recursive_where.vva)
+or inside a [record](../tests/conformance/trait_regions/reject_recursive_record.vva).
+A [higher-ranked bound](../tests/conformance/trait_regions/recursive_fresh.vva)
+allows a fresh borrow on each call.
+
 An implementation may quantify its reference argument independently of its
 receiver, as in `impl<'a, 'b> Compare<&'b [u8]> for &'a [u8]`. The same
 implementation can prove either a fresh or a fixed application. A static
@@ -3978,6 +3997,19 @@ gives
 ([case](../tests/conformance/mutable_iteration/generic_bound.vva)). A nominal type's own implementation for `&mut Type`
 is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
 
+`for x in [&mut a, &mut b]` lends the written places [in turn](../tests/conformance/listed_views/fields.vva).
+An array literal directly in the loop, with `&mut` before at least one element, makes no
+array: each element gets a hidden variable, in order, and a counted loop reborrows one of
+them per round. The ordinary borrow rules therefore refuse
+[one place twice](../tests/conformance/listed_views/reject_same_twice.vva) and any
+[use of a listed place](../tests/conformance/listed_views/reject_write_before_break.vva) in
+the body, also just before it leaves the loop, as in Rust. An element may leave through
+`return` or `break`, and the last one [can be used after the loop](../tests/conformance/listed_views/last.vva).
+A variable that holds one while the next round lends its own is refused (E_BORROW), which Rust
+accepts. A reference variable in the list is moved, where Rust reborrows it after the first element.
+Arrays, Vecs and Boxes of `&mut` as values, and lists of tuples that hold one, are still
+refused (E_BORROW).
+
 `iter_mut()` on a Vec, slice or array gives an `Iterator` with `Item = &'a mut T`.
 Its items can live side by side, and adapters such as `enumerate` pass them on.
 It also has `next_back` and `len`. A `for` directly over it lowers to the same
@@ -4161,8 +4193,23 @@ String accepts `char`, [`&char`](../tests/conformance/library_slice5/string_from
 items. `Option<C>` and `Result<C, E>` collect
 [optional](../tests/conformance/library_slice3/collect_option.vva) and
 [fallible](../tests/conformance/library_slice3/collect_result.vva) items into
-any destination `C`. The first `None` or `Err` is the result, and the source
-is not read past it. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
+any destination `C`. The [destination decides how far to read](../tests/conformance/iterator_sum/collect_prefix.vva).
+The first `None` or `Err` it encounters ends collection and becomes the result.
+If it stops earlier, collection succeeds. With `by_ref()`, the caller keeps the
+[unread items](../tests/conformance/iterator_sum/collect_prefix_drop.vva),
+including any later failure. This also works for
+[borrowed items](../tests/conformance/iterator_sum/collect_prefix_views.vva)
+and [mutable items](../tests/conformance/iterator_sum/collect_poll.vva).
+If the source itself yields no item, a destination that polls it again can
+still see later items.
+
+When [the error type `E` contains a view](../tests/conformance/iterator_sum/collect_view_error.vva),
+valvalia still buffers successes until the first error or the end of the input
+to keep the error's origin separate. It returns that error directly or calls
+`C::from_iter` with the buffered items. This differs from Rust for destinations
+that stop early.
+
+[BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap and [BTreeMap](../tests/conformance/pass/collect_ordered_map.vva)
 accept key-value pairs and keep the last value for a repeated key. Each destination implements `FromIterator<Item>` for

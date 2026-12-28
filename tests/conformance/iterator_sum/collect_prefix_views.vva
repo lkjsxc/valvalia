@@ -1,0 +1,32 @@
+// expect: value 0
+// witness: {}
+use std::iter::FromIterator;
+
+struct First<T>(Option<T>);
+impl<T> FromIterator<T> for First<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        First(items.into_iter().next())
+    }
+}
+
+pub fn probe() -> usize {
+    let text = String::from("word");
+    let word = text.as_str();
+    let mut rows = [Ok(word), Err(7u8), Ok("tail")].into_iter();
+    let first: Result<First<&str>, u8> = rows.by_ref().collect();
+    let rest: Result<Vec<&str>, u8> = rows.by_ref().collect();
+    if rest.unwrap_err() != 7 || rows.next().unwrap().unwrap() != "tail" { return 1; }
+    if first.unwrap().0.unwrap() != "word" { return 2; }
+    let mut opts = [Some(word), None].into_iter();
+    let one: Option<First<&str>> = opts.by_ref().collect();
+    if one.unwrap().0.unwrap() != "word" || opts.next() != Some(None) { return 3; }
+
+    let mut borrowed = [Ok("one"), Err(word), Ok("two")].into_iter();
+    let bad: Result<Vec<&str>, &str> = borrowed.by_ref().collect();
+    if bad.unwrap_err() != "word" || borrowed.next().unwrap().unwrap() != "two" { return 4; }
+    let fixed: Result<Vec<&str>, &'static str> = [Ok(word), Err("no")].into_iter().collect();
+    if fixed.unwrap_err() != "no" { return 5; }
+    let good: Result<Vec<&str>, u8> = [Ok(word), Ok("next")].into_iter().collect();
+    if good.unwrap()[0] != "word" { return 6; }
+    0
+}

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// Popping from the second vector keeps the first vector borrowed.
+struct Mark<'a> { number: &'a usize }
+pub fn probe() -> usize {
+    let mut numbers = vec![42usize];
+    let mut marks = vec![Mark { number: &numbers[0] }];
+    let mut next = || marks.pop().unwrap().number;
+    let kept = next();
+    numbers.push(1);
+    *kept
+}

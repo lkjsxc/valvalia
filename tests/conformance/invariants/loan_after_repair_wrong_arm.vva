@@ -1,0 +1,13 @@
+// expect: trap R0009
+use std::marker::Invariant;
+sealed struct Reel { head: usize, end: usize, cue: usize }
+impl Invariant for Reel { fn holds(&self) -> bool { self.head <= self.end } }
+impl Reel {
+    fn load(end: usize) -> Self { Self { head: end, end, cue: 0usize } }
+    fn total(&self) -> usize { self.head * 1000usize + self.end * 10usize + self.cue }
+    fn rewind(&mut self, end: usize) -> &mut usize {
+        if self.end < end { self.head = 0usize; } else { self.end = end; }
+        &mut self.cue
+    }
+}
+pub fn probe() -> usize { let mut reel = Reel::load(50usize); { let cue = reel.rewind(17usize); *cue = 7usize; } reel.total() }

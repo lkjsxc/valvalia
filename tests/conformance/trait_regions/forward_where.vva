@@ -1,0 +1,13 @@
+// expect: value 6
+// witness: {}
+trait Read<Q> { fn read(&self, q: Q) -> usize; }
+struct Reader;
+impl<'a> Read<&'a str> for Reader {
+    fn read(&self, q: &'a str) -> usize { q.len() + 1 }
+}
+fn read<'x, T>(r: &T, q: &'x str) -> usize where T: Read<&'x str> { r.read(q) }
+fn go<'a, T: Read<&'a str>>(r: &T, q: &'a str) -> usize { read(r, q) + read::<T>(r, "x") }
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    go(&Reader, &s)
+}

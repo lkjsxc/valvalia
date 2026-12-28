@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A type that holds itself keeps its regions for a store through a method.
+struct Row<'r> { label: &'r str }
+struct Node<'v, 'r> { rows: Vec<&'v Row<'r>>, next: Option<Box<Node<'v, 'r>>> }
+impl<'v, 'r> Node<'v, 'r> { fn rows(&mut self) -> &mut Vec<&'v Row<'r>> { &mut self.rows } }
+fn add<'v, 'r, 'b>(node: &mut Node<'v, 'r>, row: &'v Row<'b>) -> &'r str {
+    node.rows().push(row);
+    node.rows[0].label
+}
+pub fn probe() -> usize {
+    let new = String::from("new");
+    let row = Row { label: &new };
+    let mut node = Node { rows: vec![], next: None };
+    add(&mut node, &row).len()
+}

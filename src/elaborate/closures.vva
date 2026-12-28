@@ -1026,14 +1026,19 @@ impl Compiler<'_> {
                 }
             }
             for (leaf, mutable) in crate::check::reference_paths(&self.types, ty) {
-                if mutable && !path.is_empty() {
-                    continue;
-                }
                 let mut projections = path.clone();
-                for projection in leaf {
-                    projections.push(projection);
+                projections.extend_from_slice(&leaf);
+                let input = ir::InputLeaf { index, projections };
+                if mutable && !path.is_empty() {
+                    // A repeatable closure cannot return its exclusive capture.
+                    // It can return shared views stored in the captured value,
+                    // for example the views of an element removed by Vec::pop.
+                    for view in self.views_behind(parameter.ty, &input, None) {
+                        inputs.insert(view, false);
+                    }
+                } else {
+                    inputs.insert(input, mutable);
                 }
-                inputs.insert(ir::InputLeaf { index, projections }, mutable);
             }
         }
         // Stored references reached through captured descriptors have their own

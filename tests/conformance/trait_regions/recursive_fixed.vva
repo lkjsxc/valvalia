@@ -1,0 +1,14 @@
+// expect: value 4
+// witness: {}
+trait Read<Q> { fn read(&self, q: Q) -> u64; }
+struct Reader;
+impl<'k> Read<&'k [u64]> for Reader {
+    fn read(&self, q: &'k [u64]) -> u64 { q[0] }
+}
+fn visit<'x, T: Read<&'x [u64]>>(reader: &T, q: &'x [u64], n: u64) -> u64 {
+    if n == 0 { reader.read(q) } else { visit(reader, q, n - 1) }
+}
+pub fn probe() -> u64 {
+    let data = vec![4u64, 5];
+    visit(&Reader, &data, 2)
+}

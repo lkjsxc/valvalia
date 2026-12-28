@@ -1310,8 +1310,8 @@ A guard evaluates `holds` on this owner and passes the result to an ordinary cal
 with `requires(Param(0))`. Only the success edge establishes the predicate.
 A guard for another owner or a different method supplies no coverage. The
 producer inserts a guard at the boundary. Where an exclusive loan into the owner is
-still live there, the guard goes right after the last operation that opened the
-owner, and a program is refused when the loan already lives at that point. Raw
+still live there, the guard goes just before that loan begins, on every path that
+opened the owner. A program is refused when no such point covers the boundary. Raw
 IR must prove each boundary or contain a valid guard.
 
 Inferred facts are local to checking. The [authenticated unit

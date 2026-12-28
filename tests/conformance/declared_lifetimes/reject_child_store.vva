@@ -1,0 +1,21 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The child that a method returns has the regions of its parent.
+struct Row<'r> { label: &'r str }
+struct Node<'v, 'r> { rows: Vec<&'v Row<'r>>, next: Option<Box<Node<'v, 'r>>> }
+impl<'v, 'r> Node<'v, 'r> {
+    fn child(&mut self) -> &mut Self {
+        if self.next.is_none() { return self; }
+        self.next.as_mut().unwrap()
+    }
+}
+fn add<'v, 'r, 'b>(node: &mut Node<'v, 'r>, row: &'v Row<'b>) -> &'r str {
+    node.child().rows.push(row);
+    node.rows[0].label
+}
+pub fn probe() -> usize {
+    let new = String::from("new");
+    let row = Row { label: &new };
+    let mut node = Node { rows: vec![], next: None };
+    add(&mut node, &row).len()
+}

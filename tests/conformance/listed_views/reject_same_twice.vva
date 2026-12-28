@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+// The same place cannot be lent twice.
+struct Pan { dish: usize, left: usize }
+struct Stove { left: Pan, right: Pan, served: usize }
+fn stove() -> Stove { Stove { left: Pan { dish: 1, left: 2 }, right: Pan { dish: 2, left: 5 }, served: 0 } }
+fn run(stove: &mut Stove) -> usize { for pan in [&mut stove.left, &mut stove.left] { pan.left += 1; } stove.left.left }
+pub fn probe() -> usize { let mut stove = stove(); run(&mut stove) }

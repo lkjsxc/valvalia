@@ -1,0 +1,15 @@
+// expect: value 17177
+use std::marker::Invariant;
+sealed struct Reel { head: usize, end: usize, cue: usize }
+impl Invariant for Reel { fn holds(&self) -> bool { self.head <= self.end } }
+impl Reel {
+    fn load(end: usize) -> Self { Self { head: end, end, cue: 0usize } }
+    fn total(&self) -> usize { self.head * 1000usize + self.end * 10usize + self.cue }
+    fn rewind(&mut self, end: usize, stop: bool) -> Option<&mut usize> {
+        self.end = end;
+        if stop { return None; }
+        if self.head > end { self.head = end; }
+        Some(&mut self.cue)
+    }
+}
+pub fn probe() -> usize { let mut reel = Reel::load(50usize); if let Some(cue) = reel.rewind(17usize, false) { *cue = 7usize; } reel.total() }

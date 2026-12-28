@@ -1,0 +1,43 @@
+// expect: value 22321415
+// witness: {}
+// A returned reference shows the part that its signature names. A row enters
+// it with the region of that part, or a longer one, whatever the others hold.
+struct Row<'r> { label: &'r str }
+struct Two<'v, 'r, 's> { left: Vec<&'v Row<'r>>, right: Vec<&'v Row<'s>> }
+impl<'v, 'r, 's> Two<'v, 'r, 's> {
+    fn left(&mut self) -> &mut Vec<&'v Row<'r>> { &mut self.left }
+    fn right(&mut self) -> Option<&mut Vec<&'v Row<'s>>> { Some(&mut self.right) }
+}
+struct Node<'a, 'b> { name: &'a str, next: Option<Box<Node<'b, 'a>>> }
+fn first<A, B>(pair: &mut (A, B)) -> &mut A { &mut pair.0 }
+fn second<A, B>(pair: &mut (A, B)) -> &mut B { &mut pair.1 }
+fn parts<'v, 'r, 'b>(pair: &mut (Vec<&'v Row<'r>>, Vec<&'v Row<'b>>), old: &'v Row<'r>, new: &'v Row<'b>) {
+    first(pair).push(old);
+    let next = second(pair);
+    next.push(new);
+    next.push(new);
+}
+fn fields<'v, 'r, 's, 'b: 'r>(two: &mut Two<'v, 'r, 's>, new: &'v Row<'b>, old: &'v Row<'s>) {
+    let next = two;
+    next.left().push(new);
+    next.left().push(new);
+    if let Some(rows) = next.right() { rows.push(old); }
+}
+fn beside<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>, node: &Node<'v, 'r>) -> usize {
+    rows.push(row);
+    let next = match &node.next { Some(next) => next.name.len(), None => 0 };
+    node.name.len() * 10 + next
+}
+pub fn probe() -> usize {
+    let (old, new) = (String::from("oak"), String::from("birch"));
+    let (one, two) = (Row { label: &old }, Row { label: &new });
+    let mut pair = (vec![&one], Vec::new());
+    parts(&mut pair, &one, &two);
+    let mut both = Two { left: vec![&one], right: vec![&two] };
+    fields(&mut both, &two, &one);
+    let node = Node { name: "n", next: Some(Box::new(Node { name: "next", next: None })) };
+    let mut rows = vec![&one];
+    let names = beside(&mut rows, &two, &node);
+    let counts = pair.0.len() * 1000 + pair.1.len() * 100 + both.left.len() * 10 + both.right.len();
+    counts * 10000 + names * 100 + rows[1].label.len() * 3
+}

@@ -1,0 +1,63 @@
+// expect: value 123
+// witness: {}
+use std::cell::Cell;
+use std::iter::FromIterator;
+use std::rc::Rc;
+
+struct Row(usize, Rc<Cell<usize>>);
+impl Drop for Row {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+struct First(Option<Row>);
+impl FromIterator<Row> for First {
+    fn from_iter<I: IntoIterator<Item = Row>>(input: I) -> Self {
+        First(input.into_iter().next())
+    }
+}
+
+// A borrowed error takes the eager path. Each preceding row drops once,
+// and the next row remains in the borrowed iterator until the caller takes it.
+fn borrowed_error() {
+    let message = String::from("stop");
+    let first = Rc::new(Cell::new(0usize));
+    let second = Rc::new(Cell::new(0usize));
+    let tail = Rc::new(Cell::new(0usize));
+    let mut rows = vec![
+        Ok::<Row, &str>(Row(1, Rc::clone(&first))),
+        Ok(Row(2, Rc::clone(&second))),
+        Err(message.as_str()),
+        Ok(Row(3, Rc::clone(&tail))),
+        Err("later"),
+    ].into_iter();
+    let result: Result<Vec<Row>, &str> = rows.by_ref().collect();
+    assert_eq!(result.err(), Some("stop"));
+    assert_eq!(first.get(), 1);
+    assert_eq!(second.get(), 2);
+    assert_eq!(tail.get(), 0);
+    assert_eq!(rows.len(), 2);
+    drop(rows.next().unwrap().unwrap());
+    assert_eq!(tail.get(), 3);
+    assert_eq!(rows.next().unwrap().err(), Some("later"));
+    drop(rows);
+    assert_eq!(first.get(), 1);
+    assert_eq!(second.get(), 2);
+    assert_eq!(tail.get(), 3);
+}
+
+pub fn probe() -> usize {
+    borrowed_error();
+    let log = Rc::new(Cell::new(0usize));
+    let mut rows = vec![
+        Ok::<Row, u8>(Row(1, Rc::clone(&log))),
+        Ok(Row(2, Rc::clone(&log))),
+        Err(7),
+        Ok(Row(3, Rc::clone(&log))),
+    ].into_iter();
+    let head: Result<First, u8> = rows.by_ref().collect();
+    assert_eq!(log.get(), 0);
+    assert_eq!(rows.len(), 3);
+    drop(head.unwrap().0);
+    assert_eq!(log.get(), 1);
+    drop(rows);
+    log.get()
+}

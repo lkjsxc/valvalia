@@ -152,8 +152,8 @@ impl Compiler<'_> {
         bodies
     }
 
-    /// Give bodies the exchanges that they make within one exclusive input:
-    /// their own writes from a sibling view, and those of their direct calls.
+    /// Describe exchanges inside an exclusive input and transfers of shared
+    /// views between closure arguments, including those made by direct calls.
     pub(super) fn propagate_stores(&mut self) {
         let mut callers: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         let mut pending: BTreeSet<usize> = BTreeSet::new();
@@ -425,7 +425,7 @@ impl Compiler<'_> {
         let writes = self.view_writes(function);
         if writes.is_empty() { return None; }
         let flow = Flow::new(&self.types, &self.functions, function);
-        let mut exchanges: BTreeSet<Exchange> = BTreeSet::new();
+        let mut exchanges: BTreeSet<ViewMove> = BTreeSet::new();
         for (target, path, value) in writes {
             for (leaf, mutable) in crate::check::reference_paths(&self.types, function.locals[value].ty) {
                 if mutable { continue; }
@@ -460,7 +460,7 @@ impl Compiler<'_> {
         let function = &self.functions[caller];
         let Some(ir::ReturnSource::Leaves(contract)) = &self.functions[callee].return_source else { return None; };
         let flow = Flow::new(&self.types, &self.functions, function);
-        let mut exchanges: BTreeSet<Exchange> = BTreeSet::new();
+        let mut exchanges: BTreeSet<ViewMove> = BTreeSet::new();
         // The callee may still fall back to a wider bound.
         let mut contract = contract.clone();
         if let Some(wider) = self.return_fallbacks.get(&callee) {
@@ -482,12 +482,22 @@ impl Compiler<'_> {
     }
 
     fn exchange_contract(&self, index: usize, source: Option<usize>,
-        exchanges: BTreeSet<Exchange>) -> Option<ir::ReturnSource> {
+        exchanges: BTreeSet<ViewMove>) -> Option<ir::ReturnSource> {
         let function = &self.functions[index];
         let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
-        for (parameter, to, from) in exchanges {
-            if !self.exchanges(function, source, parameter, &to, &from) { continue; }
-            let input = ir::InputLeaf { index: parameter, projections: from };
+        for ((parameter, to), (other, from)) in exchanges {
+            if parameter == other {
+                if !self.exchanges(function, source, parameter, &to, &from) { continue; }
+            } else {
+                // A closure can transfer an element's shared views from a vector
+                // argument into another argument. Its caller must account for the
+                // transfer under the caller's own declared regions.
+                if parameter == 0 || other == 0 || !self.closures.checked_functions.contains(&index)
+                    || !self.behind_exclusive(function.locals[parameter].ty, &to) { continue; }
+                let ir::TypeKind::Ref { inner, mutable: true } = self.types[function.locals[other].ty].kind else { continue; };
+                if !matches!(self.types[inner].kind, ir::TypeKind::Vec { .. }) { continue; }
+            }
+            let input = ir::InputLeaf { index: other, projections: from };
             if supplied(&function.return_source, parameter, &to, &input) { continue; }
             leaves.push(ir::ReturnLeaf { store: Some(parameter), separated: false, projections: to,
                 origin: ir::LeafOrigin::Inputs { inputs: vec![input], exact: false } });
@@ -572,8 +582,6 @@ fn supplied(contract: &Option<ir::ReturnSource>, parameter: usize, to: &[ir::Pro
     false
 }
 
-/// A parameter, the view it stores into, and the sibling view that supplies it.
-type Exchange = (usize, Vec<ir::Projection>, Vec<ir::Projection>);
 /// A place of a parameter that takes a view, and the one that it comes from.
 type ViewMove = ((usize, Vec<ir::Projection>), (usize, Vec<ir::Projection>));
 
@@ -620,18 +628,18 @@ impl<'a> Flow<'a> {
         Flow { types, functions, function, definitions, standing: BTreeSet::new() }
     }
 
-    /// Record where one stored view moves between two leaves of one parameter.
+    /// Record where a shared view moves between parameter leaves.
     fn exchange(&self, target: (usize, Vec<ir::Projection>), value: (usize, Vec<ir::Projection>),
-        exchanges: &mut BTreeSet<Exchange>) {
+        exchanges: &mut BTreeSet<ViewMove>) {
         let supplies = self.leaves(value);
         for (parameter, to) in self.leaves(target) {
             for (other, from) in &supplies {
-                let ty = self.function.locals[parameter].ty;
-                if *other != parameter || *from == to || from.is_empty() { continue; }
+                if (*other == parameter && *from == to) || from.is_empty() { continue; }
+                let ty = self.function.locals[*other].ty;
                 let shared = crate::check::projected_type(self.types, ty, from).is_some_and(|leaf: usize| -> bool {
                     matches!(self.types[leaf].kind, ir::TypeKind::Ref { mutable: false, .. })
                 });
-                if shared { exchanges.insert((parameter, to.clone(), from.clone())); }
+                if shared { exchanges.insert(((parameter, to.clone()), (*other, from.clone()))); }
             }
         }
     }

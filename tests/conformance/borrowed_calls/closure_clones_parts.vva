@@ -1,0 +1,17 @@
+// expect: value 23
+// A closure that clones what it is lent returns the views in it, not the loan.
+#[derive(Clone)] enum Label<'a> { Plain(&'a str), Blank }
+#[derive(Clone)] struct Two<'a> { left: Label<'a>, right: &'a str }
+fn first<'a>(labels: &[Label<'a>]) -> Label<'a> { labels.get(0).map(|label| label.clone()).unwrap() }
+fn either<'a>(labels: &[Label<'a>]) -> Label<'a> { labels.get(9).map(|label| label.clone()).unwrap_or(Label::Blank) }
+fn both<'a>(pairs: &[Two<'a>]) -> Two<'a> { pairs.get(0).map(|pair| pair.clone()).unwrap() }
+fn left<'a>(pairs: &[Two<'a>]) -> Label<'a> { pairs.get(0).map(|pair| pair.left.clone()).unwrap() }
+fn size(label: &Label<'_>) -> usize { match label { Label::Plain(text) => text.len(), Label::Blank => 1usize } }
+pub fn main() -> usize {
+    let text = String::from("abcde");
+    let kept = { let labels = [Label::Plain(&text)]; let made = first(&labels); made };
+    let pair = { let pairs = [Two { left: Label::Plain(&text), right: "xy" }]; let made = both(&pairs); made };
+    let part = { let pairs = vec![pair.clone()]; let made = pairs.get(0).map(|two| two.left.clone()).unwrap(); made };
+    let other = left(&[pair.clone()]);
+    size(&kept) + size(&either(&[])) + size(&pair.left) + pair.right.len() + size(&part) + size(&other)
+}

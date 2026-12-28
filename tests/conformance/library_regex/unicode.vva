@@ -11,4 +11,5 @@ pub fn probe() -> usize {
         + differs(first("(?i)k", "\u{212a}"), "\u{212a}") + differs(first("(?i-u)k", "\u{212a}K"), "K")
         + differs(first("\\d+", "٣٤x"), "٣٤") + differs(first("(?-u)\\d+", "٣4"), "4")
         + differs(first("\\w\\B\\w", "é, ñu"), "ñu")
+        + differs(first("(?i)[[:^upper:]]", "aA1"), "1") + differs(first("(?i)[^[:^lower:]]+", "1sſK\u{212a}"), "sſK\u{212a}")
 }

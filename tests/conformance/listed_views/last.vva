@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+// The last element can be used after the loop, and its owner after that.
+struct Cup { size: usize, tea: usize }
+struct Tray { left: Cup, right: Cup }
+fn fill(tray: &mut Tray) -> usize {
+    let mut last = None;
+    for cup in [&mut tray.left, &mut tray.right] { cup.tea += cup.size; last = Some(cup); }
+    if let Some(cup) = last { cup.tea += 30; }
+    tray.left.tea += 1;
+    tray.left.tea * 0 + tray.right.tea
+}
+pub fn probe() -> usize {
+    let mut tray = Tray { left: Cup { size: 3, tea: 0 }, right: Cup { size: 4, tea: 0 } };
+    let right = fill(&mut tray);
+    right + tray.left.tea + 4
+}

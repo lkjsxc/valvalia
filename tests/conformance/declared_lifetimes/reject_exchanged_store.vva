@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A parameter whose type returns to itself with its lifetimes exchanged does
+// not excuse a store into another one.
+struct Row<'r> { label: &'r str }
+struct Node<'a, 'b> { name: &'a str, next: Option<Box<Node<'b, 'a>>> }
+fn add<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>, node: &Node<'v, 'r>) -> usize {
+    rows.push(row);
+    node.name.len()
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let row = Row { label: &old };
+    let mut rows = vec![&row];
+    add(&mut rows, &row, &Node { name: "n", next: None })
+}
