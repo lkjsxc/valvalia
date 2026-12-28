@@ -26,3 +26,8 @@ entry point and compares both tools against the written transcript.
 * `attacks w` and `attacks b` list controlled squares, including defended
   pieces and attacks by pinned pieces. `candidates` lists moves before
   checking own king safety. Lists are space-separated in coordinate order.
+* `trace COORD ...` follows up to 64 moves and undoes them, printing a
+  FEN for the starting position, each step (`>`) and each undo (`<`).
+  An invalid suffix prints `invalid` after unwinding. The linear record
+  must be consumed on every normal path. Rust uses the same struct
+  without the linear modifier.

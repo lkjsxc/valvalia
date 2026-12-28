@@ -1,0 +1,37 @@
+// Trace every state entering and leaving a nested line. Invalid suffixes
+// still unwind the moves already made before reporting the failure.
+use crate::board::*;
+use crate::fen;
+use crate::generate;
+use crate::play::{make, undo};
+
+fn walk(b: &mut Board, rest: &[Move], text: &mut String) -> bool {
+    if rest.is_empty() {
+        return true;
+    }
+    let m = rest[0];
+    let found = generate::candidates(b).iter().any(|c| {
+        c.from == m.from && c.to == m.to && c.promotion == m.promotion
+    });
+    if !found {
+        return false;
+    }
+    let token = make(b, m);
+    text.push_str("\n> ");
+    text.push_str(&fen::write(b));
+    let ok = walk(b, &rest[1..], text);
+    undo(b, token);
+    assert_eq!(b.cells[b.white], KING);
+    assert_eq!(b.cells[b.black], -KING);
+    text.push_str("\n< ");
+    text.push_str(&fen::write(b));
+    ok
+}
+
+pub fn trace(b: &mut Board, moves: &[Move]) -> String {
+    let mut text = fen::write(b);
+    if !walk(b, moves, &mut text) {
+        text.push_str("\ninvalid");
+    }
+    text
+}

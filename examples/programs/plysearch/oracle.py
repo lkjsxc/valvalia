@@ -82,3 +82,43 @@ class Position:
             if piece.isupper() == self.white:
                 for dst in self.targets(src, piece):
                     yield name(src) + name(dst)
+
+    def fen(self):
+        ranks = []
+        for y in reversed(range(8)):
+            line = ""
+            space = 0
+            for x in range(8):
+                if (x, y) in self.cells:
+                    line += (str(space) if space else "") + self.cells[x, y]
+                    space = 0
+                else:
+                    space += 1
+            ranks.append(line + (str(space) if space else ""))
+        return " ".join(("/".join(ranks), "w" if self.white else "b", self.rights or "-",
+                         self.target, str(self.half), str(self.full)))
+
+    def child(self, move):
+        src, dst = square(move[:2]), square(move[2:4])
+        a = self.cells.copy()
+        p = a.pop(src)
+        pawn = p.lower() == "p"
+        ep = "-"
+        half = 0 if pawn or dst in a else self.half + 1
+        if pawn and src[0] != dst[0] and dst not in a:
+            del a[dst[0], src[1]]
+        if pawn and abs(src[1] - dst[1]) == 2:
+            ep = name((src[0], (src[1] + dst[1]) // 2))
+        rights = self.rights
+        if p.lower() == "k":
+            rights = "".join(c for c in rights if c.isupper() != self.white)
+            if abs(src[0] - dst[0]) == 2:
+                king_side = dst[0] > src[0]
+                a[5 if king_side else 3, src[1]] = a.pop((7 if king_side else 0, src[1]))
+        for sq, flag in zip(["a1", "h1", "a8", "h8"], "QKqk"):
+            if sq in (move[:2], move[2:4]):
+                rights = rights.replace(flag, "")
+        if len(move) == 5:
+            p = move[4].upper() if self.white else move[4]
+        a[dst] = p
+        return Position(a, not self.white, rights, ep, half, self.full + int(not self.white))

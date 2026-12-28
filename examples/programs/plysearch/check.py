@@ -25,6 +25,7 @@ def witness(work):
     # Use the same parser with Rust's own type checker and standard library.
     for path in HERE.glob("*.vva"):
         src = path.read_text()
+        src = src.replace("linear struct", "struct")
         if path.stem == "main":
             src = src.split("pub fn main(")[0] + """
 fn main() {
@@ -57,6 +58,20 @@ def fixtures(stage):
             for white in [True, False]:
                 expected += " ".join(sorted(map(name, b.attacks(white)))) + "\n"
             expected += " ".join(sorted(b.candidates())) + "\n"
+    if stage >= 3:
+        for row in (root / "traces").read_text().splitlines():
+            fen, moves = row.split("|")
+            states = [Position.parse(fen)]
+            data += f"position {fen}\ntrace {moves}\n"
+            expected += fen + "\n" + fen + "\n"
+            for m in moves.split():
+                assert m in states[-1].candidates()
+                states.append(states[-1].child(m))
+                expected += "> " + states[-1].fen() + "\n"
+            for b in reversed(states[:-1]):
+                expected += "< " + b.fen() + "\n"
+        data += "trace e8e7 h8h7\n"
+        expected += f"{fen}\n> {states[1].fen()}\n< {fen}\ninvalid\n"
     return data, expected
 
 
@@ -72,7 +87,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 3), default=2)
+    parser.add_argument("--through", type=int, choices=range(1, 4), default=3)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

@@ -1,3 +1,5 @@
+mod play;
+mod trace;
 mod generate;
 mod geometry;
 mod board;
@@ -26,6 +28,16 @@ fn command(board: &mut Board, line: &str) -> Result<String, Error> {
             Ok(fen::write(board))
         }
         "move" => Ok(coordinate(parse_move(arg)?)),
+        "trace" => {
+            let mut moves = Vec::new();
+            for word in arg.split_whitespace() {
+                if moves.len() >= 64 {
+                    return Err(Error { at: 0, reason: "length" });
+                }
+                moves.push(parse_move(word)?);
+            }
+            Ok(trace::trace(board, &moves))
+        }
         "attacks" if arg == "w" => Ok(geometry::attacks(board, WHITE)),
         "attacks" if arg == "b" => Ok(geometry::attacks(board, BLACK)),
         "candidates" if arg.is_empty() => Ok(generate::list(generate::candidates(board))),
