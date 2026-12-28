@@ -1,3 +1,4 @@
+mod cache;
 mod journal;
 mod paths;
 mod directory;
@@ -68,6 +69,7 @@ fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
             "directory" => directory::run(log, out)?,
             "paths" => paths::run(log, out)?,
             "journal" => journal::run(log, out)?,
+            "cache" => cache::run(dir, log, out)?,
             _ => return Err(fault("mode", 0)),
         }
     }

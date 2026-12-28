@@ -1,0 +1,16 @@
+cache
+pin 0
+write 1
+pin 1
+read 2
+unpin 1
+pair 1
+read 3
+write 2
+unpin 0
+read 3
+write 1
+pin 3
+read 4
+unpin 3
+write 1

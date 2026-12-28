@@ -32,6 +32,7 @@ fn main() {
             "directory" => directory(log),
             "paths" => paths(log),
             "journal" => journal(log),
+            "cache" => cache(log),
             _ => panic!("{mode}"),
         }
     }
@@ -175,5 +176,52 @@ fn journal(log: &str) {
         print!("cut {cut} {} ",if cut==n {n} else {0});
         for b in image { print!("{b:02x}"); }
         println!();
+    }
+}
+
+fn cache(log: &str) {
+    let mut tags = [None;2];
+    let mut pins = [0;8];
+    let mut recent = [false;8];
+    let mut dirty = [false;8];
+    let mut values = [0;8];
+    values[0] = 4;
+    let mut hand = 0;
+    for line in log.lines() {
+        let (op,id) = line.split_once(' ').unwrap();
+        let n = id.parse::<usize>().unwrap();
+        if op == "unpin" { pins[n]-=1; continue; }
+        if let Some(s) = tags.iter().position(|x| *x==Some(n)) {
+            println!("hit {n} {s}");
+        } else {
+            println!("miss {n}");
+            if tags.iter().all(|x| x.is_some_and(|i| pins[i]>0)) {
+                println!("pinned");
+                continue;
+            }
+            loop {
+                let s = hand;
+                hand = 1-hand;
+                if let Some(old) = tags[s] {
+                    if pins[old]>0 { continue; }
+                    if recent[old] { recent[old]=false; continue; }
+                    if dirty[old] { println!("back {old} {s}"); dirty[old]=false; }
+                    println!("evict {old} {s}");
+                }
+                tags[s] = Some(n);
+                println!("fill {n} {s}");
+                break;
+            }
+        }
+        recent[n] = true;
+        if op=="write" { values[n]+=1; dirty[n]=true; }
+        if op=="pin" { pins[n]+=1; }
+        println!("value {}",values[n]);
+        if op=="pair" { println!("pair held {}",values[n]); }
+    }
+    for (s,id) in tags.iter().enumerate() {
+        if let Some(n) = *id {
+            if dirty[n] { println!("back {n} {s}"); }
+        }
     }
 }
