@@ -24,14 +24,17 @@ def compare(name, actual, expected):
     print(f"{name} matched {len(actual.splitlines())} lines", flush=True)
 
 
-def expected():
-    return (HERE / "rounds.txt").read_bytes()
+def expected(stage):
+    answer = (HERE / "rounds.txt").read_bytes()
+    if stage >= 2:
+        answer += (HERE / "wake.txt").read_bytes()
+    return answer
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -42,10 +45,10 @@ def main():
         (dest / "witness.rs").write_bytes((HERE / "witness.rs").read_bytes())
         rust = dest / "witness"
         run("rustc", "--edition=2021", dest / "witness.rs", "-o", rust)
-        answer = expected()
-        compare("rust", run(rust), answer)
+        answer = expected(args.through)
+        compare("rust", run(rust, str(args.through)), answer)
         compare(args.engine, run(V, "run", HERE / "main.vva", "--engine", args.engine,
-                                 "--no-store", "--grant", "out"), answer)
+                                 "--no-store", "--grant", "out", "--grant", "args", "--", str(args.through)), answer)
 
 
 if __name__ == "__main__":
