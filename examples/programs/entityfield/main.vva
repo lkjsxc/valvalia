@@ -6,6 +6,7 @@ mod query;
 mod motion;
 mod systems;
 mod grid;
+mod collision;
 mod ids;
 use ids::Pool;
 
@@ -112,6 +113,10 @@ impl Field {
             "pairs" => {
                 let pairs = grid::contacts(&self.pos);
                 grid::report(&pairs, log);
+            }
+            "collide" => {
+                collision::resolve(&self.pos, &mut self.vel, log);
+                query::report(&self.pos, &self.vel, &self.mass, log);
             }
             _ => log.push_str("unknown\n"),
         }

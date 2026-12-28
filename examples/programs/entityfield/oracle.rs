@@ -88,6 +88,24 @@ impl Field {
         result
     }
 
+    fn resolve(&mut self) {
+        for (a, b) in self.contacts() {
+            let [p, v] = &mut self.values;
+            let (Some(&u), Some(&w)) = (v.get(&a), v.get(&b)) else { continue };
+            let (x, y) = p[&a];
+            let (i, j) = p[&b];
+            if (x-i).abs() >= (y-j).abs() {
+                v.insert(a, (w.0, u.1));
+                v.insert(b, (u.0, w.1));
+                println!("hit {a} {b} x");
+            } else {
+                v.insert(a, (u.0, w.1));
+                v.insert(b, (w.0, u.1));
+                println!("hit {a} {b} y");
+            }
+        }
+    }
+
     fn execute(&mut self, op: &str, a: &[i32]) {
         match op {
             "new" => match self.allocate() {
@@ -153,6 +171,10 @@ impl Field {
             "pairs" => {
                 for (a, b) in self.contacts() { println!("pair {a} {b}"); }
                 println!("end");
+            }
+            "collide" => {
+                self.resolve();
+                self.execute("join", &[]);
             }
             _ => panic!("{op}"),
         }

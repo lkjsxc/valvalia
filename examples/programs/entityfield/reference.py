@@ -64,6 +64,17 @@ class Field:
             if (u - x) ** 2 + (v - y) ** 2 <= 16:
                 yield i, j
 
+    def resolve(self, emit):
+        for i, j in self.contacts():
+            a, b = self.live[i], self.live[j]
+            if "v" not in a or "v" not in b:
+                continue
+            gaps = [abs(x - y) for x, y in zip(a["p"], b["p"])]
+            axis = gaps.index(max(gaps))
+            u, v = a["v"], b["v"]
+            u[axis], v[axis] = v[axis], u[axis]
+            emit("hit", i, j, "xy"[axis])
+
     def execute(self, op, a, emit):
         if op == "new":
             key = self.allocate()
@@ -118,6 +129,9 @@ class Field:
             for pair in self.contacts():
                 emit("pair", *pair)
             emit("end")
+        elif op == "collide":
+            self.resolve(emit)
+            self.execute("join", [], emit)
         else:
             raise ValueError(op)
 
