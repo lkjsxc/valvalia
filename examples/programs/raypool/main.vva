@@ -20,6 +20,7 @@ fn vectors(out: &mut Stdout) {
 
 mod scene;
 mod sphere;
+mod triangle;
 mod camera;
 mod error;
 mod fields;
@@ -44,7 +45,7 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
             f.end()?;
             *world = scene::empty();
         }
-        "sphere" => world.add(&mut f)?,
+        "sphere" | "triangle" => world.add(&mut f, command == "sphere")?,
         "hit" => {
             let ray = scene::read_ray(&mut f)?;
             match world.closest(ray) {

@@ -2,6 +2,30 @@ use crate::camera::Ray;
 use crate::error::Fault;
 use crate::fields::Fields;
 use crate::sphere;
+use crate::triangle;
+
+pub trait Surface {
+    fn contact(&self, ray: Ray) -> Option<(f64, V)>;
+}
+
+#[derive(Clone, Copy)]
+pub enum Body {
+    Ball(sphere::Sphere),
+    Face(triangle::Triangle),
+}
+
+fn intersect(surface: &dyn Surface, ray: Ray) -> Option<(f64, V)> {
+    surface.contact(ray)
+}
+
+impl Body {
+    pub fn contact(&self, ray: Ray) -> Option<(f64, V)> {
+        match self {
+            Body::Ball(s) => intersect(s, ray),
+            Body::Face(t) => intersect(t, ray),
+        }
+    }
+}
 use crate::vector::V;
 
 #[derive(Clone, Copy)]
@@ -16,7 +40,7 @@ pub struct Hit {
 pub struct Object {
     pub id: usize,
     pub material: usize,
-    pub body: sphere::Sphere,
+    pub body: Body,
 }
 
 pub struct Scene {
@@ -40,7 +64,7 @@ pub fn read_ray(f: &mut Fields) -> Result<Ray, Fault> {
 }
 
 impl Scene {
-    pub fn add(&mut self, f: &mut Fields) -> Result<(), Fault> {
+    pub fn add(&mut self, f: &mut Fields, ball: bool) -> Result<(), Fault> {
         if self.objects.len() == 64 { return Err(Fault::Capacity); }
         let id = f.index(65535)?;
         let material = f.index(63)?;
@@ -48,7 +72,11 @@ impl Scene {
         for item in &self.objects {
             if item.id == id { return Err(Fault::Duplicate); }
         }
-        let body = sphere::read(f)?;
+        let body = if ball {
+            Body::Ball(sphere::read(f)?)
+        } else {
+            Body::Face(triangle::read(f)?)
+        };
         self.objects.push(Object { id, material, body });
         Ok(())
     }

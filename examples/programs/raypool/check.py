@@ -45,6 +45,8 @@ def cases(stage):
         data += (HERE / "fixtures/camera.txt").read_text() + "a" * 513 + "\n"
     if stage >= 3:
         data += (HERE / "fixtures/sphere.txt").read_text()
+    if stage >= 4:
+        data += (HERE / "fixtures/triangle.txt").read_text()
     return data
 
 

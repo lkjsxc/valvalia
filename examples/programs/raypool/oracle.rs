@@ -38,7 +38,7 @@ impl Args<'_> {
 struct Ray{ o:V,d:V,lo:f64,hi:f64 }
 #[derive(Clone,Copy)]
 struct Hit{ t:f64,id:usize,m:usize,n:V }
-enum Shape{ Ball(V,f64) }
+enum Shape{ Ball(V,f64), Face(V,V,V) }
 #[derive(Default)]
 struct World { objects:std::collections::BTreeMap<usize,(usize,Shape)> }
 impl Args<'_> {
@@ -49,6 +49,16 @@ impl World {
         let mut best=None;
         for (&id,&(m,ref shape)) in &self.objects{
             let (t,n)=match *shape {
+                Shape::Face(a,b,c)=>{
+                    let n=cross(sub(b,a),sub(c,a));
+                    let denom=dot(n,r.d);
+                    if denom.abs()<1e-12 {continue}
+                    let t=dot(sub(a,r.o),n)/denom;
+                    if t<r.lo || t>r.hi {continue}
+                    let p=add(r.o,mul(r.d,t));
+                    if [(a,b),(b,c),(c,a)].iter().any(|&(u,v)|dot(n,cross(sub(v,u),sub(p,u)))<0.){continue}
+                    (t,unit(n))
+                }
                 Shape::Ball(c,radius)=>{
                     let q=sub(c,r.o);
                     let mid=dot(q,r.d)/dot(r.d,r.d);
@@ -93,6 +103,7 @@ fn main(){
                 } else {error("number")}
             }
             "reset"=>world=World::default(),
+            "triangle"=>{world.objects.insert(a.id(),(a.id(),Shape::Face(a.vec(),a.vec(),a.vec())));}
             "sphere"=>{world.objects.insert(a.id(),(a.id(),Shape::Ball(a.vec(),a.num())));}
             "hit"=>match world.hit(a.ray()){
                 Some(h)=>println!("hit {} {}",h.id,h.t),

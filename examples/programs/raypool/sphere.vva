@@ -1,3 +1,4 @@
+use crate::scene::Surface;
 use crate::camera::Ray;
 use crate::algebra::Metric;
 use crate::vector::V;
@@ -18,8 +19,8 @@ pub fn read(fields: &mut Fields) -> Result<Sphere, Fault> {
     Ok(Sphere { center, radius })
 }
 
-impl Sphere {
-    pub fn contact(&self, ray: Ray) -> Option<(f64, V)> {
+impl Surface for Sphere {
+    fn contact(&self, ray: Ray) -> Option<(f64, V)> {
         let diff = ray.origin - self.center;
         let a = ray.dir.dot(ray.dir);
         let b = diff.dot(ray.dir);
