@@ -69,7 +69,11 @@ impl DefinitionTypes {
 
     /// The implementations whose equations gave a number its type at this call.
     pub(in super::super) fn literal_sources_of(&self, call: a::ExprId) -> Vec<usize> {
-        match self.literal_sources.get(&call) { Some(sources) => sources.iter().copied().collect(), None => Vec::new() }
+        let mut found: Vec<usize> = Vec::new();
+        if let Some(sources) = self.literal_sources.get(&call) {
+            for source in sources { found.push(*source); }
+        }
+        found
     }
 }
 
@@ -443,7 +447,10 @@ impl Infer<'_, '_, '_> {
             let pattern = self.definition.root(pattern);
             let actual = self.definition.root(actual);
             if environment.values().any(|value| *value == pattern) {
-                let known = given.get(&pattern).is_some_and(|before| self.shape(*before).is_some());
+                let known = match given.get(&pattern) {
+                    Some(before) => self.shape(*before).is_some(),
+                    None => false,
+                };
                 if !known { given.insert(pattern, actual); }
                 continue;
             }

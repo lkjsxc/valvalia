@@ -1034,7 +1034,9 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                 Some(previous) => previous.matching(optional_name(&head)),
                 None => Vec::new(),
             };
-            if let Some(same) = key.as_ref().and_then(|key| closed.get(key)) { compared.extend_from_slice(same); }
+            if let Some(key) = &key {
+                if let Some(same) = closed.get(key) { compared.extend_from_slice(same.as_slice()); }
+            }
             for j in compared {
                 let (b, bt, previous_index) = normalized[j];
                 let previous = &source.impls[previous_index];

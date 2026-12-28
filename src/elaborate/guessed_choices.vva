@@ -303,7 +303,14 @@ impl Builder<'_, '_> {
             for bound in &predicate.bounds {
                 let Some(owner) = self.program_trait(*bound) else { continue; };
                 if plain && !self.may_meet(given, owner, 0usize) { return true; }
-                if !alternatives.is_empty() && alternatives.iter().all(|ty| self.compiler.check_where_bound(*ty, *bound, &environment, span).is_err()) { return true; }
+                let mut ruled_out = !alternatives.is_empty();
+                for ty in &alternatives {
+                    if self.compiler.check_where_bound(*ty, *bound, &environment, span).is_ok() {
+                        ruled_out = false;
+                        break;
+                    }
+                }
+                if ruled_out { return true; }
             }
         }
         false
