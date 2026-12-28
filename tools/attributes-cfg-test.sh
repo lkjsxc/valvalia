@@ -177,6 +177,28 @@ done
 # A doc-only equal-length byte change must invalidate input identity and image reuse.
 # Keep each old/new history pair together; independent debug scenarios must
 # not share the disposable store eviction budget with each other or macro docs.
+check_doc_snapshot() {
+    local snapshot=$1 source_id=$2
+    shift 2
+    "$compiler" query "$@" --debug-assertions "$setting" --snapshot "$snapshot" \
+        --kind outline --limit 20 --bytes 16384 > "$work/doc-query" 2> "$work/error"
+    awk -v snapshot="snapshot=$snapshot" -v source_id="source=$source_id" '
+        $1 == "\"crate\"" && $2 == "level=protocol" && $3 == "fact=query" {
+            queries++
+            for (i = 4; i <= NF && $i !~ /^next-query=/; i++) {
+                if ($i ~ /^snapshot=/) { snapshots++; found_snapshot = $i }
+                if ($i ~ /^source=/) { sources++; found_source = $i }
+            }
+        }
+        $1 == "\"value@probe\"" && $2 == "level=source-claim" && $3 == "fact=signature" {
+            declarations++
+        }
+        END {
+            exit !(queries == 1 && declarations == 1 && snapshots == 1 && sources == 1 &&
+                   found_snapshot == snapshot && found_source == source_id)
+        }
+    ' "$work/doc-query" || fail "$setting doc snapshot identity or declaration"
+}
 for setting in on off; do
     mkdir "$work/history-$setting"
     cache_args=(main.vva --source-dir "$work/source" --library-dir "$library" --entry probe
@@ -190,8 +212,12 @@ for setting in on off; do
     "$compiler" build "${cache_args[@]}" --debug-assertions "$setting" --stats \
         -o "$work/image" > "$work/output" 2> "$work/warm.log"
     (( $(field "$work/warm.log" build_reused) > 0 )) || fail "$setting unchanged doc image not reused"
+    check_doc_snapshot "$snapshot_before" "$source_before" "${cache_args[@]}"
+    # Two complete library indexes plus build entries exceed the default 256 MiB.
+    # Give only the two-snapshot comparison room to retain both versions.
+    pair_args=("${cache_args[@]}" --store-bytes 1073741824)
     printf 'Bravo\n' > "$work/source/guide.txt"
-    "$compiler" build "${cache_args[@]}" --debug-assertions "$setting" --index --stats \
+    "$compiler" build "${pair_args[@]}" --debug-assertions "$setting" --index --stats \
         -o "$work/image" > "$work/changed.index" 2> "$work/changed.log"
     (( $(field "$work/changed.log" build_reused) == 0 )) || fail "$setting doc change reused an old image"
     source_after=$(sed -n 's/.* source=\([^ ]*\).*/\1/p' "$work/changed.index")
@@ -200,9 +226,8 @@ for setting in on off; do
        ${#snapshot_after} == 64 && $snapshot_before != "$snapshot_after" ]] ||
         fail "$setting included doc bytes absent from source/snapshot identity"
     # Historical query snapshots remain authentic history; edits require current inputs.
-    "$compiler" query "${cache_args[@]}" --debug-assertions "$setting" --snapshot "$snapshot_before" \
-        --kind outline --limit 20 --bytes 16384 > "$work/historical-query" 2> "$work/error"
-    grep -Fq probe "$work/historical-query" || fail 'historical snapshot lost its declaration'
+    check_doc_snapshot "$snapshot_before" "$source_before" "${pair_args[@]}"
+    check_doc_snapshot "$snapshot_after" "$source_after" "${pair_args[@]}"
     cp "$work/source/main.vva" "$work/main-before"
     printf '{"version":1,"snapshot":"%s","operations":[{"op":"replace-body","id":"probe","source":"{ 43i64 }"}]}\n' \
         "$source_before" > "$work/request"
