@@ -1,0 +1,31 @@
+// expect: value 64
+// witness: {}
+// The type, the trait or an equality bound determines each lifetime of a member type.
+struct Mark { size: usize }
+struct Held<'a> { mark: &'a Mark }
+struct Each<I> { items: I, size: usize }
+struct Made<F> { make: F, size: usize }
+struct Unit { size: usize }
+type Alias<'x> = Held<'x>;
+type Dropped<'x> = usize;
+trait Give { type Out; fn give(&self) -> Self::Out; }
+trait Pass<'x> { type Out; fn pass(&self, mark: &'x Mark) -> Self::Out; }
+trait Size { type Out; fn size(&self) -> usize; }
+trait Plain { fn plain(&self) -> usize; }
+impl<'b> Give for Alias<'b> { type Out = &'b Mark; fn give(&self) -> &'b Mark { self.mark } }
+impl<'b> Pass<'b> for Unit { type Out = &'b Mark; fn pass(&self, mark: &'b Mark) -> &'b Mark { mark } }
+impl<'b, I: Iterator<Item = &'b Mark>> Size for Each<I> { type Out = &'b Mark; fn size(&self) -> usize { self.size } }
+impl<'b, F> Size for Made<F> where F: Fn(usize) -> &'b Mark { type Out = Held<'b>; fn size(&self) -> usize { self.size } }
+// The second equality waits for the first one.
+impl<'b, I: Iterator<Item = J>, J: Iterator<Item = &'b Mark>> Size for (I, usize) { type Out = &'b Mark; fn size(&self) -> usize { self.1 } }
+// Nothing asks for a lifetime that no member type contains.
+impl<'b> Give for Unit { type Out = Dropped<'b>; fn give(&self) -> usize { self.size } }
+impl<'b> Plain for Unit { fn plain(&self) -> usize { self.size } }
+pub fn probe() -> i64 {
+    let marks = vec![Mark { size: 1 }, Mark { size: 20 }];
+    let unit = Unit { size: 10 };
+    let held = Held { mark: &marks[0] };
+    let made = Made { make: |at: usize| &marks[at], size: 20 };
+    let each = Each { items: marks.iter(), size: 3 };
+    (held.give().size + unit.pass(&marks[1]).size + each.size() + made.size() + unit.give() + unit.plain()) as i64
+}
