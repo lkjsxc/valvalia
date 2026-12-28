@@ -1,0 +1,6 @@
+fn reply<'a>(buffer: &'a [u8]) -> &'a [u8] {
+    &buffer[..]
+}
+pub fn main() {
+    assert!(reply(b"+OK\r\n") == b"+OK\r\n");
+}

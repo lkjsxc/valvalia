@@ -1,0 +1,19 @@
+use crate::journal::Log;
+
+pub struct Buffer {
+    pub bytes: Vec<u8>,
+}
+
+pub struct Full {}
+
+impl Log for Buffer {
+    type Error = Full;
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Full> {
+        if bytes.len() > (isize::MAX as usize) - self.bytes.len() {
+            return Err(Full {});
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}

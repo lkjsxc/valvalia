@@ -1,0 +1,76 @@
+use crate::errors::Problem;
+use crate::number;
+use crate::ordered::Ordered;
+use crate::ranks;
+use crate::reply;
+use crate::store::{Entry, Value};
+
+fn add(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
+    // Reject an invalid final pair before touching any earlier pair.
+    let mut scores = Vec::new();
+    let mut i = 2usize;
+    while i < args.len() {
+        scores.push(number::parse(args[i])?);
+        i += 2;
+    }
+    if entry.vacant() {
+        entry.value = Value::Sorted(Ordered::new());
+    }
+    let mut count = 0i64;
+    match &mut entry.value {
+        Value::Sorted(set) => {
+            for (pair, score) in scores.into_iter().enumerate() {
+                if set.add(args[3 + 2 * pair], score) {
+                    count += 1;
+                }
+            }
+        }
+        _ => return Err(Problem::Type),
+    }
+    entry.changed();
+    reply::integer(out, count);
+    Ok(())
+}
+
+pub fn run(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
+    let op = args[0];
+    if op == b"ZADD" {
+        return add(entry, args, out);
+    }
+    let set = match &entry.value {
+        Value::Sorted(set) => Some(set),
+        Value::Vacant => None,
+        _ => return Err(Problem::Type),
+    };
+    if op == b"ZRANK" || op == b"ZSCORE" {
+        if let Some(index) = set {
+            if op == b"ZRANK" {
+                if let Some(rank) = index.rank(args[2]) {
+                    reply::integer(out, rank as i64);
+                    return Ok(());
+                }
+            } else if let Some(handle) = index.handle(args[2]) {
+                reply::integer(out, index.members[handle].score);
+                return Ok(());
+            }
+        }
+        reply::nil(out);
+        return Ok(());
+    }
+    let low = number::parse(args[2])?;
+    let high = number::parse(args[3])?;
+    if let Some(index) = set {
+        let part = if op == b"ZRANGE" {
+            ranks::window(low, high, index.members.len())
+        } else {
+            index.scores(low, high)
+        };
+        reply::array(out, part.end - part.start);
+        for name in index.range(part) {
+            reply::bulk(out, name);
+        }
+    } else {
+        reply::array(out, 0);
+    }
+    Ok(())
+}

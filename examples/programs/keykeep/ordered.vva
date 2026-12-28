@@ -1,0 +1,115 @@
+// Member handles remain stable when a score changes. The rank index moves
+// handles only. It never has to move a member's bytes to change its position.
+use std::collections::HashMap;
+use crate::ranks::Window;
+
+pub struct Member {
+    pub name: Vec<u8>,
+    pub score: i64,
+}
+
+pub struct Ordered {
+    pub members: Vec<Member>,
+    handles: HashMap<Vec<u8>, usize>,
+    order: Vec<usize>,
+    recent: usize,
+}
+
+impl Ordered {
+    pub fn new() -> Self {
+        Self {
+            members: Vec::new(),
+            handles: HashMap::new(),
+            order: Vec::new(),
+            recent: 0,
+        }
+    }
+
+    fn before(&self, left: usize, right: usize) -> bool {
+        let a = &self.members[left];
+        let b = &self.members[right];
+        if a.score != b.score {
+            return a.score < b.score;
+        }
+        a.name < b.name
+    }
+
+    fn position(&self, handle: usize) -> usize {
+        let mut low = 0usize;
+        let mut high = self.order.len();
+        if high > 0 && self.before(self.order[high - 1], handle) {
+            return high;
+        }
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if self.before(self.order[mid], handle) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    }
+
+    pub fn handle(&self, name: &[u8]) -> Option<usize> {
+        if self.recent < self.members.len() && self.members[self.recent].name == name {
+            return Some(self.recent);
+        }
+        self.handles.get(name).copied()
+    }
+
+    pub fn rank(&self, name: &[u8]) -> Option<usize> {
+        let handle = self.handle(name)?;
+        Some(self.position(handle))
+    }
+
+    pub fn add(&mut self, name: &[u8], score: i64) -> bool {
+        let existing = self.handle(name);
+        let handle = if let Some(index) = existing {
+            self.recent = index;
+            if self.members[index].score == score {
+                return false;
+            }
+            let old = self.position(index);
+            self.order.remove(old);
+            self.members[index].score = score;
+            index
+        } else {
+            let next = self.members.len();
+            self.recent = next;
+            self.handles.insert(name.to_vec(), next);
+            self.members.push(Member { name: name.to_vec(), score });
+            next
+        };
+        let rank = self.position(handle);
+        self.order.insert(rank, handle);
+        existing.is_none()
+    }
+
+    // Use a separate upper-bound predicate so MAX is a legal upper score.
+    fn bound(&self, score: i64, upper: bool) -> usize {
+        let mut low = 0usize;
+        let mut high = self.order.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let value = self.members[self.order[mid]].score;
+            if value < score || (upper && value == score) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    }
+
+    pub fn scores(&self, min: i64, max: i64) -> Window {
+        if min > max {
+            return Window { start: 0, end: 0 };
+        }
+        Window { start: self.bound(min, false), end: self.bound(max, true) }
+    }
+
+    pub fn range<'a>(&'a self, part: Window) -> impl Iterator<Item = &'a [u8]> + 'a {
+        self.order[part.start..part.end].iter().map(move |&index| &self.members[index].name[..])
+    }
+}

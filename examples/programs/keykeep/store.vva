@@ -1,0 +1,70 @@
+use std::collections::HashMap;
+
+pub enum Value {
+    Vacant,
+    Text(Vec<u8>),
+    Sorted(crate::ordered::Ordered),
+    Hash(Vec<crate::hashes::Field>),
+    List(Vec<Vec<u8>>),
+}
+
+pub struct Entry {
+    pub key: Vec<u8>,
+    pub value: Value,
+    pub deadline: Option<i64>,
+    pub version: usize,
+}
+
+impl Entry {
+    pub fn changed(&mut self) {
+        self.version += 1;
+    }
+
+    pub fn vacant(&self) -> bool {
+        matches!(self.value, Value::Vacant)
+    }
+}
+
+pub struct Store {
+    pub journal: crate::journal::Journal,
+    pub now: i64,
+    pub removals: Vec<crate::expiry::Removal>,
+    pub entries: Vec<Entry>,
+    slots: HashMap<Vec<u8>, usize>,
+    recent: usize,
+}
+
+impl Store {
+    pub fn new() -> Self {
+        Self {
+            journal: crate::journal::Journal::new(),
+            now: 0,
+            removals: Vec::new(),
+            entries: Vec::new(),
+            slots: HashMap::new(),
+            recent: 0,
+        }
+    }
+
+    // Stable slot numbers survive deletion so that watches can see reinsertion.
+    pub fn slot(&mut self, key: &[u8]) -> usize {
+        // A read immediately after a write can avoid a second hash lookup.
+        if self.recent < self.entries.len() && self.entries[self.recent].key == key {
+            return self.recent;
+        }
+        if let Some(&index) = self.slots.get(key) {
+            self.recent = index;
+            return index;
+        }
+        let index = self.entries.len();
+        self.slots.insert(key.to_vec(), index);
+        self.recent = index;
+        self.entries.push(Entry {
+            key: key.to_vec(),
+            value: Value::Vacant,
+            deadline: None,
+            version: 0,
+        });
+        index
+    }
+}

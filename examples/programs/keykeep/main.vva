@@ -1,0 +1,38 @@
+mod journal;
+mod replay;
+mod memory;
+mod transaction;
+mod commands;
+mod ordered;
+mod sorted;
+mod hashes;
+mod lists;
+mod ranks;
+mod expiry;
+mod supplied;
+mod timebase;
+mod errors;
+mod store;
+mod strings;
+mod number;
+mod wire;
+mod reply;
+mod connection;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let mut script = replay::Script { bytes: &bytes, at: 0 };
+    let mut server = replay::Server::new();
+    let mut log = memory::Buffer { bytes: Vec::new() };
+    while let Some(packet) = script.next() {
+        if packet.id == 10 {
+            log.bytes.clear();
+            server.db.journal.enabled = true;
+        } else if packet.id == 11 {
+            out.write(&log.bytes);
+            server.db.journal.enabled = false;
+        } else {
+            server.feed(packet, &mut log, &mut out).unwrap();
+        }
+    }
+}

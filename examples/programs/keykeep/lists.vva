@@ -1,0 +1,101 @@
+use crate::errors::Problem;
+use crate::number;
+use crate::ranks;
+use crate::reply;
+use crate::store::{Entry, Value};
+
+fn push(entry: &mut Entry, left: bool, value: &[u8], out: &mut Vec<u8>) -> Result<(), Problem> {
+    if entry.vacant() {
+        entry.value = Value::List(Vec::new());
+    }
+    match &mut entry.value {
+        Value::List(items) => {
+            if left {
+                items.insert(0, value.to_vec());
+            } else {
+                items.push(value.to_vec());
+            }
+            reply::integer(out, items.len() as i64);
+        }
+        _ => return Err(Problem::Type),
+    }
+    entry.changed();
+    Ok(())
+}
+
+fn pop(entry: &mut Entry, left: bool, out: &mut Vec<u8>) -> Result<(), Problem> {
+    let empty = match &mut entry.value {
+        Value::Vacant => {
+            reply::nil(out);
+            return Ok(());
+        }
+        Value::List(items) => {
+            let value = if left {
+                items.remove(0)
+            } else {
+                items.pop().unwrap()
+            };
+            reply::bulk(out, &value);
+            items.is_empty()
+        }
+        _ => return Err(Problem::Type),
+    };
+    if empty {
+        entry.remove();
+    } else {
+        entry.changed();
+    }
+    Ok(())
+}
+
+fn range(entry: &Entry, low: i64, high: i64, out: &mut Vec<u8>) -> Result<(), Problem> {
+    match &entry.value {
+        Value::Vacant => reply::array(out, 0),
+        Value::List(items) => {
+            let part = ranks::window(low, high, items.len());
+            reply::array(out, part.end - part.start);
+            for item in &items[part.start..part.end] {
+                reply::bulk(out, item);
+            }
+        }
+        _ => return Err(Problem::Type),
+    }
+    Ok(())
+}
+
+fn trim(entry: &mut Entry, low: i64, high: i64) -> Result<(), Problem> {
+    let empty = match &mut entry.value {
+        Value::Vacant => return Ok(()),
+        Value::List(items) => {
+            let part = ranks::window(low, high, items.len());
+            items.truncate(part.end);
+            drop(items.drain(..part.start));
+            items.is_empty()
+        }
+        _ => return Err(Problem::Type),
+    };
+    if empty {
+        entry.remove();
+    } else {
+        entry.changed();
+    }
+    Ok(())
+}
+
+pub fn run(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
+    let op = args[0];
+    if op == b"LPUSH" || op == b"RPUSH" {
+        return push(entry, op == b"LPUSH", args[2], out);
+    }
+    if op == b"LPOP" || op == b"RPOP" {
+        return pop(entry, op == b"LPOP", out);
+    }
+    let low = number::parse(args[2])?;
+    let high = number::parse(args[3])?;
+    if op == b"LRANGE" {
+        return range(entry, low, high, out);
+    }
+    trim(entry, low, high)?;
+    out.extend_from_slice(b"+OK\r\n");
+    Ok(())
+}

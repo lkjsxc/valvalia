@@ -1,0 +1,81 @@
+use crate::transaction::Session;
+use crate::commands::Table;
+use crate::wire;
+use crate::reply;
+
+pub struct Connection {
+    pub read: Vec<u8>,
+    pub write: Vec<u8>,
+    base: usize,
+    failed: bool,
+    session: Session,
+}
+
+impl Connection {
+    pub fn new() -> Self {
+        Self { read: Vec::new(), write: Vec::new(), base: 0, failed: false, session: Session::new() }
+    }
+
+    pub fn feed(&mut self, data: &[u8], id: usize, table: &Table, db: &mut crate::store::Store) {
+        if !self.failed {
+            self.read.extend_from_slice(data);
+            self.consume(id, table, db);
+        }
+        if data.is_empty() {
+            if !self.failed && !self.read.is_empty() {
+                reply::error(&mut self.write, self.base + self.read.len());
+            }
+            self.read.clear();
+            self.failed = false;
+            self.session.reset();
+            self.base = 0;
+        }
+    }
+
+    fn consume(&mut self, id: usize, table: &Table, db: &mut crate::store::Store) {
+        let mut at = 0usize;
+        while at < self.read.len() {
+            let bytes = &self.read[at..];
+            let result = if id == 0 {
+                wire::scan(bytes)
+            } else {
+                match wire::request(bytes) {
+                    Ok(frame) => {
+                        if id == 9 {
+                            reply::array(&mut self.write, frame.args.len());
+                            for arg in frame.args {
+                                reply::bulk(&mut self.write, arg);
+                            }
+                        } else {
+                            self.session.request(table, db, &frame.args, &mut self.write);
+                            if db.journal.enabled {
+                                db.journal.finish();
+                            }
+                        }
+                        Ok(frame.end)
+                    }
+                    Err(fault) => Err(fault),
+                }
+            };
+            match result {
+                Ok(n) => {
+                    if id == 0 {
+                        reply::integer(&mut self.write, (self.base + at) as i64);
+                        reply::bulk(&mut self.write, &bytes[..n]);
+                    }
+                    at += n;
+                }
+                Err(wire::Fault::Short) => break,
+                Err(wire::Fault::Invalid(offset)) => {
+                    reply::error(&mut self.write, self.base + at + offset);
+                    self.failed = true;
+                    break;
+                }
+            }
+        }
+        if at > 0 {
+            self.base += at;
+            self.read = self.read[at..].to_vec();
+        }
+    }
+}

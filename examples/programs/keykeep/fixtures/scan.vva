@@ -1,0 +1,22 @@
+struct Command { name: Vec<u8>, call: Box<dyn Fn(usize) -> usize> }
+fn find(rows: &[Command], name: &[u8], total: usize) -> usize {
+    for row in rows {
+        if row.name == name { return (row.call)(total); }
+    }
+    total
+}
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut rows = Vec::new();
+    for n in 0..24usize {
+        let name = if n == 23 { b"HINCRBY".to_vec() } else { n.to_string().as_bytes().to_vec() };
+        rows.push(Command { name, call: Box::new(move |sum| sum + n) });
+    }
+    let mut total = 0usize;
+    let start = clock.nanoseconds().unwrap();
+    for _ in 0..1000usize { total = find(&rows, b"HINCRBY", total); }
+    let mid = clock.nanoseconds().unwrap();
+    for _ in 0..1000usize { total = find(&rows[23..], b"HINCRBY", total); }
+    let end = clock.nanoseconds().unwrap();
+    assert!(total == 46000);
+    out.write(format!("{} {} {total}\n", mid - start, end - mid).as_bytes());
+}

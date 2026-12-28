@@ -1,0 +1,92 @@
+use crate::errors::Problem;
+use crate::number;
+use crate::reply;
+use crate::store::{Entry, Store, Value};
+use crate::supplied::Supplied;
+use crate::timebase;
+
+pub struct Removal {
+    pub at: i64,
+    pub swept: bool,
+    pub key: Vec<u8>,
+}
+
+impl Store {
+    pub fn expire(&mut self, index: usize, swept: bool) -> bool {
+        let entry = &mut self.entries[index];
+        if let Some(end) = entry.deadline {
+            if end <= self.now {
+                self.removals.push(Removal {
+                    at: self.now,
+                    swept,
+                    key: entry.key.clone(),
+                });
+                entry.remove();
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn sweep(&mut self) -> i64 {
+        let mut count = 0i64;
+        for i in 0..self.entries.len() {
+            if self.expire(i, true) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    pub fn trace(&mut self, out: &mut Vec<u8>) {
+        reply::array(out, self.removals.len());
+        for removal in &self.removals {
+            reply::array(out, 3);
+            reply::integer(out, removal.at);
+            if removal.swept {
+                reply::bulk(out, b"sweep");
+            } else {
+                reply::bulk(out, b"lazy");
+            }
+            reply::bulk(out, &removal.key);
+        }
+        self.removals.clear();
+    }
+
+    pub fn jump(&mut self, bytes: &[u8]) -> Result<(), Problem> {
+        let clock = Supplied { tick: number::parse(bytes)? };
+        self.now = timebase::sample(&clock)?;
+        Ok(())
+    }
+}
+
+impl Entry {
+    pub fn remove(&mut self) {
+        self.deadline = None;
+        self.value = Value::Vacant;
+        self.changed();
+    }
+
+    pub fn timeout(&mut self, now: i64, duration: i64) -> Result<i64, Problem> {
+        if self.vacant() {
+            return Ok(0);
+        }
+        if duration <= 0 {
+            self.remove();
+        } else {
+            self.deadline = Some(now.checked_add(duration).ok_or(Problem::Overflow)?);
+            self.changed();
+        }
+        Ok(1)
+    }
+
+    pub fn ttl(&self, now: i64) -> i64 {
+        if self.vacant() {
+            return -2;
+        }
+        if let Some(end) = self.deadline {
+            return end - now;
+        }
+        -1
+    }
+}

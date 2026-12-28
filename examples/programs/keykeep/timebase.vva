@@ -1,0 +1,9 @@
+pub trait Clock {
+    type Error;
+
+    fn read(&self) -> Result<i64, Self::Error>;
+}
+
+pub fn sample<C: Clock>(clock: &C) -> Result<i64, C::Error> {
+    clock.read()
+}

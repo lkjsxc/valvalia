@@ -1,0 +1,54 @@
+// A rewrite freezes the encoded state once, then shares file-writing time
+// with normal requests. The original file stays authoritative until rename.
+use crate::recovery::Failure;
+use crate::snapshot;
+use crate::store::Store;
+
+const TEMP: &str = ".keykeep-rewrite";
+
+pub struct Draft {
+    file: File,
+    records: Vec<Vec<u8>>,
+    cursor: usize,
+    changes: Vec<u8>,
+}
+
+impl Draft {
+    pub fn begin(root: &mut Directory, db: &Store) -> Result<Self, Failure> {
+        // The directory lock belongs to the caller. A previous process may
+        // have left an unfinished draft, which was never authoritative.
+        match root.remove(TEMP) {
+            Ok(()) | Err(2i64) => {}
+            Err(errno) => return Err(Failure::Io(errno)),
+        }
+        let file = root.create_new(TEMP)?;
+        let records = snapshot::capture(db);
+        Ok(Self { file, records, cursor: 0, changes: Vec::new() })
+    }
+
+    pub fn include(&mut self, bytes: &[u8]) {
+        self.changes.extend_from_slice(bytes);
+    }
+
+    pub fn step(&mut self) -> Result<(), Failure> {
+        if self.cursor < self.records.len() {
+            self.file.write_all(&self.records[self.cursor])?;
+            self.records[self.cursor] = Vec::new();
+            self.cursor += 1;
+        }
+        Ok(())
+    }
+
+    pub fn publish(mut self, root: &mut Directory, name: &str) -> Result<File, Failure> {
+        while self.cursor < self.records.len() {
+            self.step()?;
+        }
+        if !self.changes.is_empty() {
+            self.file.write_all(&self.changes)?;
+        }
+        self.file.sync()?;
+        root.rename(TEMP, name)?;
+        root.sync()?;
+        Ok(root.open_append(name)?)
+    }
+}

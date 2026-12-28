@@ -1,0 +1,12 @@
+struct Ordered { ranks: Vec<usize> }
+fn range<'a>(set: &'a Ordered) -> impl Iterator<Item = &'a usize> + 'a {
+    set.ranks[1..].iter()
+}
+pub fn main() {
+    let mut results;
+    {
+        let set = Ordered { ranks: vec![4usize, 9usize] };
+        results = range(&set);
+    }
+    assert!(*results.next().unwrap() == 9);
+}

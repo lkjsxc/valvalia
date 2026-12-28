@@ -1,0 +1,91 @@
+use crate::errors::Problem;
+use crate::number;
+use crate::reply;
+use crate::store::{Entry, Value};
+
+pub struct Field {
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
+fn fields(entry: &Entry) -> Result<&[Field], Problem> {
+    match &entry.value {
+        Value::Vacant => Ok(&[]),
+        Value::Hash(items) => Ok(&items[..]),
+        _ => Err(Problem::Type),
+    }
+}
+
+fn index(items: &[Field], name: &[u8]) -> Option<usize> {
+    for (i, field) in items.iter().enumerate() {
+        if field.name == name {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn assign(entry: &mut Entry, name: &[u8], at: Option<usize>, value: Vec<u8>) {
+    if let Value::Hash(items) = &mut entry.value {
+        match at {
+            Some(i) => items[i].value = value,
+            None => items.push(Field { name: name.to_vec(), value }),
+        }
+    } else {
+        entry.value = Value::Hash(vec![Field { name: name.to_vec(), value }]);
+    }
+    entry.changed();
+}
+
+fn delete(entry: &mut Entry, at: usize) {
+    if let Value::Hash(items) = &mut entry.value {
+        items.remove(at);
+        if items.is_empty() {
+            entry.remove();
+        } else {
+            entry.changed();
+        }
+    }
+}
+
+pub fn run(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
+    let op = args[0];
+    let items = fields(entry)?;
+    if op == b"HGETALL" {
+        reply::array(out, items.len() * 2);
+        for field in items {
+            reply::bulk(out, &field.name);
+            reply::bulk(out, &field.value);
+        }
+        return Ok(());
+    }
+    let name = args[2];
+    let at = index(items, name);
+    if op == b"HGET" {
+        match at {
+            Some(i) => reply::bulk(out, &items[i].value),
+            None => reply::nil(out),
+        }
+    } else if op == b"HDEL" {
+        if let Some(i) = at {
+            delete(entry, i);
+            reply::integer(out, 1);
+        } else {
+            reply::integer(out, 0);
+        }
+    } else if op == b"HSET" {
+        assign(entry, name, at, args[3].to_vec());
+        reply::integer(out, if at.is_some() { 0 } else { 1 });
+    } else {
+        let amount = number::parse(args[3])?;
+        let old = match at {
+            Some(i) => number::parse(&items[i].value)?,
+            None => 0i64,
+        };
+        let next = old.checked_add(amount).ok_or(Problem::Overflow)?;
+        let digits = next.to_string();
+        reply::decimal(out, digits.as_bytes());
+        assign(entry, name, at, digits.as_bytes().to_vec());
+    }
+    Ok(())
+}

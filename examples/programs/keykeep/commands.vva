@@ -1,0 +1,186 @@
+// All lookup and arity checks happen before the first key access.
+use crate::errors::{self, Problem};
+use crate::store::Store;
+use crate::{hashes, lists, number, reply, sorted, strings};
+
+#[derive(Clone, Copy)]
+enum Route {
+    Text,
+    List,
+    Hash,
+    Sorted,
+    Expire,
+    Ttl,
+    Delete,
+    SetClock,
+    Sweep,
+    Trace,
+}
+
+#[derive(Clone, Copy)]
+pub enum Access {
+    Read,
+    Write,
+    Global,
+}
+
+pub struct Command {
+    pub name: Vec<u8>,
+    next: usize,
+    minimum: usize,
+    pairs: bool,
+    handler: Box<dyn Fn(&mut Store, &[&[u8]], &mut Vec<u8>) -> Result<(), Problem>>,
+}
+
+impl Command {
+    pub fn accepts(&self, count: usize) -> bool {
+        if self.pairs {
+            count >= self.minimum && (count - self.minimum) % 2 == 0
+        } else {
+            count == self.minimum
+        }
+    }
+
+    pub fn call(&self, db: &mut Store, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
+        (self.handler)(db, args, out)
+    }
+}
+
+pub struct Table {
+    commands: Vec<Command>,
+    // One-based links leave zero available for an empty bucket.
+    heads: [usize; 512],
+}
+
+// Initial and length usually discriminate a command without hashing the
+// entire token. Always compare the full bytes, including for non-ASCII input.
+fn bucket(name: &[u8]) -> usize {
+    if name.is_empty() { return 0; }
+    ((name[0] as usize & 31) << 4) | (name.len() & 15)
+}
+
+impl Table {
+    fn register(&mut self, name: &[u8], minimum: usize, access: Access, route: Route) {
+        let pairs = name == b"ZADD";
+        let slot = bucket(name);
+        let next = self.heads[slot];
+        self.commands.push(Command {
+            name: name.to_vec(),
+            minimum,
+            pairs,
+            next,
+            handler: Box::new(move |db, args, out| {
+                invoke(route, access, db, args, out)
+            }),
+        });
+        self.heads[slot] = self.commands.len();
+    }
+
+    pub fn new() -> Self {
+        let mut t = Self { commands: Vec::new(), heads: [0usize; 512] };
+        t.register(b"GET", 2, Access::Read, Route::Text);
+        t.register(b"SET", 3, Access::Write, Route::Text);
+        t.register(b"APPEND", 3, Access::Write, Route::Text);
+        t.register(b"INCR", 2, Access::Write, Route::Text);
+        t.register(b"DECR", 2, Access::Write, Route::Text);
+        t.register(b"INCRBY", 3, Access::Write, Route::Text);
+        t.register(b"DECRBY", 3, Access::Write, Route::Text);
+        t.register(b"TIME", 2, Access::Global, Route::SetClock);
+        t.register(b"SWEEP", 1, Access::Global, Route::Sweep);
+        t.register(b"TRACE", 1, Access::Global, Route::Trace);
+        t.register(b"EXPIRE", 3, Access::Write, Route::Expire);
+        t.register(b"TTL", 2, Access::Read, Route::Ttl);
+        t.register(b"DEL", 2, Access::Write, Route::Delete);
+        t.register(b"LPUSH", 3, Access::Write, Route::List);
+        t.register(b"RPUSH", 3, Access::Write, Route::List);
+        t.register(b"LPOP", 2, Access::Write, Route::List);
+        t.register(b"RPOP", 2, Access::Write, Route::List);
+        t.register(b"LRANGE", 4, Access::Read, Route::List);
+        t.register(b"LTRIM", 4, Access::Write, Route::List);
+        t.register(b"HSET", 4, Access::Write, Route::Hash);
+        t.register(b"HGET", 3, Access::Read, Route::Hash);
+        t.register(b"HDEL", 3, Access::Write, Route::Hash);
+        t.register(b"HINCRBY", 4, Access::Write, Route::Hash);
+        t.register(b"HGETALL", 2, Access::Read, Route::Hash);
+        t.register(b"ZADD", 4, Access::Write, Route::Sorted);
+        t.register(b"ZRANK", 3, Access::Read, Route::Sorted);
+        t.register(b"ZSCORE", 3, Access::Read, Route::Sorted);
+        t.register(b"ZRANGE", 4, Access::Read, Route::Sorted);
+        t.register(b"ZRANGEBYSCORE", 4, Access::Read, Route::Sorted);
+        t
+    }
+
+    pub fn lookup(&self, args: &[&[u8]]) -> Result<&Command, Problem> {
+        let mut link = self.heads[bucket(args[0])];
+        while link != 0 {
+            let command = &self.commands[link - 1];
+            if command.name == args[0] {
+                if !command.accepts(args.len()) {
+                    return Err(Problem::Arity);
+                }
+                return Ok(command);
+            }
+            link = command.next;
+        }
+        Err(Problem::Unknown)
+    }
+
+    pub fn execute(&self, db: &mut Store, args: &[&[u8]], out: &mut Vec<u8>) {
+        let result = match self.lookup(args) {
+            Ok(command) => {
+                db.journal.record(args);
+                command.call(db, args, out)
+            }
+            Err(problem) => Err(problem),
+        };
+        if let Err(problem) = result {
+            errors::render(out, problem);
+        }
+    }
+}
+
+fn invoke(
+    route: Route,
+    access: Access,
+    db: &mut Store,
+    args: &[&[u8]],
+    out: &mut Vec<u8>,
+) -> Result<(), Problem> {
+    if matches!(access, Access::Global) {
+        match route {
+            Route::SetClock => {
+                db.jump(args[1])?;
+                out.extend_from_slice(b"+OK\r\n");
+            }
+            Route::Sweep => reply::integer(out, db.sweep()),
+            Route::Trace => db.trace(out),
+            _ => return Err(Problem::Unknown),
+        }
+        return Ok(());
+    }
+
+    let index = db.slot(args[1]);
+    db.expire(index, false);
+    let entry = &mut db.entries[index];
+    match route {
+        Route::Text => strings::run(entry, args, out)?,
+        Route::Hash => hashes::run(entry, args, out)?,
+        Route::List => lists::run(entry, args, out)?,
+        Route::Sorted => sorted::run(entry, args, out)?,
+        Route::Expire => {
+            let duration = number::parse(args[2])?;
+            reply::integer(out, entry.timeout(db.now, duration)?);
+        }
+        Route::Ttl => reply::integer(out, entry.ttl(db.now)),
+        Route::Delete => {
+            if entry.vacant() {
+                reply::integer(out, 0);
+            } else {
+                entry.remove();
+                reply::integer(out, 1);
+            }
+        }
+        _ => return Err(Problem::Unknown),
+    }
+    Ok(())
+}

@@ -1,0 +1,7 @@
+pub fn main() {
+    let mut read = b"GET key\r\nmore".to_vec();
+    let arg = &read[4..7];
+    drop(read.drain(..9));
+    assert!(arg == b"key");
+    assert!(read == b"more");
+}

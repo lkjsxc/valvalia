@@ -1,0 +1,62 @@
+// A packet may finish several requests. Each complete request and each EXEC
+// gets its own recovery boundary, even when they share one write and sync.
+use crate::reply;
+
+pub trait Log {
+    type Error;
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Self::Error>;
+}
+
+pub struct Journal {
+    pub enabled: bool,
+    pub pending: Vec<u8>,
+    batch: Vec<u8>,
+}
+
+impl Journal {
+    pub fn new() -> Self {
+        Self { enabled: false, pending: Vec::new(), batch: Vec::new() }
+    }
+
+    pub fn record(&mut self, args: &[&[u8]]) {
+        if self.enabled {
+            encode(&mut self.batch, args);
+        }
+    }
+
+    // Watching and conflict checks can expire a value or establish slot
+    // order just like a read. No watch or session state survives restart.
+    pub fn touch(&mut self, key: &[u8]) {
+        if self.enabled {
+            let fields: [&[u8]; 2] = [b"TTL", key];
+            self.record(&fields);
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if !self.batch.is_empty() {
+            envelope(&mut self.pending, &self.batch);
+            self.batch.clear();
+        }
+    }
+
+    pub fn flush<L: Log>(&mut self, log: &mut L) -> Result<(), L::Error> {
+        if !self.pending.is_empty() {
+            log.append(&self.pending)?;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+}
+
+pub fn encode(bytes: &mut Vec<u8>, args: &[&[u8]]) {
+    reply::array(bytes, args.len());
+    for arg in args {
+        reply::bulk(bytes, arg);
+    }
+}
+
+pub fn envelope(dst: &mut Vec<u8>, body: &[u8]) {
+    dst.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    dst.extend_from_slice(body);
+}

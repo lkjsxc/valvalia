@@ -1,0 +1,8 @@
+struct Log { bytes: Vec<u8> }
+fn reopen(log: Log) -> Log { log }
+pub fn main() {
+    let mut old = Log { bytes: vec![1u8] };
+    let mut current = reopen(old);
+    current.bytes.push(2);
+    assert!(current.bytes.len() == 2);
+}
