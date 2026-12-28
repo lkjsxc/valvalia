@@ -231,19 +231,20 @@ class Reader:
 
     def equation(self, admitted, claim):
         """Diagnostic control only. This never publishes an approved mapping."""
-        return self._ask(admitted, claim, None)
+        return self.evaluate(admitted, lambda unit: unit.compare(claim, None))
 
     def audit(self, admitted, claim, approved):
         if not approved:
             return Answer("refused", f"missing approved map for {claim.via}")
-        return self._ask(admitted, claim, approved)
+        return self.evaluate(admitted, lambda unit: unit.compare(claim, approved))
 
-    def _ask(self, admitted, claim, approved):
+    def evaluate(self, admitted, query):
+        """Cache the admission and its traces. Always run the current query."""
         try:
             if self.data != admitted:
                 # Construct before replacing both fields, even on decode failure.
                 self.unit, self.data = Unit(admitted), bytes(admitted)
-            return self.unit.compare(claim, approved)
+            return query(self.unit)
         except Unsupported as exc:
             return Answer("unknown", str(exc))
         except (MemoryError, RecursionError) as exc:
