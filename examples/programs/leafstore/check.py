@@ -327,6 +327,95 @@ def log_runs(engine, program, root):
     return matched
 
 
+def check_extent(image, serial, empty):
+    # 55 ascending keys split into eleven leaves, two parents and one root.
+    root, pages, applied, free = struct.unpack_from("<IIII", image, 8)
+    if (len(image), pages, applied) != (15 * 512, 15, serial):
+        raise AssertionError(("extent", len(image), pages, applied))
+    unused = set()
+    while free:
+        if free >= pages or free in unused or free == root:
+            raise AssertionError(("bad free link", free))
+        unused.add(free)
+        frame = image[512 * free:512 * (free + 1)]
+        if frame[:4] != bytes(4) or frame[8:] != bytes(504):
+            raise AssertionError(("uncleared page", free))
+        free = struct.unpack_from("<I", frame, 4)[0]
+    if len(unused) != (13 if empty else 0):
+        raise AssertionError(("free pages", unused))
+
+
+def checkpoint_runs(engine, program, root):
+    work = root / "reuse"
+    work.mkdir()
+    wal = work / "wal"
+    tree = work / "tree"
+    keys = [bytes([i]) for i in range(55)]
+    matched = 0
+    rows = {}
+    for serial in range(1, 7):
+        empty = serial % 2 == 0
+        changes = [(k, None if empty else bytes([serial]) + k) for k in keys]
+        m = Model()
+        m.rows = rows
+        for key, value in changes:
+            if empty:
+                m.delete(key)
+            else:
+                m.put(key, value)
+        (work / "change").write_text("\n".join(m.commands) + "\n")
+        group = b"".join(transaction(serial, changes))
+        if serial == 2:
+            # Simulate a stop after commit, before publishing the new tree.
+            wal.write_bytes(group)
+            m.commands = ["audit"]
+        else:
+            m.commands = ["audit", "batch change"]
+        m.scan()
+        m.commands.append("checkpoint")
+        m.scan()
+        matched += run(engine, program, m, "small", work)
+        image = tree.read_bytes()
+        check_extent(image, serial, empty)
+        if wal.read_bytes():
+            raise AssertionError("checkpoint retained log bytes")
+        if serial == 2:
+            # Now the new image reached disk, but the old log survived.
+            wal.write_bytes(group)
+            after = Model()
+            after.commands = ["audit", "checkpoint"]
+            after.scan()
+            matched += run(engine, program, after, "main", work)
+            if tree.read_bytes() != image or wal.read_bytes():
+                raise AssertionError("checkpoint replay diverged")
+
+    # The last drain leaves just a root and a chain of spare pages.
+    # A cycle, a link to a live page, a high link and lost pages all fail.
+    live, count, _, head = struct.unpack_from("<IIII", image, 8)
+    for link in (head, live, count, 0):
+        malformed = bytearray(image)
+        struct.pack_into("<I", malformed, 512 * head + 4, link)
+        tree.write_bytes(malformed)
+        matched += run(engine, program, expect_error("scan - *", errno=22), "small", work)
+        if tree.read_bytes() != malformed or wal.read_bytes():
+            raise AssertionError("malformed free list changed durable state")
+    tree.write_bytes(image)
+
+    # A later change in the very same session must be logged from byte
+    # zero with the next serial and survive loss of the working image.
+    tail = Model()
+    tail.commands = ["audit", "checkpoint"]
+    tail.put(b"last", b"value")
+    tail.scan()
+    matched += run(engine, program, tail, "main", work)
+    if wal.read_bytes() != b"".join(transaction(7, [(b"last", b"value")])):
+        raise AssertionError("log did not restart at offset zero")
+    tree.write_bytes(image)
+    tail.commands = ["audit", "scan - *"]
+    matched += run(engine, program, tail, "small", work)
+    return matched
+
+
 def cut_history():
     # Model changes become visible only at the extra write for each marker.
     model = Model()
@@ -408,7 +497,7 @@ def marker_control(engine, program, root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 8))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 9))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -430,6 +519,9 @@ def main():
             n += marker_control(args.engine, program, root)
             n += run(args.engine, program, cut_history(), "faults")
             evidence = ", 161 reopens, stop 2 empty, mutant rejected with 61 31 and 62 32"
+        if args.through >= 8:
+            n += checkpoint_runs(args.engine, program, root)
+            evidence += ", six checkpoints at 15 pages"
         n += run(args.engine, program, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s{evidence}")

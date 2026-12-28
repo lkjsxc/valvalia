@@ -69,8 +69,18 @@ pub fn check(tree: &mut Tree) -> Result<(), i64> {
     let root = tree.root;
     visit(tree, &mut walk, root, 0, b"")?;
     if walk.next != 0 { return Err(22); }
-    for id in 1..tree.cache.count {
-        if !walk.seen[id] && tree.page(id)?.bytes[0] != 0 { return Err(22); }
+    // Every non-header page belongs to exactly one traversal. Reuse the
+    // visited set to catch cycles and links from the free list to a node.
+    let mut id = tree.cache.free;
+    while id != 0 {
+        if id >= walk.seen.len() || walk.seen[id] { return Err(22); }
+        walk.seen[id] = true;
+        let page = tree.page(id)?;
+        if page.bytes[0] != 0 { return Err(22); }
+        id = page.next();
+    }
+    for i in 1..walk.seen.len() {
+        if !walk.seen[i] { return Err(22); }
     }
     Ok(())
 }

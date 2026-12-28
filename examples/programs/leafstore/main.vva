@@ -57,6 +57,7 @@ fn query(t: &mut Tree, w: &[&str], out: &mut Vec<u8>) -> Result<(), i64> {
 struct Journal<'a> {
     work: &'a mut Directory,
     file: File,
+    width: usize,
 }
 
 fn execute(t: &mut Tree, text: &str, mut journal: Option<Journal<'_>>) -> Result<Vec<u8>, i64> {
@@ -66,6 +67,17 @@ fn execute(t: &mut Tree, text: &str, mut journal: Option<Journal<'_>>) -> Result
         if line == "audit" { checking = true; continue; }
         let w: Vec<&str> = line.split_whitespace().collect();
         if w.is_empty() { continue; }
+        if w.len() == 1 && w[0] == "checkpoint" {
+            let j = journal.as_mut().ok_or(22i64)?;
+            // Until the rename is durable, the old image still needs
+            // the entire journal. A stale log after publication is safe.
+            disk::publish(j.work, t)?;
+            j.file.truncate(0)?;
+            j.file.sync()?;
+            let width = j.width;
+            *t = disk::open(j.work, width)?;
+            continue;
+        }
         let changes = if w[0] == "batch" && w.len() == 2 {
             let j = journal.as_mut().ok_or(22i64)?;
             batch::read(j.work, w[1])?
@@ -102,7 +114,7 @@ fn session(work: &mut Directory, input: &mut Stdin, width: usize) -> Result<Vec<
     let guard = disk::lock(work)?;
     let mut t = disk::open(work, width)?;
     let file = wal::open(work, &mut t, text.starts_with("audit\n"))?;
-    let reply = execute(&mut t, &text, Some(Journal { work, file }))?;
+    let reply = execute(&mut t, &text, Some(Journal { work, file, width }))?;
     disk::publish(work, &mut t)?;
     drop(guard);
     Ok(reply)

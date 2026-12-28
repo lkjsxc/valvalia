@@ -11,7 +11,7 @@ pub fn new() -> Tree {
     let mut pages = Vec::new();
     pages.push(blank(false));
     pages.push(blank(true));
-    Tree { cache: cache::memory(pages), root: 1, serial: 0 }
+    Tree { cache: cache::memory(pages, 0), root: 1, serial: 0 }
 }
 
 impl Tree {
@@ -106,6 +106,7 @@ impl Tree {
         self.point(parent, i, left, false)?;
         if merged {
             self.cache.edit(parent)?.remove(i + 1);
+            self.cache.release(right)?;
         } else {
             self.point(parent, i + 1, right, false)?;
         }
@@ -140,7 +141,7 @@ impl Tree {
         let p = self.page(root)?;
         if !p.leaf() && p.len() == 1 {
             self.root = p.interior().child(0);
-            self.cache.edit(root)?.bytes = [0u8; 512];
+            self.cache.release(root)?;
         }
         Ok(true)
     }

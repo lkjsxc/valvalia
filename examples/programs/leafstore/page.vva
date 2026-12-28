@@ -185,6 +185,5 @@ pub fn balance(left: &mut Page, right: &mut Page) -> bool {
     left.bytes[slot(a)..slot(a + b)].copy_from_slice(&right.bytes[START..slot(b)]);
     left.bytes[1] = (a + b) as u8;
     left.link(right.next());
-    right.bytes = [0u8; 512];
     true
 }

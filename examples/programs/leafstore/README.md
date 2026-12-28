@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 7
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 8
 done
 ```
 
@@ -55,9 +55,11 @@ before use. Both commands need enough memory for a complete copy.
 
 Page numbers are zero-based, each 512 bytes. All multi-byte integers use
 little-endian order. The first page begins with ASCII `LEAF0001`, then the
-root number, total page count and last applied transaction as three u32 values. A node stores a one-byte
+root number, total page count, last applied transaction and head of the
+free list as four u32 values. A node stores a one-byte
 tag (1 leaf, 2 interior), a one-byte entry count and a u32 next-leaf number
-at offset 4. Zero ends the chain. Empty retired pages contain zeros.
+at offset 4. Zero ends the chain. Free pages have tag zero and use the same
+link offset for the next free page.
 
 Slots start at offset 16 with stride 49. Each stores a one-byte key length,
 23 key bytes, a one-byte value length and 24 value bytes. Unused space is
@@ -170,8 +172,29 @@ groups newer than the tree header in serial order, and truncates an
 incomplete tail to the last commit boundary before appending. A checksum
 mismatch in a complete record stops recovery with error 74. These checks
 detect accidental damage and do not authenticate files. Log bytes and
-the current batch are read into memory. The current implementation retains
-all committed log records.
+the current batch are read into memory. Committed log records remain until
+an explicit checkpoint.
+
+## Checkpoints and page reuse
+
+On disk, `checkpoint` publishes the working image including the last
+applied transaction, syncs the directory, truncates the journal to zero
+and syncs it. The lock remains held while the next working copy opens.
+A stop before publication leaves the journal available for replay. A
+stop after publication can leave an old journal, whose transaction
+numbers allow recovery to skip previously applied groups.
+
+On a merge or root collapse the detached page is cleared and linked to
+the head of the free list. Allocation consumes that list before extending
+the file. The tree file retains its high-water size. An audit requires
+each page after the header to appear exactly once in either the tree or
+the free list.
+
+The test fills and drains a three-level tree three times across sessions.
+All six images must contain 15 pages. Each drain leaves the header, a
+single leaf and 13 linked free pages. The checker also exercises replay
+before and after publication, invalid free links and the first append
+after truncation within a session.
 
 ## Simulated stops
 

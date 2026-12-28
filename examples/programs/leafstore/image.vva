@@ -6,16 +6,17 @@ use crate::audit;
 
 pub const SIZE: usize = 512;
 
-pub fn header(root: usize, count: usize, serial: u32) -> Page {
+pub fn header(root: usize, count: usize, serial: u32, free: usize) -> Page {
     let mut p = Page { bytes: [0u8; 512] };
     p.bytes[..8].copy_from_slice(b"LEAF0001");
     p.bytes[8..12].copy_from_slice(&(root as u32).to_le_bytes());
     p.bytes[12..16].copy_from_slice(&(count as u32).to_le_bytes());
     p.bytes[16..20].copy_from_slice(&serial.to_le_bytes());
+    p.bytes[20..24].copy_from_slice(&(free as u32).to_le_bytes());
     p
 }
 
-pub fn metadata(bytes: &[u8]) -> Option<(usize, usize, u32)> {
+pub fn metadata(bytes: &[u8]) -> Option<(usize, usize, u32, usize)> {
     if bytes.len() != SIZE || &bytes[..8] != b"LEAF0001" {
         return None;
     }
@@ -24,12 +25,12 @@ pub fn metadata(bytes: &[u8]) -> Option<(usize, usize, u32)> {
     if root == 0 || root >= count {
         return None;
     }
-    Some((root, count, number(&bytes[16..20]) as u32))
+    Some((root, count, number(&bytes[16..20]) as u32, number(&bytes[20..24])))
 }
 
 pub fn pack(tree: &mut Tree) -> Result<Vec<u8>, i64> {
     let count = tree.cache.count;
-    let first = header(tree.root, count, tree.serial);
+    let first = header(tree.root, count, tree.serial, tree.cache.free);
     let mut image = Vec::with_capacity(count * SIZE);
     image.extend_from_slice(&first.bytes);
     for id in 1..count {
@@ -42,7 +43,7 @@ pub fn unpack(bytes: &[u8]) -> Option<Tree> {
     if bytes.len() < SIZE {
         return None;
     }
-    let (root, count, serial) = metadata(&bytes[..SIZE])?;
+    let (root, count, serial, free) = metadata(&bytes[..SIZE])?;
     if bytes.len() != count * SIZE {
         return None;
     }
@@ -52,7 +53,7 @@ pub fn unpack(bytes: &[u8]) -> Option<Tree> {
         page.bytes.copy_from_slice(&bytes[id * SIZE..(id + 1) * SIZE]);
         pages.push(page);
     }
-    let mut tree = Tree { root, serial, cache: crate::cache::memory(pages) };
+    let mut tree = Tree { root, serial, cache: crate::cache::memory(pages, free) };
     if audit::check(&mut tree).is_err() {
         return None;
     }

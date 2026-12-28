@@ -21,37 +21,37 @@ fn fresh(work: &mut Directory) -> Result<File, i64> {
     work.create_new("tree.next")
 }
 
-fn copy(source: &mut File, dest: &mut File) -> Result<(usize, usize, u32), i64> {
+fn copy(source: &mut File, dest: &mut File) -> Result<(usize, usize, u32, usize), i64> {
     let mut buf = [0u8; 512];
     read_page(source, 0, &mut buf)?;
-    let (root, count, serial) = metadata(&buf).ok_or(22i64)?;
+    let (root, count, serial, free) = metadata(&buf).ok_or(22i64)?;
     if source.seek(0, 2)? != count * SIZE { return Err(22); }
     dest.write_all(&buf)?;
     for id in 1..count {
         read_page(source, id, &mut buf)?;
         dest.write_all(&buf)?;
     }
-    Ok((root, count, serial))
+    Ok((root, count, serial, free))
 }
 
 pub fn open(work: &mut Directory, width: usize) -> Result<Tree, i64> {
     let mut file = fresh(work)?;
-    let (root, count, serial) = match work.open("tree") {
+    let (root, count, serial, free) = match work.open("tree") {
         Ok(mut old) => copy(&mut old, &mut file)?,
         Err(2) => {
-            file.write_all(&header(1, 2, 0).bytes)?;
+            file.write_all(&header(1, 2, 0, 0).bytes)?;
             file.write_all(&blank(true).bytes)?;
-            (1usize, 2usize, 0u32)
+            (1usize, 2usize, 0u32, 0usize)
         }
         Err(e) => return Err(e),
     };
-    let mut tree = Tree { root, serial, cache: cache::disk(file, count, width) };
+    let mut tree = Tree { root, serial, cache: cache::disk(file, count, width, free) };
     audit::check(&mut tree)?;
     Ok(tree)
 }
 
 pub fn publish(work: &mut Directory, tree: &mut Tree) -> Result<(), i64> {
-    let first = header(tree.root, tree.cache.count, tree.serial);
+    let first = header(tree.root, tree.cache.count, tree.serial, tree.cache.free);
     tree.cache.flush(&first)?;
     work.rename("tree.next", "tree")?;
     work.sync()
