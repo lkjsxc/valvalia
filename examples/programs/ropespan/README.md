@@ -11,8 +11,8 @@ standard output. The checker also uses Python 3 and rustc (edition 2021).
 ```sh
 printf '%s\n' 'set leaf🌱\n' 'mark 9 4 8' 'save 1' 'insert 0 new ' 'view 1' |
   nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/ropespan/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 13
 ```
 
 ## Log
@@ -81,3 +81,38 @@ Stage 12 (`--suite ownership`) checks five paired sources in
 `fixtures/ownership` with rustc and valvalia. Each negative case pins the
 diagnostic code and valvalia location. Each passing twin must run on the
 selected engine and with Rust.
+
+## Worker replay and failure logs
+
+`audit BYTE` snaps the probe left to a scalar boundary, checks the coordinate
+round trip, splits there, verifies both halves and rejoins. It checks all
+live and saved ranges against their text. The single-line reply contains
+the live version followed by `@ID` and the full state of each snapshot
+in save order. Use this command on the ordinary entry to replay a failure.
+
+Stage 13 runs 32 deterministic seeds (0 through 31) with 100 operations per
+seed. An audit follows every operation. Each seed starts with text, an
+annotation and a snapshot. Python chooses subsequent edits and queries.
+The Rust witness owns a separate String and vector for every saved version.
+The two workers borrow the same log and keep separate local trees.
+`workers.vva` takes `--grant input --grant out --grant threads=2`. One
+`---` line separates the two lanes, and `seed N` begins a fresh session.
+Workers accept the ordinary commands except `band`, whose erased calls
+cannot run inside `par`. Native uses up to two threads. The interpreter
+executes both lanes in order. The driver samples child task counts on Linux.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 13 --suite properties
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 13 --suite properties --first 0 --seeds 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 13 --suite shrink
+```
+
+The properties suite accepts an even number of seeds for bounded batches.
+On an unexpected wrong reply it saves the first differing seed to
+`target/ropespan-failure-ENGINE.log`. When the disagreement reproduces on
+the ordinary entry, the driver deletes blocks and then single commands
+to write a smaller `.min.log`. This only establishes local minimality.
+The shrink suite plants the comparator change in a scratch copy and tries
+every nonempty subsequence of `fixtures/planted.log`. It requires the
+shortest failure to match `fixtures/touch.log`, and saves it as
+`target/ropespan-minimal-ENGINE.log`.

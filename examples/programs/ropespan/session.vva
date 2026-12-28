@@ -1,0 +1,98 @@
+use crate::rope::{self, Rope};
+use crate::history::{self, Snapshot};
+use crate::interval::Index;
+use crate::replay::{decode, show, escaped};
+use crate::edit::{self, Edit, Failure};
+use crate::cut;
+use crate::marks;
+
+pub struct Session {
+    pub text: Rope,
+    pub marks: Index,
+    pub saved: Vec<Snapshot>,
+}
+
+pub fn empty() -> Session {
+    Session {
+        text: rope::from_text(""),
+        marks: None,
+        saved: Vec::new(),
+    }
+}
+
+fn status(state: &Session) -> String {
+    show(&rope::checked(&state.text), state.text.size)
+}
+
+fn split(state: &mut Session, at: usize) -> String {
+    match cut::split(&state.text, at) {
+        Ok((left, right)) => {
+            let a = rope::checked(&left);
+            let b = rope::checked(&right);
+            state.text = rope::join(left, right);
+            format!("parts {} {} |{}|{} {}", a.len(), b.len(),
+                    escaped(&a), escaped(&b), status(state))
+        }
+        Err(e) => format!("{} {}", cut::name(e), status(state)),
+    }
+}
+
+fn change(state: &mut Session, op: &str, arg: &str) -> Result<(), Failure> {
+    let request = edit::parse(op, arg)?;
+    crate::document::apply(&mut state.text, &mut state.marks, &request)?;
+    Ok(())
+}
+
+fn edit_reply(state: &mut Session, op: &str, arg: &str) -> String {
+    let annotated = state.marks.is_some();
+    let mut result = String::new();
+    if let Err(e) = change(state, op, arg) {
+        result.push_str(edit::message(e));
+        result.push(' ');
+    }
+    if annotated {
+        result.push_str(marks::describe(&state.marks).trim_end());
+        result.push(' ');
+    }
+    result.push_str(&status(state));
+    result
+}
+
+fn extend(state: &mut Session, front: bool, arg: &str) -> String {
+    let at = if front { 0usize } else { state.text.size.bytes };
+    let change = Edit { start: at, end: at, insert: decode(arg) };
+    let other = rope::from_text(&change.insert);
+    state.marks = crate::anchors::apply(&state.marks, &change);
+    state.text = if front {
+        rope::join(other, state.text.clone())
+    } else {
+        rope::join(state.text.clone(), other)
+    };
+    status(state)
+}
+
+pub fn step(state: &mut Session, op: &str, arg: &str) -> String {
+    match op {
+        "set" => {
+            state.text = rope::from_text(&decode(arg));
+            state.marks = None;
+            status(state)
+        }
+        "left" => extend(state, true, arg),
+        "right" => extend(state, false, arg),
+        "insert" | "delete" | "replace" => edit_reply(state, op, arg),
+        "split" => split(state, edit::position(arg).unwrap()),
+        "mark" | "unmark" => {
+            marks::modify(&state.text, &mut state.marks, op, arg)
+        }
+        "range" | "point" => crate::overlap::query(&state.marks, op, arg),
+        "locate" | "byte" => crate::coordinate::query(&state.text, op, arg),
+        "chunks" => crate::chunks::describe(&state.text),
+        "save" | "load" | "view" | "forget" | "shared" => {
+            let id = edit::position(arg).unwrap();
+            history::command(&mut state.saved, &mut state.text, &mut state.marks, op, id)
+        }
+        "audit" => crate::audit::check(state, edit::position(arg).unwrap()),
+        _ => panic!("unknown operation"),
+    }
+}

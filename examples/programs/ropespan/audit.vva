@@ -1,0 +1,54 @@
+use crate::coordinate;
+use crate::cut;
+use crate::history;
+use crate::interval::{self, Index};
+use crate::rope::{self, Rope};
+use crate::session::Session;
+
+fn bounds(root: &Rope, marks: &Index) {
+    for span in interval::ordered(marks) {
+        assert!(crate::marks::valid(root, span));
+    }
+}
+
+// Probe a byte near the requested position. Moving left takes at most
+// three steps and works even at the first or final byte of a leaf.
+fn boundary(text: &str, requested: usize) -> usize {
+    let mut at = requested.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn round_trip(root: &Rope, requested: usize) {
+    let text = rope::checked(root);
+    let at = boundary(&text, requested);
+    let pos = coordinate::locate(root, at).unwrap();
+    let byte = coordinate::byte(root, pos).unwrap();
+    assert!(byte == at);
+    let (l, r) = cut::split(root, byte).unwrap();
+    assert!(rope::checked(&l) == &text[..at]);
+    assert!(rope::checked(&r) == &text[at..]);
+    let again = rope::join(l, r);
+    assert!(root.size == again.size);
+    assert!(rope::checked(&again) == text);
+}
+
+// Include the saved states, in save order, so clients can compare each
+// snapshot to the state observed at the time it was captured.
+pub fn check(state: &Session, at: usize) -> String {
+    round_trip(&state.text, at);
+    bounds(&state.text, &state.marks);
+    let current = history::describe(&state.text, &state.marks);
+    let mut line = String::from("audit ");
+    line.push_str(current.strip_suffix('\n').unwrap());
+    for saved in &state.saved {
+        bounds(&saved.text, &saved.spans);
+        let record = history::describe(&saved.text, &saved.spans);
+        line.push_str(&format!(" @{} ", saved.id));
+        line.push_str(record.strip_suffix('\n').unwrap());
+    }
+    line.push('\n');
+    line
+}

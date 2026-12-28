@@ -1,3 +1,5 @@
+mod session;
+mod audit;
 mod document;
 mod history;
 mod overwrite;

@@ -1,11 +1,14 @@
 """Generate logs and compare each reply with independent Python and Rust answers."""
 import argparse
+import signal
 import os
 import random
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+
+import reduce
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -19,6 +22,12 @@ def esc(text):
 
 def show(text):
     return f"ok {len(text.encode())} {len(text)} {text.count(chr(10))} |{esc(text)}"
+
+
+def listing(marks):
+    rows = sorted((a, key, b) for key, (a, b) in marks.items())
+    end = max((b for a, key, b in rows), default=0)
+    return f"marks {end}" + "".join(f" {key}:{a}-{b}" for a, key, b in rows)
 
 
 class Cases:
@@ -68,9 +77,7 @@ class Cases:
         self.add(command, error + prefix + show(self.text))
 
     def listing(self):
-        rows = sorted((a, key, b) for key, (a, b) in self.marks.items())
-        end = max((b for a, key, b in rows), default=0)
-        return f"marks {end}" + "".join(f" {key}:{a}-{b}" for a, key, b in rows)
+        return listing(self.marks)
 
     def mark(self, key, a, b):
         bounds = {len(self.text[:i].encode()) for i in range(len(self.text)+1)}
@@ -288,6 +295,7 @@ def touching(tmp, witness, engine):
         else:
             assert got != correct and got == correct[:-1] + b" 7\n"
     print(f"{engine} touching comparator correct=hits mutant=hits 7", flush=True)
+    return scratch
 
 
 def workload():
@@ -347,12 +355,128 @@ def ownership(engine, tmp):
     print(f"{engine} ownership complete {len(expected)} refusals and twins")
 
 
+def generated(seed):
+    rng = random.Random(seed)
+    c = Cases()
+    c.add(f"seed {seed}", f"seed {seed}")
+    for i in range(100):
+        if i == 0:
+            c.reset("aéβx")
+        elif i == 1:
+            c.mark(0, 0, 6)
+        elif i == 2:
+            c.version("save", 0)
+        else:
+            bounds = [len(c.text[:j].encode()) for j in range(len(c.text)+1)]
+            a, b = sorted(rng.choices(bounds, k=2))
+            op = rng.randrange(12)
+            val = rng.choice(["x", "é", "🐢", "\n", "字", ""])
+            if op == 0:
+                c.edit(a, a, val, "insert")
+            elif op == 1:
+                c.edit(a, b, "", "delete")
+            elif op < 5:
+                c.edit(a, b, val)
+            elif op == 5:
+                c.mark(rng.randrange(5), a, b)
+            elif op == 6:
+                c.unmark(rng.randrange(5))
+            elif op == 7:
+                c.query(a)
+            elif op == 8:
+                c.query(a, b)
+            elif op == 9:
+                c.version("load", rng.randrange(2))
+            elif op == 10:
+                c.version("forget" if 1 in c.saved else "save", 1)
+            else:
+                c.edit(1, 2, val)
+        summary = f"audit {c.listing()} {show(c.text)}"
+        for key, (text, spans) in c.saved.items():
+            summary += f" @{key} {listing(spans)} {show(text)}"
+        probe = rng.randrange(len(c.text.encode())+1)
+        c.add(f"audit {probe}", summary)
+    assert len(c.commands) == 201
+    return c
+
+
+def parallel(cmd, data, limit):
+    # Only inspect task counts under this child process. Sampling makes the
+    # native width observable without granting host authority to either arm.
+    import time
+    with tempfile.TemporaryFile(dir=ROOT/"target") as src, tempfile.TemporaryFile(dir=ROOT/"target") as dst:
+        src.write(data)
+        src.seek(0)
+        with subprocess.Popen(cmd, stdin=src, stdout=dst, cwd=ROOT, start_new_session=True) as proc:
+            deadline = time.monotonic() + limit
+            peak = 1
+            try:
+                while proc.poll() is None:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(cmd)
+                    root = Path("/proc") / str(proc.pid) / "task"
+                    try:
+                        children = (root / str(proc.pid) / "children").read_text()
+                        for child in children.split():
+                            tasks = Path("/proc") / child / "task"
+                            peak = max(peak, len(list(tasks.iterdir())))
+                    except (ProcessLookupError, FileNotFoundError):
+                        pass
+                    time.sleep(.001)
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+            if proc.returncode:
+                raise RuntimeError((cmd, proc.returncode))
+        dst.seek(0)
+        return dst.read(), peak
+
+
+def properties(engine, witness, first, total):
+    traces = [generated(seed) for seed in range(first, first + total)]
+    raw = ["".join(row+"\n" for row in c.commands) for c in traces]
+    data = "".join(raw).encode()
+    expected = Cases()
+    for c in traces:
+        expected.commands.extend(c.commands)
+        expected.answers.extend(c.answers)
+    compare(expected, run([witness], data), "rust properties")
+    raw.insert(total // 2, "---\n")
+    cmd = [COMPILER, "run", HERE / "workers.vva", "--engine", engine,
+           "--grant", "input", "--grant", "out", "--grant", "threads=2"]
+    actual, peak = parallel(cmd, "".join(raw).encode(), 600)
+    try:
+        compare(expected, actual, engine)
+    except AssertionError:
+        lines = actual.split(b"\n")
+        start = 0
+        for trace in traces:
+            end = start + len(trace.answers)
+            if lines[start:end] != [s.encode() for s in trace.answers]:
+                reduce.save_failure(trace.commands[1:], run, COMPILER, witness, engine, ROOT/"target")
+                break
+            start = end
+        raise
+    print(f"{engine} seeds {first}..{first+total-1} complete {total*100} steps "
+          f"and audits, observed child threads {peak}", flush=True)
+    return total*100
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 13))
-    p.add_argument("--suite", choices=["all", "replay", "timing", "ownership"], default="all")
+    p.add_argument("--through", required=True, type=int, choices=range(1, 14))
+    p.add_argument("--suite", choices=["all", "replay", "timing", "ownership", "properties", "shrink"], default="all")
+    p.add_argument("--first", type=int, default=0)
+    p.add_argument("--seeds", type=int, default=32)
     args = p.parse_args()
+    if not __debug__:
+        p.error("verification requires Python assertions enabled")
+    if args.suite in ("properties", "shrink") and args.through < 13:
+        p.error("properties begin at stage 13")
+    if args.first < 0 or args.seeds < 2 or args.seeds % 2:
+        p.error("use nonnegative --first and positive even --seeds")
     if args.suite == "timing" and args.through < 11:
         p.error("timing begins at stage 11")
     if args.suite == "ownership" and args.through < 12:
@@ -362,17 +486,21 @@ def main():
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as tmp:
-        if args.suite in ("all", "replay", "timing"):
+        if args.suite in ("all", "replay", "timing", "properties", "shrink"):
             witness = Path(tmp) / "oracle"
             run([RUSTC, "--edition=2021", HERE / "fixtures/oracle.rs", "-o", witness])
             if args.suite in ("all", "replay"):
                 verify(c, args.engine, witness)
                 count += len(c.commands)
-                if args.through >= 8:
-                    touching(tmp, witness, args.engine)
+            if args.through >= 8 and args.suite in ("all", "replay", "shrink"):
+                scratch = touching(tmp, witness, args.engine)
+                if args.through >= 13 and args.suite in ("all", "shrink"):
+                    count += reduce.planted(run, COMPILER, scratch, witness, args.engine, target)
             if args.through >= 11 and args.suite in ("all", "timing"):
                 speed(args.engine, witness)
                 count += len(workload().commands)
+            if args.through >= 13 and args.suite in ("all", "properties"):
+                count += properties(args.engine, witness, args.first, args.seeds)
         if args.through >= 12 and args.suite in ("all", "ownership"):
             ownership(args.engine, tmp)
             count += 10

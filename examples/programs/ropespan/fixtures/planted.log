@@ -1,0 +1,7 @@
+set abcd
+point 0
+mark 7 2 4
+save 4
+point 3
+range 0 2
+view 4
