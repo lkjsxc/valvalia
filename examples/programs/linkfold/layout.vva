@@ -1,0 +1,47 @@
+use std::collections::BTreeMap;
+use crate::object::{Object, Fault};
+
+pub struct Layout {
+    pub bases: Vec<Vec<usize>>,
+    pub bytes: Vec<u8>,
+}
+
+pub struct Piece {
+    pub file: usize,
+    pub section: usize,
+}
+
+fn aligned(start: usize, align: usize) -> usize {
+    let mask = align - 1;
+    (start + mask) & !mask
+}
+
+// Group equal names without perturbing input order inside each group.
+pub fn build(objects: &[Object], trace: bool, out: &mut String) -> Result<Layout, Fault> {
+    let mut groups: BTreeMap<&str, Vec<Piece>> = BTreeMap::new();
+    let mut bases = Vec::new();
+    for (file, obj) in objects.iter().enumerate() {
+        bases.push(vec![0usize; obj.sections.len()]);
+        for (section, part) in obj.sections.iter().enumerate() {
+            groups.entry(part.name).or_default().push(Piece { file, section });
+        }
+    }
+
+    let mut bytes = Vec::new();
+    for (name, group) in &groups {
+        for id in group {
+            let part = &objects[id.file].sections[id.section];
+            let base = aligned(bytes.len(), part.align);
+            if base + part.data.len() > 16777216 {
+                return Err(Fault { kind: "capacity", at: base });
+            }
+            while bytes.len() < base { bytes.push(0u8); }
+            bases[id.file][id.section] = base;
+            bytes.extend_from_slice(part.data);
+            if trace {
+                out.push_str(&format!("map {} {} {} {} {}\n", name, id.file, id.section, base, part.data.len()));
+            }
+        }
+    }
+    Ok(Layout { bases, bytes })
+}

@@ -132,6 +132,22 @@ fn solve(data: &[u8]) -> R<String> {
             ix+=1;
         }
         if data[0]==3{return Ok(out)}
+        let mut groups=Vec::new();
+        let mut base=vec![];
+        let mut image=vec![];
+        for (f,o) in files.iter().enumerate(){
+            base.push(vec![0;o.sec.len()]);
+            for (s,(name,_,_)) in o.sec.iter().enumerate(){groups.push((name,f,s))}
+        }
+        groups.sort();
+        for (name,f,s) in groups{
+            let (_,align,bytes)=&files[f].sec[s];
+            image.resize(image.len().next_multiple_of(*align),0u8);
+            base[f][s]=image.len();
+            if data[0]==4{writeln!(out,"map {name} {f} {s} {} {}",image.len(),bytes.len()).unwrap()}
+            image.extend(bytes);
+        }
+        if data[0]==4{return Ok(out)}
         let mut winners=std::collections::BTreeMap::new();
         for (f,o) in files.iter().enumerate(){
             for (j,(n,k,_,_)) in o.sym.iter().enumerate(){

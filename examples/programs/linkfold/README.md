@@ -35,3 +35,7 @@ definitions win ties. Locals have object scope.
 An archive is byte A and framed objects. At each archive, extract the
 first member defining a currently unresolved name and repeat until stable.
 Earlier archives are closed. Request 3 prints input and member indices.
+
+Request 4 prints section name, file, section, start and length. Groups
+sort by ASCII name, then input order. Even empty sections align the next
+address. Padding is zero. The output payload limit is 16 MiB.

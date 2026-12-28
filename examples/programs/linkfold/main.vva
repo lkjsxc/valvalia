@@ -1,3 +1,4 @@
+mod layout;
 mod archive;
 mod symbols;
 mod wire;
@@ -23,7 +24,11 @@ fn request(data: &[u8], out: &mut String) -> Result<(), object::Fault> {
         }
         if mode == 3 { return Ok(()); }
         let table = symbols::resolve(&objects);
-        symbols::report(&objects, &table, out);
+        if mode == 2 {
+            symbols::report(&objects, &table, out);
+            return Ok(());
+        }
+        let image = layout::build(&objects, mode == 4, out)?;
     }
     Ok(())
 }

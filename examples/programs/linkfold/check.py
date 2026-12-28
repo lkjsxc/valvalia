@@ -38,6 +38,21 @@ def unit(*pairs):
     return obj([("t", 0, b"x")], [(s, b, 0, 0) for s, b in pairs])
 
 
+def layout(parts):
+    memory = bytearray()
+    bases = {}
+    report = ""
+    for label, f, s, power, raw in sorted(
+        (n, f, s, a, b) for f, sections in enumerate(parts)
+        for s, (n, a, b) in enumerate(sections)
+    ):
+        memory += bytes(-len(memory) % (2 ** power))
+        bases[f, s] = len(memory)
+        report += f"map {label} {f} {s} {len(memory)} {len(raw)}\n"
+        memory += raw
+    return memory, bases, report
+
+
 def cases(stage):
     sample = obj([("t", 2, b"\x00\xff")], [("x", 3, 0, 1)], [(0, 0, 1, 0, -9)])
     yield b"\1" + sample, "L 1 1 1 1\nS t 4 [0, 255]\nY x 3 0 1\nR 0 0 1 0 -9\n"
@@ -70,6 +85,12 @@ def cases(stage):
     yield link(3, root, archive, other), "pull 1 2\npull 1 0\n"
     yield link(3, archive, root, other), "pull 2 0\n"
     yield link(3, other, archive, root), ""
+
+    if stage < 4:
+        return
+    parts = [[("z", 3, b"hi"), ("a", 0, b"1")],
+             [("a", 2, b""), ("z", 1, b"xyz"), ("b", 0, b"q")]]
+    yield link(4, *map(obj, parts)), layout(parts)[2]
 
 
 def run(argv, data):
