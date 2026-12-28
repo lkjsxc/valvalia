@@ -1,0 +1,14 @@
+mod term;
+
+fn run(input: &str) -> String {
+    match input.trim() {
+        "terms" => term::sample(),
+        _ => String::from("unknown command\n"),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let answer = run(std::str::from_utf8(&bytes).unwrap());
+    out.write(answer.as_bytes());
+}
