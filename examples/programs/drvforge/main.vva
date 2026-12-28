@@ -1,0 +1,13 @@
+mod path;
+
+pub fn main(mut args: Arguments, mut out: Stdout) {
+    let values = args.args();
+    let mut i = 0usize;
+    while i < values.len() {
+        let name = std::str::from_utf8(&values[i]).unwrap();
+        let file = path::text(name, &values[i + 1]);
+        out.write(file.as_str().as_bytes());
+        out.write(b"\n");
+        i += 2;
+    }
+}

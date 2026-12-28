@@ -1,0 +1,45 @@
+// Store fingerprints use a lower-case hexadecimal SHA-256, then a
+// second SHA-256 folded into 20 bytes. The last 12 bytes matter.
+pub struct StorePath { path: String }
+
+impl StorePath {
+    pub fn as_str(&self) -> &str { self.path.as_str() }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    let digits = b"0123456789abcdef";
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        text.push(digits[(b / 16) as usize] as char);
+        text.push(digits[(b % 16) as usize] as char);
+    }
+    text
+}
+
+fn nix32(bytes: &[u8]) -> String {
+    let alphabet = b"0123456789abcdfghijklmnpqrsvwxyz";
+    let mut groups = (bytes.len() * 8 + 4) / 5;
+    let mut result = String::with_capacity(groups);
+    while groups > 0 {
+        groups -= 1;
+        let bit = groups * 5;
+        let at = bit / 8;
+        let mut pair = bytes[at] as u32;
+        if at + 1 < bytes.len() { pair |= (bytes[at + 1] as u32) << 8; }
+        let index = (pair >> ((bit % 8) as u32)) & 31;
+        result.push(alphabet[index as usize] as char);
+    }
+    result
+}
+
+pub fn make(kind: &str, name: &str, hash: &[u8; 32]) -> StorePath {
+    let key = format!("{}:sha256:{}:/nix/store:{}", kind, hex(hash), name);
+    let bytes = std::sha256::digest(key.as_bytes());
+    let mut folded = [0u8; 20];
+    for i in 0usize..32 { folded[i % 20] ^= bytes[i]; }
+    StorePath { path: format!("/nix/store/{}-{}", nix32(&folded), name) }
+}
+
+pub fn text(name: &str, contents: &[u8]) -> StorePath {
+    make("text", name, &std::sha256::digest(contents))
+}
