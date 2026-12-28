@@ -78,6 +78,51 @@ def freshness(command, work):
     print("freshness oracle passed, mutant failed exactly", actual.decode().splitlines()[1])
 
 
+def records(command, model):
+    import re
+    import oracle
+    scripts = "".join((HERE / f"fixtures/{s}.in").read_text() for s in ("08", "09"))
+    data = scripts.replace("proof ", "record ").encode()
+    original = run([model], data)
+    actual = run(command, data)
+    if original != actual:
+        raise AssertionError("record bytes differ from Rust")
+    blocks = re.findall(r"^replay\n.*?^finish \d+\n", actual.decode(), re.M | re.S)
+    if len(blocks) != 23:
+        raise AssertionError(len(blocks))
+    expected = "".join(oracle.verify(block) for block in blocks)
+    base = (HERE / "fixtures/10.out").read_text().split("replay\n")[1].split("verified")[0]
+    clean = "replay\n" + base
+    oracle.verify(clean)
+    bad = []
+    for old, new, index in [
+        ("0 assume", "1 assume", 0),
+        ("1 impi", "1 trust", 1),
+        ("impi 0", "impi 2", 1),
+        ("P(x)\tP", "P(y)\tP", 0),
+        ("|- P(x) ->", "|- Q ->", 1),
+        ("alli 1 : x\t|- forall z0. P(z0) -> P(z0)",
+         "alli 0 : x\tP(x) |- forall z0. P(z0)", 2),
+        ("finish 3", "finish 2", 3),
+    ]:
+        corrupt = clean.replace(old, new, 1)
+        assert corrupt != clean
+        try:
+            oracle.verify(corrupt)
+        except (AssertionError, KeyError):
+            pass
+        else:
+            raise AssertionError(corrupt)
+        bad.append(corrupt)
+        expected += f"invalid record at {index}\n"
+    replay = "".join(blocks + bad).encode()
+    for exe in [[model], command]:
+        result = run(exe, replay)
+        if result != expected.encode():
+            raise AssertionError((expected, result))
+    print(f"{len(blocks)} proof records, {len(bad)} tampered records complete")
+
+
 def check(engine, through, work):
     model = rust_model(work)
     command = [V, "run", HERE / "main.vva", "--no-store", "--engine", engine,
@@ -98,6 +143,8 @@ def check(engine, through, work):
             import difflib
             raise AssertionError("".join(difflib.unified_diff(
                 expected.decode().splitlines(True), actual.decode().splitlines(True))))
+    if through >= 10:
+        records(command, model)
     if through >= 5:
         guards(work, through)
     if through >= 8:
@@ -108,7 +155,7 @@ def check(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:

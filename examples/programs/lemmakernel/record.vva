@@ -1,0 +1,24 @@
+use crate::kernel::Kernel;
+
+// The tab separates the primitive instruction from its claimed sequent.
+// Terms and formulas have ASCII whitespace between tokens only.
+pub fn encode(k: &Kernel) -> String {
+    let mut out = "replay\n".to_string();
+    for i in 0..k.len() {
+        let event = k.event(i);
+        out.push_str(&format!("{i} {}", event.rule));
+        for parent in &event.parents {
+            out.push_str(&format!(" {parent}"));
+        }
+        out.push_str(" :");
+        if !event.argument.is_empty() {
+            out.push(' ');
+            out.push_str(&event.argument.replace('\t', " "));
+        }
+        out.push('\t');
+        out.push_str(&k.get(i).text());
+        out.push('\n');
+    }
+    out.push_str(&format!("finish {}\n", k.len()));
+    out
+}

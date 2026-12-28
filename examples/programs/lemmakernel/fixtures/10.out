@@ -1,0 +1,9 @@
+a P(x) |- P(x)
+i |- P(x) -> P(x)
+u |- forall z0. P(z0) -> P(z0)
+replay
+0 assume : P(x)	P(x) |- P(x)
+1 impi 0 : P(x)	|- P(x) -> P(x)
+2 alli 1 : x	|- forall z0. P(z0) -> P(z0)
+finish 3
+verified 3 |- forall z0. P(z0) -> P(z0)

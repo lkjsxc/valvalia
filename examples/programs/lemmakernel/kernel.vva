@@ -41,7 +41,14 @@ impl Theorem {
     }
 }
 
+pub struct Event {
+    pub rule: String,
+    pub argument: String,
+    pub parents: Vec<usize>,
+}
+
 pub struct Kernel {
+    history: Vec<Event>,
     table: Table,
     proofs: Vec<Theorem>,
 }
@@ -57,12 +64,17 @@ impl Rule<Kernel> for Primitive {
 
     fn apply(&self, k: &mut Kernel, ids: Vec<usize>) -> Result<usize, Failure> {
         let mut premises = Vec::new();
-        for id in ids {
-            if id >= k.proofs.len() { return fail("missing premise"); }
-            premises.push(&k.proofs[id]);
+        for id in &ids {
+            if *id >= k.proofs.len() { return fail("missing premise"); }
+            premises.push(&k.proofs[*id]);
         }
         let result = infer(&mut k.table, &self.name, &premises, &self.arg)?;
         let id = k.proofs.len();
+        k.history.push(Event {
+            rule: self.name.clone(),
+            argument: self.arg.clone(),
+            parents: ids,
+        });
         k.proofs.push(result);
         Ok(id)
     }
@@ -70,10 +82,12 @@ impl Rule<Kernel> for Primitive {
 
 impl Kernel {
     pub fn new() -> Kernel {
-        Kernel { table: Table::new(), proofs: Vec::new() }
+        Kernel { table: Table::new(), proofs: Vec::new(), history: Vec::new() }
     }
 
     pub fn get(&self, id: usize) -> &Theorem { &self.proofs[id] }
+
+    pub fn event(&self, id: usize) -> &Event { &self.history[id] }
 
     pub fn len(&self) -> usize { self.proofs.len() }
 

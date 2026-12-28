@@ -1,0 +1,10 @@
+record identity
+a assume : P(x)
+i impi a : P(x)
+u alli i : x
+end
+replay
+0 assume : P(x)	P(x) |- P(x)
+1 impi 0 : P(x)	|- P(x) -> P(x)
+2 alli 1 : x	|- forall z0. P(z0) -> P(z0)
+finish 3

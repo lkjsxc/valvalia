@@ -83,6 +83,8 @@ impl Script {
         }
     }
 
+    pub fn complete(&self) -> bool { !self.failed && self.number > 0 }
+
     pub fn finish(&self) -> String {
         if self.number == 0 { "error empty proof\n".to_string() } else { String::new() }
     }
