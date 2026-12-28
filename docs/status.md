@@ -247,6 +247,8 @@
   [Bits](../tests/conformance/pass/integer_bits.vva) ·
   [bit places](../tests/conformance/pass/integer_bits_places.vva) ·
   [arithmetic](../tests/conformance/pass/integer_extended_signed.vva).
+  [Overflowing multiplication](../tests/conformance/primitive_methods/overflowing_mul.vva)
+  also uses checked library source on all twelve integer types.
 
 - The library gains what ordinary programs reached for most in the Meeting 20
   census: iterator `cycle`, `try_fold`, `unzip`, two-type `chain` and `rev`

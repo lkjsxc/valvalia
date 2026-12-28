@@ -1290,6 +1290,7 @@ fn integer_sqrt(value: u128) -> u128 {
 pub trait IntegerArithmetic: Sized {
     fn overflowing_add(self, other: Self) -> (Self, bool);
     fn overflowing_sub(self, other: Self) -> (Self, bool);
+    fn overflowing_mul(self, other: Self) -> (Self, bool);
     fn checked_shl(self, count: u32) -> Option<Self>;
     fn checked_shr(self, count: u32) -> Option<Self>;
     fn ilog2(self) -> u32;
@@ -1309,6 +1310,10 @@ impl IntegerArithmetic for u8 {
     fn overflowing_sub(self, other: u8) -> (u8, bool) {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
+    }
+    fn overflowing_mul(self, other: u8) -> (u8, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
     }
     fn checked_shl(self, count: u32) -> Option<u8> {
         if count >= 8u32 { None } else { Some(self << count) }
@@ -1346,6 +1351,10 @@ impl IntegerArithmetic for u16 {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
     }
+    fn overflowing_mul(self, other: u16) -> (u16, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
+    }
     fn checked_shl(self, count: u32) -> Option<u16> {
         if count >= 16u32 { None } else { Some(self << count) }
     }
@@ -1381,6 +1390,10 @@ impl IntegerArithmetic for u32 {
     fn overflowing_sub(self, other: u32) -> (u32, bool) {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
+    }
+    fn overflowing_mul(self, other: u32) -> (u32, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
     }
     fn checked_shl(self, count: u32) -> Option<u32> {
         if count >= 32u32 { None } else { Some(self << count) }
@@ -1418,6 +1431,10 @@ impl IntegerArithmetic for u64 {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
     }
+    fn overflowing_mul(self, other: u64) -> (u64, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
+    }
     fn checked_shl(self, count: u32) -> Option<u64> {
         if count >= 64u32 { None } else { Some(self << count) }
     }
@@ -1453,6 +1470,10 @@ impl IntegerArithmetic for u128 {
     fn overflowing_sub(self, other: u128) -> (u128, bool) {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
+    }
+    fn overflowing_mul(self, other: u128) -> (u128, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
     }
     fn checked_shl(self, count: u32) -> Option<u128> {
         if count >= 128u32 { None } else { Some(self << count) }
@@ -1490,6 +1511,10 @@ impl IntegerArithmetic for usize {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
     }
+    fn overflowing_mul(self, other: usize) -> (usize, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
+    }
     fn checked_shl(self, count: u32) -> Option<usize> {
         if count >= 64u32 { None } else { Some(self << count) }
     }
@@ -1525,6 +1550,10 @@ impl IntegerArithmetic for i8 {
     fn overflowing_sub(self, other: i8) -> (i8, bool) {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
+    }
+    fn overflowing_mul(self, other: i8) -> (i8, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
     }
     fn checked_shl(self, count: u32) -> Option<i8> {
         if count >= 8u32 { None } else { Some(self << count) }
@@ -1562,6 +1591,10 @@ impl IntegerArithmetic for i16 {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
     }
+    fn overflowing_mul(self, other: i16) -> (i16, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
+    }
     fn checked_shl(self, count: u32) -> Option<i16> {
         if count >= 16u32 { None } else { Some(self << count) }
     }
@@ -1597,6 +1630,10 @@ impl IntegerArithmetic for i32 {
     fn overflowing_sub(self, other: i32) -> (i32, bool) {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
+    }
+    fn overflowing_mul(self, other: i32) -> (i32, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
     }
     fn checked_shl(self, count: u32) -> Option<i32> {
         if count >= 32u32 { None } else { Some(self << count) }
@@ -1634,6 +1671,10 @@ impl IntegerArithmetic for i64 {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
     }
+    fn overflowing_mul(self, other: i64) -> (i64, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
+    }
     fn checked_shl(self, count: u32) -> Option<i64> {
         if count >= 64u32 { None } else { Some(self << count) }
     }
@@ -1670,6 +1711,10 @@ impl IntegerArithmetic for i128 {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
     }
+    fn overflowing_mul(self, other: i128) -> (i128, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
+    }
     fn checked_shl(self, count: u32) -> Option<i128> {
         if count >= 128u32 { None } else { Some(self << count) }
     }
@@ -1705,6 +1750,10 @@ impl IntegerArithmetic for isize {
     fn overflowing_sub(self, other: isize) -> (isize, bool) {
         let overflow = self.checked_sub(other).is_none();
         (self.wrapping_sub(other), overflow)
+    }
+    fn overflowing_mul(self, other: isize) -> (isize, bool) {
+        let overflow = self.checked_mul(other).is_none();
+        (self.wrapping_mul(other), overflow)
     }
     fn checked_shl(self, count: u32) -> Option<isize> {
         if count >= 64u32 { None } else { Some(self << count) }

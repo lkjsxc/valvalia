@@ -124,7 +124,7 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
             _ => "IntegerBytes8",
         }));
     }
-    if integer(primitive) && matches!(name, "overflowing_add" | "overflowing_sub"
+    if integer(primitive) && matches!(name, "overflowing_add" | "overflowing_sub" | "overflowing_mul"
         | "checked_shl" | "checked_shr" | "ilog2" | "ilog10" | "checked_ilog2" | "checked_ilog10"
         | "checked_neg" | "wrapping_neg" | "wrapping_shl")
     { return Some(("integer", "IntegerArithmetic")); }

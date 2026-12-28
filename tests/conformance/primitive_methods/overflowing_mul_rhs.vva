@@ -1,0 +1,12 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+trait Shadow {
+    fn overflowing_mul(self, other: u64) -> (i64, bool);
+}
+impl Shadow for i64 {
+    fn overflowing_mul(self, _other: u64) -> (i64, bool) { (42, false) }
+}
+pub fn probe() -> i64 {
+    let (product, _) = 7i64.overflowing_mul(3u64);
+    product
+}

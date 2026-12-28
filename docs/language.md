@@ -108,7 +108,7 @@ calls inside caller branches and loops or with unknown arguments.
 ### Integer arithmetic methods
 
 All twelve integer types expose saturating add/subtract/multiply, overflowing
-add/subtract, checked shifts, Euclidean quotient/remainder and base-two and
+add/subtract/multiply, checked shifts, Euclidean quotient/remainder and base-two and
 base-ten integer logarithms. Overflowing methods return the modular result and
 an overflow flag. Checked shifts take a `u32` amount, return `None` at or above
 the receiver width, and otherwise retain the receiver's usual shift bits.

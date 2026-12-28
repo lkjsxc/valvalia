@@ -1,0 +1,24 @@
+// expect: value 21
+// witness: {}
+macro_rules! every {
+    ($t:ident) => {
+        assert_eq!($t::MAX.overflowing_mul(1), ($t::MAX, false));
+        assert_eq!($t::MAX.overflowing_mul($t::MAX), (1 as $t, true));
+        assert_eq!($t::MIN.overflowing_mul(0), (0 as $t, false));
+    };
+}
+macro_rules! signed {
+    ($t:ident) => {
+        assert_eq!($t::MIN.overflowing_mul(-1), ($t::MIN, true));
+        assert_eq!($t::MIN.overflowing_mul(1), ($t::MIN, false));
+        assert_eq!($t::MAX.overflowing_mul(2), (-2 as $t, true));
+    };
+}
+pub fn probe() -> i64 {
+    every!(i8); every!(i16); every!(i32); every!(i64); every!(i128); every!(isize);
+    every!(u8); every!(u16); every!(u32); every!(u64); every!(u128); every!(usize);
+    signed!(i8); signed!(i16); signed!(i32); signed!(i64); signed!(i128); signed!(isize);
+    let (product, over) = 7i64.overflowing_mul(3);
+    assert!(!over);
+    product
+}
