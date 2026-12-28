@@ -1,4 +1,5 @@
 use crate::batch::Lane;
+use crate::budget::Budget;
 use crate::cuts;
 use crate::rule;
 use crate::serial;
@@ -47,6 +48,16 @@ fn collect(input: &mut Stdin, lanes: &mut [Lane], pending: usize) -> Result<(), 
 }
 
 pub fn run(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+    let unique = fields[0] != "batch";
+    if fields[0] == "limit" {
+        if fields.len() < 2 { return Err(Fault::Syntax); }
+        let limit = Budget::parse(fields[1])?;
+        return reduce(input, out, &fields[1..], unique, limit);
+    }
+    reduce(input, out, fields, unique, Budget::Unlimited)
+}
+
+fn reduce(input: &mut Stdin, out: &mut Stdout, fields: &[&str], unique: bool, limit: Budget) -> Result<(), Fault> {
     if fields.len() != 5 && fields.len() != 7 { return Err(Fault::Syntax); }
     let first = serial::parse(&fields[..5])?;
     let builtin = first.builtin;
@@ -59,7 +70,8 @@ pub fn run(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result<(), F
     loop {
         let mut pending = 0usize;
         for lane in &mut lanes {
-            lane.prepare(fields[0] == "unique");
+            lane.prepare(unique);
+            lane.admit(limit, out);
             pending += announce(out, lane);
         }
         if pending == 0 { return Ok(()); }

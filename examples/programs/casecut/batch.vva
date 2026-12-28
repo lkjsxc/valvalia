@@ -1,10 +1,11 @@
 // A round has one slot per logical deletion. Trial zero is reserved
 // for establishing the failure. No reply is allowed to cross a barrier.
+use crate::budget::Budget;
 use crate::group::{self, Meter};
 use crate::cuts::{self, Cut};
 use crate::search::{self, Case, Winner};
 use crate::serial::Request;
-use crate::wire::{Fault, Key, Reply, Verdict};
+use crate::wire::{self, Fault, Key, Reply, Verdict};
 
 pub struct Slot {
     pub cut: Cut,
@@ -47,7 +48,24 @@ impl Lane {
     pub fn prepare(&mut self, unique: bool) {
         self.plan();
         self.queries = group::classify(&self.case.data, &mut self.slots, unique);
-        self.meter.issued(self.slots.len(), self.queries);
+    }
+
+    // Capacity is reserved for an entire distinct set or for none of it.
+    // An exhausted lane is removed from both the issuer and collector.
+    pub fn admit(&mut self, budget: Budget, out: &mut Stdout) {
+        if !self.active { return; }
+        if budget.admits(self.meter.queries, self.queries) {
+            self.meter.issued(self.slots.len(), self.queries);
+            return;
+        }
+        let id = self.case.id;
+        let verdict = self.case.target.text();
+        let bytes = wire::hex(&self.case.data, b"");
+        let offsets = cuts::positions(&self.case.offsets, Cut { lo: 0, hi: 0 });
+        out.write(format!("unfinished {id} {verdict} {bytes} {offsets}\n").as_bytes());
+        self.meter.report(id, out);
+        self.slots.clear();
+        self.active = false;
     }
 
     fn plan(&mut self) {

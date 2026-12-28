@@ -328,23 +328,30 @@ def rounds(log):
     return groups
 
 
-def wire_groups(ident, data, mode, driver, unique):
+def wire_groups(ident, data, mode, driver, unique, budget):
     events = rounds(reference(data, mode, driver, ident, batch=True)[0])
     result = []
     size = len(data)
     logical = queries = commits = copied = 0
+    remaining = list(enumerate(data))
     for r, asks, answers, decision in events:
         logical += len(asks)
         selected = {}
         for index, row in enumerate(asks):
             key = row.split()[-1] if unique else index
             selected.setdefault(key, index)
+        if budget is not None and queries + len(selected) > budget:
+            logical -= len(asks)
+            result.append((r, [], [], [
+                f"unfinished {ident} {driver(data)} {encoded(payload(remaining))} {offsets(remaining)}"]))
+            break
         queries += len(selected)
         for event in decision:
             if event.startswith("cut "):
                 parts = event.split()
                 size -= int(parts[7])-int(parts[6])
                 copied += size
+                del remaining[int(parts[6]):int(parts[7])]
                 commits += 1
         result.append((r, [asks[i] for i in selected.values()],
                        [answers[i] for i in selected.values()], decision))
@@ -352,17 +359,20 @@ def wire_groups(ident, data, mode, driver, unique):
     return result
 
 
-def batch_log(cases, mode="byte", driver=judge, order="normal", unique=False):
+def batch_log(cases, mode="byte", driver=judge, order="normal", unique=False, budget=None):
     import random
     import itertools
     rng = random.Random(24)
-    groups = [wire_groups(i, data, mode, driver, unique) for i,data in cases]
+    groups = [wire_groups(i, data, mode, driver, unique, budget) for i,data in cases]
     trace, incoming = [], []
     for wave in itertools.zip_longest(*groups):
         answers = []
         for (i,_), group in zip(cases,wave):
             if group:
                 r, asks, says, _ = group
+                if not asks:
+                    trace += group[3]
+                    continue
                 trace += asks + [f"end {i} {r} {len(asks)}"]
                 answers += says
         if order == "reverse":
@@ -371,7 +381,7 @@ def batch_log(cases, mode="byte", driver=judge, order="normal", unique=False):
             rng.shuffle(answers)
         incoming += answers
         for group in wave:
-            if group:
+            if group and group[1]:
                 trace += group[2] + group[3]
     return lines(trace), lines(incoming)
 
@@ -407,6 +417,29 @@ def repeated(c):
     c.check("unique 1 local byte 42424242\n",trace)
     c.check("unique 1 pipe byte 4242\nsay 1 0 0 fail Y\nsay 1 1 2 fail Y\n",
             "ask 1 0 0 4242\nend 1 0 1\nsay 1 0 0 fail Y\nask 1 1 1 42\nend 1 1 1\nerror identity\n")
+
+
+@stage
+def budgets(c):
+    cases = [(1,b"ABCA"), (2,b"BBBBB")]
+    full = batch_log(cases,unique=True)[0]
+    needed = max(int(row.split()[3]) for row in full.splitlines() if row.startswith("stats "))
+    for limit in [1, 2, needed-1, needed]:
+        trace, incoming = batch_log(cases,unique=True,budget=limit,order="reverse")
+        assert (trace == full) == (limit == needed)
+        assert ("unfinished" in trace) == (limit < needed)
+        c.check(f"limit {limit} 1 pipe byte 41424341 2 4242424242\n"+incoming,trace)
+    c.check("limit 0 1 local byte 41\n","error limit\n")
+    c.check("limit 3 1 pipe byte 4143\nsay 1 0 0 fail X\nsay 1 1 1 pass\n",
+            "ask 1 0 0 4143\nend 1 0 1\nsay 1 0 0 fail X\nask 1 1 1 43\nask 1 1 2 41\nend 1 1 2\nerror eof\n")
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        p = sp.run(c.cmd,input=b"limit 1 1 pipe byte 41\n",stdout=write_fd,stderr=sp.PIPE,timeout=10)
+    finally:
+        os.close(write_fd)
+    assert p.returncode != 0 and (b"R0007" in p.stderr or p.returncode == -13), (p.returncode,p.stderr)
+    c.count += 1
 
 
 def main():

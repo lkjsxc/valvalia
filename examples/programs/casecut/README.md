@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 8
-python3 -B examples/programs/casecut/check.py native --through 8
+python3 -B examples/programs/casecut/check.py interpreter --through 9
+python3 -B examples/programs/casecut/check.py native --through 9
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -62,3 +62,10 @@ COMMITS COPIED`. Counts include the original. COPIED counts survivor
 bytes written into replacements. Trials borrow slices, hence copy zero
 payload bytes. Hex encoding, initial decoding, origin indices and runtime
 allocation traffic are separate from these payload copies.
+
+`limit N ID DRIVER MODE HEX [ID2 HEX2]` uses distinct queries and grants
+each case N queries including its original. N must be positive. A batch
+that does not fit is never issued. `unfinished ID VERDICT HEX OFFSETS`
+reports the last confirmed failure and makes no minimality claim. Missing
+answers abort. Treat output as incomplete after a write trap or process
+failure, even if an earlier request or decision was visible.
