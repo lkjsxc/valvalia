@@ -1749,8 +1749,11 @@ impl Compiler<'_> {
             name.push('>');
         }
         let mut inputs = scoped_calls::Forwarding::default();
-        if direct && owner == a::FunctionOwner::Free && self.contracts.is_some() {
-            inputs.source = Some(index);
+        if let Some(contracts) = &self.contracts {
+            // A recursive call can reuse the declaration before checking bounds again.
+            if index == contracts.active_scope || (direct && owner == a::FunctionOwner::Free) {
+                inputs.source = Some(index);
+            }
         }
         self.check_parameter_bounds(&source.generics, &sub, &mut inputs)?;
         self.where_bounds(&source.predicates, &sub, &mut inputs)?;
@@ -1780,6 +1783,9 @@ impl Compiler<'_> {
         self.instance_names.insert(key, id);
         if !inputs.regions.is_empty() {
             self.contracts.as_mut().unwrap().forwarded.insert(id, inputs.regions);
+        }
+        if !inputs.recursive.is_empty() {
+            self.contracts.as_mut().unwrap().recursive_inputs.insert(id, inputs.recursive);
         }
         self.pending_functions.push((
             id,
