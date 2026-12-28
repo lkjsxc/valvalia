@@ -17,6 +17,8 @@ pub(super) struct Body {
     pub(super) calls: BTreeMap<usize, Vec<Requirement>>,
     /// The jumps of the source, for the order in which their cleanups drop.
     pub(super) exits: Vec<super::array_drop_order::Exit>,
+    /// Locals of a definition whose written type names an alias.
+    pub(super) aliases: Vec<(usize, a::TypeId)>,
 }
 impl Body {
     pub(super) fn is_empty(&self) -> bool {
@@ -27,6 +29,7 @@ impl Body {
             && self.parameters.is_empty()
             && self.results.is_empty()
             && self.calls.is_empty()
+            && self.aliases.is_empty()
     }
     /// The locals that a lifetime check reads, by the point where it runs.
     pub(super) fn checked_locals(&self) -> BTreeMap<usize, Vec<usize>> {

@@ -6,7 +6,7 @@ struct Handler { id: usize, run: Box<dyn FnMut(&Event, &mut Vec<String>) -> bool
 struct Bus { next: usize, handlers: Vec<Handler>, closing: Vec<Box<dyn FnOnce(&mut Vec<String>)>> }
 impl Bus {
     fn new() -> Bus { Bus { next: 0, handlers: Vec::new(), closing: Vec::new() } }
-    fn on(&mut self, run: impl FnMut(&Event, &mut Vec<String>) -> bool) -> usize {
+    fn on(&mut self, run: impl FnMut(&Event, &mut Vec<String>) -> bool + 'static) -> usize {
         let id = self.next;
         self.next += 1;
         self.handlers.push(Handler { id, run: Box::new(run) });
