@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 11
-python3 -B examples/programs/casecut/check.py native --through 11
+python3 -B examples/programs/casecut/check.py interpreter --through 12
+python3 -B examples/programs/casecut/check.py native --through 12
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -105,3 +105,11 @@ Rust uses a direct loop and materializes its equality keys. Its timing
 includes those allocations. The interpreter runs once per variant,
 native ten times and Rust thirty times. Results are arithmetic means.
 Ratios include pipe overhead. They do not measure compiler startup.
+
+The six pairs in fixtures/ownership exercise replacement during a loan,
+return of a local view, growth with a live borrowed set key, repeated
+resume, repeated send and capture of Stdin by a worker. The capture keeps
+the closure callable through Fn so the paired-call authority check is
+reached. The positive twin observes Stdin at the owner. Rust checks the
+four shared forms directly. Suspended turns and the Threads capability
+are specific to valvalia.

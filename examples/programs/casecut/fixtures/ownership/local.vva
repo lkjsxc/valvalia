@@ -1,0 +1,5 @@
+fn trial(source: &[u8]) -> &[u8] {
+    let bytes = source.to_vec();
+    &bytes[1..]
+}
+fn main() { assert!(trial(b"AC")[0] == 67); }

@@ -506,6 +506,62 @@ def speed(c):
     bench.benchmark(c,batch_log)
 
 
+@stage
+def ownership(c):
+    import shutil
+    fixtures = FIX / "ownership"
+    controls = {
+        "replace": ("4:5: E_BORROW", "held by candidate", "E0506"),
+        "local": ("1:1: E_BORROW", "bytes conflicts", "E0515"),
+        "grow": ("6:5: E_BORROW", "held by seen", "E0502"),
+        "resume": ("7:25: E_MOVE", "k is uninitialized or moved", None),
+        "send": ("5:10: E_MOVE", "replies is uninitialized or moved", "E0382"),
+        "capture": ("slice.vva:150:5: E_AUTHORITY", "par cannot transfer capabilities", None),
+    }
+    # Compile independent bodies together. Each negative must have its
+    # own located diagnostic, even after the first body was refused.
+    def suite(suffix, directory):
+        root = c.root/directory
+        root.mkdir()
+        modules, calls = [], []
+        for name in controls:
+            source = (fixtures/(name+suffix+".vva")).read_text()
+            source = source.replace("fn main(", "pub fn exercise(")
+            source = source.replace("input: Stdin, threads: Threads", "input: Stdin")
+            (root/(name+".vva")).write_text(source)
+            modules.append(f"mod {name};")
+            argument = "input" if name == "capture" else ""
+            calls.append(f"{name}::exercise({argument});")
+        entry = root/"main.vva"
+        entry.write_text(lines(modules+["fn main(input: Stdin, threads: Threads) {",*calls,"}"]))
+        return entry
+
+    refused = sp.run([CC,"check",suite("","mistakes"),*COMMON],text=True,capture_output=True,timeout=18)
+    diagnostics = (refused.stdout+refused.stderr).splitlines()
+    assert refused.returncode
+    compare(capture([CC,"run",suite("_ok","twins"),*COMMON,"--engine",c.engine,
+                     "--grant","input","--grant","threads=2"]),"")
+    for name,(location,reason,rust_code) in controls.items():
+        bad = fixtures/(name+".vva")
+        good = fixtures/(name+"_ok.vva")
+        prefix = "" if name == "capture" else name+".vva:"
+        assert any(prefix+location in row and reason in row for row in diagnostics), diagnostics
+        c.count += 2
+        if rust_code:
+            # These four files have exactly the same source in Rust.
+            rust = c.root/"control.rs"
+            exe = c.root/"control"
+            cmd = ["rustc","--edition=2021",rust,"-o",exe]
+            shutil.copyfile(bad,rust)
+            refused = sp.run(cmd,capture_output=True,text=True,timeout=12)
+            assert refused.returncode and rust_code in refused.stderr, refused.stderr
+            shutil.copyfile(good,rust)
+            capture(cmd)
+            compare(capture([exe]),"")
+            c.count += 2
+    print("6 valvalia refusal/twin pairs, 4 shared Rust pairs",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
