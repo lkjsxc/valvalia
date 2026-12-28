@@ -95,3 +95,37 @@ impl<T: Pass<Function, Analysis = Plan>> Rewrite for T {
         self.run(f)
     }
 }
+
+// The thread boundary requires a closed call graph. Both routes reuse
+// the same analyses and apply their edits in the same order.
+pub trait Driver {
+    fn run_passes(&self, f: &mut Function, dom: &crate::dominators::Dominance,
+                  stage: usize, text: &mut String);
+}
+
+pub struct Sequential {}
+pub struct Worker {}
+
+impl Driver for Sequential {
+    fn run_passes(&self, f: &mut Function, dom: &crate::dominators::Dominance,
+                  stage: usize, text: &mut String) {
+        optimize(f, dom, stage, text);
+    }
+}
+
+fn transform<T: Pass<Function, Analysis = Plan>>(pass: T, f: &mut Function, text: &mut String) {
+    let edits = pass.run(f);
+    edits.apply(f);
+    crate::display::dump(f, &edits.name, text);
+}
+
+impl Driver for Worker {
+    fn run_passes(&self, f: &mut Function, dom: &crate::dominators::Dominance,
+                  stage: usize, text: &mut String) {
+        transform(crate::fold::Fold {}, f, text);
+        if stage >= 7 {
+            transform(crate::common::Common { dominates: dom.sets.clone() }, f, text);
+            transform(crate::dead::Dead {}, f, text);
+        }
+    }
+}

@@ -1,0 +1,30 @@
+//! Split a batch into disjoint function slices. The two tasks share the
+//! immutable configuration and own their output buffers.
+use crate::model::Function;
+
+struct Settings {
+    stage: usize,
+}
+
+fn half(functions: &mut [Function], options: &Settings) -> String {
+    let mut text = String::new();
+    for f in functions {
+        crate::process(&crate::passes::Worker {}, f, options.stage, &mut text);
+    }
+    text
+}
+
+pub fn optimize(functions: &mut [Function], reverse: bool) -> String {
+    let options = Settings { stage: 13 };
+    let mid = functions.len() / 2;
+    let (front, back) = functions.split_at_mut(mid);
+    if reverse {
+        let (last, mut first) = par { half(back, &options), half(front, &options) };
+        first.push_str(&last);
+        first
+    } else {
+        let (mut first, last) = par { half(front, &options), half(back, &options) };
+        first.push_str(&last);
+        first
+    }
+}

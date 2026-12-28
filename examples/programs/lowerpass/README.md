@@ -14,8 +14,8 @@ p=examples/programs/lowerpass
 mkdir -p target
 { echo 10; cat "$p/fixtures/swap.lp"; } |
   "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 13
+python3 -B "$p/check.py" native --through 13
 python3 -B "$p/check.py" interpreter --through 8 --mutation
 python3 -B "$p/check.py" native --through 8 --mutation
 ```
@@ -132,3 +132,28 @@ sites. The instruction arena is a separate owner, so the pass can replace its
 operands during iteration. It waits until all replacements finish to compact
 the arena. A pass changing the index itself can collect its sites first, as
 `probes/uses_ok.vva` does.
+
+## Parallel batches
+
+For stage 13, type either `13` or `13 reverse` on the first line. The driver
+splits the function arena into disjoint halves. Both workers read the same
+settings, optimize their own half and return separate buffers. Reversing
+submission leaves the source order of the output intact.
+
+```sh
+{ echo '13 reverse'; cat "$p/fixtures/pair.lp" "$p/fixtures/swap.lp"; } |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
+    --grant input --grant out --grant threads=2
+```
+
+Without the thread grant, execution is sequential. Width two permits one
+worker in addition to the caller. The interpreter supplies the reference
+execution. The native stage 13 check uses Linux `/proc` to observe two tasks
+during a batch of 256 swaps. Both engine checks compare two orders with
+the complete sequential dump, including code and register assignments.
+
+The generic `Pass<T>` trait has an associated `Analysis`. A concrete
+`Rewrite` interface lets the sequential driver store heterogeneous passes in
+a vector of trait objects. The compiler requires all calls reachable from a
+parallel arm to be statically known. The worker calls those same implementations
+directly, and each `Rule<F>` keeps its captured closure type.

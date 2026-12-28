@@ -1,5 +1,6 @@
 """Cumulative differential checks. Run at the repository root."""
 import probes
+import threads
 from speed import measure
 from verify import inspect, counts, intervals, machines
 import argparse
@@ -94,13 +95,17 @@ def check(engine, stage, tmp, mutate):
     oracle = str(tmp / "oracle")
     run(["rustc", "--edition=2021", str(HERE / "oracle.rs"), "-o", oracle])
     specimens = list(cases())
-    data = f"{stage}\n" + "%".join(s for _, s in specimens)
+    data = f"{min(stage, 12)}\n" + "%".join(s for _, s in specimens)
     expected = run([oracle], data)
     command = [COMPILER, "run", str(HERE / "main.vva"), "--engine", engine,
                "--grant", "input", "--grant", "out"]
     if mutate:
         return mutation(command, oracle, tmp, engine)
     actual = run(command, data)
+    if stage >= 13:
+        threads.parallel(command, specimens, actual, run, compare)
+        if engine == "native":
+            threads.observe(COMPILER, HERE / "main.vva", tmp, run)
     if stage >= 10:
         actual = machines(actual, expected)
     if stage >= 9:
@@ -122,7 +127,7 @@ def check(engine, stage, tmp, mutate):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:
