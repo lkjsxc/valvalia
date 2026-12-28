@@ -1,0 +1,25 @@
+proof nested
+e assume : x = y
+f assume : g(y) = z
+r norm e f : 3; pair(g(x),x)
+done norm e f : 0; pair(z,y)
+end
+proof cycle
+e assume : x = y
+f sym e
+r norm e f : 5; x
+end
+proof root
+e assume : x = y
+f assume : f(x) = z
+r norm e f : 1; f(x)
+end
+proof priority
+e assume : a = b
+f assume : a = c
+r norm e f : 1; a
+end
+proof invalid
+e assume : P
+r norm e : 1; x
+end

@@ -8,6 +8,7 @@ pub struct Script {
     slots: HashMap<String, usize>,
     number: usize,
     failed: bool,
+    note: String,
 }
 
 pub struct Instruction<'a> {
@@ -35,6 +36,7 @@ impl Script {
             slots: HashMap::new(),
             number: 0,
             failed: false,
+            note: String::new(),
         }
     }
 
@@ -48,6 +50,12 @@ impl Script {
             } else {
                 return fail(&format!("unknown premise {name}"));
             }
+        }
+        self.note.clear();
+        if op.rule == "norm" {
+            let (id, steps) = crate::rewrite::normalize(&mut self.kernel, &refs, op.arg)?;
+            self.note = format!(" [{steps} rewrites]");
+            return Ok(id);
         }
         if op.rule == "auto" || op.rule == "then" {
             if !refs.is_empty() { return fail("unexpected premises"); }
@@ -66,7 +74,7 @@ impl Script {
         match self.execute(&op) {
             Ok(id) => {
                 self.slots.insert(op.label.to_string(), id);
-                format!("{} {}\n", op.label, self.kernel.get(id).text())
+                format!("{} {}{}\n", op.label, self.kernel.get(id).text(), self.note)
             }
             Err(e) => {
                 self.failed = true;
