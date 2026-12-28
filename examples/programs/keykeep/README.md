@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 7
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -64,3 +64,8 @@ inclusive ranks and ZRANGEBYSCORE takes inclusive signed integer bounds.
 The index orders handles by score then unsigned member bytes. Moving a
 handle costs linear time. Add `--mutation` to either check to verify the
 insertion-order counterexample in a temporary source copy.
+
+The table stores the minimum arity including the command, whether extra pairs
+are accepted, access mode and a boxed function capturing the route and access
+mode. An unknown name or wrong argument count fails before key lookup. A
+wrong value type fails after lazy expiry. The reply is one error line.

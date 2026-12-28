@@ -93,6 +93,35 @@ def cases(through):
             ('ZADD', 'z', 7, 'm0000', 'bad', 'x'), ('ZSCORE', 'z', 'm0000'),
             ('ZADD', 'binary', 2, b'\xff', 2, b'a\x00', 2, b'a', 2, b''),
             ('ZRANGEBYSCORE', 'binary', 2, 2))
+    if through >= 7:
+        yield 'dispatch', errors()
+
+
+def errors():
+    arities = {
+        1: 'TRACE SWEEP',
+        2: 'TIME TTL DEL GET INCR DECR LPOP RPOP HGETALL',
+        3: 'EXPIRE SET APPEND INCRBY DECRBY LPUSH RPUSH HGET HDEL ZRANK ZSCORE',
+        4: 'HSET HINCRBY LRANGE LTRIM ZADD ZRANGE ZRANGEBYSCORE',
+    }
+    rows = [('NONE',), ('get', 'n'), (b'',), (b'GET\0', 'n')]
+    for count, names in arities.items():
+        for name in names.split():
+            if count > 1:
+                rows.append((name, *(['x'] * (count - 2))))
+            rows.append((name, *(['x'] * count)))
+    rows.extend([
+        ('SET', 'text', 4), ('LPUSH', 'text', 'a'), ('HSET', 'text', 'x', 3),
+        ('ZADD', 'text', 1, 'x'), ('GET', 'text'), ('LPUSH', 'list', 2),
+        ('APPEND', 'list', 'x'), ('INCR', 'list'), ('HDEL', 'list', 'q'),
+        ('ZRANK', 'list', 'x'), ('LRANGE', 'list', 0, -1),
+        ('HSET', 'hash', 'x', 9), ('GET', 'hash'), ('RPOP', 'hash'),
+        ('ZRANGE', 'hash', 0, 1), ('HGETALL', 'hash'), ('ZADD', 'set', 1, 'k'),
+        ('GET', 'set'), ('HGET', 'set', 'k'), ('LTRIM', 'set', 0, -1),
+        ('ZSCORE', 'set', 'k'), ('INCRBY', 'text', 'bad'),
+        ('DECRBY', 'text', -(2**63)), ('GET', 'text'),
+    ])
+    return commands(*rows)
 
 
 def ties():

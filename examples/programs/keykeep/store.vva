@@ -1,7 +1,3 @@
-use crate::errors;
-use crate::errors::Problem;
-use crate::strings;
-
 pub enum Value {
     Vacant,
     Text(Vec<u8>),
@@ -53,91 +49,5 @@ impl Store {
             version: 0,
         });
         index
-    }
-
-    pub fn execute(&mut self, args: &[&[u8]], out: &mut Vec<u8>) {
-        if let Err(problem) = self.dispatch(args, out) {
-            errors::render(out, problem);
-        }
-    }
-
-    fn dispatch(&mut self, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
-        let op = args[0];
-        let arity = if op == b"ZADD" {
-            if args.len() < 4 || args.len() % 2 != 0 { return Err(Problem::Arity); }
-            args.len()
-        } else if op == b"ZRANK" || op == b"ZSCORE" {
-            3
-        } else if op == b"ZRANGE" || op == b"ZRANGEBYSCORE" {
-            4
-        } else if op == b"HSET" || op == b"HINCRBY" {
-            4
-        } else if op == b"HGET" || op == b"HDEL" {
-            3
-        } else if op == b"HGETALL" {
-            2
-        } else if op == b"LRANGE" || op == b"LTRIM" {
-            4
-        } else if op == b"LPUSH" || op == b"RPUSH" {
-            3
-        } else if op == b"LPOP" || op == b"RPOP" {
-            2
-        } else if op == b"TRACE" || op == b"SWEEP" {
-            1
-        } else if op == b"TIME" || op == b"TTL" || op == b"DEL" {
-            2
-        } else if op == b"EXPIRE" || op == b"SET" || op == b"APPEND" || op == b"INCRBY" || op == b"DECRBY" {
-            3
-        } else if op == b"GET" || op == b"INCR" || op == b"DECR" {
-            2
-        } else {
-            return Err(Problem::Unknown);
-        };
-        if args.len() != arity {
-            return Err(Problem::Arity);
-        }
-        if op == b"TIME" {
-            self.jump(args[1])?;
-            out.extend_from_slice(b"+OK\r\n");
-            return Ok(());
-        }
-        if op == b"SWEEP" {
-            crate::reply::integer(out, self.sweep());
-            return Ok(());
-        }
-        if op == b"TRACE" {
-            self.trace(out);
-            return Ok(());
-        }
-        let slot = self.slot(args[1]);
-        self.expire(slot, false);
-        let entry = &mut self.entries[slot];
-        if op == b"TTL" {
-            crate::reply::integer(out, entry.ttl(self.now));
-            return Ok(());
-        }
-        if op == b"EXPIRE" {
-            let duration = crate::number::parse(args[2])?;
-            crate::reply::integer(out, entry.timeout(self.now, duration)?);
-            return Ok(());
-        }
-        if op == b"DEL" {
-            let exists = !entry.vacant();
-            if exists {
-                entry.remove();
-            }
-            crate::reply::integer(out, if exists { 1 } else { 0 });
-            return Ok(());
-        }
-        if op[0] == b'L' || op[0] == b'R' {
-            return crate::lists::run(entry, args, out);
-        }
-        if op[0] == b'H' {
-            return crate::hashes::run(entry, args, out);
-        }
-        if op[0] == b'Z' {
-            return crate::sorted::run(entry, args, out);
-        }
-        strings::run(entry, args, out)
     }
 }

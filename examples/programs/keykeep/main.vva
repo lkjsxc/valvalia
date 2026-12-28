@@ -1,3 +1,4 @@
+mod commands;
 mod ordered;
 mod sorted;
 mod hashes;
@@ -16,6 +17,7 @@ mod connection;
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let script = input.read_to_end().unwrap();
+    let table = commands::Table::new();
     let mut db = store::Store::new();
     let mut clients = Vec::new();
     for _ in 0..10usize {
@@ -32,7 +34,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         i += 5;
         assert!(n <= script.len() - i);
         let client = &mut clients[id];
-        client.feed(&script[i..i + n], id, &mut db);
+        client.feed(&script[i..i + n], id, &table, &mut db);
         if !client.write.is_empty() {
             out.write(&client.write);
             client.write.clear();

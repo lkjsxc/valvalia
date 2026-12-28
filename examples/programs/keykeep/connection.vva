@@ -1,3 +1,4 @@
+use crate::commands::Table;
 use crate::wire;
 use crate::reply;
 
@@ -13,10 +14,10 @@ impl Connection {
         Self { read: Vec::new(), write: Vec::new(), base: 0, failed: false }
     }
 
-    pub fn feed(&mut self, data: &[u8], id: usize, db: &mut crate::store::Store) {
+    pub fn feed(&mut self, data: &[u8], id: usize, table: &Table, db: &mut crate::store::Store) {
         if !self.failed {
             self.read.extend_from_slice(data);
-            self.consume(id, db);
+            self.consume(id, table, db);
         }
         if data.is_empty() {
             if !self.failed && !self.read.is_empty() {
@@ -28,7 +29,7 @@ impl Connection {
         }
     }
 
-    fn consume(&mut self, id: usize, db: &mut crate::store::Store) {
+    fn consume(&mut self, id: usize, table: &Table, db: &mut crate::store::Store) {
         let mut at = 0usize;
         while at < self.read.len() {
             let bytes = &self.read[at..];
@@ -43,7 +44,7 @@ impl Connection {
                                 reply::bulk(&mut self.write, arg);
                             }
                         } else {
-                            db.execute(&frame.args, &mut self.write);
+                            table.execute(db, &frame.args, &mut self.write);
                         }
                         Ok(frame.end)
                     }
