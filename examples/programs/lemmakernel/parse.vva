@@ -1,0 +1,157 @@
+use crate::logic::{binary, negate, quantify, Formula, Op, Quant};
+use crate::term::{Table, Term};
+
+pub struct Syntax {
+    pub column: usize,
+    pub expected: String,
+}
+
+struct Reader<'a> {
+    text: &'a str,
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn error(&self, what: &str) -> Syntax {
+        Syntax { column: self.pos + 1, expected: what.to_string() }
+    }
+
+    fn peek(&self) -> u8 {
+        if self.pos < self.text.len() { self.text.as_bytes()[self.pos] } else { 0 }
+    }
+
+    fn space(&mut self) {
+        while self.peek().is_ascii_whitespace() { self.pos += 1; }
+    }
+
+    fn take(&mut self, token: &str) -> bool {
+        self.space();
+        if self.text[self.pos..].starts_with(token) {
+            self.pos += token.len();
+            return true;
+        }
+        false
+    }
+
+    fn require(&mut self, token: &str) -> Result<(), Syntax> {
+        if self.take(token) { Ok(()) } else { Err(self.error(token)) }
+    }
+
+    fn word(&mut self) -> Result<String, Syntax> {
+        self.space();
+        let start = self.pos;
+        if !self.peek().is_ascii_alphabetic() { return Err(self.error("identifier")); }
+        while self.peek().is_ascii_alphanumeric() || self.peek() == b'_' {
+            self.pos += 1;
+        }
+        Ok(self.text[start..self.pos].to_string())
+    }
+
+    fn lower(&mut self) -> Result<String, Syntax> {
+        self.space();
+        let begin = self.pos;
+        let name = self.word()?;
+        if !name.as_bytes()[0].is_ascii_lowercase() || name == "forall"
+            || name == "exists" || name == "false" {
+            self.pos = begin;
+            return Err(self.error("term name"));
+        }
+        Ok(name)
+    }
+
+    fn args(&mut self, table: &mut Table, depth: usize) -> Result<Vec<Term>, Syntax> {
+        let mut result = Vec::new();
+        if !self.take(")") {
+            loop {
+                result.push(self.term(table, depth + 1)?);
+                if self.take(")") { break; }
+                self.require(",")?;
+            }
+        }
+        Ok(result)
+    }
+
+    fn term(&mut self, table: &mut Table, depth: usize) -> Result<Term, Syntax> {
+        if depth > 128 { return Err(self.error("shallower term")); }
+        let name = self.lower()?;
+        if self.take("(") {
+            let args = self.args(table, depth)?;
+            Ok(table.app(&name, args))
+        } else {
+            Ok(table.free(&name))
+        }
+    }
+
+    fn prefix(&mut self, table: &mut Table, depth: usize) -> Result<Formula, Syntax> {
+        if self.take("(") {
+            let f = self.expr(table, 0, depth + 1)?;
+            self.require(")")?;
+            return Ok(f);
+        }
+        if self.take("!") {
+            return Ok(negate(self.expr(table, 4, depth + 1)?));
+        }
+        let start = self.pos;
+        let head = self.word()?;
+        if head == "false" { return Ok(Formula::Bottom); }
+        if head == "forall" || head == "exists" {
+            let q = if head == "forall" { Quant::All } else { Quant::Some };
+            let name = self.lower()?;
+            self.require(".")?;
+            let body = self.expr(table, 0, depth + 1)?;
+            return Ok(quantify(q, &name, &body, table));
+        }
+        if head.as_bytes()[0].is_ascii_uppercase() {
+            let mut args = Vec::new();
+            if self.take("(") { args = self.args(table, depth)?; }
+            return Ok(Formula::Atom(head, args));
+        }
+        self.pos = start;
+        let lhs = self.term(table, depth)?;
+        self.require("=")?;
+        let rhs = self.term(table, depth)?;
+        Ok(Formula::Equal(lhs, rhs))
+    }
+
+    fn expr(&mut self, table: &mut Table, min: usize, depth: usize) -> Result<Formula, Syntax> {
+        if depth > 128 { return Err(self.error("shallower formula")); }
+        let mut left = self.prefix(table, depth)?;
+        let mut count = 0;
+        loop {
+            let op = if min <= 3 && self.take("&") {
+                Op::And
+            } else if min <= 2 && self.take("|") {
+                Op::Or
+            } else if min <= 1 && self.take("->") {
+                Op::Imp
+            } else {
+                break;
+            };
+            count += 1;
+            if count + depth > 128 { return Err(self.error("shorter chain")); }
+            let next = match op { Op::And => 4, Op::Or => 3, Op::Imp => 1 };
+            let right = self.expr(table, next, depth + count)?;
+            left = binary(op, left, right);
+        }
+        Ok(left)
+    }
+
+    fn finish(&mut self) -> Result<(), Syntax> {
+        self.space();
+        if self.pos == self.text.len() { Ok(()) } else { Err(self.error("end")) }
+    }
+}
+
+pub fn formula(text: &str, table: &mut Table) -> Result<Formula, Syntax> {
+    let mut r = Reader { text, pos: 0 };
+    let f = r.expr(table, 0, 0)?;
+    r.finish()?;
+    Ok(f)
+}
+
+pub fn term(text: &str, table: &mut Table) -> Result<Term, Syntax> {
+    let mut r = Reader { text, pos: 0 };
+    let t = r.term(table, 0)?;
+    r.finish()?;
+    Ok(t)
+}

@@ -43,6 +43,11 @@ def check(engine, through, work):
     if through >= 2:
         inputs += b"subst\n"
         expected += b"#1 #0 free=0\ny #0 free=1\ny #0 free=1\n"
+    for stage in range(3, through + 1):
+        path = HERE / "fixtures" / f"{stage:02}"
+        if path.with_suffix(".in").exists():
+            inputs += path.with_suffix(".in").read_bytes()
+            expected += path.with_suffix(".out").read_bytes()
     for executable in [[model], command]:
         actual = run(executable, inputs)
         if actual != expected:
@@ -53,7 +58,7 @@ def check(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:

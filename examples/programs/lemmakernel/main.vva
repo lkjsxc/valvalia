@@ -1,3 +1,5 @@
+mod parse;
+mod print;
 mod logic;
 mod term;
 
@@ -7,6 +9,7 @@ fn run(input: &str) -> String {
         let answer = match line {
             "terms" => term::sample(),
             "subst" => logic::sample(),
+            _ if line.starts_with("parse ") => print::roundtrip(&line[6..]),
             _ => String::from("unknown command\n"),
         };
         out.push_str(&answer);
