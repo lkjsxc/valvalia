@@ -132,6 +132,9 @@ pub(super) struct Contracts {
     pub(super) trait_lifetimes: BTreeMap<(usize, usize), BTreeMap<String, crate::check::scoped::Region>>,
     // Verification instance -> callee lifetime -> the caller's fixed trait input.
     pub(super) forwarded: BTreeMap<usize, BTreeMap<String, crate::check::scoped::Region>>,
+    // Item type -> declaration instance. Only the discarded program needs
+    // this map. Calls through the item must meet the same input obligations.
+    pub(super) fixed_items: BTreeMap<usize, usize>,
     // A recursive instance can rely on its own rigid premise only at these lifetimes.
     pub(super) recursive_inputs: BTreeMap<usize, BTreeSet<String>>,
     // A fixed item bound uses the type witness plus a scoped input proof.

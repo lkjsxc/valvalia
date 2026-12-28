@@ -423,7 +423,37 @@ impl Compiler<'_> {
         ty
     }
 
-    fn check_item_regions(&self, source: usize, arguments: &[usize], result: usize, span: a::Span) -> Result<()> {
+    pub(super) fn fixed_item_inputs(&self, target: usize) -> BTreeSet<String> {
+        let mut inputs = BTreeSet::new();
+        if let Some(contracts) = &self.contracts {
+            if let Some(forwarded) = contracts.forwarded.get(&target) {
+                for name in forwarded.keys() { inputs.insert(name.clone()); }
+            }
+            if let Some(recursive) = contracts.recursive_inputs.get(&target) {
+                for name in recursive { inputs.insert(name.clone()); }
+            }
+        }
+        inputs
+    }
+
+    pub(super) fn fixed_item_target(&self, mut ty: usize) -> Option<usize> {
+        let contracts = self.contracts.as_ref()?;
+        if contracts.fixed_items.is_empty() { return None; }
+        while let Some(inner) = self.callable_pointee(ty) { ty = inner; }
+        contracts.fixed_items.get(&ty).copied()
+    }
+
+    // Erasure loses the declaration's fixed inputs. A callable bound
+    // likewise needs a separate proof that the consumer preserves them.
+    pub(super) fn check_item_erasure(&self, ty: usize, span: a::Span) -> Result<()> {
+        if self.fixed_item_target(ty).is_some() {
+            return Err(err(span, "E_BORROW", "a callable conversion cannot erase a fixed trait input"));
+        }
+        Ok(())
+    }
+
+    fn check_item_regions(&self, source: usize, arguments: &[usize], result: usize,
+        inputs: Option<&BTreeSet<String>>, span: a::Span) -> Result<()> {
         use super::origins::Label;
         let declaration = &self.source.functions[source];
         if independent_item_input(self.source, source) {
@@ -467,6 +497,9 @@ impl Compiler<'_> {
                 if leaf.label == Label::Static && self.intrinsic_static_field(arguments[index], &leaf.path)? {
                     continue;
                 }
+                if let Label::Lifetime(name) = &leaf.label {
+                    if inputs.is_some_and(|names| names.contains(name)) { continue; }
+                }
                 if matches!(leaf.label, Label::Static | Label::Lifetime(_)) {
                     return Err(err(span, "E_BORROW", "named function item has a fixed input region"));
                 }
@@ -483,6 +516,7 @@ impl Compiler<'_> {
         source: usize,
         application: &[usize],
         signature: &[usize],
+        proved: Option<&BTreeSet<String>>,
         span: a::Span,
     ) -> Result<usize> {
         let declaration = self.source.functions[source].clone();
@@ -493,6 +527,11 @@ impl Compiler<'_> {
             let entry = self.closures.entries.get(&ty).unwrap();
             if entry.signature.arguments.as_slice() != arguments || entry.signature.result != result {
                 return Err(err(span, "E_TYPE", "named function item signature differs from its declaration"));
+            }
+            // A concrete type can be shared by a checked generic use and
+            // an unrelated item expression. Check each site's own evidence.
+            if self.contracts.is_none() {
+                self.check_item_regions(source, arguments, result, proved, span)?;
             }
             return Ok(ty);
         }
@@ -505,7 +544,7 @@ impl Compiler<'_> {
             }
         }
         self.static_item(source, &substitutions, span)?;
-        let target = self.instantiate_call(source, substitutions)?;
+        let target = self.instantiate_call_at(source, substitutions, true)?;
         // A direct returned reference may have a legacy broad parameter
         // contract. Express the same bound with a leaf so ordinary body
         // observation can establish exactness before checking lending use.
@@ -541,7 +580,9 @@ impl Compiler<'_> {
                 return Err(err(span, "E_TYPE", "named function item parameter differs from its declaration"));
             }
         }
-        self.check_item_regions(source, arguments, result, span)?;
+        let fixed = self.fixed_item_inputs(target);
+        let inputs = if self.contracts.is_some() { Some(&fixed) } else { proved };
+        self.check_item_regions(source, arguments, result, inputs, span)?;
         if independent_item_input(self.source, source) {
             self.closures.fresh_input_targets.insert(target);
             // An explicit lifetime already gives the target a leaf bound.
@@ -588,6 +629,9 @@ impl Compiler<'_> {
         if let Some(mut leaves) = fallback {
             behind_receiver(&mut leaves);
             self.return_fallbacks.insert(function, leaves);
+        }
+        if let Some(contracts) = &mut self.contracts {
+            if !fixed.is_empty() { contracts.fixed_items.insert(ty, target); }
         }
         self.record_function_item(key, ty, function, arguments.to_vec(), result);
         Ok(ty)
@@ -640,7 +684,9 @@ impl Compiler<'_> {
         }
         let result = entry.result;
         if result >= self.types.len() { return None; }
-        self.check_item_regions(source, &arguments, result, declaration.span).ok()?;
+        // The saved catalog has no definition-local proof for a fixed item.
+        // Fall back to a fresh definition check when one is needed.
+        self.check_item_regions(source, &arguments, result, None, declaration.span).ok()?;
         self.record_function_item(key, ty, function, arguments, result);
         Some(())
     }
@@ -927,6 +973,7 @@ impl Compiler<'_> {
             ));
         }
         self.check_fresh_callable_inputs(ty, &parameters, span)?;
+        self.check_item_erasure(ty, span)?;
         if let Some(leaf) = self.lending_callable_leaf(bound, &arguments, result)? {
             while let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { ty = inner; }
             if self.closures.assumptions.contains_key(&ty) {
@@ -1479,6 +1526,7 @@ impl Builder<'_, '_> {
         if available.arguments != params || available.result != result {
             return Err(err(span, "E_TYPE", "borrowed callable signature differs"));
         }
+        self.compiler.check_item_erasure(environment, span)?;
         let function = self.compiler.closure_entry(environment, Kind::Shared, span)?;
         let dst = self.temp(target);
         // Bind transfers the existing shared environment loan into the erased

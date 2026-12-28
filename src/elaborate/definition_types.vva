@@ -217,6 +217,9 @@ struct Node {
 
 pub(super) struct DefinitionTypes {
     nodes: Vec<Node>,
+    // Keep only the names proved for this inference node. An unrelated
+    // item may have the very same type after monomorphization.
+    item_inputs: BTreeMap<Variable, BTreeSet<String>>,
     result: Variable,
     expressions: BTreeMap<a::ExprId, Variable>,
     bindings: BTreeMap<a::PatternId, Variable>,
@@ -312,7 +315,7 @@ impl DefinitionTypes {
     }
 
     pub(super) fn instantiate(
-        &self,
+        &mut self,
         compiler: &mut Compiler<'_>,
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<Types> {
@@ -422,6 +425,17 @@ impl DefinitionTypes {
                 result.method_applications.insert(*expression, MethodApplication {
                     implementation: application.implementation, method: application.method, arguments,
                 });
+            }
+        }
+        if let Some(contracts) = &compiler.contracts {
+            if !contracts.fixed_items.is_empty() {
+                for (id, ty) in &known {
+                    let Some(ty) = ty else { continue; };
+                    let Some(target) = contracts.fixed_items.get(ty) else { continue; };
+                    if matches!(&self.nodes[*id].shape, Some(Shape::FunctionItem(..))) {
+                        self.item_inputs.insert(*id, compiler.fixed_item_inputs(*target));
+                    }
+                }
             }
         }
         Ok(result)
@@ -581,7 +595,8 @@ impl DefinitionTypes {
                 }
                 Shape::FunctionItem(source, _) => {
                     let application = values.len() - compiler.source.functions[source].params.len() - 1;
-                    Some(compiler.function_item_type(source, &values[..application], &values[application..], span)?)
+                    Some(compiler.function_item_type(source, &values[..application], &values[application..],
+                        self.item_inputs.get(&id), span)?)
                 }
                 Shape::Closure(expression, _) => {
                     let closure = self.closures.get(&expression).unwrap();
@@ -4235,7 +4250,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
         names,
         implementations,
         definition: DefinitionTypes {
-            nodes: Vec::new(),
+            nodes: Vec::new(), item_inputs: BTreeMap::new(),
             result: 0,
             expressions: BTreeMap::new(),
             bindings: BTreeMap::new(),
@@ -4423,7 +4438,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             names: &names,
             implementations: &implementations,
             definition: DefinitionTypes {
-                nodes: Vec::new(),
+                nodes: Vec::new(), item_inputs: BTreeMap::new(),
                 result: 0,
                 expressions: BTreeMap::new(),
                 bindings: BTreeMap::new(),
