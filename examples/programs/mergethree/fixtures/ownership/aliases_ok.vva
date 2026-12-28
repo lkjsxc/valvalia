@@ -1,0 +1,9 @@
+struct Cursor { pos: usize }
+fn step(c: &mut Cursor) { c.pos += 1; }
+pub fn main() {
+    let mut cursor = Cursor { pos: 0 };
+    let a = &mut cursor;
+    step(a);
+    let b = &mut cursor;
+    step(b);
+}

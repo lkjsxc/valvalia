@@ -51,12 +51,8 @@ def cases(stage):
         yield from (HERE / 'fixtures/ties.txt').read_text().splitlines()
         for a, b in product(small(), repeat=2):
             yield packet('S', a, b)
-
-
     if stage >= 4:
         yield from (HERE / "fixtures/hunks.txt").read_text().splitlines()
-
-
     if stage >= 5:
         for seed in range(20):
             rng = random.Random(seed)
@@ -68,16 +64,12 @@ def cases(stage):
             a, b = b''.join(base), b''.join(side)
             yield packet('M', a, a, b)
             yield packet('M', a, b, a)
-
-
     if stage >= 6:
         for left, right in [('xbc', 'ayc'), ('axc', 'aybc'), ('axc', 'abyc'),
                             ('bc', 'yabc'), ('ab', 'abcy'), ('xbc', 'abyc'),
                             ('xac', 'abcy'), ('xa', 'aybc')]:
             yield triple('M', 'abc', left, right)
             yield triple('M', 'abc', right, left)
-
-
     if stage >= 7:
         for base, left, right in [
                 ('abcdefghi', 'aXeYi', 'abcZhi'),
@@ -87,16 +79,12 @@ def cases(stage):
                 ('abc', '', 'abXc')]:
             yield triple('M', base, left, right)
             yield triple('M', base, right, left)
-
-
     if stage >= 8:
         yield from (HERE / 'fixtures/gap.txt').read_text().splitlines()
         for base, left, right in [
                 ('abc', 'axc', 'axc'), ('ab', 'axb', 'axb'), ('a', '', ''),
                 ('', 'x', 'y'), ('abc', 'abcx', 'abcy'), ('ab', 'xab', 'xab')]:
             yield triple('M', base, left, right)
-
-
     if stage >= 9:
         for args in resolution_cases():
             for op in 'blrm':
@@ -261,12 +249,37 @@ def benchmark(engine, oracle, work):
         print(f'{engine} {name} {elapsed:.4f}s {len(observed)} bytes', flush=True)
 
 
+def ownership(engine, work):
+    tests = {
+        'aliases': ('6:13: E_BORROW cursor conflicts', 'E0499'),
+        'conflict': ('4:1: E_BORROW local conflicts', 'E0515'),
+        'growth': ('5:5: E_BORROW input conflicts', 'E0502'),
+        'marker': ('5:5: E_BORROW temporary conflicts', 'E0597'),
+        'moved': ('6:18: E_MOVE part.data', 'E0382'),
+    }
+    for stem, (diagnostic, rust_code) in tests.items():
+        for suffix in ('', '_ok'):
+            filename = HERE / 'fixtures/ownership' / (stem + suffix + '.vva')
+            rust = ['rustc', '--edition=2021', '-Awarnings', '--emit=metadata',
+                    '-o', Path(work) / 'control.rmeta', filename]
+            vva = [COMPILER, 'run', filename, '--engine', engine]
+            for cmd, reason in ((rust, f'error[{rust_code}]'),
+                                (vva, f'{filename.name}:{diagnostic}')):
+                trial = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=25)
+                if suffix:
+                    assert trial.returncode == 0, trial.stderr
+                else:
+                    assert trial.returncode > 0 and reason.encode() in trial.stderr, trial
+        print(f'{engine} {stem} refused {diagnostic} / {rust_code}, twin accepted')
+    print('ownership complete 10/10')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 13), required=True)
     parser.add_argument('--mutation', action='store_true')
-    parser.add_argument('--part', choices=['speed','pairs','regions'])
+    parser.add_argument('--part', choices=['speed', 'pairs', 'regions', 'ownership'])
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))
@@ -276,6 +289,10 @@ def main():
         if args.mutation:
             mutation(args.engine, oracle, work)
             return
+        if args.through >= 12 and args.part in (None, 'ownership'):
+            ownership(args.engine, work)
+            if args.part:
+                return
         if args.through >= 11 and args.part in (None, 'speed'):
             benchmark(args.engine, oracle, work)
             if args.part == 'speed':

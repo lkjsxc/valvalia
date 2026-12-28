@@ -1,0 +1,11 @@
+enum Piece<'a, 'b, 'c> {
+    Conflict(&'a [u8], &'b [u8], &'c [u8]),
+}
+fn conflict<'a, 'b, 'c>(base: &'a [u8], left: &'b [u8], right: &'c [u8]) -> Piece<'a, 'b, 'c> {
+    let local = vec![1u8];
+    Piece::Conflict(&local[..], left, right)
+}
+pub fn main() {
+    let base = vec![0u8];
+    let _part = conflict(&base, b"left", b"right");
+}

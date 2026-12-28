@@ -89,3 +89,10 @@ prefixes within individual lines can make a comparison expensive.
 Add `--part speed` to time freshly emitted IR against Rust for 500 mostly
 equal lines, 100 repeated lines, 60 alternating conflicts and two reductions.
 One wall time per input includes IR loading and engine startup.
+
+### Ownership controls
+
+Each source in fixtures/ownership is shared with Rust. The _ok twin keeps
+the base alive, moves growth before the edit, serializes cursor reborrows,
+lends a fragment to the consumer or stores a longer-lived marker. The check
+compares refusals by code and checks valvalia locations before running twins.
