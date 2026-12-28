@@ -9,6 +9,13 @@ pub enum Reason {
     Section,
     Order,
     Limit,
+    Type,
+    Kind,
+    Index,
+    Name,
+    Duplicate,
+    Count,
+    Trailing,
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -89,5 +96,32 @@ impl<'a> Reader<'a> {
 
     pub fn size(&mut self) -> Result<usize, Error> {
         Ok(self.leb(32, false)? as usize)
+    }
+}
+
+impl<'a> Reader<'a> {
+    pub fn bounded(&mut self, max: usize) -> Result<usize, Error> {
+        let at = self.at();
+        let n = self.size()?;
+        if n > max { return Err(fail(Reason::Limit, at)); }
+        Ok(n)
+    }
+
+    pub fn index(&mut self, len: usize) -> Result<usize, Error> {
+        let at = self.at();
+        let n = self.size()?;
+        if n >= len { return Err(fail(Reason::Index, at)); }
+        Ok(n)
+    }
+
+    pub fn expect(&mut self, byte: u8) -> Result<(), Error> {
+        let at = self.at();
+        if self.byte()? != byte { return Err(fail(Reason::Kind, at)); }
+        Ok(())
+    }
+
+    pub fn done(&self) -> Result<(), Error> {
+        if self.left() != 0 { return Err(fail(Reason::Trailing, self.at())); }
+        Ok(())
     }
 }

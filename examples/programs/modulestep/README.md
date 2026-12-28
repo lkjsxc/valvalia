@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 2
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 2
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 3
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -21,3 +21,10 @@ The driver writes Rust expectations and actual output to target/modulestep.
 Tag 4 lists sections as `id@payload_offset+size` after checking magic,
 version 1, bounds and order. At most 64 sections, IDs 1 through 11 in
 strictly increasing order, with opaque custom sections (0) anywhere.
+
+Tag 5 prints types (i32, i64, f32, f64), function imports, function type
+indices, exports and expanded locals with instruction byte ranges. This is
+a structural dump, so bodies may still fail validation. Each standard
+vector has at most 128 entries, with at most 16 arguments, one result,
+256 local groups and 256 extra locals per body. Names use up to 64 printable
+non-space ASCII bytes. Only functions can be imported and exported.

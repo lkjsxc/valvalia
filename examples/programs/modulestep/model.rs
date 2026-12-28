@@ -43,6 +43,7 @@ fn request(tag: u8, data: &[u8]) -> Answer<String> {
         0..=3 => Ok(format!("{} {}", r.int(32 << (tag / 2), tag % 2 == 1)?, r.offset)),
         4 => Ok(sections(data)?.iter().fold("sections".to_owned(), |s, (id, r)|
             format!("{s} {id}@{}+{}", r.offset, r.data.len()))),
+        5 => Ok(parse(data)?.describe()),
         _ => Err(("Request", 0)),
     }
 }
@@ -81,4 +82,103 @@ fn sections(data: &[u8]) -> Answer<Vec<(u8, Input<'_>)>> {
         list.push((id, Input { offset: r.offset, data: r.take(len)? }));
     }
     Ok(list)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum T { I32, I64, F32, F64, Void }
+use T::*;
+fn val(b: u8, at: usize) -> Answer<T> {
+    [F64, F32, I64, I32].get(b.wrapping_sub(124) as usize).copied().ok_or(("Type", at))
+}
+impl Input<'_> {
+    fn ty(&mut self) -> Answer<T> {
+        let p = self.offset;
+        val(self.byte()?, p)
+    }
+    fn num(&mut self, max: usize) -> Answer<usize> {
+        let p = self.offset;
+        let v = self.size()?;
+        if v > max { Err(("Limit", p)) } else { Ok(v) }
+    }
+    fn idx(&mut self, n: usize) -> Answer<usize> {
+        let p = self.offset;
+        let v = self.size()?;
+        if v < n { Ok(v) } else { Err(("Index", p)) }
+    }
+    fn require(&mut self, byte: u8) -> Answer<()> {
+        if self.byte()? == byte { Ok(()) } else { Err(("Kind", self.offset - 1)) }
+    }
+    fn name(&mut self) -> Answer<String> {
+        (0..self.num(64)?).map(|_| {
+            let b = self.byte()?;
+            if !b.is_ascii_graphic() { Err(("Name", self.offset - 1)) } else { Ok(char::from(b)) }
+        }).collect()
+    }
+}
+#[derive(Default)]
+struct Wasm<'a> {
+    types: Vec<(Vec<T>, T)>,
+    imports: Vec<(String, String)>,
+    funcs: Vec<usize>,
+    exports: Vec<(String, usize)>,
+    code: Vec<(Vec<T>, usize, &'a [u8])>,
+}
+impl Wasm<'_> {
+    fn describe(&self) -> String {
+        let mut s = String::from("module");
+        for (a, b) in &self.types { s += &format!(" {a:?}->{b:?}"); }
+        for (a, b) in &self.imports { s += &format!(" {a}.{b}"); }
+        s += &format!(" fn{:?}", self.funcs);
+        for (a, b) in &self.exports { s += &format!(" {a}={b}"); }
+        for (a, b, c) in &self.code { s += &format!(" {a:?}@{b}+{}", c.len()); }
+        s
+    }
+}
+fn parse(bytes: &[u8]) -> Answer<Wasm<'_>> {
+    let mut w = Wasm::default();
+    for (id, mut r) in sections(bytes)? {
+        if id == 0 { continue; }
+        let p = r.offset;
+        let n = r.num(128)?;
+        if id == 10 && n != w.funcs.len() - w.imports.len() { return Err(("Count", p)); }
+        if !matches!(id,1|2|3|7|10) { return Err(("Section", p)); }
+        for _ in 0..n {
+            match id {
+                1 => {
+                    r.require(96)?;
+                    let args = (0..r.num(16)?).map(|_| r.ty()).collect::<Answer<_>>()?;
+                    let t = match r.num(1)? { 0 => Void, _ => r.ty()? };
+                    w.types.push((args, t));
+                }
+                2|3 => {
+                    if id == 2 {
+                        w.imports.push((r.name()?, r.name()?));
+                        r.require(0)?;
+                    }
+                    w.funcs.push(r.idx(w.types.len())?);
+                }
+                7 => {
+                    let pos = r.offset;
+                    let key = r.name()?;
+                    if w.exports.iter().any(|(k, _)| *k == key) { return Err(("Duplicate", pos)); }
+                    r.require(0)?;
+                    w.exports.push((key, r.idx(w.funcs.len())?));
+                }
+                10 => {
+                    let len = r.size()?;
+                    let mut b = Input { offset: r.offset, data: r.take(len)? };
+                    let mut locals = vec![];
+                    for _ in 0..b.num(256)? {
+                        let k = b.num(256 - locals.len())?;
+                        locals.resize(locals.len() + k, b.ty()?);
+                    }
+                    w.code.push((locals, b.offset, b.data));
+                }
+                _ => unreachable!(),
+            }
+        }
+        if !r.data.is_empty() { return Err(("Trailing", r.offset)); }
+    }
+    if w.code.len() != w.funcs.len() - w.imports.len() { return Err(("Count", bytes.len())); }
+    Ok(w)
 }

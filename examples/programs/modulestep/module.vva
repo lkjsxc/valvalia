@@ -1,0 +1,183 @@
+use crate::reader::{Reader, Error, Reason, fail};
+use crate::sections::split;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Ty {
+    I32,
+    I64,
+    F32,
+    F64,
+    Void,
+}
+
+pub fn value(byte: u8, at: usize) -> Result<Ty, Error> {
+    match byte {
+        127 => Ok(Ty::I32),
+        126 => Ok(Ty::I64),
+        125 => Ok(Ty::F32),
+        124 => Ok(Ty::F64),
+        _ => Err(fail(Reason::Type, at)),
+    }
+}
+
+pub fn ty(r: &mut Reader) -> Result<Ty, Error> {
+    let at = r.at();
+    value(r.byte()?, at)
+}
+
+pub struct Signature {
+    pub args: Vec<Ty>,
+    pub result: Ty,
+}
+
+pub struct Import {
+    pub namespace: String,
+    pub name: String,
+}
+
+pub struct Export {
+    pub name: String,
+    pub function: usize,
+}
+
+pub struct Body<'a> {
+    pub locals: Vec<Ty>,
+    pub start: usize,
+    pub code: &'a [u8],
+}
+
+pub struct Module<'a> {
+    pub types: Vec<Signature>,
+    pub imports: Vec<Import>,
+    pub functions: Vec<usize>,
+    pub exports: Vec<Export>,
+    pub bodies: Vec<Body<'a>>,
+}
+
+fn name(r: &mut Reader) -> Result<String, Error> {
+    let n = r.bounded(64)?;
+    let mut text = String::new();
+    for _ in 0..n {
+        let byte = r.byte()?;
+        if byte < 33 || byte > 126 {
+            return Err(fail(Reason::Name, r.at() - 1));
+        }
+        text.push(byte as char);
+    }
+    Ok(text)
+}
+
+fn signature(r: &mut Reader) -> Result<Signature, Error> {
+    r.expect(96)?;
+    let mut args = Vec::new();
+    let n = r.bounded(16)?;
+    for _ in 0..n {
+        args.push(ty(r)?);
+    }
+    let result = if r.bounded(1)? == 1 { ty(r)? } else { Ty::Void };
+    Ok(Signature { args, result })
+}
+
+fn body<'a>(r: &mut Reader<'a>) -> Result<Body<'a>, Error> {
+    let n = r.size()?;
+    let base = r.at();
+    let data = r.take(n)?;
+    let mut inner = Reader::new(data, base);
+    let mut locals = Vec::new();
+    let groups = inner.bounded(256)?;
+    for _ in 0..groups {
+        let count = inner.bounded(256 - locals.len())?;
+        let t = ty(&mut inner)?;
+        for _ in 0..count {
+            locals.push(t);
+        }
+    }
+    let start = inner.at();
+    let left = inner.left();
+    let code = inner.take(left)?;
+    Ok(Body { locals, start, code })
+}
+
+pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
+    let mut m = Module {
+        types: Vec::new(),
+        functions: Vec::new(),
+        imports: Vec::new(),
+        exports: Vec::new(),
+        bodies: Vec::new(),
+    };
+    let sections = split(bytes)?;
+    for s in &sections {
+        if s.id == 0 { continue; }
+        let mut r = Reader::new(s.data, s.start);
+        let count = r.bounded(128)?;
+        match s.id {
+            1 => {
+                for _ in 0..count {
+                    m.types.push(signature(&mut r)?);
+                }
+            }
+            2 => {
+                for _ in 0..count {
+                    let namespace = name(&mut r)?;
+                    let item = name(&mut r)?;
+                    r.expect(0)?;
+                    m.functions.push(r.index(m.types.len())?);
+                    m.imports.push(Import { namespace, name: item });
+                }
+            }
+            3 => {
+                for _ in 0..count {
+                    m.functions.push(r.index(m.types.len())?);
+                }
+            }
+            7 => {
+                for _ in 0..count {
+                    let at = r.at();
+                    let item = name(&mut r)?;
+                    for previous in &m.exports {
+                        if previous.name == item {
+                            return Err(fail(Reason::Duplicate, at));
+                        }
+                    }
+                    r.expect(0)?;
+                    let function = r.index(m.functions.len())?;
+                    m.exports.push(Export { name: item, function });
+                }
+            }
+            10 => {
+                if count + m.imports.len() != m.functions.len() {
+                    return Err(fail(Reason::Count, s.start));
+                }
+                for _ in 0..count {
+                    m.bodies.push(body(&mut r)?);
+                }
+            }
+            _ => return Err(fail(Reason::Section, s.start)),
+        }
+        r.done()?;
+    }
+    if m.bodies.len() + m.imports.len() != m.functions.len() {
+        return Err(fail(Reason::Count, bytes.len()));
+    }
+    Ok(m)
+}
+
+pub fn describe(bytes: &[u8]) -> Result<String, Error> {
+    let m = decode(bytes)?;
+    let mut text = String::from("module");
+    for t in &m.types {
+        text.push_str(&format!(" {:?}->{:?}", t.args, t.result));
+    }
+    for i in &m.imports {
+        text.push_str(&format!(" {}.{}", i.namespace, i.name));
+    }
+    text.push_str(&format!(" fn{:?}", m.functions));
+    for x in &m.exports {
+        text.push_str(&format!(" {}={}", x.name, x.function));
+    }
+    for b in &m.bodies {
+        text.push_str(&format!(" {:?}@{}+{}", b.locals, b.start, b.code.len()));
+    }
+    Ok(text)
+}
