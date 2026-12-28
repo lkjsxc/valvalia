@@ -5,8 +5,8 @@ From the repository root with a valvalia compiler in `VALVALIA_COMPILER`
 ```sh
 printf 'x = 13/7\ndouble(x)\ndecimal 30 x\n' |
   "$VALVALIA_COMPILER" run examples/programs/bigratio/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 12
 ```
 
 Input is a batch of UTF-8 lines on stdin. Each nonblank line produces one
@@ -121,3 +121,16 @@ host before drawing performance conclusions. Python checks all three outputs.
 `wide.vva` isolates the paired u128 division and remainder for a grouped
 series step with `--grant clock --grant out`. Replace `wide % d` with
 `wide - digit * d` to measure quotient reuse.
+
+## Compile controls
+
+Stage 12 requires Rust. `mistakes.py` writes five pairs of shared sources
+under `target/bigratio/mistakes`, runs the valid twins on Rust and the
+selected engine, and checks the refusal codes for mutable overlap, an
+escaping digit iterator, a moved operand, a borrowed local and a narrowing
+From conversion. The valvalia checks also require the expected source location.
+
+The default command runs every part through the requested stage. For
+separate deadlines on a busy host, run the same command once with each
+applicable `--part` value. These are `values` from stage 1, `timings` from
+stage 11 and `controls` from stage 12.

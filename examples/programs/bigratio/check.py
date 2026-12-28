@@ -174,15 +174,23 @@ def batch(engine, stage):
             if i >= len(actual) or line != actual[i]:
                 raise ValueError((i+1, tests[i][0][:90], line[:120], actual[i:i+1][0][:120] if i < len(actual) else None))
         raise ValueError("extra output")
-    if stage >= 11:
-        from speed import measure
-        measure(engine)
-    print(f"{engine} through {stage} complete {len(tests)}/{len(tests)}")
+    print(f"{engine} through {stage} values complete {len(tests)}/{len(tests)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), default=11)
+    parser.add_argument("--through", type=int, choices=range(1, 13), default=12)
+    parser.add_argument("--part", choices=["values", "timings", "controls"])
     args = parser.parse_args()
-    batch(args.engine, args.through)
+    parts = {"values": 1, "timings": 11, "controls": 12}
+    if args.part and parts[args.part] > args.through:
+        parser.error("the selected part is outside the stage range")
+    if args.part in (None, "values"):
+        batch(args.engine, args.through)
+    if args.through >= 11 and args.part in (None, "timings"):
+        from speed import measure
+        measure(args.engine)
+    if args.through >= 12 and args.part in (None, "controls"):
+        from mistakes import verdicts
+        verdicts(args.engine)
