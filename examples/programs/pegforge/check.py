@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from generate import expressions
+from generate import expressions, configurations
 
-GENERATED = expressions()
+EXPRS = expressions()
+CONFIGS = configurations()
+GENERATED = EXPRS | CONFIGS
 
 HERE = Path(__file__).resolve().parent
 COMPILER = os.environ["VALVALIA_COMPILER"]
@@ -19,11 +21,12 @@ STAGES = [
     ["RA=(A)|x:((x))", "RA=(A)|x:(x", "RA=Ax|y:y", "RA=B;B=C;C=A:",
      "RA=BA;B=:b", "RA=x;B=C:x", "RA=BB;B=x:xx", "RA=x;A=a:x",
      "RA=aA|:aaa", "RA=x:xy", "RA=x;B=C;C=B:x"],
-    list(GENERATED) + ["X" + s for s in (
+    list(EXPRS) + ["X" + s for s in (
         "1+2*3", "  10 - 3 - 2 ", "7/-3", "-(-4)", "42/0", "1+2/0",
         "9223372036854775807", "9223372036854775808", "9223372036854775807+1",
         "(-9223372036854775807-1)/-1", "-(-9223372036854775807-1)",
         "9999999999*9999999999", "8/4/2", "0-3*--2", "001", "2-(3+4)")],
+    list(CONFIGS) + ["K{a:0,a:1}", "K{a:{b:1,b:2}}", "K { _k0: [1, 2] } ", "K{a:1,A:2}"],
 ]
 
 

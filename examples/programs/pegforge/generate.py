@@ -31,3 +31,47 @@ def expressions():
         text, tree, value = emit(build(3), 0)
         answers["X" + text] = f"{tree} = {value}"
     return answers
+
+
+def configurations():
+    import json
+    answers = {}
+
+    def emit(value, at, keys):
+        if isinstance(value, (str, int)):
+            s = json.dumps(value, ensure_ascii=False)
+            tag = "str-" + value.encode().hex() if isinstance(value, str) else f"num-{value}"
+            return s, f"{tag}@{at}:{at+len(s.encode())}"
+        table = isinstance(value, dict)
+        text = "{" if table else "["
+        parts = []
+        for name, child in (value.items() if table else enumerate(value)):
+            if parts:
+                text += ", "
+            start = at + len(text.encode())
+            if table:
+                text += name + ": "
+            word, subtree = emit(child, at + len(text.encode()), keys)
+            text += word
+            if table:
+                end = at + len(text.encode())
+                subtree = f"pair@{start}:{end}(key@{start}:{start+len(name)},{subtree})"
+            parts.append(subtree)
+        if table:
+            keys.extend(value)
+        text += "}" if table else "]"
+        tag = "table" if table else "array"
+        tree = f"{tag}@{at}:{at+len(text.encode())}"
+        if parts:
+            tree += "(" + ",".join(parts) + ")"
+        return text, tree
+
+    for value in [
+        {}, [], "", 0, 'λ雪', 'a\nb\t"\\\r', {"a": [1, {}, {"a": 3}]},
+        [{"item": i, "tags": ["red", "blue"]} for i in range(4)],
+        {"first": {"nested": [[], ["月"]]}, "last": 123},
+    ]:
+        keys = ["keys"]
+        text, tree = emit(value, 0, keys)
+        answers["K" + text] = tree + " " + " ".join(keys)
+    return answers

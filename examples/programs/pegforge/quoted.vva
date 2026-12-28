@@ -1,0 +1,47 @@
+// Encode the decoded UTF-8 bytes in hex. This keeps tree output unambiguous
+// even for escaped line breaks, punctuation and non-ASCII literals.
+use crate::engine::{Session, error};
+use crate::peg::Failure;
+
+fn hex(n: u8) -> char {
+    if n < 10 { (b'0' + n) as char } else { (b'a' + n - 10) as char }
+}
+
+fn unescape(byte: u8) -> Option<u8> {
+    match byte {
+        b'n' => Some(b'\n'),
+        b'r' => Some(b'\r'),
+        b't' => Some(b'\t'),
+        b'"' | b'\\' | b'/' => Some(byte),
+        _ => None,
+    }
+}
+
+pub fn parse(state: &mut Session, start: usize) -> Result<usize, Failure> {
+    let bytes = state.text.as_bytes();
+    let mut at = start + 1;
+    let mut tag = String::from("str-");
+    while at < bytes.len() {
+        let mut b = bytes[at];
+        if b == b'"' {
+            return Ok(state.tree.add(tag, start, at + 1, Vec::new()));
+        }
+        if b < 32 {
+            return Err(error(at, "printable"));
+        }
+        if b == b'\\' {
+            at += 1;
+            if at == bytes.len() {
+                return Err(error(at, "escape"));
+            }
+            b = match unescape(bytes[at]) {
+                Some(decoded) => decoded,
+                None => return Err(error(at, "escape")),
+            };
+        }
+        tag.push(hex(b / 16));
+        tag.push(hex(b % 16));
+        at += 1;
+    }
+    Err(error(at, "quote"))
+}

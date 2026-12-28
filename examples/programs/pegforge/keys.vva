@@ -1,0 +1,57 @@
+use crate::tree::Tree;
+use crate::peg::Failure;
+use crate::engine::error;
+
+fn first(b: u8) -> bool {
+    b == b'_' || b.is_ascii_alphabetic()
+}
+
+pub fn end(source: &str, at: usize) -> Result<usize, Failure> {
+    let bytes = source.as_bytes();
+    if at == bytes.len() || !first(bytes[at]) {
+        return Err(error(at, "key"));
+    }
+    let mut cursor = at + 1;
+    while cursor < bytes.len() {
+        let b = bytes[cursor];
+        if !first(b) && !b.is_ascii_digit() {
+            break;
+        }
+        cursor += 1;
+    }
+    Ok(cursor)
+}
+
+fn groups<'a>(tree: &Tree, source: &'a str) -> Vec<Vec<&'a str>> {
+    let mut result = Vec::new();
+    for node in &tree.nodes {
+        if node.tag == "table" {
+            let mut names = Vec::new();
+            for pair in &node.children {
+                let id = tree.nodes[*pair].children[0];
+                let key = &tree.nodes[id];
+                names.push(&source[key.start..key.end]);
+            }
+            result.push(names);
+        }
+    }
+    result
+}
+
+fn keys<'a>(groups: &'a [Vec<&'a str>]) -> impl Iterator<Item = &'a str> + 'a {
+    groups.iter().flat_map(|table| table.iter().copied())
+}
+
+// Table nodes are appended after their children. Preserve source order
+// inside each table and postorder between scopes.
+pub fn index(tree: &Tree, source: &str) -> String {
+    let tables = groups(tree, source);
+    let count = keys(&tables).count();
+    let mut output = String::with_capacity(4 + count * 2);
+    output.push_str("keys");
+    for name in tables.iter().flat_map(|table| table.iter().copied()) {
+        output.push(' ');
+        output.push_str(name);
+    }
+    output
+}
