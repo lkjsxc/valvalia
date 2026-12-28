@@ -1,0 +1,111 @@
+use std::marker::Invariant;
+
+sealed struct Slot { phase: u8, tag: u8 }
+
+impl Invariant for Slot {
+    fn holds(&self) -> bool { self.phase <= 2u8 }
+}
+
+fn prepare(p: &mut u8) { *p = 1u8; }
+fn skip(p: &mut u8) { *p = 2u8; }
+
+fn choose<'a>(x: &'a mut u8, y: &'a mut u8, first: bool) -> &'a mut u8 {
+    if first { x } else { y }
+}
+
+impl Slot {
+    fn new(phase: u8) -> Slot { Slot { phase, tag: 0u8 } }
+
+    fn value(&self) -> i64 { self.phase as i64 }
+
+    fn publish(a: &mut Slot, b: &mut Slot, c: &mut Slot, d: &mut Slot, e: &mut Slot, bad: bool) {
+        a.phase = 1u8;
+        prepare(&mut b.phase);
+        *c = Slot::new(1u8);
+        let loan = &mut d.phase;
+        *loan = 1u8;
+        e.tag = 2u8;
+        if bad {
+            skip(&mut e.phase);
+            e.phase = 1u8;
+        } else {
+            prepare(&mut e.phase);
+        }
+        b.phase = 2u8;
+        c.phase = 2u8;
+        d.phase = 2u8;
+        e.phase = 2u8;
+        a.phase = 2u8;
+    }
+
+    fn resume(&mut self) {
+        self.tag = 2u8;
+        if self.phase == 0u8 { prepare(&mut self.phase); }
+        if self.phase == 1u8 { self.phase = 2u8; }
+    }
+
+    fn repeat(&mut self) {
+        self.phase = self.phase;
+        self.resume();
+    }
+
+    fn replace(&mut self) {
+        *self = Slot::new(2u8);
+        self.phase = 1u8;
+        self.phase = 2u8;
+    }
+
+    fn ambiguous(a: &mut Slot, b: &mut Slot, first: bool) {
+        let p = choose(&mut a.phase, &mut b.phase, first);
+        prepare(p);
+        a.resume();
+        b.resume();
+    }
+}
+
+fn batch(start: u8, bad: bool) -> i64 {
+    let mut a = Slot::new(0u8);
+    let mut b = Slot::new(0u8);
+    let mut c = Slot::new(0u8);
+    let mut d = Slot::new(0u8);
+    let mut e = Slot::new(start);
+    Slot::publish(&mut a, &mut b, &mut c, &mut d, &mut e, bad);
+    a.value() + b.value() + c.value() + d.value() + e.value()
+}
+
+fn single(start: u8) -> i64 {
+    let mut s = Slot::new(start);
+    s.resume();
+    s.value()
+}
+
+fn pair(first: bool) -> i64 {
+    let mut x = Slot::new(0u8);
+    let mut y = Slot::new(0u8);
+    Slot::ambiguous(&mut x, &mut y, first);
+    x.value() + y.value()
+}
+
+pub fn clean0() -> i64 { batch(0u8, false) }
+pub fn hidden0() -> i64 { batch(0u8, true) }
+pub fn clean1() -> i64 { batch(1u8, false) }
+pub fn hidden1() -> i64 { batch(1u8, true) }
+pub fn clean2() -> i64 { batch(2u8, false) }
+pub fn hidden2() -> i64 { batch(2u8, true) }
+pub fn resume0() -> i64 { single(0u8) }
+pub fn resume1() -> i64 { single(1u8) }
+pub fn resume2() -> i64 { single(2u8) }
+pub fn left() -> i64 { pair(true) }
+pub fn right() -> i64 { pair(false) }
+
+pub fn equal() -> i64 {
+    let mut r = Slot::new(0u8);
+    r.repeat();
+    r.value()
+}
+
+pub fn whole() -> i64 {
+    let mut w = Slot::new(0u8);
+    w.replace();
+    w.value()
+}
