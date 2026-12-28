@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -67,7 +68,20 @@ def server(args, original=False):
         address = line(proc)
         prefix = b"listening on: http://127.0.0.1:" if original else b"port "
         require(address.startswith(prefix), address)
-        yield int(address[len(prefix):].strip().rstrip(b"/"))
+        port = int(address[len(prefix):].strip().rstrip(b"/"))
+        if original:
+            # The C banner follows bind() but precedes listen(). Wait for the
+            # listener once, before any measured request or response.
+            deadline = time.monotonic() + TIMEOUT
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT):
+                        break
+                except ConnectionRefusedError:
+                    if proc.poll() is not None or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
+        yield port
         require(proc.poll() is None, "server stopped during comparisons")
 
 

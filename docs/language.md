@@ -1529,7 +1529,9 @@ splits and `chunk_by` run from both ends, and the ones of a fixed size have a
 `&mut [T]` groups as [Iterators](../tests/conformance/group_loops/iterator.vva),
 with the limits of [`iter_mut`](../tests/conformance/taken/); `chunks_mut` and `rchunks_mut`
 also have `rev` and `len`. `chunks_exact_mut` has `len` and `into_remainder` but no `rev`
-([cases](../tests/conformance/group_loops/sized_groups.vva)). A `for` directly over one borrows each group in place, so such
+([cases](../tests/conformance/group_loops/sized_groups.vva)). A [partly consumed group iterator](../tests/conformance/group_loops/chunk_resume.vva)
+starts a loop on the slice still held after earlier calls to `next` or `next_back`.
+A `for` directly over one borrows each group in place, so such
 [loops nest](../tests/conformance/group_loops/loops.vva). Views of a
 slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
 not available: no IR operation changes a slice view into an array view.
@@ -4074,7 +4076,11 @@ a `FusedIterator` stays, as with `fuse`.
 The inner sequence may
 [borrow the outer item](../tests/conformance/library_slice3/flat_map_borrowed.vva)
 or the closure's captures. `peekable` remembers one item, including the end, for
-`peek`, `next_if` and `next_if_eq`; from the back that item comes last. `copied` and `cloned` follow any iterator of shared
+`peek`, `next_if` and `next_if_eq`. From the back that item comes last.
+A [reverse fold](../tests/conformance/library_slice4/peek_reverse_fold.vva) with `try_rfold`
+consumes a remembered end without polling the source. A [remembered item](../tests/conformance/library_slice4/peek_reverse_stop.vva)
+stays available if the fold stops in the tail. Otherwise the fold visits it once and finishes.
+`copied` and `cloned` follow any iterator of shared
 references. `FlatMap`, `Flatten` and `Peekable` take Rust's type parameters as
 aliases, because a field cannot yet name `I::Item`.
 From the back, `flat_map` and `flatten` keep a second inner sequence, and the two

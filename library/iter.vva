@@ -62,6 +62,11 @@ impl<I: Iterator> Iterator for &mut I {
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
+    fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(
+        &mut self, initial: B, function: &mut F,
+    ) -> R {
+        (**self).__valvalia_try_rfold(initial, function)
+    }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { (**self).__valvalia_advance_back(count) }
     fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth_back(index) }
 }
@@ -1654,6 +1659,18 @@ impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
 /// Both ends share the same remaining sequence; consumed positions never repeat.
 pub trait DoubleEndedIterator: Iterator {
     fn next_back(&mut self) -> Option<<Self as Iterator>::Item>;
+    fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, <Self as Iterator>::Item) -> R>(
+        &mut self, initial: B, function: &mut F,
+    ) -> R {
+        let mut accumulator = initial;
+        while let Some(value) = self.next_back() {
+            match function(accumulator, value).branch() {
+                Result::Ok(next) => accumulator = next,
+                Result::Err(stopped) => return stopped,
+            }
+        }
+        R::from_output(accumulator)
+    }
     /// `__valvalia_advance` from the back. The iterators that own their items in a
     /// row, as Rust's of a Vec, drop the skipped ones from the front to the back.
     fn __valvalia_advance_back(&mut self, count: usize) -> usize {
@@ -1712,14 +1729,7 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
     }
     fn try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R {
         let mut function = function;
-        let mut accumulator = initial;
-        while let Some(value) = self.next_back() {
-            match function(accumulator, value).branch() {
-                Result::Ok(next) => accumulator = next,
-                Result::Err(stopped) => return stopped,
-            }
-        }
-        R::from_output(accumulator)
+        self.__valvalia_try_rfold(initial, &mut function)
     }
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item> {
         let mut predicate = predicate;
@@ -1957,6 +1967,25 @@ impl<I: ExactSizeIterator, J: ExactSizeIterator> ExactSizeIterator for Zip<I, J>
 }
 // The item already looked at is the last one that the back can reach.
 impl<T, I: DoubleEndedIterator + Iterator<Item = T>> DoubleEndedIterator for PeekableState<I, T> {
+    fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, T) -> R>(
+        &mut self, initial: B, function: &mut F,
+    ) -> R {
+        // The fold consumes a remembered end. A remembered item stays
+        // until the tail finishes, even when the callback stops early.
+        if let Some(None) = &self.peeked {
+            self.peeked = None;
+            return R::from_output(initial);
+        }
+        let rest = self.iterator.__valvalia_try_rfold(initial, &mut *function);
+        let state = match rest.branch() {
+            Result::Ok(state) => state,
+            Result::Err(stopped) => return stopped,
+        };
+        match self.peeked.take() {
+            Some(Some(value)) => function(state, value),
+            _ => R::from_output(state),
+        }
+    }
     fn next_back(&mut self) -> Option<T> {
         if let Some(None) = &self.peeked { return None; }
         if let Some(value) = self.iterator.next_back() { return Some(value); }

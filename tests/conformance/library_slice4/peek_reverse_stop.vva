@@ -1,0 +1,41 @@
+// expect: value 58403
+// witness: {}
+use std::collections::VecDeque;
+struct Source { items: VecDeque<usize>, front: usize, back: usize }
+impl Iterator for Source {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.front += 1;
+        if self.front == 2 { None } else { self.items.pop_front() }
+    }
+}
+impl DoubleEndedIterator for Source {
+    fn next_back(&mut self) -> Option<usize> {
+        self.back += 1;
+        if self.back == 2 { None } else { self.items.pop_back() }
+    }
+}
+fn source() -> Source { Source { items: VecDeque::from([1usize, 2, 3, 4, 5]), front: 0, back: 0 } }
+pub fn probe() -> usize {
+    // A stop in the tail leaves the peeked item in place.
+    let mut early = source().peekable();
+    *early.peek_mut().unwrap() = 9;
+    let stopped: Result<usize, usize> = early.try_rfold(0, |a, b| Err(a + b));
+    assert_eq!(stopped, Err(5));
+    assert_eq!(early.next(), Some(9));
+
+    // A stop on the peeked item consumes it, without caching an end.
+    let mut last = source().peekable();
+    assert_eq!(last.peek(), Some(&1));
+    let stopped: Option<usize> = last.try_rfold(0, |a, b| if b == 1 { None } else { Some(a + b) });
+    assert_eq!(stopped, None);
+    assert_eq!(last.next_back(), Some(4));
+
+    let mut values = source().peekable();
+    *values.peek_mut().unwrap() = 8;
+    let result: Option<usize> = values.try_rfold(0, |a, b| Some(a * 10 + b));
+    let a = values.next_back().unwrap_or(0);
+    let b = values.next().unwrap_or(0);
+    let c = values.next_back().unwrap_or(0);
+    result.unwrap() * 1000 + a * 100 + b * 10 + c
+}

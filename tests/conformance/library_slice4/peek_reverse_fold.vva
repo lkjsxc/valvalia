@@ -1,0 +1,35 @@
+// expect: value 7
+// witness: {}
+// A gap in the source does not mean it stays exhausted.
+struct Gap { calls: usize }
+impl Iterator for Gap {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.calls += 1;
+        if self.calls == 2 { Some(7) } else { None }
+    }
+}
+impl DoubleEndedIterator for Gap {
+    fn next_back(&mut self) -> Option<usize> { self.next() }
+}
+fn folded<I: DoubleEndedIterator<Item = usize>>(mut values: I) -> usize {
+    let result: Option<usize> = values.try_rfold(0, |a, b| Some(a + b));
+    assert_eq!(result, Some(0));
+    values.next().unwrap_or(0)
+}
+pub fn probe() -> usize {
+    // A borrowed iterator forwards the fold. A box walks with next_back.
+    let mut borrowed = Gap { calls: 0 }.peekable();
+    assert!(borrowed.peek().is_none());
+    assert_eq!(folded(&mut borrowed), 7);
+    let mut boxed = Gap { calls: 0 }.peekable();
+    assert!(boxed.peek().is_none());
+    assert_eq!(folded(Box::new(boxed)), 0);
+
+    let mut values = Gap { calls: 0 }.peekable();
+    assert!(values.peek().is_none());
+    assert!(values.next_back().is_none());
+    let answer: Option<usize> = values.try_rfold(3, |a, b| Some(a + b));
+    assert_eq!(answer, Some(3));
+    values.next().unwrap_or(0)
+}
