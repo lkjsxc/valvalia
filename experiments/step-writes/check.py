@@ -1,0 +1,168 @@
+"""Generate checked IR, run both engines, and compare independent expectations."""
+import argparse
+from collections import Counter
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+import audit
+
+HERE = Path(__file__).resolve().parent
+LIMITER = '5d8b67e690dc054541211c1f22abb4f434cd199d8d0567962e31bf3a62ad3327'
+PASS = 'accepted'
+AMBIGUOUS = 'unknown multiple roots at f27@60:9 > f2@9:26'
+# Expected first result with all entries admitted. The zero policy also
+# refuses nonzero inputs at the selected call, before looking at its writes.
+# IR, entry, return, numeric target, call, phase inputs, first result
+SLOTS = [
+    ('slots', 'clean0', 10, 24, 'f5@72:5', '00000', PASS),
+    ('slots', 'hidden0', 10, 24, 'f5@72:5', '00000', 'refused arg4 0->2 at f24@29:13 > f3@10:23'),
+    ('slots', 'clean1', 10, 24, 'f5@72:5', '00001', 'refused arg4 1->1 at f24@32:13 > f2@9:26'),
+    ('slots', 'hidden1', 10, 24, 'f5@72:5', '00001', 'refused arg4 2->1 at f24@30:13'),
+    ('slots', 'clean2', 10, 24, 'f5@72:5', '00002', 'refused arg4 2->1 at f24@32:13 > f2@9:26'),
+    ('slots', 'hidden2', 10, 24, 'f5@72:5', '00002', 'refused arg4 2->2 at f24@29:13 > f3@10:23'),
+    ('slots', 'resume0', 2, 26, 'f6@78:5', '0', PASS),
+    ('slots', 'resume1', 2, 26, 'f6@78:5', '1', PASS),
+    ('slots', 'resume2', 2, 26, 'f6@78:5', '2', PASS),
+    ('slots', 'equal', 2, 28, 'f19@103:5', '0', 'refused arg0 0->0 at f28@48:9'),
+    ('slots', 'whole', 2, 29, 'f20@109:5', '0', 'refused arg0 0->2 at f29@53:9'),
+    ('slots', 'left', 4, 27, 'f7@85:5', '00', AMBIGUOUS),
+    ('slots', 'right', 4, 27, 'f7@85:5', '00', AMBIGUOUS),
+    ('unique', 'right', 4, 27, 'f7@85:5', '00', PASS),
+    ('mixed', 'left', 4, 27, 'f7@85:5', '01', AMBIGUOUS),
+    ('mixed', 'right', 4, 27, 'f7@85:5', '01', AMBIGUOUS),
+    ('second', 'right', 4, 27, 'f7@85:5', '01', 'refused arg1 1->1 at f27@60:9 > f2@9:26'),
+    ('helper', 'clean0', 10, 24, 'f5@72:5', '00000', 'refused arg1 0->2 at f24@23:9 > f2@9:26'),
+    ('field', 'clean0', 10, 24, 'f5@72:5', '00000', 'refused arg4 0->2 at f24@27:9'),
+]
+# Call time, available before and after each store, last refill before the call.
+CLAIMS = [(0, '221', 0), (1, '110', 0), (4, '00', 0), (5, '010', 0),
+          (25, '021', 5), (35, '121', 25)]
+EXPECTED = (len(SLOTS) + 2, len(SLOTS) * 2 + len(CLAIMS) * 3)
+
+
+def same(observed, expected):
+    if observed != expected:
+        raise AssertionError(f'expected {expected!r}, got {observed!r}')
+
+
+def change(text, old, new):
+    same(text.count(old), 1)
+    return text.replace(old, new)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify(options, out, counts):
+    command = [options.compiler.resolve()]
+    if options.pace:
+        command = [sys.executable, options.pace.resolve(), *command]
+
+    def compiler(*args):
+        return subprocess.check_output([*command, *args, '--no-store'], cwd=out)
+
+    print('artifacts', out, 'compiler', digest(options.compiler))
+    for name in ('audit.py', 'check.py', 'limiter.vva', 'claims.vva'):
+        print(name, digest(HERE / name))
+    same(digest(HERE / 'limiter.vva'), LIMITER)
+    bucket = (HERE / 'limiter.vva').read_text() + (HERE / 'claims.vva').read_text()
+    over = change(bucket, '        self.available = self.cap.min',
+                  '        if now == 25 { self.available = self.cap + 1; }\n'
+                  '        self.available = self.cap.min')
+    for name, source in [('slots', (HERE / 'slots.vva').read_text()), ('bucket', bucket), ('over', over)]:
+        src = out / f'{name}.vva'
+        src.write_text(source)
+        (out / f'{name}.vvair').write_bytes(compiler('ir', src.name))
+        print(src.name, digest(src))
+    slots = (out / 'slots.vvair').read_text()
+    unique = change(slots, '@13:27 borrow 6 mut 1 deref', '@13:27 borrow 6 mut 0 deref')
+    (out / 'unique.vvair').write_text(change(unique, 'return-leaf 0 bound 0 or 1', 'return-leaf 0 bound 0'))
+    mixed = change(slots, '@84:27 int 4 0', '@84:27 int 4 1')
+    (out / 'mixed.vvair').write_text(mixed)
+    second = change(mixed, '@13:16 borrow 4 mut 0 deref', '@13:16 borrow 4 mut 1 deref')
+    (out / 'second.vvair').write_text(change(second, 'return-leaf 0 bound 0 or 1', 'return-leaf 0 bound 1'))
+    (out / 'helper.vvair').write_text(change(slots, '@9:31 int 1 1', '@9:31 int 1 2'))
+    (out / 'field.vvair').write_text(change(slots, '@27:9 assign 19 4 deref field 1',
+                                           '@27:9 assign 19 4 deref field 0'))
+    for ir in sorted(out.glob('*.vvair')):
+        same(compiler('check', ir.name, '--no-library'), b'')
+        print(ir.name, digest(ir))
+
+    def execute(name, entry, expected, target, policy):
+        ir = out / f'{name}.vvair'
+        args = [ir.name, '--entry', entry, '--no-library', '--no-opt', '--inline-limit', '0']
+        for engine in ('interpreter', 'native'):
+            same(compiler('run', *args, '--engine', engine), f'{expected}\n'.encode())
+        elf = out / f'{name}-{entry}.elf'
+        same(compiler('build', *args, '-o', elf.name), b'')
+        same(subprocess.check_output([elf]), b'')
+        print(name, entry, f'interpreter=native={expected}', 'build', digest(elf))
+        value, calls = audit.replay(ir.read_text(), entry, target, policy)
+        same(value, expected)
+        counts['entries'] += 1
+        return calls
+
+    def verdict(call, target, policy, expected):
+        observed = call.verdict(policy)
+        print(' ', policy, ' > '.join(call.path), '->', f'f{target}', call.inputs, observed)
+        same(observed, expected)
+        counts[observed.split()[0]] += 1
+
+    for name, entry, value, target, site, phases, expected in SLOTS:
+        [call] = execute(name, entry, value, target, 'all')
+        same(call.path[-1], site)
+        same(''.join(str(call.inputs[i][0]) for i in call.roots.values()), phases)
+        if target in (24, 27):
+            same(call.inputs[-1], int(entry.startswith('hidden') or entry == 'left'))
+        zero = next((f'refused entry arg{i}={x}' for i, x in enumerate(phases) if x != '0'), expected)
+        verdict(call, target, 'zero', zero)
+        verdict(call, target, 'all', expected)
+        if name == 'slots' and entry == 'clean0':
+            # Interleaved live roots, enclosing replace, field loan and join.
+            same([(arg, a, b) for _, arg, a, b in call.writes],
+                 [(i, 0, 1) for i in range(5)] + [(i, 1, 2) for i in (1, 2, 3, 4, 0)])
+        if entry.startswith('resume'):
+            same([(a, b) for _, _, a, b in call.writes], [(0, 1), (1, 2)][int(phases):])
+        if name == 'slots' and entry == 'hidden0':
+            same([(a, b) for _, i, a, b in call.writes if i == 4], [(0, 2), (2, 1), (1, 2)])
+
+    for name in ('bucket', 'over'):
+        calls = execute(name, 'main', 1005000010135, 5, 'bucket')
+        same(len(calls), len(CLAIMS))
+        offset = int(name == 'over')
+        for i, (call, (now, trace, last)) in enumerate(zip(calls, CLAIMS)):
+            same(call.path, (f'f3@{39+i+offset}:13', f'f2@{33+offset}:16'))
+            same(call.inputs, ((int(trace[0]), 2, 5, last), now))
+            bad = name == 'over' and now == 25
+            if bad:
+                trace = '0321'
+            same([(a, b) for _, _, a, b in call.writes],
+                 [(int(a), int(b)) for a, b in zip(trace, trace[1:])])
+            verdict(call, 5, 'bucket', 'refused arg0 0->3 at f5@23:24' if bad else PASS)
+            if name == 'bucket':
+                verdict(call, 5, 'change', PASS if i >= 3 else
+                        f'refused arg0 {trace[0]}->{trace[0]} at f5@23:9')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('compiler', type=Path)
+    parser.add_argument('--pace', type=Path, help='optional Python command prefix for each compiler invocation')
+    options = parser.parse_args()
+    counts = Counter()
+    status = 'failed'
+    try:
+        Path('target').mkdir(exist_ok=True)
+        out = Path(tempfile.mkdtemp(dir='target', prefix='step-writes-')).resolve()
+        verify(options, out, counts)
+        same((counts['entries'], counts.total() - counts['entries']), EXPECTED)
+        status = 'complete'
+    except Exception as exc:
+        status = f'failed {exc}'
+        raise
+    finally:
+        print('expected (entries, verdicts)', EXPECTED, 'observed', dict(counts), status)
