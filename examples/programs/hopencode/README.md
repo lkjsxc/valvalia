@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 8
-python3 -B examples/programs/hopencode/check.py native --through 8
+python3 -B examples/programs/hopencode/check.py interpreter --through 9
+python3 -B examples/programs/hopencode/check.py native --through 9
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -56,3 +56,7 @@ programs that never inspect those addresses.
 Run `python3 -B examples/programs/hopencode/mutation.py interpreter` and repeat with
 `native`. A scratch copy stops after one round. The jump at byte 126 lands at
 2 instead of 261. Only RAX changes, from 2 to 1.
+
+`roundtrip PROGRAM` assembles, disassembles, reassembles and compares every byte.
+Use instruction-only input without embedded data. The check generates 5000
+instructions and compares the full hex result against Python.

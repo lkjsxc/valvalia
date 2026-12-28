@@ -1,0 +1,51 @@
+// Straight-line input does not need an instruction vector or offset rounds.
+// A symbolic target transfers control to the general linker.
+use crate::assemble::{Image, Problem, issue};
+use crate::table::Row;
+use std::collections::HashMap;
+
+pub struct Statements<'a> {
+    source: &'a str,
+    start: usize,
+}
+
+pub fn statements(source: &str) -> Statements<'_> {
+    Statements { source, start: 0 }
+}
+
+impl<'a> Iterator for Statements<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        let raw = self.source.as_bytes();
+        let start = self.start;
+        if start >= raw.len() { return None; }
+        let mut end = start;
+        while end < raw.len() && raw[end] != b'|' { end += 1; }
+        self.start = end + 1;
+        Some(&self.source[start..end])
+    }
+}
+
+pub fn stream(rows: &[Row], source: &str) -> Result<Option<Image>, Problem> {
+    let mut bytes = Vec::new();
+    let mut seen: HashMap<&str, (usize, usize)> = HashMap::new();
+    let mut number = 0;
+    for text in statements(source) {
+        number += 1;
+        if text.is_empty() { continue; }
+        if text.ends_with(':') { return Ok(None); }
+        if let Some(&(begin, end)) = seen.get(text) {
+            for pos in begin..end {
+                let b = bytes[pos];
+                bytes.push(b);
+            }
+        } else {
+            let line = crate::assemble::instruction(rows, text, number).map_err(|e| issue(number, e))?;
+            if !line.target.is_empty() { return Ok(None); }
+            let begin = bytes.len();
+            bytes.extend_from_slice(&line.bytes);
+            seen.insert(text, (begin, bytes.len()));
+        }
+    }
+    Ok(Some(Image { rounds: 1, bytes }))
+}

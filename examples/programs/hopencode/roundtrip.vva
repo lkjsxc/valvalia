@@ -1,0 +1,23 @@
+use crate::types::*;
+use crate::table::Row;
+
+fn assemble(rows: &[Row], source: &str) -> Result<Vec<u8>, Error> {
+    match crate::assemble::assemble(rows, source) {
+        Ok(image) => Ok(image.bytes),
+        Err(p) => Err(p.source),
+    }
+}
+
+pub fn verify(rows: &[Row], source: &str) -> Result<String, Error> {
+    let first = assemble(rows, source)?;
+    let hex = crate::pack::hex(&first);
+    let text = crate::display::disassemble(rows, &hex)?;
+    let second = assemble(rows, &text)?;
+    for i in 0..first.len() {
+        if i >= second.len() || first[i] != second[i] {
+            return Err(fault(i + 1, "roundtrip"));
+        }
+    }
+    if first.len() != second.len() { return Err(fault(first.len() + 1, "roundtrip")); }
+    Ok(hex)
+}

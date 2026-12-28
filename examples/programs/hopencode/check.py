@@ -168,7 +168,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), default=8)
+    parser.add_argument("--through", type=int, choices=range(1, 10), default=9)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -186,6 +186,10 @@ def main():
         case("asm mov dword [rip+dest], 42|dest:|.long -1", "1 c705000000002a000000ffffffff")
     if args.through >= 7: diagnostics()
     if args.through >= 8: execution()
+    if args.through >= 9:
+        corpus = list(instructions())
+        sample = [corpus[(i * 113 + 37) % len(corpus)] for i in range(5000)]
+        case("roundtrip " + "|".join(x for x, _ in sample), "".join(y for _, y in sample))
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:

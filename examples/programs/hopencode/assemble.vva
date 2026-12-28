@@ -26,7 +26,7 @@ pub struct Problem {
 
 pub fn issue(line: usize, source: Error) -> Problem { Problem { line, source } }
 
-fn instruction<'a>(rows: &[Row], text: &'a str, number: usize) -> Result<Line<'a>, Error> {
+pub fn instruction<'a>(rows: &[Row], text: &'a str, number: usize) -> Result<Line<'a>, Error> {
     if text.starts_with('.') {
         let bytes = crate::data::directive(text)?;
         return Ok(Line { text, number, offset: 0, bytes, target: "", near: false, rip: false, col: 1 });
@@ -150,6 +150,7 @@ pub fn link(rows: &[Row], unit: &mut Unit<'_>) -> Result<Image, Problem> {
 }
 
 pub fn assemble(rows: &[Row], text: &str) -> Result<Image, Problem> {
+    if let Some(image) = crate::flat::stream(rows, text)? { return Ok(image); }
     let mut unit = parse(rows, text)?;
     link(rows, &mut unit)
 }
