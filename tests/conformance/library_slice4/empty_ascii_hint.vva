@@ -1,0 +1,15 @@
+// expect: value 0
+// witness: {}
+pub fn probe() -> usize {
+    let mut front = "".split_ascii_whitespace();
+    if front.size_hint() != (0, Some(1)) { return 1; }
+    let mut back = front.clone();
+    if front.next().is_some() || front.size_hint() != (0, Some(0)) { return 2; }
+    if back.next_back().is_some() || back.size_hint() != (0, Some(0)) { return 3; }
+    if front.next_back().is_some() || front.size_hint() != (0, Some(0)) { return 4; }
+    if back.next().is_some() || back.size_hint() != (0, Some(0)) { return 5; }
+    let mut words = "a b".split_ascii_whitespace();
+    if words.next_back() != Some("b") || words.size_hint() != (0, Some(2)) { return 6; }
+    if words.next() != Some("a") || words.size_hint() != (0, Some(0)) { return 7; }
+    0
+}

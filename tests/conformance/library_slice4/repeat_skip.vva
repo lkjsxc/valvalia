@@ -1,0 +1,27 @@
+// expect: value 0
+// witness: {}
+use std::cell::Cell;
+use std::iter::repeat;
+
+struct Label<'a> { serial: usize, copies: &'a Cell<usize> }
+impl<'a> Clone for Label<'a> {
+    fn clone(&self) -> Self {
+        let serial = self.copies.get() + 1;
+        self.copies.set(serial);
+        Label { serial, copies: self.copies }
+    }
+}
+
+pub fn probe() -> usize {
+    let copies = Cell::new(0usize);
+    let mut labels = repeat(Label { serial: 0, copies: &copies });
+    if labels.nth(4).unwrap().serial != 1 { return 1; }
+    if labels.by_ref().take(5).count() != 5 || copies.get() != 1 { return 2; }
+    if labels.by_ref().skip(2).nth(3).unwrap().serial != 2 { return 3; }
+    if labels.by_ref().take(3).nth(4).is_some() || copies.get() != 3 { return 4; }
+    // A map executes for each item it skips.
+    if labels.by_ref().map(|x| x).nth(2).unwrap().serial != 6 { return 5; }
+    if labels.nth(usize::MAX).unwrap().serial != 7 { return 6; }
+    if labels.take(usize::MAX).count() != usize::MAX || copies.get() != 7 { return 7; }
+    0
+}

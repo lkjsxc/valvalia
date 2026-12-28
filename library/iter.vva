@@ -16,9 +16,9 @@ pub trait Iterator {
     // Rust zips two indexed sources over the common prefix. An exact
     // size hint alone does not opt in: even an empty iterator can run code.
     fn __valvalia_indexed() -> bool { false }
-    /// Drops the next `count` items, or all when fewer remain, and returns how
-    /// many there were. An iterator that knows its position overrides it; the
-    /// visible effects are those of calling `next` that often.
+    /// Skip up to `count` items and return how many were skipped. By default
+    /// each item is produced and dropped. A source such as `repeat` can skip
+    /// positions without constructing the values.
     fn __valvalia_advance(&mut self, count: usize) -> usize {
         let mut passed = 0usize;
         while passed < count {
@@ -34,7 +34,15 @@ pub trait Iterator {
         if self.__valvalia_advance(index) < index { return None; }
         self.next()
     }
-    fn __valvalia_count(&mut self) -> usize { self.__valvalia_advance(usize::MAX) }
+    fn __valvalia_count(&mut self) -> usize {
+        // A full advance need not reach the end, for example on repeat.
+        let mut total = 0usize;
+        loop {
+            let passed = self.__valvalia_advance(usize::MAX);
+            total += passed;
+            if passed < usize::MAX { return total; }
+        }
+    }
     /// The last remaining item. The iterator is not used afterwards.
     fn __valvalia_last(&mut self) -> Option<Self::Item> {
         let mut last = self.next()?;
@@ -1308,6 +1316,8 @@ impl<T: Clone> Iterator for Repeat<T> {
     fn next(&mut self) -> Option<T> {
         Some(self.value.clone())
     }
+    // Every position holds the same value. Only the selected item is cloned.
+    fn __valvalia_advance(&mut self, count: usize) -> usize { count }
     fn size_hint(&self) -> (usize, Option<usize>) { (usize::MAX, None) }
 }
 
@@ -1342,7 +1352,7 @@ impl<I: ExactSizeIterator, F: FnMut(&I::Item)> ExactSizeIterator for Inspect<I, 
     fn len(&self) -> usize { self.iterator.len() }
 }
 
-/// Consume every item in order, dropping each before requesting the next.
+/// Consume the iterator and return the number of items.
 pub fn count<I: Iterator>(mut iterator: I) -> usize {
     iterator.__valvalia_count()
 }

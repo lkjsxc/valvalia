@@ -856,6 +856,7 @@ pub struct SplitAsciiWhitespace<'a> {
     value: &'a str,
     start: usize,
     end: usize,
+    finished: bool,
 }
 impl<'a> crate::iter::FusedIterator for SplitAsciiWhitespace<'a> {}
 impl<'a> Iterator for SplitAsciiWhitespace<'a> {
@@ -874,10 +875,12 @@ impl<'a> Iterator for SplitAsciiWhitespace<'a> {
         }
         self.start = stop;
         // An ASCII separator is always a UTF-8 character boundary.
-        if start == stop { Option::None }
+        if start == stop { self.finished = true; Option::None }
         else { Option::Some(&value[start..stop]) }
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
+        // On empty input the cursors do not move when the first poll returns None.
+        if self.finished { return (0, Option::Some(0)); }
         // Every separator can end a word. One was consumed at each end that moved.
         let left = self.end - self.start;
         let ends = if self.start > 0 { 1usize } else { 0 } + if self.end < self.value.len() { 1usize } else { 0 };
@@ -898,7 +901,7 @@ impl<'a> DoubleEndedIterator for SplitAsciiWhitespace<'a> {
             first -= 1;
         }
         self.end = first;
-        if first == end { Option::None }
+        if first == end { self.finished = true; Option::None }
         else { Option::Some(&value[first..end]) }
     }
 }
@@ -908,7 +911,7 @@ pub trait SplitAsciiWhitespaceSource {
 }
 impl SplitAsciiWhitespaceSource for str {
     fn split_ascii_whitespace<'a>(&'a self) -> SplitAsciiWhitespace<'a> {
-        SplitAsciiWhitespace { value: self, start: 0, end: self.len() }
+        SplitAsciiWhitespace { value: self, start: 0, end: self.len(), finished: false }
     }
 }
 

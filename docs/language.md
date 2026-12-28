@@ -4280,13 +4280,19 @@ itself; [one that is](../tests/conformance/library_slice4/reference_conversion_o
 `skip_while`, `map_while`, `step_by`, `nth`, `last`, `reduce`, `partition`,
 `rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
 traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
+On `repeat(value)`, [skipping](../tests/conformance/library_slice4/repeat_skip.vva)
+to the item at index `n` clones only the selected value. An intervening
+`map` still runs on each skipped item.
 
 The shared iterator of a slice, an array or a Vec gives [what is left](../tests/conformance/library_slice6/iter_as_slice.vva)
 with `as_slice`. An owning iterator does not store its items as one slice and has no such method.
 
 `Iterator::size_hint` is a provided method that returns `(0, None)`. Library
 iterators and adapters give Rust's bounds, and a program's own `size_hint` passes
-through adapters. `flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
+through adapters. On [empty text](../tests/conformance/library_slice4/empty_ascii_hint.vva),
+`split_ascii_whitespace` starts with an upper bound of one. The first call to
+`next` or `next_back` returns `None` and lowers the bound to zero.
+`flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
 the fixed size of arrays and that an Option, a Result or `once` gives at most one item.
 The set operations do not narrow by how the two sets overlap. `fuse` ends for good at the
 first `None` and drops its source there. A source that is a `FusedIterator` promises this itself, so `fuse`
