@@ -8,6 +8,7 @@ import tempfile
 import time
 
 import fixtures
+import speed
 
 HERE = Path(__file__).resolve().parent
 COMPILER = os.environ['VALVALIA_COMPILER']
@@ -28,12 +29,15 @@ def compare(name, want, got):
 def check(options, work):
     model = work / 'model'
     run(['rustc', '-Awarnings', '--edition=2021', HERE / 'model.rs', '-o', model])
+    command = [COMPILER, 'run', HERE / 'main.vva', '--engine', options.engine,
+               '--grant', 'input', '--grant', 'out']
+    if options.speed_only:
+        speed.measure(command, model, work, run, compare)
+        return
     cases = list(fixtures.cases(options.through))
     script = b''.join(data for _, data in cases)
     expected = work / 'expected'
     expected.write_bytes(run([model], script))
-    command = [COMPILER, 'run', HERE / 'main.vva', '--engine', options.engine,
-               '--grant', 'input', '--grant', 'out']
     start = time.monotonic()
     actual = run(command, script)
     elapsed = time.monotonic() - start
@@ -42,6 +46,8 @@ def check(options, work):
         recovery(command, model, work)
     if options.through >= 10:
         rewrite(command, model, work)
+    if options.through >= 11:
+        speed.measure(command, model, work, run, compare)
     if options.mutation:
         mutation(command, model, work)
     print(f'{options.engine} through {options.through}, {len(cases)} cases, '
@@ -171,8 +177,9 @@ def mutation(command, model, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
     parser.add_argument('--mutation', action='store_true')
+    parser.add_argument('--speed-only', action='store_true')
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='target') as directory:

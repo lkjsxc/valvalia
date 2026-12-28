@@ -26,7 +26,7 @@ pub enum Access {
 
 pub struct Command {
     pub name: Vec<u8>,
-    pub access: Access,
+    next: usize,
     minimum: usize,
     pairs: bool,
     handler: Box<dyn Fn(&mut Store, &[&[u8]], &mut Vec<u8>) -> Result<(), Problem>>,
@@ -48,24 +48,36 @@ impl Command {
 
 pub struct Table {
     commands: Vec<Command>,
+    // One-based links leave zero available for an empty bucket.
+    heads: [usize; 512],
+}
+
+// Initial and length usually discriminate a command without hashing the
+// entire token. Always compare the full bytes, including for non-ASCII input.
+fn bucket(name: &[u8]) -> usize {
+    if name.is_empty() { return 0; }
+    ((name[0] as usize & 31) << 4) | (name.len() & 15)
 }
 
 impl Table {
     fn register(&mut self, name: &[u8], minimum: usize, access: Access, route: Route) {
         let pairs = name == b"ZADD";
+        let slot = bucket(name);
+        let next = self.heads[slot];
         self.commands.push(Command {
             name: name.to_vec(),
             minimum,
             pairs,
-            access,
+            next,
             handler: Box::new(move |db, args, out| {
                 invoke(route, access, db, args, out)
             }),
         });
+        self.heads[slot] = self.commands.len();
     }
 
     pub fn new() -> Self {
-        let mut t = Self { commands: Vec::new() };
+        let mut t = Self { commands: Vec::new(), heads: [0usize; 512] };
         t.register(b"GET", 2, Access::Read, Route::Text);
         t.register(b"SET", 3, Access::Write, Route::Text);
         t.register(b"APPEND", 3, Access::Write, Route::Text);
@@ -99,13 +111,16 @@ impl Table {
     }
 
     pub fn lookup(&self, args: &[&[u8]]) -> Result<&Command, Problem> {
-        for command in &self.commands {
+        let mut link = self.heads[bucket(args[0])];
+        while link != 0 {
+            let command = &self.commands[link - 1];
             if command.name == args[0] {
                 if !command.accepts(args.len()) {
                     return Err(Problem::Arity);
                 }
                 return Ok(command);
             }
+            link = command.next;
         }
         Err(Problem::Unknown)
     }

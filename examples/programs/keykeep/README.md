@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 11
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -35,7 +35,7 @@ are limited to 1 MiB each. Integers are signed 64-bit decimal without a plus.
 The script and the reply to each packet must fit in memory. An incomplete
 frame is retained and reparsed on the next packet.
 
-Channels 1 through 10 share a store. Commands are uppercase. SET key bytes
+Channels 1 through 11 share a store. Commands are uppercase. SET key bytes
 replaces the value. GET key returns a bulk string or null. APPEND key bytes
 returns the new byte count. INCR and DECR take a key, INCRBY and DECRBY
 also take an amount. Missing counters start at zero. Failed parsing and
@@ -139,3 +139,57 @@ jump. The snapshot records vacant slots as TTL reads to retain sweep order.
 The internal `@REMOVED tick mode key` form restores pending trace entries.
 Live connections keep their partial input, watches and queues across the
 rename. Restart always drops these connection-local details.
+
+## Timed replay
+
+```sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 11 --speed-only
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 11 --speed-only
+```
+
+The timed entry adds `--grant clock --grant err` to the ordinary input and
+output grants. A monotonic sample spans each packet from the call to
+`Server.feed` through the reply write. The total excludes compilation,
+initial stdin loading and printing the time samples to stderr. The harness
+also prints the whole invocation's elapsed time, including these costs.
+`KEYKEEP_SPEED_TIMEOUT` selects a per-engine deadline in seconds, default
+10,800. No durable log runs in this measurement.
+
+Each of 25 rounds sends 1,000 commands from each of eight clients. The groups
+are inline SET/GET, INCR/DECR, EXPIRE/TTL, LPUSH/RPOP, HINCRBY/HGET,
+ZADD/ZRANK, binary SET/GET and MULTI/INCR/GET/EXEC. The commands use a
+small hot set, with one sorted member and one hash field. This measures
+dispatcher, parsing and reply costs at steady state. The separate 5,000-member
+fixture checks ordering at a larger scale. The harness verifies every reply
+against the same Rust model used by the regular checks.
+
+The command table groups names by their first byte and length and follows
+collision links, checking all name bytes. The store indexes stable slots by
+key and remembers the last accessed slot. The ordered index remembers the
+last written member. Both hints check the complete key before reuse.
+
+A small lookup test isolates candidate count. It times 1,000 hits on the
+last of 24 commands, then 1,000 hits in a single-candidate slice. It excludes
+bucket selection and prints elapsed nanoseconds for each loop and a checksum
+of 46,000. To run it on either engine, replace `interpreter` as needed.
+
+```sh
+"$VALVALIA_COMPILER" run examples/programs/keykeep/fixtures/scan.vva \
+  --engine interpreter --grant clock --grant out
+```
+
+One sequential run on the shared Linux x86-64 devmain host with compiler
+679b0d410 measured the following packet totals. The baseline used the same
+timing entry with the previous implementation at d8ab5e9a3. All four runs
+matched the same 1,315,574 bytes from Rust.
+
+| Engine | Before | After | Slowest group after changes |
+| --- | ---: | ---: | --- |
+| Interpreter | 1298.919242 s | 738.260396 s | Hashes, 117.568529 s |
+| Native | 0.146819 s | 0.055322 s | Binary SET/GET, 0.009399 s |
+
+The interpreter/native ratio rose from 8,847 to 13,345 because native time
+fell further proportionally. The changes also include single-pass inline
+tokenization, reusing formatted counter digits, and preserving the existing
+name allocation when a field changes. These are single runs at varying host
+load. They measure the combined effect of the changes on this mix.

@@ -1,0 +1,39 @@
+mod journal;
+mod replay;
+mod memory;
+mod transaction;
+mod commands;
+mod ordered;
+mod sorted;
+mod hashes;
+mod lists;
+mod ranks;
+mod expiry;
+mod supplied;
+mod timebase;
+mod errors;
+mod store;
+mod strings;
+mod number;
+mod wire;
+mod reply;
+mod connection;
+
+// Same replay path as main. Only this entry takes clock and stderr grants.
+// Take one sample per packet to keep host calls out of the command loop.
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock, mut err: Stderr) {
+    let bytes = input.read_to_end().unwrap();
+    let mut script = replay::Script { bytes: &bytes, at: 0 };
+    let mut server = replay::Server::new();
+    let mut log = memory::Buffer { bytes: Vec::new() };
+    let mut times = Vec::new();
+    while let Some(packet) = script.next() {
+        let start = clock.nanoseconds().unwrap();
+        server.feed(packet, &mut log, &mut out).unwrap();
+        let stop = clock.nanoseconds().unwrap();
+        times.push(stop - start);
+    }
+    for nanos in times {
+        err.write(format!("{nanos}\n").as_bytes());
+    }
+}

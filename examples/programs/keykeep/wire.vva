@@ -33,16 +33,20 @@ impl<'a> Reader<'a> {
 
     fn line(&mut self) -> Result<&'a [u8], Fault> {
         let start = self.at;
-        loop {
-            let ch = self.byte()?;
+        let mut end = start;
+        while end < self.bytes.len() {
+            let ch = self.bytes[end];
             if ch == b'\n' {
-                return Err(Fault::Invalid(self.at - 1));
+                return Err(Fault::Invalid(end));
             }
             if ch == b'\r' {
+                self.at = end + 1;
                 self.expect(b'\n')?;
-                return Ok(&self.bytes[start..self.at - 2]);
+                return Ok(&self.bytes[start..end]);
             }
+            end += 1;
         }
+        Err(Fault::Short)
     }
 
     fn size(&mut self, limit: usize) -> Result<Option<usize>, Fault> {
@@ -115,45 +119,68 @@ pub fn scan(bytes: &[u8]) -> Result<usize, Fault> {
     Ok(reader.at)
 }
 
+// Locate word boundaries and the line terminator in one pass. Retain the
+// first overlong word offset until CRLF so malformed framing takes priority.
+fn inline_request(bytes: &[u8]) -> Result<Frame<'_>, Fault> {
+    let mut args = Vec::with_capacity(4);
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut oversized = None;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch == b'\n' {
+            return Err(Fault::Invalid(i));
+        }
+        if ch == b' ' || ch == b'\r' {
+            if i > start {
+                if i - start > 1048576 && oversized.is_none() {
+                    oversized = Some(start + 1048576);
+                }
+                if args.len() <= 1024 {
+                    args.push(&bytes[start..i]);
+                }
+            }
+            start = i + 1;
+            if ch == b'\r' {
+                if start == bytes.len() {
+                    return Err(Fault::Short);
+                }
+                if bytes[start] != b'\n' {
+                    return Err(Fault::Invalid(start));
+                }
+                if let Some(at) = oversized {
+                    return Err(Fault::Invalid(at));
+                }
+                if args.is_empty() || args.len() > 1024 {
+                    return Err(Fault::Invalid(0));
+                }
+                return Ok(Frame { args, end: start + 1 });
+            }
+        }
+        i += 1;
+    }
+    Err(Fault::Short)
+}
+
 pub fn request(bytes: &[u8]) -> Result<Frame<'_>, Fault> {
-    let mut reader = Reader { bytes, at: 0 };
-    let mut args = Vec::new();
     if bytes.is_empty() {
         return Err(Fault::Short);
     }
-    if bytes[0] == b'*' {
-        reader.at = 1;
-        let n = reader.size(1024)?.unwrap_or(0);
-        if n == 0 {
-            return Err(Fault::Invalid(1));
-        }
-        for _ in 0..n {
-            reader.expect(b'$')?;
-            let start = reader.at;
-            match reader.bulk()? {
-                Some(arg) => args.push(arg),
-                None => return Err(Fault::Invalid(start)),
-            }
-        }
-    } else {
-        let line = reader.line()?;
-        let mut i = 0usize;
-        while i < line.len() {
-            if line[i] == b' ' {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < line.len() && line[i] != b' ' {
-                i += 1;
-            }
-            if i - start > 1048576 {
-                return Err(Fault::Invalid(start + 1048576));
-            }
-            args.push(&line[start..i]);
-        }
-        if args.is_empty() || args.len() > 1024 {
-            return Err(Fault::Invalid(0));
+    if bytes[0] != b'*' {
+        return inline_request(bytes);
+    }
+    let mut reader = Reader { bytes, at: 1 };
+    let n = reader.size(1024)?.unwrap_or(0);
+    if n == 0 {
+        return Err(Fault::Invalid(1));
+    }
+    let mut args = Vec::with_capacity(n);
+    for _ in 0..n {
+        reader.expect(b'$')?;
+        let start = reader.at;
+        match reader.bulk()? {
+            Some(arg) => args.push(arg),
+            None => return Err(Fault::Invalid(start)),
         }
     }
     Ok(Frame { args, end: reader.at })

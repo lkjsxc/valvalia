@@ -97,6 +97,18 @@ def cases(through):
         yield 'dispatch', errors()
     if through >= 8:
         yield 'sessions', transactions()
+    if through >= 11:
+        yield 'lookup', commands(
+            ('HINCRBY', 'hot', 'items', 8), ('HGETALL', 'hot'), ('HGETALX', 'hot'),
+            ('HINCRBY', 'hot', 'items', 1), ('HGETALL', 'hot'),
+            ('ZADD', 'scores', 2, 'x', 2, 'y'), ('ZSCORE', 'scores', 'x'),
+            ('ZADD', 'scores', -1, 'y'), ('ZRANK', 'scores', 'y'),
+            ('ZADD', 'scores', 1, 'x'), ('ZRANGE', 'scores', 0, -1),
+            ('ZADD', 'scores', 1, 'x'), ('DEL', 'scores'), ('GET', 'scores'),
+            ('SET', 'hot', 0), ('GET', 'scores'), ('GET', 'hot'), ('GET', 'HOT'))
+        yield 'inline', b''.join(packet(9, data) + packet(9) for data in (
+            b'\r\n', b'only\n', b'two\rx', b'  word   \r\n', b'x ' * 1024 + b'\r\n',
+            b'x ' * 1025 + b'\r\n'))
 
 
 def errors():

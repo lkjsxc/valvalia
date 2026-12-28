@@ -12,6 +12,7 @@ pub struct Ordered {
     pub members: Vec<Member>,
     handles: HashMap<Vec<u8>, usize>,
     order: Vec<usize>,
+    recent: usize,
 }
 
 impl Ordered {
@@ -20,6 +21,7 @@ impl Ordered {
             members: Vec::new(),
             handles: HashMap::new(),
             order: Vec::new(),
+            recent: 0,
         }
     }
 
@@ -50,6 +52,9 @@ impl Ordered {
     }
 
     pub fn handle(&self, name: &[u8]) -> Option<usize> {
+        if self.recent < self.members.len() && self.members[self.recent].name == name {
+            return Some(self.recent);
+        }
         self.handles.get(name).copied()
     }
 
@@ -61,6 +66,7 @@ impl Ordered {
     pub fn add(&mut self, name: &[u8], score: i64) -> bool {
         let existing = self.handle(name);
         let handle = if let Some(index) = existing {
+            self.recent = index;
             if self.members[index].score == score {
                 return false;
             }
@@ -70,6 +76,7 @@ impl Ordered {
             index
         } else {
             let next = self.members.len();
+            self.recent = next;
             self.handles.insert(name.to_vec(), next);
             self.members.push(Member { name: name.to_vec(), score });
             next

@@ -26,14 +26,13 @@ fn index(items: &[Field], name: &[u8]) -> Option<usize> {
 }
 
 fn assign(entry: &mut Entry, name: &[u8], at: Option<usize>, value: Vec<u8>) {
-    let field = Field { name: name.to_vec(), value };
     if let Value::Hash(items) = &mut entry.value {
         match at {
-            Some(i) => items[i] = field,
-            None => items.push(field),
+            Some(i) => items[i].value = value,
+            None => items.push(Field { name: name.to_vec(), value }),
         }
     } else {
-        entry.value = Value::Hash(vec![field]);
+        entry.value = Value::Hash(vec![Field { name: name.to_vec(), value }]);
     }
     entry.changed();
 }
@@ -84,8 +83,9 @@ pub fn run(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), P
             None => 0i64,
         };
         let next = old.checked_add(amount).ok_or(Problem::Overflow)?;
-        assign(entry, name, at, next.to_string().as_bytes().to_vec());
-        reply::integer(out, next);
+        let digits = next.to_string();
+        reply::decimal(out, digits.as_bytes());
+        assign(entry, name, at, digits.as_bytes().to_vec());
     }
     Ok(())
 }

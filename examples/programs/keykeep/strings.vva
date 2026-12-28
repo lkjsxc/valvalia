@@ -51,8 +51,9 @@ pub fn run(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), P
     } else {
         old.checked_add(amount)
     }.ok_or(Problem::Overflow)?;
-    entry.value = Value::Text(next.to_string().as_bytes().to_vec());
+    let digits = next.to_string();
+    entry.value = Value::Text(digits.as_bytes().to_vec());
     entry.changed();
-    reply::integer(out, next);
+    reply::decimal(out, digits.as_bytes());
     Ok(())
 }
