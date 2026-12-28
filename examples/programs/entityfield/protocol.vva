@@ -1,0 +1,92 @@
+use crate::numbers::{Cursor, Fault, reason};
+
+pub const QUEUE_LIMIT: usize = 4096;
+pub const CLOCK_LIMIT: usize = 1000000000;
+
+pub enum Problem {
+    Unknown,
+    Integer,
+    Format(Fault),
+    Duplicate,
+    Orphan,
+    FreeList,
+    Capacity,
+    Version,
+    Time,
+}
+
+impl From<Fault> for Problem {
+    fn from(value: Fault) -> Problem {
+        Problem::Format(value)
+    }
+}
+
+pub fn explain(error: Problem) -> &'static str {
+    match error {
+        Problem::Unknown => "command",
+        Problem::Integer => "integer",
+        Problem::Format(fault) => reason(fault),
+        Problem::Duplicate => "duplicate",
+        Problem::Orphan => "orphan",
+        Problem::FreeList => "free",
+        Problem::Capacity => "queue",
+        Problem::Version => "version",
+        Problem::Time => "clock",
+    }
+}
+
+pub fn arguments(text: &str) -> Result<Vec<i32>, Problem> {
+    let mut values = Vec::new();
+    for word in text.split_whitespace().skip(1) {
+        let value = word.parse::<i32>().map_err(|_| Problem::Integer)?;
+        values.push(value);
+    }
+    Ok(values)
+}
+
+pub fn validate(op: &str, values: &[i32]) -> Result<(), Problem> {
+    let mut c = Cursor::new(values);
+    match op {
+        "reset" | "new" | "state" | "audit" | "join" | "move" |
+        "pairs" | "collide" | "tick" | "save" => {}
+        "has" | "del" | "inspect" | "remove" | "unvel" | "unpos" => {
+            c.handle()?;
+        }
+        "spawn" => {
+            c.particle()?;
+        }
+        "p" => {
+            c.handle()?;
+            c.coordinate()?;
+            c.coordinate()?;
+        }
+        "v" => {
+            c.handle()?;
+            c.speed()?;
+            c.speed()?;
+        }
+        "mass" => {
+            c.handle()?;
+            c.positive()?;
+        }
+        "filter" => {
+            c.positive()?;
+            c.positive()?;
+        }
+        "damage" | "heal" => {
+            c.handle()?;
+            c.positive()?;
+            c.delay()?;
+        }
+        "plan" => {
+            for _ in 0..values.len() / 2 {
+                c.between(0, 4)?;
+                c.between(0, 4)?;
+            }
+        }
+        "load" => return Ok(()),
+        _ => return Err(Problem::Unknown),
+    }
+    c.finish()?;
+    Ok(())
+}

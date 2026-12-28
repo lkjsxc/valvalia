@@ -1,0 +1,97 @@
+// A cursor for the numeric part of a command or image. All counts are
+// checked before allocation. Values are decoded in the same units as
+// the ordinary commands.
+pub enum Fault {
+    Short,
+    Extra,
+    Range,
+    Count,
+}
+
+pub struct Cursor<'a> {
+    words: &'a [i32],
+    next: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub fn new(words: &'a [i32]) -> Cursor<'a> {
+        Cursor { words, next: 0 }
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if self.next != self.words.len() {
+            return Err(Fault::Extra);
+        }
+        Ok(())
+    }
+
+    pub fn number(&mut self) -> Result<i32, Fault> {
+        if self.next == self.words.len() {
+            return Err(Fault::Short);
+        }
+        let value = self.words[self.next];
+        self.next += 1;
+        Ok(value)
+    }
+
+    pub fn between(&mut self, min: i32, max: i32) -> Result<i32, Fault> {
+        let value = self.number()?;
+        if value < min || value > max {
+            return Err(Fault::Range);
+        }
+        Ok(value)
+    }
+
+    pub fn count(&mut self, max: usize) -> Result<usize, Fault> {
+        let count = self.number()?;
+        if count < 0 || count as usize > max {
+            return Err(Fault::Count);
+        }
+        Ok(count as usize)
+    }
+
+    pub fn handle(&mut self) -> Result<usize, Fault> {
+        Ok(self.between(0, 767)? as usize)
+    }
+
+    pub fn coordinate(&mut self) -> Result<i32, Fault> {
+        self.between(-100, 100)
+    }
+
+    pub fn speed(&mut self) -> Result<i32, Fault> {
+        self.between(-10000, 10000)
+    }
+
+    pub fn positive(&mut self) -> Result<i32, Fault> {
+        self.between(1, 1000)
+    }
+
+    pub fn duration(&mut self) -> Result<i32, Fault> {
+        self.between(1, 1000000)
+    }
+
+    pub fn delay(&mut self) -> Result<i32, Fault> {
+        self.between(0, 1000000)
+    }
+
+    pub fn particle(&mut self) -> Result<[i32; 7], Fault> {
+        Ok([
+            self.coordinate()?,
+            self.coordinate()?,
+            self.speed()?,
+            self.speed()?,
+            self.positive()?,
+            self.positive()?,
+            self.duration()?,
+        ])
+    }
+}
+
+pub fn reason(fault: Fault) -> &'static str {
+    match fault {
+        Fault::Short => "short",
+        Fault::Extra => "extra",
+        Fault::Range => "range",
+        Fault::Count => "count",
+    }
+}

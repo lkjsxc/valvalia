@@ -11,6 +11,10 @@ mod deferred;
 mod tick;
 mod state;
 mod events;
+mod numbers;
+mod protocol;
+mod encode;
+mod decode;
 mod ids;
 use ids::Pool;
 
@@ -145,24 +149,43 @@ impl Field {
     }
 }
 
+fn process(field: &mut Field, line: &str, log: &mut String) -> Result<(), protocol::Problem> {
+    use protocol::{Problem, QUEUE_LIMIT, CLOCK_LIMIT};
+    let Some(op) = line.split_whitespace().next() else {
+        return Ok(());
+    };
+    let args = protocol::arguments(line)?;
+    protocol::validate(op, &args)?;
+    if (op == "spawn" || op == "remove") && field.commands.len() >= QUEUE_LIMIT {
+        return Err(Problem::Capacity);
+    }
+    if (op == "heal" || op == "damage") && field.inbox.queue.pending.len() >= QUEUE_LIMIT {
+        return Err(Problem::Capacity);
+    }
+    if op == "tick" && field.clock == CLOCK_LIMIT {
+        return Err(Problem::Time);
+    }
+    match op {
+        "load" => *field = decode::load(&args)?,
+        "save" => encode::save(field, log),
+        "reset" => *field = Field::new(),
+        _ => field.execute(op, &args, log),
+    }
+    Ok(())
+}
+
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let bytes = input.read_to_end().unwrap();
-    let text = std::str::from_utf8(&bytes).unwrap();
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"error utf8\n");
+        return;
+    };
     let mut field = Field::new();
     for line in text.lines() {
-        let mut words = line.split_whitespace();
-        if let Some(op) = words.next() {
-            let mut args: Vec<i32> = Vec::new();
-            for word in words {
-                args.push(word.parse::<i32>().unwrap());
-            }
-            if op == "reset" {
-                field = Field::new();
-            } else {
-                let mut log = String::new();
-                field.execute(op, &args, &mut log);
-                out.write(log.as_bytes());
-            }
+        let mut log = String::new();
+        if let Err(error) = process(&mut field, line, &mut log) {
+            log.push_str(&format!("error {}\n", protocol::explain(error)));
         }
+        out.write(log.as_bytes());
     }
 }

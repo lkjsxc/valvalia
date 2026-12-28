@@ -1,0 +1,28 @@
+filter 2 3
+spawn 0 0 1 0 4 20 4
+spawn 3 0 -1 0 2 5 2
+spawn 10 -10 -8 3 1 7 6
+damage 1 4 2
+tick
+heal 0 8 3
+damage 2 2 1
+tick
+remove 0
+tick
+spawn 1 1 2 3 6 30 3
+spawn 0 0 1 1 3 10 3
+tick
+v 256 -9 -9
+damage 257 15 0
+tick
+unvel 256
+heal 256 2 2
+tick
+spawn 100 -100 1200 -850 4 32 5
+tick
+damage 512 4 1
+tick
+remove 512
+tick
+spawn 6 7 -5 1 1 42 10
+tick

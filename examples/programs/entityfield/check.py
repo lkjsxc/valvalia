@@ -22,12 +22,48 @@ def compare(label, expected, actual):
 
 def run(cmd, text=""):
     return subprocess.run(cmd, cwd=ROOT, input=text, text=True, stdout=subprocess.PIPE,
-                          check=True, timeout=40).stdout
+                          check=True, timeout=120).stdout
+
+
+def replay_cases():
+    script = (HERE / "fixtures/10.replay").read_text()
+    chunks = script.split("tick\n")
+    assert len(chunks) == 11 and chunks[-1] == ""
+    full = simulate(script + "save\n")
+    for i in range(11):
+        head = "".join(part + "tick\n" for part in chunks[:i])
+        tail = script[len(head):]
+        snapshot = simulate(head + "save\n").splitlines(True)[-1]
+        compare(f"split {i}", full, simulate(head + "reset\n" + snapshot + tail + "save\n"))
+        # Every engine emits the exact image used as input for the suffix.
+        # Loading it also has to be idempotent under reserialization.
+        yield "reset\n" + head + "save\nreset\n" + snapshot + "save\n" + tail + "save\n"
+    queued = (HERE / "fixtures/10.queued").read_text()
+    image = simulate(queued).splitlines(True)[-1]
+    yield "reset\n" + image + "save\ntick\naudit\n"
+
+
+def errors():
+    samples = [
+        ("tick 1", "extra"), ("v 0 5", "short"), ("mass 0 0", "range"),
+        ("p 0 -101 3", "range"), ("v 0 4 x", "integer"), ("plan 2", "extra"),
+        ("load 2", "version"), ("load 1 0 1 1 257", "count"),
+        ("load 1 0 1 1 1 -1 0", "free"), ("load 1 0 1 1 1 0 1 0", "free"),
+        ("load 1 0 1 1 1 0 0 1 256 0 0", "orphan"),
+        ("load 1 0 1 1 1 0 0 2 0 0 0 0 0 0", "duplicate"),
+        ("load 1 0 1 1 0 0 0 0 0 0 0 0 0 0", "extra"),
+    ]
+    before = "new\np 0 1 2\n"
+    return ("reset\n" + before + "".join(line + "\n" for line, _ in samples) + "state\n",
+            simulate(before) + "".join(f"error {why}\n" for _, why in samples)
+            + simulate(before + "state\n").split("\n", 1)[1])
 
 
 def check(args, temp):
     files = sorted(f for f in (HERE / "fixtures").iterdir() if int(f.name[:2]) <= args.through)
     text = "".join("reset\n" + f.read_text() for f in files)
+    if args.through >= 10:
+        text += "".join(replay_cases())
     expected = simulate(text)
     (temp / "expected").write_text(expected)
     rust = temp / "serial"
@@ -35,6 +71,10 @@ def check(args, temp):
     compare("rust", expected, run([rust], text))
     command = [os.environ["VALVALIA_COMPILER"], "run", HERE / "main.vva",
                "--engine", args.engine, "--grant", "input", "--grant", "out"]
+    if args.through >= 10:
+        bad_input, diagnostics = errors()
+        text += bad_input
+        expected += diagnostics
     compare(args.engine, expected, run(command, text))
     if args.through >= 2:
         # Re-run one fixture with just the reverse lookup repair omitted.

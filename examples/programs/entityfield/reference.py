@@ -136,6 +136,69 @@ class Field:
         self.commands.extend(("death", [k]) for k, row in sorted(self.live.items())
                              if row.get("h") == 0)
 
+    def image(self):
+        yield from (1, self.clock, *self.thresholds.values(), self.next)
+        for key in self.current.values():
+            if key in self.live:
+                yield key // 256
+            elif key in self.free:
+                yield -(key // 256)
+            else:
+                yield -3
+        yield len(self.free)
+        yield from (key % 256 for key in self.free)
+        for tag, keys in self.rows.items():
+            yield len(keys)
+            for key in keys:
+                yield from (key, *self.live[key][tag])
+        for tag in "mhl":
+            values = [(key, row[tag]) for key, row in sorted(self.live.items()) if tag in row]
+            yield len(values)
+            for pair in values:
+                yield from pair
+        yield len(self.commands)
+        for op, args in self.commands:
+            yield int(op == "spawn")
+            yield from args
+        yield len(self.queue)
+        for due, op, key, amount in self.queue:
+            yield from (key, -amount if op == "damage" else amount, due - self.clock - 1)
+
+    def restore(self, a):
+        from collections import deque
+        words = deque(a)
+        n = words.popleft
+        self.__init__()
+        assert n() == 1
+        self.clock = n()
+        self.thresholds = {"damage": n(), "heal": n()}
+        self.next = n()
+        for i in range(self.next):
+            status = n()
+            key = i + 256 * min(2, abs(status))
+            self.current[i] = key
+            if status >= 0:
+                self.live[key] = {}
+        self.free = [self.current[n()] for _ in range(n())]
+        for tag in "pvmhl":
+            for _ in range(n()):
+                key = n()
+                if tag in self.rows:
+                    self.rows[tag].append(key)
+                    self.live[key][tag] = [n(), n()]
+                else:
+                    self.live[key][tag] = n()
+        for _ in range(n()):
+            if n():
+                self.commands.append(("spawn", [n() for _ in range(7)]))
+            else:
+                self.commands.append(("remove", [n()]))
+        for _ in range(n()):
+            key, delta, delay = n(), n(), n()
+            op = "damage" if delta < 0 else "heal"
+            self.queue.append((self.clock + delay + 1, op, key, abs(delta)))
+        assert not words
+
     def execute(self, op, a, emit):
         if op == "new":
             key = self.allocate()
@@ -203,6 +266,10 @@ class Field:
             self.thresholds = dict(zip(("damage", "heal"), a))
         elif op in self.thresholds:
             self.queue.append((self.clock + 1 + a[2], op, a[0], a[1]))
+        elif op == "save":
+            emit("load", *self.image())
+        elif op == "load":
+            self.restore(a)
         else:
             raise ValueError(op)
 

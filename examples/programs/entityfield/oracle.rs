@@ -194,6 +194,77 @@ impl Field {
         }
     }
 
+    fn save(&self) {
+        let mut data = vec![1, self.clock, self.thresholds[0].max(1), self.thresholds[1].max(1),
+            self.generations.len() as i32];
+        for (i, &generation) in self.generations.iter().enumerate() {
+            let slot = i as i32;
+            data.push(if self.alive.contains_key(&(slot + generation*256)) { generation }
+                else if self.free.contains(&slot) { -generation } else { -3 });
+        }
+        data.push(self.free.len() as i32);
+        data.extend(&self.free);
+        for col in 0..2 {
+            data.push(self.rows[col].len() as i32);
+            for &key in &self.rows[col] {
+                let (x, y) = self.values[col][&key];
+                data.extend([key, x, y]);
+            }
+        }
+        for values in [&self.mass, &self.health, &self.life] {
+            data.push(values.len() as i32);
+            for (&id, &value) in values { data.extend([id, value]); }
+        }
+        data.push(self.pending.len() as i32);
+        for (name, args) in &self.pending {
+            data.push(i32::from(*name == "spawn"));
+            data.extend(args);
+        }
+        data.push(self.events.len() as i32);
+        for &(time, key, delta) in &self.events {
+            data.extend([key, delta, time - self.clock - 1]);
+        }
+        print!("load");
+        for n in data { print!(" {n}"); }
+        println!();
+    }
+
+    // The reference reader consumes only model-generated valid images.
+    fn load(words: &[i32]) -> Self {
+        let mut stream = words.iter().copied();
+        let mut next = || stream.next().unwrap();
+        assert_eq!(next(), 1);
+        let mut world = Field::default();
+        world.clock = next();
+        world.thresholds = [next(), next()];
+        for index in 0..next() {
+            let status = next();
+            world.generations.push(status.abs().min(2));
+            if status >= 0 { world.alive.insert(index + 256*status, index); }
+        }
+        for _ in 0..next() { world.free.push(next()); }
+        for tag in ["p", "v"] {
+            for _ in 0..next() { world.execute(tag, &[next(), next(), next()]); }
+        }
+        for map in [&mut world.mass, &mut world.health, &mut world.life] {
+            for _ in 0..next() { map.insert(next(), next()); }
+        }
+        for _ in 0..next() {
+            if next() == 1 {
+                world.pending.push(("spawn", (0..7).map(|_| next()).collect()));
+            } else {
+                world.pending.push(("remove", vec![next()]));
+            }
+        }
+        for _ in 0..next() {
+            let id = next();
+            let delta = next();
+            world.events.push((world.clock + 1 + next(), id, delta));
+        }
+        assert_eq!(stream.next(), None);
+        world
+    }
+
     fn execute(&mut self, op: &str, a: &[i32]) {
         match op {
             "new" => match self.allocate() {
@@ -273,6 +344,8 @@ impl Field {
                 self.events.push((self.clock + 1 + a[2], a[0], delta));
             }
             "filter" => self.thresholds = [a[0], a[1]],
+            "save" => self.save(),
+            "load" => *self = Self::load(a),
             _ => panic!("{op}"),
         }
     }

@@ -1,0 +1,140 @@
+use crate::{Field, deferred};
+use crate::components::{Position, Velocity};
+use crate::ids::{CAPACITY, Pool, LAST};
+use crate::numbers::{Cursor, Fault};
+use crate::protocol::{Problem, CLOCK_LIMIT, QUEUE_LIMIT};
+use crate::store::Store;
+
+fn directory(c: &mut Cursor) -> Result<Pool, Problem> {
+    let mut pool = Pool::new();
+    let size = c.count(CAPACITY)?;
+    let mut available = vec![false; size];
+    for index in 0..size {
+        let code = c.between(-3, 2)?;
+        pool.live.push(code >= 0);
+        if code == -3 {
+            pool.generation.push(LAST);
+        } else {
+            pool.generation.push(code.abs() as usize);
+            available[index] = code < 0;
+        }
+    }
+    let count = c.count(size)?;
+    for _ in 0..count {
+        let index = c.count(CAPACITY - 1)?;
+        if index >= size || !available[index] {
+            return Err(Problem::FreeList);
+        }
+        available[index] = false;
+        pool.free.push(index);
+    }
+    if available.contains(&true) {
+        return Err(Problem::FreeList);
+    }
+    Ok(pool)
+}
+
+fn owner<T>(c: &mut Cursor, pool: &Pool, store: &Store<T>) -> Result<usize, Problem> {
+    let key = c.handle()?;
+    if !pool.contains(key) {
+        return Err(Problem::Orphan);
+    }
+    if store.row(key).is_some() {
+        return Err(Problem::Duplicate);
+    }
+    Ok(key)
+}
+
+fn positions(c: &mut Cursor, field: &mut Field) -> Result<(), Problem> {
+    let count = c.count(CAPACITY)?;
+    for _ in 0..count {
+        let key = owner(c, &field.pool, &field.pos)?;
+        let p = Position {
+            x: c.coordinate()?,
+            y: c.coordinate()?,
+        };
+        field.pos.put(key, p);
+    }
+    Ok(())
+}
+
+fn velocities(c: &mut Cursor, field: &mut Field) -> Result<(), Problem> {
+    let count = c.count(CAPACITY)?;
+    for _ in 0..count {
+        let key = owner(c, &field.pool, &field.vel)?;
+        let v = Velocity {
+            dx: c.speed()?,
+            dy: c.speed()?,
+        };
+        field.vel.put(key, v);
+    }
+    Ok(())
+}
+
+fn scalars(
+    c: &mut Cursor,
+    pool: &Pool,
+    values: &mut Store<i32>,
+    limit: i32,
+) -> Result<(), Problem> {
+    let count = c.count(CAPACITY)?;
+    for _ in 0..count {
+        let key = owner(c, pool, values)?;
+        let value = c.between(1, limit)?;
+        values.put(key, value);
+    }
+    Ok(())
+}
+
+fn commands(c: &mut Cursor, field: &mut Field) -> Result<(), Problem> {
+    let count = c.count(QUEUE_LIMIT)?;
+    for _ in 0..count {
+        let tag = c.between(0, 1)?;
+        if tag == 0 {
+            field.commands.push(deferred::remove(c.handle()?));
+        } else {
+            let args = c.particle()?;
+            field.commands.push(deferred::spawn(&args));
+        }
+    }
+    Ok(())
+}
+
+fn events(c: &mut Cursor, field: &mut Field) -> Result<(), Problem> {
+    let count = c.count(QUEUE_LIMIT)?;
+    for _ in 0..count {
+        // Stale targets are meaningful: a future miss is part of the trace.
+        let id = c.handle()? as i32;
+        let delta = c.between(-1000, 1000)?;
+        if delta == 0 {
+            return Err(Problem::Format(Fault::Range));
+        }
+        let args = [id, delta.abs(), c.delay()?];
+        let tag = if delta < 0 { "damage" } else { "heal" };
+        field.inbox.enqueue(tag, &args, field.clock);
+    }
+    Ok(())
+}
+
+// Publish only after all cross-references and trailing input are checked.
+pub fn load(words: &[i32]) -> Result<Field, Problem> {
+    let mut c = Cursor::new(words);
+    if c.number()? != 1 {
+        return Err(Problem::Version);
+    }
+    let mut field = Field::new();
+    field.clock = c.count(CLOCK_LIMIT)?;
+    let damage = c.positive()?;
+    let healing = c.positive()?;
+    field.inbox.configure(damage, healing);
+    field.pool = directory(&mut c)?;
+    positions(&mut c, &mut field)?;
+    velocities(&mut c, &mut field)?;
+    scalars(&mut c, &field.pool, &mut field.mass, 1000)?;
+    scalars(&mut c, &field.pool, &mut field.health, 1000)?;
+    scalars(&mut c, &field.pool, &mut field.life, 1000000)?;
+    commands(&mut c, &mut field)?;
+    events(&mut c, &mut field)?;
+    c.finish()?;
+    Ok(field)
+}
