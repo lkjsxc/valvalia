@@ -1,0 +1,10 @@
+// expect: value 0
+// witness: {}
+pub fn probe() -> usize {
+    let input: [&str; 0] = [];
+    let mut output = Vec::<(&str, usize)>::new();
+    for text in input.iter().rev() {
+        output.push((*text, 1));
+    }
+    output.len()
+}
