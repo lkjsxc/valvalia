@@ -1,6 +1,7 @@
 """Each edit has one unchanged passing twin in twins.vva."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -24,7 +25,16 @@ CASES = {
 }
 
 
+def dependency_error(reason):
+    # The IR checker prints a specialized method name and numeric type IDs.
+    match = re.fullmatch(
+        r"18:5: E_TYPE call forge::push\$origin_\S+"
+        r" argument 2 expects &t(\d+), found &t(\d+)", reason)
+    return match is not None and match[1] != match[2]
+
+
 def check(nix):
+    reasons = {}
     with tempfile.TemporaryDirectory(dir=HERE.parents[2] / "target") as folder:
         for source in HERE.glob("*.vva"):
             shutil.copy(source, folder)
@@ -32,12 +42,19 @@ def check(nix):
         good = path.read_text()
         cmd = [os.environ["VALVALIA_COMPILER"], "check", path]
         subprocess.run(cmd, check=True, timeout=30)
-        for before, after, reason, _, _ in CASES.values():
+        for key, (before, after, reason, _, _) in CASES.items():
             if good.count(before) != 1:
                 raise AssertionError(before)
             path.write_text(good.replace(before, after))
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-            if proc.returncode != 1 or f"twins.vva:{reason}" not in proc.stderr + proc.stdout:
+            actual = proc.stderr.partition("\n")[0].removeprefix(f"{path}:")
+            if proc.returncode != 1:
+                raise AssertionError((reason, proc.stderr, proc.stdout))
+            if f"twins.vva:{reason}" in proc.stderr + proc.stdout:
+                reasons[key] = reason
+            elif key == "dependency" and dependency_error(actual):
+                reasons[key] = actual
+            else:
                 raise AssertionError((reason, proc.stderr, proc.stdout))
     results = nix(r"""
         source=$1
@@ -56,8 +73,8 @@ def check(nix):
         done
     """, (HERE / "mistakes.nix").read_text(), *CASES)
     for (key, case), record in zip(CASES.items(), results.decode().split("\0")[:-1], strict=True):
-        _, _, reason, phase, error = case
+        _, _, _, phase, error = case
         if not record.startswith(phase + "\n") or error not in record:
             raise AssertionError((key, record))
-        print(f"{key} refused at {reason}, Nix {phase} failure ({error})")
+        print(f"{key} refused at {reasons[key]}, Nix {phase} failure ({error})")
     return len(CASES)
