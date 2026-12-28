@@ -499,7 +499,17 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                     return Err(Diagnostic::new(node.span, "E_TRAIT",
                         "higher-ranked lifetime shadows an outer lifetime declaration"));
                 }
-                TraitRegion::Fresh
+                // The receiver and argument of a prefix binder can vary
+                // together. Neither side alone proves that paired premise.
+                if function.is_some_and(|index| source.functions[index].predicates.iter().any(|p: &WherePredicate| {
+                    p.bounds.contains(&id) && source.types[p.target].higher_ranked.as_ref() == Some(binder)
+                })) {
+                    if path.bindings.iter().any(|binding| trait_argument_regions(source, binding.value) != (false, false)) {
+                        return Err(Diagnostic::new(node.span, "E_UNSUPPORTED",
+                            "a higher-ranked reference target requires region-free associated equalities"));
+                    }
+                    TraitRegion::FreshPair
+                } else { TraitRegion::Fresh }
             } else if let Some(index) = header {
                 if !anonymous(lifetime) && !named(&source.impls[index].generics, lifetime) {
                     return Err(Diagnostic::new(argument.span, "E_TRAIT", "undeclared trait argument lifetime"));

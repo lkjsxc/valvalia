@@ -88,6 +88,9 @@ if [[ -n $rustc ]]; then
                         fixed_is_not_fresh) reason='implementation of `Read` is not general enough' ;;
                         constructor_not_fresh) reason='implementation of `From` is not general enough' ;;
                         fixed_assumption_is_not_fresh) reason='error[E0277]' ;;
+                        paired_static) reason='implementation of `Read` is not general enough' ;;
+                        paired_fixed_receiver) reason='error[E0277]' ;;
+                        paired_output) reason='error[E0271]' ;;
                         fixed_call_with_local|constructor_escape) reason='error[E0597]' ;;
                         named_different|reject_header_lifetime|reject_header_record|reject_enum_item|reject_record_second|reject_forward_second|reject_forward_unrelated) reason='lifetime may not live long enough' ;;
                         reject_forward_view_closure|reject_forward_view_input|reject_forward_view_static) reason='lifetime may not live long enough' ;;

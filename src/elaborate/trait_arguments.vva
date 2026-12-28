@@ -79,7 +79,8 @@ impl super::Builder<'_, '_> {
         let region = match &regional.region {
             a::TraitRegion::Static => crate::check::scoped::Region { scope: 0, name: "'static".to_string() },
             a::TraitRegion::Function(scope, name) => crate::check::scoped::Region { scope: *scope, name: name.clone() },
-            a::TraitRegion::Fresh | a::TraitRegion::Implementation(_, _) | a::TraitRegion::Every => return,
+            a::TraitRegion::Fresh | a::TraitRegion::FreshPair
+            | a::TraitRegion::Implementation(_, _) | a::TraitRegion::Every => return,
         };
         for index in &self.compiler.source.traits[owner].methods {
             if self.compiler.source.functions[*index].name.as_str() != method { continue; }
@@ -410,6 +411,14 @@ impl Compiler<'_> {
             }
         }
         self.check_regional_arguments(&arguments, region.as_ref(), span)?;
+        if region.as_ref().is_some_and(|argument| argument.region == a::TraitRegion::FreshPair) {
+            let ir::TypeKind::Ref { inner, mutable: false } = self.types[receiver].kind else {
+                return Err(err(span, "E_TRAIT", "a higher-ranked reference target needs a shared receiver"));
+            };
+            if self.regional_type_has_views(inner) {
+                return Err(err(span, "E_UNSUPPORTED", "a higher-ranked reference target cannot contain nested views"));
+            }
+        }
         // Every admitted borrowed-item implementation quantifies its
         // input independently. The fixed lifetime of a bound constrains
         // the iterator's loans at the call, separately from type equality.
@@ -453,7 +462,7 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn regional_type_has_views(&self, ty: usize) -> bool {
+    pub(super) fn regional_type_has_views(&self, ty: usize) -> bool {
         self.unaccounted_views(ty, false)
     }
 

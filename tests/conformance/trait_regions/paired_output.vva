@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {}
+use std::ops::Mul;
+fn require<T>(_: &T) -> i64 where for<'a> &'a T: Mul<&'a T, Output = i64> { 42 }
+pub fn probe() -> i64 { require(&7u32) }

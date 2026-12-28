@@ -524,7 +524,10 @@ impl Reader<'_> {
             inner = self.scope(names);
         }
         let mut places = Vec::new();
-        if let Some(written) = written { self.read(written, scope, false, &mut places); }
+        if let Some(written) = written {
+            let target_scope = if source.types[written].higher_ranked.is_some() { inner } else { scope };
+            self.read(written, target_scope, false, &mut places);
+        }
         if let Some(names) = source.trait_applications.get(&bound) {
             for name in names {
                 let Some(region) = self.region(inner, name.as_str(), bound, 0usize, false) else { continue; };

@@ -26,6 +26,14 @@ pub(super) fn independent(source: &Program, region: &TraitRegion) -> bool {
     !crate::resolve::trait_regions::tied_result(source, *owner, name)
 }
 
+// The resolver checks the independence of a written reference receiver
+// and its regional argument. Matching Self against a blanket parameter
+// would erase the receiver region before proving that parameter's bounds.
+pub(super) fn paired_receiver(source: &Program, implementation: &Impl, region: Option<&Argument>) -> bool {
+    region.is_some_and(|argument| independent(source, &argument.region))
+        && matches!(source.types[implementation.target].kind, Type::Ref { mutable: false, .. })
+}
+
 pub(super) fn matches(source: &Program, pattern: Option<&Argument>, actual: Option<&Argument>) -> bool {
     match (pattern, actual) {
         (None, None) => true,
@@ -81,6 +89,7 @@ pub(super) fn key(region: &TraitRegion) -> String {
     match region {
         TraitRegion::Static => "$trait-region:static".to_string(),
         TraitRegion::Fresh => "$trait-region:fresh".to_string(),
+        TraitRegion::FreshPair => "$trait-region:pair".to_string(),
         TraitRegion::Function(owner, name) => format!("$trait-region:function:{owner}:{name}"),
         TraitRegion::Implementation(owner, name) => format!("$trait-region:impl:{owner}:{name}"),
         TraitRegion::Every => "$trait-region:every".to_string(),
@@ -97,7 +106,8 @@ pub(super) fn symbolic_implies(terms: &[Term], given: usize, required: usize) ->
         if equivalent(terms, *argument, requested) { continue; }
         let (Term::Named(region, referent), Term::Named(other, required_referent)) =
             (&terms[*argument], &terms[requested]) else { return false; };
-        if specialized || region != "$trait-region:fresh" || !other.starts_with("$trait-region:")
+        if specialized || region != "$trait-region:fresh" || other == "$trait-region:pair"
+            || !other.starts_with("$trait-region:")
             || !equivalent(terms, referent[0usize], required_referent[0usize]) { return false; }
         specialized = true;
     }

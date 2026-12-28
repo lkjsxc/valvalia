@@ -2949,6 +2949,15 @@ binder in `T: for<'a> Trait<&'a X>` requires the application for any input
 region. Inline bounds and where clauses share this rule, including
 `where for<'a> T: Trait<&'a X>`.
 
+A function can also bind the shared target and one argument together.
+In [`where for<'a> &'a T: Mul<&'a T, Output = T>`](../tests/conformance/trait_regions/paired_square.vva),
+both references use the same fresh lifetime. An
+[implementation with independent lifetimes](../tests/conformance/trait_regions/paired_nominal.vva)
+meets that requirement. A [static argument](../tests/conformance/trait_regions/paired_static.vva)
+or a [fixed receiver](../tests/conformance/trait_regions/paired_fixed_receiver.vva)
+cannot prove it. This form needs a shared reference to a type parameter,
+a direct reference argument and associated equalities without views.
+
 A direct call to a generic function can
 [pass on a fixed bound](../tests/conformance/trait_regions/forward_input.vva).
 For example, given `T: Read<&'a str>`, a helper can require
@@ -3061,7 +3070,7 @@ take fewer keys than `Index`, such as only `&'static Key`
 An implementation may fix a plain associated type independently of the input
 region, as in the error of a slice conversion. A [borrowed error](../tests/conformance/trait_regions/reject_region_error.vva)
 that needs the input region remains unsupported. Supertraits, implementation prerequisites
-requiring region substitution, other tied receiver regions, nested or shared binders,
+requiring region substitution, tied implementation receiver regions, nested binders or a binder shared by several arguments,
 and higher-ranked outlives predicates remain located refusals.
 [Regional trait cases](../tests/conformance/trait_regions).
 
