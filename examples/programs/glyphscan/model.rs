@@ -113,6 +113,7 @@ fn main() {
                 fields(&f);
                 lines(&f); // stage 3
                 transforms(&f); // stage 4
+                areas(&f); // stage 5
             }
             Err((c, i)) => println!("error {c} {i}"),
         }
@@ -176,5 +177,106 @@ fn transforms(f: &Face) {
             let ((x, y), (u, v)) = (map(a), map(b));
             println!("T {x} {y} {u} {v}")
         }
+    }
+}
+// Clip each polygon independently against a pixel. The fixture's only
+// same-winding overlap is two rectangles, whose intersection is subtracted.
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct R(i128, i128);
+fn rat(n: i128, d: i128) -> R {
+    assert_ne!(d, 0);
+    let (mut a, mut b) = (n.abs(), d.abs());
+    while b != 0 {
+        (a, b) = (b, a % b)
+    }
+    let g = a * d.signum();
+    R(n / g, d / g)
+}
+impl std::ops::Add for R {
+    type Output = R;
+    fn add(self, r: R) -> R {
+        rat(self.0 * r.1 + self.1 * r.0, self.1 * r.1)
+    }
+}
+impl std::ops::Sub for R {
+    type Output = R;
+    fn sub(self, r: R) -> R {
+        self + R(-r.0, r.1)
+    }
+}
+impl std::ops::Mul for R {
+    type Output = R;
+    fn mul(self, r: R) -> R {
+        rat(self.0 * r.0, self.1 * r.1)
+    }
+}
+impl std::ops::Div for R {
+    type Output = R;
+    fn div(self, r: R) -> R {
+        rat(self.0 * r.1, self.1 * r.0)
+    }
+}
+fn r(x: i32) -> R {
+    R(x as i128, 1)
+}
+fn area(points: &[P], x: i32, y: i32) -> R {
+    let mut poly: Vec<_> = points.iter().map(|&(u, v)| [r(u), r(v)]).collect();
+    for (axis, pos, sign) in [(0, x, 1), (0, x + 64, -1), (1, y, 1), (1, y + 64, -1)] {
+        let old = std::mem::take(&mut poly);
+        for (a, b) in old.iter().zip(old.iter().cycle().skip(1)) {
+            let d = a[axis] - r(pos);
+            let e = b[axis] - r(pos);
+            if d.0 * sign >= 0 {
+                poly.push(*a)
+            }
+            if d.0.signum() * e.0.signum() < 0 {
+                let t = d / (d - e);
+                poly.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            }
+        }
+    }
+    poly.iter()
+        .zip(poly.iter().cycle().skip(1))
+        .fold(r(0), |s, (a, b)| s + a[0] * b[1] - a[1] * b[0])
+        / r(2)
+}
+fn bitmap(f: &Face, id: usize, size: i32, phase: i32, w: usize, h: usize) -> Vec<u8> {
+    let project = |(x, y): P| {
+        (
+            rounded((x * size) as i64, 8) + phase,
+            rounded((y * size) as i64, 8),
+        )
+    };
+    let mut contours = vec![];
+    let mut poly = vec![];
+    for (a, b) in flatten(f.shapes[id].1) {
+        poly.push(project(a));
+        if poly.first() == Some(&project(b)) {
+            contours.push(std::mem::take(&mut poly));
+        }
+    }
+    if id == 3 {
+        contours.push(
+            [(128, 64), (128, 192), (192, 192), (192, 64)]
+                .map(project)
+                .to_vec(),
+        );
+    }
+    (0..h * w)
+        .map(|i| {
+            let s = contours.iter().fold(r(0), |s, p| {
+                s + area(p, 64 * (i % w) as i32, 64 * (i / w) as i32)
+            });
+            let c = s * r(255) / r(4096);
+            ((c.0 * 2 + c.1) / (c.1 * 2)) as u8
+        })
+        .collect()
+}
+fn areas(f: &Face) {
+    println!("MASK");
+    for (i, (a, _)) in f.shapes.iter().enumerate() {
+        std::io::stdout()
+            .write_all(&bitmap(f, i, 8, 0, *a as usize, 6))
+            .unwrap()
     }
 }

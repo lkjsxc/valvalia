@@ -59,3 +59,12 @@ pub fn transforms(face: &crate::font::Font<'_>, out: &mut Stdout) {
         }
     }
 }
+
+pub fn areas(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    out.write(b"MASK\n");
+    for glyph in &face.glyphs {
+        let src = crate::outline::flatten(glyph);
+        let image = crate::bitmap::mask(&src, glyph.advance as usize, 6).unwrap();
+        out.write(&image.pixels);
+    }
+}

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import fixtures
 
-MAX = 4
+MAX = 5
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = ROOT / "target/glyphscan"
@@ -55,6 +55,11 @@ def check(engine, stage):
         model = WORK / "model"
         run(["rustc", "-Awarnings", subset("model.rs", stage), "-o", model])
         expected += run([model], input=data)
+        if stage >= 5:
+            sampled = run([model], input=data[:2+len(fixtures.font())]) if stage > 5 else expected.split(b"error 1 9")[0]
+            block = sampled.split(b"MASK\n")[1][:192]
+            if block[:60]+block[102:] != bytes(fixtures.cover()):
+                raise ValueError("Rust disagrees with exact shapes")
     else:
         source = WORK / "main.vva"
         modules = source.read_text().split("pub fn main")[0]

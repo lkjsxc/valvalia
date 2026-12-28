@@ -1,0 +1,87 @@
+// Reduced rational in 26.6 grid units. The zero denominator is sticky.
+// Bound each component below 2^62, so cross products and sums fit i128.
+use std::ops::{Add, Div, Mul, Sub};
+
+#[derive(Clone, Copy)]
+pub struct Q {
+    pub n: i64,
+    pub d: i64,
+}
+
+pub fn int(v: i32) -> Q {
+    Q { n: v as i64, d: 1 }
+}
+
+fn reduce(num: i128, den: i128) -> Q {
+    if den == 0 { return Q { n: 0, d: 0 }; }
+    if num == 0 { return int(0); }
+    let mut a = if num < 0 { -num } else { num };
+    let mut b = if den < 0 { -den } else { den };
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    let divisor = if den < 0 { -a } else { a };
+    let n = num / divisor;
+    let d = den / divisor;
+    let bound = 1i128 << 62;
+    if n <= -bound || n >= bound || d >= bound {
+        Q { n: 0, d: 0 }
+    } else {
+        Q { n: n as i64, d: d as i64 }
+    }
+}
+
+impl Q {
+    pub fn less(self, other: Q) -> bool {
+        self.n as i128 * (other.d as i128) < other.n as i128 * self.d as i128
+    }
+
+    pub fn positive(self) -> bool {
+        self.n > 0
+    }
+
+    pub fn clamp(self) -> Q {
+        if self.n < 0 { return int(0); }
+        if int(4096).less(self) { return int(4096); }
+        self
+    }
+
+    pub fn grey(self) -> Option<u8> {
+        if self.d == 0 { return None; }
+        let value = self.clamp();
+        let den = value.d as i128 * 4096;
+        Some(((value.n as i128 * 255 + den / 2) / den) as u8)
+    }
+}
+
+impl Add for Q {
+    type Output = Q;
+    fn add(self, b: Q) -> Q {
+        reduce(self.n as i128 * b.d as i128 + self.d as i128 * b.n as i128,
+               self.d as i128 * b.d as i128)
+    }
+}
+
+impl Sub for Q {
+    type Output = Q;
+    fn sub(self, b: Q) -> Q {
+        self + Q { n: -b.n, d: b.d }
+    }
+}
+
+impl Mul for Q {
+    type Output = Q;
+    fn mul(self, b: Q) -> Q {
+        reduce(self.n as i128 * b.n as i128, self.d as i128 * b.d as i128)
+    }
+}
+
+impl Div for Q {
+    type Output = Q;
+    fn div(self, b: Q) -> Q {
+        if b.d == 0 { return b; }
+        reduce(self.n as i128 * b.d as i128, self.d as i128 * b.n as i128)
+    }
+}

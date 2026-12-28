@@ -1,0 +1,28 @@
+use crate::errors::{fault, Fault};
+use crate::scan::{render, Sink};
+use crate::outline::Segment;
+
+pub struct Bitmap {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+}
+
+impl Sink<u8> for Bitmap {
+    type Error = Fault;
+    fn span(&mut self, y: usize, x: usize, values: &[u8]) -> Result<(), Fault> {
+        if y >= self.height || x > self.width || values.len() > self.width - x {
+            return Err(fault(13, y));
+        }
+        let start = y * self.width + x;
+        self.pixels[start..start + values.len()].copy_from_slice(values);
+        Ok(())
+    }
+}
+
+pub fn mask(lines: &[Segment], w: usize, h: usize) -> Result<Bitmap, Fault> {
+    if w > 256 || h > 256 { return Err(fault(12, w)); }
+    let mut result = Bitmap { width: w, height: h, pixels: vec![0u8; w * h] };
+    render(lines, w, h, &mut result)?;
+    Ok(result)
+}

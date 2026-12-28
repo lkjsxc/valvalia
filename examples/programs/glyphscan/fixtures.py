@@ -38,3 +38,19 @@ def cases():
 
 def envelope():
     return b"".join(pack("<H",len(d))+d for d in cases())
+
+
+def cover():
+    """Independent unit squares, union, subtraction and half-plane."""
+    from fractions import Fraction
+    for idx, w in [(0,4), (1,6), (3,5), (4,5), (5,5)]:
+        for y in range(6):
+            for x in range(w):
+                a = Fraction(0)
+                if idx == 1:
+                    a = Fraction(x < 5 and y < 3) - Fraction(y == 1 and 1 <= x < 4)
+                if idx == 3:
+                    a = Fraction((x < 3 and y < 3) or (2 <= x < 4 and 1 <= y < 4))
+                if idx == 5 and y < 4:
+                    a = min(1, max(0, Fraction(2*(y-x)+1, 2)))
+                yield int(a*255+Fraction(1,2))
