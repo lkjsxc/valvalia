@@ -40,9 +40,15 @@ impl Task<Context> for Double {
 
 pub fn demo() -> String {
     let mut pool = Pool::new();
-    pool.spawn(Box::new(Erase { inner: Counter { left: 2, total: 0 } }));
-    pool.spawn(Box::new(Erase { inner: Double { value: 1 } }));
-    pool.spawn(Box::new(Erase { inner: Counter { left: 1, total: 0 } }));
+    pool.spawn(Box::new(Erase {
+        inner: Counter { left: 2, total: 0 },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: Double { value: 1 },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: Counter { left: 1, total: 0 },
+    }));
     pool.run();
     pool.cx.log
 }

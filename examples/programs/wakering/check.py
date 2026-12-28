@@ -8,6 +8,7 @@ import tempfile
 from oracle import simulate
 from timing import measure
 from ownership import verify
+from parallel import verify_pair, verify_inputs
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -38,19 +39,59 @@ def timers():
 
 
 def channels():
-    # Ordered list of actions. Each successful write enables one read.
-    trace = ["0 poll 0\n0 empty 0\n"]
-    for i in range(1, 6):
-        op = "put" if i == 1 else "blocked"
-        trace.append(f"{i} poll {i}\n{i} {op} {10+i}\n")
-    for i in range(1, 4):
-        trace.append(f"0 poll 0\n0 get {10+i}\n")
-        op = "refused" if i == 3 else "put"
-        trace.append(f"{i+1} poll {i+1}\n{i+1} {op} {11+i}\n")
-    trace.append("0 poll 0\n0 end 3\n5 poll 5\n5 refused 15\n")
-    for i, result in enumerate([3, 11, 12, 13, 0, 0]):
-        trace.append(f"{i} result {result}\n")
-    return ("".join(trace) + "peak 1\n").encode()
+    # A one-place buffer. Sequence numbers order simultaneous actions.
+    from bisect import insort
+
+    calendar = [(i, i) for i in range(6)]
+    waiting = []
+    buffer = []
+    results = {}
+    trace = []
+    sequence = 6
+    consumed = peak = 0
+    reading = False
+
+    def schedule(actor):
+        nonlocal sequence
+        if not any(a == actor for _, a in calendar):
+            insort(calendar, (sequence, actor))
+            sequence += 1
+
+    while calendar:
+        _, actor = calendar.pop(0)
+        trace.append(f"{actor} poll {actor}\n")
+        if actor:
+            word = 10 + actor
+            if consumed == 3:
+                results[actor] = 0
+                trace.append(f"{actor} refused {word}\n")
+                if waiting:
+                    schedule(waiting.pop(0))
+            elif buffer:
+                waiting.append(actor)
+                trace.append(f"{actor} blocked {word}\n")
+            else:
+                trace.append(f"{actor} put {word}\n")
+                results[actor] = word
+                buffer.append(word)
+                peak = max(peak, len(buffer))
+                if reading:
+                    schedule(0)
+                    reading = False
+        elif buffer:
+            trace.append(f"0 get {buffer.pop(0)}\n")
+            consumed += 1
+            if waiting:
+                schedule(waiting.pop(0))
+            schedule(0)
+        elif consumed == 3:
+            results[0] = consumed
+            trace.append(f"0 end {consumed}\n")
+        else:
+            trace.append(f"0 empty {consumed}\n")
+            reading = True
+    trace.extend(f"{i} result {results[i]}\n" for i in range(6))
+    return ("".join(trace) + f"peak {peak}\n").encode()
 
 
 def expected(stage):
@@ -69,6 +110,7 @@ def expected(stage):
         answer += (HERE / "retry.txt").read_bytes()
     if stage >= 8:
         answer += (HERE / "cleanup.txt").read_bytes()
+        answer += (HERE / "shutdown.txt").read_bytes()
     if stage >= 9:
         answer += (HERE / "manual.txt").read_bytes()
     return answer
@@ -77,7 +119,7 @@ def expected(stage):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     parser.add_argument("--mutant", action="store_true")
     parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
@@ -87,7 +129,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         dest = Path(tmp)
         for path in HERE.glob("*.vva"):
-            if path.name not in {"main.vva", "straight.vva"}:
+            if path.name not in {"main.vva", "straight.vva", "paired.vva", "input.vva"}:
                 (dest / path.with_suffix(".rs").name).write_bytes(path.read_bytes())
         (dest / "witness.rs").write_bytes((HERE / "witness.rs").read_bytes())
         rust = dest / "witness"
@@ -107,17 +149,22 @@ def main():
         base = [V, "run", root / "main.vva", "--engine", args.engine,
                 "--no-store", "--grant", "out", "--grant", "args", "--grant"]
         compare(args.engine, run(*base, f"files={dest}", "--", str(args.through)), answer)
+        sequential = {}
         if args.through >= 10:
             for name in ["tiny.txt", "busy.txt"]:
                 answer = simulate(HERE / name)
                 compare("rust " + name, run(rust, "service", HERE / name), answer)
                 actual = run(*base, f"files={HERE}", "--", "service", name)
                 compare(args.engine + " " + name, actual, answer)
+                sequential[name] = actual
                 print(actual.splitlines()[-1].decode(), flush=True)
         if args.through >= 11:
             measure(V, root / "main.vva", dest, rust, args.engine, args.full, run)
         if args.through >= 12:
             verify(V, dest, args.engine, run)
+        if args.through >= 13:
+            verify_inputs(base, dest, run, compare)
+            verify_pair(V, args.engine, root, dest, sequential, run, compare)
 
 
 if __name__ == "__main__":

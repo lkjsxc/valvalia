@@ -1,9 +1,9 @@
-use crate::executor::{Context, Erase, Pool, Task};
 use crate::channel::{Delivery, SendState};
-use crate::retry::{Factory, Policy, Retry};
-use crate::select::{Sleep, Wait};
-use crate::scenario::Scenario;
+use crate::executor::{Context, Pool, Task};
 use crate::limiter::Bucket;
+use crate::retry::{Factory, Policy, Retry};
+use crate::scenario::Scenario;
+use crate::select::{Sleep, Wait};
 
 // An ID names one attempt. A late response cannot satisfy a later call.
 pub struct Network {
@@ -15,12 +15,20 @@ pub struct Network {
 
 impl Network {
     pub fn new() -> Network {
-        Network { left: 0, deadlines: Vec::new(), served: 0, failed: 0 }
+        Network {
+            left: 0,
+            deadlines: Vec::new(),
+            served: 0,
+            failed: 0,
+        }
     }
 }
 
 fn record(cx: &mut Context, op: &str, value: usize) {
-    cx.log.push_str(&format!("{} {} {} {}\n", cx.clock.now, cx.current, op, value));
+    cx.log.push_str(&format!(
+        "{} {} {} {}\n",
+        cx.clock.now, cx.current, op, value
+    ));
 }
 
 struct Request {
@@ -78,7 +86,11 @@ impl Factory<Request> for Calls {
         let number = cx.current * self.stride + attempt - 1;
         cx.net.deadlines[number] = deadline;
         record(cx, "call", number);
-        Request { number, sent: false, blocked: false }
+        Request {
+            number,
+            sent: false,
+            blocked: false,
+        }
     }
 
     fn expired(&mut self, cx: &mut Context, attempt: usize) {
@@ -138,19 +150,17 @@ impl Task<Context> for Server {
         loop {
             self.sleep.poll(cx)?;
             match self.state {
-                State::Idle => {
-                    match cx.receive(0) {
-                        Delivery::Pending => return None,
-                        Delivery::Closed => {
-                            record(cx, "stop", self.completed);
-                            return Some(self.completed);
-                        }
-                        Delivery::Message(number) => {
-                            record(cx, "take", number);
-                            self.state = State::Limit(number);
-                        }
+                State::Idle => match cx.receive(0) {
+                    Delivery::Pending => return None,
+                    Delivery::Closed => {
+                        record(cx, "stop", self.completed);
+                        return Some(self.completed);
                     }
-                }
+                    Delivery::Message(number) => {
+                        record(cx, "take", number);
+                        self.state = State::Limit(number);
+                    }
+                },
                 State::Limit(number) => {
                     if cx.clock.now >= cx.net.deadlines[number] {
                         record(cx, "stale", number);
@@ -186,7 +196,7 @@ pub fn simulate(config: &Scenario) -> String {
     pool.cx.net.left = config.clients;
     pool.cx.net.deadlines = vec![0; (config.clients + 1) * config.attempts];
     pool.cx.channel(config.capacity);
-    let server = Server {
+    let mut server = Server {
         state: State::Idle,
         sleep: Sleep::until(0),
         limiter: Bucket::new(config.burst, config.refill),
@@ -194,7 +204,8 @@ pub fn simulate(config: &Scenario) -> String {
         stride: config.attempts,
         completed: 0,
     };
-    pool.spawn(Box::new(Erase { inner: server }));
+    let mut clients = Vec::with_capacity(config.clients);
+    pool.cx.register();
     for i in 0..config.clients {
         let port = pool.cx.channel(1);
         let arrival = i / config.batch * config.spacing;
@@ -205,16 +216,44 @@ pub fn simulate(config: &Scenario) -> String {
         };
         let client = Client {
             start: Sleep::until(arrival),
-            call: Retry::new(policy, Calls { stride: config.attempts }),
+            call: Retry::new(
+                policy,
+                Calls {
+                    stride: config.attempts,
+                },
+            ),
         };
-        let id = pool.spawn(Box::new(Erase { inner: client }));
+        clients.push(client);
+        let id = pool.cx.register();
         assert_eq!(port, id);
     }
-    pool.run();
+    // par requires a closed call graph. These scenarios know both
+    // concrete types up front. Use the same context, ready queue and
+    // timer driver as the boxed pool, with statically resolved polls.
+    let mut outcomes = vec![None; config.clients + 1];
+    while let Some(id) = pool.cx.next() {
+        assert!(outcomes[id].is_none());
+        outcomes[id] = if id == 0 {
+            server.poll(&mut pool.cx)
+        } else {
+            clients[id - 1].poll(&mut pool.cx)
+        };
+    }
+    for id in 0..outcomes.len() {
+        pool.cx.current = id;
+        pool.cx.event("result", outcomes[id].unwrap());
+    }
     let net = &pool.cx.net;
+    assert_eq!(net.left, 0);
+    assert_eq!(net.served + net.failed, config.clients);
+    for port in &pool.cx.ports {
+        assert!(port.drained());
+    }
     let peak = pool.cx.ports[0].peak;
-    pool.cx.log.push_str(&format!("summary {} {} {} {}\n",
-        net.served, net.failed, peak, pool.cx.clock.now));
+    pool.cx.log.push_str(&format!(
+        "summary {} {} {} {}\n",
+        net.served, net.failed, peak, pool.cx.clock.now
+    ));
     pool.cx.log
 }
 

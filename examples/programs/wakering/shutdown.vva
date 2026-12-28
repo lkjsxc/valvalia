@@ -1,0 +1,142 @@
+//! Cancel an operation in flight while one child is about to publish,
+//! a writer is back-pressured and a reader is waiting. Hand both channels
+//! to a new user after cancellation, without resetting the executor.
+use crate::channel::{Delivery, SendState};
+use crate::cleanup::acquire;
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::join::Join;
+use crate::select::{three, Choice, Receive, Sleep};
+
+struct Forward {
+    inbox: usize,
+    outbox: usize,
+    held: Option<usize>,
+}
+
+impl Task<Context> for Forward {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if self.held.is_none() {
+            match cx.receive(self.inbox) {
+                Delivery::Pending => return None,
+                Delivery::Closed => return Some(0),
+                Delivery::Message(value) => {
+                    acquire(cx, value, None);
+                    self.held = Some(value);
+                }
+            }
+        }
+        let message = self.held.unwrap();
+        match cx.send(self.outbox, message) {
+            SendState::Pending => None,
+            SendState::Closed => Some(0),
+            SendState::Sent => Some(message),
+        }
+    }
+}
+
+struct Pipeline {
+    stop: Receive,
+    deadline: Sleep,
+    result: Option<Join>,
+}
+
+impl Task<Context> for Pipeline {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if self.result.is_none() {
+            acquire(cx, 1, None);
+            self.result = Some(Join::at(cx, 2, 100));
+            for inbox in 0..2usize {
+                let forward = Forward {
+                    inbox,
+                    outbox: 2,
+                    held: None,
+                };
+                let child = cx.launch(Box::new(Erase { inner: forward }));
+                cx.event("forward", child);
+            }
+        }
+        let join = self.result.as_mut().unwrap();
+        match three(cx, &mut self.stop, &mut self.deadline, join)? {
+            Choice::First(_) => Some(0),
+            Choice::Second(_) => Some(0),
+            Choice::Third(reply) => reply.ok(),
+        }
+    }
+}
+
+struct Supervisor {
+    root: usize,
+    fail: Sleep,
+}
+
+impl Task<Context> for Supervisor {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        let tick = self.fail.poll(cx)?;
+        cx.event("shutdown", tick.at);
+        cx.tree.cancel(self.root);
+        Some(tick.at)
+    }
+}
+
+struct Recovery {
+    start: Sleep,
+}
+
+impl Task<Context> for Recovery {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        self.start.poll(cx)?;
+        assert!(!cx.mail[0].waiting());
+        // The previous writer must not take this newly freed slot.
+        if let Delivery::Message(first) = cx.receive(2) {
+            cx.event("retained", first);
+        }
+        for port in 0..4usize {
+            assert!(cx.ports[port].drained());
+            let value = 80 + port;
+            assert!(matches!(cx.send(port, value), SendState::Sent));
+            match cx.receive(port) {
+                Delivery::Message(word) => {
+                    assert_eq!(word, value);
+                    cx.event("reused", word);
+                }
+                _ => return None,
+            }
+        }
+        Some(4)
+    }
+}
+
+pub fn demo() -> String {
+    let mut pool = Pool::new();
+    for _ in 0..4 {
+        pool.cx.channel(1);
+    }
+    pool.cx.send_setup(0, 27);
+    pool.cx.send_setup(2, 61);
+    let pipeline = Pipeline {
+        stop: Receive { port: 3 },
+        deadline: Sleep::until(50),
+        result: None,
+    };
+    let root = pool.spawn(Box::new(Erase { inner: pipeline }));
+    let stop = Supervisor {
+        root,
+        fail: Sleep::until(3),
+    };
+    pool.spawn(Box::new(Erase { inner: stop }));
+    let next = Recovery {
+        start: Sleep::until(4),
+    };
+    pool.spawn(Box::new(Erase { inner: next }));
+    pool.run();
+    assert_eq!(pool.cx.clock.now, 4);
+    pool.cx.log
+}

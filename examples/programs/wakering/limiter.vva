@@ -9,7 +9,12 @@ pub struct Bucket {
 
 impl Bucket {
     pub fn new(cap: usize, period: usize) -> Bucket {
-        Bucket { available: cap, cap, period, last: 0 }
+        Bucket {
+            available: cap,
+            cap,
+            period,
+            last: 0,
+        }
     }
 
     pub fn claim(&mut self, now: usize) -> Option<usize> {

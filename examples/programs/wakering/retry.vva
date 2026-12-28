@@ -1,7 +1,7 @@
 //! One deadline covers one attempt, including time spent waiting for
 //! capacity. A fresh attempt may begin only after the backoff expires.
 use crate::executor::{Context, Erase, Pool, Task};
-use crate::select::{Either, Sleep, Tick, Wait, two};
+use crate::select::{two, Either, Sleep, Tick, Wait};
 
 pub struct Timed<T> {
     pub inner: T,
@@ -10,7 +10,10 @@ pub struct Timed<T> {
 
 impl<T: Wait> Timed<T> {
     pub fn new(inner: T, deadline: usize) -> Timed<T> {
-        Timed { inner, alarm: Sleep::until(deadline) }
+        Timed {
+            inner,
+            alarm: Sleep::until(deadline),
+        }
     }
 }
 
@@ -58,7 +61,12 @@ pub struct Retry<T, F> {
 
 impl<T: Wait, F: Factory<T>> Retry<T, F> {
     pub fn new(policy: Policy, factory: F) -> Retry<T, F> {
-        Retry { policy, factory, state: State::Start, attempt: 0 }
+        Retry {
+            policy,
+            factory,
+            state: State::Start,
+            attempt: 0,
+        }
     }
 }
 
@@ -74,19 +82,17 @@ impl<T: Wait, F: Factory<T>> Task<Context> for Retry<T, F> {
                     let task = self.factory.make(cx, self.attempt, deadline);
                     self.state = State::Try(Timed::new(task, deadline));
                 }
-                State::Try(job) => {
-                    match job.poll(cx)? {
-                        Ok(value) => return Some(Ok(value)),
-                        Err(tick) => {
-                            self.factory.expired(cx, self.attempt);
-                            if self.attempt == self.policy.limit {
-                                return Some(Err(tick));
-                            }
-                            let delay = self.policy.backoff * self.attempt;
-                            self.state = State::Delay(Sleep::until(tick.at + delay));
+                State::Try(job) => match job.poll(cx)? {
+                    Ok(value) => return Some(Ok(value)),
+                    Err(tick) => {
+                        self.factory.expired(cx, self.attempt);
+                        if self.attempt == self.policy.limit {
+                            return Some(Err(tick));
                         }
+                        let delay = self.policy.backoff * self.attempt;
+                        self.state = State::Delay(Sleep::until(tick.at + delay));
                     }
-                }
+                },
                 State::Delay(alarm) => {
                     alarm.poll(cx)?;
                     self.state = State::Start;
@@ -146,10 +152,16 @@ impl Task<Context> for Test {
 pub fn demo() -> String {
     let mut trace = String::new();
     for succeed in 3..5usize {
-        let policy = Policy { limit: 3, timeout: 4, backoff: 2 };
+        let policy = Policy {
+            limit: 3,
+            timeout: 4,
+            backoff: 2,
+        };
         let call = Retry::new(policy, Probe { succeed });
         let mut pool = Pool::new();
-        pool.spawn(Box::new(Erase { inner: Test { call } }));
+        pool.spawn(Box::new(Erase {
+            inner: Test { call },
+        }));
         pool.run();
         trace.push_str(&pool.cx.log);
     }

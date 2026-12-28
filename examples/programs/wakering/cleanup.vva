@@ -28,7 +28,11 @@ pub struct Tree {
 
 impl Tree {
     pub fn new() -> Tree {
-        Tree { nodes: Vec::new(), next: 0, pending: Vec::new() }
+        Tree {
+            nodes: Vec::new(),
+            next: 0,
+            pending: Vec::new(),
+        }
     }
 
     pub fn register(&mut self) {
@@ -106,10 +110,11 @@ impl Tree {
     }
 }
 
-fn acquire(cx: &mut Context, label: usize, cancel: Option<usize>) {
+pub fn acquire(cx: &mut Context, label: usize, cancel: Option<usize>) {
     let name = format!("lease-{}", label);
     cx.event("acquire", label);
-    cx.tree.hold(cx.current, Box::new(move || Action { name, cancel }));
+    cx.tree
+        .hold(cx.current, Box::new(move || Action { name, cancel }));
 }
 
 struct Branch {
@@ -169,9 +174,17 @@ pub fn demo() -> String {
     let mut trace = String::new();
     for mode in 0..2usize {
         let mut pool = Pool::new();
-        let root = Branch { depth: 2, alarm: Sleep::until(100), entered: false };
+        let root = Branch {
+            depth: 2,
+            alarm: Sleep::until(100),
+            entered: false,
+        };
         let target = pool.spawn(Box::new(Erase { inner: root }));
-        let breaker = Breaker { start: Sleep::until(3), target, reentrant: mode == 1 };
+        let breaker = Breaker {
+            start: Sleep::until(3),
+            target,
+            reentrant: mode == 1,
+        };
         pool.spawn(Box::new(Erase { inner: breaker }));
         pool.run();
         assert_eq!(pool.cx.clock.now, 3);

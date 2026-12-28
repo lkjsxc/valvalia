@@ -1,7 +1,7 @@
 use crate::channel::SendState;
 use crate::executor::{Context, Erase, Pool, Task};
 use crate::join::Join;
-use crate::select::{two, three, Either, Choice, Receive, Sleep};
+use crate::select::{three, two, Choice, Either, Receive, Sleep};
 
 struct TimedRead {
     rx: Receive,
@@ -92,25 +92,37 @@ pub fn demo() -> String {
     pool.cx.channel(1);
     pool.cx.channel(1);
     pool.cx.send_setup(1, 42);
-    pool.spawn(Box::new(Erase { inner: TimedRead {
-        rx: Receive { port: 0 },
-        alarm: Sleep::until(2),
-    } }));
-    pool.spawn(Box::new(Erase { inner: LateSend { start: Sleep::until(4) } }));
-    pool.spawn(Box::new(Erase { inner: LaterRead {
-        start: Sleep::until(5),
-        rx: Receive { port: 0 },
-    } }));
+    pool.spawn(Box::new(Erase {
+        inner: TimedRead {
+            rx: Receive { port: 0 },
+            alarm: Sleep::until(2),
+        },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: LateSend {
+            start: Sleep::until(4),
+        },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: LaterRead {
+            start: Sleep::until(5),
+            rx: Receive { port: 0 },
+        },
+    }));
     // The buffered value and the zero deadline are both ready.
-    pool.spawn(Box::new(Erase { inner: TimedRead {
-        rx: Receive { port: 1 },
-        alarm: Sleep::until(0),
-    } }));
-    pool.spawn(Box::new(Erase { inner: ThreeWay {
-        rx: Receive { port: 1 },
-        alarm: Sleep::until(6),
-        child: None,
-    } }));
+    pool.spawn(Box::new(Erase {
+        inner: TimedRead {
+            rx: Receive { port: 1 },
+            alarm: Sleep::until(0),
+        },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: ThreeWay {
+            rx: Receive { port: 1 },
+            alarm: Sleep::until(6),
+            child: None,
+        },
+    }));
     pool.run();
     pool.cx.log
 }

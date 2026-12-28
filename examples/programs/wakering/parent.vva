@@ -48,5 +48,7 @@ impl Task<Context> for Parent {
 }
 
 pub fn submit(pool: &mut Pool, divisor: usize) {
-    pool.spawn(Box::new(Erase { inner: Parent::Start(divisor) }));
+    pool.spawn(Box::new(Erase {
+        inner: Parent::Start(divisor),
+    }));
 }

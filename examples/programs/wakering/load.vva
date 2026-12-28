@@ -69,7 +69,11 @@ pub fn ordinary(timers: bool, width: usize, turns: usize) -> usize {
     pool.report = false;
     for id in 0..width {
         if timers {
-            let inner = Repeater { fired: 0, count: turns, sum: 0 };
+            let inner = Repeater {
+                fired: 0,
+                count: turns,
+                sum: 0,
+            };
             pool.spawn(Box::new(Erase { inner }));
         } else {
             pool.cx.channel(1);
@@ -121,7 +125,11 @@ pub fn periodic(width: usize, turns: usize) -> usize {
         entries.push(Periodic { due: 1, sum: 0 });
     }
     let mut total = 0;
-    let mut epoch = Epoch { now: 1, id: 0, last: turns };
+    let mut epoch = Epoch {
+        now: 1,
+        id: 0,
+        last: turns,
+    };
     while epoch.now <= turns {
         epoch.id = 0;
         while epoch.id < width {
@@ -173,7 +181,10 @@ pub fn ring(width: usize, turns: usize) -> usize {
     let mut stations = Vec::with_capacity(width);
     let mut links = Vec::with_capacity(width);
     for id in 0..width {
-        stations.push(Station { value: id + 1, sum: 0 });
+        stations.push(Station {
+            value: id + 1,
+            sum: 0,
+        });
         links.push(Link { word: None });
     }
     for _ in 0..turns {

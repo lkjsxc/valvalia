@@ -1,9 +1,9 @@
 //! A blocked sender keeps its message until its turn. The head of each
 //! line keeps its place between notification and its next poll.
-use std::collections::VecDeque;
-use std::rc::Rc;
 use crate::executor::{Context, Erase, Pool, Task};
 use crate::wake::Waker;
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 struct Line {
     queue: VecDeque<Rc<Waker>>,
@@ -11,7 +11,9 @@ struct Line {
 
 impl Line {
     fn new() -> Line {
-        Line { queue: VecDeque::new() }
+        Line {
+            queue: VecDeque::new(),
+        }
     }
 
     fn turn(&self, id: usize) -> bool {
@@ -67,6 +69,10 @@ impl Channel {
         self.messages.len() < self.capacity
     }
 
+    pub fn drained(&self) -> bool {
+        self.messages.is_empty() && self.senders.queue.is_empty() && self.readers.queue.is_empty()
+    }
+
     pub fn len(&self) -> usize {
         self.messages.len()
     }
@@ -93,8 +99,16 @@ impl Context {
 
     fn notify(&mut self, port: usize) {
         let ch = &self.ports[port];
-        let read = if ch.len() > 0 || ch.closed { ch.readers.head() } else { None };
-        let write = if ch.writable() || ch.closed { ch.senders.head() } else { None };
+        let read = if ch.len() > 0 || ch.closed {
+            ch.readers.head()
+        } else {
+            None
+        };
+        let write = if ch.writable() || ch.closed {
+            ch.senders.head()
+        } else {
+            None
+        };
         if let Some(w) = read {
             self.wake(&w);
         }
@@ -214,9 +228,13 @@ impl Task<Context> for Reader {
 pub fn demo() -> String {
     let mut pool = Pool::new();
     pool.cx.channel(1);
-    pool.spawn(Box::new(Erase { inner: Reader { seen: 0 } }));
+    pool.spawn(Box::new(Erase {
+        inner: Reader { seen: 0 },
+    }));
     for value in 11..16usize {
-        pool.spawn(Box::new(Erase { inner: Writer { value } }));
+        pool.spawn(Box::new(Erase {
+            inner: Writer { value },
+        }));
     }
     pool.run();
     let peak = pool.cx.ports[0].peak;

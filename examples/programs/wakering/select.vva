@@ -21,7 +21,10 @@ pub struct Sleep {
 
 impl Sleep {
     pub fn until(deadline: usize) -> Sleep {
-        Sleep { deadline, ticket: None }
+        Sleep {
+            deadline,
+            ticket: None,
+        }
     }
 }
 
@@ -81,7 +84,9 @@ pub enum Either<A, B> {
 }
 
 pub fn two<A: Wait, B: Wait>(
-    cx: &mut Context, a: &mut A, b: &mut B,
+    cx: &mut Context,
+    a: &mut A,
+    b: &mut B,
 ) -> Option<Either<A::Output, B::Output>> {
     if let Some(value) = a.poll(cx) {
         b.disarm(cx);
@@ -101,7 +106,10 @@ pub enum Choice<A, B, C> {
 }
 
 pub fn three<A: Wait, B: Wait, C: Wait>(
-    cx: &mut Context, a: &mut A, b: &mut B, c: &mut C,
+    cx: &mut Context,
+    a: &mut A,
+    b: &mut B,
+    c: &mut C,
 ) -> Option<Choice<A::Output, B::Output, C::Output>> {
     if let Some(value) = a.poll(cx) {
         b.disarm(cx);

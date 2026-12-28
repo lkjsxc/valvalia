@@ -1,8 +1,8 @@
 //! Stable min heap. A ticket points back to the heap slot so losing an
 //! interest never requires a linear search or a tombstone in the heap.
-use std::rc::Rc;
 use crate::executor::{Context, Erase, Pool, Task};
 use crate::wake::Waker;
+use std::rc::Rc;
 
 struct Entry {
     when: usize,
@@ -24,7 +24,11 @@ pub struct Clock {
 
 impl Clock {
     pub fn new() -> Clock {
-        Clock { now: 0, heap: Vec::new(), slots: Vec::new() }
+        Clock {
+            now: 0,
+            heap: Vec::new(),
+            slots: Vec::new(),
+        }
     }
 
     pub fn arm(&mut self, when: usize, target: Rc<Waker>) -> usize {
@@ -32,7 +36,11 @@ impl Clock {
         let ticket = self.slots.len();
         let index = self.heap.len();
         self.slots.push(Some(index));
-        self.heap.push(Entry { when, ticket, target });
+        self.heap.push(Entry {
+            when,
+            ticket,
+            target,
+        });
         self.rise(index);
         ticket
     }
@@ -144,7 +152,12 @@ pub fn demo() -> String {
     let mut pool = Pool::new();
     for id in 0..200usize {
         let deadline = (id * 37 + 11) % 23;
-        pool.spawn(Box::new(Erase { inner: Sleeper { deadline, started: false } }));
+        pool.spawn(Box::new(Erase {
+            inner: Sleeper {
+                deadline,
+                started: false,
+            },
+        }));
     }
     pool.run();
     pool.cx.log

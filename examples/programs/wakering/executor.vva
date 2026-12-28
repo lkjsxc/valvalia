@@ -1,11 +1,11 @@
-use crate::cleanup::Tree;
-// One slot per task. Only the executor may invoke a slot's poll method.
-use crate::join::{Mailbox, Reply};
-use crate::wake::Waker;
-use crate::timer::Clock;
+//! One slot per task. Only the executor may invoke a slot's poll method.
 use crate::channel::Channel;
-use std::rc::Rc;
+use crate::cleanup::Tree;
+use crate::join::{Mailbox, Reply};
+use crate::timer::Clock;
+use crate::wake::Waker;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 pub trait Task<C> {
     type Output;
@@ -99,7 +99,8 @@ impl Context {
     }
 
     pub fn event(&mut self, kind: &str, value: usize) {
-        self.log.push_str(&format!("{} {} {}\n", self.current, kind, value));
+        self.log
+            .push_str(&format!("{} {} {}\n", self.current, kind, value));
     }
 }
 
@@ -139,7 +140,9 @@ impl Pool {
 
     pub fn total(&self) -> usize {
         let mut sum = 0;
-        for result in &self.results { sum += result.unwrap(); }
+        for result in &self.results {
+            sum += result.unwrap();
+        }
         sum
     }
 
@@ -152,6 +155,9 @@ impl Pool {
             for gone in self.cx.tree.drain(&mut self.cx.log) {
                 if self.results[gone].is_none() {
                     self.cx.clock.forget(gone);
+                    for cell in &mut self.cx.mail {
+                        cell.withdraw(gone);
+                    }
                     for port in 0..self.cx.ports.len() {
                         self.cx.withdraw(port, gone);
                     }
@@ -160,20 +166,30 @@ impl Pool {
                     self.cx.event("cancelled", gone);
                 }
             }
-            let Some(id) = self.cx.next() else { break; };
-            if self.cx.tree.cancelling(id) { continue; }
-            if self.results[id].is_some() {
-                self.cx.event("poll-completed", id);
-                for port in 0..self.cx.ports.len() { self.cx.withdraw(port, id); }
+            let Some(id) = self.cx.next() else {
+                break;
+            };
+            if self.cx.tree.cancelling(id) {
                 continue;
             }
-            if self.cx.trace { self.cx.event("poll", id); }
+            if self.results[id].is_some() {
+                self.cx.event("poll-completed", id);
+                for port in 0..self.cx.ports.len() {
+                    self.cx.withdraw(port, id);
+                }
+                continue;
+            }
+            if self.cx.trace {
+                self.cx.event("poll", id);
+            }
             self.results[id] = self.slots[id].step(&mut self.cx);
             if self.results[id].is_some() {
                 self.cx.tree.finish(id, &mut self.cx.log);
             }
         }
-        if !self.report { return; }
+        if !self.report {
+            return;
+        }
         for id in 0..self.results.len() {
             self.cx.current = id;
             self.cx.event("result", self.results[id].unwrap());
