@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// `Peekable` keeps the item of its iterator in a field of another name.
+fn pick<I: Iterator, J: Iterator<Item = I::Item>>(_i: I, mut j: J) -> I::Item { j.next().unwrap() }
+fn wrong<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = [1usize]; pick(it, own.iter().peekable()) }
+pub fn probe() -> usize { 1 }

@@ -4078,6 +4078,16 @@ with the other bindings of the same trait application in scope.
 A bound on the iterator alone, `I::IntoIter: Iterator<Item = T>` or `IntoIter = X`,
 gives [the items of a loop](../tests/conformance/trait_resolution/iterator_written_first.vva)
 and leaves `I::Item` [a type of its own](../tests/conformance/trait_resolution/reject_item_beside_iterator.vva), as in Rust.
+A bound that gives an item with views, such as `I: Iterator<Item = &'a T>`, gives them for `'a`
+whatever the iterator is. They can be [kept, returned and stored](../tests/conformance/member_slots/shared.vva)
+for `'a`, not for [another lifetime](../tests/conformance/member_slots/reject_other_lifetime.vva). The same holds for
+[exclusive views](../tests/conformance/member_slots/exclusive.vva), for any trait with an associated type, and when
+a definition [hands them on](../tests/conformance/member_slots/handed_on.vva) to another one. A closure that must
+[return such a view](../tests/conformance/member_slots/closure_returned.vva) can return a capture or its argument
+that lives as long, and [no other](../tests/conformance/member_slots/reject_closure_capture.vva). Two traits with a
+member of one name [keep their lifetimes](../tests/conformance/member_slots/reject_other_trait.vva).
+What stands for a view of a member [must outlive it](../tests/conformance/member_slots/reject_outlived_item.vva), and
+[may live longer](../tests/conformance/member_slots/outlived.vva).
 Every `Iterator` is an `IntoIterator` that converts to itself, including a user
 type and a parameter with only an `Iterator` bound
 ([case](../tests/conformance/library_slice4/iterator_converts.vva)). The library

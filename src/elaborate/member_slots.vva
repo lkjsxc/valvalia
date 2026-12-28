@@ -1,0 +1,1640 @@
+//! Hidden slot parameters for the views that only a bound gives. Under
+//! `T: Src<It = &'a mut U>` an abstract T has no fields, so a call that returns
+//! `T::It` names no input for its view. Here the definition gets one hidden
+//! parameter for each such view: `&'a U` for a shared one, `&mut &'a mut [U]`
+//! for an exclusive one, from which every call takes another part. The calls in
+//! its body hand the slot on, and the contracts name it under the lifetime of
+//! the member. T stays a plain value.
+//!
+//! Only the verification program has slots. A definition gets them only if its
+//! form with slots is accepted, and if it lends such a view or its ordinary form
+//! is refused; where a slot cannot be carried, as into a closure, the ordinary
+//! form stays.
+use super::{Compiler, Instance, PendingFunction, a, ir};
+use super::member_bounds::{origin_of, split_member};
+use super::origins::Label;
+use super::scoped_calls::{insert_outlives, region};
+use crate::check::scoped::{Annotation, Construction, Region, Requirement, Scope};
+use crate::generics::TraitIdentity;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A bound as elaboration met it: what `value` says in the scope of a definition.
+#[derive(Clone)]
+pub(super) struct WrittenMember {
+    pub(super) scope: usize,
+    pub(super) receiver: usize,
+    pub(super) identity: TraitIdentity,
+    pub(super) name: String,
+    pub(super) value: a::TypeId,
+    pub(super) owner: Option<usize>,
+}
+
+/// One hidden parameter: the region of its view, what it views and how.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Slot {
+    region: Region,
+    referent: usize,
+    mutable: bool,
+}
+
+/// One view of a fixed member. Its region is unknown if no lifetime of the
+/// definition names it, or if it leads to further views.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct View {
+    path: Vec<ir::Projection>,
+    referent: usize,
+    mutable: bool,
+    region: Option<Region>,
+}
+
+/// Abstract type, declaring trait and member name, never the member's type.
+type Members = BTreeMap<(usize, usize, String), Vec<View>>;
+
+/// One view that a bound makes equal: the member, what is written for it, and
+/// the type and the path in it where it stands.
+struct Tie {
+    member: Label,
+    value: Label,
+    ty: usize,
+    path: Vec<ir::Projection>,
+}
+
+/// What a call needs beside its written arguments.
+struct Hidden {
+    contract: Option<ir::ReturnSource>,
+    slots: Vec<Slot>,
+    labels: Vec<(Label, Region)>,
+    requirements: Vec<Requirement>,
+}
+
+/// What a callee does with slots.
+enum Carried { Unneeded, Slots(Hidden), Refused }
+
+/// The form in which a definition is checked. `Kept` stays ordinary although a
+/// callee holds only with slots, because its body cannot carry them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form { Untried, Ordinary, Slots, Kept }
+
+/// A definition with views that only its bounds give.
+struct Candidate {
+    id: usize,
+    instance: Instance,
+    members: Members,
+    lends: bool,
+    form: Form,
+}
+
+/// What giving slots changes, to undo it.
+struct SlotState {
+    functions: Vec<ir::Function>,
+    inference: BTreeSet<usize>,
+    fallbacks: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
+    named: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
+    slots: BTreeMap<usize, Vec<Slot>>,
+    labels: BTreeMap<usize, Vec<(Label, Region)>>,
+    requirements: BTreeMap<usize, Vec<Requirement>>,
+}
+
+fn place(slots: &mut Vec<Slot>, wanted: Slot) -> usize {
+    for index in 0usize..slots.len() { if slots[index] == wanted { return index; } }
+    slots.push(wanted);
+    slots.len() - 1usize
+}
+
+impl Compiler<'_> {
+    /// Keep a member that a bound fixes, for `definition_members`.
+    pub(super) fn record_member(&mut self, receiver: usize, identity: &TraitIdentity, name: &str,
+        value: a::TypeId, substitutions: &BTreeMap<String, usize>) {
+        let owner = substitutions.get(&"Self".to_string()).copied();
+        let contracts = self.contracts.as_mut().unwrap();
+        let scope = contracts.active_scope;
+        contracts.written.push(WrittenMember { scope, receiver, identity: identity.clone(), name: name.to_string(), value, owner });
+    }
+
+    fn rigid_member(&self, receiver: usize, owner: usize, name: &str) -> Option<usize> {
+        for ((ty, identity), members) in &self.contracts.as_ref()?.traits {
+            if *ty == receiver && identity.declaration() == Some(owner) {
+                if let Some(member) = members.get(&name.to_string()) { return Some(*member); }
+            }
+        }
+        None
+    }
+
+    /// The type that a parameter, or a member of one, has in an instance.
+    fn subject_type(&self, substitutions: &BTreeMap<String, usize>, name: &str) -> Option<usize> {
+        if let Some(ty) = substitutions.get(&name.to_string()) { return Some(*ty); }
+        let (subject, member) = split_member(name)?;
+        let receiver = self.subject_type(substitutions, subject)?;
+        for ((ty, _), members) in &self.contracts.as_ref()?.traits {
+            if *ty == receiver {
+                if let Some(found) = members.get(&member.to_string()) { return Some(*found); }
+            }
+        }
+        None
+    }
+
+    /// The members that the bounds of a definition fix, with their views.
+    fn definition_members(&self, source: usize, substitutions: &BTreeMap<String, usize>) -> Members {
+        let mut own: BTreeSet<a::TypeId> = BTreeSet::new();
+        for known in self.fixed_members(source) { own.insert(known.value); }
+        let contracts = self.contracts.as_ref().unwrap();
+        let mut written: Vec<(WrittenMember, usize, usize)> = Vec::new();
+        for entry in &contracts.written {
+            if entry.scope != source { continue; }
+            let Some(owner) = entry.identity.declaration() else { continue; };
+            let Some(ty) = contracts.equalities.get(&(entry.receiver, entry.identity.clone(), entry.name.clone())) else { continue; };
+            if crate::check::is_view(&self.types, *ty) { written.push((entry.clone(), owner, *ty)); }
+        }
+        let mut members: Members = BTreeMap::new();
+        // One member can be written as a member of another, in either order.
+        for _ in 0usize..written.len() + 1usize {
+            let mut next: Members = BTreeMap::new();
+            for (entry, owner, ty) in &written {
+                let views = self.written_views(source, substitutions, &members, entry, *ty, own.contains(&entry.value));
+                let key = (entry.receiver, *owner, entry.name.clone());
+                if !next.contains_key(&key) { next.insert(key, views); continue; }
+                let known = next.get_mut(&key).unwrap();
+                for index in 0usize..known.len() {
+                    let Some(view) = views.get(index) else { continue; };
+                    if known[index].region.is_none() { known[index].region = view.region.clone(); }
+                    // Two applications of one trait can differ in their lifetimes.
+                    else if view.region.is_some() && view.region != known[index].region { known[index].region = None; }
+                }
+            }
+            if next == members { break; }
+            members = next;
+        }
+        members
+    }
+
+    fn written_views(&self, source: usize, substitutions: &BTreeMap<String, usize>, members: &Members,
+        entry: &WrittenMember, ty: usize, own: bool) -> Vec<View> {
+        let leaves = if own { self.region_leaves(source, entry.value, ty) } else { Vec::new() };
+        let mut views = Vec::new();
+        for (path, mutable) in crate::check::reference_paths(&self.types, ty) {
+            let Some(reference) = crate::check::projected_type(&self.types, ty, &path) else { continue; };
+            let ir::TypeKind::Ref { inner, .. } = self.types[reference].kind else { continue; };
+            let mut found: Option<Region> = None;
+            if own {
+                for leaf in &leaves {
+                    if leaf.path != path { continue; }
+                    found = match &leaf.label {
+                        Label::Lifetime(name) => Some(region(source, name)),
+                        Label::Static => Some(region(0usize, "'static")),
+                        Label::Associated(name, relative) => split_member(name)
+                            .and_then(|(subject, member): (&str, &str)| -> Option<Region> {
+                                let receiver = self.subject_type(substitutions, subject)?;
+                                member_region(members, receiver, member, relative)
+                            }),
+                        _ => None,
+                    };
+                }
+            } else if let (a::Type::Path(value), Some(owner)) = (&self.source.types[entry.value].kind, entry.owner) {
+                // `type IntoIter: Iterator<Item = Self::Item>` names a sibling.
+                if let Some(member) = value.name.strip_prefix("Self::") { found = member_region(members, owner, member, &path); }
+            }
+            if crate::check::is_view(&self.types, inner) { found = None; }
+            views.push(View { path, referent: inner, mutable, region: found });
+        }
+        views
+    }
+
+    /// The views that the bounds of an instance's own definition tie to its
+    /// lifetimes and type parameters.
+    fn bound_labels(&self, source: usize, substitutions: &BTreeMap<String, usize>, members: &Members) -> BTreeMap<Label, BTreeSet<View>> {
+        let mut labels: BTreeMap<Label, BTreeSet<View>> = BTreeMap::new();
+        for fixed in self.fixed_members(source) {
+            let Some(receiver) = self.subject_type(substitutions, &fixed.subject) else { continue; };
+            let Some(views) = members.get(&(receiver, fixed.owner, fixed.member.clone())) else { continue; };
+            let Some(ty) = self.rigid_member(receiver, fixed.owner, &fixed.member) else { continue; };
+            for leaf in self.region_leaves(source, fixed.value, ty) {
+                if !matches!(leaf.label, Label::Lifetime(_) | Label::Parameter(..) | Label::Associated(..)) { continue; }
+                for view in views {
+                    if view.path != leaf.path { continue; }
+                    if !labels.contains_key(&leaf.label) { labels.insert(leaf.label.clone(), BTreeSet::<View>::new()); }
+                    labels.get_mut(&leaf.label).unwrap().insert(view.clone());
+                }
+            }
+        }
+        labels
+    }
+
+    /// The fixed views that a label stands for, `path` below `root`. None if it
+    /// names no such view.
+    fn named_views(&self, source: usize, substitutions: &BTreeMap<String, usize>, members: &Members,
+        labels: &BTreeMap<Label, BTreeSet<View>>, label: &Label, root: usize, path: &[ir::Projection]) -> Option<BTreeSet<View>> {
+        self.slot_views(source, substitutions, members, labels, label, root, path, 8usize)
+    }
+
+    fn slot_views(&self, source: usize, substitutions: &BTreeMap<String, usize>, members: &Members,
+        labels: &BTreeMap<Label, BTreeSet<View>>, label: &Label, root: usize, path: &[ir::Projection], fuel: usize) -> Option<BTreeSet<View>> {
+        if let Some(views) = labels.get(label) { return Some(views.clone()); }
+        let Label::Associated(name, relative) = label else { return None; };
+        let (subject, member) = split_member(name)?;
+        let receiver = self.subject_type(substitutions, subject)?;
+        let mut owners: BTreeSet<usize> = BTreeSet::new();
+        if let (a::FunctionOwner::Trait(own), true) = (self.source.function_owner(a::FunctionId { index: source }), subject == "Self") {
+            if let Some(owner) = self.member_owner(own.index, member) { owners.insert(owner); }
+        } else {
+            for (written, bound) in self.written_bounds(source) {
+                if written.as_str() != subject { continue; }
+                let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+                let Some(first) = crate::generics::bound_identity(self.source, path).declaration() else { continue; };
+                if let Some(owner) = self.member_owner(first, member) { owners.insert(owner); }
+            }
+        }
+        // `<Zip<I, J> as Iterator>::Item` is what the implementation defines.
+        // The library's blanket conversion also supplies IntoIterator::Item
+        // for a rigid Iterator. An explicit IntoIterator premise keeps its own item.
+        let contracts = self.contracts.as_ref()?;
+        let rigid = contracts.rigid.contains_key(&receiver);
+        let converted = owners.iter().any(|owner: &usize| self.implementations.converts(*owner)
+            && !contracts.has_trait_assumption(receiver, &TraitIdentity::Declared(*owner)));
+        if !rigid || converted {
+            if fuel == 0usize || owners.len() != 1usize { return None; }
+            let owner = owners.pop_first()?;
+            let witness = crate::generics::select_implementation(self.source, &self.implementations, &self.types,
+                &self.applications, receiver, &TraitIdentity::Declared(owner))?;
+            if rigid && !self.implementations.is_conversion(witness.implementation) { return None; }
+            let value = self.associated_definition(witness.implementation, member)?.value?;
+            let method = *self.source.impls[witness.implementation].methods.first()?;
+            let ty = crate::check::projected_type(&self.types, root, &path[..path.len() - relative.len()])?;
+            let mut inner: BTreeMap<String, usize> = witness.substitutions;
+            inner.insert("Self".to_string(), receiver);
+            let known = self.bound_labels(method, &inner, members);
+            for leaf in self.region_leaves(method, value, ty) {
+                if leaf.path == *relative {
+                    return self.slot_views(method, &inner, members, &known, &leaf.label, ty, relative, fuel - 1usize);
+                }
+            }
+            return None;
+        }
+        let mut found: BTreeSet<View> = BTreeSet::new();
+        for ((ty, owner, known), views) in members {
+            if *ty != receiver || known.as_str() != member || !owners.is_empty() && !owners.contains(owner) { continue; }
+            for view in views { if view.path == *relative { found.insert(view.clone()); } }
+        }
+        if found.is_empty() { None } else { Some(found) }
+    }
+
+    /// Every fixed view that the type arguments of a call can give.
+    fn reached_views(&self, substitutions: &BTreeMap<String, usize>, members: &Members) -> BTreeSet<View> {
+        let types = self.reached_types(substitutions);
+        let mut found: BTreeSet<View> = BTreeSet::new();
+        for ((receiver, _, _), views) in members {
+            if types.contains(receiver) { for view in views { found.insert(view.clone()); } }
+        }
+        found
+    }
+
+    /// Whether a type argument holds an abstract type with a member that a bound
+    /// of the enclosing definition fixes.
+    fn abstract_argument(&self, instance: &Instance) -> bool {
+        let types = self.reached_types(&instance.substitutions);
+        self.contracts.as_ref().unwrap().written.iter().any(|member: &WrittenMember| types.contains(&member.receiver))
+    }
+
+    /// Every type in the type arguments of a call and in their members.
+    fn reached_types(&self, substitutions: &BTreeMap<String, usize>) -> BTreeSet<usize> {
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        let mut pending: Vec<usize> = Vec::new();
+        for ty in substitutions.values() { pending.push(*ty); }
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            for ((receiver, _), known) in &self.contracts.as_ref().unwrap().traits {
+                if *receiver == ty { for member in known.values() { pending.push(*member); } }
+            }
+            if let Some((_, arguments)) = self.applications.get(&ty) { pending.extend_from_slice(arguments); }
+            match &self.types[ty].kind {
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Vec { inner }
+                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
+                    | ir::TypeKind::Weak { inner } | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } => pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                _ => {}
+            }
+        }
+        seen
+    }
+
+    fn slot_type(&mut self, slot: &Slot) -> usize {
+        if !slot.mutable { return self.reference(slot.referent, false); }
+        let store = if matches!(self.types[slot.referent].kind, ir::TypeKind::Slice { .. }) { slot.referent } else {
+            self.intern(String::new(), ir::TypeKind::Slice { inner: slot.referent, mutable: false })
+        };
+        let view = self.reference(store, true);
+        self.reference(view, true)
+    }
+
+    /// The result leaves of a closure body, observed as the final check does. None
+    /// if they are not settled: the body calls a definition that can still get slots,
+    /// or a view in it can come from a call whose ordinary contract names no input.
+    fn returned_leaves(&mut self, function: usize, members: &Members) -> Option<Vec<ir::ReturnLeaf>> {
+        if let Some(known) = self.contracts.as_ref().unwrap().returned.get(&function) { return known.clone(); }
+        let found = self.observe_returned(function, members);
+        self.contracts.as_mut().unwrap().returned.insert(function, found.clone());
+        found
+    }
+    fn observe_returned(&mut self, function: usize, members: &Members) -> Option<Vec<ir::ReturnLeaf>> {
+        if !self.closures.checked_functions.contains(&function) { return None; }
+        let keep = self.definition_bodies(function);
+        let mut called: BTreeSet<usize> = BTreeSet::new();
+        for id in &keep {
+            for instruction in &self.functions[*id].body {
+                if let ir::Op::Call { function: callee, .. } = &instruction.op { called.insert(*callee); }
+            }
+        }
+        let mut lent = false;
+        for (id, pending) in &self.pending_functions {
+            let PendingFunction::Source(instance) = pending else { continue; };
+            if !called.contains(id) { continue; }
+            if self.contracts.as_ref().unwrap().unsettled.contains(&instance.source) { return None; }
+            if !self.reached_views(&instance.substitutions, members).is_empty() { lent = true; }
+        }
+        let (_, problems, mut program) = self.verification_program(&keep);
+        if !problems.is_empty() { return None; }
+        let mut refinement: BTreeSet<usize> = BTreeSet::new();
+        for id in 0usize..program.functions.len() {
+            if (self.closures.checked_functions.contains(&id) || self.return_inference.contains(&id))
+                && (keep.contains(&id) || declared(&program.functions[id])) { refinement.insert(id); }
+        }
+        if !crate::check::refine_return_contracts(&mut program, &refinement, &self.return_fallbacks, &self.return_named).is_empty() { return None; }
+        let body = &program.functions[function];
+        let locals: Vec<ir::Local> = body.locals[..body.params].to_vec();
+        let leaves = self.restated(&locals, body.result, &body.return_source);
+        for leaf in &leaves { if lent && matches!(leaf.origin, ir::LeafOrigin::Static) { return None; } }
+        Some(leaves)
+    }
+
+    /// Where a view that a closure returns can come from, if a bound of the callee
+    /// fixes the region of that result. A captured view must outlive the region. One
+    /// from an argument has a region that the bounds fix too, and it must be as long.
+    /// None if the closure can return a view that this does not decide.
+    fn closure_returns(&mut self, instance: &Instance, members: &Members, labels: &BTreeMap<Label, BTreeSet<View>>,
+        locals: &[ir::Local]) -> Option<Vec<Requirement>> {
+        let index = instance.source;
+        let mut found: Vec<Requirement> = Vec::new();
+        for parameter in self.scoped_parameters(index) {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(actual) = instance.substitutions.get(&parameter.name).copied() else { continue; };
+            let mut environment = actual;
+            while let ir::TypeKind::Ref { inner, .. } = self.types[environment].kind { environment = inner; }
+            let Some(signature) = self.callable_signature(actual) else { continue; };
+            for bound in &parameter.bounds {
+                if !self.is_callable_bound(*bound) { continue; }
+                let a::Type::Path(path) = self.source.types[*bound].kind.clone() else { continue; };
+                let a::Type::Tuple(parameters) = self.source.types[path.args[0]].kind.clone() else { continue; };
+                for output in self.region_leaves(index, path.args[1], signature.result) {
+                    let regions = self.fixed_regions(instance, members, labels, &output.label, signature.result, &output.path);
+                    let Some(regions) = regions else { continue; };
+                    let regions = regions?;
+                    let inputs = self.returned_inputs(environment, members, &output.path)?;
+                    let borrowed = self.closures.body(environment).is_some_and(|function: usize| -> bool {
+                        matches!(self.types[self.functions[function].locals[0usize].ty].kind, ir::TypeKind::Ref { .. })
+                    });
+                    for input in inputs {
+                        if input.projections.iter().any(|step: &ir::Projection| matches!(step, ir::Projection::Knot(_))) { return None; }
+                        if input.index > 0usize {
+                            let formal = *parameters.get(input.index - 1usize)?;
+                            let concrete = *signature.arguments.get(input.index - 1usize)?;
+                            let given = self.region_leaves(index, formal, concrete).into_iter()
+                                .find(|leaf: &super::origins::RegionLeaf| leaf.path == input.projections)?;
+                            if given.label == output.label { continue; }
+                            let given = self.fixed_regions(instance, members, labels, &given.label, concrete, &given.path)??;
+                            for long in &given {
+                                for short in &regions {
+                                    if !self.promised_outlives(short.scope, &long.name, &short.name) { return None; }
+                                }
+                            }
+                            continue;
+                        }
+                        // The borrow of the environment itself has no place in it.
+                        let start = if borrowed { 1usize } else { 0usize };
+                        if input.projections.len() <= start || borrowed && input.projections[0usize] != ir::Projection::Deref { return None; }
+                        let mut placed = false;
+                        for (argument, prefix) in self.environments(locals, environment) {
+                            placed = true;
+                            let mut projections = prefix;
+                            projections.extend_from_slice(&input.projections[start..]);
+                            for region in &regions {
+                                found.push(Requirement { argument, projections: projections.clone(), region: region.clone(),
+                                    preserve: false, mutable_storage: false });
+                            }
+                        }
+                        if !placed { return None; }
+                    }
+                }
+            }
+        }
+        Some(found)
+    }
+
+    /// Where the view at `path` in the result of a closure or a function item can
+    /// come from: input 0 is what a closure captures, and the arguments follow.
+    fn returned_inputs(&mut self, environment: usize, members: &Members, path: &[ir::Projection]) -> Option<Vec<ir::InputLeaf>> {
+        let body = self.closures.body(environment);
+        let returned: Vec<ir::ReturnLeaf> = match body {
+            Some(function) => self.returned_leaves(function, members)?,
+            None => {
+                let item = self.functions[self.closures.called_function(environment)?].clone();
+                self.restated(&item.locals[..item.params], item.result, &item.return_source)
+            }
+        };
+        let leaf = result_leaf(&returned, path)?;
+        let mut inputs: Vec<ir::InputLeaf> = match &leaf.origin {
+            ir::LeafOrigin::Inputs { inputs, .. } => inputs.clone(),
+            ir::LeafOrigin::Taken(input) => vec![input.clone()],
+            ir::LeafOrigin::Static => Vec::new(),
+        };
+        if body.is_none() {
+            for at in 0usize..inputs.len() { inputs[at].index += 1usize; }
+        }
+        Some(inputs)
+    }
+
+    /// The fixed member regions that a callable argument can give to
+    /// a result with this label, which the bounds do not fix: in
+    /// `items.fold(first, |_, item| item)` the accumulator gets the item's region.
+    fn callable_regions(&mut self, instance: &Instance, members: &Members, labels: &BTreeMap<Label, BTreeSet<View>>, label: &Label) -> Option<BTreeSet<Region>> {
+        let mut regions: BTreeSet<Region> = BTreeSet::new();
+        let index = instance.source;
+        for parameter in self.scoped_parameters(index) {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(actual) = instance.substitutions.get(&parameter.name).copied() else { continue; };
+            let mut environment = actual;
+            while let ir::TypeKind::Ref { inner, .. } = self.types[environment].kind { environment = inner; }
+            let Some(signature) = self.callable_signature(actual) else { continue; };
+            for bound in &parameter.bounds {
+                if !self.is_callable_bound(*bound) { continue; }
+                let a::Type::Path(path) = self.source.types[*bound].kind.clone() else { continue; };
+                let a::Type::Tuple(parameters) = self.source.types[path.args[0]].kind.clone() else { continue; };
+                for output in self.region_leaves(index, path.args[1], signature.result) {
+                    if output.label != *label { continue; }
+                    let inputs = self.returned_inputs(environment, members, &output.path)?;
+                    for input in inputs {
+                        if input.index == 0usize { continue; }
+                        let (Some(formal), Some(concrete)) = (parameters.get(input.index - 1usize), signature.arguments.get(input.index - 1usize)) else { return None; };
+                        let given = self.region_leaves(index, *formal, *concrete).into_iter()
+                            .find(|leaf: &super::origins::RegionLeaf| leaf.path == input.projections);
+                        let given = given?;
+                        if given.label == *label { continue; }
+                        if let Some(fixed) = self.fixed_regions(instance, members, labels, &given.label, *concrete, &given.path) {
+                            for region in fixed? { regions.insert(region); }
+                        }
+                    }
+                }
+            }
+        }
+        Some(regions)
+    }
+
+    /// The regions that bounds fix for a label. The outer None: no bound fixes it.
+    fn fixed_regions(&self, instance: &Instance, members: &Members, labels: &BTreeMap<Label, BTreeSet<View>>,
+        label: &Label, root: usize, path: &[ir::Projection]) -> Option<Option<BTreeSet<Region>>> {
+        let views = self.named_views(instance.source, &instance.substitutions, members, labels, label, root, path)?;
+        let mut regions: BTreeSet<Region> = BTreeSet::new();
+        for view in views {
+            let Some(region) = view.region else { return Some(None); };
+            regions.insert(region);
+        }
+        Some(Some(regions))
+    }
+
+    /// Where the arguments of a call hold a type with views, also behind a borrow.
+    fn environments(&self, locals: &[ir::Local], wanted: usize) -> Vec<(usize, Vec<ir::Projection>)> {
+        let mut found: Vec<(usize, Vec<ir::Projection>)> = Vec::new();
+        for (argument, local) in locals.iter().enumerate() {
+            let mut pending: Vec<(usize, Vec<ir::Projection>, usize)> = vec![(local.ty, Vec::new(), 0usize)];
+            while let Some((root, prefix, depth)) = pending.pop() {
+                for (path, _) in crate::check::reference_paths(&self.types, root) {
+                    for end in 0usize..path.len() + 1usize {
+                        if crate::check::projected_type(&self.types, root, &path[..end]) != Some(wanted) { continue; }
+                        let mut whole = prefix.clone();
+                        whole.extend_from_slice(&path[..end]);
+                        let place = (argument, whole);
+                        if !found.contains(&place) { found.push(place); }
+                    }
+                    let Some(reference) = crate::check::projected_type(&self.types, root, &path) else { continue; };
+                    let ir::TypeKind::Ref { inner, .. } = self.types[reference].kind else { continue; };
+                    if depth == 4usize { continue; }
+                    let mut behind = prefix.clone();
+                    behind.extend_from_slice(&path);
+                    behind.push(ir::Projection::Deref);
+                    pending.push((inner, behind, depth + 1usize));
+                }
+            }
+        }
+        found
+    }
+
+    /// The scopes whose bounds a call relies on: the callee, and each
+    /// implementation that proves one of these bounds for a type with an abstract
+    /// one inside. None if it is not known which implementation does.
+    fn proving_scopes(&self, instance: &Instance, members: &Members) -> Option<Vec<Instance>> {
+        let mut found: Vec<Instance> = vec![instance.clone()];
+        let mut at = 0usize;
+        while at < found.len() {
+            if found.len() > 64usize { return None; }
+            let scope = found[at].clone();
+            at += 1usize;
+            let mut asked: BTreeSet<(usize, usize)> = BTreeSet::new();
+            let mut bounds: Vec<(String, usize)> = Vec::new();
+            for (subject, bound) in self.written_bounds(scope.source) {
+                let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+                if self.is_callable_bound(bound) { continue; }
+                let Some(first) = crate::generics::bound_identity(self.source, path).declaration() else { continue; };
+                bounds.push((subject, first));
+            }
+            if let a::FunctionOwner::Trait(own) = self.source.function_owner(a::FunctionId { index: scope.source }) {
+                bounds.push(("Self".to_string(), own.index));
+            }
+            for (subject, first) in bounds {
+                let Some(receiver) = self.subject_type(&scope.substitutions, &subject) else { continue; };
+                if self.contracts.as_ref()?.rigid.contains_key(&receiver) { continue; }
+                for owner in self.implied_traits(first) { asked.insert((receiver, owner)); }
+            }
+            for (receiver, owner) in asked {
+                let mut only: BTreeMap<String, usize> = BTreeMap::new();
+                only.insert("Self".to_string(), receiver);
+                if self.reached_views(&only, members).is_empty() { continue; }
+                let gives = !self.source.traits[owner].associated.is_empty();
+                let witness = crate::generics::select_implementation(self.source, &self.implementations, &self.types,
+                    &self.applications, receiver, &TraitIdentity::Declared(owner));
+                // A trait without members makes no two types equal for its user.
+                let Some(witness) = witness else { if gives { return None; } continue; };
+                let Some(method) = self.source.impls[witness.implementation].methods.first() else { if gives { return None; } continue; };
+                let mut substitutions: BTreeMap<String, usize> = witness.substitutions;
+                substitutions.insert("Self".to_string(), receiver);
+                let mut known = false;
+                for scope in &found {
+                    if scope.source == *method && scope.substitutions == substitutions { known = true; break; }
+                }
+                if !known { found.push(Instance { source: *method, substitutions }); }
+            }
+        }
+        Some(found)
+    }
+
+    /// The views that the bounds of a scope make equal, each a member and what is
+    /// written for it. None if such a type is not known.
+    fn member_ties(&mut self, scope: &Instance) -> Option<Vec<Tie>> {
+        let mut found: Vec<Tie> = Vec::new();
+        for known in self.fixed_members(scope.source) {
+            let first = match known.subject.find("::") { Some(end) => known.subject[..end].to_string(), None => known.subject.clone() };
+            // A parameter of the method that stands for its implementation.
+            if !scope.substitutions.contains_key(&first) { continue; }
+            let Ok(ty) = self.resolve(known.value, &scope.substitutions) else { return None; };
+            for leaf in self.region_leaves(scope.source, known.value, ty) {
+                if leaf.preserve { continue; }
+                let member = Label::Associated(format!("{}::{}", known.subject, known.member), leaf.path.clone());
+                found.push(Tie { member, value: leaf.label, ty, path: leaf.path });
+            }
+        }
+        Some(found)
+    }
+
+    /// `bound_labels`, carried on through every equality of the scope: under
+    /// `J: Iterator<Item = I::Item>` and `K: Iterator<Item = J::Item>` an abstract
+    /// one of the three gives its views to the members of all.
+    fn joined_labels(&self, scope: &Instance, members: &Members, ties: &[Tie]) -> BTreeMap<Label, BTreeSet<View>> {
+        let mut labels = self.bound_labels(scope.source, &scope.substitutions, members);
+        for tie in ties {
+            for member in [true, false] {
+                let label = if member { &tie.member } else { &tie.value };
+                let views: BTreeSet<View> = if *label == Label::Static { self.static_view(tie) } else {
+                    self.given_views(scope, members, label, tie).unwrap_or(BTreeSet::new())
+                };
+                if views.is_empty() { continue; }
+                // What is 'static has no name of its own to carry it.
+                let at = if *label == Label::Static { &tie.member } else { label };
+                if !labels.contains_key(at) { labels.insert(at.clone(), BTreeSet::<View>::new()); }
+                for view in views { labels.get_mut(at).unwrap().insert(view); }
+            }
+        }
+        self.join(&mut labels, ties);
+        labels
+    }
+
+    fn join(&self, labels: &mut BTreeMap<Label, BTreeSet<View>>, ties: &[Tie]) {
+        loop {
+            let mut changed = false;
+            for tie in ties {
+                if tie.value == Label::Static || tie.value == Label::Unknown { continue; }
+                for forward in [true, false] {
+                    let (from, to) = if forward { (&tie.member, &tie.value) } else { (&tie.value, &tie.member) };
+                    if !labels.contains_key(from) { continue; }
+                    let views = labels.get(from).unwrap().clone();
+                    if !labels.contains_key(to) { labels.insert(to.clone(), BTreeSet::<View>::new()); }
+                    for view in views { changed |= labels.get_mut(to).unwrap().insert(view); }
+                }
+            }
+            if !changed { return; }
+        }
+    }
+
+    /// The same with `'y: 'x`: what a bound ties to 'y must outlive the region that a
+    /// member gives 'x, so 'y is held to it as well. None if two regions are given
+    /// and the caller does not promise that the one outlives the other.
+    fn outlived_labels(&self, scope: &Instance, mut labels: BTreeMap<Label, BTreeSet<View>>, ties: &[Tie])
+        -> Option<BTreeMap<Label, BTreeSet<View>>> {
+        let mut names: Vec<String> = Vec::new();
+        for parameter in &self.source.functions[scope.source].generics { if parameter.lifetime { names.push(parameter.name.clone()); } }
+        if let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: scope.source }) {
+            for parameter in &self.source.impls[owner.index].generics { if parameter.lifetime { names.push(parameter.name.clone()); } }
+        }
+        let given = labels.clone();
+        for (label, views) in &given {
+            let Label::Lifetime(short) = label else { continue; };
+            for long in &names {
+                if long == short || !self.promised_outlives(scope.source, long, short) { continue; }
+                let at = Label::Lifetime(long.clone());
+                if let Some(other) = given.get(&at) {
+                    let longer = self.one_region(other)?;
+                    let shorter = self.one_region(views)?;
+                    let place = if longer.name == "'static" { shorter.scope } else { longer.scope };
+                    if longer != shorter && !self.promised_outlives(place, &longer.name, &shorter.name) { return None; }
+                    continue;
+                }
+                if !labels.contains_key(&at) { labels.insert(at.clone(), BTreeSet::<View>::new()); }
+                for view in views { labels.get_mut(&at).unwrap().insert(view.clone()); }
+            }
+        }
+        self.join(&mut labels, ties);
+        Some(labels)
+    }
+
+    /// Whether every bound of a scope that can tie two types is one that the rules
+    /// here read. They know a parameter that has a trait, and of a member, as in
+    /// `I::Item: From<J>`, or a compound type, as in `Vec<J>: IntoIterator<Item = I::Item>`,
+    /// only that such a bound may say something about J.
+    fn readable_bounds(&self, scope: &Instance) -> bool {
+        let source = &self.source.functions[scope.source];
+        let mut written: Vec<(bool, a::TypeId)> = Vec::new();
+        for (subject, bound) in self.written_bounds(scope.source) {
+            if subject.contains("::") { written.push((true, bound)); }
+        }
+        let mut predicates: Vec<a::WherePredicate> = source.predicates.clone();
+        if let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: scope.source }) {
+            predicates.extend_from_slice(&self.source.impls[owner.index].predicates);
+        }
+        for predicate in &predicates {
+            if self.subject_name(predicate.target).is_some() { continue; }
+            for bound in &predicate.bounds { written.push((false, *bound)); }
+        }
+        for (member, bound) in written {
+            if self.is_callable_bound(bound) { continue; }
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            if path.name.starts_with('\'') { continue; }
+            if self.source.trait_applications.get(&bound).is_some_and(|lifetimes: &Vec<String>| !lifetimes.is_empty()) { return false; }
+            // `fixed_members` reads the bindings of a member. For a compound type the
+            // implementation behind the bound is not looked up, and it can tie as well.
+            if !path.args.is_empty() || !member && path.declaration.is_some() { return false; }
+        }
+        true
+    }
+
+    fn static_view(&self, tie: &Tie) -> BTreeSet<View> {
+        let mut found: BTreeSet<View> = BTreeSet::new();
+        let Some(reference) = crate::check::projected_type(&self.types, tie.ty, &tie.path) else { return found; };
+        if let ir::TypeKind::Ref { inner, mutable } = self.types[reference].kind {
+            found.insert(View { path: tie.path.clone(), referent: inner, mutable, region: Some(region(0usize, "'static")) });
+        }
+        found
+    }
+
+    /// The views of an abstract type that a member is by its definition alone.
+    fn given_views(&self, scope: &Instance, members: &Members, label: &Label, tie: &Tie) -> Option<BTreeSet<View>> {
+        let none: BTreeMap<Label, BTreeSet<View>> = BTreeMap::new();
+        self.named_views(scope.source, &scope.substitutions, members, &none, label, tie.ty, &tie.path)
+    }
+
+    /// Two members that a bound makes equal are equal in their regions too.
+    fn one_region(&self, views: &BTreeSet<View>) -> Option<Region> {
+        let mut found: Option<Region> = None;
+        for view in views {
+            let region = view.region.clone()?;
+            if found.is_none() { found = Some(region); continue; }
+            let known = found.as_ref().unwrap();
+            if *known == region { continue; }
+            let scope = if known.name == "'static" { region.scope } else { known.scope };
+            if !self.promised_outlives(scope, &known.name, &region.name) || !self.promised_outlives(scope, &region.name, &known.name) { return None; }
+        }
+        found
+    }
+
+    /// What a call must show for the equalities that it relies on. A bound can tie
+    /// a view of an actual type to the region of an abstract one, in the callee or
+    /// in an implementation behind it: `J: Iterator<Item = I::Item>` with a slice
+    /// iterator for J, or `Chain` of both. Which view of the actual type is the
+    /// member stays open, so each view inside it must outlive the region.
+    /// None if the call does not show the equality.
+    fn tied_views(&mut self, instance: &Instance, members: &Members, locals: &[ir::Local]) -> Option<Vec<Requirement>> {
+        let mut found: Vec<Requirement> = Vec::new();
+        for (at, scope) in self.proving_scopes(instance, members)?.iter().enumerate() {
+            let ties = self.member_ties(scope)?;
+            if !self.readable_bounds(scope) { return None; }
+            let labels = self.outlived_labels(scope, self.joined_labels(scope, members, &ties), &ties)?;
+            for (label, views) in &labels {
+                let region = self.one_region(views)?;
+                let mutable = views.iter().any(|view: &View| view.mutable);
+                match label {
+                    Label::Associated(name, _) => {
+                        let mut given = false;
+                        for tie in &ties {
+                            if tie.member != *label && tie.value != *label { continue; }
+                            if self.given_views(scope, members, label, tie).is_some() { given = true; }
+                        }
+                        if given { continue; }
+                        let holder = self.member_holder(scope, name)?;
+                        self.hold(holder, members, &region, mutable, locals, &mut found)?;
+                    }
+                    // The callee's own arguments get the regions of its names.
+                    Label::Lifetime(_) | Label::Parameter(..) if at > 0usize => {
+                        let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: scope.source }) else { return None; };
+                        let receiver = *scope.substitutions.get(&"Self".to_string())?;
+                        for held in self.region_leaves(scope.source, self.source.impls[owner.index].target, receiver) {
+                            let longer = match (&held.label, label) {
+                                (Label::Lifetime(long), Label::Lifetime(short)) => self.promised_outlives(scope.source, long, short),
+                                (own, wanted) => own == wanted,
+                            };
+                            if !longer || held.preserve { continue; }
+                            if mutable && self.exclusive_leaf(receiver, &held.path) { return None; }
+                            self.require_view(receiver, &held.path, &region, locals, &mut found)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.argument_ties(scope, members, &labels, locals, &mut found)?;
+            if at > 0usize { self.stored_members(scope, members, &labels, locals, &mut found)?; }
+            let returned = self.closure_returns(scope, members, &labels, locals)?;
+            found.extend_from_slice(&returned);
+        }
+        Some(found)
+    }
+
+    /// The argument of a trait can tie the type that has the trait to a region:
+    /// `S: Pull<'x>` holds for `&'b T` through `impl<'x> Pull<'x> for &'x T` only
+    /// if 'b is 'x. Where a member fixes the argument, S is held to its region.
+    fn argument_ties(&mut self, scope: &Instance, members: &Members, labels: &BTreeMap<Label, BTreeSet<View>>,
+        locals: &[ir::Local], found: &mut Vec<Requirement>) -> Option<()> {
+        for (subject, bound) in self.written_bounds(scope.source) {
+            if self.is_callable_bound(bound) { continue; }
+            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+            let lifetimes: Vec<String> = self.source.trait_applications.get(&bound).cloned().unwrap_or(Vec::new());
+            if path.args.is_empty() && lifetimes.is_empty() { continue; }
+            let Some(holder) = self.subject_type(&scope.substitutions, &subject) else { continue; };
+            if self.contracts.as_ref()?.rigid.contains_key(&holder) || crate::check::reference_paths(&self.types, holder).is_empty() { continue; }
+            for name in lifetimes {
+                let Some(views) = labels.get(&Label::Lifetime(name)) else { continue; };
+                let region = self.one_region(views)?;
+                self.hold(holder, members, &region, views.iter().any(|view: &View| view.mutable), locals, found)?;
+            }
+            for argument in &path.args {
+                let mut regions: Vec<(BTreeSet<Region>, bool)> = Vec::new();
+                let ty = self.resolve(*argument, &scope.substitutions).ok()?;
+                for leaf in self.region_leaves(scope.source, *argument, ty) {
+                    let Some(fixed) = self.fixed_regions(scope, members, labels, &leaf.label, ty, &leaf.path) else { continue; };
+                    regions.push((fixed?, self.exclusive_leaf(ty, &leaf.path)));
+                }
+                for (fixed, mutable) in regions {
+                    for region in fixed { self.hold(holder, members, &region, mutable, locals, found)?; }
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// A field of an actual type can have an abstract member as its type:
+    /// `Held { x: items, z: &local }` with `z: X::Item`. What is stored there has the
+    /// region of the member.
+    fn stored_members(&mut self, scope: &Instance, members: &Members, labels: &BTreeMap<Label, BTreeSet<View>>,
+        locals: &[ir::Local], found: &mut Vec<Requirement>) -> Option<()> {
+        let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: scope.source }) else { return Some(()); };
+        let receiver = *scope.substitutions.get(&"Self".to_string())?;
+        for held in self.region_leaves(scope.source, self.source.impls[owner.index].target, receiver) {
+            if held.preserve || !matches!(held.label, Label::Associated(..)) { continue; }
+            let Some(regions) = self.fixed_regions(scope, members, labels, &held.label, receiver, &held.path) else { continue; };
+            if self.exclusive_leaf(receiver, &held.path) { return None; }
+            for region in regions? { self.require_view(receiver, &held.path, &region, locals, found)?; }
+        }
+        Some(())
+    }
+
+    /// The actual type that gives `U::IntoIter::Item`: U, if no more is known.
+    fn member_holder(&self, scope: &Instance, name: &str) -> Option<usize> {
+        let mut subject = split_member(name)?.0;
+        loop {
+            if let Some(ty) = self.subject_type(&scope.substitutions, subject) {
+                return if self.contracts.as_ref()?.rigid.contains_key(&ty) { None } else { Some(ty) };
+            }
+            subject = split_member(subject)?.0;
+        }
+    }
+
+    /// Hold every view inside an actual type to a region.
+    fn hold(&self, holder: usize, members: &Members, region: &Region, mutable: bool, locals: &[ir::Local],
+        found: &mut Vec<Requirement>) -> Option<()> {
+        let mut only: BTreeMap<String, usize> = BTreeMap::new();
+        only.insert("Self".to_string(), holder);
+        for ty in self.reached_types(&only) {
+            match self.types[ty].kind {
+                ir::TypeKind::Ref { .. } => continue,
+                ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } => return None,
+                _ => {}
+            }
+            // What an abstract callable or a function pointer returns has no place.
+            if self.callable_signature(ty).is_some() && self.closures.body(ty).is_none() && self.closures.called_function(ty).is_none() { return None; }
+        }
+        for view in self.reached_views(&only, members) {
+            let mut both: BTreeSet<View> = BTreeSet::new();
+            both.insert(View { region: Some(region.clone()), ..view.clone() });
+            both.insert(view);
+            self.one_region(&both)?;
+        }
+        for (path, _) in crate::check::reference_paths(&self.types, holder) {
+            if mutable { return None; }
+            self.require_view(holder, &path, region, locals, found)?;
+        }
+        Some(())
+    }
+
+    fn require_view(&self, holder: usize, path: &[ir::Projection], region: &Region, locals: &[ir::Local],
+        found: &mut Vec<Requirement>) -> Option<()> {
+        let places = self.environments(locals, holder);
+        if places.is_empty() { return None; }
+        for (argument, mut projections) in places {
+            projections.extend_from_slice(path);
+            found.push(Requirement { argument, projections, region: region.clone(), preserve: false, mutable_storage: false });
+        }
+        Some(())
+    }
+
+    /// An input equality is a premise of the call even if no result borrows
+    /// from it. Record it before trying either form of the enclosing body.
+    /// A call that reaches a rigid receiver belongs to that receiver's scope.
+    fn member_inputs(&mut self, candidate: &Candidate, instances: &BTreeMap<usize, Instance>) {
+        let members = &candidate.members;
+        let mut called: BTreeSet<usize> = BTreeSet::new();
+        for id in self.definition_bodies(candidate.id) {
+            for instruction in &self.functions[id].body {
+                if let ir::Op::Call { function, .. } = &instruction.op { called.insert(*function); }
+            }
+        }
+        for id in called {
+            let Some(instance) = instances.get(&id) else { continue; };
+            if self.reached_views(&instance.substitutions, members).is_empty() { continue; }
+            let Some(ties) = self.member_ties(instance) else { continue; };
+            let labels = self.joined_labels(instance, members, &ties);
+            let function = &self.functions[id];
+            let locals = function.locals[..function.params].to_vec();
+            let mut fixed: Vec<(Label, Region)> = Vec::new();
+            for (label, views) in &labels {
+                for view in views {
+                    if let Some(region) = &view.region { fixed.push((label.clone(), region.clone())); }
+                }
+            }
+            let source = &self.source.functions[instance.source];
+            for (at, parameter) in source.params.iter().enumerate() {
+                for leaf in self.region_leaves(instance.source, parameter.ty, locals[at].ty) {
+                    let Some(Some(regions)) = self.fixed_regions(instance, members, &labels, &leaf.label, locals[at].ty, &leaf.path) else { continue; };
+                    for region in regions { fixed.push((leaf.label.clone(), region)); }
+                }
+            }
+            // An exclusive result can come from the item or from an explicit
+            // argument. The second source need not last as long as the first.
+            let result = function.result;
+            let mut limits: Vec<(Vec<ir::Projection>, Region)> = Vec::new();
+            for leaf in self.region_leaves(instance.source, source.result, result) {
+                if leaf.preserve || !self.exclusive_leaf(result, &leaf.path) { continue; }
+                let regions = match self.fixed_regions(instance, members, &labels, &leaf.label, result, &leaf.path) {
+                    Some(fixed) => fixed,
+                    None => self.callable_regions(instance, members, &labels, &leaf.label),
+                };
+                if let Some(regions) = regions {
+                    for region in regions { limits.push((leaf.path.clone(), region)); }
+                }
+            }
+            if !limits.is_empty() { self.contracts.as_mut().unwrap().member_results.insert(id, limits); }
+            if !fixed.is_empty() { self.contracts.as_mut().unwrap().member_inputs.insert(id, fixed); }
+            if let Some(requirements) = self.tied_views(instance, members, &locals) {
+                if !requirements.is_empty() { self.contracts.as_mut().unwrap().slot_requirements.insert(id, requirements); }
+            }
+        }
+    }
+
+    /// The contract of a callee with slots for the views that its type arguments
+    /// give. A label that the bounds fix is that region and no other: a view that
+    /// goes in under it must outlive the region, so the result needs no input.
+    fn hidden_views(&mut self, id: usize, instance: &Instance, members: &Members) -> Carried {
+        let index = instance.source;
+        let reached = self.reached_views(&instance.substitutions, members);
+        if reached.is_empty() { return Carried::Unneeded; }
+        let source = self.source.functions[index].clone();
+        let function = self.functions[id].clone();
+        let locals: Vec<ir::Local> = function.locals[..function.params].to_vec();
+        let Some(ties) = self.member_ties(instance) else { return Carried::Refused; };
+        let labels = self.joined_labels(instance, members, &ties);
+        let Some(requirements) = self.tied_views(instance, members, &locals) else { return Carried::Refused; };
+        self.contracts.as_mut().unwrap().slotted = true;
+        let open = self.return_source(index, &source, &locals, function.result, &instance.substitutions);
+        self.contracts.as_mut().unwrap().slotted = false;
+        let Ok((open, _)) = open else { return Carried::Refused; };
+        let open = self.restated(&locals, function.result, &open);
+        let known = self.restated(&locals, function.result, &function.return_source);
+        let mut slots: Vec<Slot> = Vec::new();
+        let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
+        let families = self.families(index);
+        let written = self.region_leaves(index, source.result, function.result);
+        for (path, mutable) in crate::check::reference_paths(&self.types, function.result) {
+            let mut output: Option<Label> = None;
+            for leaf in &written {
+                if !leaf.preserve && leaf.path == path { output = Some(leaf.label.clone()); break; }
+            }
+            let Some(output) = output else { return Carried::Refused; };
+            let label = self.defined_label(index, &source, function.result, &path, &output);
+            let views = self.named_views(index, &instance.substitutions, members, &labels, &label, function.result, &path);
+            let direct = views.is_some();
+            let mut views: BTreeSet<View> = views.unwrap_or(BTreeSet::new());
+            let mut inputs: Vec<ir::InputLeaf> = Vec::new();
+            if !direct {
+                let before = result_leaf(&known, &path);
+                let family = matches!(label, Label::Parameter(..) | Label::Associated(..));
+                let supplied = before.as_ref().is_some_and(|leaf: &ir::ReturnLeaf| matches!(leaf.origin, ir::LeafOrigin::Inputs { .. }));
+                if family && (!supplied || families.determined(&label)) { views = reached.clone(); }
+                else if let Label::Lifetime(short) = &label {
+                    for (long, found) in &labels {
+                        if let Label::Lifetime(long) = long {
+                            if self.promised_outlives(index, long, short) { for view in found { views.insert(view.clone()); } }
+                        }
+                    }
+                }
+                if views.is_empty() || mutable && supplied {
+                    if mutable && !views.is_empty() && !self.callable_regions(instance, members, &labels, &label)
+                        .is_some_and(|regions| regions.is_empty()) { return Carried::Refused; }
+                    let Some(before) = before else { return Carried::Refused; };
+                    leaves.push(before);
+                    continue;
+                }
+                // An abstract type hides no other view, so the borrow of a
+                // receiver no longer stands for what lies behind it.
+                for leaf in &open {
+                    if leaf.store.is_some() || leaf.projections != path { continue; }
+                    if let ir::LeafOrigin::Inputs { inputs: from, .. } = &leaf.origin { inputs = from.clone(); }
+                }
+            }
+            let mut chosen: BTreeSet<Slot> = BTreeSet::new();
+            let referent = crate::check::projected_type(&self.types, function.result, &path);
+            for view in &views {
+                let Some(region) = &view.region else { return Carried::Refused; };
+                if mutable && !view.mutable { continue; }
+                if !mutable && region.name == "'static" { continue; }
+                chosen.insert(Slot { region: region.clone(), referent: view.referent, mutable });
+            }
+            let origin = if mutable {
+                // One of several views is the one with the type of the result.
+                if chosen.len() > 1usize {
+                    let mut same: BTreeSet<Slot> = BTreeSet::new();
+                    for slot in &chosen {
+                        if referent.is_some_and(|ty: usize| -> bool {
+                            matches!(self.types[ty].kind, ir::TypeKind::Ref { inner, .. } if inner == slot.referent)
+                        }) { same.insert(slot.clone()); }
+                    }
+                    chosen = same;
+                }
+                if chosen.len() != 1usize || !inputs.is_empty() { return Carried::Refused; }
+                let at = place(&mut slots, chosen.pop_first().unwrap());
+                ir::LeafOrigin::Taken(ir::InputLeaf { index: function.params + at, projections: vec![ir::Projection::Deref] })
+            } else {
+                for slot in chosen {
+                    let at = place(&mut slots, slot);
+                    inputs.push(ir::InputLeaf { index: function.params + at, projections: Vec::new() });
+                }
+                origin_of(inputs)
+            };
+            leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path, origin });
+        }
+        let mut fixed: Vec<(Label, Region)> = Vec::new();
+        for (label, views) in &labels {
+            for view in views {
+                let Some(region) = &view.region else { return Carried::Refused; };
+                if !fixed.contains(&(label.clone(), region.clone())) { fixed.push((label.clone(), region.clone())); }
+            }
+        }
+        // Storage under such a label can receive a new view of its region.
+        let mut stores: Vec<ir::ReturnLeaf> = Vec::new();
+        for (at, parameter) in source.params.iter().enumerate() {
+            for leaf in self.region_leaves(index, parameter.ty, locals[at].ty) {
+                let Some(views) = self.named_views(index, &instance.substitutions, members, &labels, &leaf.label, locals[at].ty, &leaf.path) else { continue; };
+                let exclusive = self.exclusive_leaf(locals[at].ty, &leaf.path);
+                let mut inputs: Vec<ir::InputLeaf> = Vec::new();
+                for view in views {
+                    let Some(region) = view.region else { return Carried::Refused; };
+                    if !fixed.contains(&(leaf.label.clone(), region.clone())) { fixed.push((leaf.label.clone(), region.clone())); }
+                    if region.name == "'static" || !leaf.mutable_storage { continue; }
+                    if exclusive { return Carried::Refused; }
+                    let slot = place(&mut slots, Slot { region, referent: view.referent, mutable: false });
+                    inputs.push(ir::InputLeaf { index: function.params + slot, projections: Vec::new() });
+                }
+                if !inputs.is_empty() {
+                    stores.push(ir::ReturnLeaf { store: Some(at), separated: false, projections: leaf.path, origin: origin_of(inputs) });
+                }
+            }
+        }
+        for leaf in &known { if leaf.store.is_some() { leaves.push(leaf.clone()); } }
+        if slots.is_empty() && fixed.is_empty() && requirements.is_empty() { return Carried::Unneeded; }
+        let previous = if leaves.is_empty() { None } else { Some(ir::ReturnSource::Leaves(leaves)) };
+        let contract = self.with_stores(&locals, function.result, previous, stores);
+        Carried::Slots(Hidden { contract, slots, labels: fixed, requirements })
+    }
+
+    /// The contract of the definition itself: its result and its stores can take
+    /// a view from each slot whose region the signature lets them have.
+    fn slotted_contract(&self, id: usize, instance: &Instance, members: &Members, slots: &[Slot]) -> Option<ir::ReturnSource> {
+        let index = instance.source;
+        let source = &self.source.functions[index];
+        let function = &self.functions[id];
+        let labels = self.bound_labels(index, &instance.substitutions, members);
+        let supplies = |label: &Label, mutable: bool, root: usize, path: &[ir::Projection]| -> Vec<ir::InputLeaf> {
+            let mut found = Vec::new();
+            let views = self.named_views(index, &instance.substitutions, members, &labels, label, root, path);
+            for (at, slot) in slots.iter().enumerate() {
+                let known = match label {
+                    Label::Lifetime(short) => slot.region.name == "'static" || self.promised_outlives(index, &slot.region.name, short),
+                    Label::Associated(..) => views.as_ref().is_some_and(|views: &BTreeSet<View>| -> bool {
+                        views.iter().any(|view: &View| view.region.as_ref() == Some(&slot.region))
+                    }),
+                    _ => false,
+                };
+                if known && slot.mutable == mutable {
+                    let projections = if mutable { vec![ir::Projection::Deref] } else { Vec::new() };
+                    found.push(ir::InputLeaf { index: function.params + at, projections });
+                }
+            }
+            found
+        };
+        let locals: Vec<ir::Local> = function.locals[..function.params].to_vec();
+        let known = self.restated(&locals, function.result, &function.return_source);
+        let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
+        for output in self.region_leaves(index, source.result, function.result) {
+            if output.preserve { continue; }
+            let mutable = self.exclusive_leaf(function.result, &output.path);
+            let label = self.defined_label(index, source, function.result, &output.path, &output.label);
+            let mut from = supplies(&label, mutable, function.result, &output.path);
+            let before = result_leaf(&known, &output.path);
+            let origin = match (before, mutable) {
+                // Even with a written exclusive input for the same lifetime,
+                // the body may take the result from the member. The checker
+                // must verify that source before this form can replace the old one.
+                (Some(leaf), true) => match leaf.origin {
+                    ir::LeafOrigin::Inputs { .. } if from.len() == 1usize =>
+                        ir::LeafOrigin::Taken(from.pop().unwrap()),
+                    origin => origin,
+                },
+                (None, true) => {
+                    if from.len() != 1usize { return function.return_source.clone(); }
+                    ir::LeafOrigin::Taken(from.pop().unwrap())
+                }
+                (Some(leaf), false) => match leaf.origin {
+                    ir::LeafOrigin::Inputs { mut inputs, exact } => {
+                        let exact = exact && from.is_empty();
+                        inputs.append(&mut from);
+                        ir::LeafOrigin::Inputs { inputs, exact }
+                    }
+                    ir::LeafOrigin::Static => origin_of(from),
+                    origin => origin,
+                },
+                (None, false) => origin_of(from),
+            };
+            leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: output.path, origin });
+        }
+        for leaf in &known { if leaf.store.is_some() { leaves.push(leaf.clone()); } }
+        let mut stores: Vec<ir::ReturnLeaf> = Vec::new();
+        for (at, parameter) in source.params.iter().enumerate() {
+            for leaf in self.region_leaves(index, parameter.ty, locals[at].ty) {
+                if !leaf.mutable_storage || self.exclusive_leaf(locals[at].ty, &leaf.path) { continue; }
+                let from = supplies(&leaf.label, false, locals[at].ty, &leaf.path);
+                if !from.is_empty() {
+                    stores.push(ir::ReturnLeaf { store: Some(at), separated: false, projections: leaf.path, origin: origin_of(from) });
+                }
+            }
+        }
+        let previous = if leaves.is_empty() { None } else { Some(ir::ReturnSource::Leaves(leaves)) };
+        self.with_stores(&locals, function.result, previous, stores)
+    }
+
+    /// The functions with a body that a definition reaches, itself included.
+    fn definition_bodies(&self, root: usize) -> BTreeSet<usize> {
+        let mut found: BTreeSet<usize> = BTreeSet::new();
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            if declared(&self.functions[id]) || !found.insert(id) { continue; }
+            for (callee, _, _) in self.inner_bodies(id) { pending.push(callee); }
+            for instruction in &self.functions[id].body {
+                if let ir::Op::Bind { function, .. } = &instruction.op { pending.push(*function); }
+            }
+        }
+        found
+    }
+
+    /// Whether anything but the body of `root` reaches one of these functions.
+    fn reached_elsewhere(&self, root: usize, functions: &BTreeSet<usize>) -> bool {
+        for (_, id) in &self.destructors { if functions.contains(id) { return true; } }
+        for witness in &self.dyns.witnesses {
+            for method in &witness.methods { if functions.contains(method) { return true; } }
+        }
+        for (index, function) in self.functions.iter().enumerate() {
+            for instruction in &function.body {
+                match &instruction.op {
+                    ir::Op::Call { function: callee, .. } => if index != root && functions.contains(callee) { return true; },
+                    ir::Op::Bind { function: callee, .. } => if functions.contains(callee) { return true; },
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
+    /// Give one definition its slots. False leaves everything as it was.
+    fn give_slots(&mut self, root: usize, instance: &Instance, members: &Members) -> bool {
+        let function = self.functions[root].clone();
+        let body = self.scoped_bodies.get(&root).cloned();
+        if body.as_ref().is_some_and(|body: &super::scoped_locals::Body| body.environment.is_some()) { return false; }
+        let mut sources: BTreeMap<usize, Instance> = BTreeMap::new();
+        for (id, pending) in &self.pending_functions {
+            if let PendingFunction::Source(instance) = pending { sources.insert(*id, instance.clone()); }
+        }
+        // Inner bodies call the same declarations. One that needs a slot there
+        // is reached from elsewhere, and is refused below.
+        let mut called: BTreeSet<usize> = BTreeSet::new();
+        for id in self.definition_bodies(root) {
+            for instruction in &self.functions[id].body {
+                match &instruction.op {
+                    ir::Op::Call { function, .. } => { called.insert(*function); }
+                    ir::Op::Par => return false,
+                    _ => {}
+                }
+            }
+        }
+        let mut recursive = false;
+        let mut hidden: BTreeMap<usize, Hidden> = BTreeMap::new();
+        for id in called {
+            let Some(callee) = sources.get(&id) else { continue; };
+            if id == root { recursive = true; continue; }
+            match self.hidden_views(id, callee, members) {
+                Carried::Unneeded => {}
+                Carried::Refused => return false,
+                Carried::Slots(found) => { hidden.insert(id, found); }
+            }
+        }
+        let mut changed: BTreeSet<usize> = BTreeSet::new();
+        changed.insert(root);
+        let mut slots: Vec<Slot> = Vec::new();
+        for (id, found) in &hidden {
+            changed.insert(*id);
+            for slot in &found.slots { place(&mut slots, slot.clone()); }
+        }
+        if slots.is_empty() || self.reached_elsewhere(root, &changed) { return false; }
+        let contract = self.slotted_contract(root, instance, members, &slots);
+        let mut types: Vec<usize> = Vec::new();
+        for slot in &slots { types.push(self.slot_type(slot)); }
+
+        let mut slotted = function.clone();
+        slotted.return_source = contract;
+        slotted.params = function.params + slots.len();
+        slotted.locals = function.locals[..function.params].to_vec();
+        for (index, ty) in types.iter().enumerate() {
+            slotted.locals.push(ir::Local { name: format!("$slot{index}"), ty: *ty, mutable: false });
+        }
+        slotted.locals.extend_from_slice(&function.locals[function.params..]);
+        let mut mapping: Vec<usize> = Vec::new();
+        for local in 0usize..function.locals.len() {
+            mapping.push(if local < function.params { local } else { local + slots.len() });
+        }
+        slotted.body = Vec::new();
+        let mut moved = super::loan_ends::Moved { points: Vec::new(), operations: Vec::new() };
+        for instruction in &function.body {
+            moved.points.push(slotted.body.len());
+            let mut op = crate::optimizer::remap(&instruction.op, &mapping);
+            if let ir::Op::Call { function: callee, args, .. } = &mut op {
+                // A recursive call hands on every slot of the definition itself.
+                let handed: Vec<Slot> = if *callee == root { slots.clone() } else {
+                    hidden.get(callee).map(|found: &Hidden| -> Vec<Slot> { found.slots.clone() }).unwrap_or(Vec::new())
+                };
+                for slot in &handed {
+                    let at = place(&mut slots, slot.clone());
+                    let dst = slotted.locals.len();
+                    slotted.locals.push(ir::Local { name: "$".to_string(), ty: types[at], mutable: false });
+                    let from = ir::Place::local(function.params + at);
+                    // Each call gets the slot for its own duration.
+                    let hand = if slot.mutable {
+                        ir::Op::Borrow { dst, place: ir::Place { local: from.local, projections: vec![ir::Projection::Deref] }, mutable: true }
+                    } else { ir::Op::Read { dst, place: from, moving: false } };
+                    slotted.body.push(ir::Instruction { op: hand, file: instruction.file, line: instruction.line, column: instruction.column });
+                    args.push(dst);
+                }
+            }
+            // A body ends each of its parameters before it returns.
+            if matches!(op, ir::Op::Return { .. }) {
+                let mut at = types.len();
+                while at > 0usize {
+                    at -= 1usize;
+                    let end = ir::Op::Drop { place: ir::Place::local(function.params + at) };
+                    slotted.body.push(ir::Instruction { op: end, file: instruction.file, line: instruction.line, column: instruction.column });
+                }
+            }
+            moved.operations.push(slotted.body.len());
+            slotted.body.push(ir::Instruction { op, file: instruction.file, line: instruction.line, column: instruction.column });
+        }
+        moved.points.push(slotted.body.len());
+        if let Some(mut body) = body {
+            body.move_positions(&moved, &slotted.body);
+            for at in 0usize..body.annotations.bindings.len() { shift(&mut body.annotations.bindings[at].place, &mapping); }
+            for at in 0usize..body.parameters.len() { shift(&mut body.parameters[at].place, &mapping); }
+            let mut checkpoints: BTreeMap<usize, Vec<Annotation>> = BTreeMap::new();
+            for (point, mut entries) in std::mem::replace(&mut body.annotations.checkpoints, BTreeMap::new()) {
+                for at in 0usize..entries.len() { shift(&mut entries[at].place, &mapping); }
+                checkpoints.insert(point, entries);
+            }
+            body.annotations.checkpoints = checkpoints;
+            let mut constructions: BTreeMap<usize, Vec<Construction>> = BTreeMap::new();
+            for (point, mut entries) in std::mem::replace(&mut body.constructions, BTreeMap::new()) {
+                for at in 0usize..entries.len() { shift(&mut entries[at].place, &mapping); }
+                constructions.insert(point, entries);
+            }
+            body.constructions = constructions;
+            self.scoped_bodies.insert(root, body);
+        }
+        self.functions[root] = slotted;
+        if recursive {
+            let mut fixed: Vec<(Label, Region)> = Vec::new();
+            for (label, views) in self.bound_labels(instance.source, &instance.substitutions, members) {
+                for view in views {
+                    let Some(region) = view.region else { return false; };
+                    if !fixed.contains(&(label.clone(), region.clone())) { fixed.push((label.clone(), region)); }
+                }
+            }
+            self.contracts.as_mut().unwrap().slot_labels.insert(root, fixed);
+        }
+        for id in &changed {
+            self.return_inference.remove(id);
+            self.return_fallbacks.remove(id);
+            self.return_named.remove(id);
+        }
+        self.contracts.as_mut().unwrap().slots.insert(root, slots);
+        for (id, found) in hidden {
+            let mut types: Vec<usize> = Vec::new();
+            for slot in &found.slots { types.push(self.slot_type(slot)); }
+            let callee = &mut self.functions[id];
+            callee.locals.truncate(callee.params);
+            for (index, ty) in types.iter().enumerate() {
+                callee.locals.push(ir::Local { name: format!("$slot{index}"), ty: *ty, mutable: false });
+            }
+            callee.params += types.len();
+            callee.return_source = found.contract;
+            callee.body = vec![stub()];
+            let contracts = self.contracts.as_mut().unwrap();
+            contracts.slot_labels.insert(id, found.labels);
+            contracts.slot_requirements.insert(id, found.requirements);
+        }
+        true
+    }
+
+    /// The regions of the hidden parameters of a definition.
+    pub(super) fn slot_regions(&self, function: usize, scope: &mut Scope) {
+        let Some(slots) = self.contracts.as_ref().and_then(|contracts| contracts.slots.get(&function)) else { return; };
+        let first = self.functions[function].params - slots.len();
+        for (at, slot) in slots.iter().enumerate() {
+            let index = first + at;
+            if !slot.mutable {
+                scope.parameters.insert(ir::InputLeaf { index, projections: Vec::new() }, slot.region.clone());
+                continue;
+            }
+            let borrow = region(slot.region.scope, &format!("@slot{at}"));
+            insert_outlives(&mut scope.outlives, slot.region.clone(), borrow.clone());
+            scope.parameters.insert(ir::InputLeaf { index, projections: Vec::new() }, borrow);
+            scope.parameters.insert(ir::InputLeaf { index, projections: vec![ir::Projection::Deref] }, slot.region.clone());
+        }
+    }
+
+    /// Which of these definitions hold, each for itself. Every check reads the
+    /// whole program, so they are checked together and split only on a failure.
+    fn holding(&mut self, roots: &[usize]) -> BTreeSet<usize> {
+        let mut found: BTreeSet<usize> = BTreeSet::new();
+        let mut pending: Vec<Vec<usize>> = vec![roots.to_vec()];
+        while let Some(group) = pending.pop() {
+            if group.is_empty() { continue; }
+            if self.verified(&group) { for id in group { found.insert(id); } continue; }
+            if group.len() == 1usize { continue; }
+            let half = group.len() / 2usize;
+            pending.push(group[half..].to_vec());
+            pending.push(group[..half].to_vec());
+        }
+        found
+    }
+
+    /// The program with these bodies alone; every other body is a stub.
+    fn verification_program(&mut self, keep: &BTreeSet<usize>) -> (BTreeMap<usize, Scope>, Vec<a::Diagnostic>, ir::Program) {
+        let original = self.functions.clone();
+        for index in 0usize..self.functions.len() {
+            if !keep.contains(&index) { self.functions[index].body = vec![stub()]; }
+        }
+        let (scopes, mut problems) = self.scoped_definitions(keep, &BTreeSet::new());
+        self.propagate_stores();
+        problems.extend_from_slice(&self.exchanged_moves());
+        problems.extend_from_slice(&self.hidden_moves());
+        let program = ir::Program {
+            sources: super::source_paths(self.source), types: self.types.clone(),
+            functions: std::mem::replace(&mut self.functions, original),
+            destructors: self.destructors.clone(), dyn_witnesses: self.dyns.witnesses.clone(),
+        };
+        (scopes, problems, program)
+    }
+
+    /// Check these definitions with their inner bodies.
+    fn verified(&mut self, roots: &[usize]) -> bool {
+        let mut keep: BTreeSet<usize> = BTreeSet::new();
+        for root in roots { for id in self.definition_bodies(*root) { keep.insert(id); } }
+        let (scopes, problems, mut program) = self.verification_program(&keep);
+        let mut refinement = self.closures.checked_functions.clone();
+        for function in &self.return_inference { refinement.insert(*function); }
+        if !problems.is_empty() { return false; }
+        if !crate::check::refine_return_contracts(&mut program, &refinement, &self.return_fallbacks, &self.return_named).is_empty() { return false; }
+        if !super::closures::check_callable_returns(&program, &self.closures, Some(&keep)).is_empty() { return false; }
+        if !crate::check::scoped::check_definitions(&program, &scopes).is_empty() { return false; }
+        crate::check::check_all(program).is_ok()
+    }
+
+    /// Whether the result or a store of a definition can be a view of a member.
+    fn lends_members(&self, id: usize, instance: &Instance, members: &Members) -> bool {
+        let mut slots: Vec<Slot> = Vec::new();
+        for views in members.values() {
+            for view in views {
+                if let Some(region) = &view.region {
+                    place(&mut slots, Slot { region: region.clone(), referent: view.referent, mutable: false });
+                    place(&mut slots, Slot { region: region.clone(), referent: view.referent, mutable: true });
+                }
+            }
+        }
+        let params = self.functions[id].params;
+        let Some(ir::ReturnSource::Leaves(leaves)) = self.slotted_contract(id, instance, members, &slots) else {
+            return crate::check::is_view(&self.types, self.functions[id].result);
+        };
+        leaves.iter().any(|leaf: &ir::ReturnLeaf| match &leaf.origin {
+            ir::LeafOrigin::Inputs { inputs, .. } => inputs.iter().any(|input: &ir::InputLeaf| input.index >= params),
+            ir::LeafOrigin::Taken(input) => input.index >= params,
+            ir::LeafOrigin::Static => false,
+        })
+    }
+
+    /// Whether a body calls one of these definitions with an abstract type that
+    /// gives views.
+    fn calls_slotted(&self, root: usize, instances: &BTreeMap<usize, Instance>, members: &Members) -> bool {
+        let slotted = &self.contracts.as_ref().unwrap().slot_sources;
+        if slotted.is_empty() { return false; }
+        for id in self.definition_bodies(root) {
+            for instruction in &self.functions[id].body {
+                let ir::Op::Call { function, .. } = &instruction.op else { continue; };
+                let Some(callee) = instances.get(function) else { continue; };
+                if slotted.contains(&callee.source) && !self.reached_views(&callee.substitutions, members).is_empty() { return true; }
+            }
+        }
+        false
+    }
+
+    /// Give slots to the definitions that hold with them. One that lends a view
+    /// of a member always tries: only its form with slots proves the region, and
+    /// only then do its instances name the views inside an actual type. Others
+    /// need slots just where their ordinary form fails, so `all` asks for them.
+    /// The ordinary form of a caller takes the view of a callee for a static one.
+    /// If the callee holds only with slots, its callers must hold with them too.
+    pub(super) fn slot_definitions(&mut self, bodies: &[(usize, usize)], all: bool) {
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for (source, id) in bodies {
+            if self.fixed_members(*source).is_empty() { continue; }
+            let mut found: Option<Instance> = None;
+            for (function, pending) in &self.pending_functions {
+                if function == id { if let PendingFunction::Source(instance) = pending { found = Some(instance.clone()); } }
+            }
+            let Some(instance) = found else { continue; };
+            if instance.source != *source { continue; }
+            let members = self.definition_members(*source, &instance.substitutions);
+            let known = members.values().any(|views: &Vec<View>| views.iter().any(|view: &View| view.region.is_some()));
+            if !known { continue; }
+            let lends = self.lends_members(*id, &instance, &members);
+            candidates.push(Candidate { id: *id, instance, members, lends, form: Form::Untried });
+        }
+        if candidates.is_empty() { return; }
+        let mut unsettled: BTreeSet<usize> = BTreeSet::new();
+        for candidate in &candidates { unsettled.insert(candidate.instance.source); }
+        let contracts = self.contracts.as_mut().unwrap();
+        for source in &contracts.slot_sources { unsettled.remove(source); }
+        contracts.unsettled = unsettled;
+        contracts.returned.clear();
+        let mut instances: BTreeMap<usize, Instance> = BTreeMap::new();
+        for (id, pending) in &self.pending_functions {
+            if let PendingFunction::Source(instance) = pending { instances.insert(*id, instance.clone()); }
+        }
+        for candidate in &candidates { self.member_inputs(candidate, &instances); }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let mut open: Vec<usize> = Vec::new();
+            for at in 0usize..candidates.len() {
+                if candidates[at].form != Form::Untried || !candidates[at].lends && !all
+                    || self.contracts.as_ref().unwrap().slot_sources.contains(&candidates[at].instance.source)
+                    || self.calls_slotted(candidates[at].id, &instances, &candidates[at].members) { continue; }
+                open.push(at);
+            }
+            if !open.is_empty() {
+                changed = true;
+                self.settle(&mut candidates, &open, &instances);
+            }
+            for at in 0usize..candidates.len() {
+                let (id, source, form) = (candidates[at].id, candidates[at].instance.source, candidates[at].form);
+                if form == Form::Kept || self.contracts.as_ref().unwrap().slot_sources.contains(&source) { continue; }
+                let forced = self.calls_slotted(id, &instances, &candidates[at].members);
+                if form == Form::Slots {
+                    if forced { self.need_slots(source, &instances); changed = true; }
+                    continue;
+                }
+                // The next round settles one that nothing forces.
+                if !forced { continue; }
+                changed = true;
+                let (given, holds) = self.try_slots(&candidates[at], true);
+                candidates[at].form = if given { Form::Slots } else { Form::Kept };
+                if given { self.need_slots(source, &instances); }
+                if holds { self.member_proofs.insert(source); }
+            }
+        }
+    }
+
+    /// Find the form of these definitions, which no callee forces to have slots.
+    fn settle(&mut self, candidates: &mut Vec<Candidate>, open: &[usize], instances: &BTreeMap<usize, Instance>) {
+        let mut roots: Vec<usize> = Vec::new();
+        for at in open { roots.push(candidates[*at].id); }
+        let ordinary = self.holding(&roots);
+        let mut pending: Vec<Vec<usize>> = vec![Vec::new()];
+        for at in open {
+            candidates[*at].form = Form::Ordinary;
+            if candidates[*at].lends || !ordinary.contains(&candidates[*at].id) { pending[0usize].push(*at); }
+        }
+        while let Some(group) = pending.pop() {
+            if group.is_empty() { continue; }
+            let Some(given) = self.try_slots_together(candidates, &group) else {
+                let half = group.len() / 2usize;
+                pending.push(group[half..].to_vec());
+                pending.push(group[..half].to_vec());
+                continue;
+            };
+            for at in group {
+                let (id, source) = (candidates[at].id, candidates[at].instance.source);
+                if !given.contains(&id) { continue; }
+                candidates[at].form = Form::Slots;
+                if ordinary.contains(&id) { self.name_actual_views(source, instances); } else { self.need_slots(source, instances); }
+                self.member_proofs.insert(source);
+            }
+        }
+    }
+
+    /// The definitions that now have slots and hold with them. None means that
+    /// one of several does not hold; then everything is as it was.
+    fn try_slots_together(&mut self, candidates: &[Candidate], group: &[usize]) -> Option<BTreeSet<usize>> {
+        let mut given: BTreeSet<usize> = BTreeSet::new();
+        if group.len() == 1usize {
+            let candidate = &candidates[group[0usize]];
+            if self.try_slots(candidate, false).0 { given.insert(candidate.id); }
+            return Some(given);
+        }
+        let before = self.slot_state();
+        let mut bodies: BTreeMap<usize, super::scoped_locals::Body> = BTreeMap::new();
+        for at in group {
+            let candidate = &candidates[*at];
+            let id = candidate.id;
+            let function = self.functions[id].clone();
+            let body = self.scoped_bodies.get(&id).cloned();
+            if self.give_slots(id, &candidate.instance, &candidate.members) {
+                given.insert(id);
+                if let Some(body) = body { bodies.insert(id, body); }
+                continue;
+            }
+            self.functions[id] = function;
+            if let Some(body) = body { self.scoped_bodies.insert(id, body); }
+        }
+        if given.is_empty() { return Some(given); }
+        let mut roots: Vec<usize> = Vec::new();
+        for id in &given { roots.push(*id); }
+        if self.verified(&roots) { return Some(given); }
+        self.restore_slots(before);
+        for (id, body) in bodies { self.scoped_bodies.insert(id, body); }
+        None
+    }
+
+    /// A definition holds only with slots. No call of it was accepted before, so
+    /// each one with actual types can name the views inside them.
+    fn need_slots(&mut self, source: usize, instances: &BTreeMap<usize, Instance>) {
+        self.contracts.as_mut().unwrap().slot_sources.insert(source);
+        let declaration = self.source.functions[source].clone();
+        for (id, instance) in instances {
+            let contracts = self.contracts.as_ref().unwrap();
+            if instance.source != source || contracts.slots.contains_key(id) || contracts.slot_labels.contains_key(id) { continue; }
+            self.renew_contract(*id, instance, &declaration);
+        }
+    }
+
+    /// A definition holds in both forms. Its calls with abstract types keep the
+    /// ordinary contract. One with actual types names the views inside them, as
+    /// the call of an instance does: `give(&own)` returns a view of `own`.
+    fn name_actual_views(&mut self, source: usize, instances: &BTreeMap<usize, Instance>) {
+        let declaration = self.source.functions[source].clone();
+        self.contracts.as_mut().unwrap().naming = Some(source);
+        for (id, instance) in instances {
+            if instance.source != source || self.abstract_argument(instance) { continue; }
+            self.renew_contract(*id, instance, &declaration);
+        }
+        self.contracts.as_mut().unwrap().naming = None;
+    }
+
+    fn renew_contract(&mut self, id: usize, instance: &Instance, declaration: &a::Function) {
+        let locals: Vec<ir::Local> = self.functions[id].locals[..self.functions[id].params].to_vec();
+        let result = self.functions[id].result;
+        let Ok((contract, inferred)) = self.return_source(instance.source, declaration, &locals, result, &instance.substitutions) else { return; };
+        self.functions[id].return_source = contract;
+        self.infer_returns(id, inferred);
+    }
+
+    /// Whether a definition now has slots, and whether it holds with them. If it
+    /// does not hold, it keeps them only where its ordinary form proves nothing.
+    fn try_slots(&mut self, candidate: &Candidate, forced: bool) -> (bool, bool) {
+        let id = candidate.id;
+        let before = self.slot_state();
+        let body = self.scoped_bodies.get(&id).cloned();
+        let given = self.give_slots(id, &candidate.instance, &candidate.members);
+        let holds = given && self.verified(&[id]);
+        if holds || given && forced { return (true, holds); }
+        self.restore_slots(before);
+        if let Some(body) = body { self.scoped_bodies.insert(id, body); }
+        (false, false)
+    }
+
+    fn slot_state(&self) -> SlotState {
+        let contracts = self.contracts.as_ref().unwrap();
+        SlotState {
+            functions: self.functions.clone(), inference: self.return_inference.clone(),
+            fallbacks: self.return_fallbacks.clone(), named: self.return_named.clone(),
+            slots: contracts.slots.clone(), labels: contracts.slot_labels.clone(),
+            requirements: contracts.slot_requirements.clone(),
+        }
+    }
+
+    fn restore_slots(&mut self, state: SlotState) {
+        self.functions = state.functions;
+        self.return_inference = state.inference;
+        self.return_fallbacks = state.fallbacks;
+        self.return_named = state.named;
+        let contracts = self.contracts.as_mut().unwrap();
+        contracts.slots = state.slots;
+        contracts.slot_labels = state.labels;
+        contracts.slot_requirements = state.requirements;
+    }
+}
+
+fn member_region(members: &Members, receiver: usize, name: &str, path: &[ir::Projection]) -> Option<Region> {
+    let mut found: Option<Region> = None;
+    for ((ty, _, member), views) in members {
+        if *ty != receiver || member != name { continue; }
+        for view in views {
+            if view.path.as_slice() != path { continue; }
+            if view.region.is_none() || found.is_some() && found != view.region { return None; }
+            found = view.region.clone();
+        }
+    }
+    found
+}
+
+fn result_leaf(leaves: &[ir::ReturnLeaf], path: &[ir::Projection]) -> Option<ir::ReturnLeaf> {
+    for leaf in leaves {
+        if leaf.store.is_none() && leaf.projections.as_slice() == path { return Some(leaf.clone()); }
+    }
+    None
+}
+
+fn shift(place: &mut ir::Place, mapping: &[usize]) {
+    place.local = mapping[place.local];
+    for at in 0usize..place.projections.len() {
+        if let ir::Projection::Index(local) = place.projections[at] {
+            place.projections[at] = ir::Projection::Index(mapping[local]);
+        }
+    }
+}
+
+fn stub() -> ir::Instruction {
+    ir::Instruction { file: None, column: 1, op: ir::Op::Trap { message: "abstract declared contract".to_string() }, line: 1 }
+}
+
+/// Whether the verification program knows only the contract of a function.
+fn declared(function: &ir::Function) -> bool {
+    function.body.is_empty() || function.body.len() == 1usize && matches!(function.body[0usize].op, ir::Op::Trap { .. })
+}

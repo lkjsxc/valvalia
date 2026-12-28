@@ -70,6 +70,8 @@ mod static_values;
 mod object_lifetimes;
 mod spec_discharge;
 mod projection_labels;
+mod member_bounds;
+mod member_slots;
 mod store_flow;
 mod type_outlives;
 mod phantom;
@@ -187,6 +189,8 @@ struct Compiler<'a> {
     instance_names: BTreeMap<(usize, Vec<(String, usize)>), usize>,
     // Source methods observed by definition verification, across demand batches.
     verification_targets: BTreeSet<usize>,
+    // Definitions that hold with hidden slots for the views of their members.
+    member_proofs: BTreeSet<usize>,
     applications: BTreeMap<usize, (String, Vec<usize>)>,
     /// Where a type whose arguments are checked at the end was named first.
     argument_spans: BTreeMap<usize, a::Span>,
@@ -869,6 +873,7 @@ fn elaborate_definitions(
     c.walks = evidence.walks;
     c.definition_types = evidence.types;
     c.closures.evidence = evidence.closures;
+    c.member_proofs = verifier.member_proofs.clone();
     instantiate_type_headers(source, &mut c, all_library)?;
     if let Some((methods, derive_exports)) = unit {
         c.instantiate_concrete_implementations(methods, derive_exports)?;
@@ -994,7 +999,7 @@ fn elaborate_definitions(
         problems.push(problem);
     }
     problems.extend_from_slice(&static_values::problems(&program, promises));
-    problems.extend_from_slice(&closures::check_callable_returns(&program, &c.closures));
+    problems.extend_from_slice(&closures::check_callable_returns(&program, &c.closures, None));
     for problem in crate::check::scoped::check_definitions(&program, &scopes) {
         problems.push(problem);
     }
@@ -1069,6 +1074,7 @@ impl<'a> Compiler<'a> {
             written_orders: BTreeMap::new(),
             instance_names: BTreeMap::new(),
             verification_targets: BTreeSet::new(),
+            member_proofs: BTreeSet::new(),
             applications: BTreeMap::new(),
             argument_spans: BTreeMap::new(),
             static_types: BTreeMap::new(),
@@ -1482,6 +1488,7 @@ impl Compiler<'_> {
     ) -> Result<(Option<ir::ReturnSource>, Option<Inferred>)> {
         let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
+        let (previous, infer) = self.with_member_views(source_index, source, locals, result, previous, infer);
         let (contract, wider) = self.store_contract(source_index, source, locals, result, previous, substitutions);
         if wider.is_empty() { return Ok((contract, infer)); }
         let mut inferred = infer.unwrap_or(Inferred { fallback: Vec::new(), named: Vec::new(), declared: true });
@@ -6558,6 +6565,7 @@ impl Builder<'_, '_> {
                 }
                 if let Some(values) = self.lent_values(expression, index, &target, base, span)? { return Ok(values); }
                 self.source_method_with_application(
+                    Some(expression),
                     &target,
                     base,
                     Instance {

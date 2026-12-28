@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {}
+// The sum consumes the chain locally. The item still has to live for the declared lifetime.
+fn w<'a, I: Iterator<Item = &'a i64>>(i: I) -> i64 {
+    let x = 7i64;
+    i.chain(std::iter::once(&x)).sum()
+}
+pub fn main() -> bool {
+    w([1i64].iter()) == 8
+}

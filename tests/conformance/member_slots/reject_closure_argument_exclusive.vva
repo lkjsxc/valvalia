@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The closure hands its argument on. That is an exclusive view for 'b, and 'a is asked.
+fn convert<I: Iterator, J: Iterator, F: Fn(J::Item) -> I::Item>(_items: I, mut others: J, change: F) -> I::Item {
+    change(others.next().unwrap())
+}
+fn other<'a, 'b, I: Iterator<Item = &'a mut usize>, J: Iterator<Item = &'b mut usize>>(items: I, others: J) -> &'a mut usize {
+    convert(items, others, |other| other)
+}
+pub fn main() -> usize { 1 }

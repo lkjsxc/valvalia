@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// The member gives views for 'a, and the signature promises one for 'b.
+fn first<'a, 'b, I: Iterator<Item = &'a str>>(mut words: I, _other: &'b str) -> &'b str { words.next().unwrap() }
+pub fn main() -> usize { first(vec!["a", "bc"].into_iter(), "x").len() }

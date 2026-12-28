@@ -1,0 +1,19 @@
+// expect: value true
+// Two different names can denote the same region when each outlives the other.
+trait Pull<'q> {
+    fn pull(self) -> &'q i64;
+}
+impl<'q> Pull<'q> for &'q i64 {
+    fn pull(self) -> &'q i64 {
+        self
+    }
+}
+fn get<'q, I: Iterator<Item = &'q i64>, M: Pull<'q>>(_i: I, m: M) -> &'q i64 {
+    m.pull()
+}
+fn same<'a: 'b, 'b: 'a, I: Iterator<Item = &'a i64>, M: Pull<'b>>(i: I, m: M) -> &'a i64 {
+    get(i, m)
+}
+pub fn main() -> bool {
+    *same([1i64].iter(), &2i64) == 2
+}

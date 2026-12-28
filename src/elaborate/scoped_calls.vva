@@ -16,7 +16,7 @@ pub(super) struct Forwarding {
     pub(super) recursive: BTreeSet<String>,
 }
 
-fn region(scope: usize, name: &str) -> Region {
+pub(super) fn region(scope: usize, name: &str) -> Region {
     Region {
         scope: if name == "'static" { 0 } else { scope },
         name: name.to_string(),
@@ -29,7 +29,7 @@ fn named_region(scope: usize, label: &Label) -> Option<Region> {
         _ => None,
     }
 }
-fn insert_outlives(edges: &mut BTreeMap<Region, BTreeSet<Region>>, long: Region, short: Region) {
+pub(super) fn insert_outlives(edges: &mut BTreeMap<Region, BTreeSet<Region>>, long: Region, short: Region) {
     if edges.contains_key(&long) {
         edges.get_mut(&long).unwrap().insert(short);
     } else {
@@ -237,7 +237,10 @@ impl Compiler<'_> {
             let views = self.member_views(instance.source, &parameter.name);
             if !views.is_empty() { bindings.insert(parameter.name, views); }
         }
-        let members: Option<super::implementation_regions::MemberRegions> = if bindings.is_empty() { None } else {
+        let applications = crate::generics::trait_lifetimes::applications(self.source, instance.source);
+        let members: Option<super::implementation_regions::MemberRegions> = if bindings.is_empty() && applications.is_empty() {
+            None
+        } else {
             let outputs: Vec<Label> = Vec::new();
             self.member_regions(instance.source, source, &outputs, &instance.substitutions)
         };
@@ -295,6 +298,17 @@ impl Compiler<'_> {
                             }
                         }
                     }
+                    // A trait argument by itself says nothing about an input
+                    // field. Follow only the paths that the selected implementation
+                    // proves live for that lifetime.
+                    if let Some(proof) = &members {
+                        for lifetime in crate::generics::trait_lifetimes::regions(&applications, name.as_str()) {
+                            if proof.outlives_named(name, path, &lifetime) {
+                                insert_outlives(&mut scope.outlives, region.clone(),
+                                    super::type_outlives::region(instance.source, &lifetime));
+                            }
+                        }
+                    }
                     for (parameter, long, _) in &type_bounds {
                         if parameter == name {
                             insert_outlives(&mut scope.outlives, region.clone(),
@@ -304,6 +318,11 @@ impl Compiler<'_> {
                 }
                 if !matches!(leaf.label, Label::Lifetime(_) | Label::Static | Label::Elided { .. }) {
                     scope.unnamed.insert(input.clone());
+                }
+                if self.contracts.is_none() {
+                    for long in self.bound_lifetimes(instance.source, &leaf.label) {
+                        insert_outlives(&mut scope.outlives, region.clone(), super::type_outlives::region(instance.source, &long));
+                    }
                 }
                 scope.exchanged |= scope.parameters.get(&input).is_some_and(|known| known != &region);
                 scope.parameters.insert(input, region);
@@ -664,6 +683,7 @@ impl Compiler<'_> {
         let mut requirements = Vec::new();
         self.bind_item_regions(instance, function, &mut bindings, &mut requirements)?;
         self.bind_callable_regions(instance, &mut bindings)?;
+        let mut applications = RegionBindings::new();
         // The caller's own `T: Trait<'x>` proves this function's bound, so the
         // lifetime this bound names is the caller's 'x.
         if let Some(contracts) = &self.contracts {
@@ -677,10 +697,37 @@ impl Compiler<'_> {
                 let Some(regions) = contracts.trait_lifetimes.get(&(*ty, application.owner)) else { continue; };
                 for (name, lifetime) in &application.lifetimes {
                     if let Some(region) = regions.get(name) {
+                        insert_region(&mut applications, Label::Lifetime(lifetime.clone()), region.clone());
                         insert_region(&mut bindings, Label::Lifetime(lifetime.clone()), region.clone());
                     }
                 }
             }
+        }
+        // A callee lifetime fixed by an associated type and by a trait
+        // application must denote the same region. Check equality before
+        // propagating weaker obligations along the outlives edges.
+        if let Some(inputs) = self.contracts.as_ref().and_then(|contracts| contracts.member_inputs.get(&target)) {
+            for (label, fixed) in inputs {
+                if let Label::Lifetime(_) = label {
+                    if let Some(known) = bindings.get(label) {
+                        for other in known {
+                            if other == fixed { continue; }
+                            let scope = if fixed.name == "'static" { other.scope } else { fixed.scope };
+                            if fixed.scope != other.scope && fixed.name != "'static" && other.name != "'static"
+                                || !self.promised_outlives(scope, &fixed.name, &other.name)
+                                || !self.promised_outlives(scope, &other.name, &fixed.name) {
+                                return Err(err(self.source.functions[instance.source].span, "E_BORROW",
+                                    "fixed member and trait bounds require the same lifetime"));
+                            }
+                        }
+                    }
+                }
+                insert_region(&mut bindings, label.clone(), fixed.clone());
+            }
+        }
+        // With hidden slots a name that a bound fixes is the region of its member.
+        if let Some(labels) = self.contracts.as_ref().and_then(|contracts| contracts.slot_labels.get(&target)) {
+            for (label, region) in labels { insert_region(&mut bindings, label.clone(), region.clone()); }
         }
         // If 'long: 'short and the call fixes 'short to an enclosing region,
         // every 'long argument must outlive that same enclosing obligation.
@@ -737,6 +784,10 @@ impl Compiler<'_> {
                 type_regions.get_mut(&name).unwrap().insert(region);
             }
         }
+        if let Some(contracts) = &self.contracts {
+            if let Some(returned) = contracts.slot_requirements.get(&target) { requirements.extend_from_slice(returned); }
+        }
+        let members = if applications.is_empty() { Vec::new() } else { self.fixed_members(instance.source) };
         let mut supplied: BTreeSet<String> = BTreeSet::new();
         for (argument, parameter) in self.source.functions[instance.source]
             .params
@@ -770,6 +821,16 @@ impl Compiler<'_> {
                 if let Label::Parameter(name, _) = &leaf.label {
                     if let Some(required) = type_regions.get(name) {
                         for region in required { regions.insert(region.clone()); }
+                    }
+                }
+                // A trait argument can fix the lifetime of an associated
+                // type on another parameter. A concrete iterator such as
+                // Vec::IntoIter carries that obligation in its stored views.
+                if !members.is_empty() && !leaf.preserve && matches!(leaf.label, Label::Parameter(..)) {
+                    for lifetime in self.member_lifetimes(&members, &leaf.label) {
+                        if let Some(required) = applications.get(&Label::Lifetime(lifetime)) {
+                            for region in required { regions.insert(region.clone()); }
+                        }
                     }
                 }
                 for region in regions {
@@ -961,7 +1022,7 @@ impl Compiler<'_> {
                     for input in from {
                         // No name ties a type parameter to an input of another
                         // type. The body takes the view from there, so a bound does.
-                        let mut known = matches!(label, Label::Parameter(_, _));
+                        let mut known = matches!(label, Label::Parameter(_, _)) || input.index >= source.params.len();
                         for (candidate, other, _) in &inputs {
                             if candidate == input && covers(other, label) { known = true; }
                         }
@@ -1192,6 +1253,7 @@ impl Compiler<'_> {
                 // or a coincidentally equal source variable name.
                 Scope::default()
             };
+            self.slot_regions(*function_index, &mut scope);
             if let Some(body) = self.scoped_bodies.get(function_index) {
                 if let Some(owner) = body.source_scope {
                     for (long, shorts) in self.region_edges(owner) {
@@ -1234,6 +1296,13 @@ impl Compiler<'_> {
                 if self.closures.checked_functions.contains(&target) && self.has_view(self.functions[target].result) {
                     invokes_closure = true;
                 }
+                if let Some(limits) = self.contracts.as_ref().and_then(|contracts| contracts.member_results.get(&target)) {
+                    for (path, region) in limits {
+                        let place = ir::Place { local: dst, projections: path.clone() };
+                        if !scope.result_limits.contains_key(&place) { scope.result_limits.insert(place.clone(), BTreeSet::new()); }
+                        scope.result_limits.get_mut(&place).unwrap().insert(region.clone());
+                    }
+                }
                 if let Some(problem) = failures.get(&target) {
                     let mut problem = problem.clone();
                     problem.file = function.file;
@@ -1267,7 +1336,7 @@ impl Compiler<'_> {
                 // The result's contract cannot name a class that holds several
                 // regions, so the definition compares the outermost occurrence.
                 if self.joins_regions(instance.source, result, function.result) {
-                    let alone = scope.calls.is_empty() && scope.annotations.bindings.is_empty()
+                    let alone = scope.calls.is_empty() && scope.result_limits.is_empty() && scope.annotations.bindings.is_empty()
                         && scope.annotations.checkpoints.is_empty() && scope.constructions.is_empty() && scope.environment.is_none();
                     if !alone {
                         problems.push(err(self.source.types[result].span, "E_UNSUPPORTED",
@@ -1280,7 +1349,7 @@ impl Compiler<'_> {
                     }
                 }
             }
-            scope.covered = !self.result_scope_required(function, &scope);
+            scope.covered = scope.result_limits.is_empty() && !self.result_scope_required(function, &scope);
             let asked = invokes_closure || scope.closure_result || !scope.calls.is_empty()
                 || !scope.covered
                 || !scope.annotations.bindings.is_empty()

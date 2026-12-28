@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {}
+// Only the implementation of `Both` makes the items equal.
+struct Both<X, Y> { x: X, y: Y }
+impl<X: Iterator, Y: Iterator<Item = X::Item>> Iterator for Both<X, Y> {
+    type Item = X::Item;
+    fn next(&mut self) -> Option<X::Item> { self.y.next() }
+}
+fn wrong<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = [1usize]; Both { x: it, y: own.iter() }.last().unwrap() }
+pub fn probe() -> usize { 1 }

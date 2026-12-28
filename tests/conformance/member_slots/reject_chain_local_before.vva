@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {}
+// The second iterator fixes the item lifetime even when the local comes first.
+fn w<'a, I: Iterator<Item = &'a i64>>(i: I) -> i64 {
+    let x = [7i64];
+    x.iter().chain(i).sum()
+}
+pub fn main() -> bool {
+    w([1i64].iter()) == 8
+}

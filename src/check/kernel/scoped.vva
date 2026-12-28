@@ -60,6 +60,9 @@ pub(crate) struct Scope {
     pub outlives: BTreeMap<Region, BTreeSet<Region>>,
     pub calls: BTreeMap<usize, Vec<Requirement>>,
     pub results: Vec<ResultLeaf>,
+    // Additional upper bounds on the lifetime of a call result. These never
+    // supply a view or establish that a region is available.
+    pub result_limits: BTreeMap<Place, BTreeSet<Region>>,
     pub annotations: Annotations,
     pub constructions: BTreeMap<usize, Vec<Construction>>,
     pub environment: Option<Environment>,

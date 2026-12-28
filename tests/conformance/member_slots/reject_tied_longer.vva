@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// Equal items have equal lifetimes: one that lives longer is another type.
+fn pick<I: Iterator, J: Iterator<Item = I::Item>>(_i: I, mut j: J) -> I::Item { j.next().unwrap() }
+fn wrong<'a, 'b: 'a, I: Iterator<Item = &'a usize>, J: Iterator<Item = &'b usize>>(it: I, other: J) -> &'a usize { pick(it, other) }
+pub fn probe() -> usize { 1 }

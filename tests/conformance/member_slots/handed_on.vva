@@ -1,0 +1,36 @@
+// expect: value 34
+// A generic definition hands the views of its member on: to another one, to
+// itself, and into storage of the caller.
+fn next_of<'x, I: Iterator<Item = &'x mut usize>>(items: &mut I) -> Option<&'x mut usize> { items.next() }
+fn exchange<'a, I: Iterator<Item = &'a mut usize>>(mut items: I) {
+    let one = next_of(&mut items).unwrap();
+    let two = next_of(&mut items).unwrap();
+    std::mem::swap(one, two);
+}
+fn at<'a, I: Iterator<Item = &'a usize>>(items: &mut I, index: usize) -> Option<&'a usize> {
+    if index == 0 { return items.next(); }
+    items.next();
+    at(items, index - 1)
+}
+fn fill<'a, C: IntoIterator<Item = &'a usize>>(items: C, kept: &mut Vec<&'a usize>) {
+    for item in items { if *item > 1 { kept.push(item); } }
+}
+struct Even<I> { items: I }
+impl<'a, I: Iterator<Item = &'a usize>> Iterator for Even<I> {
+    type Item = &'a usize;
+    fn next(&mut self) -> Option<&'a usize> {
+        loop {
+            let item = self.items.next()?;
+            if *item % 2 == 0 { return Some(item); }
+        }
+    }
+}
+
+pub fn main() -> usize {
+    let mut values = vec![1usize, 3, 4];
+    exchange(values.iter_mut());
+    let mut kept = Vec::new();
+    fill(&values, &mut kept);
+    let even: Vec<&usize> = Even { items: values.iter() }.collect();
+    values[0] * 10 + *at(&mut values.iter(), 1).unwrap() - kept.len() + even.len() + *even[0]
+}

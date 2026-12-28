@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {}
+// The field has the type of the items, so a local cannot be lent in it.
+struct Ri<X:Iterator>{x:X,z:X::Item}
+impl<X:Iterator> Iterator for Ri<X> where X::Item:Copy{type Item=X::Item; fn next(&mut self)->Option<X::Item>{ self.x.next(); Some(self.z) }}
+fn ft<K:Iterator>(mut k:K)->K::Item{ k.next().unwrap() }
+fn w<'a,I:Iterator<Item=&'a usize>>(i:I,e:&'a usize)->&'a usize{ let _=e; let l=1usize; ft(Ri{x:i,z:&l}) }
+fn main() -> bool { true }

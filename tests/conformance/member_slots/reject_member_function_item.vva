@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {}
+// A function item gives a result that depends on its argument, which is of 'b.
+fn cv<I:Iterator,T,F:Fn(T)->I::Item>(_i:I,t:T,f:F)->I::Item{ f(t) }
+fn idf<'x>(x:&'x usize)->&'x usize{ x }
+fn w<'a,'b,I:Iterator<Item=&'a usize>>(it:I,o:&'b usize)->&'a usize{ cv(it,o,idf) }
+fn main() -> bool { true }

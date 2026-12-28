@@ -616,6 +616,8 @@ impl Compiler<'_> {
             }
         }
         let families = self.families(source_index);
+        // An actual type argument holds the views that its bounds give.
+        let proven = self.proven_members(source_index);
         let mut stores = Vec::new();
         let mut wider = Vec::new();
         let mut members: Option<super::implementation_regions::MemberRegions> = None;
@@ -657,6 +659,9 @@ impl Compiler<'_> {
                     let views = if apart { self.views_behind(locals[*index].ty, &input,
                         self.leaf_type(locals[*parameter].ty, &leaf.path)) } else { Vec::new() };
                     if views.is_empty() { named.push(input.clone()); } else { named.extend_from_slice(&views); }
+                    from.push(input);
+                } else if parameter != index && self.member_stores(source_index, &proven, &other.label, &leaf.label) {
+                    named.push(input.clone());
                     from.push(input);
                 }
             }
@@ -998,7 +1003,8 @@ impl Compiler<'_> {
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         while let Some(ty) = pending.pop() {
             if !seen.insert(ty) { continue; }
-            if self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) { return true; }
+            // With hidden slots every view that comes out of an abstract type has a name.
+            if self.contracts.as_ref().is_some_and(|contracts| !contracts.slotted && contracts.rigid.contains_key(&ty)) { return true; }
             match &self.types[ty].kind {
                 ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } | ir::TypeKind::Guard { .. } => return true,
                 ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } if self.has_view(*inner) => return true,
@@ -1061,11 +1067,14 @@ impl Compiler<'_> {
 
     /// An equality such as I: Source<Item = &'a T> supplies a shared
     /// result for 'a. In a definition each binding has its own field. At
-    /// instantiation retain the owner's actual input leaves conservatively.
+    /// instantiation retain the owner's actual input leaves conservatively,
+    /// unless the definition holds with slots: `with_member_views` then names
+    /// them, and the body can show which it returns.
     fn member_borrow(&self, source_index: usize, input: &Label, leaf: &Leaf) -> bool {
         if leaf.mutable { return false; }
         let (Label::Parameter(owner, path), Label::Lifetime(wanted)) = (input, &leaf.label) else { return false; };
         if !self.parameter_sources(source_index) { return false; }
+        if self.contracts.is_none() && self.member_proofs.contains(&source_index) { return false; }
         let views = self.member_views(source_index, owner);
         for (index, (name, _)) in views.iter().enumerate() {
             if name != wanted { continue; }
@@ -1368,7 +1377,7 @@ impl Compiler<'_> {
     /// this associated type, as `&'b mut self` is for `type Out = &'b T`. The result then
     /// keeps that input lent, wherever it comes from.
     fn lent_region(&self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize, output: &Leaf) -> bool {
-        let defined = self.defined_label(source_index, source, result, output);
+        let defined = self.defined_label(source_index, source, result, &output.path, &output.label);
         if matches!(defined, Label::Parameter(_, _) | Label::Associated(_, _)) { return false; }
         for (index, parameter) in source.params.iter().enumerate() {
             for input in self.signature_leaves(source, source_index, parameter.ty, locals[index].ty, true) {
@@ -1406,7 +1415,7 @@ impl Compiler<'_> {
             for output in self.signature_leaves(source, source_index, source.result, result, false) {
                 if output.mutable || !leaves.iter().any(|leaf| leaf.projections == output.path
                     && matches!(leaf.origin, ir::LeafOrigin::Static)) { continue; }
-                if !matches!(self.defined_label(source_index, source, result, &output), Label::Lifetime(_)) { continue; }
+                if !matches!(self.defined_label(source_index, source, result, &output.path, &output.label), Label::Lifetime(_)) { continue; }
                 let Some(slot) = self.taken_slot(source_index, source, locals, result, &output) else { continue; };
                 fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: output.path,
                     origin: ir::LeafOrigin::Taken(slot) });
@@ -1547,7 +1556,7 @@ impl Compiler<'_> {
     /// produce its associated type from a view that the owner holds.
     fn taken_slot(&self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize, output: &Leaf)
         -> Option<ir::InputLeaf> {
-        let output = &self.defined_label(source_index, source, result, output);
+        let output = &self.defined_label(source_index, source, result, &output.path, &output.label);
         let mut named: Vec<ir::InputLeaf> = Vec::new();
         let mut owned: Vec<ir::InputLeaf> = Vec::new();
         for (index, parameter) in source.params.iter().enumerate() {
@@ -1575,7 +1584,7 @@ impl Compiler<'_> {
     fn family_slots(&self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize,
         output: &Leaf, made: bool) -> Vec<ir::InputLeaf> {
         let mut slots = Vec::new();
-        let output = self.defined_label(source_index, source, result, output);
+        let output = self.defined_label(source_index, source, result, &output.path, &output.label);
         let (Label::Parameter(name, _) | Label::Associated(name, _)) = &output else { return slots; };
         let mut places: BTreeMap<String, (usize, Vec<ir::Projection>)> = BTreeMap::new();
         let mut twice: BTreeSet<String> = BTreeSet::new();
@@ -1604,17 +1613,17 @@ impl Compiler<'_> {
 
     /// `Self::Item` stands for the type that the implementation gives it, whose
     /// leaf at the same path names the parameter or lifetime that owns it.
-    fn defined_label(&self, source_index: usize, source: &a::Function, result: usize, leaf: &Leaf) -> Label {
-        let original = leaf.label.clone();
-        let Label::Associated(name, relative) = &leaf.label else { return original; };
+    pub(super) fn defined_label(&self, source_index: usize, source: &a::Function, root: usize, path: &[ir::Projection], label: &Label) -> Label {
+        let original = label.clone();
+        let Label::Associated(name, relative) = label else { return original; };
         let Some(member) = name.as_str().strip_prefix("Self::") else { return original; };
         let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: source_index })
             else { return original; };
         let Some(definition) = self.associated_definition(owner.index, member) else { return original; };
         let Some(value) = definition.value else { return original; };
         if !definition.generics.is_empty() { return original; }
-        let base = leaf.path.len() - relative.len();
-        let Some(concrete) = crate::check::projected_type(&self.types, result, &leaf.path[..base]) else { return original; };
+        let base = path.len() - relative.len();
+        let Some(concrete) = crate::check::projected_type(&self.types, root, &path[..base]) else { return original; };
         for inner in self.signature_leaf_inventory(source, source_index, value, concrete, LeafPurpose::Regions) {
             if inner.path == *relative { return inner.label; }
         }

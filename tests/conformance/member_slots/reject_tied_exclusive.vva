@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// `chain` makes the items equal, and the function after it has no bound that says so.
+fn first<K: Iterator>(mut k: K) -> K::Item { k.next().unwrap() }
+fn wrong<'a, I: Iterator<Item = &'a mut usize>>(it: I) -> &'a mut usize { let mut own = [1usize]; first(it.chain(own.iter_mut())) }
+pub fn probe() -> usize { 1 }

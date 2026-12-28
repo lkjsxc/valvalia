@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {}
+// The unused definition needs both lifetime directions for the second argument and the result.
+fn first<I: Iterator>(mut i: I, _z: I::Item) -> I::Item {
+    i.next().unwrap()
+}
+fn w<'a, 'b, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) -> &'b mut i64 {
+    first(i, z)
+}
+pub fn main() -> bool {
+    true
+}

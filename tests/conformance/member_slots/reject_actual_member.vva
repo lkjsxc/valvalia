@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {}
+// The bound of `pick` makes the item of the second iterator one for 'a. A slice of
+// another lifetime does not give it, also if nothing calls the definition.
+fn pick<I: Iterator, J: Iterator<Item = I::Item>>(_i: I, mut j: J) -> I::Item { j.next().unwrap() }
+fn wrong<'b, 'a, I: Iterator<Item = &'a usize>>(it: I, o: &'b [usize]) -> &'a usize { pick(it, o.iter()) }
+pub fn probe() -> usize { 1 }

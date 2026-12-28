@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The closure must return an exclusive view for 'a. Its capture is one for 'b.
+fn choose<I: Iterator, F: FnOnce() -> I::Item>(_items: I, make: F) -> I::Item { make() }
+fn captured<'a, 'b, I: Iterator<Item = &'a mut usize>>(items: I, other: &'b mut usize) -> &'a mut usize { choose(items, move || other) }
+pub fn main() -> usize { 1 }

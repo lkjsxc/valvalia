@@ -1,0 +1,26 @@
+// expect: value 47
+// A bound fixes what a closure returns: the member of another parameter. The
+// closure may return a capture or its argument, if that view lives as long.
+fn choose<I: Iterator, F: FnOnce() -> I::Item>(_items: I, make: F) -> I::Item { make() }
+fn convert<I: Iterator, J: Iterator, F: Fn(J::Item) -> I::Item>(_items: I, mut others: J, change: F) -> I::Item {
+    change(others.next().unwrap())
+}
+fn captured<'a, I: Iterator<Item = &'a usize>>(items: I, other: &'a usize) -> &'a usize { choose(items, move || other) }
+fn captured_mut<'a, I: Iterator<Item = &'a mut usize>>(items: I, other: &'a mut usize) -> &'a mut usize {
+    choose(items, move || other)
+}
+fn longer<'a, 'b: 'a, I: Iterator<Item = &'a usize>, J: Iterator<Item = &'b usize>>(items: I, others: J) -> &'a usize {
+    convert(items, others, |other| other)
+}
+fn either<'a, I: Iterator<Item = &'a usize>, J: Iterator<Item = &'a usize>>(mut items: I, mut others: J) -> Option<&'a usize> {
+    items.next().or_else(move || others.next())
+}
+
+pub fn main() -> usize {
+    let none: Vec<usize> = Vec::new();
+    let some = vec![5usize, 6];
+    let mut changed = vec![1usize];
+    let mut other = 30usize;
+    *captured_mut(changed.iter_mut(), &mut other) += 1;
+    other + *captured(some.iter(), &some[1]) + *longer(none.iter(), some.iter()) + *either(none.iter(), some.iter()).unwrap()
+}

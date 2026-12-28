@@ -413,16 +413,7 @@ impl Compiler<'_> {
     fn header(&self, regions: &mut Regions, scope: &mut Scope, generics: &[a::GenericParam], predicates: &[a::WherePredicate])
         -> Option<()> {
         for parameter in generics {
-            if parameter.constant { continue; }
-            if parameter.lifetime {
-                for bound in &parameter.bounds {
-                    let short = crate::generics::type_outlives::lifetime(self.source, *bound)?;
-                    let long = region_named(scope, &parameter.name)?;
-                    let short = region_named(scope, &short)?;
-                    regions.outlives(long, short);
-                }
-                continue;
-            }
+            if parameter.constant || parameter.lifetime { continue; }
             self.plain_traits(scope, &parameter.name, &parameter.bounds);
         }
         for predicate in predicates {
@@ -454,6 +445,17 @@ impl Compiler<'_> {
             let shape = self.written_shape(regions, scope, predicate.target)?;
             let actual = self.written_actual(scope, predicate.target);
             for bound in &predicate.bounds { self.require(regions, scope, &shape, actual, *bound)?; }
+        }
+        // A lifetime absent from the target may first be named by an
+        // associated type equality, as in `Y: Iterator<Item = &'r T>`.
+        for parameter in generics {
+            if !parameter.lifetime { continue; }
+            for bound in &parameter.bounds {
+                let short = crate::generics::type_outlives::lifetime(self.source, *bound)?;
+                let long = region_named(scope, &parameter.name)?;
+                let short = region_named(scope, &short)?;
+                regions.outlives(long, short);
+            }
         }
         Some(())
     }

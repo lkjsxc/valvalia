@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The same where the implementation of the callee's iterator declares 'y: 'x.
+struct Ahead<X, Y> { x: X, y: Y }
+impl<'x, 'y: 'x, X: Iterator<Item = &'x usize>, Y: Iterator<Item = &'y usize>> Iterator for Ahead<X, Y> {
+    type Item = &'x usize;
+    fn next(&mut self) -> Option<&'x usize> { if let Some(found) = self.y.next() { return Some(found); } self.x.next() }
+}
+fn local<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = [7usize]; Ahead { x: it, y: own.iter() }.next().unwrap() }
+pub fn main() -> usize { 1 }

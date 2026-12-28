@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {}
+// A shorter argument cannot supply an item, even if the result is discarded.
+fn take<I: Iterator>(_i: I, _z: I::Item) {}
+fn wrong<'a: 'b, 'b, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) {
+    take(i, z)
+}
+pub fn main() -> bool {
+    true
+}

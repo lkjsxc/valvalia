@@ -1,0 +1,16 @@
+// expect: value 777
+// witness: {}
+// What outlives the region of a member may stand for it.
+fn later<'x, 'y: 'x, I: Iterator<Item = &'x usize>, J: Iterator<Item = &'y usize>>(_i: I, mut j: J) -> &'x usize { j.next().unwrap() }
+struct Ahead<X, Y> { x: X, y: Y }
+impl<'x, 'y: 'x, X: Iterator<Item = &'x usize>, Y: Iterator<Item = &'y usize>> Iterator for Ahead<X, Y> {
+    type Item = &'x usize;
+    fn next(&mut self) -> Option<&'x usize> { if let Some(found) = self.y.next() { return Some(found); } self.x.next() }
+}
+fn a<'a, I: Iterator<Item = &'a usize>>(it: I, o: &'a [usize]) -> &'a usize { later(it, o.iter()) }
+fn b<'a, 'b: 'a, I: Iterator<Item = &'a usize>, J: Iterator<Item = &'b usize>>(i: I, j: J) -> &'a usize { later(i, j) }
+fn c<'a, I: Iterator<Item = &'a usize>>(it: I, o: &'a [usize]) -> &'a usize { Ahead { x: it, y: o.iter() }.next().unwrap() }
+pub fn probe() -> usize {
+    let v = vec![1usize]; let k = [7usize];
+    100 * *a(v.iter(), &k) + 10 * *b(v.iter(), k.iter()) + *c(v.iter(), &k)
+}

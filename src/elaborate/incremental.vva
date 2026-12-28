@@ -550,6 +550,8 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     if !inferred.problems.is_empty() { return None; }
     let (evidence, problems) = generic_check::validate_demand(source, &mut c, inferred.definitions).ok()?;
     if !problems.is_empty() { return None; }
+    // The saved contract of an instance does not know this proof.
+    if !c.member_proofs.is_empty() { return None; }
     // Reuse the current declaration/implementation/use indexes, not the
     // private verifier's transient abstract types or definition IR.
     c.reset_definition_verification();
@@ -615,7 +617,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     let promises = c.static_promises();
     let program = ir::Program { sources: super::source_paths(source), types: c.types, functions: c.functions, destructors: c.destructors, dyn_witnesses: c.dyns.witnesses };
     if !super::static_values::problems(&program, promises).is_empty() { return None; }
-    if !super::closures::check_callable_returns(&program, &c.closures).is_empty() { return None; }
+    if !super::closures::check_callable_returns(&program, &c.closures, None).is_empty() { return None; }
     if !crate::check::scoped::check_definitions(&program, &scopes).is_empty() { return None; }
     mark("build_ir");
     Some(Resumed { program, inherited_returns, diagnostic_paths: c.file_paths,

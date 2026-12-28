@@ -1,0 +1,25 @@
+// expect: value 12345
+// What a bound or an implementation makes equal to the item of an abstract iterator
+// can come from an actual one whose views live as long.
+fn mirror<J: Iterator, I: Iterator<Item = J::Item>>(_i: I, mut j: J) -> J::Item { j.next().unwrap() }
+fn pick<I: Iterator, J: Iterator<Item = I::Item>>(_i: I, mut j: J) -> I::Item { j.next().unwrap() }
+fn third<I: Iterator, J: Iterator<Item = I::Item>, K: Iterator<Item = J::Item>>(_i: I, _j: J, mut k: K) -> I::Item { k.next().unwrap() }
+struct Both<X, Y> { x: X, y: Y }
+impl<X: Iterator, Y: Iterator<Item = X::Item>> Iterator for Both<X, Y> {
+    type Item = X::Item;
+    fn next(&mut self) -> Option<X::Item> { self.x.next(); self.y.next() }
+}
+struct Made<X, F> { x: X, f: F }
+impl<X: Iterator, F: Fn() -> X::Item> Iterator for Made<X, F> {
+    type Item = X::Item;
+    fn next(&mut self) -> Option<X::Item> { self.x.next()?; Some((self.f)()) }
+}
+fn a<'a, I: Iterator<Item = &'a usize>>(it: I, o: &'a [usize]) -> &'a usize { mirror(it, o.iter()) }
+fn b<'b: 'a, 'a, I: Iterator<Item = &'a usize>>(it: I, o: &'b [usize]) -> &'a usize { pick(it, o.iter().peekable()) }
+fn c<'a, I: Iterator<Item = &'a usize>>(it: I, o: &'a [usize]) -> &'a usize { Both { x: it, y: o.iter() }.last().unwrap() }
+fn d<'a, I: Iterator<Item = &'a usize>>(it: I, o: &'a [usize]) -> &'a usize { third(it, o.iter(), o.iter().rev()) }
+fn e<'a, I: Iterator<Item = &'a usize>>(it: I, o: &'a usize) -> &'a usize { Made { x: it, f: move || o }.last().unwrap() }
+pub fn probe() -> usize {
+    let v = vec![7usize, 5]; let k = [1usize, 9]; let two = [2usize]; let three = [8usize, 3]; let four = [9usize, 4]; let five = 5usize;
+    10000 * *a(v.iter(), &k) + 1000 * *b(v.iter(), &two) + 100 * *c(v.iter(), &three) + 10 * *d(v.iter(), &four) + *e(v.iter(), &five)
+}

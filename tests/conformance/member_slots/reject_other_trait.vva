@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// Two traits have a member of one name. Each keeps its own lifetime.
+trait Left { type Part; fn left(self) -> Self::Part; }
+trait Right { type Part; fn right(self) -> Self::Part; }
+struct Two<'a, 'b> { a: &'a usize, b: &'b usize }
+impl<'a, 'b> Left for Two<'a, 'b> { type Part = &'a usize; fn left(self) -> &'a usize { self.a } }
+impl<'a, 'b> Right for Two<'a, 'b> { type Part = &'b usize; fn right(self) -> &'b usize { self.b } }
+fn give<'a, 'b, T: Left<Part = &'a usize> + Right<Part = &'b usize>>(two: T, more: bool) -> &'a usize {
+    if more { return two.right(); }
+    two.left()
+}
+pub fn main() -> usize { let a = 1usize; let b = 2usize; *give(Two { a: &a, b: &b }, true) }

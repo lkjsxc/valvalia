@@ -1,0 +1,26 @@
+// expect: value 27
+// `Iterator<Item = &'a str>` gives views for 'a, whatever the iterator is. They
+// can be kept beside it, collected, returned and stored for 'a.
+fn first<'a, I: Iterator<Item = &'a str>>(mut words: I) -> &'a str { words.next().unwrap() }
+fn all<'a, I: Iterator<Item = &'a str>>(words: I) -> Vec<&'a str> {
+    let mut kept = Vec::new();
+    for word in words { kept.push(word); }
+    kept
+}
+fn both<'a, I: Iterator<Item = &'a str>>(mut words: I) -> usize {
+    let one = words.next().unwrap();
+    let two = words.next().unwrap();
+    one.len() * 10 + two.len()
+}
+trait Source { type Part; fn part(&self) -> Self::Part; }
+struct Name { text: String }
+impl<'a> Source for &'a Name { type Part = &'a str; fn part(&self) -> &'a str { self.text.as_str() } }
+fn through<'a, S: Source<Part = &'a str>>(source: S) -> &'a str { source.part() }
+
+pub fn main() -> usize {
+    let words = vec!["a", "bcd", "ef"];
+    let name = Name { text: "wxyz".to_string() };
+    let kept = all(words.iter().copied());
+    let start = first(kept.iter().copied());
+    both(words.into_iter()) + through(&name).len() * 2 + kept.len() + start.len() + 2
+}

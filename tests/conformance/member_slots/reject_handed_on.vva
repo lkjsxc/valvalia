@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The callee gives the view for 'a. Its caller promises it for 'b.
+trait Source { type Part; fn part(&self) -> Self::Part; }
+fn give<'a, S: Source<Part = &'a usize>>(source: S) -> &'a usize { source.part() }
+fn other<'a, 'b, S: Source<Part = &'a usize>>(source: S) -> &'b usize { give(source) }
+pub fn main() -> usize { 1 }

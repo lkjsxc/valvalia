@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// A value that goes in as the member must live for 'a, because it can come out.
+trait Cellar { type Part; fn put(&mut self, part: Self::Part); fn get(&self) -> Self::Part; }
+fn give<'a, C: Cellar<Part = &'a usize>>(mut cellar: C) -> &'a usize {
+    let local = 5usize;
+    cellar.put(&local);
+    cellar.get()
+}
+struct One<'a> { part: &'a usize }
+impl<'a> Cellar for One<'a> {
+    type Part = &'a usize;
+    fn put(&mut self, part: &'a usize) { self.part = part; }
+    fn get(&self) -> &'a usize { self.part }
+}
+pub fn main() -> usize { let a = 1usize; *give(One { part: &a }) }

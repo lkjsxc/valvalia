@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// Both items are given, and the caller does not say that 'b outlives 'a.
+fn later<'x, 'y: 'x, I: Iterator<Item = &'x usize>, J: Iterator<Item = &'y usize>>(_i: I, mut j: J) -> &'x usize { j.next().unwrap() }
+fn both<'a, 'b, I: Iterator<Item = &'a usize>, J: Iterator<Item = &'b usize>>(i: I, j: J) -> &'a usize { later(i, j) }
+pub fn main() -> usize { 1 }

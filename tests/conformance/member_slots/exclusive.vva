@@ -1,0 +1,22 @@
+// expect: value 44
+// A member `&'a mut usize` is an exclusive view for 'a. It outlives the value
+// that gave it, and two of them are apart.
+trait Source { type Part; fn part(self) -> Self::Part; }
+impl<'a> Source for &'a mut usize { type Part = &'a mut usize; fn part(self) -> &'a mut usize { self } }
+fn raise<'a, S: Source<Part = &'a mut usize>>(source: S) { let part = source.part(); *part += 1; }
+fn give<'a, S: Source<Part = &'a mut usize>>(source: S) -> &'a mut usize { source.part() }
+fn pass<'a, S: Source<Part = &'a mut usize>>(source: S) -> &'a mut usize { give(source) }
+fn exchange<'a, S: Source<Part = &'a mut usize>>(left: S, right: S) {
+    let one = left.part();
+    let two = right.part();
+    std::mem::swap(one, two);
+}
+
+pub fn main() -> usize {
+    let mut a = 1usize;
+    let mut b = 20usize;
+    raise(&mut a);
+    *pass(&mut b) += 2;
+    exchange(&mut a, &mut b);
+    a * 2 - b + 2
+}

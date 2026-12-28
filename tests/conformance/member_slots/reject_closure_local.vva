@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The closure must return a view for 'a, and lends a local of the definition.
+fn choose<I: Iterator, F: FnOnce() -> I::Item>(_items: I, make: F) -> I::Item { make() }
+fn lent<'a, I: Iterator<Item = &'a usize>>(items: I) -> &'a usize { let own = 9usize; choose(items, || &own) }
+pub fn main() -> usize { 1 }
