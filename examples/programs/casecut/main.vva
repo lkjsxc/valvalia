@@ -1,9 +1,11 @@
+mod cuts;
 mod rule;
 mod wire;
 use wire::{Fault, Key, Verdict};
 
 fn command(input: &mut Stdin, out: &mut Stdout, line: &str) -> Result<(), Fault> {
     let fields = wire::words(line)?;
+    if fields[0] == "cuts" { return cuts::preview(out, &fields); }
     if fields.len() != 3 || (fields[0] != "probe" && fields[0] != "builtin") { return Err(Fault::Syntax); }
     let id = wire::number(fields[1])?;
     let data = wire::decode(fields[2])?;

@@ -31,5 +31,27 @@ fn hex(data: &[u8]) -> String {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("cuts") { return cuts() }
     if let Err(error) = probes() { println!("error {error}"); }
+}
+
+fn cuts() {
+    for row in io::stdin().lock().lines().map(Result::unwrap) {
+        let fields: Vec<_> = row.split(' ').collect();
+        let g: usize = fields[2].parse().unwrap();
+        let raw = fields[3];
+        let data: Vec<_> = (0..raw.len()).step_by(2)
+            .map(|i| u8::from_str_radix(&raw[i..i+2], 16).unwrap()).collect();
+        let units: Vec<_> = if fields[1] == "line" {
+            data.split_inclusive(|b| *b == b'\n').collect()
+        } else { data.chunks(1).collect() };
+        let bound = |i| units[..i * units.len() / g].iter().map(|u| u.len()).sum::<usize>();
+        for i in 0..g {
+            let (a,b) = (bound(i),bound(i+1));
+            let (left,right) = (&data[..a], &data[b..]);
+            let mut offsets: Vec<_> = (0..a).chain(b..data.len()).map(|i| i.to_string()).collect();
+            if offsets.is_empty() { offsets.push("-".into()); }
+            println!("omit {a} {b} {} {}", hex(&[left,right].concat()), offsets.join(","));
+        }
+    }
 }

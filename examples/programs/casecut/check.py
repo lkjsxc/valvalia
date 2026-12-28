@@ -133,6 +133,50 @@ def drivers(c):
     live(c, csv_cases())
 
 
+def units(indexed, unit):
+    result = []
+    pending = []
+    for item in indexed:
+        pending.append(item)
+        if unit == "byte" or item[1] == 10:
+            result.append(pending)
+            pending = []
+    if pending:
+        result.append(pending)
+    return result
+
+
+def offsets(indexed):
+    return ",".join(str(i) for i,_ in indexed) or "-"
+
+
+def payload(indexed):
+    return bytes(b for _,b in indexed)
+
+
+def deletions(grouped, parts):
+    n = len(grouped)
+    for i in range(parts):
+        a, b = i*n//parts, (i+1)*n//parts
+        left = sum(grouped[:a], [])
+        deleted = sum(grouped[a:b], [])
+        yield len(left), len(left)+len(deleted), left + sum(grouped[b:], [])
+
+
+@stage
+def partitions(c):
+    text = expected = ""
+    for data in [b"z", b"\n\n", b"a\nb\na\nq\nz", b"a\r\nb\n\n", b"ab\0ab"]:
+        for mode in ["line", "byte"]:
+            rows = units(list(enumerate(data)), mode)
+            for parts in range(1, len(rows)+1):
+                text += f"cuts {mode} {parts} {encoded(data)}\n"
+                for a,b,rest in deletions(rows, parts):
+                    expected += f"omit {a} {b} {encoded(payload(rest))} {offsets(rest)}\n"
+    c.check(text, expected, "cuts")
+    c.check("cuts line 1 -\n", "error limit\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
