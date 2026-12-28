@@ -1,0 +1,56 @@
+mod connection;
+mod response;
+mod middleware;
+mod echo;
+mod lookup;
+mod handler;
+mod router;
+mod chunks;
+mod body;
+mod headers;
+mod line;
+mod transport;
+
+use transport::Reactor;
+
+fn exchange(io: &mut Reactor, socket: &mut File) -> Result<usize, i64> {
+    let mut state = connection::open(3);
+    let mut buffer = [0u8; 2048];
+    while !state.closed {
+        let capacity = (8192 - state.input.len()).min(buffer.len());
+        let size = io.read(socket, &mut buffer[..capacity])?;
+        state.input.extend_from_slice(&buffer[..size]);
+        while let Some(bytes) = state.poll(size == 0) {
+            io.send(socket, &bytes)?;
+        }
+        if size == 0 {
+            break;
+        }
+    }
+    Ok(state.count)
+}
+
+fn serve(io: &mut Reactor, mut socket: File) -> Result<usize, i64> {
+    let result = exchange(io, &mut socket);
+    let _ = io.ready.unwatch_file(&mut socket);
+    result
+}
+
+fn run(mut listener: Listener, clock: Clock, ready: Readiness, out: &mut Stdout) -> Result<usize, i64> {
+    listener.set_nonblocking(true)?;
+    let mut io = transport::start(clock, ready)?;
+    out.write(format!("{}\n", listener.port()?).as_bytes());
+    let mut total = 0;
+    for _ in 0..3 {
+        let socket = io.accept(&mut listener)?;
+        total += serve(&mut io, socket)?;
+    }
+    Ok(total)
+}
+
+pub fn main(listener: Listener, clock: Clock, ready: Readiness, mut out: Stdout) {
+    match run(listener, clock, ready, &mut out) {
+        Ok(total) => out.write(format!("handled {}\n", total).as_bytes()),
+        Err(errno) => out.write(format!("errno {}\n", errno).as_bytes()),
+    }
+}

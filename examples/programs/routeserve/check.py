@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import sockets
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -150,6 +151,19 @@ def fixtures(through):
     for bad in (b"GET / HTTP/1.1\r\n\r\n"+three, b"GET /"):
         case(9, one+bad, summary(1, True, a+response(b"Bad Request", b"400 Bad Request", close=True), bad), 3)
 
+    if through < 10:
+        return
+    chunk = request(b"/echo/b", b"POST", b"Transfer-Encoding: chunked\r\n",
+                    b"3\r\na\0b\r\n0\r\nEnd: y\r\n\r\n")
+    schedules = [
+        ([(chunk[:20], 0), (chunk[20:-1], 0), (chunk[-1:], 0)], response(b"a\0b"), 1, False),
+        ([(one, len(a)), (stop, 0)], a+response(b"silver", close=True), 2, True),
+        ([(one+two+three, 0)], a+b+response(status=b"204 No Content", close=True), 3, True),
+    ]
+    for chunks, wire, count, closed in schedules:
+        case(10, b"".join(data for data, _ in chunks), summary(count, closed, wire, b""), 3)
+    return [(parts, wire) for parts, wire, _, _ in schedules]
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=150).stdout
@@ -173,9 +187,9 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=9)
+    parser.add_argument("--through", type=int, default=10)
     args = parser.parse_args()
-    fixtures(args.through)
+    schedules = fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         oracle = Path(tmp) / "oracle"
@@ -185,6 +199,8 @@ def main():
         cmd = [COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
                "--grant", "input", "--grant", "out"]
         verify(args.engine, run(cmd, data), CASES)
+        if schedules:
+            sockets.exercise(COMPILER, HERE, args.engine, schedules)
         print(f"{args.engine} through {args.through} PASS {len(CASES)} replay cases with Rust")
 
 
