@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+fn main() -> usize {
+    let mut slot = 3usize;
+    std::mem::replace::<usize, bool>(&mut slot, 4usize)
+}

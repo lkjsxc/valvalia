@@ -5310,16 +5310,20 @@ impl Builder<'_, '_> {
             if args.len() != 2 {
                 return Err(err(span, "E_TYPE", "replace requires a place and a value"));
             }
-            // replace declares its first parameter as &mut T. Its solved
-            // operand type supplies T at that coercion site, so a mutable
-            // reference binding is reborrowed rather than moved.
-            let receiver_type = self.inferred.expressions.get(&args[0]).copied();
+            if path.args.len() > 1 || !path.bindings.is_empty() {
+                return Err(err(span, "E_TYPE", "replace takes one type argument"));
+            }
+            // A written T can require a dereference coercion at the destination.
+            // Otherwise reborrow the mutable reference at its solved type.
+            let receiver_type = if let Some(ty) = path.args.first() {
+                let inner = self.compiler.generic_argument(*ty, false, Some(&self.inferred.holes), &self.sub)?;
+                Some(self.compiler.reference(inner, true))
+            } else {
+                self.inferred.expressions.get(&args[0]).copied()
+            };
             let receiver = self.expr(args[0], receiver_type)?;
             let inner = match self.compiler.types[receiver.1].kind {
-                ir::TypeKind::Ref {
-                    inner,
-                    mutable: true,
-                } => inner,
+                ir::TypeKind::Ref { inner, mutable: true } if path.args.is_empty() || Some(receiver.1) == receiver_type => inner,
                 _ => return Err(err(span, "E_TYPE", "replace requires &mut T")),
             };
             let value = self.expr(args[1], Some(inner))?;
