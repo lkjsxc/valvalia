@@ -43,6 +43,7 @@ fn costs(a: &[&[u8]], b: &[&[u8]]) -> Vec<Vec<usize>> {
 fn solve(op: &str, fields: &[Vec<u8>]) -> String {
     match op {
         "L" => spans(&fields[0]),
+        "M" => merge(fields),
         "H" => hunks(fields),
         "S" => {
             let s = script(&lines(&fields[0]), &lines(&fields[1]));
@@ -121,4 +122,53 @@ fn hunks(fields: &[Vec<u8>]) -> String {
         write!(out, " {x}-{end}:{y}-{stop}={}",hex(&b[y..stop].concat())).unwrap();
     }
     out
+}
+
+#[derive(Debug)]
+struct Region {
+    kind: char,
+    spans: [std::ops::Range<usize>;3],
+}
+
+fn layout(rows: &[Vec<&[u8]>;3]) -> Vec<Region> {
+    let mut events = vec![];
+    for side in 1..=2 {
+        for edit in changes(&script(&rows[0], &rows[side])) {
+            events.push((edit,side));
+        }
+    }
+    events.sort_by_key(|(h,_)| (h.x,h.end));
+    let mut at = [0;3];
+    let mut plan = vec![];
+    for (h,side) in events {
+        if h.x > at[0] {
+            let next = at.map(|x| x + (h.x-at[0]));
+            plan.push(Region{kind:'K',spans:std::array::from_fn(|i| at[i]..next[i])});
+            at = next;
+        }
+        let mut next = at.map(|x| x + (h.end-h.x));
+        assert_eq!(h.y,at[side]);
+        next[side] = h.stop;
+        plan.push(Region{kind:"KLR".chars().nth(side).unwrap(),
+                         spans:std::array::from_fn(|i| at[i]..next[i])});
+        at = next;
+    }
+    if at[0] < rows[0].len() {
+        plan.push(Region{kind:'K',spans:std::array::from_fn(|i| at[i]..rows[i].len())});
+    }
+    plan
+}
+
+fn merge(fields: &[Vec<u8>]) -> String {
+    let rows = std::array::from_fn(|i| lines(&fields[i]));
+    let regions = layout(&rows);
+    let mut bytes = vec![];
+    let mut details = String::new();
+    for r in regions {
+        let index = "KLR".find(r.kind).unwrap();
+        bytes.extend(rows[index][r.spans[index].clone()].concat());
+        write!(details," {}",r.kind).unwrap();
+        for span in r.spans { write!(details,":{}-{}",span.start,span.end).unwrap(); }
+    }
+    format!("M 0 {}{details}", if bytes.is_empty() {"-".into()} else {hex(&bytes)})
 }

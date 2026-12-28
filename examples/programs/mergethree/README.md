@@ -22,3 +22,7 @@ already matched in the initial equal run stays matched.
 
 H BASE SIDE reports maximal non-keep runs as base and side half-open line
 ranges followed by the replacement bytes in hexadecimal.
+
+M BASE LEFT RIGHT returns the conflict count, merged hex (dash for empty)
+and K, L or R regions (unchanged, left, right). Each gives half-open line
+spans for base, left and right in order.

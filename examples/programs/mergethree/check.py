@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import random
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -52,6 +53,19 @@ def cases(stage):
 
     if stage >= 4:
         yield from (HERE / "fixtures/hunks.txt").read_text().splitlines()
+
+
+    if stage >= 5:
+        for seed in range(20):
+            rng = random.Random(seed)
+            base = [bytes((97+i, 10)) for i in range(seed % 8)]
+            side = base.copy()
+            for _ in range(1 + seed % 4):
+                i = rng.randrange(len(side)+1)
+                side[i:i+rng.randrange(3)] = [b'x\n'] * rng.randrange(3)
+            a, b = b''.join(base), b''.join(side)
+            yield packet('M', a, a, b)
+            yield packet('M', a, b, a)
 
 
 def replay(a, b, steps):
@@ -108,7 +122,7 @@ def compare(engine, oracle, requests, source=HERE):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 5), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))

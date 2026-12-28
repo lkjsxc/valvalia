@@ -1,0 +1,41 @@
+use crate::codec::hex;
+use crate::lines::Text;
+use crate::plan::{Region, diff, one_side};
+use crate::request::Error;
+
+fn selected<'a>(region: &Region, base: &Text<'a>, left: &Text<'a>, right: &Text<'a>) -> &'a [u8] {
+    match region.kind {
+        'L' => region.left.bytes(left),
+        'R' => region.right.bytes(right),
+        _ => region.base.bytes(base),
+    }
+}
+
+pub fn describe(out: &mut String, r: &Region) {
+    out.push_str(&format!(" {}:{}-{}:{}-{}:{}-{}", r.kind,
+        r.base.lo, r.base.hi, r.left.lo, r.left.hi, r.right.lo, r.right.hi));
+}
+
+pub fn run(base: &Text, left: &Text, right: &Text) -> Result<String, Error> {
+    let l = diff(base, left);
+    let r = diff(base, right);
+    let n = base.lines.len();
+    let regions = if r.changes.is_empty() {
+        one_side(n, &l.changes, true)
+    } else if l.changes.is_empty() {
+        one_side(n, &r.changes, false)
+    } else {
+        return Err(Error::Syntax);
+    };
+    let mut out = String::from("M 0 ");
+    for region in &regions {
+        hex(&mut out, selected(region, base, left, right));
+    }
+    if out.len() == 4 {
+        out.push('-');
+    }
+    for region in &regions {
+        describe(&mut out, region);
+    }
+    Ok(out)
+}
