@@ -72,14 +72,14 @@ def check(engine, stage, tmp):
     for (name, _), want, got in zip(specimens, expected.split("%\n"), actual.split("%\n")):
         compare(name, want, inspect(name, stage, want, got))
     if stage >= 6:
-        counts(oracle, run, actual, ["fold"])
+        counts(oracle, run, actual, ["fold"] if stage == 6 else ["fold", "common", "dead"])
     print(f"PASS {engine} through {stage} complete {len(specimens)}/{len(specimens)} cases")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:
         check(args.engine, args.through, Path(path))

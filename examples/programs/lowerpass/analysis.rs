@@ -127,5 +127,71 @@ pub fn counts(text: &str) {
         let mut f = parse(program);
         fold(&mut f);
         println!("{}", f.defs.len());
+        common(&mut f);
+        println!("{}", f.defs.len());
+        dead(&mut f);
+        println!("{}", f.defs.len());
     }
+}
+
+fn dominates(edges: &[Vec<usize>], a: usize, b: usize) -> bool {
+    if a == b || a == 0 {
+        return true;
+    }
+    let mut seen = vec![false; edges.len()];
+    seen[a] = true;
+    let mut q = vec![0];
+    while let Some(n) = q.pop() {
+        if seen[n] {
+            continue;
+        }
+        if n == b {
+            return false;
+        }
+        seen[n] = true;
+        q.extend(&edges[n]);
+    }
+    true
+}
+
+fn common(f: &mut Body) {
+    let mut aliases = BTreeMap::new();
+    let mut table = BTreeMap::<_, Vec<(usize, usize)>>::new();
+    for (&v, d) in &f.defs {
+        if d.op == "phi" {
+            continue;
+        }
+        let args: Vec<_> = d
+            .args
+            .iter()
+            .map(|a| *aliases.get(a).unwrap_or(a))
+            .collect();
+        let entries = table.entry((d.op.clone(), args, d.literal)).or_default();
+        if let Some((_, id)) = entries
+            .iter()
+            .find(|(b, _)| dominates(&f.edges, *b, d.block))
+        {
+            aliases.insert(v, *id);
+        } else {
+            entries.push((d.block, v));
+        }
+    }
+    replace(f, aliases);
+}
+
+fn dead(f: &mut Body) {
+    let mut live: std::collections::BTreeSet<_> = f.exits.iter().flatten().copied().collect();
+    loop {
+        let old = live.len();
+        for (&v, d) in f.defs.iter().rev() {
+            if d.op == "div" || live.contains(&v) {
+                live.insert(v);
+                live.extend(&d.args);
+            }
+        }
+        if live.len() == old {
+            break;
+        }
+    }
+    f.defs.retain(|id, _| live.contains(id));
 }

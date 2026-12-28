@@ -66,9 +66,13 @@ impl Plan {
     }
 }
 
-pub fn optimize(f: &mut Function, stage: usize, text: &mut String) {
+pub fn optimize(f: &mut Function, dom: &crate::dominators::Dominance, stage: usize, text: &mut String) {
     let mut pipeline: Vec<Box<dyn Rewrite>> = Vec::new();
     pipeline.push(Box::new(crate::fold::Fold {}));
+    if stage >= 7 {
+        pipeline.push(Box::new(crate::common::Common { dominates: dom.sets.clone() }));
+        pipeline.push(Box::new(crate::dead::Dead {}));
+    }
     for pass in &pipeline {
         let edits = pass.analyze(f);
         edits.apply(f);
