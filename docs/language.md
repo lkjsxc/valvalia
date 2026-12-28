@@ -2912,8 +2912,16 @@ The caller's bound fixes `'x` to `'a`. Every input for `'x` must live that
 long, including a [second input](../tests/conformance/trait_regions/reject_forward_second.vva).
 Neither an [unrelated lifetime](../tests/conformance/trait_regions/reject_forward_unrelated.vva)
 nor a [short local borrow](../tests/conformance/trait_regions/reject_forward_local.vva)
-suffices. This rule requires a unique matching bound, an independent input
-lifetime and a result without views.
+suffices. This rule requires a unique matching bound and an independent
+input lifetime. A [result view](../tests/conformance/trait_regions/forward_view.vva)
+with that lifetime is limited to the caller's fixed region. Even a
+[string literal](../tests/conformance/trait_regions/reject_forward_view_static.vva)
+cannot extend the result to `'static`. A result with an
+[independent lifetime](../tests/conformance/trait_regions/forward_separate.vva)
+keeps its own input origins. The limit follows a [closure result](../tests/conformance/trait_regions/forward_view_closure.vva)
+through each call. Returning a [literal through the closure](../tests/conformance/trait_regions/reject_forward_view_closure.vva)
+does not restore its static lifetime. Forwarding requires identifiable regions for
+each result view and does not cover views behind another reference.
 
 A [recursive call](../tests/conformance/trait_regions/recursive_fixed.vva)
 that uses its own fixed bound must respect the same lifetime. A borrow of a

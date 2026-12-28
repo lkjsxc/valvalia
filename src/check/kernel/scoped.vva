@@ -63,6 +63,12 @@ pub(crate) struct Scope {
     pub annotations: Annotations,
     pub constructions: BTreeMap<usize, Vec<Construction>>,
     pub environment: Option<Environment>,
+    // Closure bodies and their forwarding entries infer result origins.
+    // A declared view on the way out still limits the caller's use.
+    pub closure_result: bool,
+    // The alternatives of an inferred closure result may be shortened
+    // together. None demands its own lifetime of the other alternatives.
+    pub limits: Vec<(Place, Region, (usize, usize))>,
     // A function without other obligations. It is refused only for a declared
     // region of its result that its body contradicts.
     pub result_only: bool,
@@ -656,7 +662,8 @@ fn proves_signature(program: &Program, function: &Function, facts: &TypeFacts, s
     // The caller has already turned every capture requirement into a
     // checkpoint. Constructing a closure with no such requirement leaves
     // the same result proof as passing a named function.
-    if scope.exchanged || scope.results.is_empty() || !scope.calls.is_empty() || !scope.annotations.bindings.is_empty()
+    if scope.exchanged || scope.results.is_empty() || !scope.calls.is_empty() || !scope.limits.is_empty()
+        || !scope.annotations.bindings.is_empty()
         || !scope.annotations.checkpoints.is_empty() || scope.environment.is_some() {
         return Ok(false);
     }
@@ -683,6 +690,7 @@ fn keeps_storage(program: &Program, function: &Function, facts: &TypeFacts, scop
         ..Scope::default()
     };
     kept.annotations.bindings = scope.annotations.bindings.clone();
+    kept.limits = scope.limits.clone();
     for leaf in &scope.unnamed { kept.parameters.remove(leaf); }
     let mut site = None;
     let mut observation = locals::Observation::storage(&kept, &scope.unnamed, &program.types, function);
@@ -720,6 +728,15 @@ pub(crate) fn check_definitions(
                 }
             }
         }
+        // A closure can be invoked outside the body that constructs it,
+        // for example through a borrowed-callable forwarding entry.
+        for instruction in &program.functions[*index].body {
+            if let Op::Call { function: target, .. } = instruction.op {
+                if scopes.get(&target).is_some_and(|child| child.closure_result) {
+                    children.insert(target);
+                }
+            }
+        }
         waiting.insert(*index, children.len());
         for child in children {
             get_or_default(&mut parents, child).insert(*index);
@@ -732,6 +749,7 @@ pub(crate) fn check_definitions(
         }
     }
     let mut captures = BTreeMap::<usize, Vec<Annotation>>::new();
+    let mut limits = BTreeMap::<usize, BTreeSet<(Vec<Projection>, Region)>>::new();
     let mut checked: BTreeSet<usize> = BTreeSet::new();
     while let Some(index) = ready.pop_first() {
         let function = &program.functions[index];
@@ -752,7 +770,17 @@ pub(crate) fn check_definitions(
                 }
             }
         }
-        let mut settled = scope.annotations.bindings.is_empty()
+        if !limits.is_empty() {
+            for instruction in &function.body {
+                let Op::Call { function: target, dst, .. } = instruction.op else { continue; };
+                let Some(leaves) = limits.get(&target) else { continue; };
+                for (path, region) in leaves {
+                    let place = Place { local: dst, projections: path.clone() };
+                    scope.limits.push((place, region.clone(), (instruction.line, instruction.column)));
+                }
+            }
+        }
+        let mut settled = scope.limits.is_empty() && scope.annotations.bindings.is_empty()
             && scope.annotations.checkpoints.is_empty()
             && (scope.results.is_empty() || scope.covered && scope.environment.is_none())
             && scope.calls.is_empty();
@@ -798,6 +826,9 @@ pub(crate) fn check_definitions(
                             let contract =
                                 requirements.capture_contract(&mut scope, &program.types, function);
                             captures.insert(index, contract);
+                            if !requirements.limits.is_empty() {
+                                limits.insert(index, requirements.limits.clone());
+                            }
                             let mut checked = LocalPass::Verify {
                                 requirements: &requirements,
                                 changed: Vec::new(),
