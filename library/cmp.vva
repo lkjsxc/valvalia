@@ -56,8 +56,9 @@ pub fn __valvalia_slice_total<T: Ord>(left: &[T], right: &[T]) -> i32 {
 pub fn __valvalia_vec_partial<T: PartialOrd>(left: &Vec<T>, right: &Vec<T>) -> i32 { __valvalia_slice_partial(&left[..], &right[..]) }
 pub fn __valvalia_vec_total<T: Ord>(left: &Vec<T>, right: &Vec<T>) -> i32 { __valvalia_slice_total(&left[..], &right[..]) }
 
+#[repr(i8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum Ordering { Less, Equal, Greater }
+pub enum Ordering { Less = -1, Equal = 0, Greater = 1 }
 
 /// Order values from greatest to least, as in a min-first BinaryHeap.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Default)]

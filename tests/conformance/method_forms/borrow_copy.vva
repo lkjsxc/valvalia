@@ -1,0 +1,13 @@
+// expect: value 112
+// witness: {}
+// The wrapper is not Copy, but a shared reference to it is.
+struct W(i64);
+trait First { fn go(self) -> usize; }
+impl<T: Copy> First for T { fn go(self) -> usize { 1 } }
+trait Second { fn go(&mut self) -> usize; }
+impl<T> Second for T { fn go(&mut self) -> usize { 2 } }
+
+pub fn probe() -> usize {
+    let mut w = W(4i64);
+    W(4).go() * 100 + w.go() * 10 + Second::go(&mut w)
+}

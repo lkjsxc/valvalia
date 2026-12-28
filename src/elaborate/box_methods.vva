@@ -8,6 +8,30 @@ use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::deref_methods::{LIMIT, endless};
 use super::primitive_methods::{Receiver, adapted_rank};
 
+/// A method of T can consume the enclosing Box<T> or Rc<T>. Keep the
+/// written owner separate from the type of the argument passed at the call.
+pub(super) fn owned_receiver(source: &a::Program, method: usize, counted: bool) -> bool {
+    let Some(parameter) = source.functions[method].params.first() else { return false; };
+    if parameter.name != "self" { return false; }
+    let a::Type::Path(path) = &source.types[parameter.ty].kind else { return false; };
+    if path.args.len() != 1usize { return false; }
+    if counted {
+        if !path.declaration.is_some_and(|id| super::cells::counted_name(&source.declarations[id].name)) { return false; }
+    } else if path.name != "Box" || path.declaration.is_some() { return false; }
+    if matches!(&source.types[path.args[0usize]].kind, a::Type::Path(argument) if argument.name == "Self") { return true; }
+    // An impl can spell the payload concretely, as in Box<u8>. The trait
+    // distinguishes that receiver from ordinary self on an impl for Box<u8>.
+    let a::FunctionOwner::Implementation(owner) = source.function_owner(a::FunctionId { index: method }) else { return false; };
+    let Some(identity) = super::reference_methods::implemented_trait(source, owner.index) else { return false; };
+    let Some(declaration) = identity.declaration() else { return false; };
+    for item in &source.traits[declaration].methods {
+        if source.functions[*item].name == source.functions[method].name {
+            return owned_receiver(source, *item, counted);
+        }
+    }
+    false
+}
+
 /// `as_ref` and `as_mut` borrow the contents of a box, whatever they are.
 pub(super) fn view(name: &str) -> Option<bool> {
     match name {
@@ -152,6 +176,66 @@ impl Builder<'_, '_> {
             self.compiler.method_selections.insert(expression,
                 MethodSelection { autoref: None, dereferences, target: MethodTarget::Builtin });
         }
+    }
+
+    pub(super) fn method_self(&self, method: usize, receiver: usize) -> usize {
+        match self.compiler.types[receiver].kind {
+            ir::TypeKind::Box { inner } if owned_receiver(self.compiler.source, method, false) => inner,
+            ir::TypeKind::Rc { inner } if owned_receiver(self.compiler.source, method, true) => inner,
+            _ => receiver,
+        }
+    }
+
+    /// An exact receiver precedes borrowing the pointer or dereferencing it.
+    /// Check the impl against the contents and the written self against the pointer.
+    pub(super) fn owned_method(&mut self, receiver: usize, name: &str, expression: a::ExprId,
+        span: a::Span) -> Result<Option<MethodSelection>> {
+        let (inner, counted) = match self.compiler.types[receiver].kind {
+            ir::TypeKind::Box { inner } => (inner, false),
+            ir::TypeKind::Rc { inner } => (inner, true),
+            _ => return Ok(None),
+        };
+        let mut selected = None;
+        let mut inherent = false;
+        let mut tied = false;
+        for witness in self.bound_methods(inner, name, span)? {
+            if !owned_receiver(self.compiler.source, witness.method, counted)
+                || self.receiver_form(witness.method, receiver, &witness.substitutions) != Some(Receiver::Value) { continue; }
+            tied = selected.is_some();
+            selected = Some(self.compiler.bound_method_target(&witness.identity, &self.sub, span)?);
+        }
+        let candidates = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, inner, name);
+        for index in candidates {
+            let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
+            if !owned_receiver(self.compiler.source, method, counted) { continue; }
+            let implementation = self.compiler.source.impls[index].clone();
+            let own = implementation.trait_ty.is_none();
+            if !own && inherent || own && self.compiler.method_access(method, self.scope, span).is_err() { continue; }
+            let mut substitutions = BTreeMap::new();
+            if !self.infer_type_matches(implementation.target, inner, &mut substitutions)? { continue; }
+            substitutions.insert("Self".to_string(), inner);
+            if self.compiler.resolve(implementation.target, &substitutions).ok() != Some(inner)
+                || !self.trait_available(&implementation, inner, span)
+                || self.receiver_form(method, receiver, &substitutions) != Some(Receiver::Value)
+                || !self.complete_method_application(expression, index, method, &mut substitutions)
+                || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
+            let target = if matches!(self.compiler.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
+                let a::Type::Path(path) = self.compiler.source.types[implementation.trait_ty.unwrap()].kind.clone() else { unreachable!() };
+                let identity = self.compiler.trait_identity(inner, &path, &substitutions, span)?;
+                self.compiler.bound_method_target(&identity, &self.sub, span)?
+            } else { MethodTarget::Source(method) };
+            tied = selected.is_some() && own == inherent;
+            inherent = own;
+            selected = Some(target);
+        }
+        let Some(target) = selected else { return Ok(None); };
+        if let Some((0, own)) = self.referent_rank(receiver, &[false; 0], name, expression, span)? {
+            if own && !inherent { return Ok(None); }
+            if own == inherent { tied = true; }
+        }
+        if tied { return Err(err(span, "E_TRAIT", &format!("method {name} has multiple by-value receivers"))); }
+        Ok(Some(MethodSelection { autoref: None, dereferences: 0, target }))
     }
 
     /// The dereferences to the contents of a box that lacks this method, and

@@ -72,6 +72,51 @@ impl Infer<'_, '_, '_> {
         Ok(false)
     }
 
+    /// Match the impl on the payload while retaining the whole pointer as
+    /// the first argument. Only an exact written receiver participates here.
+    pub(super) fn owned_header(&mut self, receiver: Variable, name: &str, types: &[a::TypeId],
+        arguments: &[Variable], result: Variable, location: (a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
+        let (inner, counted) = match self.shape(receiver) {
+            Some(Shape::Box(inner)) => (inner, false),
+            _ => match self.counted_payload(receiver) {
+                Some(inner) => (inner, true),
+                None => return Ok(None),
+            },
+        };
+        let (expression, scope, span) = location;
+        if matches!(self.shape(inner), Some(Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _))) {
+            for index in self.declared_bounds.clone() {
+                let header = self.trait_headers[index].clone();
+                if self.definition.root(header.receiver) != self.definition.root(inner) { continue; }
+                let a::Item::Trait(owner) = self.source.declarations[header.declaration].item else { continue; };
+                for method in self.source.traits[owner].methods.clone() {
+                    if self.source.functions[method].name == name && super::super::box_methods::owned_receiver(self.source, method, counted) {
+                        return Ok(Some(self.bound_method_header(inner, name, types, arguments, result, &[false; 0], location)?));
+                    }
+                }
+            }
+        }
+        let head = self.shape_head(inner);
+        let mut selected = None;
+        let mut inherent = false;
+        for candidate in candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name) {
+            let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
+            if !super::super::box_methods::owned_receiver(self.source, method, counted)
+                || !self.visible_trait(candidate, scope, span) { continue; }
+            let function = &self.source.functions[method];
+            let own = self.source.impls[candidate].trait_ty.is_none();
+            if !own && inherent || own && !crate::resolve::visible(self.source, self.names.scope(&function.module), function.public, scope) { continue; }
+            let projection_equations::Match::Yes(mut environment) = self.implementation_environment(candidate, inner)? else { continue; };
+            if self.unmet(candidate, name, &environment)? { continue; }
+            environment.insert("Self".to_string(), inner);
+            if selected.is_some() && inherent == own { return Ok(None); }
+            inherent = own;
+            selected = Some((candidate, method, environment));
+        }
+        let Some((candidate, method, environment)) = selected else { return Ok(None); };
+        Ok(Some(self.implementation_header((candidate, method, expression), types, arguments, result, environment, span)?))
+    }
+
     /// The receiver below every box that lacks this method. None while the
     /// contents of a box are still unknown.
     pub(super) fn box_contents(&mut self, mut receiver: Variable, name: &str,

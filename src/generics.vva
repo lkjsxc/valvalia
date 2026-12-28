@@ -2112,6 +2112,12 @@ fn impl_arguments(
                     }
                 }
             }
+            Type::Function { params, result, form: CallableForm::Pointer(required) } => {
+                let TypeKind::Function { params: inputs, result: output, authority } = &actual_type.kind else { return None; };
+                if required != authority || params.len() != inputs.len() { return None; }
+                for index in 0..params.len() { work.push((params[index], inputs[index])); }
+                work.push((*result, *output));
+            }
             Type::Dyn(_) => {
                 let owner = dyn_traits::owner(source, pattern).ok()?;
                 if !matches!(actual_type.kind, TypeKind::Dyn { .. })
@@ -2429,14 +2435,16 @@ pub(crate) fn blanket_parameter(source: &Program, implementation: &Impl) -> Opti
 /// program writes, ToOwned, whose result names the type, and the conversions
 /// that the library writes for a reference to a collection, whose items are
 /// references. The other library ones give the same result for both.
-pub(crate) fn covers_references(source: &Program, implementation: &Impl) -> bool {
+/// On a sized value, a program blanket can take the automatic borrow by
+/// value. Only look through library conversions on a reference or unsized place.
+pub(crate) fn covers_references(source: &Program, implementation: &Impl, indirect: bool) -> bool {
     let Some(bound) = implementation.trait_ty else { return false; };
     let library = implementation.module.starts_with("$std");
     if matches!(source.types[target_head(source, implementation)].kind, Type::Ref { .. }) {
-        return library && names_trait(source, bound, "$std::iter::IntoIterator");
+        return indirect && library && names_trait(source, bound, "$std::iter::IntoIterator");
     }
     if blanket_parameter(source, implementation).is_none() { return false; }
-    !library || names_trait(source, bound, "$std::borrow::ToOwned")
+    !library || indirect && names_trait(source, bound, "$std::borrow::ToOwned")
 }
 
 fn names_trait(source: &Program, bound: TypeId, name: &str) -> bool {
@@ -2569,7 +2577,7 @@ impl ImplementationIndex {
                 }
             }
         }
-        if covers_references(source, implementation) {
+        if covers_references(source, implementation, true) {
             if let Type::Path(path) = &source.types[implementation.trait_ty.unwrap()].kind {
                 if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
                     for method in &source.traits[owner].methods {

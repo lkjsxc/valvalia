@@ -1,0 +1,15 @@
+// expect: value true
+// witness: {}
+use std::cmp::Ordering;
+
+pub fn probe() -> bool {
+    (1.cmp(&2) as usize) % 10 == 5
+        && Ordering::Less as i64 == -1
+        && Ordering::Less as u8 == 255
+        && Ordering::Equal as usize == 0
+        && Ordering::Greater as i8 == 1
+        && 2i32.cmp(&1) as i32 == 1
+        && 2i32.cmp(&2) as i32 == 0
+        && Ordering::Less < Ordering::Equal
+        && Ordering::Equal < Ordering::Greater
+}

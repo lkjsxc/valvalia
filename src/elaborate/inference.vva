@@ -489,17 +489,21 @@ impl Compiler<'_> {
                                 }
                             }
                         }
-                        // The callable is erased after this match, so only its
-                        // signature can determine the written parameters.
-                        a::Type::Function { params, result, .. } => {
-                            if let Some(signature) = self.callable_type_signature(actual) {
-                                if signature.arguments.len() != params.len() { return Ok(false); }
-                                pending.push(Work::Match { pattern: result, actual: signature.result,
+                        // A pointer in a nominal argument has no closure entry.
+                        // Its parameters and result still bind the impl generics.
+                        a::Type::Function { params, result, form } => {
+                            let (inputs, output) = if let ir::TypeKind::Function { params, result, authority } = &self.types[actual].kind {
+                                if !matches!(&form, a::CallableForm::Pointer(required) if required == authority) { return Ok(false); }
+                                (params.clone(), *result)
+                            } else if let Some(signature) = self.callable_type_signature(actual) {
+                                (signature.arguments, signature.result)
+                            } else { continue; };
+                            if inputs.len() != params.len() { return Ok(false); }
+                            pending.push(Work::Match { pattern: result, actual: output,
+                                environment, mode: MatchMode::Exact });
+                            for index in 0..params.len() {
+                                pending.push(Work::Match { pattern: params[index], actual: inputs[index],
                                     environment, mode: MatchMode::Exact });
-                                for index in 0..params.len() {
-                                    pending.push(Work::Match { pattern: params[index], actual: signature.arguments[index],
-                                        environment, mode: MatchMode::Exact });
-                                }
                             }
                         }
                         _ => {}

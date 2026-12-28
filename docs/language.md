@@ -161,7 +161,9 @@ lowering: [ordinary IR arithmetic and shifts](ir.md#operations) remain checked.
 
 An enum without fields casts to an integer type, `Level::Low as i32`. The number is the
 declared one, with `repr` as its type or isize, then converted like any other integer
-([case](../tests/conformance/enum_casts/written_numbers.vva)). A discriminant may cast a
+([case](../tests/conformance/enum_casts/written_numbers.vva)). The [three values of
+Ordering](../tests/conformance/enum_casts/ordering.vva) are `-1i8` for `Less`, `0i8` for
+`Equal` and `1i8` for `Greater`. A discriminant may cast a
 [sibling variant](../tests/conformance/enum_casts/sibling.vva), including through a
 [named constant](../tests/conformance/enum_casts/constant.vva).
 valvalia also accepts `const X: S = S::B;` with
@@ -2344,6 +2346,16 @@ closure that calls the path. A path on `str` types its call too,
 [as many arguments](../tests/conformance/trait_paths/reject_value_count.vva) as the function,
 sees [no private one](../tests/conformance/trait_paths/reject_value_private.vva), and its result
 [borrows from its argument](../tests/conformance/trait_paths/reject_value_view.vva) as in the call.
+When a method on `T` takes [`self: Box<Self>` or `self: Rc<Self>`](../tests/conformance/method_forms/owned_receiver.vva),
+the call consumes the pointer and `Self` remains `T`. This comes before borrowing
+the pointer. Another trait that consumes the same pointer [can make the call ambiguous](../tests/conformance/method_forms/reject_owned_tie.vva).
+A blanket implementation can take [a shared reference by value](../tests/conformance/method_forms/borrow_copy.vva)
+before a method that needs a mutable reference.
+An explicit [bound on a constructed type](../tests/conformance/method_forms/constructed_bound.vva)
+also supplies methods when checking a generic body. In a type such as
+[`PhantomData<fn(T) -> T>`](../tests/conformance/method_forms/pointer_argument.vva), both
+the input and the result [must agree on `T`](../tests/conformance/method_forms/reject_pointer_argument.vva).
+
 Members that the compiler provides
 [have paths too](../tests/conformance/trait_paths/provided_members.vva), with
 [the searches of `str`](../tests/conformance/trait_paths/text_searches.vva): `str::replace`, `str::len`,

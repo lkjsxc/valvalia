@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+use std::marker::PhantomData;
+trait First { fn go(self) -> usize; }
+impl<T> First for PhantomData<fn(T) -> T> { fn go(self) -> usize { 1 } }
+pub fn probe() -> usize { First::go(PhantomData::<fn(u8) -> u16>) }

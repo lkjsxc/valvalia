@@ -1,0 +1,10 @@
+// expect: value 12
+// witness: {}
+struct W<T>(T);
+trait First { fn go(self) -> usize; }
+impl First for W<u8> { fn go(self) -> usize { 1 } }
+trait Second { fn go(&self) -> usize; }
+impl<T> Second for T { fn go(&self) -> usize { 2 } }
+fn bounded<T>(x: T) -> usize where W<T>: First { W(x).go() }
+fn unbounded<T>(x: T) -> usize { W(x).go() }
+pub fn probe() -> usize { bounded(4u8) * 10 + unbounded(4u8) }

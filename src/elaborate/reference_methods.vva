@@ -464,7 +464,10 @@ impl Builder<'_, '_> {
             } else if method.fallback { fallbacks = true; } else { traits.insert(method.provider); }
         }
         if own.is_some() && (fallbacks || !traits.is_empty()) { return Ok(own); }
-        Ok(if traits.len() > 1usize { Some(!0usize) } else { None })
+        if traits.len() < 2usize { return Ok(None); }
+        // A where clause can name a constructed receiver, as in W<T>: First.
+        // Keep its rank when comparing the methods of concrete impls.
+        Ok(Some(self.named_rank(base, references, name, span)?.unwrap_or(!0usize)))
     }
 
     /// A builtin trait's method comes before the type's own method of that name
@@ -491,8 +494,12 @@ impl Builder<'_, '_> {
     pub(super) fn reference_method_selection(&mut self, original: usize, name: &str, expression: a::ExprId,
         span: a::Span) -> Result<Option<MethodSelection>> {
         let referenced = matches!(self.compiler.types[original].kind, ir::TypeKind::Ref { .. });
-        let blanket = (referenced || self.compiler.unsized_place(original)) && self.compiler.implementations.blanket_method(name);
-        let covering = (referenced || self.compiler.unsized_place(original)) && self.compiler.implementations.covering_method(name);
+        let indirect = referenced || self.compiler.unsized_place(original);
+        let by_value = self.compiler.implementations.blanket_method(name);
+        let blanket = indirect && by_value;
+        // A blanket method taking Self by value can apply to &T even
+        // when the expression has type T, before a method taking &mut T.
+        let covering = (indirect || by_value) && self.compiler.implementations.covering_method(name);
         let mut owners = vec![original];
         let mut references = Vec::new();
         let mut base = original;
@@ -702,8 +709,8 @@ impl Builder<'_, '_> {
                     || methods::view_member(self.compiler.source, index, name)
                     || name == "clone" && builtin_trait(self.compiler.source, index)
                     || !contested && !universal && !authored(self.compiler.source, index)
-                        && !((place || !references.is_empty())
-                            && crate::generics::covers_references(self.compiler.source, &self.compiler.source.impls[index]))
+                        && !crate::generics::covers_references(self.compiler.source, &self.compiler.source.impls[index],
+                            place || !references.is_empty())
                         && !((lent || by_value && references[depth]) && blanket_by_value(self.compiler.source, index, name))
                         && !(autoref.is_none() && depth < references.len() && methods::taken_order(name)
                             && methods::standing_order(self.compiler.source, index, name).is_some())

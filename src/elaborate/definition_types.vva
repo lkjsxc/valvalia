@@ -3668,6 +3668,9 @@ impl Infer<'_, '_, '_> {
                     self.unify(result, boolean, span)?;
                     return Ok(true);
                 }
+                if let Some(complete) = self.owned_header(receiver, &name, &types, &arguments, result, (expression, scope, span))? {
+                    return Ok(complete);
+                }
                 let Some(receiver) = self.box_contents(receiver, &name, (id, scope, span))? else { return Ok(false); };
                 if self.box_view(receiver, &name, &types, &arguments, result, scope, span)? { return Ok(true); }
                 if let Some(complete) = self.primitive_method_header(receiver, &name, &types,

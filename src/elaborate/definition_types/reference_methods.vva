@@ -422,8 +422,12 @@ impl Infer<'_, '_, '_> {
         arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
         let referenced = matches!(self.shape(receiver), Some(Shape::Ref(..)));
         // Text or a slice as a place is borrowed for a method that takes its self by value.
-        let blanket = (referenced || self.unsized_place(receiver)) && self.implementations.blanket_method(name);
-        let covering = (referenced || self.unsized_place(receiver)) && self.implementations.covering_method(name);
+        let indirect = referenced || self.unsized_place(receiver);
+        let by_value = self.implementations.blanket_method(name);
+        let blanket = indirect && by_value;
+        // A blanket method taking Self by value can apply to &T even
+        // when the expression has type T, before a method taking &mut T.
+        let covering = (indirect || by_value) && self.implementations.covering_method(name);
         let (id, expression, scope, span) = location;
         let mut owners = vec![receiver];
         let mut references = Vec::new();
@@ -502,7 +506,7 @@ impl Infer<'_, '_, '_> {
                 if super::super::methods::own_member(self.source, candidate, name)
                     || super::super::methods::view_member(self.source, candidate, name) || !self.visible_trait(candidate, scope, span)
                     || before.is_some() && builtin_trait(self.source, candidate) { continue; }
-                let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate]);
+                let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate], indirect);
                 if covers && !self.reference_covered(candidate, owner)? { continue; }
                 let lent = lent && crate::generics::blanket_requires_sized(self.source, &self.source.impls[candidate])
                     && (universal_by_value(self.source, candidate, name)
@@ -613,7 +617,7 @@ impl Infer<'_, '_, '_> {
     }
 
     /// The signature of the method that was chosen in this implementation.
-    fn implementation_header(&mut self, chosen: (usize, usize, a::ExprId), types: &[a::TypeId], arguments: &[Variable],
+    pub(super) fn implementation_header(&mut self, chosen: (usize, usize, a::ExprId), types: &[a::TypeId], arguments: &[Variable],
         result: Variable, mut environment: BTreeMap<String, Variable>, span: a::Span) -> Result<bool> {
         let (candidate, method, expression) = chosen;
         let cause = std::mem::replace(&mut self.cause, Some((expression, candidate)));
