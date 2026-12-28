@@ -157,6 +157,11 @@ pub fn assemble(rows: &[Row], text: &str) -> Result<Image, Problem> {
 pub fn report(rows: &[Row], text: &str) -> String {
     match assemble(rows, text) {
         Ok(image) => format!("{} {}", image.rounds, crate::pack::hex(&image.bytes)),
-        Err(p) => format!("error {} {} {}", p.line, p.source.col, p.source.reason),
+        Err(p) => diagnostic(text, p),
     }
+}
+
+pub fn diagnostic(text: &str, p: Problem) -> String {
+    let line = text.split('|').nth(p.line - 1).unwrap_or("");
+    format!("error {}:{} {} | {}", p.line, p.source.col, p.source.reason, line)
 }

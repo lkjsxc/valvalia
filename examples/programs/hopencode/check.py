@@ -105,6 +105,25 @@ def labels():
          "c3" * 125 + "b802000000c3c3")
 
 
+def diagnostics():
+    for text, location, reason in [
+        ("mov rax, ecx", "2:10", "width"),
+        ("sub eax, 4294967296", "2:10", "range"),
+        ("jmp missing", "2:5", "unknown label"),
+        ("lea rax, [rip+absent]", "2:10", "unknown label"),
+        ("mov eax, [r8+rsp*4]", "2:14", "address"),
+        ("mov eax, [r8+r9*3]", "2:17", "scale"),
+        ("mov [rdi], 9", "2:5", "width"),
+        ("mov ax, bx", "2:5", "width"),
+        ("here:", "2:1", "duplicate"),
+        ("shl eax, 256", "2:10", "range"),
+        (".byte 256", "2:7", "range"),
+        ("go home", "2:1", "opcode"),
+        ("mov rax, 18446744073709551616", "2:10", "range"),
+    ]:
+        case("asm here:|" + text, f"error {location} {reason} | {text}")
+
+
 def rust_model(tmp):
     source = (HERE / "main.vva").read_text().split("pub fn main(")[0]
     for path in HERE.glob("*.vva"):
@@ -139,7 +158,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), default=6)
+    parser.add_argument("--through", type=int, choices=range(1, 8), default=7)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -155,6 +174,7 @@ def main():
         case("asm mov rax, [rip+v]|ret|v:|.quad 0x1234", "1 488b0501000000c33412000000000000")
         case("asm v:|.byte 1, 2, 255|lea r10, [rip+v+1]", "1 0102ff4c8d15f7ffffff")
         case("asm mov dword [rip+dest], 42|dest:|.long -1", "1 c705000000002a000000ffffffff")
+    if args.through >= 7: diagnostics()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:

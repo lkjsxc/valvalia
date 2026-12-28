@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 6
-python3 -B examples/programs/hopencode/check.py native --through 6
+python3 -B examples/programs/hopencode/check.py interpreter --through 7
+python3 -B examples/programs/hopencode/check.py native --through 7
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -33,3 +33,7 @@ pass, then the linked bytes. See [cascade](fixtures/cascade.asm).
 
 `.byte`, `.long` and `.quad` write comma-separated literal values little endian.
 `[rip+symbol+4]` measures from instruction end, including immediate fields.
+
+Assembly errors show the one-based line and byte column, error category and full
+offending line. Parsing stops at the first invalid statement. Undefined symbols
+are diagnosed during linking.
