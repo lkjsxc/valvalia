@@ -1,3 +1,5 @@
+mod text;
+mod error;
 mod close;
 mod timer;
 mod send;
@@ -14,15 +16,21 @@ mod samples;
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let bytes = input.read_to_end().unwrap();
-    let script = std::str::from_utf8(&bytes).unwrap();
+    let script = match std::str::from_utf8(&bytes) {
+        Ok(value) => value,
+        Err(_) => { out.write(b"error invalid UTF-8\n"); return; }
+    };
     let mut log = String::new();
     let mut world = script::WorldPair::new();
-    for line in script.lines() {
+    for (index, line) in script.lines().enumerate() {
         match line {
             "header" => samples::header(&mut log),
             "ring" => samples::ring(&mut log),
             "sequence" => samples::sequence(&mut log),
-            _ => if world.command(line, &mut log).is_err() { log.push_str("error\n"); break; },
+            _ => if let Err(error) = world.command(line, &mut log) {
+                log.push_str(&format!("error line {} {}\n", index + 1, error.message()));
+                break;
+            },
         }
     }
     out.write(log.as_bytes());

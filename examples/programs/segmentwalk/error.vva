@@ -1,0 +1,45 @@
+use crate::text::BadHex;
+use crate::wire::Fault;
+
+pub enum Error {
+    Packet(Fault),
+    Binary(BadHex),
+    Syntax,
+    Limit,
+    Closed,
+    Full,
+}
+
+impl From<Fault> for Error {
+    fn from(fault: Fault) -> Error {
+        Error::Packet(fault)
+    }
+}
+
+impl From<BadHex> for Error {
+    fn from(error: BadHex) -> Error {
+        Error::Binary(error)
+    }
+}
+
+impl Error {
+    pub fn message(self) -> String {
+        match self {
+            Error::Packet(kind) => match kind {
+                Fault::Truncated => "truncated header".to_string(),
+                Fault::Version => "unsupported version".to_string(),
+                Fault::Kind => "unknown kind".to_string(),
+                Fault::Length => "bad packet length".to_string(),
+                Fault::Checksum => "bad checksum".to_string(),
+            },
+            Error::Binary(error) => match error {
+                BadHex::OddLength => "odd number of hex digits".to_string(),
+                BadHex::Digit(column) => format!("invalid hex digit at {}", column),
+            },
+            Error::Syntax => "invalid command".to_string(),
+            Error::Limit => "value outside limits".to_string(),
+            Error::Closed => "write after close".to_string(),
+            Error::Full => "send queue full".to_string(),
+        }
+    }
+}

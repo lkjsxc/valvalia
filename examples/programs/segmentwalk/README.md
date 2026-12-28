@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 9
-python3 -B examples/programs/segmentwalk/check.py native --through 9
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 10
+python3 -B examples/programs/segmentwalk/check.py native --through 10
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -32,7 +32,7 @@ for an ordinal wins. `tick N` runs N rounds (at most 100000 per case).
 Time starts at zero. Both inboxes are detached before either endpoint
 runs. Arrivals in posting order precede timers. Normal delay is one tick,
 opening retries every four ticks. `end` prints time and both states and
-resets the simulation. Invalid commands print error and stop.
+resets the simulation. Invalid commands print a located error and stop.
 
 Trace lines start with event, tick, endpoint. A tx adds packet ordinal,
 kind (1 data, 2 SYN, 3 SYN-ACK, 4 ACK, 5 probe, 6 FIN), sequence, ACK,
@@ -83,3 +83,9 @@ automatically drains its own queued stream and closes. A FIN consumes one
 sequence number. Closed endpoints still answer duplicate FIN until end.
 Use a new case for a new connection. Fixture 09 exercises active, passive,
 simultaneous, dropped and in-flight closes.
+
+`hex A 00ff80` queues three binary bytes. Use even-length hex without a
+prefix. Six 10-*.sw cases mix lost, delayed and duplicated packets. The
+Rust model works in absolute application offsets with a time-ordered
+event map. Python independently verifies all delivery prefixes, byte
+totals and the arrival schedule reconstructed from tx lines.

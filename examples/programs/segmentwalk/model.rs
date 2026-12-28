@@ -143,6 +143,9 @@ impl Sim {
                         node.window=Some(rest[0].parse().unwrap());
                         node.advertise=node.phase==3;
                     }
+                    "hex"=>for i in (0..rest[0].len()).step_by(2){
+                        node.queued.push(u8::from_str_radix(&rest[0][i..i+2],16).unwrap());
+                    }
                     "send"=>node.queued.extend(rest[0].as_bytes()),
                     "open"=>node.active=true,
                     "duplicate"=>{node.rules.insert(rest[0].parse().unwrap(),(1,rest[1].parse().unwrap()));}

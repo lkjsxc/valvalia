@@ -1,0 +1,28 @@
+// Script data may contain arbitrary bytes, including whitespace and NUL.
+pub enum BadHex {
+    OddLength,
+    Digit(usize),
+}
+
+fn digit(byte: u8, column: usize) -> Result<u8, BadHex> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(BadHex::Digit(column)),
+    }
+}
+
+pub fn binary(word: &str) -> Result<Vec<u8>, BadHex> {
+    let input = word.as_bytes();
+    if input.len() % 2 != 0 { return Err(BadHex::OddLength); }
+    let mut data = Vec::with_capacity(input.len() / 2);
+    let mut pos = 0;
+    while pos < input.len() {
+        let hi = digit(input[pos], pos + 1)?;
+        let lo = digit(input[pos + 1], pos + 2)?;
+        data.push((hi << 4) | lo);
+        pos += 2;
+    }
+    Ok(data)
+}

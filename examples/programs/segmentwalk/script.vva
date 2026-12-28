@@ -1,19 +1,7 @@
 use crate::link::{Channel, Port, Route};
 use crate::peer::Peer;
 use crate::routes::{Rule, Scripted};
-use crate::wire::Fault;
-
-pub enum Error {
-    Packet(Fault),
-    Syntax,
-    Limit,
-}
-
-impl From<Fault> for Error {
-    fn from(fault: Fault) -> Error {
-        Error::Packet(fault)
-    }
-}
+use crate::error::Error;
 
 pub struct Station {
     peer: Peer,
@@ -105,9 +93,15 @@ impl WorldPair {
                 side.peer.close.request();
                 side.peer.close.trace(phase, self.now, words[1], log);
             }
-            "send" if words.len() == 3 => {
-                if !side.peer.close.writable() { return Err(Error::Syntax); }
-                if !side.peer.sender.enqueue(words[2].as_bytes()) { return Err(Error::Limit); }
+            "send" | "hex" if words.len() == 3 => {
+                if !side.peer.close.writable() { return Err(Error::Closed); }
+                let accepted = if cmd == "hex" {
+                    let data = crate::text::binary(words[2])?;
+                    side.peer.sender.enqueue(&data)
+                } else {
+                    side.peer.sender.enqueue(words[2].as_bytes())
+                };
+                if !accepted { return Err(Error::Full); }
             }
             "open" if words.len() == 2 => side.peer.active = true,
             "delay" | "duplicate" if words.len() == 4 => {
