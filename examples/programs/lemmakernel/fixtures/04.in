@@ -1,0 +1,49 @@
+step assume : P(x)
+step assume : Q
+step andi 0 1
+step left 2
+step right 2
+step orl 0 : Q
+step orr 1 : P(x)
+step ore 5 5 6
+step impi 0 : P(x)
+step impe 8 0
+step assume : !P(x)
+step note 10 0
+step noti 11 : P(x)
+step absurd 11 : R
+step alli 8 : x
+step alle 14 : f(y)
+step exi 0 : x;exists t. P(t)
+step assume : P(w)
+step orl 17 : Q
+step exi 17 : w;exists a. P(a)
+step exe 16 19 : w
+step refl : f(x)
+step assume : x = y
+step eqe 22 0
+step assume : forall x. exists y. R(x,y)
+step alle 24 : y
+step assume : forall y. P(x,y)
+step eqe 22 26
+step assume : (
+step refl : R
+step andi 1
+step left 0
+step right 0
+step orl 0 : .
+step orr 1 : +
+step ore 5 0 1
+step impi 0 : (
+step impe 8 1
+step note 10 1
+step noti 0 : X
+step absurd 0 : X
+step alli 0 : x
+step alle 1 : y
+step exi 0 : y;exists t. P(t)
+step exe 16 17 : w
+step eqe 0 1
+step eqe 22 0 : u;Q(u)
+step left 99
+step trust

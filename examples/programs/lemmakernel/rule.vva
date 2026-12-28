@@ -1,0 +1,13 @@
+// A rule acts on a particular proof environment. The output is a slot,
+// so clients cannot pass a theorem from a different environment.
+pub trait Rule<C> {
+    type Premises;
+    type Error;
+    fn apply(&self, context: &mut C, premises: Self::Premises) -> Result<usize, Self::Error>;
+}
+
+pub fn apply<C, R: Rule<C>>(context: &mut C, rule: &R, premises: R::Premises)
+    -> Result<usize, R::Error>
+{
+    rule.apply(context, premises)
+}
