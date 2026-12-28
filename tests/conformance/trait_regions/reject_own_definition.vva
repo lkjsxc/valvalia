@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0284"}
+// The alias drops the lifetime, so this is a conflicting equality.
+struct Row<'a> { data: &'a usize }
+struct Table<T> { rows: T }
+type Count<'a> = usize;
+trait Size { type Value; }
+impl<'a, T> Size for Table<T> where Self: Size<Value = Row<'a>> { type Value = Count<'a>; }
+pub fn probe() -> i64 { 1 }
