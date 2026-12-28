@@ -1,6 +1,6 @@
 """Cumulative, byte-exact Commit Weave checks. Run from the repository root."""
 import argparse
-import hashlib
+from oracle import Model, frame, sha
 import os
 from pathlib import Path
 import subprocess
@@ -11,10 +11,6 @@ HERE = Path(__file__).resolve().parent
 COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
-def sha(data):
-    return hashlib.sha1(data).hexdigest()
-
-
 def digest_cases():
     commands, answers = [], []
     for size in [0, 3, 55, 56, 63, 64, 65, 119, 120, 257]:
@@ -22,10 +18,6 @@ def digest_cases():
         commands.append(b"splits " + data + b"\n")
         answers.extend(f"{i} {sha(data)}\n".encode() for i in range(size + 1))
     return b"".join(commands), b"".join(answers)
-
-
-def frame(tag, body):
-    return tag + len(body).to_bytes(4, "big") + body
 
 
 def objects():
@@ -98,10 +90,50 @@ def compare(label, got, expected):
         raise AssertionError(f"{label} at byte {n}: got {got[n:n+100]!r}, expected {expected[n:n+100]!r}")
 
 
+def ordering_control(engine, work):
+    """Exercise one real object-name divergence, keeping the oracle fixed."""
+    source = work / "source-mutant"
+    source.mkdir()
+    for file in HERE.glob("*.vva"):
+        text = file.read_text()
+        if file.name == "tree.vva":
+            needle = "let order = object::key(label, folder);"
+            assert text.count(needle) == 1
+            text = text.replace(needle, "let order = label.to_string();")
+        (source / file.name).write_text(text)
+    model = Model({})
+    lines = ["add a/z 616263", "add a.b 00ff", "tree"]
+    script = ("\n".join(lines)+"\n").encode()
+    expected = "".join(model.command(line) for line in lines).encode()
+    good = model.last
+    # The control must change exactly the order of the two root entries.
+    raw = model.store[good]
+    assert raw[5:10] == b"Ba.b\0" and raw[50:53] == b"Ta\0"
+    wrong = sha(frame(b"T", raw[50:] + raw[5:50]))
+    assert good != wrong
+    for folder, version in [(HERE, "original"), (source, "mutant")]:
+        root = work / version
+        root.mkdir()
+        cmd = [COMPILER, "run", folder / "main.vva", "--engine", engine,
+               "--grant", "input", "--grant", "out", "--grant", f"files={root}"]
+        got = subprocess.run(cmd, input=script, stdout=subprocess.PIPE, check=True,
+                             timeout=60).stdout
+        try:
+            compare("tree order", got, expected)
+        except AssertionError:
+            if version == "original":
+                raise
+            compare("mutant", got, expected.replace(good.encode(), wrong.encode()))
+            print(f"{engine} slash order {good}, rejected plain order {wrong}")
+        else:
+            if version == "mutant":
+                raise AssertionError("tree ordering control escaped")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     start = time.monotonic()
     Path("target").mkdir(exist_ok=True)
@@ -114,6 +146,11 @@ def main():
         if args.through >= 3:
             root.mkdir()
             more, records = loose_cases(store)
+            other += more
+            oracle += records
+        model = Model(store)
+        if args.through >= 4:
+            more, records = model.fixture(HERE / "fixtures/trees.txt")
             other += more
             oracle += records
         compare("rust", rust(work, other), oracle)
@@ -131,6 +168,8 @@ def main():
         compare("trace", got, (work / "expected").read_bytes())
         if args.through >= 3:
             verify_folder(root, store)
+        if args.through == 4:
+            ordering_control(args.engine, work)
         print(f"PASS {args.engine} through {args.through}, {len(got.splitlines())} lines, "
               f"{time.monotonic() - start:.3f}s")
 

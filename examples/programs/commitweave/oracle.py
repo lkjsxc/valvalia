@@ -1,0 +1,77 @@
+"""Independent byte constructions for the command replay."""
+from hashlib import sha1
+
+
+def sha(data):
+    return sha1(data).hexdigest()
+
+
+def frame(tag, body):
+    return tag + len(body).to_bytes(4, "big") + body
+
+
+class Model:
+    def __init__(self, store):
+        self.store = store
+        self.paths = {}
+        self.last = None
+
+    def put(self, tag, body):
+        raw = frame(tag, body)
+        key = sha(raw)
+        self.store[key] = raw
+        return key
+
+    def subtree(self, node):
+        rows = []
+        for component, value in node.items():
+            if isinstance(value, dict):
+                key = self.subtree(value)
+                rows.append((component + "/", b"T", key))
+            else:
+                rows.append((component, b"B", value))
+        body = b"".join(tag + order.rstrip("/").encode() + b"\0" + key.encode()
+                        for order, tag, key in sorted(rows))
+        return self.put(b"T", body)
+
+    def tree(self):
+        root = {}
+        for path, value in self.paths.items():
+            *components, name = path.split("/")
+            node = root
+            for part in components:
+                node = node.setdefault(part, {})
+            node[name] = value or {}
+        self.last = self.subtree(root)
+        return self.last
+
+    def command(self, line):
+        cmd, _, args = line.partition(" ")
+        if cmd == "add":
+            path, data = args.split(" ", 1)
+            key = self.put(b"B", bytes.fromhex(data))
+            self.paths[path] = key
+            return f"add {path} {key}\n"
+        if cmd == "mkdir":
+            self.paths[args] = ""
+            return line + "\n"
+        if cmd == "rm":
+            self.paths = {p: v for p, v in self.paths.items()
+                          if p != args and not p.startswith(args + "/")}
+            return line + "\n"
+        if cmd == "tree":
+            return f"tree {self.tree()}\n"
+        if cmd == "walk":
+            assert args == self.last
+            return "".join(f"file {p} {v}\n" if v else f"dir {p}\n"
+                           for p, v in sorted(self.paths.items()))
+        raise ValueError(line)
+
+    def fixture(self, path):
+        commands, expected = [], []
+        for line in path.read_text().splitlines():
+            if line == "walk @":
+                line = f"walk {self.last}"
+            commands.append(line + "\n")
+            expected.append(self.command(line))
+        return "".join(commands).encode(), "".join(expected).encode()

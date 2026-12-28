@@ -82,7 +82,75 @@ fn decode(b: &[u8]) -> Result<Vec<u8>, Problem> {
     Ok(frame(tag, &b[5..]))
 }
 
+use std::collections::BTreeMap;
+type Store = BTreeMap<String, Vec<u8>>;
+type Paths = BTreeMap<String, String>;
+fn save(store: &mut Store, tag: u8, payload: &[u8]) -> String {
+    let bytes = frame(tag, payload);
+    let key = sha(&bytes);
+    store.insert(key.clone(), bytes);
+    key
+}
+fn snapshot(store: &mut Store, paths: &Paths) -> String {
+    // Assemble nodes bottom up. Each folder is inserted in its parent
+    // only after we know its content name.
+    let mut dirs = BTreeMap::<String, Paths>::new();
+    dirs.insert(String::new(), Paths::new());
+    for (path, key) in paths {
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if key.is_empty() {
+            dirs.entry(path.clone()).or_default();
+        } else {
+            dirs.entry(parent.to_string())
+                .or_default()
+                .insert(name.to_string(), key.clone());
+        }
+    }
+    loop {
+        let (dir, items) = dirs.pop_last().unwrap();
+        let mut payload = Vec::new();
+        for (name, key) in items {
+            payload.push(if name.ends_with('/') { b'T' } else { b'B' });
+            payload.extend(name.trim_end_matches('/').as_bytes());
+            payload.push(0);
+            payload.extend(key.as_bytes());
+        }
+        let id = save(store, b'T', &payload);
+        if dir.is_empty() {
+            return id;
+        }
+        let (parent, name) = dir.rsplit_once('/').unwrap_or(("", &dir));
+        dirs.entry(parent.to_string())
+            .or_default()
+            .insert(format!("{name}/"), id);
+    }
+}
+fn expand(store: &Store, key: &str, prefix: &str, out: &mut Paths) {
+    let b = &store[key];
+    assert_eq!(b[0], b'T');
+    if b.len() == 5 && !prefix.is_empty() {
+        out.insert(prefix.trim_end_matches('/').to_string(), String::new());
+    }
+    let mut pos = 5;
+    while pos < b.len() {
+        let end = pos + 1 + b[pos + 1..].iter().position(|c| *c == 0).unwrap();
+        let path = format!(
+            "{}{}",
+            prefix,
+            std::str::from_utf8(&b[pos + 1..end]).unwrap()
+        );
+        let child = std::str::from_utf8(&b[end + 1..end + 41]).unwrap();
+        if b[pos] == b'T' {
+            expand(store, child, &format!("{path}/"), out);
+        } else {
+            out.insert(path, child.to_string());
+        }
+        pos = end + 41;
+    }
+}
+
 fn main() {
+    let mut paths = Paths::new();
     let mut store = std::collections::BTreeMap::<String, Vec<u8>>::new();
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
@@ -103,6 +171,29 @@ fn main() {
         } else if line == "list" {
             for key in store.keys() {
                 println!("loose {key}");
+            }
+        } else if let Some(args) = line.strip_prefix("add ") {
+            let (path, value) = args.split_once(' ').unwrap();
+            let id = save(&mut store, b'B', &unhex(value));
+            paths.insert(path.to_owned(), id.clone());
+            println!("add {path} {id}");
+        } else if let Some(name) = line.strip_prefix("mkdir ") {
+            paths.insert(name.to_owned(), String::new());
+            println!("{line}");
+        } else if let Some(name) = line.strip_prefix("rm ") {
+            paths.retain(|k, _| k != name && !k.starts_with(&format!("{name}/")));
+            println!("{line}");
+        } else if line == "tree" {
+            println!("tree {}", snapshot(&mut store, &paths));
+        } else if let Some(root) = line.strip_prefix("walk ") {
+            let mut leaves = Paths::new();
+            expand(&store, root, "", &mut leaves);
+            for (path, id) in leaves {
+                if id.is_empty() {
+                    println!("dir {path}");
+                } else {
+                    println!("file {path} {id}");
+                }
             }
         } else {
             panic!("unexpected command {line}");

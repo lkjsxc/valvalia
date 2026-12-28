@@ -31,3 +31,17 @@ a complete record, `read ID` opens and verifies it on disk, and `list` prints
 the sorted names. Existing objects must be byte-identical. Use one writer
 and a fresh directory. There is no recovery from a partial file write.
 The `inspect` entry handles only `record` and `splits` without file authority.
+
+## Work tree
+
+`add PATH HEX` creates or replaces a file. `mkdir PATH` adds an empty
+directory. Paths have at most 64 components. Parent directories are implicit.
+`rm PATH` removes that file or subtree, including ancestors left empty.
+`tree` writes a snapshot and prints its name. `walk ID` starts with a cold
+cache and lists files and empty directories. In the fixture the driver
+substitutes the last independently computed tree name for `@`.
+
+The builder sorts full paths and groups adjacent paths with the same
+directory prefix. It then orders child names with the slash rule before
+encoding. The walk keeps outstanding subtree names on a stack and loads
+one group of entries per advance. Consume a group before advancing again.

@@ -1,3 +1,4 @@
+mod tree;
 mod source;
 mod loose;
 mod arena;
@@ -47,7 +48,7 @@ fn record(text: &str) -> Result<String, error::Fault> {
     Ok(format!("record {id} {bytes}\n"))
 }
 
-fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena) -> Result<String, error::Fault> {
+fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: &mut tree::Work) -> Result<String, error::Fault> {
     if let Some(text) = line.strip_prefix("put ") {
         let raw = codec::unhex(text)?;
         object::decode(&raw)?;
@@ -67,6 +68,31 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena) -> Res
         }
         return Ok(output);
     }
+    if let Some(rest) = line.strip_prefix("add ") {
+        let (path, bytes) = rest.split_once(' ').ok_or(error::bad("add", 0))?;
+        tree::check_path(path)?;
+        let raw = object::blob(&codec::unhex(bytes)?);
+        let id = cache.write(store, raw)?;
+        work.set(path, id.clone())?;
+        return Ok(format!("add {path} {id}\n"));
+    }
+    if let Some(path) = line.strip_prefix("mkdir ") {
+        work.set(path, String::new())?;
+        return Ok(format!("mkdir {path}\n"));
+    }
+    if let Some(path) = line.strip_prefix("rm ") {
+        work.remove(path)?;
+        return Ok(format!("rm {path}\n"));
+    }
+    if line == "tree" {
+        let id = work.snapshot(store, cache)?;
+        return Ok(format!("tree {id}\n"));
+    }
+    if let Some(id) = line.strip_prefix("walk ") {
+        let mut fresh = arena::new();
+        let restored = tree::restore(store, &mut fresh, id)?;
+        return Ok(tree::listing(&restored));
+    }
     Err(error::bad("command", 0))
 }
 
@@ -74,9 +100,10 @@ pub fn main(mut input: Stdin, mut out: Stdout, files: Directory) {
     let script = String::from_utf8(input.read_to_end().unwrap()).unwrap();
     let mut store = loose::Loose { root: files };
     let mut cache = arena::new();
+    let mut work = tree::empty();
     for line in script.lines() {
         if inspect_line(line, &mut out) { continue; }
-        match replay(line, &mut store, &mut cache) {
+        match replay(line, &mut store, &mut cache, &mut work) {
             Ok(s) => out.write(s.as_bytes()),
             Err(e) => out.write(error::message(&e).as_bytes()),
         }

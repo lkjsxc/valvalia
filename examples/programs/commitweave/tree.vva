@@ -1,0 +1,184 @@
+use crate::arena::Arena;
+use crate::error::{bad, Fault};
+use crate::loose::Loose;
+use crate::object::{self, Object};
+
+// Leaves are files or explicit empty directories. Intermediate directories
+// are implicit. Removing the last leaf removes its implicit ancestors.
+pub struct Leaf {
+    pub path: String,
+    pub id: String,
+}
+
+pub struct Work {
+    pub leaves: Vec<Leaf>,
+}
+
+pub fn empty() -> Work {
+    Work { leaves: Vec::new() }
+}
+
+pub fn check_path(path: &str) -> Result<(), Fault> {
+    let mut depth = 0usize;
+    for component in path.split('/') {
+        if !object::valid_label(component) { return Err(bad("path", depth)); }
+        depth += 1;
+        if depth > 64 { return Err(bad("depth", depth)); }
+    }
+    Ok(())
+}
+
+impl Work {
+    pub fn set(&mut self, path: &str, id: String) -> Result<(), Fault> {
+        check_path(path)?;
+        let prefix = format!("{path}/");
+        let mut replaced = None;
+        for (i, leaf) in self.leaves.iter().enumerate() {
+            if leaf.path == path || leaf.path.starts_with(&prefix) {
+                if leaf.path != path { return Err(bad("directory", i)); }
+                replaced = Some(i);
+            }
+            let parent = &leaf.path;
+            if path.starts_with(&format!("{parent}/")) {
+                if !leaf.id.is_empty() { return Err(bad("file", i)); }
+                replaced = Some(i);
+            }
+        }
+        if let Some(i) = replaced { self.leaves.remove(i); }
+        self.leaves.push(Leaf { path: path.to_string(), id });
+        self.leaves.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(())
+    }
+
+    pub fn remove(&mut self, path: &str) -> Result<(), Fault> {
+        let prefix = format!("{path}/");
+        let before = self.leaves.len();
+        self.leaves.retain(|leaf| leaf.path != path && !leaf.path.starts_with(&prefix));
+        if self.leaves.len() == before { return Err(bad("absent", 0)); }
+        Ok(())
+    }
+
+    pub fn snapshot(&self, store: &mut Loose, cache: &mut Arena) -> Result<String, Fault> {
+        build(&self.leaves, 0, store, cache)
+    }
+}
+
+struct Child<'a> {
+    label: &'a str,
+    folder: bool,
+    id: String,
+    order: String,
+}
+
+fn build(leaves: &[Leaf], skip: usize, store: &mut Loose, cache: &mut Arena) -> Result<String, Fault> {
+    let mut children = Vec::new();
+    let mut i = 0usize;
+    while i < leaves.len() {
+        let leaf = &leaves[i];
+        let rest = &leaf.path[skip..];
+        let mut end = i + 1;
+        let (label, folder, id) = if let Some((name, _)) = rest.split_once('/') {
+            let next = skip + name.len() + 1;
+            let prefix = &leaf.path[..next];
+            while end < leaves.len() && leaves[end].path.starts_with(prefix) { end += 1; }
+            let subtree = build(&leaves[i..end], next, store, cache)?;
+            (name, true, subtree)
+        } else if leaf.id.is_empty() {
+            let subtree = cache.write(store, object::frame(b'T', &[]))?;
+            (rest, true, subtree)
+        } else {
+            (rest, false, leaf.id.clone())
+        };
+        let order = object::key(label, folder);
+        children.push(Child { label, folder, id, order });
+        i = end;
+    }
+    children.sort_by(|a, b| a.order.cmp(&b.order));
+    let mut body = Vec::new();
+    for child in children {
+        object::put_entry(&mut body, child.folder, child.label, &child.id);
+    }
+    cache.write(store, object::frame(b'T', &body))
+}
+
+// Each advance may extend the cache. Yield a group of views into the
+// loaded bytes. The caller must finish consuming them before advancing.
+struct Pending {
+    id: String,
+    prefix: String,
+    depth: usize,
+}
+
+struct Group<'a> {
+    prefix: String,
+    entries: Vec<object::Entry<'a>>,
+}
+
+struct Walk<'a> {
+    store: &'a mut Loose,
+    cache: &'a mut Arena,
+    pending: Vec<Pending>,
+}
+
+impl<'a> Iterator for Walk<'a> {
+    type Item = Result<Group<'a>, Fault>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let job = self.pending.pop()?;
+        if job.depth > 64 { return Some(Err(bad("depth", job.depth))); }
+        let slot = match self.cache.load(self.store, &job.id) {
+            Ok(i) => i,
+            Err(e) => return Some(Err(e)),
+        };
+        let raw = &self.cache.items[slot].raw;
+        let entries = match object::decode(raw) {
+            Ok(Object::Tree(items)) => items,
+            Ok(_) => return Some(Err(bad("tree", 0))),
+            Err(e) => return Some(Err(e)),
+        };
+        for child in entries.iter().rev().filter(|e| e.folder) {
+            let mut prefix = job.prefix.clone();
+            prefix.push_str(child.label);
+            prefix.push('/');
+            self.pending.push(Pending {
+                id: child.id.to_string(),
+                prefix,
+                depth: job.depth + 1,
+            });
+        }
+        Some(Ok(Group { prefix: job.prefix, entries }))
+    }
+}
+
+pub fn restore(store: &mut Loose, cache: &mut Arena, root: &str) -> Result<Work, Fault> {
+    let mut out = empty();
+    let first = Pending { id: root.to_string(), prefix: String::new(), depth: 0 };
+    let mut groups = Walk { store, cache, pending: vec![first] };
+    while let Some(result) = groups.next() {
+        let group = result?;
+        if group.entries.is_empty() && !group.prefix.is_empty() {
+            let directory = &group.prefix[..group.prefix.len()-1];
+            out.set(directory, String::new())?;
+        }
+        for e in group.entries.iter().filter(|e| !e.folder) {
+            let mut path = group.prefix.clone();
+            path.push_str(e.label);
+            out.set(&path, e.id.to_string())?;
+        }
+    }
+    Ok(out)
+}
+
+pub fn listing(work: &Work) -> String {
+    let mut output = String::new();
+    for leaf in &work.leaves {
+        let path = &leaf.path;
+        let id = &leaf.id;
+        if id.is_empty() {
+            output.push_str(&format!("dir {path}\n"));
+        } else {
+            output.push_str(&format!("file {path} {id}\n"));
+        }
+    }
+    output
+}

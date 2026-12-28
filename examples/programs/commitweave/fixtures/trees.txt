@@ -1,0 +1,10 @@
+add a/z 616263
+add a.b 00ff
+mkdir a/blank
+mkdir empty
+tree
+walk @
+rm a/z
+add a/y 616263
+tree
+walk @
