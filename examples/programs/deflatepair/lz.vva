@@ -1,0 +1,98 @@
+//! Greedy parsing. A head or link is one plus an absolute position.
+//! A link stays valid until its slot is reused, after the last search that needs it.
+pub const WINDOW: usize = 32768;
+const BUCKETS: usize = 4096;
+const PROBES: usize = 64;
+
+pub struct Token {
+    pub value: usize,
+    pub distance: usize,
+}
+
+pub fn literal(value: usize) -> Token {
+    Token { value, distance: 0 }
+}
+
+fn bucket(data: &[u8], at: usize) -> usize {
+    let a = data[at] as usize;
+    let b = data[at + 1] as usize;
+    let c = data[at + 2] as usize;
+    (a * 289 + b * 17 + c) % BUCKETS
+}
+
+struct Chain<const N: usize> {
+    head: Vec<usize>,
+    prev: Vec<usize>,
+}
+
+impl<const N: usize> Chain<N> {
+    fn remember(&mut self, data: &[u8], at: usize) {
+        let key = bucket(data, at);
+        self.prev[at % N] = self.head[key];
+        self.head[key] = at + 1;
+    }
+
+    fn best(&self, data: &[u8], at: usize) -> Token {
+        let mut link = self.head[bucket(data, at)];
+        let mut result = literal(data[at] as usize);
+        let mut best = 2;
+        let end = (data.len() - at).min(258);
+        for _ in 0..PROBES {
+            if link == 0 || at + 1 - link > N {
+                break;
+            }
+            let pos = link - 1;
+            // A tie keeps the most recent source. Even the last byte
+            // needed to beat it must match, including during overlap.
+            if data[pos + best] == data[at + best] {
+                let mut len = 0;
+                while len < end && data[pos + len] == data[at + len] {
+                    len += 1;
+                }
+                if len > best {
+                    result = Token { value: len, distance: at - pos };
+                    best = len;
+                    if best == end {
+                        break;
+                    }
+                }
+            }
+            link = self.prev[pos % N];
+        }
+        result
+    }
+}
+
+pub fn parse(data: &[u8]) -> Vec<Token> {
+    let mut chain = Chain::<WINDOW> {
+        head: vec![0; BUCKETS],
+        prev: vec![0; WINDOW.min(data.len())],
+    };
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        let token = chain.best(data, i);
+        let count = if token.distance == 0 { 1 } else { token.value };
+        for pos in i..i + count {
+            if pos + 3 <= data.len() {
+                chain.remember(data, pos);
+            }
+        }
+        tokens.push(token);
+        i += count;
+    }
+    while i < data.len() {
+        tokens.push(literal(data[i] as usize));
+        i += 1;
+    }
+    tokens
+}
+
+pub fn trace(tokens: &[Token]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for t in tokens {
+        bytes.extend_from_slice(&(t.value as u16).to_le_bytes());
+        bytes.extend_from_slice(&(t.distance as u16).to_le_bytes());
+    }
+    bytes
+}

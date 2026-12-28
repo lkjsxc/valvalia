@@ -40,6 +40,10 @@ def cases(stage):
             yield "unstore " + hx(stream), None
             stream[-2 if n == 65536 else 3] ^= 1
             yield "unstore " + hx(stream), None
+    if stage >= 3:
+        for d in (b"", b"ab", b"abcXabcYabcZ", b"abcabc" * 87, b"Q" * 259,
+                  b"prefix" + b"".join(b"pre" + bytes([i]) for i in range(70)) + b"prefix"):
+            yield "matches " + hx(d), None
 
 
 def compact(q):

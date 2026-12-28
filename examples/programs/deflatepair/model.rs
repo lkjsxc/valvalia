@@ -65,6 +65,7 @@ fn reference(w:&[&str])->String {
             }
             format!("{} {pos} {}",hex(&values),hex(&d[(pos+7)/8..]))
         }
+        "matches"=>hex(&trace(&tokens(&d))),
         _=>panic!()
     }
 }
@@ -72,4 +73,25 @@ fn main(){
     for line in io::stdin().lock().lines(){
         println!("{}",reference(&line.unwrap().split_whitespace().collect::<Vec<_>>()));
     }
+}
+
+fn tokens(d:&[u8])->Vec<(usize,usize)>{
+    let hash=|i:usize| (289*d[i] as usize+17*d[i+1] as usize+d[i+2] as usize)%4096;
+    let mut result=vec![];
+    let mut i=0;
+    while i<d.len(){
+        let mut best=(d[i] as usize,0);
+        if i+3<=d.len(){
+            for j in (i.saturating_sub(32768)..i).rev().filter(|&j|hash(j)==hash(i)).take(64){
+                let n=d[i..].iter().zip(&d[j..]).take(258).take_while(|(a,b)|a==b).count();
+                if n>=3 && (best.1==0 || n>best.0) { best=(n,i-j); }
+            }
+        }
+        result.push(best);
+        i+=if best.1==0 {1}else{best.0};
+    }
+    result
+}
+fn trace(ts:&[(usize,usize)])->Vec<u8>{
+    ts.iter().flat_map(|&(v,d)|[v as u16,d as u16]).flat_map(u16::to_le_bytes).collect()
 }
