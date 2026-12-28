@@ -1,0 +1,39 @@
+// Optional ID filter for clients that multiplex annotation streams.
+use crate::interval::Index;
+use crate::overlap;
+use crate::edit;
+
+trait Filter {
+    fn accepts(&self, id: usize) -> bool;
+}
+
+struct Band {
+    test: Box<dyn Fn(usize) -> bool>,
+}
+
+impl Filter for Band {
+    fn accepts(&self, id: usize) -> bool {
+        (self.test)(id)
+    }
+}
+
+fn choose(ids: &[usize], filter: &dyn Filter) -> String {
+    let mut kept = Vec::new();
+    for id in ids {
+        if filter.accepts(*id) {
+            kept.push(*id);
+        }
+    }
+    overlap::report(&kept)
+}
+
+pub fn band(root: &Index, arg: &str) -> String {
+    let (a, rest) = arg.split_once(' ').unwrap();
+    let (b, region) = rest.split_once(' ').unwrap();
+    let low = edit::position(a).unwrap();
+    let high = edit::position(b).unwrap();
+    let rule = Band { test: Box::new(move |id| id >= low && id < high) };
+    let (start, end) = edit::pair(region).unwrap();
+    let ids = overlap::range(root, overlap::Window { start, end });
+    choose(&ids, &rule)
+}

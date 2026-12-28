@@ -127,6 +127,27 @@ fn main() {
                 println!("{}", listing(&marks));
                 continue;
             }
+            "range" | "point" | "band" => {
+                let mut args = arg.split_whitespace().map(|a| a.parse::<usize>().unwrap());
+                let band = if op == "band" {
+                    Some(args.next().unwrap()..args.next().unwrap())
+                } else { None };
+                let x = args.next().unwrap();
+                let y = args.next();
+                let mut ids = vec![];
+                for &(a, id, b) in &marks {
+                    let hit = match y {
+                        Some(end) => x < end && x.max(a) < end.min(b),
+                        None => (a..b).contains(&x),
+                    };
+                    if hit && band.as_ref().is_none_or(|r| r.contains(&id)) { ids.push(id); }
+                }
+                ids.sort();
+                print!("hits");
+                for id in ids { print!(" {id}"); }
+                println!();
+                continue;
+            }
             "set" => { s = t; marks.clear(); }
             "left" => s.insert_str(0, &t),
             "right" => s.push_str(&t),

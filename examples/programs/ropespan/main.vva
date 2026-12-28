@@ -1,3 +1,5 @@
+mod overlap;
+mod selection;
 mod interval;
 mod marks;
 mod chunks;

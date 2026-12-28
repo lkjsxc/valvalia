@@ -73,6 +73,19 @@ class Cases:
         self.add(f"unmark {key}", ("" if old else "invalid ") + self.listing())
 
 
+    def query(self, x, y=None, band=None):
+        keys = []
+        for key, (a, b) in self.marks.items():
+            if band and key not in range(*band):
+                continue
+            if (a <= x < b if y is None else x < y and a < y and b > x):
+                keys.append(key)
+        command = f"point {x}" if y is None else f"range {x} {y}"
+        if band:
+            command = f"band {band[0]} {band[1]} {x} {y}"
+        self.add(command, "hits" + "".join(f" {key}" for key in sorted(keys)))
+
+
 def fixtures(n):
     c = Cases()
     for text in ["", "é🌱字", "a\nb\r\n\\", "a" * 63 + "🍎", "βα"*1025]:
@@ -145,6 +158,17 @@ def fixtures(n):
             c.mark(*args)
         for key in [4, 1, 7, 7, 2, 5, 9, 3, 8, 10, 11, 0, 6, 12]:
             c.unmark(key)
+    if n >= 8:
+        c.reset("abcd")
+        c.mark(7, 2, 4)
+        c.query(0, 2)
+        c.mark(9, 0, 2)
+        c.mark(1, 1, 3)
+        for i in range(6):
+            c.query(i)
+            for j in range(6):
+                c.query(i, j)
+        c.query(0, 4, (2, 9))
     return c
 
 
@@ -172,10 +196,33 @@ def verify(c, engine, witness):
     compare(c, run(cmd, data), engine)
 
 
+def touching(tmp, witness, engine):
+    data = (HERE / "fixtures/touch.log").read_bytes()
+    correct = run([witness], data)
+    assert correct == b"ok 4 4 0 |abcd\nmarks 4 7:2-4\nhits\n"
+    scratch = Path(tmp) / "wrong"
+    scratch.mkdir()
+    for f in HERE.glob("*.vva"):
+        shutil.copy(f, scratch)
+    path = scratch / "overlap.vva"
+    source = path.read_text()
+    test = "s.start < q.end && s.end > q.start"
+    assert source.count(test) == 1
+    path.write_text(source.replace(test, test.replace("<", "<=")))
+    for root in [HERE, scratch]:
+        got = run([COMPILER, "run", root / "main.vva", "--engine", engine,
+                   "--grant", "input", "--grant", "out"], data)
+        if root == HERE:
+            assert got == correct
+        else:
+            assert got != correct and got == correct[:-1] + b" 7\n"
+    print(f"{engine} touching comparator correct=hits mutant=hits 7", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 8))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 9))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"
@@ -184,6 +231,8 @@ def main():
         witness = Path(tmp) / "oracle"
         run([RUSTC, "--edition=2021", HERE / "fixtures/oracle.rs", "-o", witness])
         verify(c, args.engine, witness)
+        if args.through >= 8:
+            touching(tmp, witness, args.engine)
     count = len(c.commands)
     print(f"{args.engine} through {args.through} complete {count}/{count} replies")
 
