@@ -1,0 +1,8 @@
+// expect: reject E_AUTHORITY
+use std::task;
+fn main() {
+    let batch: Vec<i32> = task::phase(vec![1i32, 2], |x, tx| {
+        let f: Box<dyn FnOnce(i32) -> i32> = Box::new(move |y| x + y);
+        tx.send(f(x));
+    });
+}

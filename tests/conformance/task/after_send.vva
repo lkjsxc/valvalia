@@ -1,0 +1,8 @@
+// expect: reject E_MOVE 6
+use std::task;
+fn main() {
+    let batch: Vec<Vec<usize>> = task::phase(vec![vec![7usize]], |row, tx| {
+        tx.send(row);
+        assert_eq!(row[0], 7);
+    });
+}

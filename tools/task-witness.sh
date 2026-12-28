@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the same five task bodies under Rust's scoped threads. The Rust adapter
+# Run the same task bodies under Rust's scoped threads and mpsc. The adapter
 # has no linear obligation. The negative cases belong to valvalia's own gate.
 set -eu
 cd "$(dirname "$0")/.."
@@ -9,10 +9,10 @@ count=0
 finish() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" = 0 ] && [ "$count" = 5 ]; then
-        echo "task witness complete ($count/5)"
+    if [ "$status" = 0 ] && [ "$count" = 10 ]; then
+        echo "task witness complete ($count/10)"
     else
-        echo "task witness failed ($count/5, exit $status)" >&2
+        echo "task witness failed ($count/10, exit $status)" >&2
         exit 1
     fi
 }
@@ -20,6 +20,31 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 cat > "$work/twins.rs" <<'RS'
 mod task {
+    use std::sync::mpsc;
+
+    pub struct Sender<T> { index: usize, tx: mpsc::Sender<(usize, T)> }
+    impl<T> Sender<T> {
+        pub fn send(&mut self, value: T) { self.tx.send((self.index, value)).unwrap(); }
+    }
+
+    pub fn phase<I: Send, T: Send>(
+        inputs: Vec<I>, produce: impl Fn(I, &mut Sender<T>) + Sync,
+    ) -> Vec<T> {
+        let (tx, rx) = mpsc::channel();
+        let mut lanes: Vec<Vec<T>> = (0..inputs.len()).map(|_| Vec::new()).collect();
+        std::thread::scope(|scope| {
+            let produce = &produce;
+            for (index, input) in inputs.into_iter().enumerate() {
+                let mut sender = Sender { index, tx: tx.clone() };
+                scope.spawn(move || produce(input, &mut sender));
+            }
+        });
+        drop(tx);
+        // mpsc preserves each writer's sends. Restore input order across writers.
+        for (index, value) in rx { lanes[index].push(value); }
+        lanes.into_iter().flatten().collect()
+    }
+
     pub struct Join<T>(T);
     impl<T> Join<T> {
         pub fn join(self) -> T { self.0 }
@@ -48,7 +73,7 @@ mod task {
     }
 }
 RS
-cases='owned shared update nested transfer'
+cases='owned shared update nested transfer pipeline fanout request_reply merge_seq filtered'
 for name in $cases; do
     file=tests/conformance/task/$name.vva
     echo "mod $name {"

@@ -1,0 +1,8 @@
+// expect: value 77
+// Merge Seq shared log.
+use std::task;
+fn main(threads: Threads) -> usize {
+    let log = vec![7usize];
+    let pair: Vec<usize> = task::phase(vec![0usize, 1], |_, tx| tx.send(log[0]));
+    pair[0] * 10 + pair[1]
+}

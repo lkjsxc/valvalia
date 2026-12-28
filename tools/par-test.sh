@@ -50,7 +50,7 @@ for case in stored_views result_views capture_chunks; do
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
 # The scoped API must still lower to a real pair at every grant width.
-for case in nested update priority worker_trap; do
+for case in nested update priority worker_trap fanout request_reply; do
     "$compiler" ir "tests/conformance/task/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
@@ -93,6 +93,10 @@ for engine in interpreter native; do
         test "$(cat "$work/out")" = 1234
         "$compiler" run "$work/update.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 346
+        "$compiler" run "$work/fanout.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 171
+        "$compiler" run "$work/request_reply.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 4925
         "$compiler" run "$work/log.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/input" > "$work/out"
         cmp "$work/expected" "$work/out"
@@ -120,4 +124,4 @@ for engine in interpreter native; do
         grep -q 'E_ENTRY' "$work/err" || { cat "$work/err" >&2; exit 1; }
     done
 done
-echo 'ok paired calls, scoped tasks, recursive sort and sum, chunks, stored views, owned log totals, nested traps and thread grants'
+echo 'ok paired calls, scoped tasks, ordered messages, recursive sort and sum, chunks, stored views, owned log totals, nested traps and thread grants'

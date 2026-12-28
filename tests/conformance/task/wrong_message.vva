@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 5
+use std::task;
+fn main() {
+    let batch: Vec<usize> = task::phase(vec![7usize], |n, tx| {
+        tx.send(vec![n]);
+    });
+}

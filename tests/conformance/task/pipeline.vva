@@ -1,0 +1,13 @@
+// expect: value 3315
+use std::task;
+fn main(threads: Threads) -> usize {
+    let rows = vec![vec![1usize, 2], vec![3usize], vec![4usize, 5, 6]];
+    let tagged: Vec<Vec<usize>> = task::phase(rows, |mut row, tx| {
+        let mut sum = 0;
+        for n in &row { sum += *n; }
+        row.push(sum);
+        tx.send(row);
+    });
+    let sums: Vec<usize> = task::phase(tagged, |mut row, tx| tx.send(row.pop().unwrap()));
+    sums[0] * 1000 + sums[1] * 100 + sums[2]
+}

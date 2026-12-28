@@ -1,0 +1,23 @@
+// expect: value 12345
+use std::task;
+struct Message { value: usize, read: bool }
+impl Drop for Message {
+    fn drop(&mut self) { assert!(self.read); }
+}
+fn main(threads: Threads) -> usize {
+    let empty: Vec<usize> = Vec::new();
+    let none: Vec<usize> = task::phase(empty, |n, tx| tx.send(n));
+    assert!(none.is_empty());
+    let batch: Vec<Message> = task::phase(vec![1usize, 0, 3, 0, 5], |n, tx| {
+        if n > 0 {
+            if n > 1 { tx.send(Message { value: n - 1, read: false }); }
+            tx.send(Message { value: n, read: false });
+        }
+    });
+    let mut value = 0;
+    for mut message in batch {
+        value = value * 10 + message.value;
+        message.read = true;
+    }
+    value
+}
