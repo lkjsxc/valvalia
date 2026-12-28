@@ -177,8 +177,8 @@ fn runtime_caps(world: &mut World) {
         let frame = ir::PackageFrame { representation, options: Vec::new() };
         let families = vec![Some(frame.clone()), Some(frame), None];
         let mut host: Vec<u8> = Vec::new();
-        let error = interpreter::run_with_package_origins(&program, 2usize, &[0u64; 0], &mut host,
-            &[0usize, 0usize, 1usize], &origins, &families).err().unwrap();
+        let selection = interpreter::Selection::bind(program, 3usize, vec![0usize, 0usize, 1usize], origins, families);
+        let error = interpreter::run_selected(selection.program(), &selection, 2usize, &[0u64; 0], None, &mut host).err().unwrap();
         assert_eq!(error.code(), "M_SEAL"); assert_eq!(error.line, 9usize);
     }
     world.stdout().write(b"ok package runtime exact family and opaque parameter capabilities\n");
@@ -437,9 +437,9 @@ fn stack_frames(program: &ir::Program) {
     let run = |framed: usize, options: Vec<usize>| -> Result<interpreter::RunResult, interpreter::RunError> {
         let mut frames = vec![Some(closed.clone()), Some(closed.clone()), None, None];
         frames[framed] = Some(ir::PackageFrame { representation: 7usize, options });
+        let selection = interpreter::Selection::bind(program.clone(), 4usize, vec![0usize, 0usize, 0usize, 1usize], origins.clone(), frames);
         let mut host: Vec<u8> = Vec::new();
-        interpreter::run_with_package_origins(program, 3usize, &[0u64; 0], &mut host,
-            &[0usize, 0usize, 0usize, 1usize], &origins, &frames)
+        interpreter::run_selected(program, &selection, 3usize, &[0u64; 0], None, &mut host)
     };
     assert!(matches!(run(1usize, Vec::new()).unwrap().value, interpreter::Scalar::Int { value: 42, .. }));
     assert!(matches!(run(2usize, vec![12usize]).unwrap().value, interpreter::Scalar::Int { value: 42, .. }));
