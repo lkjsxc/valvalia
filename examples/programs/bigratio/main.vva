@@ -1,3 +1,4 @@
+mod gcd;
 mod matrix;
 mod integer;
 mod division;
@@ -60,6 +61,11 @@ fn command(line: &str) -> String {
         return format!("{} {}", text::decimal(&q), text::decimal(&r));
     }
     if op == "int" { return matrix::run(x, y, fields.next().unwrap()); }
+    if op == "gcd" {
+        let a = integer::parse(x).ok().unwrap();
+        let b = integer::parse(y).ok().unwrap();
+        return gcd::report(&a, &b);
+    }
     String::from("unknown")
 }
 

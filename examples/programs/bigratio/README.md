@@ -5,8 +5,8 @@ From the repository root with a valvalia compiler in `VALVALIA_COMPILER`
 ```sh
 printf 'limbs 999999999,1 1\ntext 0x2A\n' |
   "$VALVALIA_COMPILER" run examples/programs/bigratio/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 6
 ```
 
 Input is a batch of UTF-8 lines on stdin. Each nonblank line produces one
@@ -40,3 +40,7 @@ sum, difference, product, floor quotient, corresponding remainder, A shifted
 left and right by K, truncating quotient, truncating remainder and negated A.
 K must fit u32 and the shifted result must fit memory. Right shift rounds
 toward negative infinity. Signed zero is always printed as 0.
+
+`gcd A B` returns G X Y with G nonnegative and A X + B Y = G. The binary
+gcd strips factors of two in groups of up to nine. The extended Euclidean
+algorithm starts with absolute values and signed coefficients.

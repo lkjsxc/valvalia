@@ -1,5 +1,6 @@
 """Deterministic batch oracle. Keep both sides under target for replay."""
 import argparse
+import math
 import os
 from pathlib import Path
 import random
@@ -72,6 +73,20 @@ def cases(stage):
     yield "int 0 0 1", "zero"
     yield "int 5 1 4294967296", "width"
     yield "int 5 1 -1", "width"
+    if stage < 6:
+        return
+    for a, b in [(0, 0), (0, -7), (-9, 0), (18, 27), (-21, -13),
+                 (34 << 80, -75 << 80), (BASE**5-1, BASE**3-1),
+                 (9876543210123456789, -123456789)]:
+        u, v = abs(a), abs(b)
+        x, y, s, t = 1, 0, 0, 1
+        while v:
+            q, r = divmod(u, v)
+            u, v, x, y, s, t = v, r, s, t, x-q*s, y-q*t
+        x *= -1 if a < 0 else 1
+        y *= -1 if b < 0 else 1
+        assert a*x+b*y == math.gcd(a, b) == u
+        yield f"gcd {a} {b}", f"{u} {x} {y}"
 
 
 def batch(engine, stage):
@@ -97,6 +112,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), default=5)
+    parser.add_argument("--through", type=int, choices=range(1, 7), default=6)
     args = parser.parse_args()
     batch(args.engine, args.through)
