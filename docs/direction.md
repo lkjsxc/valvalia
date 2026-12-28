@@ -40,6 +40,9 @@ changes to one value. Its owner applies them after both shared loans end.
 [Message batches](language.md#ordered-message-batches) give each producer
 one private output. Publish messages at the join in producer and send
 order so that no task can wait for a peer or observe scheduling.
+[Worker pools](language.md#worker-pools) carry owned state across joins.
+Keep shutdown linear, check replies against the issuing pool and its
+latest version, and let the owner drain a stream between steps.
 Foreign code runs in confined processes. Evaluate mutable views in
 containers, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.

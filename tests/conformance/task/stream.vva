@@ -1,0 +1,18 @@
+// expect: value 13254
+use std::task;
+fn main(threads: Threads) -> usize {
+    let pool = task::Pool::new(vec![(2usize, 0usize), (0, 0), (3, 0)]);
+    let mut result = 0;
+    let pool = pool.stream(|i, state| {
+        state.1 += 1;
+        assert!(state.1 <= state.0 + 1);
+        if state.1 > state.0 { return None; }
+        let value = if i == 0 { state.1 } else { [3usize, 5, 4][state.1 - 1] };
+        Some(Box::new(value))
+    }, |i, message| {
+        assert!(i == 0 || i == 2);
+        result = result * 10 + *message;
+    });
+    for state in pool.shutdown() { assert_eq!(state.1, state.0 + 1); }
+    result
+}

@@ -4966,6 +4966,55 @@ erased dispatch. Run it after the phase or use a concrete closure.
 [Fan-out and collection](../tests/conformance/task/fanout.vva) ·
 [Empty and uneven batches](../tests/conformance/task/filtered.vva)
 
+### Worker pools
+
+`std::task::Pool::new(states)` gives each position in a vector a worker.
+A [round](../tests/conformance/task/pool_cache.vva) lends each worker its
+own state and returns the pool after all calls join. The states survive
+between rounds. The host may run each call on a different thread or run
+them all in order. The [paired call](#paired-calls) rules still apply.
+
+```rust
+fn main(threads: Threads) -> usize {
+    let mut pool = std::task::Pool::new(vec![1usize, 2]);
+    for n in 1..4 {
+        pool = pool.round(|_, state| *state += n);
+    }
+    let states = pool.shutdown();
+    states[0] + states[1]
+}
+```
+
+Each operation takes ownership of the pool. Transfer it or
+[shut it down](../tests/conformance/task/shutdown.vva) once on every
+normal path. Shutdown returns all states in index order, including an
+empty vector for an empty pool. [Missing shutdown](../tests/conformance/task/missing_shutdown.vva)
+and [another round after shutdown](../tests/conformance/task/after_shutdown.vva)
+are checked errors.
+
+`pool.request(|index, state, version| ...)` returns the pool and one
+sealed set of replies. A round, request or stream advances the pool's
+`usize` version once, starting at one. Every worker in a request sees
+the same version. With `let (pool, answers) = pool.accept(replies);`,
+`answers` is `Some(values)` in worker order only for the latest
+[request on this pool](../tests/conformance/task/versioned.vva). Otherwise
+the payloads are dropped and the owner gets `None`. Worker state changes
+remain. Acceptance consumes the replies and leaves the version unchanged.
+The checker refuses [direct access](../tests/conformance/task/stale_reply.vva)
+and [reuse](../tests/conformance/task/reuse_reply.vva). Freshness is tested
+when the owner accepts, with no restriction on later use of accepted values.
+Each pool takes a fresh execution-local [arena identity](#branded-arena-handles)
+at construction, outside parallel arms. Identity or version exhaustion traps.
+
+For a [stream](../tests/conformance/task/stream.vva), call
+`pool.stream(next, receive)`. Each live worker calls `next(index, state)`
+once per step. `None` retires it for this stream. After each join the owner
+calls `receive(index, message)` for each `Some(message)` in index order,
+before any worker can produce again. The stream returns the pool when
+all workers retire. It buffers at most one message per worker. A trap in
+a producer prevents delivery of that step. Effects of earlier deliveries
+remain. A producer that never returns `None` can keep a stream running.
+
 ## Suspended functions
 
 A function that takes its operations as `ops: &mut C`, with one trait bound on

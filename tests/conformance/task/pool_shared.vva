@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+use std::task;
+use std::rc::Rc;
+fn main() {
+    let shared = Rc::new(7usize);
+    let pool = task::Pool::new(vec![shared.clone(), shared]);
+    let pool = pool.round(|_, state| assert_eq!(**state, 7));
+    pool.shutdown();
+}
