@@ -1,0 +1,63 @@
+use crate::codec::{Codec, Fields};
+
+pub struct Inventory;
+
+pub struct Record {
+    pub quantity: u32,
+    pub cents: u32,
+    pub label: String,
+}
+
+impl Codec for Inventory {
+    type Key = u64;
+    type Value = Record;
+
+    // Big-endian fixed-width keys sort in unsigned numeric order.
+    fn encode_key(&self, key: &Self::Key) -> Vec<u8> {
+        key.to_be_bytes().to_vec()
+    }
+
+    fn encode_value(&self, value: &Self::Value) -> Vec<u8> {
+        let mut raw = Vec::with_capacity(8 + value.label.len());
+        raw.extend_from_slice(&value.quantity.to_le_bytes());
+        raw.extend_from_slice(&value.cents.to_le_bytes());
+        raw.extend_from_slice(value.label.as_bytes());
+        raw
+    }
+
+    fn decode_key(&self, b: &[u8]) -> Result<Self::Key, i64> {
+        if b.len() != 8 { return Err(74); }
+        Ok(u64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+    }
+
+    fn decode_value(&self, b: &[u8]) -> Result<Self::Value, i64> {
+        if b.len() < 8 { return Err(74); }
+        let quantity = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        let cents = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+        let label = String::from_utf8(b[8..].to_vec()).map_err(|_| 74i64)?;
+        Ok(Record { quantity, cents, label })
+    }
+}
+
+impl Fields for Inventory {
+    fn parse_key(s: &str) -> Result<Self::Key, i64> {
+        s.parse::<u64>().map_err(|_| 22i64)
+    }
+
+    fn parse_value(s: &str) -> Result<Self::Value, i64> {
+        let (q, rest) = s.split_once(',').ok_or(22i64)?;
+        let (c, name) = rest.split_once(',').ok_or(22i64)?;
+        let quantity = q.parse::<u32>().map_err(|_| 22i64)?;
+        let cents = c.parse::<u32>().map_err(|_| 22i64)?;
+        Ok(Record { quantity, cents, label: crate::text::unescape(name)? })
+    }
+
+    fn print_key(out: &mut Vec<u8>, key: &Self::Key) {
+        out.extend_from_slice(key.to_string().as_bytes());
+    }
+
+    fn print_value(out: &mut Vec<u8>, value: &Self::Value) {
+        out.extend_from_slice(format!("{},{},", value.quantity, value.cents).as_bytes());
+        crate::text::escape(out, &value.label);
+    }
+}

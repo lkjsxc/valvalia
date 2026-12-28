@@ -1,3 +1,7 @@
+mod codec;
+mod binary;
+mod text;
+mod inventory;
 mod failures;
 mod storage;
 mod batch;
@@ -78,7 +82,15 @@ fn execute(t: &mut Tree, text: &str, mut journal: Option<Journal<'_>>) -> Result
             *t = disk::open(j.work, width)?;
             continue;
         }
-        let changes = if w[0] == "batch" && w.len() == 2 {
+        let changes = if w[0] == "as" {
+            match codec::dispatch(t, &w, &mut reply)? {
+                Some(change) => vec![change],
+                None => {
+                    if checking { audit::check(t)?; }
+                    continue;
+                }
+            }
+        } else if w[0] == "batch" && w.len() == 2 {
             let j = journal.as_mut().ok_or(22i64)?;
             batch::read(j.work, w[1])?
         } else if w[0] == "put" || w[0] == "delete" {

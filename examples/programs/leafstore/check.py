@@ -416,6 +416,98 @@ def checkpoint_runs(engine, program, root):
     return matched
 
 
+def escape(text):
+    return "".join("".join(f"%{n:02x}" for n in c.encode())
+                   if c == "%" or c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 else c
+                   for c in text)
+
+
+def typed_rows():
+    binary = [b"", b"\0", b"a", b"a\0", b"\xff" * 23, b"\x80", b"\x7f",
+              b"\xfe", b"9", b"2", b"1", b"z", b"a"]
+    yield "bytes", [(k, bytes([i]) * (i*2), hx(k), hx(bytes([i]) * (i*2)))
+                    for i, k in enumerate(binary)]
+
+    text = ["", "?", "*", "a", "é", "e\u0301", "a b", "東", "á", "🌱", "@",
+            "x" * 23, "%", "a\0", "line\nbreak", "a"]
+    pairs = [(k, "🌱" * 6 if i == 0 else f"{i}\u3000{k}" if len(k) < 10 else "ok")
+             for i, k in enumerate(text)]
+    yield "text", [(k.encode(), v.encode(), "@" + escape(k), "@" + escape(v))
+                   for k, v in pairs]
+
+    ids = [0, 2**64-1, 256, 2**63, 2**32-1, 2**32, 10, 2, 65536, 255, 65535, 1, 256]
+    records = []
+    for i, key in enumerate(ids):
+        quantity, cents = 2**32-1-i, i * 213
+        label = ["", "black tea", "x" * 16, "milk,1%", "米"][i % 5]
+        raw = struct.pack("<II", quantity, cents) + label.encode()
+        fields = f"{quantity},{cents},{escape(label)}"
+        records.append((key.to_bytes(8, "big"), raw, str(key), fields))
+    yield "record", records
+
+
+def codec_runs(engine, program, root):
+    matched = 0
+    for kind, changes in typed_rows():
+        work = root / kind
+        work.mkdir()
+        prefix = f"as {kind} "
+        model = Model()
+        model.commands.append("audit")
+        rows = {}
+        journal = bytearray()
+        for serial, (k, v, key, value) in enumerate(changes, 1):
+            model.commands.append(f"{prefix}put {key} {value}")
+            rows[k] = (key, value)
+            model.rows[k] = v
+            journal.extend(b"".join(transaction(serial, [(k, v)])))
+        keys = sorted(rows)
+        for k in keys:
+            key, value = rows[k]
+            model.commands.append(f"{prefix}get {key}")
+            model.expected.append(value)
+        removed = keys[4]
+        name, _ = rows.pop(removed)
+        model.rows.pop(removed)
+        model.commands.extend([f"{prefix}delete {name}", f"{prefix}get {name}"])
+        model.expected.append("?")
+        journal.extend(b"".join(transaction(len(changes)+1, [(removed, None)])))
+        model.scan()
+        matched += run(engine, program, model, "small", work)
+        if (work / "wal").read_bytes() != journal:
+            raise AssertionError((kind, "wrong encoding in journal"))
+
+        reopened = Model()
+        reopened.commands.append("audit")
+        for lo, hi in [(keys[0], None), (keys[2], keys[-1]), (keys[-1], keys[2])]:
+            start = rows[lo][0]
+            end = rows[hi][0] if hi is not None else "*"
+            reopened.commands.append(f"{prefix}scan {start} {end}")
+            reopened.expected.extend(f"{key} {value}" for k, (key, value) in sorted(rows.items())
+                                     if k >= lo and (hi is None or k < hi))
+            reopened.expected.append(".")
+        reopened.rows = model.rows.copy()
+        reopened.scan()
+        matched += run(engine, program, reopened, "main", work)
+
+    # Bad fields fail before any commit. Invalid raw data remains readable
+    # through the byte interface but cannot produce a typed row.
+    for line in ["text put @%ff @a", "text put @" + "茶" * 8 + " @",
+                 "record put 18446744073709551616 0,1,a",
+                 "record put 1 0,1," + "a" * 17]:
+        work = root / line.split()[0]
+        before = (work / "wal").read_bytes()
+        bad = expect_error("audit", "as " + line, errno=22)
+        matched += run(engine, program, bad, "main", work)
+        if (work / "wal").read_bytes() != before:
+            raise AssertionError((line, "bad field was logged"))
+    for raw, command in [("put 61 ff", "as text get @a"),
+                         ("put 61 ff", "as record scan 0 *"),
+                         ("put 0000000000000001 ff", "as record get 1")]:
+        matched += run(engine, program, expect_error("audit", raw, command, errno=74))
+    return matched
+
+
 def cut_history():
     # Model changes become visible only at the extra write for each marker.
     model = Model()
@@ -497,7 +589,7 @@ def marker_control(engine, program, root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 9))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 10))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -522,6 +614,9 @@ def main():
         if args.through >= 8:
             n += checkpoint_runs(args.engine, program, root)
             evidence += ", six checkpoints at 15 pages"
+        if args.through >= 9:
+            n += codec_runs(args.engine, program, root)
+            evidence += ", three codecs"
         n += run(args.engine, program, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s{evidence}")

@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 8
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 9
 done
 ```
 
@@ -227,3 +227,49 @@ It compares all 81 stops and 80 torn writes against an independent
 commit history, including complete contents, order and both byte
 lengths. This models interrupted appends. It does not simulate a
 filesystem losing previously synced data.
+
+## Typed commands
+
+Prefix a `put`, `delete`, `get` or `scan` with `as bytes`, `as text` or
+`as record`. These are three interpretations of the same byte store.
+Choose one per directory. There is no type tag or namespace in a key.
+The ordinary byte commands can inspect the encoded rows. A typed read
+fails with error 74 if it cannot decode one of the requested fields.
+
+| Codec | Key | Value |
+| --- | --- | --- |
+| `bytes` | Hexadecimal or `-` | Hexadecimal or `-` |
+| `text` | UTF-8 prefixed by `@` | UTF-8 prefixed by `@` |
+| `record` | Unsigned decimal u64 | `quantity,cents,label` |
+
+Only the command syntax uses the `@` prefix. An empty string is `@`,
+a literal star is `@*` and the unbounded scan endpoint is still `*`.
+Text and labels use `%hh` with lowercase hexadecimal digits for each
+UTF-8 byte of whitespace, control characters and percent signs. For
+example, `as text put @a%20b @100%25` stores `a b` and `100%`. Ordering
+uses the stored bytes without normalization. The size limits apply after
+decoding escapes.
+
+A record key occupies eight big-endian bytes to preserve numeric order.
+The first two value fields are decimal u32 numbers, each stored in four
+little-endian bytes. The remaining zero to sixteen bytes are the UTF-8
+label. Only the first two commas separate fields.
+
+```sh
+printf '%s\n' 'as record put 256 12,350,black%20tea' 'as record put 2 8,125,milk' 'as record scan 0 *' |
+  "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine native --entry memory --grant input --grant out
+```
+
+```text
+2 8,125,milk
+256 12,350,black%20tea
+.
+```
+
+The generic `Store` prepares byte changes for the usual commit path.
+Its `Decoded` iterator borrows the codec and the page cursor and decodes
+one owned pair per step. Typed disk scans therefore have the same leaf
+buffer cost as `select`. The checker compares the journal against an
+independent encoder, then reopens at a different cache width to compare
+typed ranges and raw rows. It also checks overflows, invalid UTF-8,
+malformed records and rejected writes.

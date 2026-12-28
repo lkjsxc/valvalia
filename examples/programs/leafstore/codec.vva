@@ -1,0 +1,135 @@
+use crate::batch::Change;
+use crate::cursor::Cursor;
+use crate::tree::Tree;
+
+// A key encoding must preserve order and equality under byte comparison.
+// Decoders also see bytes written through the untyped interface.
+pub trait Codec {
+    type Key;
+    type Value;
+
+    fn encode_key(&self, key: &Self::Key) -> Vec<u8>;
+    fn encode_value(&self, value: &Self::Value) -> Vec<u8>;
+    fn decode_key(&self, bytes: &[u8]) -> Result<Self::Key, i64>;
+    fn decode_value(&self, bytes: &[u8]) -> Result<Self::Value, i64>;
+}
+
+// The command syntax is separate from the persistent representation.
+pub trait Fields: Codec {
+    fn parse_key(s: &str) -> Result<Self::Key, i64>;
+    fn parse_value(s: &str) -> Result<Self::Value, i64>;
+    fn print_key(out: &mut Vec<u8>, key: &Self::Key);
+    fn print_value(out: &mut Vec<u8>, value: &Self::Value);
+}
+
+pub struct Store<'a, C: Codec> {
+    pub tree: &'a mut Tree,
+    pub codec: C,
+}
+
+pub struct Decoded<'a, C: Codec> {
+    rows: Cursor<'a>,
+    codec: &'a C,
+}
+
+impl<'a, C: Codec> Iterator for Decoded<'a, C> {
+    type Item = Result<(C::Key, C::Value), i64>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let row = self.rows.next()?;
+        let key = match self.codec.decode_key(row.key) {
+            Ok(key) => key,
+            Err(e) => return Some(Err(e)),
+        };
+        let value = match self.codec.decode_value(row.value) {
+            Ok(value) => value,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(Ok((key, value)))
+    }
+}
+
+impl<'a, C: Codec> Store<'a, C> {
+    fn key(&self, k: &C::Key) -> Result<Vec<u8>, i64> {
+        let bytes = self.codec.encode_key(k);
+        if bytes.len() > 23 { return Err(22); }
+        Ok(bytes)
+    }
+
+    // Prepare changes for the same commit path as ordinary byte puts.
+    // In particular, check the sizes before appending any journal bytes.
+    pub fn put(&self, k: &C::Key, v: &C::Value) -> Result<Change, i64> {
+        let key = self.key(k)?;
+        let value = self.codec.encode_value(v);
+        if value.len() > 24 { return Err(22); }
+        Ok(Change { key, value, delete: false })
+    }
+
+    pub fn delete(&self, k: &C::Key) -> Result<Change, i64> {
+        Ok(Change { key: self.key(k)?, value: Vec::new(), delete: true })
+    }
+
+    pub fn get(&mut self, k: &C::Key) -> Result<Option<C::Value>, i64> {
+        let key = self.key(k)?;
+        match self.tree.get(&key)? {
+            Some(raw) => Ok(Some(self.codec.decode_value(raw)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn range<'b>(&'b mut self, lo: &C::Key, hi: Option<&C::Key>)
+        -> Result<Decoded<'b, C>, i64> {
+        let from = self.key(lo)?;
+        let end = match hi {
+            Some(k) => self.key(k)?,
+            None => Vec::new(),
+        };
+        let to = if hi.is_some() { Some(end.as_slice()) } else { None };
+        let rows = self.tree.range(&from, to)?;
+        Ok(Decoded { rows, codec: &self.codec })
+    }
+}
+
+fn command<C: Fields>(codec: C, tree: &mut Tree, words: &[&str], out: &mut Vec<u8>)
+    -> Result<Option<Change>, i64> {
+    let mut store = Store { tree, codec };
+    if words.len() < 2 { return Err(22); }
+    let key = C::parse_key(words[1])?;
+    match words[0] {
+        "put" if words.len() == 3 => {
+            let value = C::parse_value(words[2])?;
+            return Ok(Some(store.put(&key, &value)?));
+        }
+        "delete" if words.len() == 2 => return Ok(Some(store.delete(&key)?)),
+        "get" if words.len() == 2 => {
+            match store.get(&key)? {
+                Some(value) => C::print_value(out, &value),
+                None => out.push(63),
+            }
+            out.push(10);
+        }
+        "scan" if words.len() == 3 => {
+            let end = if words[2] == "*" { None } else { Some(C::parse_key(words[2])?) };
+            for row in store.range(&key, end.as_ref())? {
+                let (k, v) = row?;
+                C::print_key(out, &k);
+                out.push(32);
+                C::print_value(out, &v);
+                out.push(10);
+            }
+            out.extend_from_slice(b".\n");
+        }
+        _ => return Err(22),
+    }
+    Ok(None)
+}
+
+pub fn dispatch(tree: &mut Tree, w: &[&str], out: &mut Vec<u8>) -> Result<Option<Change>, i64> {
+    if w.len() < 2 { return Err(22); }
+    match w[1] {
+        "bytes" => command(crate::binary::Bytes, tree, &w[2..], out),
+        "text" => command(crate::text::Text, tree, &w[2..], out),
+        "record" => command(crate::inventory::Inventory, tree, &w[2..], out),
+        _ => Err(22),
+    }
+}

@@ -1,0 +1,43 @@
+use crate::codec::{Codec, Fields};
+use crate::wire::{decode, hex};
+
+pub struct Bytes;
+
+impl Codec for Bytes {
+    type Key = Vec<u8>;
+    type Value = Vec<u8>;
+
+    fn encode_key(&self, key: &Self::Key) -> Vec<u8> {
+        key.to_vec()
+    }
+
+    fn encode_value(&self, value: &Self::Value) -> Vec<u8> {
+        value.to_vec()
+    }
+
+    fn decode_key(&self, bytes: &[u8]) -> Result<Self::Key, i64> {
+        Ok(bytes.to_vec())
+    }
+
+    fn decode_value(&self, bytes: &[u8]) -> Result<Self::Value, i64> {
+        Ok(bytes.to_vec())
+    }
+}
+
+impl Fields for Bytes {
+    fn parse_key(s: &str) -> Result<Self::Key, i64> {
+        decode(s, 23).ok_or(22i64)
+    }
+
+    fn parse_value(s: &str) -> Result<Self::Value, i64> {
+        decode(s, 24).ok_or(22i64)
+    }
+
+    fn print_key(out: &mut Vec<u8>, key: &Self::Key) {
+        hex(out, key);
+    }
+
+    fn print_value(out: &mut Vec<u8>, value: &Self::Value) {
+        hex(out, value);
+    }
+}

@@ -1,3 +1,11 @@
+pub fn digit(b: u8) -> Option<u8> {
+    match b {
+        48..=57 => Some(b - 48),
+        97..=102 => Some(b - 87),
+        _ => None,
+    }
+}
+
 pub fn decode(s: &str, limit: usize) -> Option<Vec<u8>> {
     let mut result = Vec::new();
     if s == "-" { return Some(result); }
@@ -5,11 +13,7 @@ pub fn decode(s: &str, limit: usize) -> Option<Vec<u8>> {
     let mut x = 0u8;
     let mut high = true;
     for &b in s.as_bytes() {
-        let d = match b {
-            48..=57 => b - 48,
-            97..=102 => b - 87,
-            _ => return None,
-        };
+        let d = digit(b)?;
         if high {
             x = d * 16;
         } else {
