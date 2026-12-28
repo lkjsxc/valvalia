@@ -1,4 +1,5 @@
 """Cumulative differential checks. Run at the repository root."""
+import probes
 from speed import measure
 from verify import inspect, counts, intervals, machines
 import argparse
@@ -113,13 +114,15 @@ def check(engine, stage, tmp, mutate):
     if stage >= 11:
         measure("rust", 24, oracle)
         measure(engine, 24)
+    if stage >= 12:
+        probes.check(COMPILER, engine, tmp, run)
     print(f"PASS {engine} through {stage} complete {len(specimens)}/{len(specimens)} cases")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:

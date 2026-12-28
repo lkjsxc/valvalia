@@ -1,0 +1,9 @@
+struct Function { size: usize }
+fn main() {
+    let mut f = Function { size: 1 };
+    let left = &mut f;
+    left.size += 1;
+    let right = &mut f;
+    right.size += 1;
+    assert!(f.size == 3);
+}

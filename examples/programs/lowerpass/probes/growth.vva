@@ -1,0 +1,7 @@
+struct Block { target: usize }
+fn main() {
+    let mut blocks = vec![Block { target: 4 }];
+    let entry = &blocks[0];
+    blocks.push(Block { target: 7 });
+    assert!(entry.target == 4);
+}

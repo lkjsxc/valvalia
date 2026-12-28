@@ -117,3 +117,18 @@ printing and output. The generator emits two inputs followed by dependent
 additions. Rust specializes to that single-block, spill-free subset, uses
 ordered maps and checks the output. Its timing is a reference for this case
 only. Neither runtime is measured with profiling enabled.
+
+## Ownership probes
+
+With `--through 12` the harness also compiles five pairs from `probes/` as
+valvalia and Rust. Each negative must fail at the offending line with the
+expected ownership diagnostic. Each `_ok` twin must compile and run without
+grants. The probes cover rewriting a list while iterating it, arena growth,
+two exclusive function borrows, reusing analysis through a moved graph and
+a closure reading a dropped table.
+
+In the optimizer itself, the returned use iterator borrows an index of operand
+sites. The instruction arena is a separate owner, so the pass can replace its
+operands during iteration. It waits until all replacements finish to compact
+the arena. A pass changing the index itself can collect its sites first, as
+`probes/uses_ok.vva` does.

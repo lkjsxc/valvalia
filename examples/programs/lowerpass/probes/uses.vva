@@ -11,4 +11,5 @@ impl Uses {
 fn main() {
     let mut uses = Uses { sites: vec![vec![1usize], vec![]] };
     uses.replace(0, 1);
+    assert!(uses.sites[1][0] == 1);
 }
