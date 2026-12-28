@@ -122,6 +122,8 @@ pub struct TypeNode {
 pub enum TraitRegion {
     Static,
     Fresh,
+    /// One fresh lifetime for both the shared receiver and the argument.
+    FreshPair,
     Function(usize, String),
     Implementation(usize, String),
     /// Any lifetime will do: an implementation holds for each one, or a call

@@ -67,6 +67,12 @@ impl Compiler<'_> {
         for binding in &path.bindings {
             let actual = self.bound_member(ty, path, binding, substitutions)?;
             let expected = self.resolve(binding.value, substitutions)?;
+            if crate::generics::trait_regions::argument(self.source, path)
+                .is_some_and(|argument| argument.region == a::TraitRegion::FreshPair)
+                && self.regional_type_has_views(expected) {
+                return Err(err(binding.span, "E_UNSUPPORTED",
+                    "a higher-ranked reference target requires region-free associated equalities"));
+            }
             if actual != expected {
                 return Err(err(binding.span, "E_TRAIT", &format!(
                     "associated-type equality binding {} requires {}, found {}", binding.name,

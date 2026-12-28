@@ -1,0 +1,11 @@
+// expect: value 81
+// witness: {}
+use std::ops::Mul;
+struct Number(i64);
+impl<'r, 's> Mul<&'s Number> for &'r Number {
+    type Output = Number;
+    fn mul(self, right: &'s Number) -> Number { Number(self.0 * right.0) }
+}
+fn square<T>(x: &T) -> T where for<'a> &'a T: Mul<&'a T, Output = T> { x * x }
+fn again<T>(x: &T) -> T where for<'b> &'b T: Mul<&'b T, Output = T> { square(x) }
+pub fn probe() -> i64 { again(&Number(9)).0 }

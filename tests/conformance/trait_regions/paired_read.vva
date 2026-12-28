@@ -1,0 +1,7 @@
+// expect: value 42
+// witness: {}
+trait Read<T> {}
+struct Reader;
+impl<'r, 's> Read<&'s i64> for &'r Reader {}
+fn require<T>(_: &T) -> i64 where for<'a> &'a T: Read<&'a i64> { 42 }
+pub fn probe() -> i64 { require(&Reader) }

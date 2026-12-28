@@ -2980,6 +2980,12 @@ impl Parser {
     fn where_clause(&mut self, generics: &mut [GenericParam]) -> Result<Vec<WherePredicate>, Diagnostic> {
         let mut outlives = Vec::new();
         let predicates = self.function_where_clause(generics, &mut outlives)?;
+        for predicate in &predicates {
+            if self.program.types[predicate.target].higher_ranked.is_some() {
+                return Err(Diagnostic::new(predicate.span, "E_UNSUPPORTED",
+                    "a higher-ranked reference target requires a function predicate"));
+            }
+        }
         if let Some(predicate) = outlives.first() {
             return Err(Diagnostic::new(predicate.span, "E_UNSUPPORTED",
                 "lifetime-outlives where predicates are supported on free functions and inherent methods"));
@@ -3023,12 +3029,7 @@ impl Parser {
                 _ => None,
             };
             let bounds = if let Some(binder) = binder {
-                if !generics.iter().any(|parameter: &GenericParam| !parameter.lifetime && !parameter.constant
-                    && name.as_ref() == Some(&parameter.name)) {
-                    return Err(Diagnostic::new(span, "E_UNSUPPORTED",
-                        "a higher-ranked where target must be a type parameter"));
-                }
-                let bound = self.higher_ranked_trait(span, binder)?;
+                let bound = self.higher_ranked_predicate(span, binder, target, generics)?;
                 if self.is("+") {
                     return Err(Diagnostic::new(span, "E_UNSUPPORTED",
                         "a higher-ranked where predicate requires one trait bound"));

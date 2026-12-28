@@ -1,4 +1,4 @@
-//! Locate callable binders by their written input and result positions.
+//! Locate bound lifetimes by their written receiver, input and result positions.
 use super::*;
 
 pub(crate) const CALLABLE_PREFIX: &str = "$for:";
@@ -51,7 +51,34 @@ impl Parser {
         Ok((span, lifetime))
     }
 
-    pub(super) fn higher_ranked_trait(&mut self, span: Span, lifetime: String) -> Result<TypeId, Diagnostic> {
+    /// Only a binder before the target can name its lifetime. Keep its
+    /// scope on both roots of the predicate, including in the parse cache.
+    pub(super) fn higher_ranked_predicate(&mut self, span: Span, binder: String, target: TypeId,
+        generics: &[GenericParam]) -> Result<TypeId, Diagnostic> {
+        let parameter = match &self.program.types[target].kind {
+            Type::Ref { lifetime, mutable: false, inner } if *lifetime == binder => *inner,
+            _ => target,
+        };
+        let paired = parameter != target;
+        let declared = matches!(&self.program.types[parameter].kind, Type::Path(path)
+            if path.qualification.is_none() && path.args.is_empty() && path.bindings.is_empty()
+                && generics.iter().any(|p: &GenericParam| !p.lifetime && !p.constant && p.name == path.name));
+        if !declared || (paired && (self.macro_type_materialization(target) || self.macro_type_materialization(parameter))) {
+            return Err(Diagnostic::new(span, "E_UNSUPPORTED",
+                "a higher-ranked where target must be a type parameter or a shared reference to one with the bound lifetime"));
+        }
+        let bound = self.higher_ranked_trait(span, binder.clone())?;
+        if paired {
+            if self.program.types[bound].higher_ranked.is_none() {
+                return Err(Diagnostic::new(span, "E_UNSUPPORTED",
+                    "a higher-ranked reference target requires a declared trait"));
+            }
+            self.program.types[target].higher_ranked = Some(binder);
+        }
+        Ok(bound)
+    }
+
+    fn higher_ranked_trait(&mut self, span: Span, lifetime: String) -> Result<TypeId, Diagnostic> {
         if self.token().kind == TokenKind::Lifetime {
             return Err(Diagnostic::new(span, "E_UNSUPPORTED", "higher-ranked outlives predicates"));
         }

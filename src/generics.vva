@@ -201,6 +201,14 @@ fn type_term(
             Type::Infer => Term::Unknown,
             Type::Never => Term::Named("!".to_string(), values),
             Type::Path(p) => {
+                // Associated equalities like Output = T need the same
+                // region evidence as the application they constrain.
+                if !p.args.is_empty() && matches!(bound_identity(source, p), TraitIdentity::Declared(_)) {
+                    if let Some(regional) = trait_regions::argument(source, p) {
+                        let argument = values[regional.position];
+                        values[regional.position] = push(terms, Term::Named(trait_regions::key(&regional.region), vec![argument]));
+                    }
+                }
                 if p.qualification.is_some() {
                     Term::Named(projection_name(&p.name), values)
                 } else if !p.bindings.is_empty() {
@@ -233,10 +241,6 @@ fn type_term(
                 } else if p.name.starts_with('\'') {
                     Term::Named("lifetime".to_string(), values)
                 } else if let TraitIdentity::Declared(declaration) = bound_identity(source, p) {
-                    if let Some(regional) = trait_regions::argument(source, p) {
-                        let argument = values[regional.position];
-                        values[regional.position] = push(terms, Term::Named(trait_regions::key(&regional.region), vec![argument]));
-                    }
                     if ty == id {
                         if let Some(receiver) = env.get(&"$bound-self".to_string()).or_else(|| env.get(&"Self".to_string())) {
                             complete_trait_terms(source, declaration, *receiver, &mut values, terms);
@@ -2161,7 +2165,7 @@ impl TraitIdentity {
         let (Self::Applied(owner, arguments, Some(given)),
             Self::Applied(other, values, Some(requested))) = (self, required) else { return false; };
         owner == other && arguments == values && given.position == requested.position
-            && given.region == TraitRegion::Fresh
+            && given.region == TraitRegion::Fresh && requested.region != TraitRegion::FreshPair
     }
     pub(crate) fn application(index: usize, arguments: Vec<usize>) -> Self {
         if arguments.is_empty() { Self::Declared(index) } else { Self::Applied(index, arguments, None) }
@@ -2806,6 +2810,8 @@ pub(crate) fn select_implementation(
             continue;
         }
         let region = trait_regions::argument(source, path);
+        if bound.region().is_some_and(|requested| requested.region == TraitRegion::FreshPair)
+            && !trait_regions::paired_receiver(source, implementation, region.as_ref()) { continue; }
         if !trait_regions::matches(source, region.as_ref(), bound.region())
             && !bound.region().is_some_and(|requested: &trait_regions::Argument| {
                 region.is_none() && trait_regions::independent_type_argument(source, implementation, path, requested.position)

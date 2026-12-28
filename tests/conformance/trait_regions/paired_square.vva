@@ -1,0 +1,5 @@
+// expect: value 49
+// witness: {}
+use std::ops::Mul;
+fn square<T>(x: &T) -> T where for<'a> &'a T: Mul<&'a T, Output = T> { x * x }
+pub fn probe() -> i64 { square(&7u32) as i64 }

@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {}
+trait Read<T> {}
+struct Reader;
+impl<'r, 's> Read<&'s i64> for &'r Reader {}
+fn require<T>(_: &T) -> i64 where for<'a> &'a T: Read<&'a i64> { 42 }
+fn wrong<'r, T>(x: &'r T) -> i64 where &'r T: for<'s> Read<&'s i64> { require::<T>(x) }
+pub fn probe() -> i64 { wrong(&Reader) }

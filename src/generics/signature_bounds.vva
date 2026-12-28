@@ -118,6 +118,10 @@ fn regional_application(source: &Program, implementation: &Impl, trait_ty: TypeI
     });
     let Type::Path(path) = &source.types[trait_ty].kind else { return None; };
     let region = trait_regions::argument(source, path);
+    if let Some(position) = regional {
+        if matches!(&terms[arguments[position]], Term::Named(name, _) if name == "$trait-region:pair")
+            && !trait_regions::paired_receiver(source, implementation, region.as_ref()) { return None; }
+    }
     let mut implemented = implemented;
     let mut query = wanted;
     if region.as_ref().map(|region| region.position) != regional {
