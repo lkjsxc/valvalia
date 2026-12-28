@@ -28,6 +28,7 @@ loan_exchange_owner|a loan moved a must-consume owner or its payload
 loan_move|a loan moved a must-consume owner or its payload
 branch_third|drop of a must-consume owner that still holds its payload
 branch_stale|drop of a must-consume owner that still holds its payload
+join_refill|drop of a must-consume owner that still holds its payload
 CASES
 [[ $forged == $(find "$cases" -name 'forged_*.vvair' | wc -l) ]]
 [[ $("$compiler" run "$cases/owner_loan.vvair" --unchecked-ir --engine interpreter --no-store) == 42 ]]

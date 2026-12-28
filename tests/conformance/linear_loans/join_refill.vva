@@ -1,0 +1,17 @@
+// expect: reject E_OBLIGATION
+linear struct Ticket { n: i32 }
+impl Ticket {
+    fn new(n: i32) -> Self { Self { n } }
+    fn end(self) -> i32 { let Ticket { n } = self; n }
+}
+type Pair = (Ticket, Ticket);
+fn order(mut p: Pair, swap: bool) -> Pair {
+    let first = if swap { (p.1, p.0) } else { p };
+    p = (Ticket::new(7), Ticket::new(8));
+    p.0.end();
+    first
+}
+pub fn probe() -> i32 {
+    let (x, y) = order((Ticket::new(2), Ticket::new(3)), true);
+    x.end() * 10 + y.end()
+}
