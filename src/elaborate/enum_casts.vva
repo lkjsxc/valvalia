@@ -19,13 +19,26 @@ impl Builder<'_, '_> {
         if self.compiler.has_destructor(from) {
             return Err(err(span, "E_TYPE", &format!("{name} does not cast to an integer, because it implements Drop")));
         }
-        let (representation, numbers) = self.compiler.enum_discriminants(from, span)?;
+        // Use the tag of the constructor just lowered, including through
+        // aliases and named constants. A dynamic operand needs the full table.
+        let owner = self.enum_definition(from, span)?;
+        let mut selected = None;
+        if self.compiler.discriminants.iter().any(|frame| frame.owner == owner) {
+            if let Some(last) = self.function.body.last() {
+                if let ir::Op::Variant { dst, variant, .. } = last.op {
+                    if dst == source { selected = Some(variant); }
+                }
+            }
+        }
+        let (representation, numbers) = self.compiler.enum_numbers(owner, selected)?;
         let line = span.line;
         let mut ordinary = true;
         for (place, number) in numbers.iter().enumerate() {
             if *number != (0u64, place as u64) { ordinary = false; }
         }
-        let (number, given) = if ordinary {
+        let (number, given) = if selected.is_some() {
+            (self.integer_bits(*numbers.last().unwrap(), representation, line), representation)
+        } else if ordinary {
             let place = self.temp(ir::U64);
             self.emit(ir::Op::Discriminant { dst: place, src: source }, line);
             (place, ir::U64)

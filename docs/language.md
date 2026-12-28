@@ -140,8 +140,17 @@ lowering: [ordinary IR arithmetic and shifts](ir.md#operations) remain checked.
 
 An enum without fields casts to an integer type, `Level::Low as i32`. The number is the
 declared one, with `repr` as its type or isize, then converted like any other integer
-([case](../tests/conformance/enum_casts/written_numbers.vva)). An enum with a field or with
-a Drop implementation has no such cast ([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
+([case](../tests/conformance/enum_casts/written_numbers.vva)). A discriminant may cast a
+[sibling variant](../tests/conformance/enum_casts/sibling.vva), including through a
+[named constant](../tests/conformance/enum_casts/constant.vva).
+valvalia also accepts `const X: S = S::B;` with
+`enum S { A = 3, B, C = X as isize + 10 }`. Here `C` is 14. Rust 1.101 reports
+a layout cycle (E0391) for this enum-valued constant.
+When a cast or derived comparison needs the numbers, a
+[cycle in their values](../tests/conformance/enum_casts/reject_cycle.vva) gives
+`E_CONST_EVAL`. An unused enum can leave a cycle undiagnosed.
+An enum with a field or with a Drop implementation has no such cast
+([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
 
 Numeric casts between wide and existing integers preserve the source sign when
 widening and keep the low destination bits when narrowing. `bool` and `char`
