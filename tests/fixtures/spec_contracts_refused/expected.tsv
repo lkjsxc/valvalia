@@ -73,7 +73,7 @@ usize_space.vva|1:1|expected an admitted specification operator|E_CONTRACT
 length_arguments.vva|1:17|outside the specification fragment|E_CONTRACT
 length_parenthesized.vva|1:19|outside the specification fragment|E_CONTRACT
 length_chained.vva|1:23|outside the specification fragment|E_CONTRACT
-length_field.vva|1:17|outside the specification fragment|E_CONTRACT
+length_field.vva|1:23|outside the specification fragment|E_CONTRACT
 length_turbofish.vva|1:17|outside the specification fragment|E_CONTRACT
 length_arithmetic.vva|1:1|arithmetic requires two usize operands|E_CONTRACT
 usize_separator.vva|1:17|outside the specification fragment|E_CONTRACT
@@ -115,3 +115,16 @@ discharge_sub_lower.vva|4:33|cannot prove precondition of `three`: arg0 >= 3usiz
 loan_length_silent.vva|1:1|write old(marks.len()) for its length at entry, or return the new length and use result|E_CONTRACT
 loan_length_growth.vva|1:1|write old(queue.len()) for its length at entry, or return the new length and use result|E_CONTRACT
 loan_length_text.vva|3:56|write old(text.len()) for its length at entry, or return the new length and use result|E_CONTRACT
+field_exclusive.vva|2:1|a specification cannot read a field of w: it is a &mut reference|E_CONTRACT
+field_sealed.vva|2:1|a specification cannot read field serial of the sealed type|E_CONTRACT
+field_vector.vva|2:1|a specification can read only bool, i64 or usize fields|E_CONTRACT
+field_missing.vva|2:1|has no field mid|E_CONTRACT
+field_private.vva|5:1|is private|E_PRIVACY
+field_pre_result.vva|2:1|result is available only in a postcondition|E_CONTRACT
+field_through_reference.vva|3:1|lo is not a field of a struct|E_CONTRACT
+field_of_scalar.vva|1:1|lo is not a field of a struct|E_CONTRACT
+field_method.vva|3:16|outside the specification fragment|E_CONTRACT
+field_after_write.vva|16:9|cannot prove precondition of `show`: arg1.lo <= arg1.hi|E_CONTRACT
+field_after_assignment.vva|9:9|cannot prove precondition of `width`: arg0.lo <= arg0.hi|E_CONTRACT
+field_trait_post.vva|8:5|cannot prove inherited postcondition of|E_CONTRACT
+field_dyn_self.vva|3:5|lo is not a field of a struct|E_CONTRACT

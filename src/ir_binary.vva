@@ -197,6 +197,14 @@ fn spec_clauses(out: &mut Vec<u8>, clauses: &[ir::SpecClause]) {
                 ir::SpecOp::ResultLen => out.push(8),
                 ir::SpecOp::ParamOwnedLen(index) => { out.push(9); word(out, *index); }
                 ir::SpecOp::ResultOwnedLen => out.push(10),
+                ir::SpecOp::ParamField { parameter, path } => {
+                    out.push(11); word(out, *parameter); word(out, path.len());
+                    for ordinal in path { word(out, *ordinal); }
+                }
+                ir::SpecOp::ResultField(path) => {
+                    out.push(12); word(out, path.len());
+                    for ordinal in path { word(out, *ordinal); }
+                }
                 ir::SpecOp::Bool(value) => { out.push(0); boolean(out, *value); }
                 ir::SpecOp::Int(value) => { out.push(1); fixed(out, *value as usize); }
                 ir::SpecOp::Param(index) => { out.push(2); word(out, *index); }
@@ -516,6 +524,12 @@ impl<'a> Reader<'a> {
             _ => return None,
         })
     }
+    fn spec_field_path(&mut self) -> Option<Vec<usize>> {
+        let count = self.count(1)?;
+        let mut path = Vec::new();
+        for _ in 0..count { path.push(self.word()?); }
+        Some(path)
+    }
     fn spec_clauses(&mut self) -> Option<Vec<ir::SpecClause>> {
         let mut remaining = self.count(4)?; let mut clauses = Vec::new();
         while remaining > 0usize {
@@ -529,6 +543,11 @@ impl<'a> Reader<'a> {
                     8 => ir::SpecOp::ResultLen,
                     9 => ir::SpecOp::ParamOwnedLen(self.word()?),
                     10 => ir::SpecOp::ResultOwnedLen,
+                    11 => {
+                        let parameter = self.word()?;
+                        ir::SpecOp::ParamField { parameter, path: self.spec_field_path()? }
+                    }
+                    12 => ir::SpecOp::ResultField(self.spec_field_path()?),
                     0 => ir::SpecOp::Bool(self.boolean()?),
                     1 => ir::SpecOp::Int(self.fixed()? as i64),
                     2 => ir::SpecOp::Param(self.word()?),

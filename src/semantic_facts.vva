@@ -84,6 +84,9 @@ fn specification(clause: &ir::SpecClause) -> String {
             ir::SpecOp::ResultLen => "result.len()".to_string(),
             ir::SpecOp::Param(index) => format!("arg{index}"),
             ir::SpecOp::Result => "result".to_string(),
+            // Field ordinals of the checked struct, in declaration order.
+            ir::SpecOp::ParamField { parameter, path } => format!("arg{parameter}.{}", crate::ir_text::spec_field_text(path)),
+            ir::SpecOp::ResultField(path) => format!("result.{}", crate::ir_text::spec_field_text(path)),
             ir::SpecOp::Not(value) => format!("!n{value}"),
             ir::SpecOp::Binary { op, left, right } => format!("n{left} {} n{right}", op.as_str()),
         };
@@ -210,7 +213,9 @@ impl Contract {
                 let same_type = match node {
                     ir::SpecOp::Param(index) | ir::SpecOp::ParamLen(index) | ir::SpecOp::ParamOwnedLen(index) =>
                         self.parameters[*index] == other.parameters[*index],
-                    ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen =>
+                    // The identity of a type covers its fields, so equal ordinals name equal fields.
+                    ir::SpecOp::ParamField { parameter, .. } => self.parameters[*parameter] == other.parameters[*parameter],
+                    ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen | ir::SpecOp::ResultField(_) =>
                         self.result == other.result,
                     ir::SpecOp::Bool(_) | ir::SpecOp::Int(_) | ir::SpecOp::Usize(_)
                     | ir::SpecOp::Not(_) | ir::SpecOp::Binary { .. } => true,

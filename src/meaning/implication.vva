@@ -25,6 +25,8 @@ impl Linear {
             SpecOp::Param(i) | SpecOp::ParamLen(i) | SpecOp::ParamOwnedLen(i) => *i,
             SpecOp::Result | SpecOp::ResultLen | SpecOp::ResultOwnedLen => function.params,
             SpecOp::Binary { op: BinaryOp::Add | BinaryOp::Sub, .. } => return Err("nested arithmetic".to_string()),
+            // Two fields of one parameter are different values. A position has one slot.
+            SpecOp::ParamField { .. } | SpecOp::ResultField(_) => return Err("field observation".to_string()),
             _ => return Err("boolean comparison".to_string()),
         };
         if matches!(scalar(program, function, slot), TypeKind::Bool) { return Err("boolean comparison".to_string()); }

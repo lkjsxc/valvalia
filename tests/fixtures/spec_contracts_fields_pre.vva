@@ -1,0 +1,8 @@
+struct Window { lo: usize, hi: usize }
+#[requires(w.lo <= w.hi)]
+fn width(w: &Window) -> usize { w.hi - w.lo }
+fn measure(w: &Window, skip: bool) -> usize {
+    if skip { return 0usize; }
+    width(w)
+}
+fn main() -> usize { let w = Window { lo: 5usize, hi: 2usize }; measure(&w, false) }

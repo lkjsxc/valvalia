@@ -1,0 +1,18 @@
+// expect: value 32
+// A helper may change the vector through a loan that ends inside the method.
+use std::marker::Invariant;
+sealed struct Cursor { text: Vec<u8>, at: usize }
+impl Invariant for Cursor { fn holds(&self) -> bool { self.at <= self.text.len() } }
+fn grow(text: &mut Vec<u8>) { text.push(1u8); }
+impl Cursor {
+    fn new(text: Vec<u8>) -> Cursor { Cursor { text, at: 0usize } }
+    fn add(&mut self) { grow(&mut self.text); self.at += 1usize; }
+    fn first(&mut self, byte: u8) { self.text[0] = byte; }
+    fn score(&self) -> usize { self.text.len() * 10usize + self.at + self.text[0] as usize }
+}
+pub fn main() -> usize {
+    let mut cursor = Cursor::new(vec![7u8, 8u8]);
+    cursor.add();
+    cursor.first(1u8);
+    cursor.score()
+}

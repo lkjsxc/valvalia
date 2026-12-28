@@ -24,6 +24,9 @@ fn clause_bytes(text: &mut String, clause: &SpecClause) {
             SpecOp::Result => text.push_str(" result"),
             SpecOp::ResultLen => text.push_str(" result_len"),
             SpecOp::ResultOwnedLen => text.push_str(" result_owned_len"),
+            SpecOp::ParamField { parameter, path } =>
+                text.push_str(&format!(" param_field:{parameter}:{}", crate::ir_text::spec_field_text(path))),
+            SpecOp::ResultField(path) => text.push_str(&format!(" result_field:{}", crate::ir_text::spec_field_text(path))),
             SpecOp::Not(i) => text.push_str(&format!(" not:{i}")),
             SpecOp::Binary { op, left, right } =>
                 text.push_str(&format!(" binary:{}:{left}:{right}", op.as_str())),
@@ -69,6 +72,9 @@ impl Row {
             SpecOp::Usize(n) => self.constant += sign * (*n as i128),
             SpecOp::Param(i) | SpecOp::ParamLen(i) | SpecOp::ParamOwnedLen(i) => self.terms.push((*i, sign)),
             SpecOp::Result | SpecOp::ResultLen | SpecOp::ResultOwnedLen => self.terms.push((result, sign)),
+            // A slot is one observation of a position. Two fields of one
+            // parameter are different values and have no slot of their own.
+            SpecOp::ParamField { .. } | SpecOp::ResultField(_) => return Err("field observation".to_string()),
             _ => return Err("unsupported term".to_string()),
         }
         Ok(())

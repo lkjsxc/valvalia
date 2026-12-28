@@ -1,0 +1,4 @@
+struct Window { lo: usize, hi: usize }
+#[requires(w.lo <= w.hi)]
+fn widen(w: &mut Window) { w.hi += 1usize; }
+fn main() -> i64 { 42 }

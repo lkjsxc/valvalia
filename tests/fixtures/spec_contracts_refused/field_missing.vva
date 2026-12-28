@@ -1,0 +1,4 @@
+struct Window { lo: usize, hi: usize }
+#[requires(w.mid <= w.hi)]
+fn width(w: &Window) -> usize { w.hi - w.lo }
+fn main() -> i64 { 42 }

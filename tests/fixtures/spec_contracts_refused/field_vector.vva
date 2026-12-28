@@ -1,0 +1,4 @@
+struct Bag { items: Vec<u8>, count: usize }
+#[requires(bag.items == bag.count)]
+fn full(bag: &Bag) -> usize { bag.count }
+fn main() -> i64 { 42 }

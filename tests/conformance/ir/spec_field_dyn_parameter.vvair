@@ -1,0 +1,79 @@
+valvalia-ir 1
+# expect: value 2
+# a dyn slot clause reads two fields of a struct parameter; the implementation carries the same clause
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Window" struct move "lo" 4 "hi" 4
+type "Ruler" struct move "unit" 4
+type "&Ruler" ref shared 8
+type "&Window" ref shared 7
+type "dyn Span" dyn
+slot "width" shared 4 10
+slot-requires @0/1:1 param_field:1:0 param_field:1:1 binary:<=:0:1
+endtype
+type "&dyn Span" ref shared 11
+witness borrowed 11 8 none 0
+fn "width" 2 4
+requires @0/1:1 param_field:1:0 param_field:1:1 binary:<=:0:1
+local "self" 9 let
+local "w" 10 let
+local "$" 4 let
+local "$" 4 let
+local "$" 4 let
+local "$" 4 let
+local "$" 4 let
+@2 read 2 copy 1 deref field 1
+@2 read 3 copy 1 deref field 0
+@2 binary 4 "-" 2 3
+@2 read 5 copy 0 deref field 0
+@2 binary 6 "/" 4 5
+@2 drop 1
+@2 drop 0
+@2 return 6
+endfn
+fn "pick" 1 7
+local "lo" 4 let
+local "$" 4 let
+local "$" 4 let
+local "$" 7 let
+@3 read 1 copy 0
+@3 int 2 5
+@3 struct 3 1 2
+@3 drop 0
+@3 return 3
+endfn
+fn "main" 0 4
+local "$" 4 let
+local "$" 7 let
+local "w" 7 let
+local "$" 4 let
+local "$" 8 let
+local "r" 8 let
+local "$" 9 let
+local "$" 12 let
+local "d" 12 let
+local "$" 12 let
+local "$" 10 let
+local "$" 4 let
+@4 int 0 1
+@4 call 1 1 0
+@4 assign 1 2
+@4 int 3 2
+@4 struct 4 3
+@4 assign 4 5
+@4 borrow 6 shared 5
+@4 dyn-bind 7 0 6
+@4 assign 7 8
+@4 borrow 9 shared 8 deref
+@4 drop 8
+@4 borrow 10 shared 2
+@4 dyn-call 11 9 0 10
+@4 drop 5
+@4 drop 2
+@4 return 11
+endfn

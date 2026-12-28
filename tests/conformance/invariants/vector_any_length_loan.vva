@@ -1,0 +1,16 @@
+// expect: value 1
+// After `at = 0` the predicate holds for every length, so the loan of the
+// vector may leave the method and the caller may empty the vector.
+use std::marker::Invariant;
+sealed struct Cursor { text: Vec<u8>, at: usize }
+impl Invariant for Cursor { fn holds(&self) -> bool { self.at <= self.text.len() } }
+impl Cursor {
+    fn new(text: Vec<u8>) -> Cursor { Cursor { text, at: 1usize } }
+    fn text_mut(&mut self) -> &mut Vec<u8> { self.at = 0usize; &mut self.text }
+    fn ok(&self) -> bool { self.at <= self.text.len() }
+}
+pub fn main() -> usize {
+    let mut cursor = Cursor::new(vec![7u8, 8u8]);
+    cursor.text_mut().clear();
+    if cursor.ok() { 1usize } else { 0usize }
+}

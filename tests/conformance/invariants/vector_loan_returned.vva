@@ -1,0 +1,15 @@
+// expect: reject E_CONTRACT
+// A caller could change the length through the loan after the method returned.
+use std::marker::Invariant;
+sealed struct Cursor { text: Vec<u8>, at: usize }
+impl Invariant for Cursor { fn holds(&self) -> bool { self.at <= self.text.len() } }
+impl Cursor {
+    fn new(text: Vec<u8>) -> Cursor { Cursor { text, at: 0usize } }
+    fn text_mut(&mut self) -> &mut Vec<u8> { &mut self.text }
+    fn at(&self) -> usize { self.at }
+}
+pub fn main() -> usize {
+    let mut cursor = Cursor::new(vec![7u8, 8u8]);
+    cursor.text_mut().clear();
+    cursor.at()
+}

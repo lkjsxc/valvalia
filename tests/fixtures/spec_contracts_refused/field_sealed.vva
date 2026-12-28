@@ -1,0 +1,4 @@
+sealed struct Token { serial: usize }
+#[requires(token.serial > 0usize)]
+fn spend(token: &Token) -> usize { 1usize }
+fn main() -> i64 { 42 }

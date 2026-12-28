@@ -1,0 +1,63 @@
+struct Window { lo: usize, hi: usize }
+struct Frame { window: Window, level: i64, open: bool }
+
+#[requires(w.lo <= w.hi)]
+#[requires(w.hi <= text.len())]
+#[ensures(result.len() + w.lo == w.hi)]
+fn show<'a>(text: &'a [u8], w: &Window) -> &'a [u8] { &text[w.lo..w.hi] }
+
+#[requires(lo <= 4096usize)]
+#[requires(n <= 4096usize)]
+#[ensures(result.lo <= result.hi)]
+#[ensures(result.hi <= 8192usize)]
+#[ensures(result.lo == lo)]
+fn window(lo: usize, n: usize) -> Window { Window { lo: lo, hi: lo + n } }
+
+// A postcondition reads the fields as they were at entry: 3 and 9.
+#[ensures(result == w.lo + 1usize)]
+#[ensures(w.hi == 9usize)]
+fn bump(mut w: Window) -> usize {
+    w.lo += 1usize;
+    w.hi = 0usize;
+    w.lo
+}
+
+#[requires(f.open && f.level >= -3)]
+#[requires(f.window.lo < f.window.hi)]
+#[ensures(result == f.level)]
+fn level(f: &Frame) -> i64 { f.level }
+
+impl Window {
+    #[requires(self.lo <= self.hi)]
+    #[ensures(result + self.lo == self.hi)]
+    fn width(&self) -> usize { self.hi - self.lo }
+
+    #[ensures(result.hi == self.hi && result.lo == self.lo)]
+    fn same(&self) -> &Window { self }
+}
+
+trait Maker {
+    #[ensures(result.lo <= result.hi)]
+    fn make(&self, at: usize) -> Window;
+}
+struct Point;
+impl Maker for Point {
+    fn make(&self, at: usize) -> Window { Window { lo: at, hi: at } }
+}
+
+fn widen(w: &mut Window) { w.hi += 1usize; }
+
+fn main() -> usize {
+    let text = [7u8; 9000];
+    let mut w = window(10usize, 5usize);
+    let a = show(&text, &w).len();
+    let b = w.width();
+    let c = bump(Window { lo: 3usize, hi: 9usize });
+    let frame = Frame { window: Window { lo: 1usize, hi: 2usize }, level: -2i64, open: true };
+    let d = level(&frame);
+    let made = Point.make(4usize);
+    widen(&mut w);
+    // The loan has ended and `w` was written: only a test tells what it holds now.
+    let e = if w.lo <= w.hi && w.hi <= text.len() { show(&text, &w).len() } else { 0usize };
+    a + b + c + e + w.same().hi + (d + 8i64) as usize + made.hi - made.lo
+}

@@ -1,0 +1,5 @@
+struct Window { lo: usize, hi: usize }
+impl Window { fn width(&self) -> usize { self.hi - self.lo } }
+#[requires(w.lo.width() == 0usize)]
+fn narrow(w: &Window) -> usize { w.lo }
+fn main() -> i64 { 42 }

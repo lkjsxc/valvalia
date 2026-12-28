@@ -77,7 +77,7 @@ impl Compiler<'_> {
             let authority = match super::authority_contracts::source_bound(&function) {
                 Some(bound) => bound.operations, None => Vec::new(),
             };
-            let (mut requires, mut ensures) = super::spec_contracts::lower(&function, &self.types, &locals, result)?;
+            let (mut requires, mut ensures) = self.lower_visible(&function, &locals, result)?;
             for at in 0usize..requires.len() { requires[at].file = 0; requires[at].line = 1; requires[at].column = 1; }
             for at in 0usize..ensures.len() { ensures[at].file = 0; ensures[at].line = 1; ensures[at].column = 1; }
             slots.push(ir::DynSlot { requires, ensures, authority, name, mutable, params, result, return_source });

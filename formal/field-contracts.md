@@ -1,6 +1,6 @@
 # Field-path contracts and unit owner opacity
 
-Design note for the first proposed IR change. This slice changes no IR. A path to a value in an entry snapshot and a path describing the referent of a returned loan answer different questions. Keep their typing and operational rules distinct.
+Design note for the first proposed IR change. The note itself changed no IR; [what was built](#what-was-built) lists the part that now exists. A path to a value in an entry snapshot and a path describing the referent of a returned loan answer different questions. Keep their typing and operational rules distinct.
 
 ## Snapshot rule
 
@@ -30,3 +30,30 @@ For separate checking, state both obligations. The provider's checked body estab
 | Instantiate a provider’s generic opaque type in a consumer, then attempt an owner-only field read there | The consumer-side read refuses. Specialization preserves the provider’s declaring-unit identity in the IR and authenticated interface. |
 
 Before landing, specify the text, binary and authenticated unit changes together, give the independent interpreter rule and show a passing twin and hand-edited whole-IR refusal. Bind cached evidence to the contract semantics and the participating interface identities. No change to the compiler, caches or runtime is proposed in this branch.
+
+## What was built
+
+The entry-only snapshot rule and the refusal half of the owner rule exist. Nothing here is proved in Lean.
+
+**IR.** Two clause leaves, `param_field:P:F1.F2…` and `result_field:F1.F2…` (binary node tags 11 and 12). The root is a struct or one shared reference to a struct, every step is a field of a struct that is neither sealed nor must-consume, and the end is a bool or a 64-bit integer. The checker derives each intermediate type from the checked type table and refuses the clause otherwise (`src/check/kernel/spec_contracts.vva`, `field`). The raw interpreter repeats the rule on types and again on the value it reads (`src/interpreter/spec_contracts.vva`). [docs/ir.md](../docs/ir.md#function-specifications) states both.
+
+**What the checker now trusts.** That a clause with such a leaf is total: each engine can read one word at entry, or at a normal return, without a trap, a call or a write. That holds because the path enters nothing that can be absent or shared mutably: no enum payload, index, box, vector, cell or second reference, and the one reference at the root is a live shared loan of an initialized parameter. The checker holds **no fact** about a field leaf. It proves no clause from one, discharges no call with one and removes no guard. A wrong leaf rule could therefore admit a clause whose read is not total. It could not make a refused call pass or change a value the body computes.
+
+**What stays untrusted.** Which calls the source refuses. Source admission (`src/elaborate/spec_discharge.vva`) tracks field values of locals, lets a shared reference stand for the struct it lends, learns fields from postconditions of the call that returned a struct, and forgets all fields of a local at a write it cannot follow, a drop and an exclusive loan. An error there refuses a valid call or misses a refusal. A missed refusal leaves the guard, which both engines always run (`R0009`, `R0010`).
+
+**Entry-only.** A parameter behind `&mut` is refused in both kinds of clause, so no clause reads a referent that the body may have written. The old/new form through an exclusive loan described above is not built.
+
+**Owner rule.** Only by refusal. A sealed struct cannot be on a path, including a generic one that a consumer instantiates, because the instance keeps the sealed kind. The source also requires that the declaring function may name each field (`E_PRIVACY`). There is no public observation of an opaque type, and the unit-owner half of this note is not built.
+
+**Evidence.** No evidence about a field leaf is cached or serialized, so none can go stale. A unit header carries the leaves in its predicate graph, and a consumer checks the path against its own type table. The implication checker and the counterexample search model one value per signature position and decline a clause with a field leaf.
+
+| Row of the acceptance table | State |
+| --- | --- |
+| Legal mutation after the entry snapshot | Covered on both engines: `bump` in `tests/fixtures/spec_contracts_fields.vva` passes only with the entry value, and `spec_contracts_fields_entry_post.vva` stops with `R0010`. |
+| Swapped same-typed fields | The graph holds ordinals, so a swap changes the header's graph or the struct it is checked against. No cached evidence exists to recheck. The `field-exchange` case of `tools/spec-contracts-units-test.sh` exchanges two fields of a provider and requires that nothing of the old header is reused. |
+| Unrelated owner with the same visible names | Not applicable yet: no owner-only observation is admitted. |
+| Unrelated loan with an equal scalar | A field leaf gives no origin fact. The returned-origin check is unchanged. |
+| Internal provider body change | Unchanged unit rule. |
+| Generic opaque type instantiated in a consumer | Refused: the path cannot enter a sealed struct. |
+
+Run `bash tools/spec-contracts-test.sh COMPILER fixtures` for the source cases and `COMPILER test tests/conformance/ir` for the hand-edited IR.

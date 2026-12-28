@@ -1,0 +1,16 @@
+// expect: reject E_CONTRACT
+// An element is a part of the vector that the predicate reads. Its exclusive
+// loan cannot change the length, but the rule does not tell the two apart.
+use std::marker::Invariant;
+sealed struct Cursor { text: Vec<u8>, at: usize }
+impl Invariant for Cursor { fn holds(&self) -> bool { self.at <= self.text.len() } }
+impl Cursor {
+    fn new(text: Vec<u8>) -> Cursor { Cursor { text, at: 0usize } }
+    fn first_mut(&mut self) -> &mut u8 { &mut self.text[0] }
+    fn at(&self) -> usize { self.at }
+}
+pub fn main() -> usize {
+    let mut cursor = Cursor::new(vec![7u8, 8u8]);
+    *cursor.first_mut() = 9u8;
+    cursor.at()
+}

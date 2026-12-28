@@ -1,0 +1,5 @@
+struct Window { lo: usize, hi: usize }
+// The clause reads the 3 that came in, not the 9 that the body stores.
+#[ensures(result == w.lo)]
+fn stored(mut w: Window) -> usize { w.lo = 9usize; w.lo }
+fn main() -> usize { stored(Window { lo: 3usize, hi: 4usize }) }

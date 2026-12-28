@@ -1,0 +1,103 @@
+valvalia-ir 1
+# expect: value 1
+# a method that uses no part of the owner needs no guard
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Vec<u8>" vec 5
+type "Cursor" struct sealed move "text" 7 "at" 4
+seal-members 8 1 3 4 5
+type "dyn $std::marker::Invariant" dyn
+slot "holds" shared 1
+endtype
+type "&Cursor" ref shared 8
+type "&dyn" ref shared 9
+type "&mut Cursor" ref mut 8
+type "&Vec<u8>" ref shared 7
+type "&mut Vec<u8>" ref mut 7
+witness borrowed 9 8 none 1
+fn "probe" 0 4
+local "c" 8 mut
+local "m" 12 let
+local "u" 0 let
+local "r" 10 let
+local "n" 4 let
+@1 call 0 3
+@2 borrow 1 mut 0
+@2 call 2 4 1
+@2 drop 2
+@3 borrow 3 shared 0
+@3 call 4 5 3
+@3 drop 0
+@3 return 4
+endfn
+fn "holds" 1 1
+local "self" 10 let
+local "text" 13 let
+local "len" 4 let
+local "at" 4 let
+local "ok" 1 let
+@10 read 3 copy 0 deref field 1
+@10 borrow 1 shared 0 deref field 0
+@10 intrinsic 2 "vec_len" 1
+@10 binary 4 "<=" 3 2
+@10 drop 0
+@10 return 4
+endfn
+fn "require" 1 0
+requires @11 param:0
+local "ok" 1 let
+local "u" 0 let
+@11 drop 0
+@11 unit 1
+@11 return 1
+endfn
+fn "new" 0 8
+local "v" 7 mut
+local "m" 14 let
+local "b" 5 let
+local "u" 0 let
+local "at" 4 let
+local "c" 8 let
+local "r" 10 let
+local "ok" 1 let
+local "g" 0 let
+@13 intrinsic 0 "vec_new"
+@13 borrow 1 mut 0
+@13 int 2 7
+@13 intrinsic 3 "vec_push" 1 2
+@13 drop 3
+@13 int 4 1
+@13 struct 5 0 4
+@13 borrow 6 shared 5
+@13 call 7 1 6
+@13 call 8 2 7
+@13 drop 8
+@13 return 5
+endfn
+fn "change" 1 0
+local "self" 12 let
+local "m" 14 let
+local "b" 5 let
+local "u" 0 let
+local "v" 7 let
+local "r" 10 let
+local "ok" 1 let
+local "g" 0 let
+local "out" 0 let
+local "old" 7 let
+@14 drop 0
+@14 unit 8
+@14 return 8
+endfn
+fn "at" 1 4
+local "self" 10 let
+local "at" 4 let
+@15 read 1 copy 0 deref field 1
+@15 drop 0
+@15 return 1
+endfn
