@@ -5,7 +5,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from fixtures import cases, leb
+from fixtures import benchmarks, blob, cases, leb
+from statistics import median
 
 HERE = Path(__file__).resolve().parent
 OUT = Path('target/modulestep')
@@ -17,17 +18,41 @@ def run(command, data=b''):
                           check=True, timeout=50).stdout
 
 
+def measure(compiler, engine):
+    tests = benchmarks()
+    batch = b''.join(blob(data) for _, data, _ in tests) * 3
+    model = run([OUT / 'model', '--bench'], batch)
+    actual = run([compiler, 'run', HERE / 'bench.vva', '--engine', engine,
+                  '--grant', 'input', '--grant', 'out', '--grant', 'clock'], batch)
+    times = {}
+    for label, output in [('rust', model), (engine, actual)]:
+        lines = output.splitlines()
+        assert len(lines) == 3 * len(tests)
+        times[label] = []
+        for i, (name, _, answer) in enumerate(tests):
+            samples = []
+            for line in lines[i::len(tests)]:
+                ns, result = line.split(b' ', 1)
+                assert result.split()[1] == str(answer).encode(), (name, result)
+                samples.append(int(ns))
+            times[label].append(median(samples))
+    assert [v.split(b' ', 1)[1] for v in model.splitlines()] == [
+        v.split(b' ', 1)[1] for v in actual.splitlines()]
+    for (name, _, _), rust, elapsed in zip(tests, times['rust'], times[engine]):
+        print(f'{name} {engine} {elapsed} ns Rust {rust} ns ratio {elapsed/rust:.2f}')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, required=True, choices=range(1, 11))
+    parser.add_argument('--through', type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     compiler = os.environ['VALVALIA_COMPILER']
     OUT.mkdir(parents=True, exist_ok=True)
     rows = list(cases(args.through))
     data = b''.join(bytes([tag]) + leb(len(b)) + b for _, tag, b, _ in rows)
     (OUT / 'input.bin').write_bytes(data)
-    run([RUST, '--edition=2021', HERE / 'model.rs', '-o', OUT / 'model'])
+    run([RUST, '-O', '--edition=2021', HERE / 'model.rs', '-o', OUT / 'model'])
     expected = run([OUT / 'model'], data)
     (OUT / 'expected.txt').write_bytes(expected)
     assert len(expected.splitlines()) == len(rows)
@@ -44,6 +69,8 @@ def main():
             if want != got:
                 raise SystemExit(f'{row[0]} expected {want!r}, got {got!r}')
         raise SystemExit(f'output length {len(actual)}, expected {len(expected)}')
+    if args.through >= 11:
+        measure(compiler, args.engine)
     print(f'PASS {args.engine} through {args.through}, {len(rows)} cases')
 
 

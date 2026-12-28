@@ -63,6 +63,13 @@ fn invoke(
     labels.push(Label { height: 0, head: 0, end: ops.len() - 1, repeat: false, result: signature.result });
     while pc < ops.len() {
         let op = &ops[pc];
+        if op.tag == 32 {
+            let skip = crate::fast::apply(vm, ops, pc, &mut locals, &mut stack)?;
+            if skip > 0 {
+                pc += skip;
+                continue;
+            }
+        }
         let at = op.at;
         if vm.fuel == 0 { return Err(fail(Reason::Fuel, at)); }
         vm.fuel -= 1;
@@ -168,9 +175,10 @@ fn invoke(
 
 pub fn run(bytes: &[u8], only_validate: bool) -> Result<String, Error> {
     let m = decode(bytes)?;
-    let program = compile(&m)?;
+    let mut program = compile(&m)?;
     crate::validate::check(&m, &program)?;
     if only_validate { return Ok(String::from("valid")); }
+    crate::fast::prepare(&mut program);
     for export in &m.exports {
         if export.name == "run" {
             let mut host = Imports::link(&m)?;

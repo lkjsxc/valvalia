@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 11
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -72,3 +72,14 @@ runs with imports append `host calls bytes`. Linking checks every import.
 The callback record implements Host with an associated ledger and owns a
 boxed closure capturing the multiplier. The compiler currently refuses
 `dyn Host<State = Ledger>`, so only the closure is erased.
+
+At stage 11 the driver also runs bench.vva with an extra `--grant clock`.
+The median of three wall-clock samples includes loading, validation,
+preparation, instantiation, execution and result formatting. It excludes
+compilation, frame transport and printing. Rust uses rustc -O. Each sample
+runs the sieve below 32, factorial of 12 or a 64-byte copy. To repeat only
+those timings after a check, run
+`nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/speed.py native`.
+After validation, straight-line local operations can share a dispatch.
+Their original instruction indices remain available for control transfers,
+fuel boundaries and bounds faults.

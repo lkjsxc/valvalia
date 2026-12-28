@@ -1,0 +1,110 @@
+// Annotate only the first operation of a straight-line sequence. All
+// original PCs and instructions stay in place for branches and diagnostics.
+// No match crosses a label, a side effect or a possible arithmetic trap.
+use crate::instructions::Op;
+use crate::instance::Instance;
+use crate::reader::Error;
+use crate::memory;
+
+#[derive(Copy, Clone)]
+pub enum Plan {
+    Single,
+    Pair,
+    Assign,
+    Tee,
+    CopyByte,
+    StoreByte,
+    LoadByte,
+}
+
+fn source(op: &Op) -> bool {
+    op.tag == 32 || op.tag == 65
+}
+
+fn pure_binary(tag: u8) -> bool {
+    match tag {
+        70..=79 | 106..=108 | 113..=115 => true,
+        _ => false,
+    }
+}
+
+fn choose(ops: &[Op], i: usize) -> Plan {
+    if ops[i].tag != 32 || i + 1 >= ops.len() { return Plan::Single; }
+    if ops[i + 1].tag == 45 { return Plan::LoadByte; }
+    if i + 2 >= ops.len() || !source(&ops[i + 1]) { return Plan::Single; }
+    let third = ops[i + 2].tag;
+    if third == 58 { return Plan::StoreByte; }
+    if third == 45 && i + 3 < ops.len() && ops[i + 3].tag == 58 {
+        return Plan::CopyByte;
+    }
+    if !pure_binary(third) { return Plan::Single; }
+    if i + 3 < ops.len() {
+        match ops[i + 3].tag {
+            33 => return Plan::Assign,
+            34 => return Plan::Tee,
+            _ => {}
+        }
+    }
+    Plan::Pair
+}
+
+pub fn prepare(program: &mut Vec<Vec<Op>>) {
+    for ops in program {
+        for i in 0..ops.len() {
+            let plan = choose(ops, i);
+            ops[i].plan = plan;
+        }
+    }
+}
+
+fn operand(op: &Op, locals: &[u64]) -> u64 {
+    if op.tag == 32 { return locals[op.arg as usize]; }
+    op.arg
+}
+
+pub fn apply(
+    vm: &mut Instance,
+    ops: &[Op],
+    pc: usize,
+    locals: &mut Vec<u64>,
+    stack: &mut Vec<u64>,
+) -> Result<usize, Error> {
+    let plan = ops[pc].plan;
+    let count = match plan {
+        Plan::Single => return Ok(0),
+        Plan::LoadByte => 2usize,
+        Plan::Pair | Plan::StoreByte => 3,
+        _ => 4,
+    };
+    // If a run would cross the fuel limit, dispatch singly to retain the
+    // precise first trap and any side effects before it.
+    if vm.fuel < count { return Ok(0); }
+    vm.fuel -= count;
+    let x = locals[ops[pc].arg as usize];
+    let y = operand(&ops[pc + 1], locals);
+    match plan {
+        Plan::LoadByte => {
+            stack.push(memory::load(&vm.memory, &ops[pc + 1], x)?);
+        }
+        Plan::StoreByte => {
+            memory::store(&mut vm.memory, &ops[pc + 2], x, y)?;
+        }
+        Plan::CopyByte => {
+            let byte = memory::load(&vm.memory, &ops[pc + 2], y)?;
+            memory::store(&mut vm.memory, &ops[pc + 3], x, byte)?;
+        }
+        _ => {
+            let op = &ops[pc + 2];
+            let z = crate::integer::eval(op.tag, x, y, op.at)?;
+            match plan {
+                Plan::Assign => locals[ops[pc + 3].arg as usize] = z,
+                Plan::Tee => {
+                    locals[ops[pc + 3].arg as usize] = z;
+                    stack.push(z);
+                }
+                _ => stack.push(z),
+            }
+        }
+    }
+    Ok(count)
+}

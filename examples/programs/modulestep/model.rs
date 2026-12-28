@@ -53,6 +53,16 @@ fn main() {
     let mut bytes = Vec::new();
     io::stdin().read_to_end(&mut bytes).unwrap();
     let mut r = Input { data: &bytes, offset: 0 };
+    if std::env::args().nth(1).as_deref()==Some("--bench") {
+        while !r.data.is_empty() {
+            let len=r.size().unwrap();
+            let source=r.take(len).unwrap();
+            let start=std::time::Instant::now();
+            let line=execute(source).unwrap();
+            println!("{} {line}",start.elapsed().as_nanos());
+        }
+        return;
+    }
     while !r.data.is_empty() {
         let tag = r.byte().unwrap();
         let len = r.size().unwrap();

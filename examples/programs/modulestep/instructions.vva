@@ -2,6 +2,7 @@ use crate::module::{Module, Ty, value};
 use crate::reader::{Error, Reader, Reason, fail};
 
 pub struct Op {
+    pub plan: crate::fast::Plan,
     pub tag: u8,
     pub at: usize,
     pub align: usize,
@@ -61,7 +62,7 @@ impl<'a> Stream<'a> {
             11 | 26 | 69..=90 | 103..=138 | 167 | 172 | 173 => 0u64,
             _ => return Err(fail(Reason::Opcode, at)),
         };
-        Ok(Op { align, tag, at, arg, result, labels, end: 0, alternate: 0 })
+        Ok(Op { plan: crate::fast::Plan::Single, align, tag, at, arg, result, labels, end: 0, alternate: 0 })
     }
 }
 

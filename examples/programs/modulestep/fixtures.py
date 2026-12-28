@@ -72,6 +72,14 @@ def cases(stage):
     for i, data in enumerate(hosts()):
         yield f"host/{i}", 6, data, None
 
+    if stage < 11:
+        return
+    for name, data, _ in benchmarks():
+        yield name, 6, data, None
+
+    for i, data in enumerate(fused_cases()):
+        yield f"fused/{i}", 6, data, None
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -295,3 +303,44 @@ def hosts():
     yield wasm([code(hx('41 00 41 03 10 00 41 00 41 09 3a 00 00 41 00 41 03 10 01 6a 0b'))],
                [sig(), sig('ii')], [0], [(b'env', b'sum', 1), (b'env', b'weighted', 1)],
                memory(segments=[(0, b'abc')]))
+
+
+def benchmarks():
+    # Count primes in [2, 32). On each unmarked i, strike i*i, i*i+i, ...
+    sieve = hx('''
+        41 02 21 00
+        02 40 03 40
+          20 00 41 20 4f 0d 01
+          20 00 2d 00 00 45 04 40
+            20 02 41 01 6a 21 02
+            20 00 20 00 6c 21 01
+            02 40 03 40
+              20 01 41 20 4f 0d 01
+              20 01 41 01 3a 00 00
+              20 01 20 00 6a 21 01
+              0c 00
+            0b 0b
+          0b
+          20 00 41 01 6a 21 00
+          0c 00
+        0b 0b 20 02
+    ''')
+    # Copy 64 bytes from [64,128) into [0,64) and return the last byte.
+    copy = hx('''
+        03 40
+          20 00 20 00 2d 00 40 3a 00 00
+          20 00 41 01 6a 22 00 41 c0 00 49 0d 00
+        0b 41 3f 2d 00 00
+    ''')
+    return [('sieve', simple(sieve, locals_='iii', extra=memory()), 11),
+            ('recursive', recursive(12), 479001600),
+            ('copy', simple(copy, locals_='i', extra=memory(segments=[(64, bytes(range(64)))])), 63)]
+
+
+def fused_cases():
+    for addr, delta in [(-1, 0), (0, 65536), (65535, 0)]:
+        # The first bad address can belong to either load or store.
+        yield simple(const(addr) + hx('21 00 20 00 41 00 2d 00') + leb(delta)
+                     + hx('3a 00 00 41 01'), locals_='i', extra=memory())
+    yield simple(hx('20 00 41 03 6a 22 00 20 00 41 01 6b 6c'), locals_='i')
+    yield simple(hx('20 00 41 03 3a 00 00 20 00 2d 00 00'), locals_='i', extra=memory())
