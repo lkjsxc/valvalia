@@ -21,6 +21,11 @@ IMAGE = "tree.img"
 BLOCK = 256
 HOLE = 65535
 COMPILER = os.environ["VALVALIA_COMPILER"]
+SCALE = int(os.environ.get("VALVALIA_TREEIMAGE_TIMEOUT_SCALE", "1"))
+if SCALE < 1:
+    raise ValueError("VALVALIA_TREEIMAGE_TIMEOUT_SCALE must be a positive integer")
+COMMAND_SECONDS = 90 * SCALE
+WRITER_SECONDS = 120 * SCALE
 
 
 def digest(data):
@@ -41,7 +46,7 @@ def checked_ir(source):
     if not ir.exists():
         with tempfile.TemporaryDirectory(dir=TARGET) as work:
             tmp = Path(work) / "app.vvair"
-            subprocess.run([COMPILER, "ir", source, "-o", tmp], check=True, timeout=90)
+            subprocess.run([COMPILER, "ir", source, "-o", tmp], check=True, timeout=COMMAND_SECONDS)
             tmp.replace(ir)
     return ir
 
@@ -264,7 +269,7 @@ class Suite:
                 executable = self.work / (self.ir.stem + str(self.width) + ".elf")
                 subprocess.run([COMPILER, "build", self.ir, "-o", executable,
                                 "--grant", "source=env:TREE_SOURCE", "--grant", "dest=env:TREE_DEST",
-                                "--grant", "input", "--grant", "out", "--grant", f"workers={self.width}"], check=True, timeout=90)
+                                "--grant", "input", "--grant", "out", "--grant", f"workers={self.width}"], check=True, timeout=COMMAND_SECONDS)
                 self.executables[key] = executable
             argv = [self.executables[key]]
         else:
@@ -279,7 +284,7 @@ class Suite:
         argv = self.command(src, dest)
         result = subprocess.run(
             argv, env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
-            input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=90)
+            input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=COMMAND_SECONDS)
         assert before == {p: p.read_bytes() for p in src.rglob("*") if p.is_file()}
         if publish:
             assert list(dest.iterdir()) == [dest / IMAGE], (command[:90], result.stdout[:120])
@@ -309,11 +314,18 @@ class Suite:
         self.invoke(src, request, answer)
         self.results += len(queries) - 1
 
-    def stage1(self):
+    def stage1(self, sample=False):
         tree = {"a": b"", "dir": None, "dir/b": bytes(range(255)),
                 "dir/c": bytes(range(256)), "dir/empty": None,
                 "z": bytes(range(256)) + b"\xff"}
         src, model = self.pack(tree)
+        if sample:
+            observed = {"1.pack"}
+            self.batch(src, [("get z 255 2", b"\xff\xff")])
+            observed.add("1.get-z-255-2")
+            self.invoke(src, "get z 256 2", b"error range 256 0\n")
+            observed.add("1.range-256")
+            return observed
         listing = b"f a 1 0 1\nd dir\nf dir/b 2 255 1\nf dir/c 3 256 1\nd dir/empty\nf z 4 257 1\n"
         queries = [("check", b"ok 1\n"), ("list", listing)]
         queries.extend((f"get {name}", data) for name, data in tree.items() if data is not None)
@@ -395,12 +407,12 @@ class Suite:
     def brand(self):
         src = HERE / "fixtures/brand.vva"
         subprocess.run([COMPILER, "run", checked_ir(src), "--engine", self.engine],
-                       check=True, timeout=90)
+                       check=True, timeout=COMMAND_SECONDS)
         self.results += 1
         wrong = self.work / "foreign.vva"
         wrong.write_text(src.read_text().replace(
             "finish(&mut packet, length)", "finish(&mut other, length)"))
-        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=90)
+        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=COMMAND_SECONDS)
         report = result.stderr + result.stdout
         assert result.returncode != 0 and b":11:5: E_BRAND foreign arena handle" in report, report
         print(self.engine, report.splitlines()[0].decode(), flush=True)
@@ -580,7 +592,7 @@ class Suite:
         assert generic.read_bytes() != local.read_bytes()
         for case in (generic, local):
             subprocess.run([COMPILER, "run", checked_ir(case), "--engine", self.engine],
-                           check=True, timeout=90)
+                           check=True, timeout=COMMAND_SECONDS)
             self.results += 1
         payload = b"A" * 65280 + b"Z" * 256
         base, initial = self.pack({"a": payload}, 2)
@@ -793,7 +805,7 @@ fn pause(dest: &mut Directory, name: &str) {
             try:
                 p.stdin.write((op + "\n").encode())
                 p.stdin.close()
-                deadline = time.monotonic() + 120
+                deadline = time.monotonic() + WRITER_SECONDS
                 while not marker.exists():
                     assert time.monotonic() < deadline, ("missing boundary", index)
                     if p.poll() is not None:
@@ -813,11 +825,11 @@ fn pause(dest: &mut Directory, name: &str) {
         source = HERE / "fixtures/decision.vva"
         assert checked_ir(source) != checked_ir(HERE / "fixtures/borrow.vva")
         subprocess.run([COMPILER, "run", checked_ir(source), "--engine", self.engine],
-                       check=True, timeout=90)
+                       check=True, timeout=COMMAND_SECONDS)
         self.results += 1
         wrong = self.work / "abandon.vva"
         wrong.write_text(source.read_text().replace("        p.cancel();", "        // abandoned"))
-        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=90)
+        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=COMMAND_SECONDS)
         report = result.stderr + result.stdout
         assert result.returncode and b":10:9: E_OBLIGATION cannot drop p" in report, report
         print(self.engine, report.splitlines()[0].decode(), flush=True)
@@ -837,7 +849,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
         def update(folder, request, expected):
             with self.writer(src, folder) as p:
-                actual, _ = p.communicate((request + "\n").encode(), timeout=120)
+                actual, _ = p.communicate((request + "\n").encode(), timeout=WRITER_SECONDS)
                 assert p.returncode == 0 and actual == expected, actual
                 self.results += 1
 
@@ -890,7 +902,7 @@ fn pause(dest: &mut Directory, name: &str) {
                 proc.stdin.write(f"update 1\nwrite a 0 {byte}\n".encode())
                 proc.stdin.close()
             for proc in (a, b):
-                assert proc.wait(timeout=120) == 0
+                assert proc.wait(timeout=WRITER_SECONDS) == 0
             replies = [a.stdout.read(), b.stdout.read()]
             assert sorted(replies) == [b"error stale 2 0\n", b"ok 2\n"]
         winner = replies.index(b"ok 2\n")
@@ -953,6 +965,22 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 9
 
 
+    def revision_inputs(self):
+        original = b"abcde" + bytes(range(256))
+        changed = b"aXYde" + original[5:]
+        archives = {}
+        model = Model({}, 2)
+        model.generation, model.next_id = 4, 4
+        for i, label in enumerate(["rev0", "rev1", "rev2", "live"]):
+            text = original if i in (0, 3) else changed
+            path = "d/x" if i < 2 else "d/y"
+            inode = 2 if i < 2 else 3
+            archive = b"tree 2\na 261\n" + text + f"{path} 5\nother".encode()
+            archives[label] = archive
+            model.roots[label] = Root(i+1, {"a": 1, "d": 0, path: inode}, {1: text, inode: b"other"},
+                                      {1: [0 if i in (0, 3) else 3, 1], inode: [2 if i < 2 else 4]})
+        return model, archives
+
     def stage10(self):
         import io
         import tarfile
@@ -970,13 +998,12 @@ fn pause(dest: &mut Directory, name: &str) {
             result = subprocess.run(
                 [COMPILER, "run", program, "--engine", self.engine, "--grant", f"source={source}",
                  "--grant", f"store={store}", "--grant", "input", "--grant", "out"],
-                input=request, capture_output=True, check=True, timeout=120)
+                input=request, capture_output=True, check=True, timeout=WRITER_SECONDS)
             assert result.stdout == expected, (request[:80], result.stdout[:80])
             self.results += 1
             return result.stdout
 
         original = b"abcde" + bytes(range(256))
-        changed = b"aXYde" + original[5:]
         (source / "a").write_bytes(original)
         (source / "d").mkdir()
         (source / "d/x").write_bytes(b"other")
@@ -984,19 +1011,10 @@ fn pause(dest: &mut Directory, name: &str) {
         call(b"commit main 0 fix\nsplice a 1 2 2\nbcXY", b"written 1\n")
         call(b"commit main 1 move\nrename d/x d/y 5\nother", b"written 2\n")
         call(b"revert main 2 undo 1\n", b"written 3\n")
-        archives = {}
-        model = Model({}, 2)
-        model.generation, model.next_id = 4, 4
-        for i, label in enumerate(["rev0", "rev1", "rev2", "live"]):
-            text = original if i in (0, 3) else changed
-            path = "d/x" if i < 2 else "d/y"
-            inode = 2 if i < 2 else 3
-            archive = b"tree 2\na 261\n" + text + f"{path} 5\nother".encode()
+        model, archives = self.revision_inputs()
+        for i, archive in enumerate(archives.values()):
             data = call(f"export {i}\n".encode(), archive)
-            archives[label] = data
             (exports / f"rev{i}").write_bytes(data)
-            model.roots[label] = Root(i+1, {"a": 1, "d": 0, path: inode}, {1: text, inode: b"other"},
-                                      {1: [0 if i in (0, 3) else 3, 1], inode: [2 if i < 2 else 4]})
         folder = self.invoke(exports, "history 4", b"ok 4\n", True)
         self.verify_roots(folder, model)
         smaller, _ = self.compact(folder, model, 8, ["rev0", "rev1", "rev2"])
@@ -1046,7 +1064,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
         def do(op, expected):
             with self.writer(src, store) as p:
-                answer, _ = p.communicate((op + "\n").encode(), timeout=120)
+                answer, _ = p.communicate((op + "\n").encode(), timeout=WRITER_SECONDS)
                 assert p.returncode == 0 and answer == expected, answer
                 self.results += 1
 
@@ -1087,7 +1105,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
     def request(self, src, dest, op, expected):
         with self.writer(src, dest) as p:
-            reply, _ = p.communicate((op + "\n").encode(), timeout=120)
+            reply, _ = p.communicate((op + "\n").encode(), timeout=WRITER_SECONDS)
             assert p.returncode == 0 and reply == expected, (op, reply[:100], expected)
             self.results += 1
 
@@ -1108,7 +1126,7 @@ fn pause(dest: &mut Directory, name: &str) {
                 transport.seek(0)
                 result = subprocess.run(self.command(src, dest), stdin=transport,
                                         env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
-                                        capture_output=True, check=True, timeout=90)
+                                        capture_output=True, check=True, timeout=COMMAND_SECONDS)
                 assert result.stdout == reply, (result.stdout, result.stderr)
             if reply.startswith(b"error"):
                 assert not list(dest.iterdir())
@@ -1138,10 +1156,10 @@ fn pause(dest: &mut Directory, name: &str) {
     def stage14(self):
         source = HERE / "fixtures/settle.vva"
         subprocess.run([COMPILER, "run", checked_ir(source), "--engine", self.engine],
-                       check=True, timeout=90)
+                       check=True, timeout=COMMAND_SECONDS)
         bad = self.folder() / "unsettled.vva"
         bad.write_text(source.read_text().replace("        p.cancel();", "        // abandoned"))
-        trial = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=90)
+        trial = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=COMMAND_SECONDS)
         diagnostic = trial.stdout + trial.stderr
         assert trial.returncode and b":10:9: E_OBLIGATION cannot drop p" in diagnostic, diagnostic
         print(self.engine, diagnostic.splitlines()[0].decode(), flush=True)
@@ -1202,7 +1220,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
     def stage15(self):
         subprocess.run([COMPILER, "run", checked_ir(HERE / "fixtures/family.vva"),
-                        "--engine", self.engine], check=True, timeout=90)
+                        "--engine", self.engine], check=True, timeout=COMMAND_SECONDS)
         self.results += 1
         src, base = self.pack({"a": b"abc"})
         src, base = self.compact(src, base, 8, [])
@@ -1278,13 +1296,13 @@ fn pause(dest: &mut Directory, name: &str) {
                 self.ir = original
                 reader.stdin.write(b"at discard get a\n")
                 reader.stdin.close()
-                deadline = time.monotonic() + 120
+                deadline = time.monotonic() + WRITER_SECONDS
                 while not (gate / "reached").exists():
                     assert time.monotonic() < deadline and reader.poll() is None
                     time.sleep(.02)
                 self.request(begin, src, "update 4 retain 8 0 pin", b"ok 5\n")
                 fcntl.flock(handle, fcntl.LOCK_UN)
-                assert reader.wait(timeout=120) == 0 and reader.stdout.read() == b"B"
+                assert reader.wait(timeout=WRITER_SECONDS) == 0 and reader.stdout.read() == b"B"
                 self.results += 1
         assert (src / IMAGE).read_bytes() == (reference / IMAGE).read_bytes()
         self.verify_roots(src, selected)
@@ -1353,7 +1371,7 @@ fn pause(dest: &mut Directory, name: &str) {
                 p.stdin.write(f"guarded 2\n{edit}\n".encode())
                 p.stdin.close()
             for p in (first, second):
-                assert p.wait(timeout=120) == 0
+                assert p.wait(timeout=WRITER_SECONDS) == 0
             replies = [first.stdout.read(), second.stdout.read()]
         assert sorted(replies) == [b"error refresh 3 0\n", b"ok 3\n"]
         self.results += 2
@@ -1494,10 +1512,18 @@ fn pause(dest: &mut Directory, name: &str) {
 
 
     def stage23(self):
-        # Reuse this very run's four real exports, never regenerated bytes.
-        all_roots, model, archives, exports = self.peer_history
+        if hasattr(self, "peer_history"):
+            all_roots, model, archives, exports = self.peer_history
+        else:
+            # The cumulative check also compares these inputs with real exports.
+            model, archives = self.revision_inputs()
+            exports = self.folder()
         for i, label in enumerate(("rev0", "rev1", "rev2", "live")):
             (exports / f"rev{i}").write_bytes(archives[label])
+        if not hasattr(self, "peer_history"):
+            all_roots = self.folder()
+            assert self.invoke(exports, "history 4", None, True, all_roots) == b"ok 4\n"
+            Wire((all_roots / IMAGE).read_bytes(), model)
         early = self.invoke(exports, "history 3", b"ok 3\n", True)
         prior = deepcopy(model)
         prior.generation = 3
@@ -1610,26 +1636,526 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 26
 
 
+    def stage27(self):
+        full = inventory(range(1, LAST + 1))
+        assert len(inventory(range(1, 27))) == 791
+        assert full == set().union(*(selection(n) for n in range(1, LAST + 1)))
+        self.results += 1
+        for n in range(1, LAST + 1):
+            assert selection(n) == inventory([n]) | set(SAMPLE.values())
+        self.results += 1
+        try:
+            account(full, full - {"1.range-256"})
+        except AssertionError as error:
+            assert error.args == ({"1.range-256"}, set())
+        else:
+            raise AssertionError("omission passed")
+        self.results += 1
+        self.completed = 27
+
+
+    def stage28(self):
+        src, model = self.pack({"a": b"abc"})
+        store, base = self.compact(src, model, 8, [])
+        target, final = self.edit(store, base, "write a 1 41")
+        parent = (store / IMAGE).read_bytes()
+        result = (target / IMAGE).read_bytes()
+        wire = Wire(result, final)
+        end = 16 + len(parent)
+        stream = (struct.pack("<4sIII", b"RUN1", len(parent), wire.base, 1) +
+                  parent + result[:wire.base] + struct.pack("<II", 0, 1) +
+                  result[wire.base:wire.base + BLOCK])
+        incoming = store / "incoming.runs"
+        saved = store / "received.runs"
+        incoming.write_bytes(stream[:16] + b"!" + stream[17:])
+        self.request(src, store, "receive 256", b"error delta-base 4 0\n")
+        assert not saved.exists() or saved.stat().st_size == 0
+        incoming.write_bytes(stream)
+        original = self.ir
+        self.ir = self.pause_ir("receive", ['io(output.sync(), "receive-sync")'])
+        try:
+            # Kill after appending each RUN1 section. A new opener seeks
+            # directly to the saved length. No cumulative rewrite.
+            at = 0
+            inode = None
+            for stop in (16, end, end + wire.base, end + wire.base + 8, len(stream)):
+                while stop - at > BLOCK:
+                    at += BLOCK
+                    self.request(src, store, "receive 256", f"partial {at} {len(stream)}\n".encode())
+                self.interrupt(src, store, f"receive {stop-at}", 0)
+                at = stop
+                inode = inode or saved.stat().st_ino
+                assert saved.stat().st_ino == inode and saved.read_bytes() == stream[:at]
+                assert (store / IMAGE).read_bytes() == parent
+        finally:
+            self.ir = original
+        self.request(src, store, "receive 1", b"ok 3\n")
+        assert not saved.exists() and (store / IMAGE).read_bytes() == result
+        self.verify_roots(store, final)
+        self.completed = 28
+
+
+    def stage29(self):
+        # Eight shared pages and eight private pages fill the parent.
+        body = b"".join(bytes([i+1]) * BLOCK for i in range(8))
+        src, base = self.pack({"a": b"x" * 2048})
+        src, base = self.edit(src, base, "snapshot retire", "write a 0 " + body.hex(), "snapshot pin")
+        sibling, model = self.compact(src, base, 16, ["pin", "retire"])
+        assert len(model.owners()) == 16 and model.owners()[15] == 2
+        store = self.folder()
+        clean = (sibling / IMAGE).read_bytes()
+        (store / IMAGE).write_bytes(clean)
+        self.request(src, store, "shrink 1 8 pin", b"partial 1 8\n")
+        prefix = (store / "transfer.pos").read_bytes()
+        original = self.ir
+        self.ir = self.pause_ir("transfer", ["io(dest.rename(NEXT, CURSOR)"])
+        try:
+            self.interrupt(src, store, "shrink 7 8 pin", 0)
+        finally:
+            self.ir = original
+        assert (store / "transfer.pos").read_bytes() == prefix
+        wire = Wire(clean, model)
+        damaged = self.damage(wire, wire.base + 16 * BLOCK - 1, b"!", False)
+        # Replace the pathname, leaving the reader on a clean inode.
+        with (store / IMAGE).open("rb") as reader:
+            (damaged / IMAGE).replace(store / IMAGE)
+            before = (store / IMAGE).read_bytes()
+            self.request(store, store, "mend 3 15", b"error payload 28 0\n")
+            assert (store / IMAGE).read_bytes() == before
+            self.request(sibling, store, "mend 3 15", b"ok 4\n")
+            model.edit([])
+            self.request(src, store, "shrink 7 8 pin", b"error transfer-prefix 0 0\n")
+            self.verify_roots(store, model)
+            self.request(src, store, "fetch reset", b"reset\n")
+            target, final = self.compact(store, model, 8, ["pin"])
+            self.request(src, store, "shrink 8 8 pin", b"ok 5\n")
+            assert reader.read() == clean
+        assert (store / IMAGE).read_bytes() == (target / IMAGE).read_bytes()
+        self.verify_roots(store, final)
+        self.invoke(store, "available 1", b"error space 8 0\n")
+        self.completed = 29
+
+
+    def stage30(self):
+        src, model = self.pack({"a": b"header"})
+        src, model = self.edit(src, model, "truncate a 515", "write a 514 58")
+        (src / "reference").write_bytes(model.live.data[1])
+        self.invoke(src, "dense live a", b"equal 515 1\n")
+        self.invoke(src, "compare live live a 255 260",
+                    b"255 1 data data same\n256 256 hole hole same\n512 3 data data same\n")
+        (src / "reference").write_bytes(model.live.data[1][:-1] + b"Y")
+        self.invoke(src, "dense live a", b"error dense-page 2 0\n")
+        self.invoke(src, "get a 511 4", b"\0\0\0X")
+        self.completed = 30
+
+
+    def stage31(self):
+        import io
+        import tarfile
+        pin = "781f769b7be5292659579e4d8503ee23f031be58"
+        peer = self.folder()
+        raw = subprocess.check_output(["git", "archive", pin, "examples/programs/patchstack",
+                                       "LICENSE", "NOTICE"], timeout=30)
+        with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+            archive.extractall(peer, filter="data")
+        root = peer / "examples/programs/patchstack"
+        shutil.copyfile(HERE / "fixtures/peer.vva", root / "peer.vva")
+        library = HERE / "references.vva"
+        shutil.copyfile(library, root / library.name)
+        assert (root / library.name).read_bytes() == library.read_bytes()
+        peer_run = subprocess.run([COMPILER, "run", checked_ir(root / "peer.vva"),
+                                   "--engine", self.engine, "--grant", "out"],
+                                  check=True, capture_output=True, timeout=WRITER_SECONDS)
+        assert peer_run.stdout == b"2 1 0\n1 0 0\n0 0 0\n", peer_run.stdout
+        self.results += 1
+
+        src, model = self.pack({"a": b"shared", "b": b"private"})
+        src, model = self.edit(src, model, "snapshot first", "unlink b", "snapshot second",
+                               "unlink a")
+        # The ordinary allocator and the retirement forecast must agree.
+        original = self.ir
+        wrong = self.mutant("references", "self.counts[i] -= 1;", "self.counts[i] = 0;")
+        for label in ("first", "second"):
+            after = deepcopy(model)
+            after.edit(["drop " + label])
+            free = sorted(set(model.owners()) - set(after.owners()))
+            expected = b"".join(struct.pack("<H", n) for n in free)
+            for version in (original, wrong):
+                self.ir = version
+                try:
+                    self.invoke(src, f"release {label}", expected)
+                except AssertionError as error:
+                    assert label == "first" and version == wrong
+                    assert error.args[0] == ("release first", b"\0\0\1\0", b"\1\0")
+                    print(self.engine, "first removal freed shared slot 0", flush=True)
+                    self.results += 1
+                else:
+                    assert version == original or label == "second"
+                finally:
+                    self.ir = original
+            src, model = self.edit(src, model, "drop " + label)
+            Wire((src / IMAGE).read_bytes(), model)
+            self.invoke(src, "available 1", struct.pack("<H", model.free()))
+            if label == "first":
+                self.invoke(src, "at second get a", b"shared")
+        self.completed = 31
+
+
+    def stage32(self):
+        src, model = self.pack({"a": b"A"})
+        for label in ("early", "middle", "recent"):
+            src, model = self.edit(src, model, f"snapshot {label}", "write a 0 42")
+        src, model = self.edit(src, model, "write a 0 43")
+        for remove in (None, "middle", "early", "recent"):
+            if remove:
+                src, model = self.edit(src, model, "drop " + remove)
+            answer = bytearray()
+            for pin, age in ((2, 1), (3, 0)):
+                for label, root in model.roots.items():
+                    if root.generation == pin or model.generation - root.generation <= age:
+                        answer += f"{pin} {label} {root.generation}\n".encode()
+            self.invoke(src, "policies 2 1 3 0", bytes(answer))
+            self.verify_roots(src, model)
+        self.completed = 32
+
+
+    def stage33(self):
+        src, model = self.pack({"a": b"abcdef"})
+        src, model = self.edit(src, model, "truncate a 517", "snapshot old",
+                               "write a 515 7879")
+        for label in ("old", "live"):
+            root = model.roots[label]
+            expected = bytearray()
+            for i, slot in enumerate(root.pages[1]):
+                data = root.data[1][i*BLOCK:(i+1)*BLOCK]
+                expected += struct.pack("<HH", slot, len(data)) + data
+            self.invoke(src, f"copy {label} a 1", bytes(expected))
+            self.invoke(src, f"copy {label} a 2", bytes(expected))
+        self.invoke(src, "copy live a 0", b"error chunk 0 0\n")
+        self.verify_roots(src, model)
+        self.completed = 33
+
+
+    def stage34(self):
+        src, model = self.pack({"a": b"a" * 2048})
+        src, model = self.edit(src, model, "snapshot pin")
+        for capacity in (8, 16):
+            witness, before = self.compact(src, model, capacity, ["pin"])
+            wire = Wire((witness / IMAGE).read_bytes(), before)
+            store = self.damage(wire, wire.base + 7 * BLOCK, b"!", False)
+            selector = store / IMAGE
+            original = selector.read_bytes()
+            inode = selector.stat().st_ino
+            self.request(witness, store, "rescue 2 7", b"error witness-generation 3 0\n")
+            if capacity == 8:
+                self.request(witness, store, "rescue 3 7", b"error no-spare 8 0\n")
+            assert selector.stat().st_ino == inode and selector.read_bytes() == original
+            if capacity == 16:
+                self.request(witness, store, "rescue 3 7", b"ok 4\n")
+                before.edit([])
+                for root in before.roots.values():
+                    root.pages[1][7] = 8
+                self.verify_roots(store, before)
+        self.completed = 34
+
+
+    def stage35(self):
+        import time
+        src, model = self.pack({"a": bytes(range(256)) * 3}, 3)
+        src, model = self.edit(src, model, "snapshot old", "write a 300 aa",
+                               "snapshot later", "truncate a 512")
+        wire = Wire((src / IMAGE).read_bytes(), model)
+        (src / "mirror").write_bytes(wire.raw)
+        counts = model.owners()
+        entry = HERE / "parallel.vva"
+        program = checked_ir(entry)
+        overlap = self.folder()
+        for module in HERE.glob("*.vva"):
+            shutil.copyfile(module, overlap / module.name)
+        bad = overlap / entry.name
+        change = "scan(table, pool, witness, 1, right)"
+        assert bad.read_text().count(change) == 1
+        bad.write_text(bad.read_text().replace(change, change.replace("right", "left")))
+        reject = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=COMMAND_SECONDS)
+        diagnostic = reject.stdout + reject.stderr
+        print(self.engine, diagnostic[:450], flush=True)
+        line = bad.read_text().split("scan(table, pool, witness, 1, left)")[0].count("\n") + 1
+        assert reject.returncode and f"parallel.vva:{line}:39: E_BORROW".encode() in diagnostic
+        assert b"left.* conflicts with exclusive borrow" in diagnostic
+        assert f"created at {line-1}:39".encode() in diagnostic
+        self.results += 1
+        for width in (1, 2):
+            grants = ["--grant", "out", "--grant", f"source={src}", "--grant", f"threads={width}"]
+            if self.engine == "native":
+                binary = self.work / f"scan-{width}"
+                subprocess.run([COMPILER, "build", program, "-o", binary, *grants],
+                               check=True, timeout=COMMAND_SECONDS)
+                command = [binary]
+            else:
+                command = [COMPILER, "run", program, "--engine", "interpreter", *grants]
+            peak = 1
+            for damage in ([], [2, 1, 378]):
+                data = bytearray(wire.raw)
+                for slot in damage:
+                    data[wire.base + slot * BLOCK + 10] ^= 1
+                (src / IMAGE).write_bytes(data)
+                first = min(damage, default=model.capacity)
+                rows = "".join(f"{i} {counts[i]}\n" for i in range(model.capacity))
+                expected = f"first {first}\n".encode() + rows.encode()
+                with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
+                    try:
+                        if self.engine == "native":
+                            deadline = time.monotonic() + COMMAND_SECONDS
+                            tasks = Path(f"/proc/{child.pid}/task")
+                            while child.poll() is None:
+                                assert time.monotonic() < deadline
+                                try:
+                                    peak = max(peak, len(os.listdir(tasks)))
+                                except FileNotFoundError:
+                                    break
+                        answer, _ = child.communicate(timeout=COMMAND_SECONDS)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.wait(timeout=10)
+                    assert child.returncode == 0 and answer == expected, answer[:100]
+                self.results += 1
+            if self.engine == "native":
+                print(f"threads={width} peak={peak}", flush=True)
+                assert peak == width
+        self.completed = 35
+
+
+    def stage36(self):
+        src, model = self.pack({"a": b"pin"})
+        witness, model = self.edit(src, model, "snapshot fixed")
+        changed, later = self.edit(witness, model, "drop fixed")
+        changed_raw = (changed / IMAGE).read_bytes()
+        self.request(witness, changed, "rescue 2 0", b"error pins-changed 3 0\n")
+        assert (changed / IMAGE).read_bytes() == changed_raw
+        self.verify_roots(changed, later)
+        wire = Wire((witness / IMAGE).read_bytes(), model)
+        store = self.damage(wire, wire.base, b"?", False)
+        self.request(witness, store, "rescue 2 0", b"ok 3\n")
+        model.edit([])
+        for root in model.roots.values():
+            root.pages[1][0] = 1
+        self.verify_roots(store, model)
+        for mistake in ("plan.destination = slot;",
+                        "let forged = crate::rescue::Plan { destination: slot, pins: Vec::new() };"):
+            scratch = self.folder()
+            for path in HERE.glob("*.vva"):
+                shutil.copyfile(path, scratch / path.name)
+            publisher = scratch / "update.vva"
+            source = publisher.read_text()
+            marker = "        let current = decode::prefix(&bad)?;"
+            assert source.count(marker) == 1
+            line = source[:source.index(marker)].count("\n") + 1
+            publisher.write_text(source.replace(marker, "        " + mistake + "\n" + marker))
+            trial = subprocess.run([COMPILER, "check", scratch / "main.vva"],
+                                   capture_output=True, timeout=COMMAND_SECONDS)
+            report = trial.stdout + trial.stderr
+            print(self.engine, report[:350], flush=True)
+            assert trial.returncode and f"update.vva:{line}:".encode() in report
+            assert b"E_SEAL only the defining unit" in report and b"rescue::Plan" in report
+            self.results += 1
+        self.completed = 36
+
+
+    def stage37(self):
+        src, model = self.pack({"a": b"full" * 512})
+        src, model = self.edit(src, model, "snapshot saved")
+        src, model = self.compact(src, model, 8, ["saved"])
+        self.invoke(src, "available 0", b"")
+        self.invoke(src, "available 1", b"error space 8 0\n")
+        self.invoke(src, "available 9", b"error slot-count 9 0\n")
+        driver = (HERE / "fixtures/contract.vva").read_text()
+        module = (HERE / "capacity.vva").read_text()
+        for case in ("pass", "static", "dynamic", "double"):
+            scratch = self.folder()
+            entry = scratch / "contract.vva"
+            source = driver
+            body = module
+            if case == "static":
+                source = source.replace("free(8, 8", "free(9, 8")
+            if case == "dynamic":
+                source = source.replace("free(1, 8", "free(9, 8")
+            if case == "double":
+                body = body.replace("occupied += 1;", "occupied += count;")
+            entry.write_text(source)
+            (scratch / "capacity.vva").write_text(body)
+            command = ([COMPILER, "check", entry] if case == "static" else
+                       [COMPILER, "run", checked_ir(entry), "--engine", self.engine])
+            run = subprocess.run(command, capture_output=True, timeout=COMMAND_SECONDS)
+            report = run.stdout + run.stderr
+            print(self.engine, case, report[:450], flush=True)
+            if case == "pass":
+                assert run.returncode == 0 and not report
+            else:
+                assert run.returncode
+                if case == "static":
+                    assert b"contract.vva:5:16: E_CONTRACT cannot prove precondition" in report
+                    assert b"`capacity::free`: arg0 <= arg1" in report
+                    assert b"capacity.vva:3:1" in report
+                elif case == "dynamic":
+                    assert b"capacity.vva:3:" in report and b"R0009" in report
+                    assert b"precondition failed" in report
+                else:
+                    assert b"capacity.vva:4:" in report and b"R0010" in report
+                    assert b"postcondition failed" in report
+            self.results += 1
+        self.completed = 37
+
+
+    def stage38(self):
+        src, model = self.pack({"a": b"head"})
+        src, model = self.edit(src, model, "write a 512 41424344454647", "snapshot long",
+                               "truncate a 516", "snapshot short")
+        self.invoke(src, "reshape a 517 770 8 long short", b"error reshape 517 0\n")
+        dest = self.invoke(src, "reshape a 514 770 8 long short", b"ok 3\n", True)
+        model.edit(["truncate a 514", "truncate a 770"])
+        model.version, model.capacity = 2, 8
+        self.verify_roots(dest, model)
+        for label, length in (("long", 519), ("short", 516), ("live", 770)):
+            data = model.roots[label].data[1]
+            assert len(data) == length
+            self.invoke(dest, f"tree {label}", f"tree 1\na {length}\n".encode() + data)
+            self.invoke(dest, f"at {label} get a {length} 1",
+                        f"error range {length} 0\n".encode())
+        assert model.live.data[1][512:] == b"AB" + bytes(256)
+        self.completed = 38
+
+
+    def stage39(self):
+        model, archives = self.revision_inputs()
+        exports = self.folder()
+        for i, data in enumerate(archives.values()):
+            (exports / f"rev{i}").write_bytes(data)
+        prior = deepcopy(model)
+        prior.generation = 3
+        prior.roots["live"] = prior.roots.pop("rev2")
+        early = self.invoke(exports, "history 3", b"ok 3\n", True)
+        all_roots = self.invoke(exports, "history 4", b"ok 4\n", True)
+        store, before = self.compact(early, prior, 8, ["rev0", "rev1"])
+        # Omit rev1 and rev2. The repeated first object remains shared
+        # between rev0 and live while the renamed path moves down a slot.
+        target, final = self.compact(all_roots, model, 8, ["rev0"])
+        assert before.live.pages[3] == [4] and final.live.pages[3] == [3]
+        assert final.live.pages[1] == final.roots["rev0"].pages[1]
+        raw = (store / IMAGE).read_bytes()
+        output = (target / IMAGE).read_bytes()
+        (store / "next.img").write_bytes(output)
+        stream = self.invoke(store, "delta", None)
+        assert stream[:4] == b"RUN1"
+        (exports / "runs").write_bytes(stream)
+        self.request(exports, store, "fetch 37", f"partial 37 {len(stream)}\n".encode())
+        lock = (store / "tree.lock").stat().st_ino
+        original = self.ir
+        self.ir = self.pause_ir("update", ["io(dest.rename(NEXT, IMAGE)"])
+        try:
+            self.interrupt(exports, store, "fetch 65536", 0)
+        finally:
+            self.ir = original
+        assert (store / "tree.next").read_bytes() == output
+        assert (store / "transfer.pos").read_bytes() == stream
+        assert (store / IMAGE).read_bytes() == raw
+        self.verify_roots(store, before)
+        with (store / IMAGE).open("rb") as pinned:
+            self.request(exports, store, "fetch 65536", b"ok 5\n")
+            assert (store / "tree.lock").stat().st_ino == lock
+            assert (store / IMAGE).read_bytes() == output
+            self.verify_roots(store, final)
+            for label in ("rev0", "live"):
+                self.invoke(store, f"tree {label}", archives[label])
+            self.invoke(store, "release rev0", struct.pack("<H", 2))
+            self.request(exports, store, "update 5\ndrop rev0", b"ok 6\n")
+            final.edit(["drop rev0"])
+            self.verify_roots(store, final)
+            self.invoke(store, "available 1", struct.pack("<H", 2))
+            assert pinned.read() == raw
+        self.completed = 39
+
+
+    def stage40(self):
+        src, model = self.pack({"a": b"shared", "b": b"pair", "c": b"only"})
+        src, model = self.edit(src, model, "snapshot first", "unlink c", "snapshot second",
+                               "unlink b", "snapshot third")
+        self.invoke(src, "release first first", b"error duplicate-root 1 0\n")
+        self.invoke(src, "release first live", b"error live-root 0 0\n")
+        self.invoke(src, "release second absent", b"error unknown-root 0 0\n")
+        for labels in ("first second", "second first", "first third", "third second first"):
+            after = deepcopy(model)
+            after.edit(["drop " + label for label in labels.split()])
+            freed = sorted(set(model.owners()) - set(after.owners()))
+            expected = b"".join(struct.pack("<H", slot) for slot in freed)
+            self.invoke(src, "release " + labels, expected)
+        src, model = self.edit(src, model, "drop second", "drop first")
+        self.verify_roots(src, model)
+        self.completed = 40
+
+
+# Each legacy ID is its checkpoint and original result ordinal. A batch
+# contributes one result per query. Freeze the three cross-stage probes.
+COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13, 14, 39, 13)
+LAST = len(COUNTS) - 1
+SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
+
+
+def ids(stage, count):
+    return {SAMPLE[i] if stage == 1 and i in SAMPLE else f"{stage}.{i}"
+            for i in range(1, count + 1)}
+
+
+def inventory(stages):
+    return set().union(*(ids(n, COUNTS[n]) for n in stages))
+
+
+def selection(stage):
+    return inventory([stage]) | set(SAMPLE.values())
+
+
+def account(expected, observed):
+    if expected != observed:
+        raise AssertionError(expected - observed, observed - expected)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 27), required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for flag in ("--through", "--stage"):
+        mode.add_argument(flag, type=int, choices=range(1, LAST + 1))
     args = parser.parse_args()
+    stages = [args.stage] if args.stage else range(1, args.through + 1)
+    expected = selection(args.stage) if args.stage else inventory(stages)
+    observed = set()
+    scope = f"stage-{args.stage}" if args.stage else f"through-{args.through}"
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:
         suite = None
         try:
             suite = Suite(args.engine, Path(work))
-            for n in range(1, args.through + 1):
+            if args.stage and args.stage != 1:
+                observed.update(suite.stage1(sample=True))
+                account(set(SAMPLE.values()), observed)
+                assert suite.results == len(SAMPLE)
+            for n in stages:
+                before = suite.results
                 getattr(suite, f"stage{n}")()
-                print(args.engine, "through", n, suite.results, flush=True)
+                assert suite.completed == n
+                actual = ids(n, suite.results - before)
+                account(inventory([n]), actual)
+                observed.update(actual)
+                print(args.engine, "stage", n, "results", len(actual), flush=True)
+            account(expected, observed)
+            assert suite.results == len(observed)
         except Exception as exc:
-            completed = suite.completed if suite else 0
             results = suite.results if suite else 0
-            print(f"{args.engine} expected={args.through} completed={completed} "
+            print(f"{args.engine} {scope} expected={len(expected)} completed={len(observed)} "
                   f"results={results} failed {exc}")
             raise
-        print(f"{args.engine} expected={args.through} completed={suite.completed} "
+        print(f"{args.engine} {scope} expected={len(expected)} completed={len(observed)} "
               f"results={suite.results} complete")
 
 

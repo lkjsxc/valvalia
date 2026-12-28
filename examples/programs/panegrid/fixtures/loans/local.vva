@@ -1,0 +1,8 @@
+fn lend<'a>(source: &'a [u64]) -> &'a [u64] {
+    let row = [source[0]];
+    &row[..]
+}
+pub fn main() {
+    let words = [1u64];
+    assert_eq!(lend(&words)[0], 1);
+}

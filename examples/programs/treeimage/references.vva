@@ -1,0 +1,58 @@
+// The caller supplies the set of identifiers reachable from one root.
+// Removing a root returns only identifiers whose last reference left.
+pub trait Reachable {
+    type Id;
+    fn ids(&self) -> Vec<Self::Id>;
+}
+
+pub struct References<T> {
+    keys: Vec<T>,
+    counts: Vec<usize>,
+}
+
+impl<T: PartialEq> References<T> {
+    pub fn new() -> Self {
+        Self { keys: Vec::new(), counts: Vec::new() }
+    }
+
+    pub fn add<R: Reachable<Id = T>>(&mut self, root: &R) {
+        for id in root.ids() {
+            match self.keys.iter().position(|key| *key == id) {
+                Some(i) => self.counts[i] += 1,
+                None => {
+                    self.keys.push(id);
+                    self.counts.push(1);
+                }
+            }
+        }
+    }
+
+    pub fn count(&self, id: &T) -> usize {
+        match self.keys.iter().position(|key| key == id) {
+            Some(i) => self.counts[i],
+            None => 0,
+        }
+    }
+
+    pub fn retire<R: Reachable<Id = T>>(&mut self, root: &R) -> Vec<T> {
+        let mut released = Vec::new();
+        for id in root.ids() {
+            let i = self.keys.iter().position(|key| *key == id).unwrap();
+            self.counts[i] -= 1;
+            if self.counts[i] == 0 {
+                released.push(id);
+            }
+        }
+        released
+    }
+
+    pub fn retire_all<R: Reachable<Id = T>>(&mut self, roots: &[&R]) -> Vec<T> {
+        let mut released = Vec::new();
+        for &root in roots {
+            for id in self.retire(root) {
+                released.push(id);
+            }
+        }
+        released
+    }
+}

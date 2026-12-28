@@ -1,0 +1,26 @@
+// Cell representation checks shared by consumers of external trace data.
+// A styled space has scalar 32. An erased cell carries no style.
+fn scalar(n: u64) -> bool {
+    n <= 1114111 && (n < 55296 || n > 57343)
+}
+
+pub fn valid(value: u64) -> bool {
+    if value == 0 {
+        return true;
+    }
+    let owner = value >> 56;
+    if owner == 0 || ((value >> 44) & 15) != 0 {
+        return false;
+    }
+    let base = value & 2097151;
+    let mark = (value >> 21) & 2097151;
+    let width = crate::glyph::wide(value);
+    let trail = crate::glyph::tail(value);
+    if trail {
+        return !width && base == 0 && mark == 0;
+    }
+    if base == 0 {
+        return value == owner << 56;
+    }
+    scalar(base) && scalar(mark)
+}

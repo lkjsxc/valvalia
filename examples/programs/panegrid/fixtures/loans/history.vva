@@ -1,0 +1,6 @@
+fn consume(rows: Vec<u64>) -> usize { rows.len() }
+pub fn main() {
+    let rows = vec![1u64];
+    let n = consume(rows);
+    assert_eq!(rows.len(), n);
+}

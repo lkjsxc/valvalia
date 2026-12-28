@@ -1,0 +1,14 @@
+use std::rc::Rc;
+struct Walk<'a> { tree: &'a Rc<String> }
+impl<'a> Iterator for Walk<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { Some(self.tree.as_str()) }
+}
+fn walk<'a>(root: &'a Rc<String>) -> Walk<'a> {
+    let local = root.clone();
+    Walk { tree: &local }
+}
+fn main() {
+    let root = Rc::new(String::from("leaf"));
+    assert!(walk(&root).next().unwrap() == "leaf");
+}

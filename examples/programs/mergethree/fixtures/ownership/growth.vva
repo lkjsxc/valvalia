@@ -1,0 +1,7 @@
+struct Edit<'a> { line: &'a [u8] }
+pub fn main() {
+    let mut input = vec![1u8];
+    let edit = Edit { line: &input[..] };
+    input.push(2);
+    let _first = edit.line[0];
+}

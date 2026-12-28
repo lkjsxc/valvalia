@@ -1,0 +1,7 @@
+struct Writer { bytes: Vec<u8> }
+fn finish(w: Writer) -> Vec<u8> { w.bytes }
+fn main() {
+    let writer = Writer { bytes: vec![42u8] };
+    let bytes = finish(writer);
+    let _len = writer.bytes.len();
+}

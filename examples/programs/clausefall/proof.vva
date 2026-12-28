@@ -1,0 +1,124 @@
+// Reverse unit propagation over a monotone database. No solver watches,
+// decision levels, activity, reasons or deletion information are trusted.
+use crate::dimacs::{Formula, var};
+
+struct Database {
+    occurrence: Vec<Vec<usize>>,
+    units: Vec<i32>,
+    empty: bool,
+}
+
+fn slot(lit: i32) -> usize {
+    let v = var(lit);
+    if lit > 0 { 2 * v } else { 2 * v + 1 }
+}
+
+impl Database {
+    fn insert(&mut self, id: usize, clause: &[i32]) {
+        if clause.is_empty() { self.empty = true; }
+        if clause.len() == 1 { self.units.push(clause[0]); }
+        for &lit in clause {
+            self.occurrence[slot(lit)].push(id);
+        }
+    }
+
+    fn follows(&self, f: &Formula, proof: &[Vec<i32>], step: &[i32]) -> bool {
+        if self.empty { return true; }
+        let mut queue = self.units.clone();
+        let mut value = vec![0i32; f.vars + 1];
+        for &lit in crate::iter::literals(step) { queue.push(-lit); }
+        while let Some(lit) = queue.pop() {
+            let v = var(lit);
+            if value[v] == lit { continue; }
+            if value[v] == -lit { return true; }
+            value[v] = lit;
+            for &id in &self.occurrence[slot(-lit)] {
+                let clause = if id < f.clauses.len() {
+                    &f.clauses[id]
+                } else {
+                    &proof[id - f.clauses.len()]
+                };
+                let mut open = 0;
+                let mut unit = 0;
+                for &x in crate::iter::literals(&clause[..]) {
+                    let assigned = value[var(x)];
+                    if assigned == x { open = 2; break; }
+                    if assigned == 0 {
+                        open += 1;
+                        unit = x;
+                        if open == 2 { break; }
+                    }
+                }
+                if open == 0 { return true; }
+                if open == 1 { queue.push(unit); }
+            }
+        }
+        false
+    }
+}
+
+pub fn verify(f: &Formula, proof: &[Vec<i32>], unsat: bool) -> bool {
+    let mut db = Database {
+        occurrence: vec![Vec::new(); 2 * (f.vars + 1)],
+        units: Vec::new(),
+        empty: false,
+    };
+    for i in 0..f.clauses.len() { db.insert(i, &f.clauses[i]); }
+    let mut closed = false;
+    for i in 0..proof.len() {
+        let clause = &proof[i];
+        if closed || !db.follows(f, proof, clause) { return false; }
+        db.insert(i + f.clauses.len(), clause);
+        closed = clause.is_empty();
+    }
+    closed == unsat
+}
+
+pub fn append(out: &mut String, proof: &[Vec<i32>]) {
+    out.push_str(" |");
+    for clause in proof {
+        for &lit in clause { out.push_str(&format!(" {lit}")); }
+        out.push_str(" 0");
+    }
+}
+
+// Replay an ordered list of unit reasons. Each step starts with the
+// negation of the proposed clause. Hints speed up lookup only and may
+// never refer to the current step or to a future one.
+pub fn hinted(f: &Formula, steps: &[Vec<i32>], hints: &[Vec<usize>], unsat: bool) -> bool {
+    if (unsat && steps.is_empty()) || hints.len() != steps.len() { return false; }
+    let mut value = vec![0i32; f.vars + 1];
+    for i in 0..steps.len() {
+        if steps[i].is_empty() != (unsat && i + 1 == steps.len()) { return false; }
+        value.fill(0);
+        for &lit in &steps[i] {
+            if lit == 0 || var(lit) > f.vars { return false; }
+            value[var(lit)] = -lit;
+        }
+        let mut conflict = false;
+        for &id in &hints[i] {
+            if id >= f.clauses.len() + i { return false; }
+            let c = if id < f.clauses.len() {
+                &f.clauses[id]
+            } else {
+                &steps[id - f.clauses.len()]
+            };
+            let mut unit = 0;
+            for &lit in c {
+                let x = value[var(lit)];
+                if x == lit { return false; }
+                if x == 0 {
+                    if unit != 0 { return false; }
+                    unit = lit;
+                }
+            }
+            if unit == 0 {
+                conflict = true;
+                break;
+            }
+            value[var(unit)] = unit;
+        }
+        if !conflict { return false; }
+    }
+    true
+}

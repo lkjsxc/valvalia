@@ -1,0 +1,55 @@
+// Compile beside Patch Stack's real object, error and path modules.
+mod references;
+mod objects;
+mod error;
+mod path;
+
+use objects::{Entry, entry};
+use references::{References, Reachable};
+
+struct Revision { files: Vec<Entry> }
+
+impl Reachable for Revision {
+    type Id = Vec<u8>;
+
+    fn ids(&self) -> Vec<Vec<u8>> {
+        let mut ids = Vec::new();
+        for file in &self.files {
+            let bytes = file.data.as_slice().to_vec();
+            if !ids.contains(&bytes) {
+                ids.push(bytes);
+            }
+        }
+        ids
+    }
+}
+
+fn report(refs: &References<Vec<u8>>, out: &mut Stdout) {
+    let a = refs.count(&b"same".to_vec());
+    let b = refs.count(&b"other".to_vec());
+    let c = refs.count(&b"missing".to_vec());
+    out.write(format!("{a} {b} {c}\n").as_bytes());
+}
+
+pub fn main(mut out: Stdout) {
+    let first = Revision { files: vec![
+        entry("a".to_string(), b"same".to_vec()),
+        entry("b".to_string(), b"other".to_vec())
+    ] };
+    let second = Revision { files: vec![
+        entry("alias".to_string(), b"same".to_vec()),
+        entry("copy".to_string(), b"same".to_vec())
+    ] };
+    let mut refs = References::<Vec<u8>>::new();
+    for revision in [&first, &second] {
+        assert!(objects::check(&revision.files).is_ok());
+        refs.add(revision);
+    }
+    report(&refs, &mut out);
+    let gone = refs.retire(&first);
+    assert!(gone.len() == 1 && gone[0] == b"other".to_vec());
+    report(&refs, &mut out);
+    let last = refs.retire(&second);
+    assert!(last.len() == 1 && last[0] == b"same".to_vec());
+    report(&refs, &mut out);
+}

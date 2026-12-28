@@ -1,0 +1,35 @@
+mod syntax;
+mod records;
+mod reader;
+mod connection;
+mod response;
+mod middleware;
+mod echo;
+mod lookup;
+mod handler;
+mod router;
+mod chunks;
+mod body;
+mod headers;
+mod line;
+
+// The same bounded records as replay, with a monotonic timing for each
+// record. Do not charge fixture I/O or compilation to the parser.
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    loop {
+        let record = match records::next(&mut input) {
+            Ok(Some(record)) => record,
+            Ok(None) => return,
+            Err(error) => {
+                records::error(&mut out, error);
+                return;
+            }
+        };
+        let before = clock.nanoseconds().unwrap();
+        let reply = connection::replay(&record.data, record.option as usize, record.split);
+        let elapsed = clock.nanoseconds().unwrap() - before;
+        out.write(format!("{}\n", elapsed).as_bytes());
+        records::emit(&mut out, &reply);
+    }
+}

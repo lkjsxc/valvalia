@@ -1,0 +1,95 @@
+mod syntax;
+mod records;
+mod reader;
+mod connection;
+mod response;
+mod middleware;
+mod echo;
+mod lookup;
+mod handler;
+mod router;
+mod chunks;
+mod body;
+mod headers;
+mod line;
+
+fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
+    if stage == 7 {
+        return middleware::trace(input, option as usize);
+    }
+    let request = line::parse(input)?;
+    if stage >= 2 {
+        let fields = headers::parse(input, request.end)?;
+        if stage >= 3 {
+            let entity = body::parse(input, &fields)?;
+            if stage == 8 {
+                let mut filters = middleware::filters(1024);
+                let reply = response::reply(request.method, request.target, &entity.bytes, &mut filters);
+                let mut writer = response::Writer { bytes: Vec::new(), width: (option as usize).max(1) };
+                writer.serialize(&reply, request.method == "HEAD", entity.close);
+                return Ok(writer.bytes);
+            }
+            if stage >= 5 {
+                let route = router::choose(request.method, request.target, option == 1)?;
+                if stage >= 6 {
+                    return match handler::dispatch(&route, &entity.bytes) {
+                        Ok(response) => Ok(response.bytes().to_vec()),
+                        Err(problem) => {
+                            let (status, text) = handler::error(problem);
+                            Ok(format!("{} {}", status, text).into_bytes())
+                        }
+                    };
+                }
+                return Ok(format!("{} {}", route.handler, route.parameter).into_bytes());
+            }
+            return Ok(body::describe(&entity, input));
+        }
+        return Ok(headers::normalized(&fields));
+    }
+    Ok(format!("{} {} {}", request.end, request.method, request.target).into_bytes())
+}
+
+fn replay(stage: u8, raw: &[u8], split: usize, option: u8) -> Vec<u8> {
+    if stage >= 9 {
+        return connection::replay(raw, option as usize, split);
+    }
+    let mut input = Vec::new();
+    let mut offset = 0;
+    loop {
+        let next = if split == 65535 {
+            (offset + 1).min(raw.len())
+        } else if offset == 0 && split > 0 {
+            split.min(raw.len())
+        } else {
+            raw.len()
+        };
+        input.extend_from_slice(&raw[offset..next]);
+        offset = next;
+        match inspect(stage, &input, option) {
+            Ok(mut bytes) => {
+                if stage == 3 || stage == 4 {
+                    bytes.extend_from_slice(&raw[offset..]);
+                }
+                return bytes;
+            }
+            Err(0) if offset < raw.len() => {}
+            Err(0) => return b"400".to_vec(),
+            Err(status) => return status.to_string().into_bytes(),
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    loop {
+        let record = match records::next(&mut input) {
+            Ok(Some(record)) => record,
+            Ok(None) => return,
+            Err(error) => {
+                records::error(&mut out, error);
+                return;
+            }
+        };
+        let reply = replay(record.stage, &record.data, record.split, record.option);
+        records::emit(&mut out, &reply);
+    }
+}

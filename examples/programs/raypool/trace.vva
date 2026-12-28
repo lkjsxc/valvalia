@@ -1,0 +1,72 @@
+// One specular path. The remaining weight reaches the sky only on a miss.
+use crate::algebra::Metric;
+use crate::camera::Ray;
+use crate::lighting::{illuminate, point, Point};
+use crate::paint::{black, rgb, Material};
+use crate::scene::Scene;
+use crate::vector::V;
+
+pub struct Path {
+    pub color: V,
+    pub ids: [usize; 5],
+    pub count: usize,
+}
+
+fn reflect(direction: V, at: &Point) -> Ray {
+    let projection = direction.dot(at.normal);
+    let outgoing = direction - at.normal * (2.0 * projection);
+    Ray {
+        origin: at.position,
+        dir: outgoing.unit(),
+        low: 0.000001,
+        high: 100000000.0,
+    }
+}
+
+fn local(world: &Scene, at: &Point, material: Material) -> V {
+    // A perfect mirror has no local weight. Avoid all its shadow rays.
+    if material.mirror == 1.0 { return black(); }
+    let mut sum = black();
+    for lamp in &world.paint.lamps {
+        let light = illuminate(world, at, material.pigment, *lamp);
+        sum = sum + light.diffuse;
+    }
+    sum * (1.0 - material.mirror)
+}
+
+pub fn trace(world: &Scene, primary: Ray, depth: usize) -> Path {
+    let mut path = Path {
+        color: black(),
+        ids: [0usize; 5],
+        count: 0,
+    };
+    let mut ray = primary;
+    let mut weight = 1.0;
+    loop {
+        let hit = match world.closest(ray) {
+            Some(hit) => hit,
+            None => {
+                path.color = path.color + world.paint.sky * weight;
+                break;
+            }
+        };
+        path.ids[path.count] = hit.id;
+        path.count += 1;
+        let material = world.paint.materials[hit.material];
+        let at = point(ray, hit);
+        path.color = path.color + local(world, &at, material) * weight;
+        if path.count > depth || material.mirror == 0.0 { break; }
+        ray = reflect(ray.dir, &at);
+        weight *= material.mirror;
+    }
+    path
+}
+
+pub fn write(path: Path, out: &mut Stdout) {
+    let c = rgb(path.color);
+    out.write(format!("path {} {} {} {}", c[0], c[1], c[2], path.count).as_bytes());
+    for i in 0..path.count {
+        out.write(format!(" {}", path.ids[i]).as_bytes());
+    }
+    out.write(b"\n");
+}

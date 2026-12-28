@@ -1,0 +1,107 @@
+// Read one request at a time. Chunk boundaries have no significance.
+// A raw payload may end partway through a buffer that already contains
+// the next command. Only consume the prefix owned by the current frame.
+use crate::header::{Header, Failure};
+use crate::request::Request;
+use crate::limits::RECORD;
+
+pub struct Stream {
+    buffer: Vec<u8>,
+    start: usize,
+    end: usize,
+}
+
+pub fn new() -> Stream {
+    Stream { buffer: vec![0u8; 8192], start: 0, end: 0 }
+}
+
+impl Stream {
+    fn ready(&mut self, input: &mut Stdin) -> Result<bool, Failure> {
+        if self.start < self.end {
+            return Ok(true);
+        }
+        match input.read(&mut self.buffer) {
+            Ok(n) => {
+                self.start = 0;
+                self.end = n;
+                Ok(n != 0)
+            }
+            Err(code) => Err(Failure::Read(code)),
+        }
+    }
+
+    fn line(&mut self, input: &mut Stdin, record: &mut Vec<u8>) -> Result<bool, Failure> {
+        record.clear();
+        while self.ready(input)? {
+            let mut next = self.start;
+            while next < self.end && self.buffer[next] != b'\n' {
+                next += 1;
+            }
+            let length = next - self.start;
+            if length > RECORD - record.len() {
+                return Err(Failure::Record);
+            }
+            record.extend_from_slice(&self.buffer[self.start..next]);
+            if next < self.end {
+                self.start = next + 1;
+                return Ok(true);
+            }
+            self.start = self.end;
+        }
+        Ok(!record.is_empty())
+    }
+
+    fn source(
+        &mut self,
+        input: &mut Stdin,
+        index: usize,
+        size: usize,
+    ) -> Result<Vec<u8>, Failure> {
+        let mut data = Vec::with_capacity(size);
+        while data.len() < size {
+            if !self.ready(input)? {
+                return Err(Failure::Truncated(index, data.len()));
+            }
+            let available = self.end - self.start;
+            let amount = available.min(size - data.len());
+            let next = self.start + amount;
+            data.extend_from_slice(&self.buffer[self.start..next]);
+            self.start = next;
+        }
+        Ok(data)
+    }
+
+    fn raw(&mut self, input: &mut Stdin, header: Header) -> Result<Request, Failure> {
+        let mut fields = Vec::with_capacity(header.sizes.len());
+        for (i, size) in header.sizes.iter().enumerate() {
+            let bytes = self.source(input, i, *size)?;
+            fields.push(bytes);
+        }
+        Ok(Request { op: header.op, fields })
+    }
+
+    pub fn serve(&mut self, input: &mut Stdin, out: &mut Stdout) -> Result<(), Failure> {
+        let mut record = Vec::new();
+        while self.line(input, &mut record)? {
+            if record.is_empty() {
+                continue;
+            }
+            let request = if record[0] == b'@' {
+                let header = crate::header::parse(&record)?;
+                Ok(self.raw(input, header)?)
+            } else {
+                crate::request::parse(&record)
+            };
+            let answer = match request {
+                Ok(req) => crate::execute(&req),
+                Err(error) => Err(error),
+            };
+            match answer {
+                Ok(result) => out.write(result.as_bytes()),
+                Err(error) => out.write(crate::request::describe(error).as_bytes()),
+            }
+            out.write(b"\n");
+        }
+        Ok(())
+    }
+}

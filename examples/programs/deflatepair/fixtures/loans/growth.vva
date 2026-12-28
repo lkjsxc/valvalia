@@ -1,0 +1,6 @@
+fn main() {
+    let mut bytes = vec![1u8, 2];
+    let bits = &bytes[..];
+    bytes.push(3);
+    let _value = bits[0];
+}

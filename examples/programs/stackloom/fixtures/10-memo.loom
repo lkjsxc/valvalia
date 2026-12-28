@@ -1,0 +1,17 @@
+fn down(n) {
+    if n <= 0 { return 0; }
+    return 1 + down(n - 1);
+}
+print down(3);
+let old = down;
+fn stop(n) { return 12; }
+set down = stop;
+print old(3);
+let total = 0;
+fn touch(n) {
+    set total = total + 1;
+    if n == 0 { return total; }
+    return touch(n - 1);
+}
+print touch(2);
+print touch(2);

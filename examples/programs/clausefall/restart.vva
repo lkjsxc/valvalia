@@ -1,0 +1,27 @@
+// One-based sequence 1 1 2 1 1 2 4 ... . Each complete block
+// consists of two copies of the previous block and a new power of two.
+pub fn luby(mut index: usize) -> usize {
+    let mut span = 1;
+    while span < index { span = span * 2 + 1; }
+    while index != span {
+        span /= 2;
+        if index > span { index -= span; }
+    }
+    (span + 1) / 2
+}
+
+pub struct Solver {
+    pub restart: Box<dyn Fn(usize) -> usize>,
+    pub decide: Box<dyn Fn(i32) -> i32>,
+}
+
+impl Solver {
+    pub fn new(n: usize, fixed: bool, negative: bool) -> Self {
+        let scale = if n < 20 { 2usize } else { 64usize };
+        let sign = if negative { -1i32 } else { 1i32 };
+        Solver {
+            restart: Box::new(move |i| if fixed { scale } else { scale * luby(i) }),
+            decide: Box::new(move |v| v * sign),
+        }
+    }
+}

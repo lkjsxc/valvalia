@@ -1,0 +1,7 @@
+pub fn main() {
+    let mut row = [1u64, 2];
+    let first = &mut row[0];
+    let second = &mut row[0];
+    *first = 3;
+    *second = 4;
+}

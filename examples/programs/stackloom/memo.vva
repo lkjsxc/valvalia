@@ -1,0 +1,66 @@
+use crate::code::{Instruction, Op, Value};
+
+// Only a numeric parameter and the function itself can enter this subset.
+// The caller checks the self binding dynamically, so rebinding a global
+// through an alias cannot bring a different function into the subset.
+pub fn eligible(body: &[Instruction], name: usize) -> bool {
+    let mut recursive = false;
+    for instruction in body {
+        match instruction.op {
+            Op::Literal(_) | Op::Local(0) | Op::Neg | Op::Not | Op::Apply(_)
+            | Op::Jump(_) | Op::Branch(_) | Op::Return => (),
+            Op::Load(i) if i == name => (),
+            Op::Call(1) => recursive = true,
+            _ => return false,
+        }
+    }
+    recursive
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    function: usize,
+    argument: i64,
+    result: i64,
+}
+
+// Fixed-size direct mapping. A collision simply replaces an older result.
+// Neither keys nor values retain any heap objects.
+pub struct Memo {
+    slots: Vec<Option<Entry>>,
+}
+
+fn index(id: usize, n: i64) -> usize {
+    (id.wrapping_mul(37) ^ (n as usize)) % 256
+}
+
+impl Memo {
+    pub fn new() -> Memo {
+        Memo { slots: Vec::new() }
+    }
+
+    pub fn lookup(&self, id: usize, n: i64) -> Option<Value> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        if let Some(entry) = self.slots[index(id, n)] {
+            if entry.function == id && entry.argument == n {
+                return Some(Value::Number(entry.result));
+            }
+        }
+        None
+    }
+
+    pub fn remember(&mut self, id: usize, n: i64, v: Value) {
+        if let Value::Number(result) = v {
+            if self.slots.is_empty() {
+                self.slots = vec![None; 256];
+            }
+            self.slots[index(id, n)] = Some(Entry {
+                function: id,
+                argument: n,
+                result,
+            });
+        }
+    }
+}

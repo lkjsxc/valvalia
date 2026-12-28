@@ -1,0 +1,109 @@
+use crate::headers;
+use crate::line;
+
+// No extensions in this profile. Reject an oversized declaration before
+// waiting for payload octets, even if the peer never sends them.
+fn size(line: &[u8], remaining: usize) -> Result<usize, u16> {
+    if line.is_empty() {
+        return Err(400);
+    }
+    let mut n = 0usize;
+    for &byte in line {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'A'..=b'F' => byte - b'A' + 10,
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => return Err(400),
+        };
+        n = n * 16 + digit as usize;
+        if n > remaining {
+            return Err(413);
+        }
+    }
+    Ok(n)
+}
+
+fn trailers(data: &[u8], start: usize) -> Result<usize, u16> {
+    let mut offset = start;
+    let mut count = 0;
+    loop {
+        let end = line::boundary(data, offset, 128, 431)?;
+        if end - start > 512 {
+            return Err(431);
+        }
+        if end == offset + 2 {
+            return Ok(end);
+        }
+        count += 1;
+        if count > 8 {
+            return Err(431);
+        }
+        let field = headers::field(&data[offset..end - 2])?;
+        if field.name.eq_ignore_ascii_case("host")
+            || field.name.eq_ignore_ascii_case("connection")
+            || field.name.eq_ignore_ascii_case("transfer-encoding")
+            || field.name.eq_ignore_ascii_case("content-length") {
+            return Err(400);
+        }
+        offset = end;
+    }
+}
+
+// Offsets survive reallocation of the receive buffer. A chunk is committed
+// only after its trailing CRLF, so a suspended read never copies it twice.
+pub struct Decoder {
+    offset: usize,
+    count: usize,
+    payload: Vec<u8>,
+    pending: usize,
+    in_trailers: bool,
+}
+
+pub fn start(offset: usize) -> Decoder {
+    Decoder {
+        offset,
+        count: 0,
+        payload: Vec::new(),
+        pending: 0,
+        in_trailers: false,
+    }
+}
+
+impl Decoder {
+    pub fn read(&mut self, data: &[u8]) -> Result<usize, u16> {
+        loop {
+            if self.in_trailers {
+                return trailers(data, self.offset);
+            }
+            if self.pending == 0 {
+                let begin = line::boundary(data, self.offset, 16, 400)?;
+                let remaining = 2048 - self.payload.len();
+                let n = size(&data[self.offset..begin - 2], remaining)?;
+                self.offset = begin;
+                if n == 0 {
+                    self.in_trailers = true;
+                    continue;
+                }
+                self.count += 1;
+                if self.count > 128 {
+                    return Err(413);
+                }
+                self.pending = n;
+            }
+            let stop = self.offset + self.pending;
+            if data.len() < stop + 2 {
+                return Err(0);
+            }
+            if &data[stop..stop + 2] != b"\r\n" {
+                return Err(400);
+            }
+            self.payload.extend_from_slice(&data[self.offset..stop]);
+            self.offset = stop + 2;
+            self.pending = 0;
+        }
+    }
+
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+}

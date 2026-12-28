@@ -1,0 +1,4 @@
+pub trait Metric<R> {
+    type Scalar: PartialOrd + Copy;
+    fn dot(self, rhs: R) -> Self::Scalar;
+}

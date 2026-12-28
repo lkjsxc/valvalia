@@ -1,0 +1,104 @@
+use crate::code::Value;
+use crate::table::Table;
+use crate::heap::{Handle, Heap, Object};
+use crate::machine::{Frame, Open};
+
+fn visit(heap: &Heap, marked: &mut [bool], stack: &mut Vec<Value>, h: Handle) {
+    if heap.live(h) && !marked[h.index] {
+        marked[h.index] = true;
+        stack.push(Value::Ref(h));
+    }
+}
+
+fn value(heap: &Heap, marked: &mut [bool], stack: &mut Vec<Value>, v: Value) {
+    if let Value::Ref(h) = v {
+        visit(heap, marked, stack, h);
+    }
+}
+
+// Only the suffix above the saved stack height belongs to the tracer.
+// Mark on enqueue to bound that suffix even on cyclic lists.
+pub fn mark(
+    heap: &Heap,
+    stack: &mut Vec<Value>,
+    globals: &Table<usize, Value>,
+    frames: &[Frame],
+    open: &[Open],
+) -> Vec<bool> {
+    let mut marked = vec![false; heap.slots.len()];
+    let base = stack.len();
+    for i in 0..base {
+        let v = stack[i];
+        value(heap, &mut marked, stack, v);
+    }
+    for slot in globals.rows() {
+        value(heap, &mut marked, stack, slot.1);
+    }
+    for frame in frames {
+        visit(heap, &mut marked, stack, frame.closure);
+    }
+    for binding in open {
+        visit(heap, &mut marked, stack, binding.cell);
+    }
+    while stack.len() > base {
+        if let Value::Ref(h) = stack.pop().unwrap() {
+            for child in edges(heap, h) {
+                visit(heap, &mut marked, stack, child);
+            }
+        }
+    }
+    marked
+}
+
+impl Heap {
+    pub fn sweep(&mut self, marked: &[bool]) -> usize {
+        let mut live = 0;
+        for i in 0..self.slots.len() {
+            if marked[i] {
+                live += 1;
+            } else if self.slots[i].object.is_some() {
+                self.release(i);
+            }
+        }
+        self.prune();
+        live
+    }
+}
+
+// Borrow a single live slot. Neither marking nor stack growth relocates it.
+struct Edges<'a> {
+    object: &'a Object,
+    cursor: usize,
+}
+
+fn edges<'a>(heap: &'a Heap, h: Handle) -> Edges<'a> {
+    Edges { object: heap.slots[h.index].object.as_ref().unwrap(), cursor: 0 }
+}
+
+impl<'a> Iterator for Edges<'a> {
+    type Item = Handle;
+
+    fn next(&mut self) -> Option<Handle> {
+        loop {
+            let i = self.cursor;
+            self.cursor += 1;
+            let value = match self.object {
+                Object::Text(_) => return None,
+                Object::Cell(v) => {
+                    if i != 0 { return None; }
+                    *v
+                }
+                Object::Closure(_, cells) => return cells.get(i).copied(),
+                Object::List(items) => *items.get(i)?,
+                Object::Map(pairs) => {
+                    let pair = pairs.rows().get(i / 2)?;
+                    if i % 2 == 0 { return Some(pair.0); }
+                    pair.1
+                }
+            };
+            if let Value::Ref(h) = value {
+                return Some(h);
+            }
+        }
+    }
+}

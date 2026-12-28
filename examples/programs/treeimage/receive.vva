@@ -1,0 +1,84 @@
+// Both leaves belong to a private, locked store. A completed append
+// commits progress even if the caller dies before it sees the reply.
+use crate::error::{Error, error, io};
+use crate::{delta, layout, update};
+use crate::fields::Cursor;
+use crate::inodes::BLOCK;
+
+const SAVED: &str = "received.runs";
+
+fn read(file: &mut File, offset: usize, count: usize) -> Result<Vec<u8>, Error> {
+    io(file.seek(offset as i64, 0), "receive-seek")?;
+    let mut bytes = vec![0u8; count];
+    let mut pos = 0usize;
+    while pos < count {
+        let n = io(file.read(&mut bytes[pos..]), "receive-read")?;
+        if n == 0 {
+            return Err(error("receive-short", offset + pos));
+        }
+        pos += n;
+    }
+    Ok(bytes)
+}
+
+pub fn run(dest: &mut Directory, word: &str) -> Result<Vec<u8>, Error> {
+    let lock = update::acquire(dest)?;
+    if word == "reset" {
+        io(dest.remove(SAVED), "receive-remove")?;
+        io(dest.sync(), "uncertain")?;
+        return Ok(b"reset\n".to_vec());
+    }
+    let budget = crate::export::number(word)?;
+    if budget == 0 || budget > BLOCK {
+        return Err(error("receive-limit", budget));
+    }
+    let mut source = io(dest.open_regular("incoming.runs"), "incoming")?;
+    let total = io(source.seek(0, 2), "receive-size")?;
+    if total > delta::MAX || total < 16 {
+        return Err(error("receive-size", total));
+    }
+    let header = read(&mut source, 0, 16)?;
+    let mut cursor = Cursor { bytes: &header, at: 0 };
+    if cursor.word()? != u32::from_le_bytes(*b"RUN1") as usize {
+        return Err(error("delta-magic", 0));
+    }
+    let size = cursor.word()?;
+    let mut parent = io(dest.open_regular(layout::IMAGE), "open-image")?;
+    if size > delta::IMAGE_MAX || size + 16 > total || io(parent.seek(0, 2), "size")? != size {
+        return Err(error("delta-base", 4));
+    }
+    let mut output = io(dest.open_append(SAVED), "receive-open")?;
+    let start = io(output.seek(0, 2), "receive-position")?;
+    if start > total {
+        return Err(error("receive-position", start));
+    }
+    let end = total.min(start + budget);
+    let bytes = read(&mut source, start, end - start)?;
+    let first = start.max(16);
+    let last = end.min(16 + size);
+    if first < last {
+        let expected = read(&mut parent, first - 16, last - first)?;
+        if bytes[first-start..last-start] != expected[..] {
+            return Err(error("delta-base", 4));
+        }
+    }
+    io(output.write_all(&bytes), "receive-write")?;
+    io(output.sync(), "receive-sync")?;
+    drop(output);
+    io(dest.sync(), "uncertain")?;
+    if end < total {
+        return Ok(format!("partial {end} {total}\n").into_bytes());
+    }
+    // The parent can change between requests. Recheck every saved byte
+    // against the current image under the same lock as publication.
+    let base = read(&mut parent, 0, size)?;
+    let image = update::verify(&base)?;
+    let mut file = io(dest.open_regular(SAVED), "receive-open")?;
+    let stream = read(&mut file, 0, total)?;
+    let target = delta::apply(&base, &image, &stream)?;
+    let reply = update::install(dest, image.catalog.generation + 1, &target)?;
+    io(dest.remove(SAVED), "receive-remove")?;
+    io(dest.sync(), "uncertain")?;
+    drop(lock);
+    Ok(reply)
+}

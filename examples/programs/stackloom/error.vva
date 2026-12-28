@@ -1,0 +1,31 @@
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Fault {
+    pub at: Site,
+    pub message: String,
+    trace: Vec<String>,
+}
+
+impl Site {
+    pub fn error(self, message: &str) -> Fault {
+        Fault { at: self, message: message.to_string(), trace: Vec::new() }
+    }
+}
+
+impl Fault {
+    pub fn caller(&mut self, name: &str, at: Site) {
+        self.trace.push(format!("  in {name} at {}:{}\n", at.line, at.col));
+    }
+
+    pub fn render(&self) -> String {
+        let mut message = format!("{}:{}: {}\n", self.at.line, self.at.col, self.message);
+        for frame in &self.trace {
+            message.push_str(frame);
+        }
+        message
+    }
+}

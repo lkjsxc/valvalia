@@ -1,0 +1,12 @@
+struct Guard<'a> { queue: &'a mut Vec<usize> }
+impl<'a> Guard<'a> {
+    fn front(&self) -> &usize { &self.queue[0] }
+}
+fn main() {
+    let mut queue = vec![7usize];
+    let guard = Guard { queue: &mut queue };
+    let item = guard.front();
+    // bad: drop(guard);
+    assert_eq!(*item, 7);
+    // good: drop(guard);
+}

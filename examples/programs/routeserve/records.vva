@@ -1,0 +1,68 @@
+// Stream one bounded record at a time. Only stdin/stdout live across
+// records. An incomplete record is a driver error, never an HTTP EOF.
+pub struct Record {
+    pub stage: u8,
+    pub option: u8,
+    pub split: usize,
+    pub data: Vec<u8>,
+}
+
+pub enum Error {
+    Read(i64),
+    Truncated,
+    TooLarge,
+}
+
+fn word(bytes: &[u8], pos: usize) -> usize {
+    bytes[pos] as usize * 256 + bytes[pos + 1] as usize
+}
+
+fn fill(input: &mut Stdin, bytes: &mut [u8]) -> Result<bool, Error> {
+    let mut filled = 0;
+    while filled < bytes.len() {
+        match input.read(&mut bytes[filled..]) {
+            Ok(0) if filled == 0 => return Ok(false),
+            Ok(0) => return Err(Error::Truncated),
+            Ok(n) => filled += n,
+            Err(4) => {}
+            Err(errno) => return Err(Error::Read(errno)),
+        }
+    }
+    Ok(true)
+}
+
+pub fn next(input: &mut Stdin) -> Result<Option<Record>, Error> {
+    let mut prefix = [0u8; 6];
+    if !fill(input, &mut prefix)? {
+        return Ok(None);
+    }
+    let size = word(&prefix, 4);
+    if size > 8192 {
+        return Err(Error::TooLarge);
+    }
+    let mut data = vec![0u8; size];
+    if !fill(input, &mut data)? {
+        return Err(Error::Truncated);
+    }
+    Ok(Some(Record {
+        stage: prefix[0],
+        option: prefix[1],
+        split: word(&prefix, 2),
+        data,
+    }))
+}
+
+pub fn emit(out: &mut Stdout, bytes: &[u8]) {
+    assert!(bytes.len() <= 65535);
+    let prefix = [(bytes.len() / 256) as u8, bytes.len() as u8];
+    out.write(&prefix);
+    out.write(bytes);
+}
+
+pub fn error(out: &mut Stdout, error: Error) {
+    match error {
+        Error::Read(errno) => emit(out, format!("record read errno {}", errno).as_bytes()),
+        Error::Truncated => emit(out, b"truncated record"),
+        Error::TooLarge => emit(out, b"oversized record"),
+    }
+}

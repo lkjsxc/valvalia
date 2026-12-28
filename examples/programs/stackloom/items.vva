@@ -1,0 +1,84 @@
+use crate::code::Value;
+use crate::error::{Fault, Site};
+use crate::heap::{Handle, Heap, Object};
+
+pub fn handle(v: Value, at: Site) -> Result<Handle, Fault> {
+    match v {
+        Value::Ref(h) => Ok(h),
+        _ => Err(at.error("expected object")),
+    }
+}
+
+fn offset(v: Value, len: usize, at: Site) -> Result<usize, Fault> {
+    match v {
+        Value::Number(n) if n >= 0 && (n as usize) < len => Ok(n as usize),
+        _ => Err(at.error("bad index")),
+    }
+}
+
+impl Heap {
+    pub fn text(&self, h: Handle, at: Site) -> Result<&String, Fault> {
+        match self.get(h, at)? {
+            Object::Text(s) => Ok(s),
+            _ => Err(at.error("expected string")),
+        }
+    }
+
+    pub fn display(&self, v: Value, at: Site) -> Result<String, Fault> {
+        Ok(match v {
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            Value::Native(_) => "<native>".to_string(),
+            Value::Nil => "nil".to_string(),
+            Value::Ref(h) => match self.get(h, at)? {
+                Object::Text(s) => s.clone(),
+                Object::List(_) => "<list>".to_string(),
+                Object::Map(_) => "<map>".to_string(),
+                Object::Closure(_, _) => "<fn>".to_string(),
+                Object::Cell(_) => "<cell>".to_string(),
+            },
+        })
+    }
+
+    pub fn lookup(&self, obj: Value, key: Value, at: Site) -> Result<Value, Fault> {
+        let h = handle(obj, at)?;
+        match self.get(h, at)? {
+            Object::List(values) => Ok(values[offset(key, values.len(), at)?]),
+            Object::Map(pairs) => {
+                let id = handle(key, at)?;
+                match self.intern(self.text(id, at)?) {
+                    Some(canonical) => Ok(pairs.get(&canonical).copied().unwrap_or(Value::Nil)),
+                    None => Ok(Value::Nil),
+                }
+            }
+            _ => Err(at.error("expected list or map")),
+        }
+    }
+
+    pub fn update(&mut self, obj: Value, key: Value, v: Value, at: Site) -> Result<(), Fault> {
+        let h = handle(obj, at)?;
+        // Dynamic strings become interned only when used as keys. In
+        // particular, successive concatenation results need no table slot.
+        if let Object::Map(_) = self.get(h, at)? {
+            let id = handle(key, at)?;
+            let text = self.text(id, at)?;
+            let canonical = match self.intern(text) {
+                Some(existing) => existing,
+                None => {
+                    let owned = text.clone();
+                    self.register(owned, id);
+                    id
+                }
+            };
+            if let Object::Map(pairs) = self.get_mut(h, at)? {
+                pairs.insert(canonical, v);
+            }
+        } else if let Object::List(values) = self.get_mut(h, at)? {
+            let i = offset(key, values.len(), at)?;
+            values[i] = v;
+        } else {
+            return Err(at.error("expected list or map"));
+        }
+        Ok(())
+    }
+}

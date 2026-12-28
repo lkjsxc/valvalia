@@ -1,0 +1,95 @@
+// The wire format keeps line coordinates in the region table and byte
+// coordinates in the piece table. A piece points at exactly one region.
+use crate::hunk::Span;
+use crate::plan::Region;
+use crate::block::Block;
+use crate::resolve::Output;
+use crate::escape::quoted;
+
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub region: usize,
+    pub source: char,
+    pub range: Span,
+}
+
+pub struct Receipt {
+    pub op: u8,
+    pub conflicts: usize,
+    pub ending: u8,
+    pub data: Vec<u8>,
+    pub regions: Vec<Region>,
+    pub pieces: Vec<Piece>,
+}
+
+pub fn ending(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [] => "empty",
+        [.., b'\r', b'\n'] => "crlf",
+        [.., b'\n'] => "lf",
+        _ => "open",
+    }
+}
+
+pub fn write(op: u8, blocks: &[Block], output: &Output) -> String {
+    let escaped = quoted(b'"').encode(&output.bytes);
+    let mut out = format!("{} {} {} {} |", op as char, output.conflicts,
+        ending(&output.bytes), escaped);
+    for block in blocks {
+        crate::merge::describe(&mut out, &block.region);
+    }
+    out.push_str(" |");
+    for piece in &output.pieces {
+        out.push_str(&format!(" {}:{}:{}-{}", piece.region, piece.source,
+            piece.range.lo, piece.range.hi));
+    }
+    out
+}
+
+// Located failure in one of three coordinate systems. Offsets are
+// zero-based. A missing item is located just past the available items.
+pub enum Fault {
+    Syntax(usize),
+    Number(usize),
+    Escape(usize),
+    Limit(usize),
+    Reversed(usize),
+    Region(usize),
+    Base(usize),
+    Left(usize),
+    Right(usize),
+    Kind(usize),
+    Piece(usize),
+    Origin(usize),
+    Source(usize),
+    Offset(usize),
+    Length(usize),
+    Byte(usize),
+    Ending,
+    Count,
+    Policy,
+}
+
+pub fn diagnose(fault: Fault) -> String {
+    match fault {
+        Fault::Syntax(i) => format!("error syntax {}", i),
+        Fault::Number(i) => format!("error number {}", i),
+        Fault::Escape(i) => format!("error escape {}", i),
+        Fault::Limit(i) => format!("error limit {}", i),
+        Fault::Reversed(i) => format!("error reversed {}", i),
+        Fault::Region(i) => format!("error region {}", i),
+        Fault::Base(i) => format!("error base {}", i),
+        Fault::Left(i) => format!("error left {}", i),
+        Fault::Right(i) => format!("error right {}", i),
+        Fault::Kind(i) => format!("error kind {}", i),
+        Fault::Piece(i) => format!("error piece {}", i),
+        Fault::Origin(i) => format!("error origin {}", i),
+        Fault::Source(i) => format!("error source {}", i),
+        Fault::Offset(i) => format!("error offset {}", i),
+        Fault::Length(i) => format!("error length {}", i),
+        Fault::Byte(i) => format!("error byte {}", i),
+        Fault::Ending => String::from("error ending"),
+        Fault::Count => String::from("error conflicts"),
+        Fault::Policy => String::from("error policy"),
+    }
+}

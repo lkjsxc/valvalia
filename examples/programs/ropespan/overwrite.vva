@@ -1,0 +1,76 @@
+// Fixed-width overwrites that fit in a leaf need no split or rotation.
+// Validate the whole operation before asking Rc to detach any path.
+use crate::edit::Edit;
+use crate::rope::{Rope, Tree};
+use crate::leaf;
+use std::rc::Rc;
+
+fn fits(root: &Rope, a: usize, b: usize) -> bool {
+    match &root.tree {
+        Tree::Leaf(s) => s.is_char_boundary(a) && s.is_char_boundary(b),
+        Tree::Branch(l, r) => {
+            let n = l.size.bytes;
+            if b <= n {
+                fits(l, a, b)
+            } else if a >= n {
+                fits(r, a - n, b - n)
+            } else {
+                false
+            }
+        }
+    }
+}
+
+// A single non-LF scalar can replace another of the same width
+// without changing bytes, scalar count, line count or final column.
+fn one(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c != '\n' && chars.next().is_none(),
+        None => false,
+    }
+}
+
+fn write(root: &mut Rope, at: usize, data: &str) {
+    let node = Rc::make_mut(root);
+    let cut = match &node.tree {
+        Tree::Leaf(_) => 0usize,
+        Tree::Branch(l, _) => l.size.bytes,
+    };
+    if cut == 0 {
+        if let Tree::Leaf(text) = &mut node.tree {
+            let same = one(data) && one(&text[at..at + data.len()]);
+            text.replace_range(at..at + data.len(), data);
+            if same {
+                return;
+            }
+        }
+    } else if at < cut {
+        if let Tree::Branch(l, _) = &mut node.tree {
+            write(l, at, data);
+        }
+    } else {
+        if let Tree::Branch(_, r) = &mut node.tree {
+            write(r, at - cut, data);
+        }
+    }
+    let size = match &node.tree {
+        Tree::Leaf(text) => leaf::scan(text),
+        Tree::Branch(l, r) => leaf::append(l.size, r.size),
+    };
+    node.size = size;
+}
+
+pub fn attempt(root: &mut Rope, change: &Edit) -> bool {
+    if change.end <= change.start || change.end > root.size.bytes {
+        return false;
+    }
+    if change.end - change.start != change.insert.len() {
+        return false;
+    }
+    if !fits(root, change.start, change.end) {
+        return false;
+    }
+    write(root, change.start, &change.insert);
+    true
+}

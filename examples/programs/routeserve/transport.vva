@@ -1,0 +1,74 @@
+// Readiness never retains a borrow. The owner of the watched socket
+// unregisters it after all transfers or on the first error.
+pub struct Reactor {
+    pub clock: Clock,
+    pub ready: Readiness,
+    pub deadline: usize,
+}
+
+impl Reactor {
+    pub fn wait(&mut self) -> Result<(), i64> {
+        loop {
+            if self.clock.nanoseconds()? >= self.deadline {
+                return Err(110);
+            }
+            match self.ready.wait(&mut self.clock, self.deadline) {
+                Ok(events) => {
+                    if events.is_empty() {
+                        return Err(110);
+                    }
+                    return Ok(());
+                }
+                Err(4) => {}
+                Err(code) => return Err(code),
+            }
+        }
+    }
+
+    pub fn accept(&mut self, listener: &mut Listener) -> Result<File, i64> {
+        self.ready.watch_listener(listener, 0)?;
+        loop {
+            self.wait()?;
+            match listener.accept_nodelay() {
+                Ok(mut socket) => {
+                    self.ready.unwatch_listener(listener)?;
+                    socket.set_nonblocking(true)?;
+                    return Ok(socket);
+                }
+                Err(4) | Err(11) => {}
+                Err(code) => return Err(code),
+            }
+        }
+    }
+
+    pub fn read(&mut self, socket: &mut File, buffer: &mut [u8]) -> Result<usize, i64> {
+        self.ready.watch_file(socket, 1, 1)?;
+        loop {
+            self.wait()?;
+            match socket.read(buffer) {
+                Err(4) | Err(11) => {}
+                result => return result,
+            }
+        }
+    }
+
+    pub fn send(&mut self, socket: &mut File, data: &[u8]) -> Result<(), i64> {
+        self.ready.watch_file(socket, 1, 2)?;
+        let mut offset = 0;
+        while offset < data.len() {
+            self.wait()?;
+            match socket.write(&data[offset..]) {
+                Ok(0) => return Err(32),
+                Ok(n) => offset += n,
+                Err(4) | Err(11) => {}
+                Err(code) => return Err(code),
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn start(mut clock: Clock, ready: Readiness) -> Result<Reactor, i64> {
+    let deadline = clock.nanoseconds()? + 20000000000usize;
+    Ok(Reactor { clock, ready, deadline })
+}

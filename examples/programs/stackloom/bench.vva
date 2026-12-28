@@ -1,0 +1,31 @@
+// Time execution only. File input, compilation and printing are outside
+// the interval. Each sample starts with an empty machine.
+mod code;
+mod collect;
+mod compile;
+mod error;
+mod heap;
+mod items;
+mod machine;
+mod table;
+mod keys;
+mod memo;
+mod native;
+mod scan;
+
+fn sample(clock: &mut Clock, out: &mut Stdout, name: &str, source: &str, stress: bool) {
+    let program = compile::compile(source, true).unwrap();
+    let start = clock.nanoseconds().unwrap();
+    let text = machine::execute(&program, stress, native::registry(1729)).unwrap();
+    let end = clock.nanoseconds().unwrap();
+    out.write(format!("{name} {stress} {} {text}", end - start).as_bytes());
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    for stress in [false, true] {
+        sample(&mut clock, &mut out, "reduced", include_str!("speed/reduced.loom"), stress);
+        sample(&mut clock, &mut out, "text", include_str!("speed/text.loom"), stress);
+        sample(&mut clock, &mut out, "map", include_str!("speed/map.loom"), stress);
+        sample(&mut clock, &mut out, "fib", include_str!("speed/fib.loom"), stress);
+    }
+}

@@ -1,0 +1,9 @@
+let words = ["red", "blue"];
+let colors = map();
+put(colors, "first", words);
+put(words, 0, "gr" + "een");
+print colors["first"][0];
+print colors["other"];
+print "blue" == words[1];
+put(colors, "fi" + "rst", 42);
+print colors["first"];

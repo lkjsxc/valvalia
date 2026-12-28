@@ -1,0 +1,48 @@
+// Join once after all requests. Each completed tile lives in exactly one
+// lane until all frame views have been consumed.
+use crate::batch::Batch;
+use crate::frame::allocate;
+use crate::scene::Scene;
+use crate::tile::Tile;
+use crate::worker::{Lane, run};
+
+fn group<'a>(left: &'a Lane, right: &'a Lane, count: usize) -> Vec<Vec<&'a Tile>> {
+    let mut frames: Vec<Vec<&'a Tile>> = Vec::with_capacity(count);
+    for _ in 0..count {
+        frames.push(Vec::new());
+    }
+    for item in left.results.iter().chain(right.results.iter()) {
+        frames[item.frame].push(&item.tile);
+    }
+    frames
+}
+
+fn audit(lane: &Lane, parity: usize) {
+    assert_eq!(lane.accepted, lane.removed);
+    assert_eq!(lane.results.len(), lane.removed);
+    for item in &lane.results {
+        assert_eq!(item.tile.rect.job % 2, parity);
+    }
+}
+
+pub fn render(world: &Scene, batch: &Batch, out: &mut Stdout) {
+    let (left, right) = par { run(world, batch, 0), run(world, batch, 1) };
+    audit(&left, 0);
+    audit(&right, 1);
+    let total = left.removed + right.removed;
+    assert_eq!(total, batch.jobs);
+    let count = batch.requests.len();
+    let groups = group(&left, &right, count);
+    for index in 0..count {
+        let request = batch.requests[index];
+        let grid = request.plan.grid;
+        assert_eq!(groups[index].len(), grid.jobs());
+        let mut frame = allocate(grid);
+        for tile in &groups[index] {
+            frame.merge(tile);
+        }
+        frame.write(out);
+    }
+    out.write(format!("joined {} {} {} {} {}\n",
+        count, left.removed, right.removed, total, batch.area).as_bytes());
+}

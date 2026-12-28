@@ -1,0 +1,10 @@
+// A measure can be folded in any tree shape. Empty text is its identity.
+pub trait Measure<T> {
+    type Value;
+    fn of(item: &T) -> Self::Value;
+    fn combine(left: Self::Value, right: Self::Value) -> Self::Value;
+}
+
+pub fn pair<T, M: Measure<T>>(a: &T, b: &T) -> M::Value {
+    M::combine(M::of(a), M::of(b))
+}

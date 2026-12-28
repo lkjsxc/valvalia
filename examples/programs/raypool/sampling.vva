@@ -1,0 +1,93 @@
+// Fixed point offsets in [0, 65536). No mutable sequence shared by pixels.
+use crate::camera::Camera;
+use crate::fields::Fields;
+use crate::error::Fault;
+use crate::paint::{black, rgb};
+use crate::scene::Scene;
+use crate::trace::trace;
+use crate::vector::V;
+
+#[derive(Clone, Copy)]
+pub struct Offset {
+    pub x: usize,
+    pub y: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub depth: usize,
+    pub samples: usize,
+    pub seed: usize,
+}
+
+pub fn read(f: &mut Fields) -> Result<Settings, Fault> {
+    let depth = f.index(4)?;
+    let samples = f.index(16)?;
+    let seed = f.index(4294967295)?;
+    if samples != 1 && samples != 4 && samples != 16 {
+        return Err(Fault::Range);
+    }
+    Ok(Settings { depth, samples, seed })
+}
+
+fn mix(mut n: u32) -> u32 {
+    n ^= n >> 16;
+    n = n.wrapping_mul(0x7feb352d);
+    n ^= n >> 15;
+    n = n.wrapping_mul(0x846ca68b);
+    n ^ (n >> 16)
+}
+
+pub fn offsets<const N: usize>(pixel: usize, seed: usize) -> [Offset; N] {
+    let mut all = [Offset { x: 0, y: 0 }; N];
+    for i in 0..N {
+        let key = (pixel * 16 + i) as u32;
+        let bits = mix(key ^ seed as u32);
+        all[i] = Offset {
+            x: (bits & 65535) as usize,
+            y: (bits >> 16) as usize,
+        };
+    }
+    all
+}
+
+fn average<const N: usize>(
+    world: &Scene,
+    camera: &Camera,
+    x: usize,
+    y: usize,
+    depth: usize,
+    pattern: &[Offset; N],
+) -> V {
+    let mut sum = black();
+    for i in 0..N {
+        let dx = (pattern[i].x as f64 + 0.5) / 65536.0;
+        let dy = (pattern[i].y as f64 + 0.5) / 65536.0;
+        let ray = camera.ray(x, y, dx, dy);
+        sum = sum + trace(world, ray, depth).color;
+    }
+    sum * (1.0 / N as f64)
+}
+
+pub fn sample(world: &Scene, camera: &Camera, x: usize, y: usize, settings: Settings) -> [usize; 3] {
+    let pixel = y * camera.width + x;
+    let seed = settings.seed;
+    let depth = settings.depth;
+    let color = match settings.samples {
+        1 => average(world, camera, x, y, depth, &offsets::<1>(pixel, seed)),
+        4 => average(world, camera, x, y, depth, &offsets::<4>(pixel, seed)),
+        _ => average(world, camera, x, y, depth, &offsets::<16>(pixel, seed)),
+    };
+    rgb(color)
+}
+
+pub fn report(world: &Scene, camera: &Camera, x: usize, y: usize, settings: Settings, out: &mut Stdout) {
+    let pixel = y * camera.width + x;
+    let pattern = offsets::<16>(pixel, settings.seed);
+    for i in 0..settings.samples {
+        let offset = pattern[i];
+        out.write(format!("offset {} {} {} {}\n", pixel, i, offset.x, offset.y).as_bytes());
+    }
+    let c = sample(world, camera, x, y, settings);
+    out.write(format!("sample {} {} {} {}\n", pixel, c[0], c[1], c[2]).as_bytes());
+}

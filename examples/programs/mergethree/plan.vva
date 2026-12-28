@@ -1,0 +1,65 @@
+use crate::hunk::{Hunk, Span, group};
+use crate::lines::Text;
+use crate::script::{Script, between};
+
+pub struct Edits {
+    pub path: Script,
+    pub changes: Vec<Hunk>,
+}
+
+pub fn diff(base: &Text, side: &Text) -> Edits {
+    let path = between(&base.lines, &side.lines);
+    let changes = group(&path, base.lines.len(), side.lines.len());
+    Edits { path, changes }
+}
+
+#[derive(Clone, Copy)]
+pub struct Region {
+    pub kind: char,
+    pub base: Span,
+    pub left: Span,
+    pub right: Span,
+}
+
+// Three positions immediately after the last region. Positions count
+// source lines, independently of what a resolver will eventually emit.
+pub struct Plan {
+    pub regions: Vec<Region>,
+    pub base: usize,
+    pub left: usize,
+    pub right: usize,
+}
+
+impl Plan {
+    pub fn new() -> Plan {
+        Plan { regions: Vec::new(), base: 0, left: 0, right: 0 }
+    }
+
+    pub fn append(&mut self, kind: char, end: usize, left: usize, right: usize) {
+        self.regions.push(Region {
+            kind,
+            base: Span { lo: self.base, hi: end },
+            left: Span { lo: self.left, hi: left },
+            right: Span { lo: self.right, hi: right },
+        });
+        self.base = end;
+        self.left = left;
+        self.right = right;
+    }
+
+    pub fn unchanged_to(&mut self, end: usize) {
+        if self.base < end {
+            let count = end - self.base;
+            self.append('K', end, self.left + count, self.right + count);
+        }
+    }
+
+    pub fn single(&mut self, h: Hunk, left: bool) {
+        self.unchanged_to(h.old.lo);
+        if left {
+            self.append('L', h.old.hi, h.new.hi, self.right + h.old.len());
+        } else {
+            self.append('R', h.old.hi, self.left + h.old.len(), h.new.hi);
+        }
+    }
+}

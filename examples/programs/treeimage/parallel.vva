@@ -1,0 +1,90 @@
+mod capacity;
+// Read-only comparison against a checked sibling with the same metadata.
+mod error;
+mod fields;
+mod inodes;
+mod layout;
+mod blocks;
+mod reader;
+mod ownership;
+mod decode;
+mod validation;
+mod import;
+
+use crate::error::{Error, error, io};
+use crate::inodes::{Catalog, BLOCK, HOLE, LIMIT};
+use std::fmt::Write;
+
+#[authority()]
+fn scan(table: &Catalog, pool: &[u8], witness: &[u8],
+        side: usize, counts: &mut [usize]) -> usize {
+    let mut r = side;
+    while r < table.roots.len() {
+        for file in &table.roots[r].files {
+            for &slot in &file.map {
+                if slot != HOLE {
+                    counts[slot as usize] += 1;
+                }
+            }
+        }
+        r += 2;
+    }
+    let mut first = counts.len();
+    for slot in 0..counts.len() {
+        // Check shared pages in each owning arm. Include every free
+        // slot too, even if both partitions have no reference to it.
+        if counts[slot] != 0 || slot % 2 == side {
+            let at = slot * BLOCK;
+            for i in at..at + BLOCK {
+                if pool[i] != witness[i] {
+                    first = first.min(slot);
+                }
+            }
+        }
+    }
+    first
+}
+
+fn compare(table: &Catalog, pool: &[u8], witness: &[u8]) -> String {
+    let slots = table.slots();
+    let mut sums = vec![0usize; 2 * slots];
+    let (left, right) = sums.split_at_mut(slots);
+    let (a, b) = par {
+        scan(table, pool, witness, 0, left),
+        scan(table, pool, witness, 1, right)
+    };
+    let mut answer = format!("first {}\n", a.min(b));
+    for i in 0..slots {
+        writeln!(answer, "{i} {}", sums[i] + sums[slots+i]).unwrap();
+    }
+    answer
+}
+
+fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<u8>, Error> {
+    let mut file = io(source.open(name), "open")?;
+    import::read_file(&mut file, layout::HEADER + layout::MAX_METADATA + LIMIT)
+}
+
+fn run(source: &mut ReadDirectory, threads: Threads) -> Result<String, Error> {
+    let good = load(source, "mirror")?;
+    let image = decode::parse(&good)?;
+    let store = blocks::open(&good[image.data..]);
+    if !image.intact {
+        return Err(error("metadata", 24));
+    }
+    validation::check(&image.catalog, &store)?;
+    validation::free_slots(&image.catalog, &store)?;
+    let bytes = load(source, layout::IMAGE)?;
+    let base = image.data;
+    if bytes.len() != good.len() || bytes[..base] != good[..base] {
+        return Err(error("sibling", 0));
+    }
+    Ok(threads.run(|| compare(&image.catalog, &bytes[base..], &good[base..])))
+}
+
+pub fn main(mut source: ReadDirectory, mut out: Stdout, threads: Threads) {
+    match run(&mut source, threads) {
+        Ok(text) => out.write(text.as_bytes()),
+        Err(e) => out.write(format!("error {} {}\n", e.code, e.position).as_bytes()),
+    }
+}

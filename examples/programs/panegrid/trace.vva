@@ -1,0 +1,31 @@
+use crate::runs::{self, Run, Runs, Sink};
+use crate::frame::Frame;
+
+pub struct Text {
+    pub data: String,
+}
+
+pub fn encode(run: &Run<u64>, data: &mut String) {
+    data.push_str(&format!("R {} {} {}", run.y, run.x, run.x + run.cells.len()));
+    let mut cache = crate::decimal::fresh();
+    for &cell in run.cells {
+        crate::decimal::append(&mut cache, cell, data);
+    }
+    data.push('\n');
+}
+
+impl Sink<u64> for Text {
+    type Error = usize;
+    fn send(&mut self, value: Run<u64>) -> Result<(), usize> {
+        encode(&value, &mut self.data);
+        Ok(())
+    }
+}
+
+pub fn dispatch(it: Runs, reverse: bool, old: &mut Frame, out: &mut String) {
+    let mut sink = Text { data: String::new() };
+    runs::visit(it, reverse, &mut sink, old).unwrap();
+    out.push_str("F\n");
+    out.push_str(&sink.data);
+    out.push_str(".\n");
+}

@@ -1,0 +1,7 @@
+fn main() {
+    let mut window = [1u8, 2];
+    let (a, b) = window.split_at_mut(1);
+    let first = &mut a[0];
+    let second = &mut b[0];
+    *second = *first;
+}

@@ -1,0 +1,97 @@
+use crate::engine::{self, Grammar, Session, error};
+use crate::lex::{byte, digit, digits, document, skip};
+use crate::peg::Failure;
+use crate::{keys, quoted};
+use std::collections::HashMap;
+
+pub struct Config {}
+
+const VALUE: usize = 0;
+const TABLE: usize = 1;
+const ARRAY: usize = 2;
+const STRING: usize = 3;
+
+impl Config {
+    fn scalar(&self, state: &mut Session, at: usize) -> Result<usize, Failure> {
+        let end = digits(state.text, at);
+        let tag = format!("num-{}", &state.text[at..end]);
+        Ok(state.tree.add(tag, at, end, Vec::new()))
+    }
+
+    fn value(&self, state: &mut Session, at: usize) -> Result<usize, Failure> {
+        let rule = match byte(state.text, at) {
+            Some(b'{') => TABLE,
+            Some(b'[') => ARRAY,
+            Some(b'"') => STRING,
+            Some(b) if digit(b) => return self.scalar(state, at),
+            _ => return Err(crate::diagnostic::alternatives(at, &["string", "table", "array", "number"])),
+        };
+        state.call(self, rule, at)
+    }
+
+    fn pair<'a>(&self, state: &mut Session<'a>, seen: &mut HashMap<&'a str, usize>, at: usize) -> Result<usize, Failure> {
+        let end = keys::end(state.text, at)?;
+        let name = &state.text[at..end];
+        if let Some(previous) = seen.get(name) {
+            return Err(error(at, &format!("duplicate {previous}")));
+        }
+        seen.insert(name, at);
+        let key = state.tree.add(String::from("key"), at, end, Vec::new());
+        let colon = skip(state.text, end);
+        if byte(state.text, colon) != Some(b':') {
+            return Err(error(colon, ":"));
+        }
+        let start = skip(state.text, colon + 1);
+        let child = state.call(self, VALUE, start)?;
+        let last = state.tree.end(child);
+        Ok(state.tree.add(String::from("pair"), at, last, vec![key, child]))
+    }
+
+    fn container(&self, state: &mut Session, at: usize, table: bool) -> Result<usize, Failure> {
+        let close = if table { b'}' } else { b']' };
+        let name = if table { "table" } else { "array" };
+        let mut seen = HashMap::new();
+        let mut children = Vec::new();
+        let mut cursor = skip(state.text, at + 1);
+        if byte(state.text, cursor) != Some(close) {
+            loop {
+                let child = if table {
+                    self.pair(state, &mut seen, cursor)?
+                } else {
+                    state.call(self, VALUE, cursor)?
+                };
+                children.push(child);
+                let after = skip(state.text, state.tree.end(child));
+                let next = byte(state.text, after);
+                if next == Some(close) {
+                    cursor = after;
+                    break;
+                }
+                if next != Some(b',') {
+                    return Err(crate::diagnostic::alternatives(after, &[",", if table { "}" } else { "]" }]));
+                }
+                cursor = skip(state.text, after + 1);
+            }
+        }
+        Ok(state.tree.add(name.to_string(), at, cursor + 1, children))
+    }
+}
+
+impl Grammar for Config {
+    fn apply(&self, state: &mut Session, rule: usize, at: usize) -> Result<usize, Failure> {
+        match rule {
+            TABLE => self.container(state, at, true),
+            ARRAY => self.container(state, at, false),
+            STRING => quoted::parse(state, at),
+            _ => self.value(state, at),
+        }
+    }
+}
+
+pub fn parse(grammar: &Config, text: &str, cached: bool) -> String {
+    let mut state = engine::new(text, cached);
+    match document(&mut state, grammar) {
+        Ok(root) => format!("{} {}", state.tree.render(root), keys::index(&state.tree, text)),
+        Err(e) => crate::diagnostic::render(text, e),
+    }
+}

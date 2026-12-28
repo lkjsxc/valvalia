@@ -1,0 +1,10 @@
+6 instructions
+0 1:7 number 2
+1 1:11 number 3
+2 1:15 number 4
+3 1:13 mul
+4 1:9 add
+5 1:1 print
+2 instructions
+0 1:9 number 14
+1 1:1 print

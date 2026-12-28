@@ -1,0 +1,87 @@
+//! A member contains two header bytes, exactly one DEFLATE stream
+//! and a big-endian checksum. The framing layer never inflates data.
+use crate::error::{fail, Error};
+use crate::fragments::Input;
+
+pub struct Envelope {
+    pub window: usize,
+    pub payload: Vec<u8>,
+    pub checksum: u32,
+}
+
+struct Collector {
+    header: [u8; 2],
+    trailer: [u8; 4],
+    body: Vec<u8>,
+    window: usize,
+    seen: usize,
+}
+
+fn validate(header: &[u8; 2]) -> Result<usize, Error> {
+    let cmf = header[0];
+    let flg = header[1];
+    if cmf & 15 != 8 {
+        return Err(fail("method", 0));
+    }
+    let cinfo = cmf >> 4;
+    if cinfo > 7 {
+        return Err(fail("window", 0));
+    }
+    if (cmf as usize * 256 + flg as usize) % 31 != 0 {
+        return Err(fail("check", 1));
+    }
+    if flg & 32 != 0 {
+        return Err(fail("dictionary", 1));
+    }
+    Ok(1usize << (8 + cinfo as usize))
+}
+
+impl Collector {
+    fn accept(&mut self, part: &[u8], end: usize) -> Result<(), Error> {
+        let mut at = 0;
+        while at < part.len() && self.seen < 2 {
+            self.header[self.seen] = part[at];
+            self.seen += 1;
+            at += 1;
+            if self.seen == 2 {
+                self.window = validate(&self.header)?;
+            }
+        }
+        if self.seen < end {
+            let n = (end - self.seen).min(part.len() - at);
+            self.body.extend_from_slice(&part[at..at + n]);
+            at += n;
+            self.seen += n;
+        }
+        while at < part.len() {
+            self.trailer[self.seen - end] = part[at];
+            self.seen += 1;
+            at += 1;
+        }
+        Ok(())
+    }
+}
+
+pub fn collect(input: &Input) -> Result<Envelope, Error> {
+    if input.size < 6 {
+        return Err(fail("frame", input.size));
+    }
+    let end = input.size - 4;
+    let mut c = Collector {
+        header: [0u8; 2],
+        trailer: [0u8; 4],
+        body: Vec::new(),
+        window: 0,
+        seen: 0,
+    };
+    input
+        .groups
+        .iter()
+        .flat_map(|batch| batch.parts.iter())
+        .try_fold((), |_, piece| c.accept(*piece, end))?;
+    Ok(Envelope {
+        window: c.window,
+        payload: c.body,
+        checksum: u32::from_be_bytes(c.trailer),
+    })
+}

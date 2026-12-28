@@ -1,0 +1,59 @@
+// Reader for the redraw stream. Grid words span the entire u64 range,
+// unlike command operands. Parse directly into the destination width.
+use crate::source::Problem;
+
+pub struct Fields<'a> {
+    words: Vec<&'a str>,
+    next: usize,
+    line: usize,
+}
+
+pub fn fields<'a>(line: &'a str, number: usize) -> Fields<'a> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    Fields { words, next: 0, line: number }
+}
+
+pub fn problem(f: &Fields, reason: &'static str) -> Problem {
+    Problem { line: f.line, field: f.next + 1, reason }
+}
+
+pub fn empty(f: &Fields) -> bool {
+    f.next == f.words.len()
+}
+
+pub fn token<'a>(f: &mut Fields<'a>) -> Result<&'a str, Problem> {
+    if empty(f) {
+        return Err(problem(f, "missing trace field"));
+    }
+    let value = f.words[f.next];
+    f.next += 1;
+    Ok(value)
+}
+
+pub fn word(f: &mut Fields) -> Result<u64, Problem> {
+    let error = problem(f, "invalid cell word");
+    let part = token(f)?;
+    if part.starts_with('+') {
+        return Err(error);
+    }
+    match part.parse::<u64>() {
+        Ok(value) => Ok(value),
+        Err(_) => Err(error),
+    }
+}
+
+pub fn bounded(f: &mut Fields, low: usize, high: usize) -> Result<usize, Problem> {
+    let error = problem(f, "trace coordinate out of range");
+    let n = word(f)?;
+    if n < low as u64 || n > high as u64 {
+        return Err(error);
+    }
+    Ok(n as usize)
+}
+
+pub fn end(f: &Fields) -> Result<(), Problem> {
+    if !empty(f) {
+        return Err(problem(f, "extra trace field"));
+    }
+    Ok(())
+}

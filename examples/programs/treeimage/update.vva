@@ -179,8 +179,8 @@ pub fn run(dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
 // The sibling is already checked. Every ordinary refusal after reserving
 // the generation cancels it, including a mismatched witness.
 fn restore<R: crate::reader::Reader<usize>>(dest: &mut Directory, pending: Pending,
-        bad: &[u8], good: &[u8], reader: &R, slot: usize) -> Result<Vec<u8>, Error> {
-    let bytes = match crate::mend::relocate(bad, good, reader, pending.number() - 1, slot) {
+        bad: &[u8], good: &[u8], reader: &R, slot: usize, planned: Option<usize>) -> Result<Vec<u8>, Error> {
+    let bytes = match crate::mend::relocate(bad, good, reader, pending.number() - 1, slot, planned) {
         Ok(bytes) => bytes,
         Err(e) => {
             pending.cancel();
@@ -195,7 +195,7 @@ fn restore<R: crate::reader::Reader<usize>>(dest: &mut Directory, pending: Pendi
 }
 
 pub fn mend(source: &mut ReadDirectory, dest: &mut Directory,
-            expected: usize, slot: usize) -> Result<Vec<u8>, Error> {
+            expected: usize, slot: usize, strict: bool) -> Result<Vec<u8>, Error> {
     if expected >= 4294967295usize {
         return Err(error("generation", 8));
     }
@@ -205,8 +205,13 @@ pub fn mend(source: &mut ReadDirectory, dest: &mut Directory,
     let image = verify(&good)?;
     let reader = blocks::open(&good[image.data..]);
     let bad = load(dest, IMAGE)?;
+    let planned = if strict {
+        let mut plan = crate::rescue::Plan::validate(&image.catalog, expected)?;
+        let current = decode::prefix(&bad)?;
+        Some(plan.destination(&current.catalog)?)
+    } else { None };
     crate::scrub::before_repair(dest, &bad, slot)?;
-    let result = restore(dest, Pending::new(expected + 1), &bad, &good, &reader, slot);
+    let result = restore(dest, Pending::new(expected + 1), &bad, &good, &reader, slot, planned);
     drop(lock);
     result
 }

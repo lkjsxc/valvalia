@@ -1,0 +1,63 @@
+// A full queue leaves the caller free to retry. Closing stops admission
+// immediately but preserves every outstanding job in FIFO order.
+use std::collections::VecDeque;
+
+pub enum Admission {
+    Accepted,
+    Full,
+    Closed,
+}
+
+pub struct Queue<T> {
+    items: VecDeque<T>,
+    capacity: usize,
+    closed: bool,
+    accepted: usize,
+    removed: usize,
+}
+
+pub fn bounded<T>(capacity: usize) -> Queue<T> {
+    Queue {
+        items: VecDeque::new(),
+        capacity,
+        closed: false,
+        accepted: 0,
+        removed: 0,
+    }
+}
+
+impl<T> Queue<T> {
+    pub fn offer(&mut self, item: T) -> Admission {
+        if self.closed { return Admission::Closed; }
+        if self.items.len() == self.capacity { return Admission::Full; }
+        self.items.push_back(item);
+        self.accepted += 1;
+        Admission::Accepted
+    }
+
+    pub fn take(&mut self) -> Option<T> {
+        let item = self.items.pop_front()?;
+        self.removed += 1;
+        Some(item)
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+
+    pub fn drained(&self) -> bool {
+        self.closed && self.items.is_empty()
+    }
+
+    pub fn accepted(&self) -> usize {
+        self.accepted
+    }
+
+    pub fn removed(&self) -> usize {
+        self.removed
+    }
+
+    pub fn pending(&self) -> usize {
+        self.items.len()
+    }
+}

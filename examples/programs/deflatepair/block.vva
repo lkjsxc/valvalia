@@ -1,0 +1,107 @@
+//! The fixed and dynamic formats share one payload codec.
+use crate::bits::{Reader, Writer};
+use crate::classes::{classify, distance_bits, length_bits, DISTANCES, LENGTHS};
+use crate::codes::{build, Book};
+use crate::error::{fail, Error};
+use crate::history::History;
+use crate::lz::{Token, WINDOW};
+
+pub struct Books {
+    pub lit: Book,
+    pub dist: Option<Book>,
+}
+
+pub fn fixed() -> Result<Books, Error> {
+    let mut lengths = vec![8u8; 288];
+    for i in 144..256 {
+        lengths[i] = 9;
+    }
+    for i in 256..280 {
+        lengths[i] = 7;
+    }
+    let lit = build(&lengths, 15, false)?;
+    let dist = Some(build(&[5u8; 32], 15, false)?);
+    Ok(Books { lit, dist })
+}
+
+pub fn emit(w: &mut Writer, books: &Books, tokens: &[Token]) {
+    for t in tokens {
+        if t.distance == 0 {
+            books.lit.write(w, t.value);
+        } else {
+            let pair = classify(t);
+            books.lit.write(w, 257 + pair.len);
+            w.put(t.value - LENGTHS[pair.len], length_bits(pair.len));
+            if let Some(dist) = &books.dist {
+                dist.write(w, pair.dist);
+            }
+            w.put(t.distance - DISTANCES[pair.dist], distance_bits(pair.dist));
+        }
+    }
+    books.lit.write(w, 256);
+}
+
+pub fn fixed_block(w: &mut Writer, tokens: &[Token]) -> Result<(), Error> {
+    w.put(3, 3);
+    let books = fixed()?;
+    emit(w, &books, tokens);
+    Ok(())
+}
+
+pub fn receive(r: &mut Reader, books: &Books, h: &mut History<WINDOW>) -> Result<(), Error> {
+    loop {
+        let sym = books.lit.symbol(r)?;
+        if sym < 256 {
+            h.push(sym as u8)?;
+        } else if sym == 256 {
+            return Ok(());
+        } else if sym > 285 {
+            return Err(fail("length", r.pos));
+        } else {
+            let i = sym - 257;
+            let len = LENGTHS[i] + r.take(length_bits(i))?;
+            let Some(book) = &books.dist else {
+                return Err(fail("no-distance", r.pos));
+            };
+            let j = book.symbol(r)?;
+            if j >= DISTANCES.len() {
+                return Err(fail("reserved-distance", r.pos));
+            }
+            let distance = DISTANCES[j] + r.take(distance_bits(j))?;
+            h.copy(len, distance)?;
+        }
+    }
+}
+
+// Diagnostic input contains little-endian (value, distance) words.
+// Validate the same constraints the match finder establishes internally.
+pub fn from_trace(data: &[u8], limit: usize) -> Result<Vec<Token>, Error> {
+    if data.len() % 4 != 0 {
+        return Err(fail("token", data.len()));
+    }
+    let mut out = Vec::new();
+    let mut used = 0;
+    for row in data.chunks(4) {
+        let value = u16::from_le_bytes([row[0], row[1]]) as usize;
+        let distance = u16::from_le_bytes([row[2], row[3]]) as usize;
+        if distance == 0 {
+            if value > 255 {
+                return Err(fail("literal", used));
+            }
+            used += 1;
+        } else {
+            if value < 3 || value > 258 {
+                return Err(fail("length", used));
+            }
+            if distance > used || distance > WINDOW {
+                return Err(fail("distance", used));
+            }
+            used += value;
+        }
+        if used > limit {
+            return Err(fail("limit", used));
+        }
+        out.push(Token { value, distance });
+    }
+    Ok(out)
+}

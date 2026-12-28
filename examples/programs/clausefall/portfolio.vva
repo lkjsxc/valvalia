@@ -1,0 +1,62 @@
+use crate::dimacs::Formula;
+use crate::restart::Solver;
+use crate::solver::{Search, Answer};
+
+struct Pair {
+    a: Search,
+    b: Search,
+}
+
+fn start(f: &Formula, seed: usize) -> Pair {
+    let (a, b) = par {
+        Search::new(f, seed),
+        Search::new(f, seed + 1)
+    };
+    Pair { a, b }
+}
+
+fn advance(search: &mut Search, sign: i32) -> bool {
+    search.step(sign)
+}
+
+fn race(pair: &mut Pair, sign: i32, base: usize) -> usize {
+    let (first, second) = par {
+        advance(&mut pair.a, sign),
+        advance(&mut pair.b, -sign)
+    };
+    if first { base } else if second { base + 1 } else { 0 }
+}
+
+// Publish once after joining. Both subtrees read the same flag to
+// decide who returns a model and proof, dropping the other searches.
+fn collect(pair: Pair, winner: &usize, base: usize) -> Option<Answer> {
+    if *winner == base { return Some(pair.a.finish()); }
+    if *winner == base + 1 { return Some(pair.b.finish()); }
+    None
+}
+
+pub fn solve(f: &Formula, policy: &Solver) -> Answer {
+    let (mut left, mut right) = par { start(f, 0), start(f, 2) };
+    let mut winner = 0;
+    while winner == 0 {
+        left.a.prepare(policy);
+        left.b.prepare(policy);
+        right.a.prepare(policy);
+        right.b.prepare(policy);
+        let sign = (policy.decide)(1);
+        let (a, b) = par {
+            race(&mut left, sign, 1),
+            race(&mut right, sign, 3)
+        };
+        // Equal round counts break ties in seed order.
+        winner = if a != 0 { a } else { b };
+    }
+    let (a, b) = par {
+        collect(left, &winner, 1),
+        collect(right, &winner, 3)
+    };
+    match a {
+        Some(answer) => answer,
+        None => b.unwrap(),
+    }
+}

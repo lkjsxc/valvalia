@@ -1,0 +1,8 @@
+use std::rc::Rc;
+fn chunk(t: &Rc<String>) -> &str { t.as_str() }
+fn main() {
+    let text = Rc::new(String::from("abc"));
+    let part = chunk(&text);
+    drop(text.clone());
+    assert!(part.len() == 3);
+}

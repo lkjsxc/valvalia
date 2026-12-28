@@ -1,0 +1,56 @@
+use crate::error::Fault;
+use crate::vector::{V, v};
+
+pub struct Fields<'a> {
+    cells: Vec<&'a str>,
+    next: usize,
+}
+
+fn tokens(line: &str) -> impl Iterator<Item = &str> + '_ {
+    line.split_whitespace().filter(|s| !s.is_empty())
+}
+
+pub fn fields(line: &str) -> Fields<'_> {
+    Fields { cells: tokens(line).collect(), next: 0 }
+}
+
+impl<'a> Fields<'a> {
+    pub fn take(&mut self) -> Result<&'a str, Fault> {
+        if self.next == self.cells.len() { return Err(Fault::Count); }
+        let s = self.cells[self.next];
+        self.next += 1;
+        Ok(s)
+    }
+
+    pub fn end(&self) -> Result<(), Fault> {
+        if self.next != self.cells.len() { return Err(Fault::Count); }
+        Ok(())
+    }
+
+    pub fn number(&mut self) -> Result<f64, Fault> {
+        let token = self.take()?;
+        let n = match token.parse::<f64>() {
+            Ok(n) => n,
+            Err(_) => return Err(Fault::Number),
+        };
+        if !n.is_finite() || n.abs() > 1000000.0 { return Err(Fault::Range); }
+        Ok(n)
+    }
+
+    pub fn index(&mut self, max: usize) -> Result<usize, Fault> {
+        let token = self.take()?;
+        let n = match token.parse::<usize>() {
+            Ok(n) => n,
+            Err(_) => return Err(Fault::Number),
+        };
+        if n > max { return Err(Fault::Range); }
+        Ok(n)
+    }
+
+    pub fn point(&mut self) -> Result<V, Fault> {
+        let x = self.number()?;
+        let y = self.number()?;
+        let z = self.number()?;
+        Ok(v(x, y, z))
+    }
+}

@@ -1,0 +1,80 @@
+// Frame scheduling has a stricter grammar than ordinary sequential
+// replay. Check it before either worker starts so a bad late section
+// cannot leave the caller with a partial sequence.
+use crate::protocol::{self, Issue};
+
+pub struct Sequence {
+    position: usize,
+    presented: bool,
+    closed: bool,
+    first_id: usize,
+    second_id: usize,
+}
+
+pub fn empty() -> Sequence {
+    Sequence {
+        position: 0,
+        presented: false,
+        closed: false,
+        first_id: 0,
+        second_id: 0,
+    }
+}
+
+pub fn finish(s: &Sequence) -> Result<(), Issue> {
+    if s.position > 0 && !s.presented {
+        return Err(protocol::invalid(0, "missing frame boundary"));
+    }
+    Ok(())
+}
+
+fn header(s: &mut Sequence, a: &[usize]) -> Result<(), Issue> {
+    match s.position {
+        0 => return Err(protocol::invalid(0, "expected viewport")),
+        1 | 2 => {
+            if a[0] != 11 {
+                return Err(protocol::invalid(0, "expected pane"));
+            }
+            if s.position == 1 {
+                s.first_id = a[1];
+            } else {
+                s.second_id = a[1];
+            }
+        }
+        _ => {
+            if a[0] != 30 {
+                return Err(protocol::invalid(0, "expected submission order"));
+            }
+            if a[1] != s.first_id && a[1] != s.second_id {
+                return Err(protocol::invalid(1, "unknown worker"));
+            }
+        }
+    }
+    s.position += 1;
+    Ok(())
+}
+
+pub fn accept(s: &mut Sequence, a: &[usize]) -> Result<(), Issue> {
+    if a[0] == 10 {
+        finish(s)?;
+        *s = empty();
+        s.position = 1;
+        return Ok(());
+    }
+    if s.position < 4 {
+        return header(s, a);
+    }
+    if s.closed {
+        return Err(protocol::invalid(0, "commands after final grid"));
+    }
+    match a[0] {
+        12..=18 | 20 | 25..=27 => s.presented = false,
+        22 => s.presented = true,
+        19 => {
+            finish(s)?;
+            s.closed = true;
+        }
+        _ => return Err(protocol::invalid(0, "invalid paired operation")),
+    }
+    Ok(())
+}

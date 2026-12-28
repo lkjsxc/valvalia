@@ -1,0 +1,67 @@
+// The pane and its history stay with one worker for a whole window.
+// A snapshot owns visible rows only. No messages or buffers are shared
+// mutably across a join.
+use crate::dirty::{self, Damage};
+use crate::glyph::Width;
+use crate::history;
+use crate::pane::{self, Pane};
+use crate::row::Screen;
+use crate::schedule::Work;
+
+pub struct Shared {
+    pub width: usize,
+    pub height: usize,
+    pub rules: Vec<Width>,
+}
+
+pub struct Update {
+    pub number: usize,
+    pub image: Pane,
+    pub damage: Damage,
+    pub diagnostics: String,
+}
+
+fn snapshot(p: &Pane) -> Pane {
+    let s = &p.screen;
+    Pane {
+        id: p.id,
+        left: p.left,
+        top: p.top,
+        visible: p.visible,
+        history: history::ring::<80>(0),
+        window: p.window,
+        stream: crate::stream::start(),
+        screen: Screen {
+            width: s.width,
+            x: s.x,
+            y: s.y,
+            after_edge: s.after_edge,
+            rows: s.rows.clone(),
+        },
+    }
+}
+
+fn edit(p: &mut Pane, job: &Work, shared: &Shared) -> Update {
+    let mut damage = dirty::empty(shared.width, shared.height);
+    let mut diagnostics = String::new();
+    for command in &job.commands {
+        let a = *command;
+        dirty::before(&mut damage, p, a);
+        pane::edit(p, a, &shared.rules, &mut diagnostics);
+        dirty::after(&mut damage, p, a[0]);
+    }
+    Update {
+        number: job.frame,
+        image: snapshot(p),
+        damage,
+        diagnostics,
+    }
+}
+
+pub fn process(p: &mut Pane, jobs: &[Work], shared: &Shared) -> Vec<Update> {
+    let mut results = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        results.push(edit(p, job, shared));
+    }
+    results
+}

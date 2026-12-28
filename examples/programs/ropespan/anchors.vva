@@ -1,0 +1,90 @@
+use crate::interval::{self, Span, Index};
+use crate::edit::Edit;
+
+// Positions are measured in the version before the current pass. The
+// deletion pass first maps both endpoints into the shorter document.
+pub fn delete(at: usize, start: usize, end: usize) -> usize {
+    if at <= start {
+        at
+    } else if at >= end {
+        at - (end - start)
+    } else {
+        start
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Bias {
+    Left,
+    Right,
+}
+
+fn insert(at: usize, cut: usize, len: usize, bias: Bias) -> usize {
+    if at < cut {
+        return at;
+    }
+    if at > cut {
+        return at + len;
+    }
+    match bias {
+        Bias::Left => at,
+        Bias::Right => at + len,
+    }
+}
+
+// The two anchors cling to retained text, so adding a prefix or suffix
+// outside a selection never makes that addition part of the selection.
+pub fn relocate(s: Span, change: &Edit) -> Option<Span> {
+    let x = delete(s.start, change.start, change.end);
+    let y = delete(s.end, change.start, change.end);
+    if x == y {
+        return None;
+    }
+    let len = change.insert.len();
+    let start = insert(x, change.start, len, Bias::Right);
+    let end = insert(y, change.start, len, Bias::Left);
+    Some(Span { start, end, id: s.id })
+}
+
+// A tree entirely before the cut can keep its root. An affected
+// subtree may contain newly equal starts, so reinsert by (start, ID).
+fn transfer(root: &Index, change: &Edit, out: &mut Index) {
+    let Some(n) = root else { return; };
+    transfer(&n.left, change, out);
+    if let Some(span) = relocate(n.span, change) {
+        *out = interval::insert(out, span);
+    }
+    transfer(&n.right, change, out);
+}
+
+// A same-width replacement can only change a start in [a,b) or an
+// end in (a,b]. An enclosing annotation keeps both its endpoints.
+fn touches(root: &Index, a: usize, b: usize) -> bool {
+    let Some(n) = root else { return false; };
+    if n.max_end <= a {
+        return false;
+    }
+    if n.span.start >= b {
+        return touches(&n.left, a, b);
+    }
+    if n.span.start >= a || (n.span.end > a && n.span.end <= b) {
+        return true;
+    }
+    touches(&n.left, a, b) || touches(&n.right, a, b)
+}
+
+pub fn apply(root: &Index, change: &Edit) -> Index {
+    if interval::maximum(root) <= change.start {
+        return root.clone();
+    }
+    if change.start == change.end && change.insert.is_empty() {
+        return root.clone();
+    }
+    if change.end - change.start == change.insert.len()
+        && !touches(root, change.start, change.end) {
+        return root.clone();
+    }
+    let mut out = None;
+    transfer(root, change, &mut out);
+    out
+}

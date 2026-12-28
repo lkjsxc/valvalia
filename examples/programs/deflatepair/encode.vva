@@ -1,0 +1,53 @@
+use crate::bits::{start, Writer};
+use crate::cost::{self, Quote};
+use crate::error::{fail, Error};
+use crate::{block, dynamic, lz, stored};
+
+pub const MAX: usize = 131072;
+
+pub fn choose(data: &[u8]) -> Result<(Quote, Writer), Error> {
+    let tokens = lz::parse(data);
+    let plan = dynamic::plan(&tokens)?;
+    let quote = cost::quote(data.len(), &tokens, &plan);
+    let mut w = start();
+    let bits = match quote.winner() {
+        0 => {
+            stored::write(&mut w, data);
+            quote.plain.bits()
+        }
+        1 => {
+            block::fixed_block(&mut w, &tokens)?;
+            quote.fixed.bits()
+        }
+        _ => {
+            plan.write(&mut w, &tokens);
+            quote.dynamic.bits()
+        }
+    };
+    if w.pos != bits {
+        return Err(fail("cost", w.pos));
+    }
+    Ok((quote, w))
+}
+
+pub fn raw(data: &[u8], mode: &str) -> Result<Writer, Error> {
+    if data.len() > MAX {
+        return Err(fail("limit", MAX));
+    }
+    let mut w = start();
+    match mode {
+        "stored" => stored::write(&mut w, data),
+        "fixed" => block::fixed_block(&mut w, &lz::parse(data))?,
+        "dynamic" => {
+            let tokens = lz::parse(data);
+            let plan = dynamic::plan(&tokens)?;
+            plan.write(&mut w, &tokens);
+        }
+        "auto" => {
+            let (_, chosen) = choose(data)?;
+            return Ok(chosen);
+        }
+        _ => return Err(fail("mode", 0)),
+    }
+    Ok(w)
+}

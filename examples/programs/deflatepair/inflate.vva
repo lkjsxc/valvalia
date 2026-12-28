@@ -1,0 +1,38 @@
+use crate::bits::Reader;
+use crate::error::{fail, Error};
+use crate::{block, history, stored};
+
+pub fn raw(data: &[u8], limit: usize, window: usize, stored_only: bool) -> Result<Vec<u8>, Error> {
+    let mut h = history::new(limit);
+    h.allowed = window;
+    let mut r = Reader { data, pos: 0 };
+    loop {
+        let last = r.take(1)?;
+        let kind = r.take(2)?;
+        if stored_only && kind != 0 {
+            return Err(fail("type", r.pos - 2));
+        }
+        match kind {
+            0 => {
+                let start = h.out.len();
+                stored::block(&mut r, &mut h.out, limit)?;
+                h.sync(start);
+            }
+            1 => {
+                let books = block::fixed()?;
+                block::receive(&mut r, &books, &mut h)?;
+            }
+            2 => {
+                let books = crate::dynamic::read(&mut r)?;
+                block::receive(&mut r, &books, &mut h)?;
+            }
+            _ => return Err(fail("type", r.pos - 2)),
+        }
+        if last == 1 {
+            if (r.pos + 7) / 8 != data.len() {
+                return Err(fail("trailing", r.pos));
+            }
+            return Ok(h.out);
+        }
+    }
+}

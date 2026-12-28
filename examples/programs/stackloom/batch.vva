@@ -1,0 +1,59 @@
+// Each worker owns its machine and writes just one output slot. File
+// access and printing happen on the caller's thread, in argument order.
+mod error;
+mod scan;
+mod code;
+mod compile;
+mod machine;
+mod table;
+mod keys;
+mod memo;
+mod heap;
+mod items;
+mod native;
+mod collect;
+
+fn run(source: &str, stress: bool) -> Result<String, error::Fault> {
+    let program = compile::compile(source, true)?;
+    machine::execute(&program, stress, native::Direct { epoch: 1729 })
+}
+
+fn read(files: &mut ReadDirectory, path: &str) -> Result<String, String> {
+    let mut file = match files.open(path) {
+        Ok(f) => f,
+        Err(_) => return Err("1:1: cannot open script\n".to_string()),
+    };
+    let bytes = match file.read_to_end() {
+        Ok(data) => data,
+        Err(_) => return Err("1:1: cannot read script\n".to_string()),
+    };
+    match String::from_utf8(bytes) {
+        Ok(source) => Ok(source),
+        Err(_) => Err("1:1: expected UTF-8\n".to_string()),
+    }
+}
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout, threads: Threads) {
+    let mut inputs = Vec::new();
+    let mut stress = false;
+    for arg in args.args() {
+        match std::str::from_utf8(&arg) {
+            Ok("--stress") => stress = true,
+            Ok(path) => inputs.push(read(&mut files, path)),
+            Err(_) => inputs.push(Err("1:1: invalid path\n".to_string())),
+        }
+    }
+    let mut outputs = vec![String::new(); inputs.len()];
+    std::slice::par_for_each(&mut outputs, |i, slot| {
+        *slot = match &inputs[i] {
+            Ok(source) => match run(source, stress) {
+                Ok(text) => text,
+                Err(e) => e.render(),
+            },
+            Err(message) => message.clone(),
+        };
+    });
+    for text in outputs {
+        out.write(text.as_bytes());
+    }
+}

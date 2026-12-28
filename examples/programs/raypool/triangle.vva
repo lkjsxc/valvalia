@@ -1,0 +1,41 @@
+use crate::algebra::Metric;
+use crate::camera::Ray;
+use crate::error::Fault;
+use crate::fields::Fields;
+use crate::scene::Surface;
+use crate::vector::V;
+
+#[derive(Clone, Copy)]
+pub struct Triangle {
+    pub a: V,
+    pub ab: V,
+    pub ac: V,
+    normal: V,
+}
+
+pub fn read(f: &mut Fields) -> Result<Triangle, Fault> {
+    let a = f.point()?;
+    let ab = f.point()? - a;
+    let ac = f.point()? - a;
+    f.end()?;
+    let cross = ab.cross(ac);
+    if cross.length() < 0.000001 { return Err(Fault::Range); }
+    Ok(Triangle { a, ab, ac, normal: cross.unit() })
+}
+
+impl Surface for Triangle {
+    fn contact(&self, ray: Ray) -> Option<(f64, V)> {
+        let p = ray.dir.cross(self.ac);
+        let determinant = self.ab.dot(p);
+        if determinant.abs() < 0.000000000001 { return None; }
+        let s = ray.origin - self.a;
+        let u = s.dot(p) / determinant;
+        if u < -0.000000000001 || u > 1.000000000001 { return None; }
+        let q = s.cross(self.ab);
+        let v = ray.dir.dot(q) / determinant;
+        if v < -0.000000000001 || u + v > 1.000000000001 { return None; }
+        let t = self.ac.dot(q) / determinant;
+        if t < ray.low || t > ray.high { return None; }
+        Some((t, self.normal))
+    }
+}

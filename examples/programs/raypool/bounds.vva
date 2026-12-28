@@ -1,0 +1,81 @@
+// Conservative axis intervals. Parallel rays never divide by zero.
+use crate::camera::Ray;
+use crate::scene::Body;
+use crate::vector::{v, V};
+
+#[derive(Clone, Copy)]
+pub struct Bounds {
+    pub min: V,
+    pub max: V,
+}
+
+fn lower(a: V, b: V) -> V {
+    v(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z))
+}
+
+fn upper(a: V, b: V) -> V {
+    v(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z))
+}
+
+pub fn enclose(body: Body) -> Bounds {
+    let (lo, hi) = match body {
+        Body::Ball(ball) => {
+            let radius = v(ball.radius, ball.radius, ball.radius);
+            (ball.center - radius, ball.center + radius)
+        }
+        Body::Face(face) => {
+            let b = face.a + face.ab;
+            let c = face.a + face.ac;
+            (lower(face.a, lower(b, c)), upper(face.a, upper(b, c)))
+        }
+    };
+    let pad = v(0.00000001, 0.00000001, 0.00000001);
+    Bounds { min: lo - pad, max: hi + pad }
+}
+
+fn slab(origin: f64, d: f64, lo: f64, hi: f64, range: &mut Interval) -> bool {
+    if d == 0.0 { return lo <= origin && origin <= hi; }
+    let a = (lo - origin) / d;
+    let b = (hi - origin) / d;
+    range.start = range.start.max(a.min(b));
+    range.end = range.end.min(a.max(b));
+    range.start <= range.end
+}
+
+struct Interval {
+    start: f64,
+    end: f64,
+}
+
+impl Bounds {
+    pub fn union(self, other: Bounds) -> Bounds {
+        Bounds {
+            min: lower(self.min, other.min),
+            max: upper(self.max, other.max),
+        }
+    }
+
+    pub fn longest(self) -> usize {
+        let size = self.max - self.min;
+        if size.x >= size.y && size.x >= size.z { return 0; }
+        if size.y >= size.z { 1 } else { 2 }
+    }
+
+    pub fn key(self, axis: usize) -> f64 {
+        let sum = self.min + self.max;
+        match axis {
+            0 => sum.x,
+            1 => sum.y,
+            _ => sum.z,
+        }
+    }
+
+    pub fn admits(&self, ray: Ray) -> bool {
+        let p = ray.origin;
+        let d = ray.dir;
+        let mut range = Interval { start: ray.low, end: ray.high };
+        slab(p.x, d.x, self.min.x, self.max.x, &mut range)
+            && slab(p.y, d.y, self.min.y, self.max.y, &mut range)
+            && slab(p.z, d.z, self.min.z, self.max.z, &mut range)
+    }
+}

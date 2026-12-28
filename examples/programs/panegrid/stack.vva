@@ -1,0 +1,47 @@
+// Changing stack order can affect only the intersections crossed by
+// the moving pane. Pane identities, histories and input streams move
+// together. Hidden panes can still be reordered.
+use crate::dirty::{self, Damage};
+use crate::frame;
+use crate::geometry;
+use crate::pane::Pane;
+
+fn locate(panes: &[Pane], id: usize) -> usize {
+    let mut i = 0usize;
+    while i < panes.len() {
+        if panes[i].id == id {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+fn cross(damage: &mut Damage, a: &Pane, b: &Pane) {
+    if a.visible && b.visible {
+        let overlap = geometry::intersect(frame::bounds(a), frame::bounds(b));
+        dirty::mark(damage, overlap);
+    }
+}
+
+pub fn reorder(panes: &mut [Pane], damage: &mut Damage, id: usize, target: usize) {
+    let mut at = locate(panes, id);
+    while at < target {
+        cross(damage, &panes[at], &panes[at + 1]);
+        panes.swap(at, at + 1);
+        at += 1;
+    }
+    while at > target {
+        cross(damage, &panes[at], &panes[at - 1]);
+        panes.swap(at, at - 1);
+        at -= 1;
+    }
+}
+
+pub fn close(panes: &mut Vec<Pane>, damage: &mut Damage, id: usize) {
+    let index = locate(panes, id);
+    let removed = panes.remove(index);
+    if removed.visible {
+        dirty::mark(damage, frame::bounds(&removed));
+    }
+}

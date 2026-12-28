@@ -1,0 +1,10 @@
+struct Resolver<'a> { marker: &'a [u8] }
+pub fn main() {
+    let permanent = vec![1u8];
+    let resolver;
+    {
+        let temporary = vec![2u8];
+        resolver = Resolver { marker: &permanent[..] };
+    }
+    let _first = resolver.marker[0];
+}

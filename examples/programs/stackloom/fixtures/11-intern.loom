@@ -1,0 +1,14 @@
+let m = map();
+let i = 0;
+while i < 15 {
+    put(m, "key" + str(i), i);
+    set i = i + 1;
+}
+put(m, "key0", -1);
+print len(m);
+print keys(m)[0];
+print m["key" + "14"];
+print m["key0"];
+set m = nil;
+["recycle"];
+print "key" + "0";

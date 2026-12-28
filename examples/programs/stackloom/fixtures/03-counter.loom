@@ -1,0 +1,12 @@
+let peek = nil;
+fn make(n) {
+    fn inc() { set n = n + 1; return n; }
+    fn read() { return n; }
+    set peek = read;
+    return inc;
+}
+let next = make(0);
+print next();
+print next();
+print peek();
+print next();

@@ -1,0 +1,94 @@
+use crate::camera::Camera;
+use crate::grid::{Grid, Plan};
+use crate::scene::Scene;
+use crate::tile::{Tile, blank, fill};
+
+#[derive(Clone, Copy)]
+struct Pixel {
+    job: usize,
+    visits: usize,
+    color: [usize; 3],
+}
+
+pub struct Frame {
+    grid: Grid,
+    pixels: Vec<Pixel>,
+    completed: Vec<usize>,
+    samples: usize,
+}
+
+pub fn allocate(grid: Grid) -> Frame {
+    let empty = Pixel {
+        job: 0,
+        visits: 0,
+        color: [0usize; 3],
+    };
+    Frame {
+        grid,
+        pixels: vec![empty; grid.area()],
+        completed: vec![0usize; grid.jobs()],
+        samples: 0,
+    }
+}
+
+impl Frame {
+    pub fn merge(&mut self, tile: &Tile) {
+        let rect = tile.rect;
+        let expected = self.grid.rectangle(rect.job);
+        assert_eq!(expected.x0, rect.x0);
+        assert_eq!(expected.y0, rect.y0);
+        assert_eq!(expected.x1, rect.x1);
+        assert_eq!(expected.y1, rect.y1);
+        assert_eq!(tile.colors.len(), rect.area());
+        let mut cursor = 0usize;
+        for y in rect.y0..rect.y1 {
+            for x in rect.x0..rect.x1 {
+                let index = y * self.grid.width + x;
+                let visits = self.pixels[index].visits + 1;
+                self.pixels[index] = Pixel {
+                    job: rect.job,
+                    visits,
+                    color: tile.colors[cursor],
+                };
+                cursor += 1;
+            }
+        }
+        self.completed[rect.job] += 1;
+        self.samples += cursor;
+    }
+
+    pub fn audit(&self) {
+        assert_eq!(self.samples, self.grid.area());
+        for count in &self.completed {
+            assert_eq!(*count, 1);
+        }
+        for pixel in &self.pixels {
+            assert_eq!(pixel.visits, 1);
+        }
+    }
+
+    pub fn write(&self, out: &mut Stdout) {
+        self.audit();
+        out.write(format!("frame {} {} {} {}\n",
+            self.grid.width, self.grid.height, self.grid.side, self.grid.jobs()).as_bytes());
+        for job in 0..self.completed.len() {
+            out.write(format!("job {} {}\n", job, self.completed[job]).as_bytes());
+        }
+        for i in 0..self.pixels.len() {
+            let pixel = self.pixels[i];
+            let c = pixel.color;
+            out.write(format!("pixel {} {} {} {} {} {}\n",
+                i, pixel.job, pixel.visits, c[0], c[1], c[2]).as_bytes());
+        }
+    }
+}
+
+pub fn sequential(world: &Scene, camera: &Camera, plan: Plan) -> Frame {
+    let mut image = allocate(plan.grid);
+    for job in 0..plan.grid.jobs() {
+        let mut block = blank(plan.grid.rectangle(job));
+        fill(world, camera, plan.settings, &mut block);
+        image.merge(&block);
+    }
+    image
+}

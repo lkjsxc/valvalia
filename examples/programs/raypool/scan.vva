@@ -1,0 +1,30 @@
+// A repeatable beam survey over the z=0 aperture. Distance is in nanounits.
+use crate::camera::Ray;
+use crate::scene::Scene;
+use crate::vector::v;
+
+fn draw(seed: &mut usize, radius: usize) -> f64 {
+    *seed = (*seed * 48271) % 2147483647;
+    (*seed % (2 * radius + 1)) as f64 - radius as f64
+}
+
+pub fn survey(world: &Scene, count: usize, mut seed: usize, out: &mut Stdout) {
+    for i in 0..count {
+        let x = draw(&mut seed, 6);
+        let y = draw(&mut seed, 5);
+        let dx = if i % 3 == 0 { 0.0 } else { draw(&mut seed, 4) };
+        let dy = if i % 5 == 0 { 0.0 } else { draw(&mut seed, 4) };
+        let ray = Ray {
+            origin: v(x, y, 0.0),
+            dir: v(dx, dy, 9.0).unit(),
+            low: 0.0,
+            high: 50.0,
+        };
+        if let Some(hit) = world.closest(ray) {
+            let nano = (hit.distance * 1000000000.0 + 0.5) as u64;
+            out.write(format!("beam {} {}\n", hit.id, nano).as_bytes());
+        } else {
+            out.write(b"miss\n");
+        }
+    }
+}

@@ -6,7 +6,7 @@ use crate::reader::Reader;
 use crate::{blocks, decode, layout, ownership, validation};
 
 pub fn relocate<R: Reader<usize>>(bad: &[u8], good: &[u8], witness: &R,
-                                  expected: usize, slot: usize) -> Result<Vec<u8>, Error> {
+                                  expected: usize, slot: usize, planned: Option<usize>) -> Result<Vec<u8>, Error> {
     let image = decode::prefix(bad)?;
     let mut catalog = image.catalog;
     if !image.intact {
@@ -37,6 +37,11 @@ pub fn relocate<R: Reader<usize>>(bad: &[u8], good: &[u8], witness: &R,
         Ok(number) => number,
         Err(_) => slot,
     };
+    if let Some(destination) = planned {
+        if next != destination {
+            return Err(error("plan-changed", next));
+        }
+    }
     let mut store = blocks::open(&bad[image.data..]);
     store.stage.replacements[next] = witness.get_block(slot).to_vec();
     let mut changed = 0usize;

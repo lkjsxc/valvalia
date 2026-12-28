@@ -1,3 +1,9 @@
+mod capacity;
+mod rescue;
+mod sibling;
+mod references;
+mod release;
+mod receive;
 mod transfer;
 mod audit;
 mod retain;
@@ -63,8 +69,8 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words.is_empty() {
         return Err(error("syntax", 0));
     }
-    if words[0] == "mend" && words.len() == 3 {
-        return update::mend(source, dest, export::number(words[1])?, export::number(words[2])?);
+    if (words[0] == "mend" || words[0] == "rescue") && words.len() == 3 {
+        return update::mend(source, dest, export::number(words[1])?, export::number(words[2])?, words[0] == "rescue");
     }
     if words[0] == "scrub" && words.len() == 2 {
         return scrub::run(dest, words[1]);
@@ -80,6 +86,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     if words[0] == "shrink" && words.len() >= 3 {
         return transfer::shrink(dest, &words[1..]);
+    }
+    if words[0] == "receive" && words.len() == 2 {
+        return receive::run(dest, words[1]);
     }
     if words[0] == "fetch" && words.len() == 2 {
         return transfer::fetch(source, dest, words[1]);
@@ -143,6 +152,10 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "copy" && words.len() == 4 {
+        let root = snapshots::select(&image.catalog, words[1])?;
+        return sparse::copy(root, &store, words[2], export::number(words[3])?);
+    }
     if words[0] == "compare" && words.len() == 6 {
         return compare::ranges(&image.catalog, &store, &words[1..]);
     }
@@ -163,10 +176,16 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         publish::write(dest, &result)?;
         return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
     }
+    if words[0] == "policies" && words.len() == 5 {
+        return retain::compare(&image.catalog, &words[1..]);
+    }
     if words[0] == "relocate" && words.len() >= 2 {
         let labels = retain::select(&image.catalog, words[1], &words[2..])?;
         let names: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
         return retain::relocation(&image.catalog, &names);
+    }
+    if words[0] == "release" && words.len() >= 2 {
+        return release::forecast(&image.catalog, &words[1..]);
     }
     if words[0] == "available" && words.len() == 2 {
         return ownership::available(&image.catalog, export::number(words[1])?);
@@ -181,6 +200,12 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     if words[0] == "tree" && words.len() == 2 {
         return revision::tree(&image.catalog, &store, words[1]);
+    }
+    if words[0] == "reshape" && words.len() >= 5 {
+        let bytes = compact::reshape(&mut image.catalog, &mut store, &words[1..])?;
+        update::verify(&bytes)?;
+        publish::write(dest, &bytes)?;
+        return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
     }
     if words[0] == "compact" {
         let bytes = compact::encode(&image.catalog, &store, &words[1..])?;

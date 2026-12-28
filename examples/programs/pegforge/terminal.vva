@@ -1,0 +1,54 @@
+use crate::parser::{Miss, Parser};
+
+pub struct Literal {
+    pub text: &'static str,
+}
+
+impl<'a> Parser<'a> for Literal {
+    type Output = &'a str;
+
+    fn parse(&self, source: &'a str, at: usize) -> Result<(&'a str, usize), Miss<'a>> {
+        let tail = &source[at..];
+        if tail.starts_with(self.text) {
+            let next = at + self.text.len();
+            return Ok((&source[at..next], next));
+        }
+        Err(Miss { suffix: tail, expected: self.text })
+    }
+}
+
+pub struct Class {
+    pub name: &'static str,
+    pub test: Box<dyn Fn(u8) -> bool>,
+}
+
+pub fn range(name: &'static str, low: u8, high: u8) -> Class {
+    Class { name, test: Box::new(move |b| b >= low && b <= high) }
+}
+
+impl<'a> Parser<'a> for Class {
+    type Output = u8;
+
+    fn parse(&self, source: &'a str, at: usize) -> Result<(u8, usize), Miss<'a>> {
+        if at < source.len() {
+            let byte = source.as_bytes()[at];
+            if byte < 128 && (self.test)(byte) {
+                return Ok((byte, at + 1));
+            }
+        }
+        Err(Miss { suffix: &source[at..], expected: self.name })
+    }
+}
+
+pub struct End {}
+
+impl<'a> Parser<'a> for End {
+    type Output = &'a str;
+
+    fn parse(&self, source: &'a str, at: usize) -> Result<(&'a str, usize), Miss<'a>> {
+        if at == source.len() {
+            return Ok((&source[at..], at));
+        }
+        Err(Miss { suffix: &source[at..], expected: "end" })
+    }
+}

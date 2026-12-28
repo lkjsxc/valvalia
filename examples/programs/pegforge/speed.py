@@ -1,0 +1,30 @@
+"""In-program timings. Include grammar setup, parsing and rendering."""
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+CASES = {
+    "depth": "X" + "(" * 80 + "1" + ")" * 80,
+    "table": "K{" + ",".join(f'key{i}: "abc"' for i in range(100)) + "}",
+    "prefix": "RA=" + "|".join("B" + c for c in "bcdefghijklmnopq") +
+              ";B=" + "a" * 512 + ":" + "a" * 512 + "!",
+}
+
+
+def run(compiler, engine, oracle):
+    batch = []
+    labels = []
+    for name, request in CASES.items():
+        for mode in ["plain", "memo"]:
+            batch.append(request if mode == "plain" else request[0].lower() + request[1:])
+            labels.append(name + "-" + mode)
+    expected = subprocess.check_output([oracle, *batch], text=True, timeout=10).splitlines()
+    results = subprocess.check_output(
+        [compiler, "run", HERE / "bench.vva", "--engine", engine, "--grant", "args",
+         "--grant", "out", "--grant", "clock", "--", *batch],
+        timeout=45, text=True).splitlines()
+    for label, line, want in zip(labels, results, expected, strict=True):
+        ns, got = line.split(" ", 1)
+        if got != want:
+            raise SystemExit(f"{label}: expected {want!r}, got {got!r}")
+        print(f"{engine} {label} elapsed_ns {int(ns)}", flush=True)

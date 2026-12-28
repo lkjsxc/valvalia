@@ -1,0 +1,73 @@
+use crate::vector::{v, V};
+use crate::fields::Fields;
+use crate::error::Fault;
+
+#[derive(Clone, Copy)]
+pub struct Ray {
+    pub origin: V,
+    pub dir: V,
+    pub low: f64,
+    pub high: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Camera {
+    pub width: usize,
+    pub height: usize,
+    eye: V,
+    forward: V,
+    right: V,
+    up: V,
+    scale: f64,
+}
+
+pub fn default_camera() -> Camera {
+    Camera {
+        width: 1,
+        height: 1,
+        eye: v(0.0, 0.0, 0.0),
+        forward: v(0.0, 0.0, 1.0),
+        right: v(1.0, 0.0, 0.0),
+        up: v(0.0, 1.0, 0.0),
+        scale: 1.0,
+    }
+}
+
+pub fn read(f: &mut Fields) -> Result<Camera, Fault> {
+    let width = f.index(128)?;
+    let height = f.index(128)?;
+    let eye = f.point()?;
+    let target = f.point()?;
+    let vertical = f.point()?;
+    let scale = f.number()?;
+    f.end()?;
+    if width == 0 || height == 0 || scale <= 0.0 { return Err(Fault::Range); }
+    let delta = target - eye;
+    if delta.length() < 0.000001 { return Err(Fault::Pose); }
+    let forward = delta.unit();
+    let side = vertical.cross(forward);
+    if side.length() < 0.000001 { return Err(Fault::Pose); }
+    let right = side.unit();
+    let up = forward.cross(right);
+    Ok(Camera { width, height, eye, forward, right, up, scale })
+}
+
+impl Camera {
+    pub fn ray(&self, x: usize, y: usize, dx: f64, dy: f64) -> Ray {
+        let h = self.height as f64;
+        let u = (2.0 * (x as f64 + dx) - self.width as f64) * self.scale / h;
+        let w = (h - 2.0 * (y as f64 + dy)) * self.scale / h;
+        Ray {
+            origin: self.eye,
+            dir: (self.forward + self.right * u + self.up * w).unit(),
+            low: 0.000001,
+            high: 100000000.0,
+        }
+    }
+
+    pub fn pixel(&self, f: &mut Fields) -> Result<(usize, usize), Fault> {
+        let x = f.index(self.width - 1)?;
+        let y = f.index(self.height - 1)?;
+        Ok((x, y))
+    }
+}

@@ -1,0 +1,91 @@
+use crate::tree;
+use crate::camera::Ray;
+use crate::error::Fault;
+use crate::fields::Fields;
+use crate::sphere;
+use crate::triangle;
+
+pub trait Surface {
+    fn contact(&self, ray: Ray) -> Option<(f64, V)>;
+}
+
+#[derive(Clone, Copy)]
+pub enum Body {
+    Ball(sphere::Sphere),
+    Face(triangle::Triangle),
+}
+
+fn intersect<S: Surface>(surface: &S, ray: Ray) -> Option<(f64, V)> {
+    surface.contact(ray)
+}
+
+impl Body {
+    pub fn contact(&self, ray: Ray) -> Option<(f64, V)> {
+        match self {
+            Body::Ball(s) => intersect(s, ray),
+            Body::Face(t) => intersect(t, ray),
+        }
+    }
+}
+use crate::vector::V;
+
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub id: usize,
+    pub material: usize,
+    pub distance: f64,
+    pub normal: V,
+}
+
+#[derive(Clone, Copy)]
+pub struct Object {
+    pub id: usize,
+    pub material: usize,
+    pub body: Body,
+}
+
+pub struct Scene {
+    pub objects: Vec<Object>,
+    index: tree::Tree,
+    pub paint: crate::paint::Palette,
+}
+
+pub fn empty() -> Scene {
+    Scene { objects: Vec::new(), index: tree::empty(), paint: crate::paint::palette() }
+}
+
+pub fn read_ray(f: &mut Fields) -> Result<Ray, Fault> {
+    let origin = f.point()?;
+    let direction = f.point()?;
+    let low = f.number()?;
+    let high = f.number()?;
+    f.end()?;
+    if low < 0.0 || high < low || direction.length() < 0.000001 {
+        return Err(Fault::Range);
+    }
+    Ok(Ray { origin, dir: direction.unit(), low, high })
+}
+
+impl Scene {
+    pub fn add(&mut self, f: &mut Fields, ball: bool) -> Result<(), Fault> {
+        if self.objects.len() == 64 { return Err(Fault::Capacity); }
+        let id = f.index(65535)?;
+        let material = f.index(63)?;
+        if id == 0 { return Err(Fault::Range); }
+        for item in &self.objects {
+            if item.id == id { return Err(Fault::Duplicate); }
+        }
+        let body = if ball {
+            Body::Ball(sphere::read(f)?)
+        } else {
+            Body::Face(triangle::read(f)?)
+        };
+        self.objects.push(Object { id, material, body });
+        self.index.rebuild(&self.objects);
+        Ok(())
+    }
+
+    pub fn closest(&self, ray: Ray) -> Option<Hit> {
+        self.index.closest(&self.objects, ray)
+    }
+}

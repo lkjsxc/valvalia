@@ -1,0 +1,36 @@
+use crate::dimacs::Formula;
+
+// Keep variable identity local to the client. All shared constraints
+// operate on borrowed domain values, converting at the clause boundary.
+pub trait Encoder {
+    type Var;
+    fn literal(&self, v: &Self::Var) -> i32;
+    fn emit(&mut self, clause: Vec<i32>);
+}
+
+pub fn at_most_one<E: Encoder>(encoder: &mut E, choices: &[E::Var]) {
+    for i in 0..choices.len() {
+        let a = encoder.literal(&choices[i]);
+        for j in 0..i {
+            let b = encoder.literal(&choices[j]);
+            encoder.emit(vec![-a, -b]);
+        }
+    }
+}
+
+pub fn exactly_one<E: Encoder>(encoder: &mut E, choices: &[E::Var]) {
+    let mut some = Vec::new();
+    for x in choices { some.push(encoder.literal(x)); }
+    encoder.emit(some);
+    at_most_one(encoder, choices);
+}
+
+pub fn implies<E: Encoder>(encoder: &mut E, a: &E::Var, b: &E::Var, positive: bool) {
+    let left = encoder.literal(a);
+    let right = encoder.literal(b);
+    encoder.emit(vec![-left, if positive { right } else { -right }]);
+}
+
+pub fn empty() -> Formula {
+    Formula { vars: 0, clauses: Vec::new() }
+}

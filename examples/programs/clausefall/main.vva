@@ -1,0 +1,101 @@
+mod portfolio;
+mod hall;
+mod iter;
+mod graph;
+mod encoder;
+mod sudoku;
+mod proof;
+mod restart;
+mod heap;
+mod analysis;
+mod arena;
+mod trail;
+mod dimacs;
+mod solver;
+
+enum Error { Input(dimacs::Syntax) }
+
+impl From<dimacs::Syntax> for Error {
+    fn from(value: dimacs::Syntax) -> Self { Error::Input(value) }
+}
+
+fn run(text: &str) -> Result<String, Error> {
+    let text = text.trim();
+    let mut fixed = false;
+    let mut parallel = false;
+    let mut negative = false;
+    let mut body = text;
+    if text.starts_with("@") {
+        let (options, rest) = text.split_once('\n').ok_or(dimacs::Syntax::Header)?;
+        for option in options[1..].split_whitespace() {
+            match option {
+                "fixed" => fixed = true,
+                "portfolio" => parallel = true,
+                "negative" => negative = true,
+                _ => return Err(Error::Input(dimacs::Syntax::Header)),
+            }
+        }
+        body = rest;
+    }
+    let mut board = None;
+    let mut colours = None;
+    let f = if let Some(data) = body.strip_prefix("sudoku ") {
+        let (formula, puzzle) = sudoku::encode(data)?;
+        board = Some(puzzle);
+        formula
+    } else if let Some(data) = body.strip_prefix("graph ") {
+        let (formula, problem) = graph::encode(data)?;
+        colours = Some(problem);
+        formula
+    } else {
+        dimacs::parse(body)?
+    };
+    let policy = restart::Solver::new(f.vars, fixed, negative);
+    let answer = if parallel {
+        portfolio::solve(&f, &policy)
+    } else {
+        solver::solve(&f, &policy)
+    };
+    let stats = answer.stats;
+    let result = answer.model;
+    let checked = if f.vars >= 20 && !stats.hints.is_empty() {
+        proof::hinted(&f, &stats.proof, &stats.hints, result.is_none())
+    } else {
+        proof::verify(&f, &stats.proof, result.is_none())
+    };
+    if !checked {
+        return Ok(String::from("INVALID PROOF"));
+    }
+    let mut counts = format!(" | {} {} {} {} {}", stats.conflicts, stats.decisions, stats.skipped, stats.restarts, stats.deleted);
+    proof::append(&mut counts, &stats.proof);
+    match result {
+        None => Ok(format!("UNSAT{counts}")),
+        Some(model) => {
+            let mut line = String::from("SAT");
+            for i in 1..model.len() {
+                line.push_str(&format!(" {}", model[i]));
+            }
+            if let Some(puzzle) = board {
+                line.push_str(" = ");
+                line.push_str(&puzzle.decode(&model));
+            }
+            if let Some(problem) = colours {
+                line.push_str(" = ");
+                line.push_str(&problem.decode(&model));
+            }
+            line.push_str(&counts);
+            Ok(line)
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let data = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for item in data.split('%') {
+        match run(item) {
+            Ok(line) => out.write(line.as_bytes()),
+            Err(_) => out.write(b"ERROR"),
+        }
+        out.write(b"\n");
+    }
+}

@@ -1,0 +1,82 @@
+// A zero scalar denotes an empty cell. Width flags occupy bits 42 and 43.
+// The low 48 bits are independent of style and pane identity.
+const WIDE: u64 = 1u64 << 42;
+const TRAIL: u64 = 1u64 << 43;
+const CODE: u64 = (1u64 << 21) - 1;
+
+pub struct Width {
+    pub scalar: usize,
+    pub columns: usize,
+}
+
+pub fn table() -> Vec<Width> {
+    let mut rules = Vec::new();
+    for line in include_str!("fixtures/widths.txt").lines() {
+        let (key, value) = line.split_once(' ').unwrap();
+        rules.push(Width {
+            scalar: key.parse::<usize>().unwrap(),
+            columns: value.parse::<usize>().unwrap(),
+        });
+    }
+    rules
+}
+
+pub fn columns(rules: &[Width], scalar: usize) -> usize {
+    if scalar < 128 {
+        return 1;
+    }
+    for rule in rules {
+        if rule.scalar == scalar {
+            return rule.columns;
+        }
+    }
+    1
+}
+
+pub fn wide(cell: u64) -> bool {
+    cell & WIDE != 0
+}
+
+pub fn tail(cell: u64) -> bool {
+    cell & TRAIL != 0
+}
+
+// Erasing either end removes the entire glyph. The other end may be
+// outside the requested erase interval.
+pub fn clear(line: &mut [u64], x: usize) {
+    let old = line[x];
+    if wide(old) {
+        line[x + 1] = 0;
+    }
+    if tail(old) {
+        line[x - 1] = 0;
+    }
+    line[x] = 0;
+}
+
+pub fn replace(line: &mut [u64], x: usize, scalar: usize, style: usize, width: usize) {
+    clear(line, x);
+    let attr = (style as u64) << 48;
+    if width == 2 {
+        clear(line, x + 1);
+        line[x] = scalar as u64 | attr | WIDE;
+        line[x + 1] = attr | TRAIL;
+    } else {
+        line[x] = scalar as u64 | attr;
+    }
+}
+
+// The last combining scalar wins. A mark with no base is ignored.
+pub fn combine(line: &mut [u64], after: usize, scalar: usize) {
+    if after == 0 {
+        return;
+    }
+    let mut x = after - 1;
+    if tail(line[x]) {
+        x -= 1;
+    }
+    if line[x] & CODE != 0 {
+        let mask = CODE << 21;
+        line[x] = (line[x] & !mask) | ((scalar as u64) << 21);
+    }
+}

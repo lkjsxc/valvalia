@@ -1,0 +1,62 @@
+use crate::cut::{self, Offset};
+use crate::rope::{self, Rope};
+
+pub struct Edit {
+    pub start: usize,
+    pub end: usize,
+    pub insert: String,
+}
+
+#[derive(Clone, Copy)]
+pub enum Failure {
+    Invalid(Offset),
+    Syntax,
+}
+
+impl From<Offset> for Failure {
+    fn from(value: Offset) -> Failure {
+        Failure::Invalid(value)
+    }
+}
+
+pub fn message(err: Failure) -> &'static str {
+    match err {
+        Failure::Invalid(offset) => cut::name(offset),
+        Failure::Syntax => "syntax",
+    }
+}
+
+pub fn position(token: &str) -> Result<usize, Failure> {
+    token.parse::<usize>().map_err(|_| Failure::Syntax)
+}
+
+pub fn pair(raw: &str) -> Result<(usize, usize), Failure> {
+    let (a, b) = raw.split_once(' ').ok_or(Failure::Syntax)?;
+    Ok((position(a)?, position(b)?))
+}
+
+pub fn parse(op: &str, arg: &str) -> Result<Edit, Failure> {
+    if op == "delete" {
+        let (start, end) = pair(arg)?;
+        return Ok(Edit { start, end, insert: String::new() });
+    }
+    let (a, rest) = arg.split_once(' ').ok_or(Failure::Syntax)?;
+    let start = position(a)?;
+    if op == "insert" {
+        return Ok(Edit { start, end: start, insert: crate::replay::decode(rest) });
+    }
+    let (b, payload) = rest.split_once(' ').ok_or(Failure::Syntax)?;
+    let end = position(b)?;
+    Ok(Edit { start, end, insert: crate::replay::decode(payload) })
+}
+
+// Build a complete successor before publishing any change to the caller.
+pub fn apply(root: &Rope, change: &Edit) -> Result<Rope, Failure> {
+    if change.start > change.end {
+        return Err(Failure::Invalid(Offset::Reversed));
+    }
+    let (before, tail) = cut::split(root, change.start)?;
+    let (_, after) = cut::split(&tail, change.end - change.start)?;
+    let middle = rope::from_text(&change.insert);
+    Ok(rope::join(rope::join(before, middle), after))
+}

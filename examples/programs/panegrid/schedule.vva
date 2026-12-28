@@ -1,0 +1,73 @@
+// A paired section starts after the two pane declarations. Split once
+// into borrowed commands. Frame boundaries are identical in both lanes,
+// including frames where one or both panes receive no edits.
+use crate::geometry::{self, Rect};
+
+pub struct Work<'a> {
+    pub frame: usize,
+    pub commands: Vec<&'a [usize]>,
+}
+
+pub struct Barrier {
+    pub frame: usize,
+    pub clip: Rect,
+    pub reverse: bool,
+}
+
+pub struct Schedule<'a> {
+    pub lower: Vec<Work<'a>>,
+    pub upper: Vec<Work<'a>>,
+    pub barriers: Vec<Barrier>,
+    pub first: usize,
+    pub dump: bool,
+}
+
+fn work<'a>(frame: usize) -> Work<'a> {
+    Work { frame, commands: Vec::new() }
+}
+
+pub fn split<'a>(
+    input: &'a [Vec<usize>],
+    bottom: usize,
+    top: usize,
+    clip: Rect,
+) -> Schedule<'a> {
+    let mut plan = Schedule {
+        lower: Vec::new(),
+        upper: Vec::new(),
+        barriers: Vec::new(),
+        first: input[0][1],
+        dump: false,
+    };
+    let mut area = clip;
+    let mut number = 1usize;
+    let mut low = work(1);
+    let mut high = work(1);
+    for a in &input[1..] {
+        match a[0] {
+            18 => area = geometry::rect(a[1], a[2], a[3], a[4]),
+            19 => plan.dump = true,
+            22 => {
+                plan.barriers.push(Barrier {
+                    frame: number,
+                    clip: area,
+                    reverse: a[1] == 1,
+                });
+                plan.lower.push(low);
+                plan.upper.push(high);
+                number += 1;
+                low = work(number);
+                high = work(number);
+            }
+            _ => {
+                if a[1] == bottom {
+                    low.commands.push(a.as_slice());
+                } else {
+                    assert_eq!(a[1], top);
+                    high.commands.push(a.as_slice());
+                }
+            }
+        }
+    }
+    plan
+}

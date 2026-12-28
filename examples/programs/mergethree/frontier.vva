@@ -1,0 +1,95 @@
+// Myers wavefront indexed by deletion count j. On layer d the diagonal
+// x-y is 2*j-d. This avoids negative indices and stores only one parity.
+pub struct Search {
+    pub distance: usize,
+    pub deletes: usize,
+    pub insert_limit: usize,
+    pub rows: Vec<Vec<usize>>,
+}
+
+// Select the incoming edge ending furthest along this diagonal. Prefer
+// insertion on equal endpoints (deletion only wins from equal starts).
+pub fn deletion(previous: &[usize], j: usize) -> bool {
+    j > 0 && (j == previous.len() || previous[j-1] >= previous[j])
+}
+
+pub fn advance(previous: &[usize], j: usize) -> usize {
+    if previous.is_empty() {
+        return 0;
+    }
+    if deletion(previous, j) {
+        previous[j-1] + 1
+    } else {
+        previous[j]
+    }
+}
+
+// Align the two texts without shifting either one. Every equality
+// gives a line we can keep in some script. The optimal script keeps
+// at least that many lines. This bounds both edit counts separately,
+// even when the optimal path shifts far from the main diagonal.
+fn guaranteed_keeps(a: &[&[u8]], b: &[&[u8]]) -> usize {
+    let common = a.len().min(b.len());
+    let mut matched = 0;
+    for i in 0..common {
+        if a[i] == b[i] {
+            matched += 1;
+        }
+    }
+    matched
+}
+
+// At row d, j deletions imply d-j insertions. Omit both impossible
+// tails. Rows still include *all* candidates that can win a tie.
+pub fn first(d: usize, insert_limit: usize) -> usize {
+    if d > insert_limit {
+        d - insert_limit
+    } else {
+        0
+    }
+}
+
+pub fn search(a: &[&[u8]], b: &[&[u8]], trace: bool) -> Search {
+    let mut insert_limit = b.len();
+    let mut delete_limit = a.len();
+    let mut offset = 0;
+    let mut rows = Vec::new();
+    let mut previous: Vec<usize> = Vec::new();
+    let mut d = 0;
+    loop {
+        // On easy diffs the extra full scan costs more than the few
+        // cells saved. Retain every column of the existing trace so
+        // backtracking uses the same offsets before and after tightening.
+        if d == 16 {
+            let keep = guaranteed_keeps(a, b);
+            insert_limit = insert_limit.min((b.len() - keep).max(d));
+            delete_limit = delete_limit.min((a.len() - keep).max(d));
+        }
+        let start = first(d, insert_limit);
+        let last = d.min(delete_limit);
+        let mut current = Vec::with_capacity(last + 1 - start);
+        let mut j = start;
+        while j <= last {
+            let mut x = advance(&previous, j - offset);
+            let mut y = x + d - 2 * j;
+            while x < a.len() && y < b.len() && a[x] == b[y] {
+                x += 1;
+                y += 1;
+            }
+            if x == a.len() && y == b.len() {
+                if trace && d > 0 {
+                    rows.push(previous);
+                }
+                return Search { distance: d, deletes: j, insert_limit, rows };
+            }
+            current.push(x);
+            j += 1;
+        }
+        if trace && d > 0 {
+            rows.push(previous);
+        }
+        offset = start;
+        previous = current;
+        d += 1;
+    }
+}

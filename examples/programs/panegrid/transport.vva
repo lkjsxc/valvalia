@@ -1,0 +1,83 @@
+// Short writes are modeled at the byte boundary. The destination never
+// retains a reference to a run or its temporary encoding.
+use std::io::IoSlice;
+use crate::runs::{Run, Runs, Sink};
+use crate::trace;
+
+pub struct Failure {
+    pub offset: usize,
+}
+
+trait Writer {
+    fn write(&mut self, bytes: IoSlice) -> Result<usize, Failure>;
+}
+
+pub struct Packet {
+    pub bytes: Vec<u8>,
+    pub writes: usize,
+    accept: Box<dyn Fn(usize) -> usize>,
+}
+
+pub fn packet(limit: usize, stop: usize) -> Packet {
+    Packet {
+        bytes: Vec::new(),
+        writes: 0,
+        accept: Box::new(move |offset| limit.min(stop.saturating_sub(offset))),
+    }
+}
+
+impl Writer for Packet {
+    fn write(&mut self, bytes: IoSlice) -> Result<usize, Failure> {
+        let offset = self.bytes.len();
+        let n = bytes.len().min((self.accept)(offset));
+        self.writes += 1;
+        if n == 0 {
+            return Err(Failure { offset });
+        }
+        for i in 0..n {
+            self.bytes.push(bytes[i]);
+        }
+        Ok(n)
+    }
+}
+
+fn drain(writer: &mut dyn Writer, data: &[u8]) -> Result<(), Failure> {
+    let mut rest = IoSlice::new(data);
+    while !rest.is_empty() {
+        let n = writer.write(rest)?;
+        rest.advance(n);
+    }
+    Ok(())
+}
+
+pub fn write_run(packet: &mut Packet, run: &Run<u64>) -> Result<(), Failure> {
+    let mut encoded = String::new();
+    trace::encode(run, &mut encoded);
+    drain(packet, encoded.as_bytes())
+}
+
+impl Sink<u64> for Packet {
+    type Error = Failure;
+    fn send(&mut self, run: Run<u64>) -> Result<(), Failure> {
+        write_run(self, &run)
+    }
+}
+
+pub fn transfer(mut it: Runs, packet: &mut Packet) -> Result<(), Failure> {
+    while let Some(run) = it.next() {
+        packet.send(run)?;
+    }
+    Ok(())
+}
+
+pub fn report(packet: &Packet, result: Result<(), Failure>, out: &mut String) {
+    out.push_str(&format!("W {}", packet.writes));
+    match result {
+        Ok(()) => out.push_str(" ok"),
+        Err(failure) => out.push_str(&format!(" !{}", failure.offset)),
+    }
+    for b in &packet.bytes {
+        out.push_str(&format!(" {}", *b));
+    }
+    out.push('\n');
+}

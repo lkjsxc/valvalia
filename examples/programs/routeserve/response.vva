@@ -1,0 +1,105 @@
+use crate::handler::{Content, Response};
+use crate::{handler, router};
+
+pub fn phrase(code: u16) -> &'static str {
+    match code {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Content Too Large",
+        414 => "URI Too Long",
+        417 => "Expectation Failed",
+        431 => "Request Header Fields Too Large",
+        505 => "HTTP Version Not Supported",
+        _ => "Internal Server Error",
+    }
+}
+
+pub fn error(code: u16) -> Response<'static> {
+    Response { allow: "", status: code, content: Content::Borrowed(phrase(code).as_bytes()) }
+}
+
+pub trait Policy {
+    fn plan(&mut self, name: &'static str, value: &str, size: usize) -> Result<handler::Plan, handler::Failure>;
+}
+
+pub fn reply<'a, P: Policy>(
+    method: &str,
+    target: &'a str,
+    body: &'a [u8],
+    filters: &mut P,
+) -> Response<'a> {
+    let route = match router::choose(method, target, false) {
+        Ok(route) => route,
+        Err(405) => {
+            let mut response = error(405);
+            response.allow = if router::choose("POST", target, false).is_ok() {
+                "GET, HEAD, POST"
+            } else {
+                "GET, HEAD"
+            };
+            return response;
+        }
+        Err(code) => return error(code),
+    };
+    let result = match filters.plan(route.handler, route.parameter, body.len()) {
+        Ok(plan) => handler::finish(plan, &route, body),
+        Err(problem) => Err(problem),
+    };
+    match result {
+        Ok(response) => response,
+        Err(problem) => {
+            let (status, text) = handler::error(problem);
+            Response { allow: "", status, content: Content::Owned(text.into_bytes()) }
+        }
+    }
+}
+
+pub struct Writer {
+    pub bytes: Vec<u8>,
+    pub width: usize,
+}
+
+impl Writer {
+    fn write(&mut self, bytes: &[u8]) -> usize {
+        let n = bytes.len().min(self.width);
+        self.bytes.extend_from_slice(&bytes[..n]);
+        n
+    }
+
+    fn send(&mut self, bytes: &[u8]) {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let written = self.write(&bytes[offset..]);
+            assert!(written > 0);
+            offset += written;
+        }
+    }
+
+    pub fn serialize(&mut self, response: &Response, head: bool, close: bool) {
+        let code = response.status;
+        let status = format!("HTTP/1.1 {} {}\r\n", code, phrase(code));
+        self.send(status.as_bytes());
+        if code != 204 {
+            let length = format!("Content-Length: {}\r\n", response.bytes().len());
+            self.send(length.as_bytes());
+            self.send(b"Content-Type: application/octet-stream\r\n");
+        }
+        if !response.allow.is_empty() {
+            self.send(b"Allow: ");
+            self.send(response.allow.as_bytes());
+            self.send(b"\r\n");
+        }
+        if close {
+            self.send(b"Connection: close\r\n");
+        } else {
+            self.send(b"Connection: keep-alive\r\n");
+        }
+        self.send(b"\r\n");
+        if !head && code != 204 {
+            self.send(response.bytes());
+        }
+    }
+}

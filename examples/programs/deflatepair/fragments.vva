@@ -1,0 +1,39 @@
+//! Keep borrowed pieces in batches so consumers can process one group
+//! at a time. Fragment boundaries may split any field of a zlib member.
+use crate::error::{fail, Error};
+
+pub struct Batch<'a> {
+    pub parts: Vec<&'a [u8]>,
+}
+
+pub struct Input<'a> {
+    pub groups: Vec<Batch<'a>>,
+    pub size: usize,
+}
+
+pub fn pieces<'a>(bytes: &'a [u8], stride: usize) -> impl Iterator<Item = &'a [u8]> + 'a {
+    bytes.chunks(stride)
+}
+
+pub fn split<'a>(bytes: &'a [u8], stride: usize) -> Result<Input<'a>, Error> {
+    if stride == 0 || stride > 300000 {
+        return Err(fail("fragment", 0));
+    }
+    let mut groups = Vec::new();
+    let mut parts = Vec::new();
+    let slices: Vec<&[u8]> = pieces(bytes, stride).collect();
+    for chunk in slices {
+        parts.push(chunk);
+        if parts.len() == 64 {
+            groups.push(Batch { parts });
+            parts = Vec::new();
+        }
+    }
+    if !parts.is_empty() {
+        groups.push(Batch { parts });
+    }
+    Ok(Input {
+        groups,
+        size: bytes.len(),
+    })
+}

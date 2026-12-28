@@ -1,0 +1,10 @@
+struct Tile { color: usize }
+fn main() {
+    let job;
+    {
+        let tile = Tile { color: 7 };
+        // good: job = move || tile.color;
+        // bad: job = || tile.color;
+    }
+    assert_eq!(job(), 7);
+}

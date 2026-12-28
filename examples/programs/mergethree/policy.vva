@@ -1,0 +1,47 @@
+// A resolver describes the order of source and generated fragments.
+// It cannot access or retain source buffers. Markers are byte literals
+// so they remain valid even after the resolver leaves scope.
+pub trait Resolver {
+    fn part(&self, index: usize) -> Option<char>;
+}
+
+pub struct Select {
+    pub source: char,
+}
+
+impl Resolver for Select {
+    fn part(&self, index: usize) -> Option<char> {
+        if index == 0 {
+            Some(self.source)
+        } else {
+            None
+        }
+    }
+}
+
+pub struct Mark;
+
+impl Resolver for Mark {
+    fn part(&self, index: usize) -> Option<char> {
+        match index {
+            0 => Some('<'),
+            1 => Some('L'),
+            2 => Some('|'),
+            3 => Some('B'),
+            4 => Some('='),
+            5 => Some('R'),
+            6 => Some('>'),
+            _ => None,
+        }
+    }
+}
+
+pub fn marker(part: char) -> &'static [u8] {
+    match part {
+        '<' => b"<<<<<<< LEFT\n",
+        '|' => b"||||||| BASE\n",
+        '=' => b"=======\n",
+        '>' => b">>>>>>> RIGHT\n",
+        _ => b"\n",
+    }
+}

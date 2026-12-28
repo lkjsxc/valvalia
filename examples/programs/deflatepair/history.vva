@@ -1,0 +1,72 @@
+//! Only the last N output bytes can be addressed. For every emitted byte
+//! the ring is updated before reading the next source, even across wrap.
+use crate::error::{fail, Error};
+use crate::lz::WINDOW;
+
+pub struct History<const N: usize> {
+    ring: Vec<u8>,
+    pub out: Vec<u8>,
+    pub limit: usize,
+    pub allowed: usize,
+}
+
+pub fn new(limit: usize) -> History<WINDOW> {
+    History {
+        ring: vec![0u8; WINDOW],
+        out: Vec::new(),
+        limit,
+        allowed: WINDOW,
+    }
+}
+
+impl<const N: usize> History<N> {
+    // Also used to import a stored block or seed a test of a single copy.
+    pub fn sync(&mut self, start: usize) {
+        let end = self.out.len();
+        let count = (end - start).min(N);
+        let begin = end - count;
+        let slot = begin % N;
+        let first = count.min(N - slot);
+        self.ring[slot..slot + first].copy_from_slice(&self.out[begin..begin + first]);
+        self.ring[..count - first].copy_from_slice(&self.out[begin + first..]);
+    }
+
+    pub fn push(&mut self, b: u8) -> Result<(), Error> {
+        if self.out.len() == self.limit {
+            return Err(fail("limit", self.out.len()));
+        }
+        self.ring[self.out.len() % N] = b;
+        self.out.push(b);
+        Ok(())
+    }
+
+    pub fn copy(&mut self, len: usize, distance: usize) -> Result<(), Error> {
+        let base = self.out.len();
+        if distance == 0 || distance > base || distance > self.allowed || distance > N {
+            return Err(fail("distance", base));
+        }
+        if len > self.limit - base {
+            return Err(fail("limit", base));
+        }
+        // Copy the part already in history in at most two spans.
+        // Gather both before updating slots, since distance N aliases
+        // the destination. For small matches use only the byte path.
+        let prefix = if distance >= 16 { len.min(distance) } else { 0 };
+        if prefix > 0 {
+            let offset = (base - distance) % N;
+            let first = prefix.min(N - offset);
+            self.out
+                .extend_from_slice(&self.ring[offset..offset + first]);
+            self.out.extend_from_slice(&self.ring[..prefix - first]);
+            self.sync(base);
+        }
+        for i in prefix..len {
+            let source = (base + i - distance) % N;
+            let byte = self.ring[source];
+            let dest = &mut self.ring[(base + i) % N];
+            *dest = byte;
+            self.out.push(byte);
+        }
+        Ok(())
+    }
+}

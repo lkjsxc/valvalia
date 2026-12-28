@@ -1,0 +1,78 @@
+// Raw frames let a caller concatenate unmodified files, including a
+// final line without LF. A malformed length destroys synchronization,
+// so a header error ends the batch before consuming any of its payload.
+use crate::limits::SOURCE;
+
+pub struct Header {
+    pub op: u8,
+    pub sizes: Vec<usize>,
+}
+
+pub enum Failure {
+    Operation,
+    Fields,
+    Digit(usize),
+    Size(usize),
+    Truncated(usize, usize),
+    Read(i64),
+    Record,
+}
+
+pub fn explain(failure: Failure) -> String {
+    match failure {
+        Failure::Operation => String::from("error frame operation"),
+        Failure::Fields => String::from("error frame fields"),
+        Failure::Digit(i) => format!("error frame digit {}", i),
+        Failure::Size(i) => format!("error frame size {}", i),
+        Failure::Truncated(i, n) => format!("error truncated {} {}", i, n),
+        Failure::Read(code) => format!("error read {}", code),
+        Failure::Record => String::from("error record"),
+    }
+}
+
+fn field_count(op: u8) -> Result<usize, Failure> {
+    match op {
+        b'L' => Ok(1),
+        b'D' | b'S' | b'H' => Ok(2),
+        b'M' | b'T' | b'b' | b'l' | b'r' | b'm' => Ok(3),
+        _ => Err(Failure::Operation),
+    }
+}
+
+fn size(raw: &[u8], index: usize) -> Result<usize, Failure> {
+    if raw.is_empty() {
+        return Err(Failure::Fields);
+    }
+    let mut total = 0usize;
+    for byte in raw {
+        if *byte < b'0' || *byte > b'9' {
+            return Err(Failure::Digit(index));
+        }
+        // total <= SOURCE at entry, so the multiplication cannot wrap.
+        total = total * 10 + (*byte - b'0') as usize;
+        if total > SOURCE {
+            return Err(Failure::Size(index));
+        }
+    }
+    Ok(total)
+}
+
+pub fn parse(line: &[u8]) -> Result<Header, Failure> {
+    if line.len() < 3 || line[2] != b' ' {
+        return Err(Failure::Fields);
+    }
+    let op = line[1];
+    let count = field_count(op)?;
+    let mut sizes = Vec::with_capacity(count);
+    for field in line[3..].split(|byte| *byte == b' ') {
+        if sizes.len() == count {
+            return Err(Failure::Fields);
+        }
+        let value = size(field, sizes.len())?;
+        sizes.push(value);
+    }
+    if sizes.len() != count {
+        return Err(Failure::Fields);
+    }
+    Ok(Header { op, sizes })
+}

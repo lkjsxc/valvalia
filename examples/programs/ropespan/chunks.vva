@@ -1,0 +1,88 @@
+use crate::rope::{Rope, Tree};
+use std::rc::Rc;
+use std::iter::DoubleEndedIterator;
+
+// Seek by a byte inside the leaf, including its last continuation byte.
+fn containing<'a>(node: &'a Rope, at: usize) -> &'a str {
+    match &node.tree {
+        Tree::Leaf(t) => t.as_str(),
+        Tree::Branch(l, r) => {
+            if at < l.size.bytes {
+                containing(l, at)
+            } else {
+                containing(r, at - l.size.bytes)
+            }
+        }
+    }
+}
+
+pub struct Chunks<'a> {
+    root: &'a Rope,
+    front: usize,
+    back: usize,
+}
+
+pub fn chunks<'a>(root: &'a Rope) -> Chunks<'a> {
+    Chunks { root, front: 0, back: root.size.bytes }
+}
+
+impl<'a> Iterator for Chunks<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        if self.front == self.back {
+            return None;
+        }
+        let s = containing(self.root, self.front);
+        self.front += s.len();
+        Some(s)
+    }
+}
+
+impl<'a> DoubleEndedIterator for Chunks<'a> {
+    fn next_back(&mut self) -> Option<&'a str> {
+        if self.front == self.back {
+            return None;
+        }
+        let s = containing(self.root, self.back - 1);
+        self.back -= s.len();
+        Some(s)
+    }
+}
+
+fn retained<'a>(root: &'a Rope) -> Option<&'a str> {
+    let mut walker = chunks(root);
+    let first = walker.next();
+    drop(walker);
+    let mut branch = root.clone();
+    let replacement = crate::rope::single(String::from("replacement"));
+    *Rc::make_mut(&mut branch) = (*replacement).clone();
+    assert!(crate::rope::checked(&branch) == "replacement");
+    first
+}
+
+pub fn describe(root: &Rope) -> String {
+    let first = retained(root);
+    let mut order = String::from("chunks");
+    let mut halves: Vec<Vec<&str>> = vec![Vec::new(), Vec::new()];
+    let mut side = 0usize;
+    let mut walk = chunks(root);
+    loop {
+        let part = if side == 0 { walk.next() } else { walk.next_back() };
+        let Some(s) = part else { break; };
+        order.push_str(&format!(" {}:{}", side, crate::replay::escaped(s)));
+        halves[side].push(s);
+        side = 1 - side;
+    }
+    assert!(walk.next().is_none() && walk.next_back().is_none());
+    drop(walk);
+    let mut flat = String::new();
+    for part in halves[0].iter().chain(halves[1].iter().rev()) {
+        flat.push_str(part);
+    }
+    if let Some(prefix) = first {
+        assert!(flat.starts_with(prefix));
+    }
+    assert!(flat == crate::rope::checked(root));
+    format!("{} |{}\n", order, crate::replay::escaped(&flat))
+}

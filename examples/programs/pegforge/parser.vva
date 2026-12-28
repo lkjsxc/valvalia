@@ -1,0 +1,17 @@
+pub struct Miss<'a> {
+    pub suffix: &'a str,
+    pub expected: &'static str,
+}
+
+pub trait Parser<'a> {
+    type Output;
+    fn parse(&self, source: &'a str, at: usize) -> Result<(Self::Output, usize), Miss<'a>>;
+}
+
+pub fn twice<'a, 'b, F: for<'s> Fn(&'s str) -> &'s str>(
+    parser: F, left: &'a str, right: &'b str,
+) -> (&'a str, &'b str) {
+    let a = parser(left);
+    let b = parser(right);
+    (a, b)
+}

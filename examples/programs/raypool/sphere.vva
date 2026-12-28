@@ -1,0 +1,39 @@
+use crate::scene::Surface;
+use crate::camera::Ray;
+use crate::algebra::Metric;
+use crate::vector::V;
+use crate::fields::Fields;
+use crate::error::Fault;
+
+#[derive(Clone, Copy)]
+pub struct Sphere {
+    pub center: V,
+    pub radius: f64,
+}
+
+pub fn read(fields: &mut Fields) -> Result<Sphere, Fault> {
+    let center = fields.point()?;
+    let radius = fields.number()?;
+    fields.end()?;
+    if radius < 0.000001 { return Err(Fault::Range); }
+    Ok(Sphere { center, radius })
+}
+
+impl Surface for Sphere {
+    fn contact(&self, ray: Ray) -> Option<(f64, V)> {
+        let diff = ray.origin - self.center;
+        let a = ray.dir.dot(ray.dir);
+        let b = diff.dot(ray.dir);
+        let c = diff.dot(diff) - self.radius * self.radius;
+        let disc = b * b - a * c;
+        if disc < 0.0 { return None; }
+        let delta = disc.sqrt();
+        let mut root = (-b - delta) / a;
+        if root < ray.low {
+            root = (-b + delta) / a;
+        }
+        if root < ray.low || root > ray.high { return None; }
+        let normal = (diff + ray.dir * root).unit();
+        Some((root, normal))
+    }
+}

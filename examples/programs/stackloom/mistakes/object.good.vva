@@ -1,0 +1,9 @@
+enum Object { Text(String), List(Vec<i32>), Cell(i32) }
+fn size(obj: &Object) -> usize {
+    match obj {
+        Object::Text(s) => s.len(),
+        Object::List(v) => v.len(),
+        Object::Cell(_) => 1,
+    }
+}
+fn main() { size(&Object::Cell(3)); }

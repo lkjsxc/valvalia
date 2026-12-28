@@ -1,0 +1,43 @@
+use crate::engine::{error, Grammar, Session};
+use crate::peg::Failure;
+
+pub fn space(b: u8) -> bool {
+    b == b' ' || b == b'\n' || b == b'\t' || b == b'\r'
+}
+
+pub fn skip(text: &str, start: usize) -> usize {
+    let mut at = start;
+    let bytes = text.as_bytes();
+    while at < bytes.len() && space(bytes[at]) {
+        at += 1;
+    }
+    at
+}
+
+pub fn byte(text: &str, at: usize) -> Option<u8> {
+    if at < text.len() { Some(text.as_bytes()[at]) } else { None }
+}
+
+pub fn digit(b: u8) -> bool {
+    b >= b'0' && b <= b'9'
+}
+
+pub fn digits(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut at = start;
+    while at < bytes.len() && digit(bytes[at]) {
+        at += 1;
+    }
+    at
+}
+
+// Trivia surrounding the document does not belong to the root node.
+pub fn document<G: Grammar>(state: &mut Session, grammar: &G) -> Result<usize, Failure> {
+    let start = skip(state.text, 0);
+    let root = state.call(grammar, 0, start)?;
+    let end = skip(state.text, state.tree.end(root));
+    if end < state.text.len() {
+        return Err(error(end, "end"));
+    }
+    Ok(root)
+}

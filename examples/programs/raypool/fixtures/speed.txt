@@ -1,0 +1,19 @@
+reset
+camera 32 24 0 0 0 0 0 1 0 1 0 0.5
+sky 0.1 0.2 0.3
+sphere 1 0 0 0 -4 1
+bench 8 0 1 37
+reset
+material 1 0.4 0.7 0.3 0
+triangle 3 1 -80 -80 4 80 -80 4 0 80 4
+sphere 7 0 2 0 2 0.6
+light 4 0 0 1 1 1
+light -4 2 0 0.6 0.3 0.5
+bench 8 0 1 37
+reset
+material 1 0.4 0.7 0.3 0.7
+material 2 1 1 1 1
+triangle 3 1 -80 -80 4 80 -80 4 0 80 4
+triangle 7 2 -80 -80 -4 80 -80 -4 0 80 -4
+light 0 0 0 1 1 1
+bench 8 4 1 37

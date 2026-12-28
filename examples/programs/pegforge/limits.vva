@@ -1,0 +1,66 @@
+// Limits belong to one request. Depth counts nested rule invocations.
+// Work includes cache hits and individual named grammar instructions,
+// preventing a failing alternative from growing quadratically unchecked.
+use crate::peg::Failure;
+
+pub const REQUEST_BYTES: usize = 8192;
+pub const TREE_NODES: usize = 100_000;
+const MAX_DEPTH: usize = 512;
+const MAX_STEPS: usize = 200_000;
+
+pub struct Budget {
+    depth: usize,
+    remaining: usize,
+    fatal: Option<Failure>,
+}
+
+pub fn fresh() -> Budget {
+    Budget {
+        depth: 0,
+        remaining: MAX_STEPS,
+        fatal: None,
+    }
+}
+
+impl Budget {
+    // Operational failures are sticky, including under negative lookahead
+    // or a choice that would otherwise succeed after backtracking.
+    pub fn stop(&mut self, at: usize, reason: &str) -> Failure {
+        if let Some(previous) = &self.fatal {
+            return previous.clone();
+        }
+        let failure = Failure { at, expected: reason.to_string() };
+        self.fatal = Some(failure.clone());
+        failure
+    }
+
+    pub fn status(&self) -> Result<(), Failure> {
+        match &self.fatal {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+
+    pub fn step(&mut self, at: usize) -> Result<(), Failure> {
+        self.status()?;
+        if self.remaining == 0 {
+            return Err(self.stop(at, "work-limit"));
+        }
+        self.remaining -= 1;
+        Ok(())
+    }
+
+    pub fn enter(&mut self, at: usize) -> Result<(), Failure> {
+        self.step(at)?;
+        if self.depth == MAX_DEPTH {
+            return Err(self.stop(at, "depth-limit"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    pub fn leave(&mut self) -> Result<(), Failure> {
+        self.depth -= 1;
+        self.status()
+    }
+}

@@ -1,0 +1,43 @@
+use crate::request::Error;
+use crate::codec::hex;
+
+// cuts[i] starts line i. A final LF closes a line without opening another.
+pub struct Text<'a> {
+    pub data: &'a [u8],
+    pub cuts: Vec<usize>,
+    pub lines: Vec<&'a [u8]>,
+}
+
+pub fn split<'a>(data: &'a [u8]) -> Result<Text<'a>, Error> {
+    let mut cuts = vec![0usize];
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (i, b) in data.iter().enumerate() {
+        if *b == b'\n' || i + 1 == data.len() {
+            if lines.len() >= crate::limits::LINES {
+                return Err(Error::Size);
+            }
+            lines.push(&data[start..i + 1]);
+            cuts.push(i + 1);
+            start = i + 1;
+        }
+    }
+    Ok(Text { data, cuts, lines })
+}
+
+fn ending(line: &[u8]) -> char {
+    match line {
+        [.., b'\r', b'\n'] => 'C',
+        [.., b'\n'] => 'L',
+        _ => 'U',
+    }
+}
+
+pub fn report(text: &Text) -> String {
+    let mut out = format!("L {}", text.lines.len());
+    for (i, line) in text.lines.iter().enumerate() {
+        out.push_str(&format!(" {}-{}{}=", text.cuts[i], text.cuts[i+1], ending(line)));
+        hex(&mut out, line);
+    }
+    out
+}

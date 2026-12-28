@@ -1,0 +1,92 @@
+use crate::rope::{self, Rope, Tree};
+use crate::interval::Index;
+use crate::marks;
+use std::rc::Rc;
+
+#[derive(Clone)]
+pub struct Snapshot {
+    pub id: usize,
+    pub text: Rope,
+    pub spans: Index,
+}
+
+pub fn capture(id: usize, text: &Rope, spans: &Index) -> Snapshot {
+    let copy = Snapshot { id, text: text.clone(), spans: spans.clone() };
+    assert!(Rc::ptr_eq(text, &copy.text));
+    if let Some(entries) = spans {
+        assert!(Rc::ptr_eq(entries, copy.spans.as_ref().unwrap()));
+    }
+    copy
+}
+
+pub fn describe(text: &Rope, spans: &Index) -> String {
+    let flat = rope::checked(text);
+    let listing = marks::describe(spans);
+    format!("{} {}", listing.trim_end(), crate::replay::show(&flat, text.size))
+}
+
+fn contains(tree: &Rope, target: &Rope) -> bool {
+    if Rc::ptr_eq(tree, target) {
+        return true;
+    }
+    match &tree.tree {
+        Tree::Leaf(_) => false,
+        Tree::Branch(l, r) => contains(l, target) || contains(r, target),
+    }
+}
+
+pub fn shares(current: &Rope, saved: &Rope) -> bool {
+    if contains(current, saved) {
+        return true;
+    }
+    match &saved.tree {
+        Tree::Leaf(_) => false,
+        Tree::Branch(l, r) => shares(current, l) || shares(current, r),
+    }
+}
+
+pub fn position(items: &[Snapshot], id: usize) -> Option<usize> {
+    for i in 0..items.len() {
+        if items[i].id == id {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub fn command(
+    items: &mut Vec<Snapshot>,
+    text: &mut Rope,
+    spans: &mut Index,
+    op: &str,
+    id: usize,
+) -> String {
+    let found = position(items, id);
+    if op == "save" {
+        if found.is_some() {
+            return String::from("duplicate\n");
+        }
+        items.push(capture(id, text, spans));
+        return describe(text, spans);
+    }
+    let Some(i) = found else { return String::from("missing\n"); };
+    match op {
+        "load" => {
+            *text = items[i].text.clone();
+            *spans = items[i].spans.clone();
+            describe(text, spans)
+        }
+        "forget" => {
+            items.remove(i);
+            describe(text, spans)
+        }
+        "shared" => {
+            if shares(text, &items[i].text) {
+                String::from("shared\n")
+            } else {
+                String::from("independent\n")
+            }
+        }
+        _ => describe(&items[i].text, &items[i].spans),
+    }
+}

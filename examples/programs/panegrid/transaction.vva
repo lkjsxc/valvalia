@@ -1,0 +1,72 @@
+use crate::dirty::{self, Damage};
+use crate::frame::Frame;
+use crate::runs::{self, Run, Runs};
+use crate::transport::{self, Packet, Failure};
+
+// Keep references to the changed cells grouped by row. Discarding a
+// failed attempt releases just the plan. No undo copies are required.
+pub struct Plan<'a> {
+    rows: Vec<Vec<Run<'a, u64>>>,
+}
+
+fn prepare<'a>(mut it: Runs<'a>) -> Plan<'a> {
+    let mut rows: Vec<Vec<Run<'a, u64>>> = Vec::new();
+    let mut batch = Vec::new();
+    let mut y = 0usize;
+    while let Some(run) = it.next() {
+        if y != run.y && !batch.is_empty() {
+            rows.push(batch);
+            batch = Vec::new();
+        }
+        y = run.y;
+        batch.push(run);
+    }
+    if !batch.is_empty() {
+        rows.push(batch);
+    }
+    Plan { rows }
+}
+
+fn deliver(plan: &Plan, packet: &mut Packet) -> Result<(), Failure> {
+    for row in &plan.rows {
+        for run in row {
+            transport::write_run(packet, run)?;
+        }
+    }
+    Ok(())
+}
+
+fn commit(plan: &Plan, old: &mut Frame) {
+    for row in &plan.rows {
+        for run in row {
+            runs::paint(old, run);
+        }
+    }
+}
+
+pub fn attempt(
+    damage: &mut Damage,
+    grid: &Frame,
+    old: &mut Frame,
+    limit: usize,
+    stop: usize,
+    out: &mut String,
+) {
+    let plan = prepare(runs::scan(damage, grid, old));
+    let mut packet = transport::packet(limit, stop);
+    // One decimal digit and one separator per cell are a lower bound.
+    for row in &plan.rows {
+        let cells: usize = row.iter().map(|run| run.cells.len()).sum();
+        packet.bytes.reserve(cells * 2);
+    }
+    match deliver(&plan, &mut packet) {
+        Ok(()) => {
+            commit(&plan, old);
+            dirty::clear(damage);
+            out.push_str("F\n");
+            out.push_str(std::str::from_utf8(&packet.bytes).unwrap());
+            out.push_str(".\n");
+        }
+        Err(failure) => transport::report(&packet, Err(failure), out),
+    }
+}

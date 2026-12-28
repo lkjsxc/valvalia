@@ -1,0 +1,9 @@
+use std::rc::Rc;
+fn main() {
+    let mut child = Rc::new(String::from("x"));
+    let mut copy = child.clone();
+    let first = Rc::make_mut(&mut child);
+    let second = Rc::make_mut(&mut child);
+    first.push('a');
+    second.push('b');
+}

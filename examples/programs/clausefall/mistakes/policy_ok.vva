@@ -1,0 +1,8 @@
+fn restart() -> Box<dyn Fn(usize) -> usize> {
+    let budget = 4usize;
+    Box::new(move |i| budget * i)
+}
+fn main() {
+    let policy = restart();
+    assert!(policy(2) == 8);
+}
