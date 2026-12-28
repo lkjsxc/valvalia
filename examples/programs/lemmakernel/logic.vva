@@ -1,0 +1,133 @@
+use crate::term::{Kind, Table, Term};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Op { And, Or, Imp }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Quant { All, Some }
+
+#[derive(Clone)]
+pub enum Formula {
+    Atom(String, Vec<Term>),
+    Equal(Term, Term),
+    Bottom,
+    Not(Box<Formula>),
+    Binary(Op, Box<Formula>, Box<Formula>),
+    Bind(Quant, Box<Formula>),
+}
+
+pub fn binary(op: Op, a: Formula, b: Formula) -> Formula {
+    Formula::Binary(op, Box::new(a), Box::new(b))
+}
+
+pub fn negate(a: Formula) -> Formula {
+    Formula::Not(Box::new(a))
+}
+
+fn names<'a>(t: &'a Term, out: &mut Vec<&'a str>) {
+    if t.kind == Kind::Free { out.push(t.name.as_str()); }
+    for a in &t.args { names(a, out); }
+}
+
+fn collect<'a>(f: &'a Formula, out: &mut Vec<&'a str>) {
+    match f {
+        Formula::Atom(_, args) => {
+            for a in args { names(a, out); }
+        }
+        Formula::Equal(a, b) => {
+            names(a, out);
+            names(b, out);
+        }
+        Formula::Bottom => {}
+        Formula::Not(p) | Formula::Bind(_, p) => collect(p, out),
+        Formula::Binary(_, p, q) => {
+            collect(p, out);
+            collect(q, out);
+        }
+    }
+}
+
+pub fn free<'a>(f: &'a Formula) -> impl Iterator<Item = &'a str> + 'a {
+    let mut result = Vec::new();
+    collect(f, &mut result);
+    result.into_iter()
+}
+
+// Open and replace take locally closed terms. No inserted variable can
+// refer to one of the binders crossed while descending.
+pub enum Change {
+    Close(String),
+    Open(Term),
+    Replace(Term, Term),
+}
+
+fn change_term(t: &Term, table: &mut Table, action: &Change, depth: usize) -> Term {
+    match action {
+        Change::Close(name) => {
+            if t.kind == Kind::Free && t.name == *name { return table.bound(depth); }
+        }
+        Change::Open(value) => {
+            if t.kind == Kind::Bound(depth) { return value.clone(); }
+        }
+        Change::Replace(old, new) => {
+            if t.key == old.key { return new.clone(); }
+        }
+    }
+    if t.args.is_empty() { return t.clone(); }
+    let mut children = Vec::new();
+    for child in &t.args {
+        children.push(change_term(child, table, action, depth));
+    }
+    table.app(&t.name, children)
+}
+
+pub fn change(f: &Formula, table: &mut Table, action: &Change, depth: usize) -> Formula {
+    match f {
+        Formula::Atom(name, args) => {
+            let mut children = Vec::new();
+            for a in args { children.push(change_term(a, table, action, depth)); }
+            Formula::Atom(name.clone(), children)
+        }
+        Formula::Equal(a, b) => {
+            let l = change_term(a, table, action, depth);
+            let r = change_term(b, table, action, depth);
+            Formula::Equal(l, r)
+        }
+        Formula::Bottom => Formula::Bottom,
+        Formula::Not(p) => negate(change(p, table, action, depth)),
+        Formula::Binary(op, p, q) => {
+            let l = change(p, table, action, depth);
+            let r = change(q, table, action, depth);
+            binary(*op, l, r)
+        }
+        Formula::Bind(q, p) => {
+            let inner = change(p, table, action, depth + 1);
+            Formula::Bind(*q, Box::new(inner))
+        }
+    }
+}
+
+pub fn quantify(q: Quant, name: &str, f: &Formula, table: &mut Table) -> Formula {
+    let body = change(f, table, &Change::Close(name.to_string()), 0);
+    Formula::Bind(q, Box::new(body))
+}
+
+pub fn sample() -> String {
+    let mut table = Table::new();
+    let x = table.free("x");
+    let y = table.free("y");
+    let a = Formula::Atom(String::from("P"), vec![x.clone(), y.clone()]);
+    let inner = quantify(Quant::Some, "y", &a, &mut table);
+    let closed = change(&inner, &mut table, &Change::Close("x".to_string()), 0);
+    let opened = change(&closed, &mut table, &Change::Open(y.clone()), 0);
+    let replaced = change(&inner, &mut table, &Change::Replace(x, y), 0);
+    let mut out = String::new();
+    for f in [closed, opened, replaced] {
+        if let Formula::Bind(_, p) = &f {
+            if let Formula::Atom(_, args) = &**p {
+                out.push_str(&format!("{} {} free={}\n", args[0].key, args[1].key, free(&f).count()));
+            }
+        }
+    }
+    out
+}

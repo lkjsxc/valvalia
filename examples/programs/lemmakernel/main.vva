@@ -1,10 +1,17 @@
+mod logic;
 mod term;
 
 fn run(input: &str) -> String {
-    match input.trim() {
-        "terms" => term::sample(),
-        _ => String::from("unknown command\n"),
+    let mut out = String::new();
+    for line in input.lines() {
+        let answer = match line {
+            "terms" => term::sample(),
+            "subst" => logic::sample(),
+            _ => String::from("unknown command\n"),
+        };
+        out.push_str(&answer);
     }
+    out
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {

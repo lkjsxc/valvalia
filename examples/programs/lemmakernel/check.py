@@ -40,17 +40,20 @@ def check(engine, through, work):
                "--grant", "input", "--grant", "out"]
     inputs = b"terms\n"
     expected = b"f(x,#0) x() shared=true count=4\n"
+    if through >= 2:
+        inputs += b"subst\n"
+        expected += b"#1 #0 free=0\ny #0 free=1\ny #0 free=1\n"
     for executable in [[model], command]:
         actual = run(executable, inputs)
         if actual != expected:
             raise AssertionError((executable, expected, actual))
-    print(f"{engine} through {through} complete, 1 fixture")
+    print(f"{engine} through {through} complete, {through} stages")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
