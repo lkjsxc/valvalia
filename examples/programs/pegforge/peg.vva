@@ -1,0 +1,68 @@
+// Positions are byte offsets on character boundaries. Failure records the
+// deepest inspection independently of the caller's restart position.
+#[derive(Clone)]
+pub struct Failure {
+    pub at: usize,
+    pub expected: String,
+}
+
+pub trait Recognize {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure>;
+}
+
+pub struct Word {
+    pub value: &'static str,
+}
+
+impl Recognize for Word {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        if text[start..].starts_with(self.value) {
+            Ok(start + self.value.len())
+        } else {
+            Err(Failure { at: start, expected: self.value.to_string() })
+        }
+    }
+}
+
+pub struct Sequence<A, B> {
+    pub left: A,
+    pub right: B,
+}
+
+impl<A: Recognize, B: Recognize> Recognize for Sequence<A, B> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let next = self.left.scan(text, start)?;
+        self.right.scan(text, next)
+    }
+}
+
+pub struct Choice<A, B> {
+    pub first: A,
+    pub second: B,
+}
+
+impl<A: Recognize, B: Recognize> Choice<A, B> {
+    pub fn select(&self, text: &str, start: usize) -> Result<(usize, usize), Failure> {
+        let missed = match self.first.scan(text, start) {
+            Ok(end) => return Ok((1, end)),
+            Err(error) => error,
+        };
+        match self.second.scan(text, start) {
+            Ok(end) => Ok((2, end)),
+            Err(other) => {
+                if other.at > missed.at { Err(other) } else { Err(missed) }
+            }
+        }
+    }
+}
+
+impl<A: Recognize, B: Recognize> Recognize for Choice<A, B> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let (_, end) = self.select(text, start)?;
+        Ok(end)
+    }
+}
+
+pub fn word(value: &'static str) -> Word {
+    Word { value }
+}

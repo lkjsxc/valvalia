@@ -1,3 +1,5 @@
+mod peg;
+use peg::{Choice, Sequence, word};
 mod combine;
 mod parser;
 mod terminal;
@@ -21,6 +23,17 @@ fn run(request: &str) -> String {
     let s = &request[1..];
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
+        b'C' | b'F' => {
+            let last = if request.starts_with("C") { "c" } else { "bc" };
+            let alternatives = Choice {
+                first: Sequence { left: word("a"), right: word("b") },
+                second: Sequence { left: word("a"), right: word(last) },
+            };
+            match alternatives.select(s, 0) {
+                Ok((branch, end)) => format!("branch {branch} {end}"),
+                Err(e) => format!("err {}", e.at),
+            }
+        }
         b'S' => {
             let pair = combine::Then { first: ab, second: range("digit", b'0', b'9') };
             match pair.parse(s, 0) {

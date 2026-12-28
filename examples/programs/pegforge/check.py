@@ -10,6 +10,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 STAGES = [
     ["L", "La", "Lab", "Labc", "D", "D4", "D98", "Dx", "E", "Ez", "Tab", "Ta"],
     ["S", "Sa", "Sab", "Sabc", "Sab7", "Sab0tail"],
+    ["Cac", "Cab", "Ca", "Cx", "C", "Cacz", "Fabc"],
 ]
 
 

@@ -1,5 +1,10 @@
 fn answer(cmd: u8, s: &str) -> String {
     match cmd {
+        b'C' | b'F' => {
+            if s.starts_with("ab") { "branch 1 2".into() }
+            else if cmd == b'C' && s.starts_with("ac") { "branch 2 2".into() }
+            else { format!("err {}", usize::from(s.starts_with('a'))) }
+        },
         b'S' => match s.strip_prefix("ab") {
             None => "err 0 ab".into(),
             Some(t) => match t.as_bytes().first() {
