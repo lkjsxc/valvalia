@@ -83,6 +83,7 @@ fn decode(b: &[u8]) -> Result<Vec<u8>, Problem> {
 }
 
 fn main() {
+    let mut store = std::collections::BTreeMap::<String, Vec<u8>>::new();
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         if let Some(data) = line.strip_prefix("record ") {
@@ -90,6 +91,21 @@ fn main() {
                 Ok(b) => println!("record {} {}", sha(&b), hex(&b)),
                 Err((code, at)) => println!("error {code} {at}"),
             }
+        } else if let Some(data) = line.strip_prefix("put ") {
+            let raw = decode(&unhex(data)).unwrap();
+            let key = sha(&raw);
+            println!("put {key}");
+            if let Some(old) = store.insert(key, raw.clone()) {
+                assert_eq!(old, raw);
+            }
+        } else if let Some(key) = line.strip_prefix("read ") {
+            println!("read {key} {}", hex(&store[key]));
+        } else if line == "list" {
+            for key in store.keys() {
+                println!("loose {key}");
+            }
+        } else {
+            panic!("unexpected command {line}");
         }
     }
 }

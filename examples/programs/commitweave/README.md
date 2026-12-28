@@ -22,3 +22,12 @@ four-byte payload length. No trailing bytes are allowed.
 The input is a UTF-8 command per line. `splits TEXT` prints the digest for
 every two-part split of TEXT. `record HEX` decodes and re-encodes a record,
 printing its name and bytes or an error with a zero-based byte offset.
+
+## Loose objects
+
+The replay entry owns a Directory named `files`. Each object lives under its
+first two hex digits with the remaining 38 as its filename. `put HEX` stores
+a complete record, `read ID` opens and verifies it on disk, and `list` prints
+the sorted names. Existing objects must be byte-identical. Use one writer
+and a fresh directory. There is no recovery from a partial file write.
+The `inspect` entry handles only `record` and `splits` without file authority.

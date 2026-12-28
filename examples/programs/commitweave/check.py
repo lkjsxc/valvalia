@@ -48,6 +48,40 @@ def objects():
     return script.encode(), answers.encode()
 
 
+def loose_cases(store):
+    # Include a fan-out directory with two distinct objects.
+    seen = {}
+    for n in range(257):
+        raw = frame(b"B", n.to_bytes(2, "big"))
+        prefix = sha(raw)[:2]
+        if prefix in seen:
+            break
+        seen[prefix] = raw
+    records = [seen[prefix], raw, frame(b"T", b""), raw]
+    commands, answers = [], []
+    for raw in records:
+        store[sha(raw)] = raw
+        commands.append(f"put {raw.hex()}")
+        answers.append(f"put {sha(raw)}")
+    commands.append("list")
+    for key in sorted(store):
+        answers.append(f"loose {key}")
+    for key in sorted(store):
+        commands.append(f"read {key}")
+        answers.append(f"read {key} {store[key].hex()}")
+    return ("\n".join(commands)+"\n").encode(), ("\n".join(answers)+"\n").encode()
+
+
+def verify_folder(root, store):
+    want = {f"{k[:2]}/{k[2:]}": b for k, b in store.items()}
+    got = {str(f.relative_to(root)): f.read_bytes()
+           for f in root.rglob("*") if f.is_file()}
+    if got.keys() != want.keys():
+        raise AssertionError(f"unexpected or absent loose objects: {got.keys() ^ want.keys()}")
+    for path, raw in want.items():
+        compare(path, got[path], raw)
+
+
 def rust(work, script):
     compiler = os.environ.get("RUSTC", str(Path.home() / ".cargo/bin/rustc"))
     exe = work / "model"
@@ -67,7 +101,7 @@ def compare(label, got, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     start = time.monotonic()
     Path("target").mkdir(exist_ok=True)
@@ -75,15 +109,28 @@ def main():
         work = Path(tmp)
         script, expected = digest_cases()
         other, oracle = objects() if args.through >= 2 else (b"", b"")
+        root = work / "objects"
+        store = {}
+        if args.through >= 3:
+            root.mkdir()
+            more, records = loose_cases(store)
+            other += more
+            oracle += records
         compare("rust", rust(work, other), oracle)
         script += other
         expected += oracle
         (work / "expected").write_bytes(expected)
         cmd = [COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
                "--grant", "input", "--grant", "out"]
+        if args.through >= 3:
+            cmd.extend(["--grant", f"files={root}"])
+        else:
+            cmd.extend(["--entry", "inspect"])
         got = subprocess.run(cmd, input=script, stdout=subprocess.PIPE, check=True,
                              timeout=120).stdout
         compare("trace", got, (work / "expected").read_bytes())
+        if args.through >= 3:
+            verify_folder(root, store)
         print(f"PASS {args.engine} through {args.through}, {len(got.splitlines())} lines, "
               f"{time.monotonic() - start:.3f}s")
 
