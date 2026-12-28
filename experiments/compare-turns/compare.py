@@ -64,44 +64,48 @@ def probe(request, function):
     }}"""
 
 
-def expand(program, requests):
+def wrappers(program, requests, choice="u8", dispatch="compare"):
     parts = [program, (HERE / "search.vva").read_text(), f"const COMPARISONS: usize = {len(requests)};"]
     for request in requests:
         parts.append(f"""#[authority()]
-fn {request.name}(choices: &[u8]) -> (Answer, Answer) {{
+fn {request.name}(choices: &[{choice}]) -> (Answer, Answer) {{
     let left = {probe(request, request.left)};
     let right = {probe(request, request.right)};
     (left, right)
 }}""")
     arms = "\n".join(f"        {i} => {r.name}(choices)," for i, r in enumerate(requests))
-    calls = "\n".join(f'    search(&mut out, {i}, b"{r.replies}", {r.depth});'
-                      for i, r in enumerate(requests))
     parts.append(f"""#[authority()]
-fn compare(index: usize, choices: &[u8]) -> (Answer, Answer) {{
+fn {dispatch}(index: usize, choices: &[{choice}]) -> (Answer, Answer) {{
     match index {{
 {arms}
         _ => panic!("unknown comparison"),
     }}
 }}
 
-fn main(mut out: Stdout) {{
-{calls}
-}}
 """)
     return "\n\n".join(parts)
 
 
-def execute(compiler, program, requests, folder, check_row=None):
+def expand(program, requests):
+    calls = "\n".join(f'    search(&mut out, {i}, b"{r.replies}", {r.depth});'
+                      for i, r in enumerate(requests))
+    return wrappers(program, requests) + f"""fn main(mut out: Stdout) {{
+{calls}
+}}
+"""
+
+
+def run_program(compiler, source_text, folder, inspect, read_search, data=b""):
     """Compile once. Search, then replay one selected word per query on each engine."""
     import filecmp
     import hashlib
     import subprocess
-    from reader import bindings, check_replay, reduce_search, require
+    from reader import check_replay, require
 
     compiler = str(Path(compiler).resolve(strict=True))
     source = folder / "expanded.vva"
     ir = folder / "expanded.vvair"
-    source.write_text(expand(program, requests))
+    source.write_text(source_text)
 
     def invoke(*args, data=b"", save=None):
         with (folder / (save or "compiler.out")).open("wb") as output:
@@ -119,7 +123,7 @@ def execute(compiler, program, requests, folder, check_row=None):
     invoke("ir", source.name, "-o", ir.name)
     invoke("check", ir.name)
     digest(ir)
-    for site in bindings(ir.read_text(), requests):
+    for site in inspect(ir.read_text()):
         print(site)
 
     def run_both(entry, data, read):
@@ -139,9 +143,13 @@ def execute(compiler, program, requests, folder, check_row=None):
             previous = path
         return result
 
-    results = run_both("main", b"", lambda s: reduce_search(s, requests, check_row))
+    if data:
+        (folder / "main.in").write_bytes(data)
+        digest(folder / "main.in")
+    results = run_both("main", data, read_search)
     words = "".join(result.selected.word + "\n" for result in results).encode()
     (folder / "replay.in").write_bytes(words)
+    digest(folder / "replay.in")
     run_both("replay", words, lambda s: check_replay(s, results))
 
     # Keep the bytes that actually ran separately from the CLI's native route.
@@ -150,6 +158,15 @@ def execute(compiler, program, requests, folder, check_row=None):
     standalone = subprocess.run([str(folder / "replay")], input=words, capture_output=True, check=True)
     require(not standalone.stderr and standalone.stdout == (folder / "replay.native").read_bytes(),
             "standalone replay disagreement")
+    return results
+
+
+def execute(compiler, program, requests, folder, check_row=None):
+    from reader import bindings, reduce_search
+
+    results = run_program(compiler, expand(program, requests), folder,
+                          lambda ir: bindings(ir, requests),
+                          lambda stream: reduce_search(stream, requests, check_row))
     for request, result in zip(requests, results, strict=True):
         print(f"{request.name} {request.left}/{request.right} under {request.driver} "
               f"table={request.replies!r} depth={request.depth} {result.verdict} "
