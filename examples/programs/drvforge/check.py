@@ -1,5 +1,6 @@
 """Compare Drv Forge with a fresh, networkless Nix store per invocation."""
 import argparse
+import mistakes
 import json
 import os
 from pathlib import Path
@@ -128,7 +129,7 @@ def realise(actual, jobs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     options = parser.parse_args()
     done = count = 0
     try:
@@ -136,7 +137,10 @@ def main():
         done = 1
         if options.through >= 2:
             count += compare(options.engine, options.through)
-            done = options.through
+            done = min(options.through, 6)
+        if options.through >= 7:
+            count += mistakes.check(nix)
+            done = 7
     finally:
         state = "complete" if done == options.through else "failed (see exception)"
         print(f"{options.engine} stages {done}/{options.through}, {count} results, {state}")

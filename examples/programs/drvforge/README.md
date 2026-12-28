@@ -14,7 +14,7 @@ network, host mounts or added privileges.
 docker pull nixos/nix:2.24.11
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --entry texts --engine native --grant args --grant out -- foo abc
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 6
+  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 7
 done
 ```
 
@@ -51,3 +51,12 @@ pin. A second fixed output uses the recursive hash of a non-executable
 regular file. See the [NAR format](https://nix.dev/manual/nix/latest/protocols/nix-archive).
 A third recipe consumes the recursive output. Only SHA-256 and these two
 ingestion modes are represented.
+
+Stage 7 checks twins.vva, then six individual edits from mistakes.py.
+The checker runs before either execution route. The corresponding
+mistakes.nix expressions all parse. Missing output, invalid store path,
+a SHA-512 digest in a SHA-256 slot and a repeated output fail during Nix
+evaluation. An unknown platform and a discarded string context reach the
+builder selection or execution phase. Output names are a closed schema
+(out, or out and dev). The hash check covers the digest's size and type.
+It cannot tell whether 32 arbitrary bytes describe the intended file.
