@@ -6,6 +6,8 @@ pub enum Problem {
     Type,
     Arity,
     Unknown,
+    Nested,
+    Inactive,
 }
 
 impl From<BadNumber> for Problem {
@@ -21,6 +23,8 @@ pub fn render(out: &mut Vec<u8>, problem: Problem) {
         Problem::Type => b"-WRONGTYPE incompatible value\r\n",
         Problem::Arity => b"-ERR wrong number of arguments\r\n",
         Problem::Unknown => b"-ERR unknown command\r\n",
+        Problem::Nested => b"-ERR already in MULTI\r\n",
+        Problem::Inactive => b"-ERR no MULTI\r\n",
     };
     out.extend_from_slice(text);
 }

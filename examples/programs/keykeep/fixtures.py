@@ -95,6 +95,8 @@ def cases(through):
             ('ZRANGEBYSCORE', 'binary', 2, 2))
     if through >= 7:
         yield 'dispatch', errors()
+    if through >= 8:
+        yield 'sessions', transactions()
 
 
 def errors():
@@ -126,3 +128,35 @@ def errors():
 
 def ties():
     return commands(('ZADD', 't', 1, 'b'), ('ZADD', 't', 1, 'a'), ('ZRANGE', 't', 0, -1))
+
+
+def transactions():
+    def send(client, *rows):
+        return packet(client, b''.join(frame(*row) for row in rows))
+
+    return b''.join([
+        send(1, ('SET', 'w', 8), ('WATCH', 'w'), ('MULTI',), ('INCR', 'w')),
+        send(2, ('INCR', 'w')),
+        send(1, ('GET', 'w'), ('EXEC',), ('GET', 'w')),
+        # Watching an absent key must see an intervening create and delete.
+        send(3, ('WATCH', 'aba'), ('WATCH', 'w')),
+        send(2, ('SET', 'aba', 1), ('DEL', 'aba')),
+        send(3, ('WATCH', 'aba'), ('MULTI',), ('SET', 'w', 0), ('EXEC',)),
+        send(1, ('WATCH', 'w'), ('MULTI',), ('INCR', 'w'), ('GET', 'w')),
+        send(2, ('GET', 'w'), ('INCRBY', 'w', 'bad'), ('INCR', 'else')),
+        send(1, ('SET', 'copy', b'\0binary\r\n'), ('LPUSH', 'copy', 5), ('GET', 'copy')),
+        send(1, ('EXEC',), ('GET', 'w')),
+        send(1, ('MULTI',), ('SET', 'w', -2), ('DISCARD',), ('GET', 'w')),
+        send(1, ('MULTI',), ('SET', 'w', 0), ('BAD',), ('GET',), ('EXEC',), ('GET', 'w')),
+        send(1, ('WATCH', 'w'), ('UNWATCH',), ('MULTI',)),
+        send(2, ('SET', 'w', 22)),
+        send(1, ('GET', 'w'), ('EXEC',), ('MULTI',), ('EXEC',)),
+        send(1, ('TIME', 30), ('EXPIRE', 'w', 2), ('WATCH', 'w'), ('MULTI',)),
+        send(2, ('TIME', 32)),
+        send(1, ('SET', 'w', 42), ('EXEC',), ('GET', 'w'), ('TRACE',)),
+        send(4, ('EXEC',), ('DISCARD',), ('WATCH',), ('MULTI',), ('WATCH', 'w'),
+             ('MULTI',), ('EXEC',), ('MULTI',), ('SET', 'w', 3)),
+        packet(4),
+        send(4, ('EXEC',), ('GET', 'w')),
+        *(packet(i) for i in range(1, 5)),
+    ])

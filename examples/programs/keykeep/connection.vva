@@ -1,3 +1,4 @@
+use crate::transaction::Session;
 use crate::commands::Table;
 use crate::wire;
 use crate::reply;
@@ -7,11 +8,12 @@ pub struct Connection {
     pub write: Vec<u8>,
     base: usize,
     failed: bool,
+    session: Session,
 }
 
 impl Connection {
     pub fn new() -> Self {
-        Self { read: Vec::new(), write: Vec::new(), base: 0, failed: false }
+        Self { read: Vec::new(), write: Vec::new(), base: 0, failed: false, session: Session::new() }
     }
 
     pub fn feed(&mut self, data: &[u8], id: usize, table: &Table, db: &mut crate::store::Store) {
@@ -25,6 +27,7 @@ impl Connection {
             }
             self.read.clear();
             self.failed = false;
+            self.session.reset();
             self.base = 0;
         }
     }
@@ -44,7 +47,7 @@ impl Connection {
                                 reply::bulk(&mut self.write, arg);
                             }
                         } else {
-                            table.execute(db, &frame.args, &mut self.write);
+                            self.session.request(table, db, &frame.args, &mut self.write);
                         }
                         Ok(frame.end)
                     }

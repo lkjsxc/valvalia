@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 8
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -69,3 +69,21 @@ The table stores the minimum arity including the command, whether extra pairs
 are accepted, access mode and a boxed function capturing the route and access
 mode. An unknown name or wrong argument count fails before key lookup. A
 wrong value type fails after lazy expiry. The reply is one error line.
+
+## Transactions
+
+WATCH key records a version, including for an absent key. Repeat WATCH for
+more keys. UNWATCH clears the whole watch set. MULTI starts a queue on one
+connection. EXEC first expires watched keys and compares versions. A conflict
+returns a null array. Otherwise it executes the queue as one uninterrupted
+batch and returns an array of replies. Syntax or arity errors while queueing
+invalidate the batch. Runtime errors occupy a reply slot and later commands
+still run. DISCARD cancels the batch. Both outcomes and connection EOF clear
+the queue and watches.
+
+A successful SET, increment, append, push, trim of an existing list, HSET,
+HINCRBY, ZADD or timeout counts as a write even for an identical result.
+Pops and deletes count only when they remove something. Version counters use
+usize and share the engine's checked arithmetic limit. Only queued commands
+own their input bytes. Direct requests borrow slices from the read buffer
+while writing to the same connection's separate reply field.

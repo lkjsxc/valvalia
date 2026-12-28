@@ -1,0 +1,150 @@
+// A transaction belongs to one connection. Only queued commands have to
+// outlive the input buffer. A watch keeps a stable slot and a version.
+use crate::commands::Table;
+use crate::errors::{self, Problem};
+use crate::reply;
+use crate::store::Store;
+
+struct Watch {
+    slot: usize,
+    version: usize,
+}
+
+struct Queued {
+    fields: Vec<Vec<u8>>,
+}
+
+impl Queued {
+    fn copy(args: &[&[u8]]) -> Self {
+        let fields = args.iter().map(|bytes| bytes.to_vec()).collect();
+        Self { fields }
+    }
+
+    fn views(&self) -> Vec<&[u8]> {
+        self.fields.iter().map(|bytes| &bytes[..]).collect()
+    }
+}
+
+pub struct Session {
+    watches: Vec<Watch>,
+    queue: Vec<Queued>,
+    active: bool,
+    invalid: bool,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self {
+            watches: Vec::new(),
+            queue: Vec::new(),
+            active: false,
+            invalid: false,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.watches.clear();
+        self.queue.clear();
+        self.active = false;
+        self.invalid = false;
+    }
+
+    fn watch(&mut self, db: &mut Store, key: &[u8]) {
+        let slot = db.slot(key);
+        db.expire(slot, false);
+        for previous in &self.watches {
+            if previous.slot == slot {
+                return;
+            }
+        }
+        self.watches.push(Watch { slot, version: db.entries[slot].version });
+    }
+
+    fn conflict(&self, db: &mut Store) -> bool {
+        let mut changed = false;
+        for watch in &self.watches {
+            db.expire(watch.slot, false);
+            if db.entries[watch.slot].version != watch.version {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn commit(&self, table: &Table, db: &mut Store, out: &mut Vec<u8>) {
+        if self.invalid {
+            out.extend_from_slice(b"-EXECABORT invalid queue\r\n");
+            return;
+        }
+        if self.conflict(db) {
+            out.extend_from_slice(b"*-1\r\n");
+            return;
+        }
+        reply::array(out, self.queue.len());
+        for command in &self.queue {
+            let views = command.views();
+            table.execute(db, &views, out);
+        }
+    }
+
+    fn refuse(&mut self, out: &mut Vec<u8>, problem: Problem) {
+        if self.active {
+            self.invalid = true;
+        }
+        errors::render(out, problem);
+    }
+
+    pub fn request(
+        &mut self,
+        table: &Table,
+        db: &mut Store,
+        args: &[&[u8]],
+        out: &mut Vec<u8>,
+    ) {
+        let op = args[0];
+        if op == b"WATCH" || op == b"UNWATCH" || op == b"MULTI" {
+            let arity = if op == b"WATCH" { 2usize } else { 1usize };
+            if args.len() != arity {
+                self.refuse(out, Problem::Arity);
+            } else if self.active {
+                self.refuse(out, Problem::Nested);
+            } else {
+                if op == b"WATCH" {
+                    self.watch(db, args[1]);
+                } else if op == b"UNWATCH" {
+                    self.watches.clear();
+                } else {
+                    self.active = true;
+                }
+                out.extend_from_slice(b"+OK\r\n");
+            }
+            return;
+        }
+        if op == b"EXEC" || op == b"DISCARD" {
+            if args.len() != 1 {
+                self.refuse(out, Problem::Arity);
+            } else if !self.active {
+                self.refuse(out, Problem::Inactive);
+            } else {
+                if op == b"EXEC" {
+                    self.commit(table, db, out);
+                } else {
+                    out.extend_from_slice(b"+OK\r\n");
+                }
+                self.reset();
+            }
+            return;
+        }
+        if self.active {
+            match table.lookup(args) {
+                Ok(_) => {
+                    self.queue.push(Queued::copy(args));
+                    out.extend_from_slice(b"+QUEUED\r\n");
+                }
+                Err(problem) => self.refuse(out, problem),
+            }
+        } else {
+            table.execute(db, args, out);
+        }
+    }
+}

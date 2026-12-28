@@ -68,7 +68,7 @@ def mutation(command, model, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 8), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 9), required=True)
     parser.add_argument('--mutation', action='store_true')
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)

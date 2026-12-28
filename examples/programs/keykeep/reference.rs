@@ -12,6 +12,38 @@ fn number(b: &[u8]) -> Result<i64, &'static str> {
     decimal(b).ok_or(INTEGER)
 }
 
+#[derive(Default)]
+struct Transaction {
+    watch: Args,
+    dirty: bool,
+    queue: Option<Vec<Args>>,
+    invalid: bool,
+}
+
+fn validate(a: &Args) -> Answer {
+    let op = a[0].as_slice();
+    let arity = match op {
+        b"ZADD" if a.len() >= 4 && a.len() % 2 == 0 => a.len(),
+        b"ZADD" => return Err(ARITY),
+        b"ZRANGE" | b"ZRANGEBYSCORE" => 4,
+        b"ZRANK" | b"ZSCORE" => 3,
+        b"HSET" | b"HINCRBY" => 4,
+        b"HGET" | b"HDEL" => 3,
+        b"HGETALL" => 2,
+        b"LRANGE" | b"LTRIM" => 4,
+        b"LPUSH" | b"RPUSH" => 3,
+        b"LPOP" | b"RPOP" => 2,
+        b"TRACE" | b"SWEEP" => 1,
+        b"TIME" | b"TTL" | b"DEL" | b"GET" | b"INCR" | b"DECR" => 2,
+        b"EXPIRE" | b"SET" | b"APPEND" | b"INCRBY" | b"DECRBY" => 3,
+        _ => return Err("ERR unknown command"),
+    };
+    if a.len() != arity {
+        return Err(ARITY);
+    }
+    Ok(())
+}
+
 enum Value {
     Text(Bytes),
     Sorted(HashMap<Bytes, i64>),
@@ -21,6 +53,7 @@ enum Value {
 
 #[derive(Default)]
 pub struct Database {
+    sessions: [Transaction; 10],
     now: i64,
     expiry: HashMap<Bytes, i64>,
     order: Args,
@@ -33,6 +66,7 @@ impl Database {
         if self.expiry.get(k).is_some_and(|&t| t <= self.now) {
             self.values.remove(k);
             self.expiry.remove(k);
+            self.changed(k);
             self.trace.push((self.now, how.to_vec(), k.clone()));
             true
         } else {
@@ -40,32 +74,104 @@ impl Database {
         }
     }
 
-    pub fn run(&mut self, id: usize, a: Args, out: &mut Bytes) {
-        if let Err(e) = self.apply(id, &a, out) {
+    // The model marks interested sessions dirty at write time, independently
+    // of the program's version comparison at EXEC.
+    fn changed(&mut self, key: &Bytes) {
+        for session in &mut self.sessions {
+            if session.watch.contains(key) {
+                session.dirty = true;
+            }
+        }
+    }
+
+    pub fn disconnect(&mut self, id: usize) {
+        self.sessions[id] = Transaction::default();
+    }
+
+    fn execute(&mut self, a: &Args, out: &mut Bytes) {
+        if let Err(e) = self.apply(a, out) {
             write!(out, "-{e}\r\n").unwrap();
         }
     }
-    fn apply(&mut self, _id: usize, a: &Args, out: &mut Bytes) -> Answer {
-        let op = a[0].as_slice();
-        let arity = match op {
-            b"ZADD" if a.len() >= 4 && a.len() % 2 == 0 => a.len(),
-            b"ZADD" => return Err(ARITY),
-            b"ZRANGE" | b"ZRANGEBYSCORE" => 4,
-            b"ZRANK" | b"ZSCORE" => 3,
-            b"HSET" | b"HINCRBY" => 4,
-            b"HGET" | b"HDEL" => 3,
-            b"HGETALL" => 2,
-            b"LRANGE" | b"LTRIM" => 4,
-            b"LPUSH" | b"RPUSH" => 3,
-            b"LPOP" | b"RPOP" => 2,
-            b"TRACE" | b"SWEEP" => 1,
-            b"TIME" | b"TTL" | b"DEL" | b"GET" | b"INCR" | b"DECR" => 2,
-            b"EXPIRE" | b"SET" | b"APPEND" | b"INCRBY" | b"DECRBY" => 3,
-            _ => return Err("ERR unknown command"),
-        };
-        if a.len() != arity {
-            return Err(ARITY);
+
+    pub fn run(&mut self, id: usize, a: Args, out: &mut Bytes) {
+        if let Err(e) = self.handle(id, a, out) {
+            if self.sessions[id].queue.is_some() {
+                self.sessions[id].invalid = true;
+            }
+            write!(out, "-{e}\r\n").unwrap();
         }
+    }
+
+    fn handle(&mut self, id: usize, a: Args, out: &mut Bytes) -> Answer {
+        let name = a[0].as_slice();
+        let active = self.sessions[id].queue.is_some();
+        match name {
+            b"WATCH" | b"UNWATCH" | b"MULTI" => {
+                if a.len() != if name == b"WATCH" { 2 } else { 1 } {
+                    return Err(ARITY);
+                }
+                if active {
+                    return Err("ERR already in MULTI");
+                }
+                match name {
+                    b"WATCH" => {
+                        let k = &a[1];
+                        if !self.order.contains(k) {
+                            self.order.push(k.clone());
+                        }
+                        self.expire(k, b"lazy");
+                        if !self.sessions[id].watch.contains(k) {
+                            self.sessions[id].watch.push(k.clone());
+                        }
+                    }
+                    b"UNWATCH" => self.disconnect(id),
+                    _ => self.sessions[id].queue = Some(Vec::new()),
+                }
+                out.extend(b"+OK\r\n");
+            }
+            b"EXEC" | b"DISCARD" => {
+                if a.len() != 1 {
+                    return Err(ARITY);
+                }
+                if !active {
+                    return Err("ERR no MULTI");
+                }
+                if name == b"DISCARD" {
+                    out.extend(b"+OK\r\n");
+                } else if self.sessions[id].invalid {
+                    out.extend(b"-EXECABORT invalid queue\r\n");
+                } else {
+                    for key in self.sessions[id].watch.clone() {
+                        self.expire(&key, b"lazy");
+                    }
+                    if self.sessions[id].dirty {
+                        out.extend(b"*-1\r\n");
+                    } else {
+                        let queue = self.sessions[id].queue.take().unwrap();
+                        write!(out, "*{}\r\n", queue.len()).unwrap();
+                        for row in queue {
+                            self.execute(&row, out)
+                        }
+                    }
+                }
+                self.disconnect(id);
+            }
+            _ => {
+                validate(&a)?;
+                if let Some(queue) = &mut self.sessions[id].queue {
+                    queue.push(a);
+                    out.extend(b"+QUEUED\r\n");
+                } else {
+                    self.execute(&a, out)
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, a: &Args, out: &mut Bytes) -> Answer {
+        let op = a[0].as_slice();
         match op {
             b"TIME" => {
                 let t = number(&a[1])?;
@@ -113,6 +219,7 @@ impl Database {
             } else {
                 let time = if op == b"DEL" { 0 } else { number(&a[2])? };
                 if exists {
+                    self.changed(k);
                     if time <= 0 {
                         self.expiry.remove(k);
                         self.values.remove(k);
@@ -127,6 +234,7 @@ impl Database {
             return Ok(());
         }
         if op == b"SET" {
+            self.changed(k);
             self.expiry.remove(k);
             self.values.insert(k.clone(), Value::Text(a[2].clone()));
             out.extend(b"+OK\r\n");
@@ -174,6 +282,9 @@ impl Database {
                     list = selected.into();
                     out.extend(b"+OK\r\n");
                 }
+            }
+            if self.values.contains_key(k) || !list.is_empty() {
+                self.changed(k);
             }
             if list.is_empty() {
                 self.values.remove(k);
@@ -229,6 +340,9 @@ impl Database {
                     fields.insert(f.clone(), value);
                 }
             }
+            if op != b"HDEL" || exists {
+                self.changed(k);
+            }
             if fields.is_empty() {
                 self.values.remove(k);
                 self.expiry.remove(k);
@@ -249,6 +363,7 @@ impl Database {
                     scores.insert(pair[1].clone(), number(&pair[0])?);
                 }
                 write!(out, ":{}\r\n", scores.len() - old).unwrap();
+                self.changed(k);
                 self.values.insert(k.clone(), Value::Sorted(scores));
                 return Ok(());
             }
@@ -301,6 +416,7 @@ impl Database {
                 let mut new = current.cloned().unwrap_or_default();
                 new.extend(&a[2]);
                 write!(out, ":{}\r\n", new.len()).unwrap();
+                self.changed(k);
                 self.values.insert(k.clone(), Value::Text(new));
             }
             _ => {
@@ -313,6 +429,7 @@ impl Database {
                         step as i128
                     };
                 let n = i64::try_from(sum).map_err(|_| OVERFLOW)?;
+                self.changed(k);
                 self.values
                     .insert(k.clone(), Value::Text(n.to_string().into_bytes()));
                 write!(out, ":{n}\r\n").unwrap();

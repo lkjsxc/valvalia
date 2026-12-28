@@ -167,6 +167,7 @@ fn main() {
             }
         }
         if len == 0 {
+            db.disconnect(id);
             *c = Client::default();
         }
     }
