@@ -1,0 +1,121 @@
+// A storage device for deterministic interrupted-write histories. The
+// writer sees the same erased Storage interface as it does on disk.
+use crate::storage::Storage;
+use crate::batch::{self, Change};
+use crate::{tree, wal, cursor, audit};
+
+struct Device {
+    bytes: Vec<u8>,
+    remaining: usize,
+    tear: bool,
+    phase: u8,
+}
+
+impl Storage for Device {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), i64> {
+        if self.remaining == 0 { return Err(5); }
+        // The marker must follow a barrier. A new transaction cannot
+        // begin until the marker has itself been synced.
+        if bytes[8] == 3 {
+            if self.phase != 2 { return Err(22); }
+            self.phase = 3;
+        } else {
+            if self.phase > 1 { return Err(22); }
+            self.phase = 1;
+        }
+        self.remaining -= 1;
+        if self.tear && self.remaining == 0 {
+            self.bytes.extend_from_slice(&bytes[..bytes.len() - 1]);
+            return Err(5);
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn barrier(&mut self) -> Result<(), i64> {
+        self.phase = match self.phase {
+            1 => 2,
+            3 => 0,
+            _ => return Err(22),
+        };
+        Ok(())
+    }
+}
+
+struct History {
+    batches: Vec<Vec<Change>>,
+    writes: usize,
+}
+
+fn parse(text: &str) -> Result<History, i64> {
+    let mut batches = Vec::new();
+    let mut changes = Vec::new();
+    let mut writes = 0usize;
+    for line in text.lines().skip(1) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() { continue; }
+        if words.len() == 1 && words[0] == "commit" {
+            if changes.is_empty() || batches.len() == 4294967295usize { return Err(22); }
+            batches.push(changes);
+            changes = Vec::new();
+        } else {
+            changes.push(batch::parse(&words)?);
+        }
+        writes += 1;
+    }
+    if !changes.is_empty() || batches.is_empty() { return Err(22); }
+    Ok(History { batches, writes })
+}
+
+// Reconstruct only from the bytes retained by the device. All volatile
+// state of the writer, including its transaction count, is discarded.
+fn simulate(history: &History, n: usize, tear: bool, detail: bool, out: &mut Vec<u8>)
+    -> Result<(), i64> {
+    if n > history.writes || (n == 0 && tear) { return Err(22); }
+    let mut device = Device { bytes: Vec::new(), remaining: n, tear, phase: 0 };
+    let mut stopped = false;
+    for i in 0..history.batches.len() {
+        let changes = &history.batches[i];
+        match wal::commit(&mut device, (i + 1) as u32, changes) {
+            Ok(()) => {
+                if device.phase != 0 { return Err(22); }
+            }
+            Err(5) => {
+                stopped = true;
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if device.remaining != 0 || stopped != (n < history.writes || tear) {
+        return Err(22);
+    }
+    let mut opened = tree::new();
+    let good = wal::recover(&mut opened, &device.bytes, true)?;
+    audit::check(&mut opened)?;
+    if detail {
+        let kind = if tear { "tear" } else { "stop" };
+        let line = format!("{} {} {} {} {}\n", kind, n, device.bytes.len(), good, opened.serial);
+        out.extend_from_slice(line.as_bytes());
+    }
+    cursor::scan(&mut opened, b"", None, out)
+}
+
+pub fn run(text: &str) -> Result<Vec<u8>, i64> {
+    let history = parse(text)?;
+    let first = text.lines().next().ok_or(22i64)?;
+    let mut out = Vec::new();
+    if first == "matrix" {
+        simulate(&history, 0, false, true, &mut out)?;
+        for n in 1..=history.writes {
+            simulate(&history, n, false, true, &mut out)?;
+            simulate(&history, n, true, true, &mut out)?;
+        }
+    } else {
+        let w: Vec<&str> = first.split_whitespace().collect();
+        if w.len() != 2 || (w[0] != "stop" && w[0] != "tear") { return Err(22); }
+        let n = w[1].parse::<usize>().map_err(|_| 22i64)?;
+        simulate(&history, n, w[0] == "tear", false, &mut out)?;
+    }
+    Ok(out)
+}

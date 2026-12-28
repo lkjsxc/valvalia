@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 6
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 7
 done
 ```
 
@@ -172,3 +172,35 @@ mismatch in a complete record stops recovery with error 74. These checks
 detect accidental damage and do not authenticate files. Log bytes and
 the current batch are read into memory. The current implementation retains
 all committed log records.
+
+## Simulated stops
+
+The `faults` entry takes only standard input and output. Its in-memory
+`Storage` implementation checks the order of data, barriers and markers
+and can fail an append after retaining a prefix. The entry calls the same
+commit and recovery functions as the file-backed store. It discards the
+writer and reopens an empty tree using only the surviving journal bytes.
+
+```sh
+"$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter \
+  --entry faults --grant input --grant out < examples/programs/leafstore/fixtures/stopped.txt
+```
+
+The first line chooses `stop N` (keep N complete records), `tear N` (omit
+the last byte of record N, numbered from one), or `matrix` (every stop
+and tear). Each following group of one or more changes ends with a
+`commit` line. Both changes and markers count as records. A single case
+prints a full scan. Matrix cases prefix the scan with the mode, N, byte
+length, committed byte length and recovered transaction number.
+
+The [fixture](fixtures/stopped.txt) stops after the first two of three
+puts. Its only output is the dot line. The checker builds a scratch copy
+of the program that also applies pending changes at end of log. It runs
+the identical fixture and comparator and requires a successful process
+whose only extra rows are `61 31` and `62 32`.
+
+The cumulative check also generates 60 changes in 20 transactions.
+It compares all 81 stops and 80 torn writes against an independent
+commit history, including complete contents, order and both byte
+lengths. This models interrupted appends. It does not simulate a
+filesystem losing previously synced data.

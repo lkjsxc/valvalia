@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import random
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -150,6 +151,13 @@ def split_image():
     return m
 
 
+class Mismatch(AssertionError):
+    def __init__(self, pos, actual, expected):
+        self.actual = actual
+        self.expected = expected
+        super().__init__((pos, actual[pos:pos+100], expected[pos:pos+100]))
+
+
 def run(engine, program, model, entry="memory", work=None):
     command = [COMPILER, "run", program, "--engine", engine, "--entry", entry,
                "--grant", "input", "--grant", "out"]
@@ -162,7 +170,7 @@ def run(engine, program, model, entry="memory", work=None):
     if p.stdout != expected:
         pos = next((i for i, (a, b) in enumerate(zip(p.stdout, expected)) if a != b),
                    min(len(expected), len(p.stdout)))
-        raise AssertionError((pos, p.stdout[pos:pos+100], expected[pos:pos+100]))
+        raise Mismatch(pos, p.stdout, expected)
     return len(model.expected)
 
 
@@ -319,10 +327,88 @@ def log_runs(engine, program, root):
     return matched
 
 
+def cut_history():
+    # Model changes become visible only at the extra write for each marker.
+    model = Model()
+    model.commands.append("matrix")
+    randomizer = random.Random(1931)
+    records = []
+    committed = {}
+    rows = {}
+    size = 0
+    for serial in range(1, 21):
+        group = []
+        for i in range(3):
+            step = (serial - 1) * 3 + i
+            index = step if step < 21 else randomizer.randrange(28)
+            key = bytes([index]) if index != 0 else b""
+            if step >= 21 and step % 3 == 0:
+                value = None
+                model.delete(key)
+                rows.pop(key, None)
+            else:
+                value = randomizer.randbytes(step % 25)
+                model.put(key, value)
+                rows[key] = value
+            group.append((key, value))
+        model.commands.append("commit")
+        for piece in transaction(serial, group):
+            size += len(piece)
+            records.append(size)
+        committed[len(records)] = (serial, size, rows.copy())
+
+    def state(kind, n, length, snapshot):
+        serial, good, expected = snapshot
+        model.expected.append(f"{kind} {n} {length} {good} {serial}")
+        model.expected.extend(f"{hx(k)} {hx(v)}" for k, v in sorted(expected.items()))
+        model.expected.append(".")
+
+    before = (0, 0, {})
+    state("stop", 0, 0, before)
+    for n, length in enumerate(records, 1):
+        after = committed.get(n, before)
+        state("stop", n, length, after)
+        state("tear", n, length - 1, before)
+        before = after
+    if len(records) != 80 or len(committed) != 20:
+        raise AssertionError("incomplete history")
+    return model
+
+
+def marker_control(engine, program, root):
+    # One fixture and one byte comparator. Accept a negative result only
+    # for a clean run that exposed precisely the first two uncommitted puts.
+    stopped = Model()
+    stopped.commands = (HERE / "fixtures/stopped.txt").read_text().splitlines()
+    stopped.expected = ["."]
+    matched = run(engine, program, stopped, "faults")
+    scratch = root / "commit-blind"
+    scratch.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch / path.name)
+    wal = scratch / "wal.vva"
+    source = wal.read_text()
+    anchor = "    Ok(good)\n"
+    if source.count(anchor) != 1:
+        raise AssertionError("ambiguous replay mutation")
+    wal.write_text(source.replace(anchor, "    batch::apply(tree, &pending, checking)?;\n" + anchor))
+    wrong = root / "wrong.vvair"
+    subprocess.run([COMPILER, "ir", scratch / "main.vva", "-o", wrong], cwd=ROOT,
+                   check=True, timeout=120)
+    try:
+        run(engine, wrong, stopped, "faults")
+    except Mismatch as exc:
+        if exc.expected != b".\n" or exc.actual != b"61 31\n62 32\n.\n":
+            raise
+    else:
+        raise AssertionError("commit-blind recovery accepted")
+    return matched
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 7))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 8))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -339,9 +425,14 @@ def main():
             n += disk_runs(args.engine, program, root, args.through)
         if args.through >= 6:
             n += log_runs(args.engine, program, root)
+        evidence = ""
+        if args.through >= 7:
+            n += marker_control(args.engine, program, root)
+            n += run(args.engine, program, cut_history(), "faults")
+            evidence = ", 161 reopens, stop 2 empty, mutant rejected with 61 31 and 62 32"
         n += run(args.engine, program, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
-          f"{time.monotonic()-start:.3f}s")
+          f"{time.monotonic()-start:.3f}s{evidence}")
 
 
 if __name__ == "__main__":

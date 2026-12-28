@@ -1,3 +1,4 @@
+mod failures;
 mod storage;
 mod batch;
 mod wal;
@@ -122,4 +123,12 @@ pub fn small(mut work: Directory, mut input: Stdin, mut out: Stdout) {
 
 pub fn main(mut work: Directory, mut input: Stdin, mut out: Stdout) {
     respond(&mut out, session(&mut work, &mut input, 16));
+}
+
+pub fn faults(mut input: Stdin, mut out: Stdout) {
+    let result = match commands(&mut input) {
+        Ok(text) => failures::run(&text),
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
 }
