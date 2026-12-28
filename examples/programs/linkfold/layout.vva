@@ -44,7 +44,7 @@ pub fn build(objects: &[Object], marks: &crate::live::Marks, mode: u8, out: &mut
             while image.bytes.len() < base { image.bytes.push(0u8); }
             image.bases[id.file][id.section] = base;
             image.bytes.extend_from_slice(part.data);
-            if mode == 4 {
+            if mode == 4 || mode == 9 {
                 out.push_str(&format!("map {} {} {} {} {}\n", name, id.file, id.section, base, part.data.len()));
             }
         }

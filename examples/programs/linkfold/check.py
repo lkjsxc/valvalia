@@ -64,6 +64,28 @@ def patch(memory, place, kind, value):
         memory[place:place+2] = pack("<h", value-place) if kind else pack("<H", value)
 
 
+def packed_image(memory, exports, report):
+    entry = exports["_start"]
+    blob = b"LF\1" + pack("<III", entry, len(memory), len(exports))
+    for label, addr in sorted(exports.items()):
+        blob += name(label) + pack("<I", addr)
+        report += f"export {label} {addr}\n"
+    blob += memory
+    report += f"image {len(blob)} {entry} {len(memory)}\n"
+    return report + blob.decode("latin1") + "\n"
+
+
+def sample_image():
+    parts = [[("t", 0, b"\xff\x10\0\0\0")], [("t", 2, b"\x01\xfe")]]
+    a = obj(parts[0] + [("gone", 0, b"?")],
+            [("_start", 3, 0, 1), ("f", 0, 0, 0), ("dead", 3, 1, 0)],
+            [(0, 2, 0, 1, 0)])
+    b = obj(parts[1], [("f", 3, 0, 0)])
+    memory, bases, report = layout(parts)
+    patch(memory, 2, 0, bases[1, 0])
+    return (a, b), packed_image(memory, {"_start": 1, "f": bases[1, 0]}, report)
+
+
 def cases(stage):
     sample = obj([("t", 2, b"\x00\xff")], [("x", 3, 0, 1)], [(0, 0, 1, 0, -9)])
     yield b"\1" + sample, "L 1 1 1 1\nS t 4 [0, 255]\nY x 3 0 1\nR 0 0 1 0 -9\n"
@@ -149,6 +171,11 @@ def cases(stage):
     use = obj([("t", 0, bytes(2))], [("b", 0, 0, 0)], [(0, 0, 0, 0, 0)])
     yield link(5, tentative, use), f"bytes {[2] + [0]*8}\n"
 
+    if stage < 9:
+        return
+    inputs, reply = sample_image()
+    yield link(9, inputs[0], link(65, inputs[1])), reply
+
 
 def run(argv, data):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
@@ -158,7 +185,7 @@ def run(argv, data):
 def check(engine, stage):
     examples = list(cases(stage))
     data = b"".join(frame(b) for b, _ in examples)
-    expected = "".join(s + ".\n" for _, s in examples).encode()
+    expected = "".join(s + ".\n" for _, s in examples).encode("latin1")
     (WORK / "requests").write_bytes(data)
     (WORK / "expected").write_bytes(expected)
     model = WORK / "model"

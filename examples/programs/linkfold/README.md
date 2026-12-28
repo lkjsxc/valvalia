@@ -57,3 +57,10 @@ a suffix or duplicate use the first matching end.
 Request 8 also prints the resolved table. Strong definitions override
 common, common overrides weak, and the largest common wins with first
 occurrence breaking ties. Common storage follows the sections, zeroed.
+
+Request 9 links from _start with collection and pooling. A text map of
+sections and sorted exports precedes an image line containing file size,
+entry and payload size. Read exactly file size binary bytes, then a newline
+and the dot terminator. LF and version byte 1 precede u32 entry, payload
+size and export count, then sorted pairs of name and u32 address and the
+payload. All addresses are relative to payload byte zero.

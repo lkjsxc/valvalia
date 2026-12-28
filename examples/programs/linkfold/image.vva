@@ -1,0 +1,99 @@
+use crate::wire::{byte, take, word};
+use crate::object::{Object, Fault};
+use crate::symbols::Table;
+use crate::live::Marks;
+use crate::layout::{Layout, address};
+
+pub struct Loaded<'a> {
+    pub entry: usize,
+    pub payload: &'a [u8],
+    pub exports: Vec<(&'a str, usize)>,
+}
+
+fn put(bytes: &mut Vec<u8>, n: usize) {
+    for i in 0..4usize {
+        bytes.push(((n >> (8 * i)) & 255) as u8);
+    }
+}
+
+fn get(bytes: &[u8], at: &mut usize) -> Result<usize, Fault> {
+    let low = word(bytes, at)?;
+    let high = word(bytes, at)?;
+    Ok(low + high * 65536)
+}
+
+pub fn encode(objects: &[Object], marks: &Marks, table: &Table,
+              memory: &Layout) -> Result<Vec<u8>, Fault> {
+    let Some(start) = table.defs.get("_start") else {
+        return Err(Fault { kind: "entry", at: 0 });
+    };
+    let entry = address(memory, objects, *start);
+    let mut exports = Vec::new();
+    for (file, obj) in objects.iter().enumerate() {
+        for (slot, sym) in obj.symbols.iter().enumerate() {
+            if sym.bind < 2 { continue; }
+            if sym.bind != 4 && !marks[file][sym.section] { continue; }
+            let winner = table.defs.get(sym.name).unwrap();
+            if winner.file == file && winner.slot == slot {
+                exports.push((sym.name, address(memory, objects, *winner)));
+            }
+        }
+    }
+    exports.sort();
+    let mut data = vec![76u8, 70, 1];
+    put(&mut data, entry);
+    put(&mut data, memory.bytes.len());
+    put(&mut data, exports.len());
+    for (name, value) in exports {
+        data.push(name.len() as u8);
+        data.extend_from_slice(name.as_bytes());
+        put(&mut data, value);
+    }
+    data.extend_from_slice(&memory.bytes);
+    Ok(data)
+}
+
+// Only the bytes cross the boundary between linker and loader.
+pub fn read<'a>(data: &'a [u8]) -> Result<Loaded<'a>, Fault> {
+    let mut pos = 0usize;
+    if take(data, &mut pos, 3)? != b"LF\x01" {
+        return Err(Fault { kind: "header", at: 0 });
+    }
+    let entry = get(data, &mut pos)?;
+    let length = get(data, &mut pos)?;
+    let count = get(data, &mut pos)?;
+    if entry >= length {
+        return Err(Fault { kind: "entry", at: 3 });
+    }
+    let mut exports = Vec::new();
+    let mut previous = "";
+    let mut found = false;
+    for _ in 0..count {
+        let n = byte(data, &mut pos)? as usize;
+        let bytes = take(data, &mut pos, n)?;
+        let Ok(label) = std::str::from_utf8(bytes) else {
+            return Err(Fault { kind: "label", at: pos - n });
+        };
+        if label <= previous {
+            return Err(Fault { kind: "order", at: pos - n });
+        }
+        previous = label;
+        let value = get(data, &mut pos)?;
+        if value > length {
+            return Err(Fault { kind: "address", at: pos - 4 });
+        }
+        if label == "_start" && value == entry { found = true; }
+        exports.push((label, value));
+    }
+    if !found { return Err(Fault { kind: "index", at: 11 }); }
+    let payload = take(data, &mut pos, length)?;
+    if pos != data.len() { return Err(Fault { kind: "trailing", at: pos }); }
+    Ok(Loaded { entry, payload, exports })
+}
+
+pub fn describe(loaded: &Loaded, size: usize, out: &mut String) {
+    for (name, value) in &loaded.exports {
+        out.push_str(&format!("export {name} {value}\n"));
+    }
+    out.push_str(&format!("image {size} {} {}\n", loaded.entry, loaded.payload.len()));
+}

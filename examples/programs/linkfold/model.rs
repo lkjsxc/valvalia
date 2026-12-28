@@ -95,7 +95,7 @@ fn read(data: &[u8]) -> R<Obj> {
     }
     Ok(o)
 }
-fn solve(data: &[u8]) -> R<String> {
+fn solve(data: &[u8], binary: &mut Vec<u8>) -> R<String> {
     let mut out = String::new();
     if data[0] == 1 {
         let o = read(&data[1..])?;
@@ -187,7 +187,7 @@ fn solve(data: &[u8]) -> R<String> {
             }
             image.resize(image.len().next_multiple_of(*align),0u8);
             base[f][s]=image.len();
-            if data[0]==4{writeln!(out,"map {name} {f} {s} {} {}",image.len(),bytes.len()).unwrap()}
+            if data[0]==4 || data[0]==9 {writeln!(out,"map {name} {f} {s} {} {}",image.len(),bytes.len()).unwrap()}
             image.extend(bytes);
         }
         if data[0]==4 || data[0]==6{return Ok(out)}
@@ -223,6 +223,32 @@ fn solve(data: &[u8]) -> R<String> {
                     }else{writeln!(out,"overflow {name} {f} {s} {x}").unwrap()}
                 }
             }
+            if data[0]>=9 {
+                let mut exports=std::collections::BTreeMap::new();
+                for (&n,&(k,f,j)) in &winners{
+                    let (_,_,s,x)=files[f].sym[j];
+                    if k==4{exports.insert(n,commons[n]);}
+                    else if live.contains(&(f,s)){exports.insert(n,base[f][s]+x);}
+                }
+                let entry=exports[&"_start".to_string()];
+                binary.extend(b"LF\x01");
+                for n in [entry,image.len(),exports.len()]{binary.extend((n as u32).to_le_bytes());}
+                for (n,x) in exports{
+                    binary.push(n.len() as u8);
+                    binary.extend(n.as_bytes());
+                    binary.extend((x as u32).to_le_bytes());
+                }
+                binary.extend(&image);
+                let mut scan=Reader(binary,3);
+                let start=scan.num(4)?;
+                let len=scan.num(4)?;
+                for _ in 0..scan.num(4)?{
+                    writeln!(out,"export {} {}",scan.name()?,scan.num(4)?).unwrap();
+                }
+                assert_eq!(scan.get(len)?,image);
+                writeln!(out,"image {} {start} {len}",binary.len()).unwrap();
+                return Ok(out)
+            }
             if out.is_empty() || data[0]==7{writeln!(out,"bytes {image:?}").unwrap()}
             return Ok(out)
         }
@@ -246,7 +272,13 @@ fn main() {
     let mut b = Reader(&input, 0);
     while b.1 < input.len() {
         let data = b.frame().unwrap();
-        let result = solve(data).unwrap_or_else(|(k, i)| format!("error {k} {i}\n"));
-        println!("{result}.");
+        let mut binary=vec![];
+        let result = solve(data,&mut binary).unwrap_or_else(|(k, i)| format!("error {k} {i}\n"));
+        print!("{result}");
+        if !binary.is_empty(){
+            std::io::Write::write_all(&mut io::stdout(),&binary).unwrap();
+            println!();
+        }
+        println!(".");
     }
 }
