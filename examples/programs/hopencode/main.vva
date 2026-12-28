@@ -1,3 +1,4 @@
+mod layout;
 mod flat;
 mod roundtrip;
 mod flags;
@@ -20,6 +21,7 @@ fn request(rows: &[table::Row], line: &str) -> Result<String, types::Error> {
         "encode" => encode::single(rows, input),
         "decode" => display::disassemble(rows, input),
         "asm" => Ok(assemble::report(rows, input)),
+        "layout" => layout::optimize(rows, input),
         "roundtrip" => roundtrip::verify(rows, input),
         "run" => machine::program(rows, input),
         "emulate" => Ok(machine::run(rows, &decode::unhex(input)?, machine::LIMIT)?.summary()),

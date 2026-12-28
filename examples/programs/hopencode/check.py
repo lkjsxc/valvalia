@@ -134,6 +134,17 @@ def execution():
     case("run mov eax, [65535]|ret", "error 7 memory")
 
 
+def layout():
+    body = ("entry:|mov eax, 1|cmp eax, 1|je yes|jmp no|"
+            "no:|mov ebx, 4|jmp end|yes:|mov ebx, 5|jmp end|end:|ret")
+    case("layout entry>yes=99,entry>no=1;" + body, "entry,yes,end,no 4 2")
+    case("layout entry>yes=1,entry>no=99;" + body, "entry,no,end,yes 4 0")
+    case("layout entry>yes=1,entry>no=99;" + body.replace("mov eax, 1", "mov eax, 0"),
+         "entry,no,end,yes 4 2")
+    case("layout entry>no=9;entry:|ret", "error 1 edge")
+    case("layout ;a:|jmp b|b:|ret", "a,b 2 1")
+
+
 def rust_model(tmp):
     source = (HERE / "main.vva").read_text().split("pub fn main(")[0]
     for path in HERE.glob("*.vva"):
@@ -168,7 +179,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), default=9)
+    parser.add_argument("--through", type=int, choices=range(1, 11), default=10)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -190,6 +201,7 @@ def main():
         corpus = list(instructions())
         sample = [corpus[(i * 113 + 37) % len(corpus)] for i in range(5000)]
         case("roundtrip " + "|".join(x for x, _ in sample), "".join(y for _, y in sample))
+    if args.through >= 10: layout()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:

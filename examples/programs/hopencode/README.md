@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 9
-python3 -B examples/programs/hopencode/check.py native --through 9
+python3 -B examples/programs/hopencode/check.py interpreter --through 10
+python3 -B examples/programs/hopencode/check.py native --through 10
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -60,3 +60,10 @@ Run `python3 -B examples/programs/hopencode/mutation.py interpreter` and repeat 
 `roundtrip PROGRAM` assembles, disassembles, reassembles and compares every byte.
 Use instruction-only input without embedded data. The check generates 5000
 instructions and compares the full hex result against Python.
+
+`layout entry>yes=9,entry>no=1;PROGRAM` follows the hottest unplaced successor,
+breaking ties by input order. Each named block ends in ret, jmp LABEL, or a
+conditional jump followed by jmp LABEL. Use direct edges and position-independent
+bodies without calls, RIP references or embedded data. The command prints the
+order, bytes saved and taken transfers saved. Both layouts run on the emulator
+and must agree on registers and flags. Savings apply to that execution.
