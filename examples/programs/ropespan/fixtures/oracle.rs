@@ -85,6 +85,25 @@ fn main() {
                 }
                 continue;
             }
+            "chunks" => {
+                let mut parts = std::collections::VecDeque::new();
+                let mut start = 0;
+                while start < s.len() {
+                    let mut last = s.len().min(start + 64);
+                    while !s.is_char_boundary(last) { last -= 1; }
+                    parts.push_back(&s[start..last]);
+                    start = last;
+                }
+                print!("chunks");
+                let mut side = 0;
+                while let Some(t) = if side == 0 {parts.pop_front()} else {parts.pop_back()} {
+                    print!(" {}:{}", side, escape(t));
+                    side ^= 1;
+                }
+                assert!(parts.pop_front().is_none() && parts.pop_back().is_none());
+                println!(" |{}", escape(&s));
+                continue;
+            }
             "set" => s = t,
             "left" => s.insert_str(0, &t),
             "right" => s.push_str(&t),

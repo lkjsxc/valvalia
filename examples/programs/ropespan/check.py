@@ -105,6 +105,20 @@ def fixtures(n):
             c.add(f"byte {row} {col}", "outside")
             c.add(f"byte {row+1} 0", "outside")
         c.add("locate 64", "continuation")
+    if n >= 6:
+        for s in ["", "🐟", "X"*63 + "α"*65, "字\n"*80, "☆"*73]:
+            c.reset(s)
+            parts = []
+            for char in s:
+                if not parts or len((parts[-1] + char).encode()) > 64:
+                    parts.append("")
+                parts[-1] += char
+            order = "chunks"
+            side = 0
+            while parts:
+                order += f" {side}:{esc(parts.pop(-side))}"
+                side ^= 1
+            c.add("chunks -", order + " |" + esc(s))
     return c
 
 
@@ -135,7 +149,7 @@ def verify(c, engine, witness):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 6))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 7))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"

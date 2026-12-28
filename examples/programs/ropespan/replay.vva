@@ -60,6 +60,10 @@ pub fn run(log: &str) -> String {
             output.push_str(&crate::coordinate::query(&text, op, arg));
             continue;
         }
+        if op == "chunks" {
+            output.push_str(&crate::chunks::describe(&text));
+            continue;
+        }
         if op == "split" {
             let at = arg.parse::<usize>().unwrap();
             match cut::split(&text, at) {
