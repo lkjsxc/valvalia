@@ -41,7 +41,7 @@ CASES
         printf 'FAIL fixed_assumption_is_not_fresh/%s generalized a fixed witness\n' "$mode" >&2
         exit 1
     fi
-    grep -Eq '^tests/conformance/trait_regions/fixed_assumption_is_not_fresh\.vva:5:52: E_TRAIT \$rigid:T:[0-9]+ does not implement Read$' "$work/error"
+    grep -Fqx -- "$cases/fixed_assumption_is_not_fresh.vva:5:52: E_TRAIT T does not implement Read" "$work/error"
     if "$compiler" check "$cases/fixed_call_with_local.vva" --library-dir library --no-store \
         --debug-assertions "$mode" > "$work/output" 2> "$work/error"; then
         printf 'FAIL fixed_call_with_local/%s admitted a nonstatic local\n' "$mode" >&2
