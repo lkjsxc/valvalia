@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 10
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 11
 done
 ```
 
@@ -302,3 +302,44 @@ stored checksum. Each error must identify the correct page and leave
 the damaged file and journal unchanged. Other trials exchange pages,
 truncate the image and reapply a valid checksum over a broken leaf link.
 The last case exercises the independent structural walk.
+
+## Timing the tree
+
+The cumulative check runs a separate in-memory workload of 100,000
+sequential puts, 100,000 random successful gets and a full ordered scan.
+It uses a clock grant for monotonic nanoseconds. The timed operations
+include generating keys and collecting output bytes. They exclude the
+final structural audit, hexadecimal formatting, process startup and file
+I/O. The correctness workloads still audit after each change. This speed
+run audits once after timing so the cost of a full walk after every put
+does not dominate the measurement.
+
+To run just this workload with a different positive u32 count, pass the
+count on standard input. Pick a size that leaves room for all pages and
+the output buffers. The two raw result buffers use 12 bytes per row in
+total, and the hexadecimal output requires another 24 bytes per row.
+
+```sh
+printf '100000\n' |
+  "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine native --entry measure --grant input --grant out --grant clock > target/leaf-times.txt
+head -n 1 target/leaf-times.txt
+"$VALVALIA_COMPILER" run examples/programs/leafstore/fixtures/route.vva --engine native --grant clock --grant out
+```
+
+The first line gives elapsed nanoseconds for puts, gets and the scan.
+The next two lines contain the concatenated get values and scanned key
+and value pairs. Keys are big-endian u32 numbers starting at zero.
+Values are the low 32 bits of the key times 2654435761, little-endian.
+Each get advances a u32 state from seed 1731 by multiplying by 1664525
+and adding 1013904223 modulo 2³². The key is that state modulo the count.
+Python compares both lines in full. The [routing probe](fixtures/route.vva)
+isolates one branch lookup per random key and prints the sum of child
+indices followed by elapsed nanoseconds.
+
+A session remembers the rightmost leaf ID after visiting it on a put.
+An insertion strictly above its maximum can append directly when there
+is room. All other cases use the regular descent. A split transfers the
+hint to the new right leaf, and a delete clears it before any page can
+be retired. The audit checks the hint against the final leaf. Interior
+search starts at child zero and finds the greatest matching minimum in
+one binary search.

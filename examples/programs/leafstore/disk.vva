@@ -50,7 +50,7 @@ pub fn open(work: &mut Directory, width: usize) -> Result<Tree, Error> {
         }
         Err(e) => return Err(e.into()),
     };
-    let mut tree = Tree { root, serial, cache: cache::disk(file, count, width, free) };
+    let mut tree = Tree { root, serial, tail: 0, cache: cache::disk(file, count, width, free) };
     audit::check(&mut tree)?;
     Ok(tree)
 }

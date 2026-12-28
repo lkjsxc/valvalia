@@ -6,13 +6,16 @@ pub struct Tree {
     pub cache: Cache,
     pub root: usize,
     pub serial: u32,
+    // An optional page ID, never a frame index or a borrowed pointer.
+    // The hint is local to a session and is discarded on deletion.
+    pub tail: usize,
 }
 
 pub fn new() -> Tree {
     let mut pages = Vec::new();
     pages.push(blank(false));
     pages.push(blank(true));
-    Tree { cache: cache::memory(pages, 0), root: 1, serial: 0 }
+    Tree { cache: cache::memory(pages, 0), root: 1, serial: 0, tail: 0 }
 }
 
 impl Tree {
@@ -34,8 +37,9 @@ impl Tree {
         let id = self.find(k)?;
         let p = self.page(id)?.as_leaf();
         let i = p.lower(k);
-        if i < p.len() && p.row(i).key == k {
-            return Ok(Some(p.row(i).value));
+        if i < p.len() {
+            let row = p.row(i);
+            if row.key == k { return Ok(Some(row.value)); }
         }
         Ok(None)
     }
@@ -62,6 +66,8 @@ impl Tree {
         if leaf {
             let i = p.as_leaf().lower(k);
             let replace = i < p.len() && p.key(i) == k;
+            let last = p.next() == 0;
+            if last { self.tail = id; }
             let dest = self.cache.edit(id)?;
             if replace {
                 dest.set(i, k, v);
@@ -82,11 +88,23 @@ impl Tree {
         if self.page(id)?.len() <= MAX { return Ok(0); }
         let other = self.cache.allocate(leaf)?;
         self.cache.pair(id, other, true)?;
+        if id == self.tail { self.tail = other; }
         Ok(other)
     }
 
     pub fn put(&mut self, k: &[u8], v: &[u8]) -> Result<(), Error> {
         if k.len() > 23 || v.len() > 24 { return Err(during(Op::Put, 22)); }
+        // An append above the existing maximum cannot change a parent
+        // separator. Splits and replacements take the ordinary path.
+        let tail = self.tail;
+        if tail != 0 {
+            let page = self.page(tail)?;
+            let n = page.len();
+            if n > 0 && n < MAX && k > page.key(n - 1) {
+                self.cache.edit(tail)?.insert(n, k, v);
+                return Ok(());
+            }
+        }
         let root = self.root;
         let sibling = self.add(root, k, v)?;
         if sibling != 0 {
@@ -138,6 +156,8 @@ impl Tree {
 
     pub fn delete(&mut self, k: &[u8]) -> Result<bool, Error> {
         let root = self.root;
+        // A merge may retire the hint and recycle its ID as an interior.
+        self.tail = 0;
         if !self.erase(root, k)? { return Ok(false); }
         let p = self.page(root)?;
         if !p.leaf() && p.len() == 1 {

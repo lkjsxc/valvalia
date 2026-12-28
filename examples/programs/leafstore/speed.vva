@@ -1,0 +1,43 @@
+// Time just the tree operations and collecting their results. Keep all
+// outputs for the external model, then render them outside the timers.
+use crate::error::{Error, Op, during};
+use crate::{tree, audit, wire};
+
+pub fn run(count: usize, clock: &mut Clock) -> Result<Vec<u8>, Error> {
+    if count == 0 || count > 4294967295usize {
+        return Err(during(Op::Command, 22));
+    }
+    let mut store = tree::new();
+    let mut gets = Vec::with_capacity(count * 4);
+    let mut rows = Vec::with_capacity(count * 8);
+    let start = clock.nanoseconds()?;
+    for i in 0..count {
+        let index = i as u32;
+        let key = index.to_be_bytes();
+        let value = index.wrapping_mul(2654435761u32).to_le_bytes();
+        store.put(&key, &value)?;
+    }
+    let inserted = clock.nanoseconds()?;
+    let mut state = 1731u32;
+    for _ in 0..count {
+        state = state.wrapping_mul(1664525u32).wrapping_add(1013904223u32);
+        let key = (state % count as u32).to_be_bytes();
+        let value = store.get(&key)?.ok_or(during(Op::Verify, 22))?;
+        gets.extend_from_slice(value);
+    }
+    let looked_up = clock.nanoseconds()?;
+    for row in store.range(b"", None)? {
+        rows.extend_from_slice(row.key);
+        rows.extend_from_slice(row.value);
+    }
+    let scanned = clock.nanoseconds()?;
+    audit::check(&mut store)?;
+    let mut out = Vec::with_capacity(count * 24 + 128);
+    let times = format!("{} {} {}\n", inserted - start, looked_up - inserted, scanned - looked_up);
+    out.extend_from_slice(times.as_bytes());
+    wire::hex(&mut out, &gets);
+    out.push(10);
+    wire::hex(&mut out, &rows);
+    out.push(10);
+    Ok(out)
+}

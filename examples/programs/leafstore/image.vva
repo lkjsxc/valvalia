@@ -55,7 +55,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Tree, Error> {
         if id != 0 { crate::digest::validate(id, &page.bytes)?; }
         pages.push(page);
     }
-    let mut tree = Tree { root, serial, cache: crate::cache::memory(pages, free) };
+    let mut tree = Tree { root, serial, tail: 0, cache: crate::cache::memory(pages, free) };
     audit::check(&mut tree)?;
     Ok(tree)
 }

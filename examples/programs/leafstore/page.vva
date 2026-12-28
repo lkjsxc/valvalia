@@ -82,12 +82,19 @@ impl<'a> Interior<'a> {
 
     pub fn route(&self, k: &[u8]) -> usize {
         let bytes = self.bytes;
-        let i = lower(bytes, k);
-        if i == 0 || (i < bytes[1] as usize && field(bytes, slot(i)) == k) {
-            i
-        } else {
-            i - 1
+        // Child zero is the default even below its minimum. Search
+        // only the remaining minima and route equality to the right.
+        let mut lo = 0usize;
+        let mut hi = bytes[1] as usize;
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            if field(bytes, slot(mid)) <= k {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
         }
+        lo
     }
 }
 

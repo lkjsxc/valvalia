@@ -656,10 +656,52 @@ def marker_control(engine, program, root):
     return matched
 
 
+def measure(engine, program, count):
+    command = [COMPILER, "run", program, "--engine", engine, "--entry", "measure",
+               "--grant", "input", "--grant", "out", "--grant", "clock"]
+    start = time.monotonic()
+    p = subprocess.run(command, cwd=ROOT, input=f"{count}\n".encode(), stdout=subprocess.PIPE,
+                       check=True, timeout=7100)
+    elapsed = time.monotonic() - start
+    lines = p.stdout.splitlines()
+    if len(lines) != 3:
+        raise AssertionError(("measure output", p.stdout[:100]))
+    values = {i.to_bytes(4, "big"): struct.pack("<I", i * 2654435761 & 0xffffffff)
+              for i in range(count)}
+    state = 1731
+    gets = bytearray()
+    for _ in range(count):
+        state = (1664525 * state + 1013904223) & 0xffffffff
+        gets.extend(values[(state % count).to_bytes(4, "big")])
+    scan = b"".join(k + v for k, v in sorted(values.items()))
+    if p.stdout.split(b"\n", 1)[1] != (gets.hex() + "\n" + scan.hex() + "\n").encode():
+        raise AssertionError("random gets or full scan differ")
+    put, get, scan = (int(t) for t in lines[0].split())
+    if min(put, get, scan) <= 0:
+        raise AssertionError(("nonpositive duration", lines[0]))
+    print(f"{engine} n={count} put={put} get={get} scan={scan} ns, "
+          f"{elapsed:.3f}s elapsed, {count * 12} bytes matched", flush=True)
+
+
+def route_probe(engine):
+    command = [COMPILER, "run", HERE / "fixtures/route.vva", "--engine", engine,
+               "--grant", "clock", "--grant", "out"]
+    p = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, check=True, timeout=1200)
+    total, duration = (int(t) for t in p.stdout.split())
+    expected = 0
+    state = 1731
+    for _ in range(100000):
+        state = (1664525 * state + 1013904223) & 0xffffffff
+        expected += min(8, (state % 100000) // 11111)
+    if total != expected or duration <= 0:
+        raise AssertionError(("route", total, expected, duration))
+    print(f"{engine} 100000 routes in {duration} ns, sum {total}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 11))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 12))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -691,6 +733,10 @@ def main():
             n += verify_runs(args.engine, program, root)
             evidence += ", five page flips located"
         n += run(args.engine, program, workload(args.through))
+        if args.through >= 11:
+            route_probe(args.engine)
+            measure(args.engine, program, 100000)
+            evidence += ", 100000 puts, gets and scanned rows"
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s{evidence}")
 

@@ -18,6 +18,7 @@ fn visit(tree: &mut Tree, walk: &mut Walk, id: usize, depth: usize, minimum: &[u
         return Err(at(Op::Verify, id, 22));
     }
     walk.seen[id] = true;
+    let tail = tree.tail;
     let p = tree.page(id)?;
     let n = p.len();
     let leaf = p.leaf();
@@ -37,6 +38,9 @@ fn visit(tree: &mut Tree, walk: &mut Walk, id: usize, depth: usize, minimum: &[u
     }
     if depth != 0 && p.key(0) != minimum { return Err(at(Op::Verify, id, 22)); }
     if leaf {
+        if p.next() == 0 && tail != 0 && tail != id {
+            return Err(at(Op::Verify, id, 22));
+        }
         if walk.depth != 0 {
             if walk.depth != depth || walk.next != id || &walk.last[..walk.length] >= p.key(0) {
                 return Err(at(Op::Verify, id, 22));

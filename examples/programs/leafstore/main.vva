@@ -1,3 +1,4 @@
+mod speed;
 mod error;
 mod digest;
 mod codec;
@@ -164,6 +165,17 @@ pub fn main(mut work: Directory, mut input: Stdin, mut out: Stdout) {
 pub fn faults(mut input: Stdin, mut out: Stdout) {
     let result = match commands(&mut input) {
         Ok(text) => failures::run(&text),
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
+}
+
+pub fn measure(mut clock: Clock, mut input: Stdin, mut out: Stdout) {
+    let result = match commands(&mut input) {
+        Ok(text) => match text.trim().parse::<usize>() {
+            Ok(count) => speed::run(count, &mut clock),
+            Err(_) => Err(during(Op::Command, 22)),
+        }
         Err(e) => Err(e),
     };
     respond(&mut out, result);
