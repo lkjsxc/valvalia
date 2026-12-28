@@ -1,3 +1,4 @@
+use crate::functions::{self, Argument};
 use crate::lexer::{self, Token};
 use crate::environment::Environment;
 use crate::ratio::{self, Ratio};
@@ -15,6 +16,10 @@ fn fault(kind: &str, at: usize) -> Fault {
 
 impl From<lexer::Unexpected> for Fault {
     fn from(error: lexer::Unexpected) -> Fault { fault("character", error.start) }
+}
+
+impl From<functions::Invalid> for Fault {
+    fn from(error: functions::Invalid) -> Fault { fault(error.name(), error.offset) }
 }
 
 trait Render {
@@ -78,6 +83,23 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
+    fn call(&mut self, name: Token<'a>) -> Result<Ratio, Fault> {
+        let mut args = Vec::new();
+        if self.current().text != ")" {
+            loop {
+                let offset = self.current().start;
+                let value = self.expression(1)?;
+                args.push(Argument { value, offset });
+                if self.current().text != "," { break; }
+                self.index += 1;
+            }
+        }
+        let close = self.current();
+        if close.text != ")" { return Err(fault("close", close.start)); }
+        self.index += 1;
+        Ok(functions::call(self.env, name.text, name.start, &args)?)
+    }
+
     fn prefix(&mut self) -> Result<Ratio, Fault> {
         let token = self.current();
         if token.text.is_empty() { return Err(fault("operand", token.start)); }
@@ -97,8 +119,7 @@ impl<'a> Parser<'a> {
         if !lexer::letter(first) { return Err(fault("operand", token.start)); }
         if self.current().text == "(" {
             self.index += 1;
-            let arg = self.group()?;
-            return self.env.call(token.text, &arg).ok_or(fault("function", token.start));
+            return self.call(token);
         }
         self.env.value(token.text).ok_or(fault("name", token.start))
     }
@@ -128,7 +149,7 @@ fn evaluate(line: &str, env: &mut Environment, render: &dyn Render) -> Result<St
     let start = if assign { 2 } else { 0 };
     let mut parser = Parser { tokens: &tokens, index: start, env };
     let value = parser.expression(1)?;
-    let end = parser.current();
+    let end = tokens[parser.index];
     if !end.text.is_empty() { return Err(fault("trailing", end.start)); }
     let result = render.show(&value);
     if assign { env.store(tokens[0].text, value); }

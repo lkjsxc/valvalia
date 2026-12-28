@@ -1,5 +1,5 @@
 use crate::gcd;
-use crate::integer::{self, Int};
+use crate::integer::Int;
 use crate::numeric::{self, Numeric};
 use crate::ratio;
 
@@ -51,10 +51,7 @@ fn show(value: Result<Residue, NonUnit>) -> String {
     }
 }
 
-pub fn report(x: &str, y: &str, z: &str) -> String {
-    let a = integer::parse(x).ok().unwrap();
-    let e = integer::parse(y).ok().unwrap();
-    let m = integer::parse(z).ok().unwrap();
+pub fn report(a: Int, e: Int, m: Int) -> String {
     if m.negative || m.is_zero() { return String::from("modulus"); }
     let r = modulo(&a, &m);
     let other = modulo(&e, &m);
@@ -64,10 +61,8 @@ pub fn report(x: &str, y: &str, z: &str) -> String {
     format!("{} {} {i} {pow}", s.value.decimal(), p.value.decimal())
 }
 
-pub fn ordinary(x: &str, y: &str, z: &str) -> String {
-    let a = integer::parse(x).ok().unwrap();
-    let b = integer::parse(y).ok().unwrap();
-    let e = integer::parse(z).ok().unwrap();
+pub fn ordinary(a: Int, b: Int, e: Int) -> String {
+    if b.is_zero() { return String::from("zero"); }
     let (s, p) = numeric::pair(&a, &b);
     let fraction = ratio::reduced(a.clone(), b.clone()).unwrap();
     let (u, v) = numeric::pair(&fraction, &ratio::whole(b));

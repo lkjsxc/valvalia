@@ -1,6 +1,6 @@
 // Exercise all ownership variants on the same inputs. The caller checks
 // the representative from each group against the external oracle.
-use crate::integer;
+use crate::integer::Int;
 use std::convert::TryFrom;
 
 macro_rules! audit {
@@ -22,10 +22,7 @@ macro_rules! audit {
     }};
 }
 
-pub fn run(x: &str, y: &str, shift: &str) -> String {
-    let a = integer::parse(x).ok().unwrap();
-    let b = integer::parse(y).ok().unwrap();
-    let count = integer::parse(shift).ok().unwrap();
+pub fn run(a: Int, b: Int, count: Int) -> String {
     let Ok(k) = u32::try_from(&count) else { return String::from("width"); };
     if b.is_zero() { return String::from("zero"); }
     let plus = audit!(a, b, +, +=);

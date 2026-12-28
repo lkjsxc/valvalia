@@ -5,8 +5,8 @@ From the repository root with a valvalia compiler in `VALVALIA_COMPILER`
 ```sh
 printf 'x = 13/7\ndouble(x)\ndecimal 30 x\n' |
   "$VALVALIA_COMPILER" run examples/programs/bigratio/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 13
 ```
 
 Input is a batch of UTF-8 lines on stdin. Each nonblank line produces one
@@ -29,22 +29,47 @@ integer literals and hex literals are exact. The following lines print
 Parentheses and calls bind tightest. Exponentiation (caret or double star)
 groups to the right and requires an integer exponent. Then come unary signs,
 product, exact division, floor division (//) and remainder (%), then addition
-and subtraction. Remainder uses the floor quotient. Unary functions are
-double, triple and floor. A decimal prefix followed by a place count changes
-only the printed representation. Errors print the kind and zero-based byte
+and subtraction. Remainder uses the floor quotient. A decimal prefix followed
+by a place count changes only the printed representation.
+Errors print the kind and zero-based byte
 offset in the input line. A lexical error takes priority over parsing.
+
+Calls can appear anywhere in an expression. The following argument names
+describe their domains.
+
+| Call | Result |
+| --- | --- |
+| `double(x)`, `triple(x)`, `abs(x)` | Scale by two or three, or take the absolute value |
+| `floor(x)`, `ceil(x)`, `trunc(x)` | Round down, up or toward zero |
+| `numerator(x)`, `denominator(x)` | Components after reduction |
+| `compare(x,y)` | −1, 0 or 1 |
+| `gcd(a,b)`, `lcm(a,b)` | Nonnegative gcd and least common multiple of integers |
+| `quot(a,b)`, `rem(a,b)` | Integer quotient truncated toward zero and associated remainder |
+| `shl(a,k)`, `shr(a,k)` | Shift a signed integer by an unsigned 32-bit count |
+| `invmod(a,m)`, `powmod(a,b,m)` | Inverse and integer power with positive integer modulus |
+| `factorial(k)`, `product(j,k)` | Product tree for 1 through k or j through k, inclusive, with u32 bounds |
+
+An empty interval gives one. Noninvertible inputs to invmod and negative
+modular powers report `nonunit`. Use powmod for large modular exponents
+so each product is reduced immediately.
+
+## Limits
+
+Length and precision use usize. Allocation and recursion use the engine's
+heap and stack budgets. The batch, variables and intermediate values must
+fit in memory. Extremely large powers, shifts, products and decimal place
+counts can exhaust those resources. Time and space limits are independent
+of the number of input bytes. Use trusted inputs and a deadline.
 
 ## Diagnostic commands
 
 - `:limbs A B` takes two comma-separated lists of base-billion digits,
   least significant first. It prints the sum and absolute difference.
+  Limb input accepts values from 0 through 999999999. A malformed limb
+  reports its one-based argument number.
 - `:text N` reads unsigned decimal or hexadecimal with a 0x or 0X prefix.
   It prints canonical decimal and lowercase hexadecimal, or the zero-based
   byte offset of the first invalid digit.
-
-The number of limbs is limited by vector length and the available heap.
-The program keeps the input batch in memory. Diagnostic limb input assumes
-well-formed values in 0 through 999999999.
 - `:mul A B` and `:school A B` multiply unsigned decimal or hex numbers.
   The first switches to Karatsuba when both inputs have at least 24 limbs
   and both have nonempty upper halves after splitting at half the longer length.
@@ -133,4 +158,23 @@ From conversion. The valvalia checks also require the expected source location.
 The default command runs every part through the requested stage. For
 separate deadlines on a busy host, run the same command once with each
 applicable `--part` value. These are `values` from stage 1, `timings` from
-stage 11 and `controls` from stage 12.
+stage 11, `controls` from stage 12 and `threads` for native stage 13.
+
+## Product trees
+
+`:tree 1..=512` computes 512 factorial. The arguments are signed integer
+literals or ascending inclusive ranges of u32, separated by commas or
+whitespace. An empty product is one. Ranges occupy one entry each. Index
+arithmetic uses usize. The parser checks ranges when constructing the
+plan. The workers parse individual literals at their leaves. A bad factor
+reports its zero-based expanded index. `:serial` uses the same balanced
+tree with a single recursive traversal.
+
+Use `--grant threads=2` to permit two workers. With an omitted grant, a
+width of one or the interpreter, both arms execute sequentially. Stage 13
+adds that grant and checks both commands against Python. The native
+checker also runs the `threads` part, which builds two executables and
+samples their Linux /proc task directories while each computes 3000
+factorial twelve times. Run `python3 -B examples/programs/bigratio/threads.py`
+to repeat this probe alone. It requires a host able to start the sibling
+and a sampling window long enough to observe it.

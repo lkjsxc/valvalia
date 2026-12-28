@@ -1,3 +1,6 @@
+mod commands;
+mod functions;
+mod tree;
 mod series;
 mod environment;
 mod lexer;
@@ -14,84 +17,17 @@ mod product;
 mod text;
 mod limbs;
 
-fn raw(word: &str) -> limbs::Nat {
-    let mut n = Vec::new();
-    for part in word.split(',') {
-        let digit: u32 = part.parse().unwrap();
-        assert!(u64::from(digit) < limbs::BASE);
-        n.push(digit);
-    }
-    limbs::normalize(&mut n);
-    n
-}
-
-fn csv(n: &[u32]) -> String {
-    if n.is_empty() { return String::from("0"); }
-    let mut s = String::new();
-    for x in n {
-        if !s.is_empty() { s.push(','); }
-        s.push_str(&x.to_string());
-    }
-    s
-}
-
-fn command(line: &str, env: &mut environment::Environment) -> String {
-    let Some(request) = line.strip_prefix(":") else { return calculator::run(line, env); };
-    let mut fields = request.split_whitespace();
-    let op = fields.next().unwrap_or("");
-    let x = fields.next().unwrap_or("");
-    let y = fields.next().unwrap_or("");
-    if op == "limbs" {
-        let a = raw(x);
-        let b = raw(y);
-        let plus = limbs::sum(&a, &b);
-        let minus = if limbs::order(&a, &b) < 0 {
-            limbs::difference(&b, &a)
-        } else { limbs::difference(&a, &b) };
-        return format!("{} {}", csv(&plus), csv(&minus));
-    }
-    if op == "text" {
-        return match text::parse(x) {
-            Ok(n) => format!("{} {}", text::decimal(&n), text::hexadecimal(&n)),
-            Err(e) => format!("digit {}", e.offset),
-        };
-    }
-    if op == "mul" || op == "school" {
-        let a = text::parse(x).ok().unwrap();
-        let b = text::parse(y).ok().unwrap();
-        if op == "school" { return text::decimal(&product::school(&a, &b)); }
-        return text::decimal(&product::multiply(&a, &b));
-    }
-    if op == "divrem" {
-        let a = text::parse(x).ok().unwrap();
-        let b = text::parse(y).ok().unwrap();
-        if b.is_empty() { return String::from("zero"); }
-        let (q, r) = division::div_rem(&a, &b);
-        return format!("{} {}", text::decimal(&q), text::decimal(&r));
-    }
-    if op == "int" { return matrix::run(x, y, fields.next().unwrap()); }
-    if op == "gcd" {
-        let a = integer::parse(x).ok().unwrap();
-        let b = integer::parse(y).ok().unwrap();
-        return gcd::report(&a, &b);
-    }
-    if op == "ratio" {
-        return ratio::report(x, y, fields.next().unwrap().parse().unwrap());
-    }
-    if op == "mod" { return residue::report(x, y, fields.next().unwrap()); }
-    if op == "power" { return residue::ordinary(x, y, fields.next().unwrap()); }
-    if op == "e" { return series::e(x.parse().unwrap()); }
-    if op == "pi" { return series::pi(x.parse().unwrap()); }
-    String::from("unknown")
-}
-
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let data = input.read_to_end().unwrap();
     let text = std::str::from_utf8(&data).unwrap();
     let mut env = environment::new();
     for line in text.lines() {
         if !line.trim().is_empty() {
-            let answer = command(line, &mut env);
+            let answer = if let Some(request) = line.strip_prefix(":") {
+                commands::run(request)
+            } else {
+                calculator::run(line, &mut env)
+            };
             out.write(answer.as_bytes());
             out.write(b"\n");
         }

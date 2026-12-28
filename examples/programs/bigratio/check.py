@@ -155,6 +155,43 @@ def cases(stage):
         for k in [0, 9, 36, 2000]:
             yield f":{name} {k}", expected[:k+2] if k else expected[0]
         yield f":{name} 4001", "precision"
+    if stage < 13:
+        return
+    for line, value in [
+            ("factorial(0)", 1), ("factorial(37)", math.factorial(37)),
+            ("product(13,18)", math.prod(range(13,19))), ("product(5,4)", 1),
+            ("factorial(24)/factorial(20)", math.prod(range(21,25))),
+            ("gcd(-100, 35)", math.gcd(-100,35)),
+            ("lcm(-28, 42)", math.lcm(-28,42)), ("lcm(0,0)", 0),
+            ("invmod(-7, 31)", pow(-7,-1,31)),
+            ("powmod(2, -3, 17)", pow(2,-3,17)),
+            ("powmod(gcd(28, 18), 100, 739)", pow(2,100,739)),
+            ("abs(-y)", x), ("ceil(-y)", math.ceil(-x)), ("trunc(-y)", int(-x)),
+            ("numerator(-y)", (-x).numerator), ("denominator(y)", x.denominator),
+            ("compare(-1/2, -4/7)", 1), ("compare(y,y)", 0),
+            ("compare(1, 2)", -1), ("shl(-7,48)", -7<<48), ("shr(-31,3)", -31>>3),
+            ("quot(-19,7)", -2), ("rem(-19,7)", -5),
+            (":limbs 1000000000 1", "argument 1"),
+            (":mul 5 0xZ", "argument 2"), (":gcd 2", "arity"),
+            (":int a b c", "argument 1"), (":power 1 0 1", "zero"),
+            (":pi -1", "argument 1"), (":notacommand", "unknown")]:
+        yield line, str(value)
+    for marked, error in [
+            ("invmod(|14,21)", "nonunit"), ("powmod(3,4,|0)", "modulus"),
+            ("powmod(|2,-1,4)", "nonunit"), ("rem(1, |0)", "zero"),
+            ("gcd(4,|1/3)", "integer"), ("|abs()", "arity"),
+            ("|compare(5,6,7)", "arity"), ("factorial(|-1)", "width"),
+            ("gcd(12, |)", "operand"), ("shl(1,|4294967296)", "width")]:
+        before, after = marked.split("|")
+        yield before+after, f"error {error} {len(before.encode())}"
+    for factors, product in [
+            ("", 1), ("-7", -7), ("1..=512", math.factorial(512)),
+            ("3..=20,0x11 -5,8..=15", math.prod(range(3, 21))*17*-5*math.prod(range(8, 16))),
+            ("0x1000000000000000 -0xAB,0,13", 0),
+            ("4294967294..=4294967295", (2**32-2)*(2**32-1)),
+            ("3,bar 42,oops", "factor 1"), ("2..=5 7..=3", "factor 4")]:
+        for name in ["tree", "serial"]:
+            yield f":{name} {factors}", str(product)
 
 
 def batch(engine, stage):
@@ -165,6 +202,8 @@ def batch(engine, stage):
     (WORK / "expected.txt").write_bytes(expected)
     cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),
            "--engine", engine, "--grant", "input", "--grant", "out"]
+    if stage >= 13:
+        cmd.extend(["--grant", "threads=2"])
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE, timeout=300)
     (WORK / f"{engine}.txt").write_bytes(result.stdout)
     result.check_returncode()
@@ -180,10 +219,10 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), default=12)
-    parser.add_argument("--part", choices=["values", "timings", "controls"])
+    parser.add_argument("--through", type=int, choices=range(1, 14), default=13)
+    parser.add_argument("--part", choices=["values", "timings", "controls", "threads"])
     args = parser.parse_args()
-    parts = {"values": 1, "timings": 11, "controls": 12}
+    parts = {"values": 1, "timings": 11, "controls": 12, "threads": 13}
     if args.part and parts[args.part] > args.through:
         parser.error("the selected part is outside the stage range")
     if args.part in (None, "values"):
@@ -194,3 +233,8 @@ if __name__ == "__main__":
     if args.through >= 12 and args.part in (None, "controls"):
         from mistakes import verdicts
         verdicts(args.engine)
+    if args.through >= 13 and args.engine == "native" and args.part in (None, "threads"):
+        from threads import probe
+        probe()
+    elif args.part == "threads" and args.engine != "native":
+        parser.error("thread observation needs native execution")
