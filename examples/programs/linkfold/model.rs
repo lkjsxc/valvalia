@@ -1,0 +1,124 @@
+use std::fmt::Write;
+use std::io::{self, Read};
+type ErrAt = (&'static str, usize);
+type R<T> = Result<T, ErrAt>;
+struct Reader<'a>(&'a [u8], usize);
+impl<'a> Reader<'a> {
+    fn get(&mut self, n: usize) -> R<&'a [u8]> {
+        let chunk = self.0.get(self.1..self.1 + n).ok_or(("short", self.1))?;
+        self.1 += n;
+        Ok(chunk)
+    }
+    fn num(&mut self, n: usize) -> R<usize> {
+        Ok(self
+            .get(n)?
+            .iter()
+            .rev()
+            .fold(0, |v, &x| v * 256 + x as usize))
+    }
+    fn name(&mut self) -> R<String> {
+        let p = self.1;
+        let n = self.num(1)?;
+        let raw = self.get(n)?;
+        if n == 0 || !raw.iter().all(u8::is_ascii_graphic) {
+            return Err(("name", p));
+        }
+        Ok(String::from_utf8(raw.to_vec()).unwrap())
+    }
+    fn frame(&mut self) -> R<&'a [u8]> {
+        let n = self.num(4)?;
+        self.get(n)
+    }
+}
+struct Obj {
+    sec: Vec<(String, usize, Vec<u8>)>,
+    sym: Vec<(String, usize, usize, usize)>,
+    rel: Vec<(usize, usize, usize, usize, i64)>,
+}
+fn read(data: &[u8]) -> R<Obj> {
+    let mut b = Reader(data, 0);
+    if b.num(1)? != 76 {
+        return Err(("magic", 0));
+    }
+    if b.num(1)? != 1 {
+        return Err(("version", 1));
+    }
+    let (s, y, r) = (b.num(1)?, b.num(2)?, b.num(2)?);
+    let mut o = Obj {
+        sec: vec![],
+        sym: vec![],
+        rel: vec![],
+    };
+    for _ in 0..s {
+        let name = b.name()?;
+        let a = b.num(1)?;
+        if a > 15 {
+            return Err(("align", b.1 - 1));
+        }
+        let n = b.num(2)?;
+        o.sec.push((name, 1 << a, b.get(n)?.to_vec()));
+    }
+    for _ in 0..y {
+        let name = b.name()?;
+        let p = b.1;
+        let (k, i, v) = (b.num(1)?, b.num(1)?, b.num(2)?);
+        match k {
+            0 | 4 if i != 0 || k == 0 && v != 0 => return Err(("reserved", p + 1)),
+            1..=3 if i >= s || o.sec[i].2.len() < v => return Err(("definition", p + 1)),
+            5.. => return Err(("bind", p)),
+            _ => (),
+        }
+        o.sym.push((name, k, i, v));
+    }
+    for _ in 0..r {
+        let p = b.1;
+        let (i, x, k, t, d) = (
+            b.num(1)?,
+            b.num(2)?,
+            b.num(1)?,
+            b.num(2)?,
+            b.num(2)? as i16 as i64,
+        );
+        if k > 2 {
+            return Err(("kind", p + 3));
+        }
+        if i >= s || x + [2, 2, 4][k] > o.sec[i].2.len() {
+            return Err(("place", p));
+        }
+        if t >= y {
+            return Err(("symbol", p + 4));
+        }
+        o.rel.push((i, x, k, t, d));
+    }
+    if b.1 != data.len() {
+        return Err(("extra", b.1));
+    }
+    Ok(o)
+}
+fn solve(data: &[u8]) -> R<String> {
+    let mut out = String::new();
+    if data[0] == 1 {
+        let o = read(&data[1..])?;
+        writeln!(out, "L 1 {} {} {}", o.sec.len(), o.sym.len(), o.rel.len()).unwrap();
+        for (n, a, v) in o.sec {
+            writeln!(out, "S {n} {a} {v:?}").unwrap()
+        }
+        for (n, k, i, v) in o.sym {
+            writeln!(out, "Y {n} {k} {i} {v}").unwrap()
+        }
+        for (i, x, k, t, d) in o.rel {
+            writeln!(out, "R {i} {x} {k} {t} {d}").unwrap()
+        }
+    }
+    Ok(out)
+}
+fn main() {
+    let mut input = vec![];
+    io::stdin().read_to_end(&mut input).unwrap();
+    let mut b = Reader(&input, 0);
+    while b.1 < input.len() {
+        let data = b.frame().unwrap();
+        let result = solve(data).unwrap_or_else(|(k, i)| format!("error {k} {i}\n"));
+        println!("{result}.");
+    }
+}

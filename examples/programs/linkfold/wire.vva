@@ -1,0 +1,25 @@
+pub struct Short { pub at: usize }
+
+pub fn take<'a>(bytes: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8], Short> {
+    let start = *at;
+    if start > bytes.len() || n > bytes.len() - start {
+        return Err(Short { at: start });
+    }
+    *at += n;
+    Ok(&bytes[start..start + n])
+}
+
+pub fn byte(bytes: &[u8], at: &mut usize) -> Result<u8, Short> {
+    Ok(take(bytes, at, 1)?[0])
+}
+
+pub fn word(bytes: &[u8], at: &mut usize) -> Result<usize, Short> {
+    let b = take(bytes, at, 2)?;
+    Ok(b[0] as usize + 256 * b[1] as usize)
+}
+
+pub fn frame<'a>(bytes: &'a [u8], at: &mut usize) -> Result<&'a [u8], Short> {
+    let lo = word(bytes, at)?;
+    let hi = word(bytes, at)?;
+    take(bytes, at, lo + hi * 65536)
+}

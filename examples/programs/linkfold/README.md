@@ -1,0 +1,29 @@
+# Link Fold
+
+A static linker for a private bytecode format. Run from the repository root
+with VALVALIA_COMPILER set to the compiler path and rustc on PATH.
+
+    python3 -B examples/programs/linkfold/check.py interpreter --through 1
+    python3 -B examples/programs/linkfold/check.py native --through 1
+
+The driver writes requests, expected answers and both replies under
+target/linkfold. To inspect a saved batch directly, use
+
+    "$VALVALIA_COMPILER" run examples/programs/linkfold/main.vva --engine native --grant input --grant out < target/linkfold/requests
+
+Standard input is a sequence of frames. Each frame starts with a little-endian
+u32 payload length. Each reply ends with a line containing a single dot.
+Request byte 1 dumps the following object, or reports a fault with the
+zero-based byte offset of the failed field. All integers are little-endian.
+
+* An object starts with L, version byte 1, u8 section count, u16 symbol count
+  and u16 relocation count, followed by those three tables in order.
+* Each name is a u8 count and 1–255 printable ASCII bytes excluding spaces.
+* A section contains a name, u8 alignment exponent (0–15), u16 size and data.
+* A symbol contains a name, binding byte, u8 section and u16 offset.
+  Binding 0 is undefined, 1 local, 2 weak, 3 global and 4 common.
+  Undefined symbols use zero section and offset. Common uses zero section
+  and stores its requested size in the offset field.
+* A relocation contains a u8 section, u16 place within it, kind byte,
+  u16 symbol index and signed i16 addend. Indices start at zero.
+  Kinds 0 and 1 occupy two bytes and kind 2 occupies four.

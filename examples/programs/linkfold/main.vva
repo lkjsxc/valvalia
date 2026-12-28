@@ -1,0 +1,29 @@
+mod wire;
+mod object;
+
+fn request(data: &[u8], out: &mut String) -> Result<(), object::Fault> {
+    let mut pos = 0usize;
+    let mode = wire::byte(data, &mut pos)?;
+    if mode == 1 {
+        let obj = object::decode(&data[pos..])?;
+        object::dump(&obj, out);
+    }
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let batch = input.read_to_end().unwrap();
+    let mut pos = 0usize;
+    while pos < batch.len() {
+        let Ok(data) = wire::frame(&batch, &mut pos) else {
+            out.write(b"bad frame\n");
+            return;
+        };
+        let mut text = String::new();
+        if let Err(e) = request(data, &mut text) {
+            text = format!("error {} {}\n", e.kind, e.at);
+        }
+        out.write(text.as_bytes());
+        out.write(b".\n");
+    }
+}

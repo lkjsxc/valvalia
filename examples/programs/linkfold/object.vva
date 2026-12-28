@@ -1,0 +1,118 @@
+use crate::wire::{Short, byte, word, take};
+
+pub struct Fault {
+    pub kind: &'static str,
+    pub at: usize,
+}
+
+impl From<Short> for Fault {
+    fn from(e: Short) -> Fault {
+        Fault { kind: "short", at: e.at }
+    }
+}
+
+pub struct Section<'a> {
+    pub name: &'a str,
+    pub align: usize,
+    pub data: &'a [u8],
+}
+
+pub struct Symbol<'a> {
+    pub name: &'a str,
+    pub bind: u8,
+    pub section: usize,
+    pub value: usize,
+}
+
+pub struct Fix {
+    pub section: usize,
+    pub at: usize,
+    pub kind: u8,
+    pub symbol: usize,
+    pub add: i64,
+}
+
+pub struct Object<'a> {
+    pub sections: Vec<Section<'a>>,
+    pub symbols: Vec<Symbol<'a>>,
+    pub fixes: Vec<Fix>,
+}
+
+fn name<'a>(data: &'a [u8], at: &mut usize) -> Result<&'a str, Fault> {
+    let start = *at;
+    let size = byte(data, at)? as usize;
+    let raw = take(data, at, size)?;
+    if size == 0 || raw.iter().any(|b| *b < 33 || *b > 126) {
+        return Err(Fault { kind: "name", at: start });
+    }
+    Ok(std::str::from_utf8(raw).unwrap())
+}
+
+pub fn decode<'a>(data: &'a [u8]) -> Result<Object<'a>, Fault> {
+    let mut pos = 0usize;
+    if byte(data, &mut pos)? != 76 {
+        return Err(Fault { kind: "magic", at: 0 });
+    }
+    if byte(data, &mut pos)? != 1 {
+        return Err(Fault { kind: "version", at: 1 });
+    }
+    let ns = byte(data, &mut pos)? as usize;
+    let ny = word(data, &mut pos)?;
+    let nr = word(data, &mut pos)?;
+    let mut sections = Vec::new();
+    for _ in 0..ns {
+        let label = name(data, &mut pos)?;
+        let power = byte(data, &mut pos)?;
+        if power > 15 { return Err(Fault { kind: "align", at: pos - 1 }); }
+        let length = word(data, &mut pos)?;
+        let part = take(data, &mut pos, length)?;
+        sections.push(Section { name: label, align: 1usize << power, data: part });
+    }
+    let mut symbols = Vec::new();
+    for _ in 0..ny {
+        let label = name(data, &mut pos)?;
+        let bind = byte(data, &mut pos)?;
+        let section = byte(data, &mut pos)? as usize;
+        let value = word(data, &mut pos)?;
+        if bind > 4 { return Err(Fault { kind: "bind", at: pos - 4 }); }
+        if bind > 0 && bind < 4 {
+            if section >= ns || value > sections[section].data.len() {
+                return Err(Fault { kind: "definition", at: pos - 3 });
+            }
+        } else if section != 0 || (bind == 0 && value != 0) {
+            return Err(Fault { kind: "reserved", at: pos - 3 });
+        }
+        symbols.push(Symbol { name: label, bind, section, value });
+    }
+    let mut fixes = Vec::new();
+    for _ in 0..nr {
+        let section = byte(data, &mut pos)? as usize;
+        let at = word(data, &mut pos)?;
+        let kind = byte(data, &mut pos)?;
+        let symbol = word(data, &mut pos)?;
+        let raw = word(data, &mut pos)? as i64;
+        let add = if raw < 32768 { raw } else { raw - 65536 };
+        if kind > 2 { return Err(Fault { kind: "kind", at: pos - 5 }); }
+        let width = if kind == 2 { 4usize } else { 2usize };
+        if section >= ns || at + width > sections[section].data.len() {
+            return Err(Fault { kind: "place", at: pos - 8 });
+        }
+        if symbol >= ny { return Err(Fault { kind: "symbol", at: pos - 4 }); }
+        fixes.push(Fix { section, at, kind, symbol, add });
+    }
+    if pos != data.len() { return Err(Fault { kind: "extra", at: pos }); }
+    Ok(Object { sections, symbols, fixes })
+}
+
+pub fn dump(o: &Object, out: &mut String) {
+    out.push_str(&format!("L 1 {} {} {}\n", o.sections.len(), o.symbols.len(), o.fixes.len()));
+    for s in &o.sections {
+        out.push_str(&format!("S {} {} {:?}\n", s.name, s.align, s.data));
+    }
+    for y in &o.symbols {
+        out.push_str(&format!("Y {} {} {} {}\n", y.name, y.bind, y.section, y.value));
+    }
+    for r in &o.fixes {
+        out.push_str(&format!("R {} {} {} {} {}\n", r.section, r.at, r.kind, r.symbol, r.add));
+    }
+}
