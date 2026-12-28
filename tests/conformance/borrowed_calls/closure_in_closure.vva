@@ -1,0 +1,26 @@
+// expect: value 40
+// The inner closure borrows what the outer one captured, and returns none of it.
+// The signature of `and_then` ties only what the inner closure returns, so a
+// borrow of the local `key` is no part of what `or_else` gives.
+struct Item { size: usize, value: usize }
+fn look<'a>(item: &'a Item, key: &str) -> Option<&'a usize> { if key.len() == item.size { Some(&item.value) } else { None } }
+fn part<'a>(all: &'a Vec<Item>, at: usize) -> Option<&'a Item> { all.get(at) }
+fn borrowed<'a>(all: &'a Vec<Item>, key: &str) -> Option<&'a usize> { None.or_else(|| part(all, 0).and_then(|s| look(s, key))) }
+fn moved<'a>(all: &'a Vec<Item>, key: &str) -> Option<&'a usize> { None.or_else(move || part(all, 0).and_then(move |s| look(s, key))) }
+fn outer_moved<'a>(all: &'a Vec<Item>, key: &str) -> Option<&'a usize> { None.or_else(move || part(all, 0).and_then(|s| look(s, key))) }
+fn kept<'a>(all: &'a Vec<Item>, key: &str) -> Option<&'a usize> { None.or_else(|| { let found = part(all, 0).and_then(|s| look(s, key)); found }) }
+fn one_lifetime<'a>(all: &'a Vec<Item>, key: &'a str) -> Option<&'a usize> { None.or_else(|| part(all, 0).and_then(|s| look(s, key))) }
+pub fn main() -> usize {
+    let all = vec![Item { size: 1, value: 8 }];
+    let first;
+    let second;
+    {
+        // The key ends first.
+        let key = String::from("k");
+        first = borrowed(&all, &key);
+        second = moved(&all, &key);
+    }
+    let key = String::from("k");
+    *first.unwrap() + *second.unwrap() + *outer_moved(&all, &key).unwrap() + *kept(&all, &key).unwrap()
+        + *one_lifetime(&all, &key).unwrap()
+}

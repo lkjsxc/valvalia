@@ -211,6 +211,18 @@ impl MemberRegions {
         !reached.contains(&STATIC) && !wanted.is_empty() && !wanted.iter().any(|region| reached.contains(region))
     }
 
+    /// Whether the regions of an input and of the result were both read, so that no
+    /// tie between them means that Rust keeps them apart as well.
+    pub(super) fn settles(&self, input: &Label, output: &Label) -> bool {
+        let read = |label: &Label| -> bool {
+            let (Label::Associated(name, path) | Label::Parameter(name, path)) = label else { return false; };
+            self.views.get(name).and_then(|views| views.get(path))
+                .is_some_and(|held| !held.own.is_empty() && !held.places.is_empty())
+        };
+        let known = match input { Label::Lifetime(name) => self.lifetimes.contains_key(name), _ => read(input) };
+        known && read(output)
+    }
+
     /// Whether the implementation proves that the region of an input outlives
     /// the region of the result. The caller then has to keep both, whatever the
     /// body returns. An unread label proves nothing. Another part of the value
