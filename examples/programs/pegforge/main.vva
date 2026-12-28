@@ -1,5 +1,5 @@
 mod peg;
-use peg::{Choice, Sequence, word};
+use peg::{Ahead, Recognize, Choice, Sequence, word};
 mod combine;
 mod parser;
 mod terminal;
@@ -23,6 +23,17 @@ fn run(request: &str) -> String {
     let s = &request[1..];
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
+        b'P' | b'N' | b'B' => {
+            let inner = Ahead {
+                inner: Sequence { left: word("a"), right: word("b") },
+                positive: !request.starts_with("B"),
+            };
+            let outer = Ahead { inner, positive: request.starts_with("P") };
+            match outer.scan(s, 0) {
+                Ok(n) => format!("ok {n}"),
+                Err(e) => format!("err {}", e.at),
+            }
+        }
         b'C' | b'F' => {
             let last = if request.starts_with("C") { "c" } else { "bc" };
             let alternatives = Choice {

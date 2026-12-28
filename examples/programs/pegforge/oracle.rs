@@ -1,5 +1,8 @@
 fn answer(cmd: u8, s: &str) -> String {
     match cmd {
+        b'P' | b'N' | b'B' => {
+            if s.starts_with("ab") != (cmd == b'N') { "ok 0" } else { "err 0" }.into()
+        },
         b'C' | b'F' => {
             if s.starts_with("ab") { "branch 1 2".into() }
             else if cmd == b'C' && s.starts_with("ac") { "branch 2 2".into() }

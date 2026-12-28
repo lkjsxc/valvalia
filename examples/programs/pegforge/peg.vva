@@ -66,3 +66,20 @@ impl<A: Recognize, B: Recognize> Recognize for Choice<A, B> {
 pub fn word(value: &'static str) -> Word {
     Word { value }
 }
+
+// Lookahead discards both consumption and inner expectations.
+pub struct Ahead<P> {
+    pub inner: P,
+    pub positive: bool,
+}
+
+impl<P: Recognize> Recognize for Ahead<P> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let success = self.inner.scan(text, start).is_ok();
+        if success == self.positive {
+            return Ok(start);
+        }
+        let expected = if self.positive { "lookahead" } else { "exclusion" };
+        Err(Failure { at: start, expected: expected.to_string() })
+    }
+}
