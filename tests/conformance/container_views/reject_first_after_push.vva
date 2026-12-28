@@ -1,0 +1,18 @@
+// expect: reject E_BORROW 11
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let mut rows = Vec::<&str>::new();
+    let mut output = Vec::new();
+    for _ in 0usize..2usize {
+        if let Some(first) = rows.first() {
+            let saved = *first;
+            drop(rows);
+            text.push_str("!");
+            output.push((saved, 1usize));
+            return output.len();
+        }
+        rows.push(text.as_str());
+    }
+    0
+}

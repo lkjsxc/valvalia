@@ -1,0 +1,22 @@
+// expect: value 3
+// witness: {}
+fn collect(text: &str) -> Vec<(&str, usize)> {
+    let mut rows = Vec::<&str>::new();
+    let mut output = Vec::new();
+    for _ in 0usize..2usize {
+        if let Some(first) = rows.first() {
+            let saved = *first;
+            drop(rows);
+            output.push((saved, 1));
+            return output;
+        }
+        rows.push(text);
+    }
+    output
+}
+
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let result = collect(text.as_str());
+    result[0].0.len()
+}

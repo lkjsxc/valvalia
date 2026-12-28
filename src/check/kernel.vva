@@ -2325,12 +2325,14 @@ fn carried_provenance(
                 projections: resolved.sources[0].origin.projections.clone(),
             };
             source.projections.extend_from_slice(&path);
-            let absent = source
-                .projections
-                .iter()
-                .any(|p| matches!(p, Projection::VariantField(_, _)))
+            // Extracting an optional field or reading an empty class can
+            // leave explicit absence on a plain shared temporary. Carry it
+            // until a real source arrives, including on a loop backedge.
+            let stored = state.loans.get(&source);
+            let absent = (source.projections.iter().any(|p| matches!(p, Projection::VariantField(_, _)))
+                || !mutable && stored.is_none())
                 && state.absent_references.contains(&source);
-            if let Some(loan) = state.loans.get(&source) {
+            if let Some(loan) = stored {
                 let mut next = loan.clone();
                 next.holder = holder.clone();
                 result.loans.push(next);

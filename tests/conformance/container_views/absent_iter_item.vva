@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+use std::cell::Cell;
+
+struct Row<'a> { id: usize, log: &'a Cell<usize> }
+impl<'a> Drop for Row<'a> {
+    fn drop(&mut self) { self.log.set(1); }
+}
+
+pub fn probe() -> usize {
+    let row: Option<Row> = None;
+    let mut items = row.into_iter();
+    match items.next() {
+        Some(item) => item.id,
+        None => 42,
+    }
+}
