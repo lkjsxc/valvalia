@@ -1,0 +1,74 @@
+valvalia-ir 1
+# expect: value 1
+# The two calls see no part of c. Its guard can follow the join.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Count" struct sealed move "n" 4
+seal-members 7 0 1 4
+type "dyn $std::marker::Invariant" dyn
+slot "holds" shared 1
+endtype
+type "&Count" ref shared 7
+type "&dyn" ref shared 8
+witness borrowed 8 7 none 1
+fn "probe" 0 4
+local "n" 4 let
+local "c" 7 mut
+local "left" 4 let
+local "right" 4 let
+local "r" 9 let
+local "ok" 1 let
+local "guard" 0 let
+local "result" 4 let
+@1 int 0 0
+@1 struct 1 0
+@2 call 0 3
+@2 assign 0 1 field 0
+@3 par
+@3 call 2 3
+@3 call 3 3
+@4 drop 2
+@4 drop 3
+@5 borrow 4 shared 1
+@5 call 5 1 4
+@5 call 6 2 5
+@5 drop 6
+@6 call 7 4 1
+@6 return 7
+endfn
+fn "holds" 1 1
+local "self" 9 let
+local "n" 4 let
+local "limit" 4 let
+local "ok" 1 let
+@7 read 1 copy 0 deref field 0
+@7 int 2 100
+@7 binary 3 "<=" 1 2
+@7 drop 0
+@7 return 3
+endfn
+fn "require" 1 0
+requires @8 param:0
+local "ok" 1 let
+local "u" 0 let
+@8 drop 0
+@8 unit 1
+@8 return 1
+endfn
+fn "one" 0 4
+local "n" 4 let
+@9 int 0 1
+@9 return 0
+endfn
+fn "get" 1 4
+local "c" 7 let
+local "n" 4 let
+@10 read 1 copy 0 field 0
+@10 drop 0
+@10 return 1
+endfn

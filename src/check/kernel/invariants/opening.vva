@@ -588,6 +588,17 @@ impl Opening<'_> {
         !matches!(op, Op::Call { function, .. } if touch.locals.len() == 1usize && method == Some(*function))
     }
 
+    // Test both calls before either one's guard can change the incoming facts.
+    // A loan of a field alone does not expose the whole owner to the callee.
+    fn fork_meets(&self, site: usize, owner: &Owner, opened: &Opened) -> bool {
+        for arm in &self.function.body[site + 1usize..site + 3usize] {
+            let usage = touch(&arm.op);
+            if usage.meets(&owner.place, &usage.changed(&arm.op))
+                || self.shows(&arm.op, &usage, owner, &opened.readers) { return true; }
+        }
+        false
+    }
+
     fn step(&mut self, state: &mut Incoming, site: usize, eligible: &[bool]) -> Result<(), Diagnostic> {
         let operation = renamed(&self.function.body[site].op, &state.copied);
         let op = &operation;
@@ -598,9 +609,8 @@ impl Opening<'_> {
         let mut ended = Vec::new();
         let mut taken: Vec<(Owner, Owner, bool)> = Vec::new();
         for (owner, opened) in &state.open {
-            // Either call can run first. A guard in one cannot close an owner for the other.
             if matches!(op, Op::Par) {
-                required.push(owner.clone());
+                if self.fork_meets(site, owner, opened) { required.push(owner.clone()); }
                 continue;
             }
             if let Some(place) = carried(op, &owner.place) {
