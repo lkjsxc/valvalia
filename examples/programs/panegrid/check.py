@@ -38,6 +38,10 @@ def check(engine, stage):
         data += scenes
     if stage >= 9:
         data += (HERE/"fixtures/output.log").read_bytes()
+    if stage >= 10:
+        extra = (HERE/"fixtures/retry.log").read_bytes() + (HERE/"fixtures/style.log").read_bytes()
+        data += extra
+        scenes += extra
     expected = run([WORK/"reference"], data)
     (WORK/"expected").write_bytes(expected)
     cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE/"main.vva",
@@ -56,6 +60,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     check(args.engine, args.through)

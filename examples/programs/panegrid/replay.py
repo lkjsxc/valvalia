@@ -34,7 +34,7 @@ def frames(log):
                     p["cells"][p["row"]][x] = 0
         elif op == 18:
             clip = a
-        elif op == 22:
+        elif op in (22, 24):
             full = [0] * (w*h)
             left, top, cw, ch = clip
             for owner, p in panes.items():
@@ -46,6 +46,18 @@ def frames(log):
                     for x, cell in enumerate(row, p["x"]):
                         if 80 <= x < 80+w and left <= x < left+cw:
                             full[(y-24)*w + x-80] = (owner << 56) | cell
+            if op == 24:
+                needed = 0
+                for y in range(h):
+                    changed = [x for x in range(w) if canvas[y*w+x] != full[y*w+x]]
+                    while changed:
+                        first = last = changed.pop(0)
+                        while changed and changed[0] == last+1:
+                            last = changed.pop(0)
+                        record = ["R", y, first, last+1, *full[y*w+first:y*w+last+1]]
+                        needed += len(" ".join(map(str, record))) + 1
+                if needed > a[1]:
+                    continue
             yield w, canvas, full
 
 def verify(data, output):

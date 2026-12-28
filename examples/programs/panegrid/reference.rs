@@ -127,6 +127,12 @@ fn replay(log:&[Vec<usize>]){
         match a[0] {
             10=>{panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);old=vec![0;w*h];}
             18=>clip=(a[1],a[2],a[3],a[4]),
+            24=>{
+                let grid=compose(&panes,w,h,clip);
+                let msg=runs(&grid,&old,w,false);
+                if msg.len()>a[2] {packet(&msg,a[1],a[2]);}
+                else {print!("F\n{msg}.\n");old=grid;}
+            }
             23=>{
                 let grid=compose(&panes,w,h,clip);
                 let msg=runs(&grid,&old,w,false);
