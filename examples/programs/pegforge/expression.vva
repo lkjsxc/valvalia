@@ -62,7 +62,7 @@ impl Expression {
             _ => {
                 let end = digits(state.text, at);
                 if end == at {
-                    return Err(error(at, "factor"));
+                    return Err(crate::diagnostic::alternatives(at, &["integer", "(", "-"]));
                 }
                 Ok(state.tree.add(String::from("int"), at, end, Vec::new()))
             }
@@ -107,7 +107,7 @@ pub fn run(text: &str) -> String {
     let mut state = engine::new(text);
     match solve(&mut state, &Expression {}) {
         Ok((root, value)) => format!("{} = {value}", state.tree.render(root)),
-        Err(Problem::Syntax(e)) => format!("err {} {}", e.at, e.expected),
+        Err(Problem::Syntax(e)) => crate::diagnostic::render(text, e),
         Err(Problem::Arithmetic(fault)) => {
             let reason = match fault.kind {
                 Kind::Overflow => "overflow",

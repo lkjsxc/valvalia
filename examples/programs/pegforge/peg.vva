@@ -50,7 +50,7 @@ impl<A: Recognize, B: Recognize> Choice<A, B> {
         match self.second.scan(text, start) {
             Ok(end) => Ok((2, end)),
             Err(other) => {
-                if other.at > missed.at { Err(other) } else { Err(missed) }
+                Err(crate::diagnostic::merge(missed, other))
             }
         }
     }

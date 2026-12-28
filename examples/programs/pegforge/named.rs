@@ -15,8 +15,8 @@ fn dfs(g: &Rules, empty: &HashSet<char>, stack: String, rule: char) -> Result<()
     Ok(())
 }
 
-fn parse(g: &Rules, rule: char, text: &str, start: usize) -> Result<(usize,String),(usize,char)> {
-    let mut failure = (start,'?');
+fn parse(g: &Rules, rule: char, text: &str, start: usize) -> Result<(usize,String),(usize,String)> {
+    let mut failure = (start,String::new());
     'arms: for arm in &g[&rule] {
         let mut at = start;
         let mut kids = vec![];
@@ -25,13 +25,13 @@ fn parse(g: &Rules, rule: char, text: &str, start: usize) -> Result<(usize,Strin
                 match parse(g,c,text,at) {
                     Ok((end, child)) => {at=end; kids.push(child);}
                     Err(e) => {
-                        if e.0 >= failure.0 {failure=e}
+                        record(&mut failure,e.0,e.1);
                         continue 'arms;
                     }
                 }
             } else if text[at..].starts_with(c) { at+=1; }
             else {
-                if at>=failure.0 {failure=(at,c)}
+                record(&mut failure,at,c.to_string());
                 continue 'arms;
             }
         }
@@ -66,5 +66,15 @@ pub fn answer(s: &str) -> String {
         Ok((end,tree)) if end==text.len()=>tree,
         Ok((end,_))=>format!("err {end} end"),
         Err((at,c))=>format!("err {at} {c}"),
+    }
+}
+
+fn record(best:&mut (usize,String),at:usize,token:String){
+    if at>best.0 {*best=(at,token);}
+    else if at==best.0 {
+        let mut all=best.1.split('|').chain(token.split('|')).filter(|s|!s.is_empty()).collect::<Vec<_>>();
+        all.sort_unstable();
+        all.dedup();
+        best.1=all.join("|");
     }
 }

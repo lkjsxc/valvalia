@@ -157,12 +157,12 @@ impl Rules {
 impl Grammar for Rules {
     fn apply(&self, state: &mut Session, id: usize, at: usize) -> Result<usize, Failure> {
         let rule = &self.entries[id];
-        let mut best = engine::error(at, "rule");
+        let mut best = engine::error(at, "");
         for arm in &rule.choices {
             match self.sequence(state, rule, arm, at) {
                 Ok(node) => return Ok(node),
                 Err(e) => {
-                    if e.at >= best.at { best = e; }
+                    best = crate::diagnostic::merge(best, e);
                 }
             }
         }
@@ -182,6 +182,6 @@ pub fn run(request: &str) -> String {
     let mut state = engine::new(text);
     match state.whole(&rules) {
         Ok(root) => state.tree.render(root),
-        Err(e) => format!("err {} {}", e.at, e.expected),
+        Err(e) => crate::diagnostic::render(text, e),
     }
 }

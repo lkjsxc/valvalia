@@ -56,7 +56,7 @@ impl<'a> Reader<'a> {
                 self.skip();
                 while self.head()!=Some(end) {
                     if !children.is_empty() {
-                        if self.head()!=Some(',') {return Err(self.error("separator"))}
+                        if self.head()!=Some(',') {return Err(self.error(if table {",|}"} else {",|]"}))}
                         self.pos+=1;
                         self.skip();
                     }

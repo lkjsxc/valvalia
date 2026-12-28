@@ -1,0 +1,74 @@
+use crate::peg::{Ahead, Choice, Failure, Recognize, Sequence, word};
+use crate::engine::error;
+
+pub struct Position {
+    pub line: usize,
+    pub column: usize,
+}
+
+pub fn locate(text: &str, at: usize) -> Position {
+    let mut position = Position { line: 1, column: 1 };
+    for b in &text.as_bytes()[..at] {
+        if *b == b'\n' {
+            position.line += 1;
+            position.column = 1;
+        } else {
+            position.column += 1;
+        }
+    }
+    position
+}
+
+// Canonical token names never contain a vertical bar. The compact named
+// grammar reserves it for choice, so literal names there also satisfy this.
+fn union(left: &str, right: &str) -> String {
+    let mut tokens: Vec<&str> = Vec::new();
+    for source in [left, right] {
+        for token in source.split('|') {
+            if !token.is_empty() && !tokens.contains(&token) {
+                tokens.push(token);
+            }
+        }
+    }
+    tokens.sort();
+    let mut result = String::new();
+    for token in tokens {
+        if !result.is_empty() { result.push('|'); }
+        result.push_str(token);
+    }
+    result
+}
+
+pub fn merge(a: Failure, b: Failure) -> Failure {
+    if a.at > b.at { return a; }
+    if a.at < b.at { return b; }
+    Failure { at: a.at, expected: union(&a.expected, &b.expected) }
+}
+
+pub fn alternatives(at: usize, names: &[&str]) -> Failure {
+    let mut result = error(at, "");
+    for name in names {
+        result = merge(result, error(at, name));
+    }
+    result
+}
+
+pub fn render(text: &str, e: Failure) -> String {
+    let pos = locate(text, e.at);
+    format!("err {} {}:{} {}", e.at, pos.line, pos.column, e.expected)
+}
+
+// The speculative branch reads "ab" before testing "c". That failed
+// inspection must not move a final diagnostic forward from the start.
+pub fn probe(text: &str) -> String {
+    let guard = Ahead {
+        inner: Sequence { left: word("ab"), right: word("c") },
+        positive: false,
+    };
+    let pair = Sequence { left: guard, right: word("z") };
+    let choice = Choice { first: pair, second: word("y") };
+    match choice.scan(text, 0) {
+        Ok(end) => format!("ok {end}"),
+        Err(e) => render(text, e),
+    }
+}

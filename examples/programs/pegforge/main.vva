@@ -1,3 +1,4 @@
+mod diagnostic;
 mod config;
 mod keys;
 mod quoted;
@@ -32,6 +33,7 @@ fn run(request: &str) -> String {
     let s = &request[1..];
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
+        b'H' => diagnostic::probe(s),
         b'K' => config::run(s),
         b'X' => expression::run(s),
         b'R' => rules::run(s),

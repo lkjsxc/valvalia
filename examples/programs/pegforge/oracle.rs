@@ -2,7 +2,10 @@ mod data;
 mod math;
 mod named;
 fn answer(cmd: u8, s: &str) -> String {
-    match cmd {
+    let raw: String = match cmd {
+        b'H' if s.starts_with(['y','z']) => "ok 1".into(),
+        b'H' if s.starts_with("abc") => "err 0 exclusion|y".into(),
+        b'H' => "err 0 y|z".into(),
         b'K' => data::answer(s),
         b'X' => math::answer(s),
         b'R' => named::answer(s),
@@ -39,7 +42,20 @@ fn answer(cmd: u8, s: &str) -> String {
         b'T' if s.starts_with("ab") => "ab/ab".into(),
         b'T' => "miss".into(),
         _ => panic!("unknown command"),
-    }
+    };
+    if matches!(cmd,b'X'|b'K'|b'R'|b'H') && raw.starts_with("err ") {
+        let (number, reason) = raw[4..].split_once(' ').unwrap();
+        let text=if cmd==b'R'{s.split_once(':').unwrap().1}else{s};
+        let before=&text[..number.parse::<usize>().unwrap()];
+        let line=before.split('\n').count();
+        let col=before.rsplit('\n').next().unwrap().len()+1;
+        let expected=match reason {
+            "value"=>"array|number|string|table",
+            "factor"=>"(|-|integer",
+            _=>reason,
+        };
+        format!("err {number} {line}:{col} {expected}")
+    } else {raw}
 }
 
 fn main() {

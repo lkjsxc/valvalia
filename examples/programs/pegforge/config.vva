@@ -24,7 +24,7 @@ impl Config {
             Some(b'[') => ARRAY,
             Some(b'"') => STRING,
             Some(b) if digit(b) => return self.scalar(state, at),
-            _ => return Err(error(at, "value")),
+            _ => return Err(crate::diagnostic::alternatives(at, &["string", "table", "array", "number"])),
         };
         state.call(self, rule, at)
     }
@@ -68,7 +68,7 @@ impl Config {
                     break;
                 }
                 if next != Some(b',') {
-                    return Err(error(after, "separator"));
+                    return Err(crate::diagnostic::alternatives(after, &[",", if table { "}" } else { "]" }]));
                 }
                 cursor = skip(state.text, after + 1);
             }
@@ -92,6 +92,6 @@ pub fn run(text: &str) -> String {
     let mut state = engine::new(text);
     match document(&mut state, &Config {}) {
         Ok(root) => format!("{} {}", state.tree.render(root), keys::index(&state.tree, text)),
-        Err(e) => format!("err {} {}", e.at, e.expected),
+        Err(e) => crate::diagnostic::render(text, e),
     }
 }
