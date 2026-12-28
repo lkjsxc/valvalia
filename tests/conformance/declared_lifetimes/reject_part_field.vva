@@ -1,0 +1,20 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The signature names the field that a returned reference shows, and neither
+// field can take the row.
+struct Row<'r> { label: &'r str }
+struct Two<'v, 'r, 's> { left: Vec<&'v Row<'r>>, right: Vec<&'v Row<'s>> }
+impl<'v, 'r, 's> Two<'v, 'r, 's> {
+    fn left(&mut self) -> &mut Vec<&'v Row<'r>> { &mut self.left }
+}
+fn add<'v, 'r, 's, 'b>(two: &mut Two<'v, 'r, 's>, row: &'v Row<'b>) {
+    let next = two.left();
+    next.push(row);
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let row = Row { label: &old };
+    let mut two = Two { left: vec![&row], right: vec![&row] };
+    add(&mut two, &row);
+    two.left.len() + two.right.len()
+}

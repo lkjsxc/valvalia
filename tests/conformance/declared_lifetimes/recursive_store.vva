@@ -1,0 +1,37 @@
+// expect: value 32155
+// witness: {}
+// A store through a returned part of a type that holds itself, and one through
+// a reference that shows a part of a pair or a local list.
+struct Row<'r> { label: &'r str }
+struct Node<'v, 'r> { rows: Vec<&'v Row<'r>>, next: Option<Box<Node<'v, 'r>>> }
+impl<'v, 'r> Node<'v, 'r> {
+    fn rows(&mut self) -> &mut Vec<&'v Row<'r>> { &mut self.rows }
+    fn child(&mut self) -> &mut Self {
+        if self.next.is_none() { return self; }
+        self.next.as_mut().unwrap()
+    }
+}
+fn first<A, B>(pair: &mut (A, B)) -> &mut A { &mut pair.0 }
+fn add<'v, 'r, 'b: 'r>(node: &mut Node<'v, 'r>, row: &'v Row<'b>) -> &'r str {
+    node.rows().push(row);
+    node.child().rows.push(row);
+    node.rows[0].label
+}
+fn either<'v, 'r, 'b>(pair: &mut (Vec<&'v Row<'r>>, Vec<&'v Row<'b>>), row: &'v Row<'r>, own: bool) -> usize {
+    let mut local = vec![row];
+    let rows = if own { &mut local } else { first(pair) };
+    rows.push(row);
+    local.len()
+}
+pub fn probe() -> usize {
+    let new = String::from("birch");
+    let row = Row { label: &new };
+    let last = Node { rows: vec![], next: None };
+    let mut node = Node { rows: vec![], next: Some(Box::new(last)) };
+    let label = add(&mut node, &row).len();
+    let below = match &node.next { Some(next) => next.rows.len(), None => 0 };
+    let mut pair = (vec![&row], vec![&row]);
+    let own = either(&mut pair, &row, true);
+    let other = either(&mut pair, &row, false);
+    (pair.0.len() + other) * 10000 + own * 1000 + below * 100 + node.rows.len() * 50 + label
+}

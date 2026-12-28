@@ -172,6 +172,7 @@ impl Observation {
         scope: &Scope, unnamed: &BTreeSet<InputLeaf>, types: &[Type], function: &Function,
     ) -> Self {
         let mut result = Self::signature(scope, types, function);
+        result.views.keep_storage();
         for leaf in unnamed {
             result.views.open(Place { local: leaf.index, projections: leaf.projections.clone() });
         }
@@ -206,11 +207,16 @@ impl Observation {
         &mut self, state: &State, types: &[Type], function: &Function, from: &Place, to: &Place, exact: bool, line: usize,
     ) {
         let Ok(nodes) = classes::stands_for(state, types, function, to, line) else { return; };
-        for group in nodes {
+        for (root, group) in nodes {
+            let Some(group) = group else {
+                if let Some(owner) = self.canonical_place(&Origin { root, projections: Vec::new() }) {
+                    self.views.hidden(from, to, exact, owner.local);
+                }
+                continue;
+            };
             let mut places = Vec::new();
             for node in &group { if let Some(place) = self.canonical_place(node) { places.push(place); } }
-            let certain = self.views.alike(&places);
-            for place in &places { self.views.alias(from, place, exact, certain); }
+            self.views.alias(from, to, exact, places);
         }
     }
     /// Add the routes that only the regions of a result need. False when this
@@ -227,7 +233,7 @@ impl Observation {
                 let Some(ty) = place_type(types, function, place) else { return Ok(false); };
                 if ty == inner { return Ok(true); }
                 if element(types, ty).is_none() || element(types, ty) != element(types, inner) { return Ok(false); }
-                self.views.transfer(place, &Place { local: *dst, projections: vec![Projection::Deref] }, true, false);
+                self.views.borrow(place, *dst);
                 Ok(true)
             }
             Op::Array { dst, elements } => {
@@ -420,15 +426,7 @@ impl Observation {
     ) -> Result<(), Diagnostic> {
         if matches!(types[function.locals[dst].ty].kind, TypeKind::Ref { inner, .. } if Some(inner) == place_type(types, function, place))
         {
-            self.views.transfer(
-                place,
-                &Place {
-                    local: dst,
-                    projections: vec![Projection::Deref],
-                },
-                true,
-                false,
-            );
+            self.views.borrow(place, dst);
         }
         let mut prefix = Place::local(place.local);
         let mut descriptors: Vec<(Place, bool)> = Vec::new();
@@ -606,14 +604,15 @@ impl Observation {
                         }
                     }
                     Some(ReturnSource::Parameter { index: input, projections }) => {
-                        self.views.through((index, 0usize), None, args);
                         let source = Place {
                             local: args[*input],
                             projections: projections.clone(),
                         };
                         let ty = place_type(types, function, &source).unwrap();
                         let inputs = self.paths(types, ty);
-                        for (output, _) in self.paths(types, function.locals[*dst].ty).iter() {
+                        for (at, (output, _)) in self.paths(types, function.locals[*dst].ty).iter().enumerate() {
+                            let leaf = ReturnLeaf { store: None, separated: false, projections: output.clone(), origin: LeafOrigin::Static };
+                            self.through(index, at, *target, &leaf, args);
                             for (input, _) in inputs.iter() {
                                 self.views.transfer(
                                     &append(&source, input),
