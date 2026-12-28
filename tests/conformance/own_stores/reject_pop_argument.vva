@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The view transferred by the closure still borrows the short-lived number.
+struct Node<'a> { mark: &'a usize, children: Children<'a> }
+enum Children<'a> { Nil, More(Vec<Option<Node<'a>>>) }
+fn transfer<'a, F: Fn(&mut Vec<Node<'a>>, &mut Option<Node<'a>>)>(
+    f: F, nodes: &mut Vec<Node<'a>>, out: &mut Option<Node<'a>>,
+) { f(nodes, out) }
+pub fn probe() -> usize {
+    let long = 0usize;
+    let mut result = Some(Node { mark: &long, children: Children::Nil });
+    {
+        let short = 42usize;
+        let mut nodes = vec![Node { mark: &short, children: Children::Nil }];
+        transfer(|v, slot| { *slot = v.pop(); }, &mut nodes, &mut result);
+    }
+    *result.unwrap().mark
+}
