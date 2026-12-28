@@ -1732,9 +1732,9 @@ impl Compiler<'_> {
         }
         let key = (index, substitutions);
         if let Some(id) = self.instance_names.get(&key) {
-            // A function item cannot inherit an obligation checked only at a direct call.
+            // Only a caller that preserves the fixed inputs can reuse this instance.
             if !direct && self.contracts.as_ref().is_some_and(|contracts| contracts.forwarded.contains_key(id)) {
-                return Err(err(source.span, "E_TRAIT", "a forwarded trait input lifetime requires a direct call"));
+                return Err(err(source.span, "E_TRAIT", "a forwarded trait input lifetime requires a call with checked inputs"));
             }
             return Ok(*id);
         }
@@ -1973,7 +1973,7 @@ impl Compiler<'_> {
         self.holds_itself(index, instance)?;
         if let Some(function) = self.suspended_body(index, instance) { return Ok(function); }
         if let Some(function) = self.turn_hash(index, instance)? { return Ok(function); }
-        let definition = match self.definition_types.remove(&instance.source) {
+        let mut definition = match self.definition_types.remove(&instance.source) {
             Some(definition) => definition,
             None => selector::checked_item(
                 self.source,
