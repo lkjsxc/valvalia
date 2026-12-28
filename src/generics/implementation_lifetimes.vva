@@ -79,7 +79,8 @@ impl Aliases {
     }
 
     /// What each equality of a bound needs, and what it then determines.
-    fn equalities(&mut self, source: &Program, subject: &Names, bound: TypeId, found: &mut Vec<(Names, Names)>) {
+    fn equalities(&mut self, source: &Program, subject: &Names, bound: TypeId, own: &BTreeSet<TypeId>,
+        found: &mut Vec<(Names, Names)>) {
         let Type::Path(path) = &source.types[bound].kind else { return; };
         let mut inputs = path.args.clone();
         let mut values = Vec::new();
@@ -87,7 +88,9 @@ impl Aliases {
             values.push(inputs[1usize]);
             inputs.truncate(1usize);
         }
-        for binding in &path.bindings { values.push(binding.value); }
+        for binding in &path.bindings {
+            if !own.contains(&binding.value) { values.push(binding.value); }
+        }
         if values.is_empty() { return; }
         let mut needed = subject.clone();
         if let Some(written) = source.trait_applications.get(&bound) {
@@ -96,6 +99,43 @@ impl Aliases {
         for input in inputs { let more = self.named(source, input, true); add(&mut needed, &more); }
         for value in values { found.push((needed.clone(), self.named(source, value, false))); }
     }
+}
+
+/// A bound on this very implementation cannot determine its own output.
+/// Compare the receiver and the applied trait that declares each member, so
+/// another receiver, argument or declaring supertrait can still give an answer.
+fn own_equalities(source: &Program, definition: &Impl) -> Result<BTreeSet<TypeId>, Diagnostic> {
+    let mut own = BTreeSet::new();
+    let Some(applied) = definition.trait_ty else { return Ok(own); };
+    let mut terms = Vec::new();
+    let mut next = 0usize;
+    let mut env = variables(source, &definition.generics, &mut terms, &mut next);
+    let target = signature_type(source, definition.target, &env, &mut terms)?;
+    env.insert("Self".to_string(), target);
+    let selected = bound_type(source, applied, target, &env, &mut terms)?;
+    let mut bounds = Vec::new();
+    for parameter in &definition.generics {
+        if let Some(subject) = env.get(&parameter.name) {
+            if equivalent(&terms, *subject, target) { bounds.extend_from_slice(&parameter.bounds); }
+        }
+    }
+    for predicate in &definition.predicates {
+        let subject = signature_type(source, predicate.target, &env, &mut terms)?;
+        if equivalent(&terms, subject, target) { bounds.extend_from_slice(&predicate.bounds); }
+    }
+    for bound in bounds {
+        let Type::Path(path) = &source.types[bound].kind else { continue; };
+        if path.bindings.is_empty() { continue; }
+        let term = bound_type(source, bound, target, &env, &mut terms)?;
+        let Term::Named(name, parts) = &terms[term] else { continue; };
+        if name != "$associated-bound" { continue; }
+        for (at, binding) in path.bindings.iter().enumerate() {
+            if let Some((owner, _, _)) = signature_bounds::equality(&terms, parts[at + 1usize]) {
+                if equivalent(&terms, owner, selected) { own.insert(binding.value); }
+            }
+        }
+    }
+    Ok(own)
 }
 
 /// The first lifetime that a member type uses and nothing determines.
@@ -114,16 +154,17 @@ fn implementation(source: &Program, definition: &Impl, aliases: &mut Aliases) ->
     let mut given = aliases.named(source, definition.target, false);
     if let Some(applied) = definition.trait_ty { let more = aliases.named(source, applied, false); add(&mut given, &more); }
     if open(definition, &used, &given).is_none() { return Ok(()); }
+    let own = own_equalities(source, definition)?;
     let mut equalities = Vec::new();
     for parameter in &definition.generics {
         if parameter.lifetime { continue; }
         let mut subject = Names::new();
         subject.insert(parameter.name.clone());
-        for bound in &parameter.bounds { aliases.equalities(source, &subject, *bound, &mut equalities); }
+        for bound in &parameter.bounds { aliases.equalities(source, &subject, *bound, &own, &mut equalities); }
     }
     for predicate in &definition.predicates {
         let subject = aliases.named(source, predicate.target, true);
-        for bound in &predicate.bounds { aliases.equalities(source, &subject, *bound, &mut equalities); }
+        for bound in &predicate.bounds { aliases.equalities(source, &subject, *bound, &own, &mut equalities); }
     }
     // A const parameter has its own rule and holds no lifetime back.
     let mut parameters = Names::new();

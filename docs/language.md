@@ -2664,10 +2664,12 @@ A lifetime has to be [declared](../tests/conformance/declared_lifetimes/names.vv
 writes it or by the implementation or trait around it
 ([refusal](../tests/conformance/declared_lifetimes/reject_function.vva)).
 
-A lifetime of an implementation that an associated type names has to be
-[determined](../tests/conformance/trait_regions/determined_members.vva) by the type, by the arguments of the
-trait, or by an equality bound such as `I: Iterator<Item = &'a T>` whose own inputs are determined. Otherwise the
-implementation is [refused](../tests/conformance/trait_regions/reject_open_member.vva) (Rust's E0207).
+If an associated type uses a lifetime of its implementation, the self type,
+the trait arguments or an equality bound must [determine that lifetime](../tests/conformance/trait_regions/determined_members.vva).
+For example, `I: Iterator<Item = &'a T>` determines `'a` once `I` is known.
+[Repeating the implementation's own output](../tests/conformance/trait_regions/reject_open_self_equality.vva)
+cannot determine it. An undetermined lifetime here is [refused](../tests/conformance/trait_regions/reject_open_member.vva)
+(Rust's E0207).
 
 An omitted lifetime in an implementation's header, as in `impl Part<'_>`, is
 [one lifetime for all its methods](../tests/conformance/trait_regions/header_lifetimes.vva), and
