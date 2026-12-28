@@ -1,0 +1,6 @@
+fn main() {
+    let path = String::from("src");
+    let filter = |name: &str| name.starts_with(path.as_str());
+    assert!(filter("src/test"));
+    drop(path);
+}

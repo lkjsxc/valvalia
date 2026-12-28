@@ -1,0 +1,10 @@
+struct Writer { bytes: Vec<u8> }
+impl Writer {
+    fn finish(self) -> Vec<u8> { self.bytes }
+}
+fn main() {
+    let mut writer = Writer { bytes: Vec::new() };
+    writer.bytes.push(1);
+    let pack = writer.finish();
+    assert_eq!(pack[0], 1);
+}

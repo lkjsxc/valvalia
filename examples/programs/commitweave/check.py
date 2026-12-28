@@ -161,7 +161,7 @@ def check_pack(engine, root, model):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     start = time.monotonic()
     Path("target").mkdir(exist_ok=True)
@@ -201,6 +201,9 @@ def main():
             check_pack(args.engine, root, model)
         if args.through == 4:
             ordering_control(args.engine, work)
+        if args.through >= 12:
+            import probes
+            probes.run(args.engine, work)
         if args.through >= 11:
             import speed
             speed.run(args.engine, work)

@@ -1,0 +1,9 @@
+struct Table { tip: usize }
+fn main() {
+    let mut refs = Table { tip: 0 };
+    let main = &mut refs;
+    main.tip = 1;
+    let side = &mut refs;
+    side.tip = 2;
+    assert_eq!(refs.tip, 2);
+}

@@ -215,3 +215,28 @@ The baseline used the parent revision of this change's `digest.vva`
 with the same benchmark driver. To reproduce it, copy the program to a
 scratch directory, replace only that file with its pre-change version
 and run the copied `speed.py` from the repository root.
+
+## Ownership probes
+
+The [five passing programs](fixtures/borrows/) use the same source for
+valvalia and Rust. Stage 12 runs both copies and [exchanges two adjacent
+lines](probes.py) to create each failing copy under `target/`. The check
+requires a diagnostic from both compilers at the specified line and column.
+
+| Invalid operation | Site | valvalia | Rust |
+| --- | --- | --- | --- |
+| Evict the object behind a live entry | 5:5 | E_BORROW | E0502 |
+| Drop the store before advancing its walk | 13:10 | E_BORROW | E0505 |
+| Borrow the ref table twice for mutation | 5:16 | E_BORROW | E0499 |
+| Append to a writer consumed by finish | 8:5 | E_MOVE | E0382 |
+| Drop the path before invoking its filter | 4:10 | E_BORROW | E0505 |
+
+From the repository root with `VALVALIA_COMPILER` set, select a cumulative
+stage with `--through`. Stage 4 also runs a separate tree ordering control.
+
+```sh
+set -e
+for engine in interpreter native; do
+  nice -n 19 ionice -c 3 python3 -B examples/programs/commitweave/check.py "$engine" --through 12
+done
+```

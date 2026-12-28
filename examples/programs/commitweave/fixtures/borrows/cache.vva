@@ -1,0 +1,7 @@
+struct Entry<'a> { name: &'a [u8] }
+fn main() {
+    let mut cache = vec![vec![97u8, 0]];
+    let entry = Entry { name: &cache[0][..1] };
+    assert_eq!(entry.name[0], 97);
+    cache.remove(0);
+}

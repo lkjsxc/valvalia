@@ -1,0 +1,15 @@
+struct Walk<'a> { times: &'a [u64], at: usize }
+impl<'a> Iterator for Walk<'a> {
+    type Item = u64;
+    fn next(&mut self) -> Option<u64> {
+        let time = *self.times.get(self.at)?;
+        self.at += 1;
+        Some(time)
+    }
+}
+fn main() {
+    let store = vec![9u64, 3];
+    let mut it = Walk { times: &store[..], at: 0 };
+    assert_eq!(it.next(), Some(9));
+    drop(store);
+}
