@@ -48,3 +48,14 @@ pub fn lines(face: &crate::font::Font<'_>, out: &mut Stdout) {
         }
     }
 }
+
+pub fn transforms(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    use crate::affine::{transform, project};
+    let m = transform(Factor(98304), Factor(-8192), Dot(-23), Dot(41)).unwrap();
+    for glyph in &face.glyphs {
+        let src = crate::outline::flatten(glyph);
+        for s in project(&m, &src).unwrap() {
+            out.write(format!("T {} {} {} {}\n", s.a.x, s.a.y, s.b.x, s.b.y).as_bytes());
+        }
+    }
+}

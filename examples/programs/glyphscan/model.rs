@@ -112,6 +112,7 @@ fn main() {
             Ok(f) => {
                 fields(&f);
                 lines(&f); // stage 3
+                transforms(&f); // stage 4
             }
             Err((c, i)) => println!("error {c} {i}"),
         }
@@ -155,6 +156,25 @@ fn lines(f: &Face) {
     for (_, g) in &f.shapes {
         for ((x, y), (u, v)) in flatten(g) {
             println!("L {x} {y} {u} {v}")
+        }
+    }
+}
+fn rounded(n: i64, d: i64) -> i32 {
+    let q = n.div_euclid(d);
+    let r = n.rem_euclid(d);
+    (q + i64::from(2 * r > d || 2 * r == d && q % 2 != 0)) as i32
+}
+fn transforms(f: &Face) {
+    let map = |(x, y): P| {
+        (
+            rounded((12 * x - y - 184) as i64, 8),
+            rounded((3 * y + 82) as i64, 2),
+        )
+    };
+    for (_, g) in &f.shapes {
+        for (a, b) in flatten(g) {
+            let ((x, y), (u, v)) = (map(a), map(b));
+            println!("T {x} {y} {u} {v}")
         }
     }
 }

@@ -1,3 +1,4 @@
+mod affine;
 mod outline;
 mod errors;
 mod font;
@@ -16,6 +17,7 @@ pub fn main(mut out: Stdout, mut input: Stdin) {
             Ok(face) => {
                 probes::fields(&face, &mut out);
                 probes::lines(&face, &mut out); // stage 3
+                probes::transforms(&face, &mut out); // stage 4
             }
             Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
         }
