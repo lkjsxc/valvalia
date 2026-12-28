@@ -193,6 +193,8 @@
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.
+  A predicate reads the [length of a vector it owns](language.md#mutable-sealed-invariants): a method that
+  shortens the text below the position [stops where it returns](../tests/conformance/invariants/vector_cursor_trap.vva).
 - [UEFI M1](uefi.md#m1-memory-and-child-route) owns page tables and runs a checked ring-3 child with affine frames.
 - [HTTP header rejection](../tests/beyond-census/21-universal-http-rejection/NOTE.md)
   reaches the status caller under stated frame and allocator premises.

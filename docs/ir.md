@@ -1220,8 +1220,32 @@ See [unit boundary proofs](../formal/sealed-owners.md).
 The ordinary borrowed witness for `dyn $std::marker::Invariant` selects the
 sealed payload and its numeric `holds` member. The checker verifies the
 signature and interprets the selected body in a total fragment of typed
-comparisons over integer values and immutable slice lengths. A predicate
+comparisons over integer values, immutable slice lengths and the lengths of
+vectors that the owner holds. A predicate
 selector addresses initialized fields starting at the shared receiver.
+The length of an owned vector is `vec_len` of a shared `borrow` of a path of
+fields whose place has the checked `Vec { inner }` kind. A name or a layout
+admits nothing. That borrow may feed only the length. The predicate reads the
+whole field: an exclusive use of the vector, or of one element in it, opens
+the owner like a write of a scalar field does. A literal slot of a fixed array
+is a field step, as it is for a scalar operand: a predicate may read the vector
+in slot 1 of `[Vec<u8>; 2]`. A write to literal slot 0 then
+[leaves the owner closed](../tests/conformance/invariants/vector_other_slot.vvair),
+and a write through `[j]` [opens it](../tests/conformance/invariants/forged_vector_slot_indexed.vvair).
+An open owner closes without a guard only where the facts at that point prove
+the predicate. After `at = 0` the predicate `at <= text.len()` holds for every
+length, so an exclusive loan of the vector
+[may leave that method](../tests/conformance/invariants/vector_any_length_loan.vvair).
+Without the write it [may not](../tests/conformance/invariants/forged_vector_loan_returned.vvair).
+
+Two holes are known, so a predicate is not yet guaranteed against hand-written
+IR. The checker admits a module that reads a local as an index while that local
+is exclusively lent; a write through the loan then renames the owner that a
+later guard proves. The interpreter stops there with `M_CONFLICTING_ACCESS`,
+native does not, and the source twin is refused with `E_BORROW`. The checker
+also lets a guard in one call of a `par` close the owner for the other call,
+which native runs beside it on two threads. Both apply to every predicate, not
+only to a vector length.
 
 An owner is *open* from the first exclusive use of a part that its predicate
 reads: a write, a move, a drop, or an exclusive `borrow`, `slice-borrow` or

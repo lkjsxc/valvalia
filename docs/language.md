@@ -1664,7 +1664,8 @@ integer operands or fieldless Copy enums with at most three variants.
 
 A sealed type can implement `std::marker::Invariant`. Its shared `holds`
 method returns a Boolean literal or a typed comparison of integer literals,
-initialized Copy integer fields, and immutable slice lengths.
+initialized Copy integer fields, immutable slice lengths, and the lengths of
+vectors that it owns in a field (`self.text.len()`).
 
 ```rust
 use std::marker::Invariant;
@@ -1688,7 +1689,14 @@ has its final value. An exclusive loan of a part
 that it does read may be used locally, also by a call, but may not leave the
 method: the owner could no longer be checked, which produces `E_CONTRACT`. An
 element such as `all[i]` is checked before `i` changes, so an update of it that
-takes several statements needs `let p = &mut all[i]`. A whole owner can be replaced,
+takes several statements needs `let p = &mut all[i]`. A vector whose length the
+predicate reads counts as read in whole: a method that
+[changes it](../tests/conformance/invariants/vector_cursor.vva), or lends one of
+its elements exclusively, is checked where it ends, and
+[cannot return that loan](../tests/conformance/invariants/vector_element_returned.vva),
+unless the predicate then
+[holds for every length](../tests/conformance/invariants/vector_any_length_loan.vva).
+A whole owner can be replaced,
 by value or [through a reference](../tests/conformance/invariants/taken_replaced_loan.vva)
 (`*self = value`), or dropped without a check of the old value, unless a destructor
 would see it. The new value is checked like any other constructed owner.

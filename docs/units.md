@@ -828,7 +828,8 @@ authenticated imports, with unit reuse/invalidation and query controls in
 The authenticated sealed-owner record also associates a declared invariant
 with its member identity and a digest of the checked predicate. The digest
 binds the comparison, integer width and signedness, literals, and ordered
-private field selectors. The optional `INV1` section of `VVAUNIT7` records
+private field selectors. A selector says whether it reads a value, the length
+of a slice or the length of an owned vector. The optional `INV1` section of `VVAUNIT7` records
 this association by projected sealed type slot. A consumer may use the
 admitted intact value and call its checked owner methods. It cannot open
 the private predicate or reuse a declaration with a different association.

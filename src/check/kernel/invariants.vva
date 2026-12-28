@@ -21,6 +21,9 @@ pub(super) enum Operand {
     Literal(i128),
     Scalar(Vec<Projection>),
     Length(Vec<Projection>),
+    // The element count of an owned vector in a field. Only exclusive access
+    // to that field, or to storage around it, can change it.
+    Count(Vec<Projection>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -31,7 +34,7 @@ pub(super) enum Predicate {
 }
 
 #[derive(Clone)]
-enum Value { Number(Operand), Predicate(Predicate), Slice(Vec<Projection>) }
+enum Value { Number(Operand), Predicate(Predicate), Slice(Vec<Projection>), Vector(Vec<Projection>) }
 
 pub(super) struct Declaration {
     pub(super) method: Option<usize>,
@@ -75,14 +78,14 @@ impl Operand {
         match self {
             Self::Literal(value) => scalar::Value::Number(Interval::literal(*value)),
             Self::Scalar(path) => scalar::Value::Origin(Term::Value(owner.project(path))),
-            Self::Length(path) => scalar::Value::Origin(Term::Length(owner.project(path))),
+            Self::Length(path) | Self::Count(path) => scalar::Value::Origin(Term::Length(owner.project(path))),
         }
     }
 
     fn overlaps(&self, owner: &Origin, target: &Origin) -> bool {
         match self {
             Self::Literal(_) => false,
-            Self::Scalar(path) | Self::Length(path) => owner.project(path).overlaps(target),
+            Self::Scalar(path) | Self::Length(path) | Self::Count(path) => owner.project(path).overlaps(target),
         }
     }
 
@@ -91,6 +94,7 @@ impl Operand {
             Self::Literal(value) => format!("literal {value}"),
             Self::Scalar(path) => selector("value", path),
             Self::Length(path) => selector("length", path),
+            Self::Count(path) => selector("count", path),
         }
     }
 }
@@ -196,6 +200,15 @@ fn shared_slice(program: &Program, function: &Function, place: &Place) -> Option
     Some(Value::Slice(fields.to_vec()))
 }
 
+// A shared loan of an owned vector that a field path of the receiver holds.
+fn shared_vector(program: &Program, function: &Function, place: &Place) -> Option<Value> {
+    let path = receiver_fields(place)?;
+    if path.is_empty() || path.iter().any(|step| !matches!(step, Projection::Field(_))) { return None; }
+    let ty = place_type(&program.types, function, place)?;
+    if !matches!(program.types[ty].kind, TypeKind::Vec { .. }) { return None; }
+    Some(Value::Vector(path.to_vec()))
+}
+
 fn transfer(program: &Program, function: &Function, state: &mut BTreeMap<usize, Value>, op: &Op) -> Option<()> {
     let (dst, value) = match op {
         Op::Int { dst, value } => {
@@ -211,10 +224,15 @@ fn transfer(program: &Program, function: &Function, state: &mut BTreeMap<usize, 
             (*dst, value)
         }
         Op::Read { dst, place, moving: false } => (*dst, scalar_read(program, function, place)?),
-        Op::Borrow { dst, place, mutable: false } => (*dst, shared_slice(program, function, place)?),
+        Op::Borrow { dst, place, mutable: false } => (*dst, shared_slice(program, function, place)
+            .or_else(|| shared_vector(program, function, place))?),
         Op::Intrinsic { dst, name: IntrinsicOp::VecLen, args } if args.len() == 1usize => {
-            let Value::Slice(path) = state.remove(&args[0])? else { return None; };
-            (*dst, Value::Number(Operand::Length(path)))
+            let length = match state.remove(&args[0])? {
+                Value::Slice(path) => Operand::Length(path),
+                Value::Vector(path) => Operand::Count(path),
+                _ => return None,
+            };
+            (*dst, Value::Number(length))
         }
         Op::Binary { dst, op, left, right } if scalar::comparison(*op) => {
             let ty = function.locals[*left].ty;
@@ -242,7 +260,7 @@ fn predicate(program: &Program, function: &Function) -> Result<Predicate, Diagno
     let mut state = BTreeMap::new();
     for (site, row) in body.iter().enumerate() {
         if transfer(program, function, &mut state, &row.op).is_none() {
-            return Err(failure(function, site, "Invariant::holds must be a total comparison over scalar fields or immutable slice lengths"));
+            return Err(failure(function, site, "Invariant::holds must be a total comparison over scalar fields, immutable slice lengths or owned vector lengths"));
         }
     }
     if let Op::Return { src } = &last.op {
