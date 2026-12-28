@@ -1,0 +1,52 @@
+mod board;
+mod fen;
+mod notation;
+
+use board::*;
+use notation::{Fault, parse_move};
+
+struct Error {
+    at: usize,
+    reason: &'static str,
+}
+
+impl From<Fault> for Error {
+    fn from(f: Fault) -> Self {
+        Error { at: f.at, reason: f.field }
+    }
+}
+
+fn command(board: &mut Board, line: &str) -> Result<String, Error> {
+    let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
+    match op {
+        "position" => {
+            *board = fen::parse(arg)?;
+            Ok(fen::write(board))
+        }
+        "move" => Ok(coordinate(parse_move(arg)?)),
+        _ => Err(Error { at: 0, reason: "command" }),
+    }
+}
+
+const INITIAL: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+fn script(text: &str) -> String {
+    let mut board = fen::parse(INITIAL).ok().unwrap();
+    let mut out = String::new();
+    for line in text.lines() {
+        match command(&mut board, line) {
+            Ok(s) => out.push_str(&s),
+            Err(e) => out.push_str(&format!("error {} {}", e.at, e.reason)),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    match std::str::from_utf8(&bytes) {
+        Ok(s) => out.write(script(s).as_bytes()),
+        Err(_) => out.write(b"error 0 utf8\n"),
+    }
+}

@@ -1,0 +1,25 @@
+# Ply Search
+
+Run a UTF-8 script from the repository root. One command per line. The program
+starts at the ordinary opening position. Each failed command prints
+`error BYTE REASON` with a zero-based byte offset into the argument.
+
+```sh
+p=examples/programs/plysearch
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --grant input --grant out < "$p/fixtures/positions.in"
+python3 -B "$p/check.py" interpreter --through 1
+python3 -B "$p/check.py" native --through 1
+```
+
+* `position FEN` checks and echoes all six fields and replaces the position on
+  success. Use single spaces, maximal empty runs, one king per side, canonical
+  KQkq order, and target rank six for White to move or three for Black.
+  Counters are unsigned decimal through 4294967295, full move at least one.
+  The parser checks syntax and king counts without proving reachability.
+* `move COORD` parses and echoes distinct squares and an optional lower-case
+  b, n, q or r suffix. It leaves the position alone.
+
+The harness builds a Rust witness from the same modules with a standard I/O
+entry point and compares both tools against the written transcript.

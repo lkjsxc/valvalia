@@ -1,0 +1,27 @@
+position rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+position 4k3/8/8/8/4P3/8/8/4K3 b Kq e3 0 122
+position 1q2k3/8/8/8/8/8/8/4K3 w - - 4294967295 1
+move e2e4
+move a7a8n
+move h2h1r
+move c7d8b
+move b7b8q
+move b7b8k
+move b7b8qb
+move d4d4
+move d0d3
+move a1i2
+move e2e
+position 8/8/8/8/8/8/8/8 w - - 0 1
+position 4k3/8/8/8/8/8/8/3KK3 w - - 0 1
+position 4k3/8/8/8/8/8/8/4K3 x - - 0 1
+position 4k3/8/8/8/8/8/8/4K3 w KK - 0 1
+position 4k3/8/8/8/8/8/8/4K3 w - e3 0 1
+position 4k3/8/8/8/8/8/8/4K3 w - - 0 0
+position 4k3/8/8/8/8/8/8/4K3 w - - 4294967296 1
+position 4k3/8/8/8/8/8/8/4K3 w - - 1 1x
+position 4k4/8/8/8/8/8/8/4K3 w - - 0 1
+position 44/8/8/8/8/8/8/4K3 w - - 0 1
+position 4k3/8/7/8/8/8/8/4K3 w - - 0 1
+position 4k3/8/8/8/8/8/8/4K3 w - -
+position 4k3/8/8/8/8/8/8/4K3 w - - 1

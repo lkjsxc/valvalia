@@ -1,0 +1,200 @@
+use crate::board::*;
+use crate::notation::{cell, Fault};
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn peek(&self) -> u8 {
+        if self.at < self.bytes.len() {
+            self.bytes[self.at]
+        } else {
+            0
+        }
+    }
+
+    fn take(&mut self, byte: u8) -> bool {
+        if self.peek() == byte {
+            self.at += 1;
+            return true;
+        }
+        false
+    }
+
+    fn fault(&self, field: &'static str) -> Fault {
+        Fault { at: self.at, field }
+    }
+
+    fn space(&mut self) -> Result<(), Fault> {
+        if self.take(b' ') {
+            Ok(())
+        } else {
+            Err(self.fault("space"))
+        }
+    }
+
+    fn place(&mut self, board: &mut Board) -> Result<(), Fault> {
+        for row in 0..8 {
+            if row > 0 && !self.take(b'/') {
+                return Err(self.fault("separator"));
+            }
+            let mut x = 0;
+            let mut gap = false;
+            while x < 8 {
+                let byte = self.peek();
+                if byte >= b'1' && byte <= b'8' {
+                    x += (byte - b'0') as usize;
+                    if gap || x > 8 {
+                        return Err(self.fault("empty"));
+                    }
+                    gap = true;
+                } else {
+                    let p = piece(byte);
+                    if p == 0 {
+                        return Err(self.fault("piece"));
+                    }
+                    let at = square(x, 7 - row);
+                    if p == KING {
+                        if board.white != NONE {
+                            return Err(self.fault("white-king"));
+                        }
+                        board.white = at;
+                    }
+                    if p == -KING {
+                        if board.black != NONE {
+                            return Err(self.fault("black-king"));
+                        }
+                        board.black = at;
+                    }
+                    board.cells[at] = p;
+                    x += 1;
+                    gap = false;
+                }
+                self.at += 1;
+            }
+        }
+        if board.white == NONE || board.black == NONE {
+            return Err(self.fault("kings"));
+        }
+        Ok(())
+    }
+
+    fn rights(&mut self) -> Result<u8, Fault> {
+        if self.take(b'-') {
+            return Ok(0);
+        }
+        let mut mask = 0u8;
+        for i in 0..4 {
+            if self.take(b"KQkq"[i]) {
+                mask |= 1u8 << i;
+            }
+        }
+        if mask == 0 || self.peek() != b' ' {
+            return Err(self.fault("castling"));
+        }
+        Ok(mask)
+    }
+
+    fn target(&mut self, side: i32) -> Result<usize, Fault> {
+        if self.take(b'-') {
+            return Ok(NONE);
+        }
+        let at = cell(self.bytes, self.at)?;
+        self.at += 1;
+        let required = if side == WHITE { 5 } else { 2 };
+        if rank(at) != required {
+            return Err(self.fault("target"));
+        }
+        self.at += 1;
+        Ok(at)
+    }
+
+    // Reserve enough headroom for the bounded search after input.
+    fn counter(&mut self, positive: bool) -> Result<u64, Fault> {
+        let mut n = 0u64;
+        let start = self.at;
+        while self.peek() >= b'0' && self.peek() <= b'9' {
+            n = 10 * n + (self.peek() - b'0') as u64;
+            if n > 4294967295 {
+                return Err(self.fault("counter"));
+            }
+            self.at += 1;
+        }
+        if start == self.at || (positive && n == 0) {
+            return Err(Fault { at: start, field: "counter" });
+        }
+        Ok(n)
+    }
+}
+
+pub fn parse(s: &str) -> Result<Board, Fault> {
+    let mut r = Reader { bytes: s.as_bytes(), at: 0 };
+    let mut b = empty();
+    r.place(&mut b)?;
+    r.space()?;
+    if r.take(b'b') {
+        b.side = BLACK;
+    } else if !r.take(b'w') {
+        return Err(r.fault("side"));
+    }
+    r.space()?;
+    b.rights = r.rights()?;
+    r.space()?;
+    b.target = r.target(b.side)?;
+    r.space()?;
+    b.half = r.counter(false)?;
+    r.space()?;
+    b.full = r.counter(true)?;
+    if r.at != s.len() {
+        return Err(r.fault("extra"));
+    }
+    Ok(b)
+}
+
+pub fn write(b: &Board) -> String {
+    let mut s = String::new();
+    for row in 0..8 {
+        if row > 0 {
+            s.push('/');
+        }
+        let mut gap = 0u8;
+        for x in 0..8 {
+            let p = b.cells[square(x, 7 - row)];
+            if p == 0 {
+                gap += 1;
+            } else {
+                if gap > 0 {
+                    s.push((b'0' + gap) as char);
+                }
+                s.push(letter(p));
+                gap = 0;
+            }
+        }
+        if gap > 0 {
+            s.push((b'0' + gap) as char);
+        }
+    }
+    if b.side == WHITE {
+        s.push_str(" w ");
+    } else {
+        s.push_str(" b ");
+    }
+    if b.rights == 0 {
+        s.push('-');
+    }
+    for i in 0..4 {
+        if b.rights & (1u8 << i) != 0 {
+            s.push(b"KQkq"[i] as char);
+        }
+    }
+    s.push(' ');
+    if b.target == NONE {
+        s.push('-');
+    } else {
+        s.push_str(&name(b.target));
+    }
+    s.push_str(&format!(" {} {}", b.half, b.full));
+    s
+}

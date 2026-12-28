@@ -1,0 +1,27 @@
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+4k3/8/8/8/4P3/8/8/4K3 b Kq e3 0 122
+1q2k3/8/8/8/8/8/8/4K3 w - - 4294967295 1
+e2e4
+a7a8n
+h2h1r
+c7d8b
+b7b8q
+error 4 promotion
+error 5 extra
+error 2 same
+error 1 rank
+error 2 file
+error 3 rank
+error 15 kings
+error 18 white-king
+error 20 side
+error 23 castling
+error 25 target
+error 28 counter
+error 35 counter
+error 29 extra
+error 2 empty
+error 1 empty
+error 7 piece
+error 25 space
+error 27 space

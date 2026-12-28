@@ -1,0 +1,37 @@
+use crate::board::*;
+
+pub struct Fault {
+    pub at: usize,
+    pub field: &'static str,
+}
+
+pub fn cell(bytes: &[u8], start: usize) -> Result<usize, Fault> {
+    if start >= bytes.len() || bytes[start] < b'a' || bytes[start] > b'h' {
+        return Err(Fault { at: start, field: "file" });
+    }
+    let at = start + 1;
+    if at >= bytes.len() || bytes[at] < b'1' || bytes[at] > b'8' {
+        return Err(Fault { at, field: "rank" });
+    }
+    Ok(square((bytes[start] - b'a') as usize, (bytes[at] - b'1') as usize))
+}
+
+pub fn parse_move(s: &str) -> Result<Move, Fault> {
+    let bytes = s.as_bytes();
+    let from = cell(bytes, 0)?;
+    let to = cell(bytes, 2)?;
+    if from == to {
+        return Err(Fault { at: 2, field: "same" });
+    }
+    let mut promotion = 0;
+    if bytes.len() > 4 {
+        promotion = -piece(bytes[4]);
+        if promotion < KNIGHT || promotion > QUEEN {
+            return Err(Fault { at: 4, field: "promotion" });
+        }
+    }
+    if bytes.len() > 5 {
+        return Err(Fault { at: 5, field: "extra" });
+    }
+    Ok(Move { from, to, promotion })
+}
