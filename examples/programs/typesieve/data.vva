@@ -1,0 +1,148 @@
+//! Declarations are a prefix. Constructor field types are syntax templates,
+//! expanded with fresh actuals at each pattern or expression occurrence.
+use crate::syntax::{Kind, Node, Error, error};
+use crate::types::{Ty, con};
+use crate::infer::Checker;
+
+pub struct Definition {
+    pub id: usize,
+    pub arity: usize,
+}
+
+pub struct Catalog {
+    pub definitions: Vec<Definition>,
+}
+
+impl Catalog {
+    pub fn find(&self, nodes: &[Node], name: &str) -> Option<usize> {
+        for i in 0..self.definitions.len() {
+            if nodes[self.definitions[i].id].text == name { return Some(i); }
+        }
+        None
+    }
+
+    pub fn owner(&self, nodes: &[Node], tag: usize) -> Option<usize> {
+        for i in 0..self.definitions.len() {
+            let d = &self.definitions[i];
+            let k = &nodes[d.id].kids;
+            for j in d.arity..k.len() - 1 {
+                if k[j] == tag { return Some(i); }
+            }
+        }
+        None
+    }
+
+    fn validate(&self, nodes: &[Node], id: usize, def: &Definition) -> Result<(), Error> {
+        let n = &nodes[id];
+        let k = &nodes[def.id].kids;
+        let mut arity = None;
+        for i in 0..def.arity {
+            if n.text == nodes[k[i]].text { arity = Some(0usize); }
+        }
+        match n.text.as_str() {
+            "Int" | "Bool" => arity = Some(0),
+            "List" => arity = Some(1),
+            "Fn" => arity = Some(2),
+            "Tuple" if n.kids.len() >= 2 => arity = Some(n.kids.len()),
+            _ => {
+                if let Some(index) = self.find(nodes, &n.text) {
+                    arity = Some(self.definitions[index].arity);
+                }
+            }
+        }
+        let Some(count) = arity else { return Err(error(n.at, "unknown field type")); };
+        if n.kids.len() != count { return Err(error(n.at, "wrong type arity")); }
+        for child in &n.kids { self.validate(nodes, *child, def)?; }
+        Ok(())
+    }
+
+    pub fn declare(&mut self, nodes: &[Node], id: usize) -> Result<(), Error> {
+        let n = &nodes[id];
+        if !n.text.as_bytes()[0].is_ascii_uppercase() {
+            return Err(error(n.at, "expected uppercase type"));
+        }
+        if matches!(n.text.as_str(), "Int" | "Bool" | "Tuple" | "Fn" | "List")
+            || self.find(nodes, &n.text).is_some() {
+            return Err(error(n.at, "duplicate type"));
+        }
+        let mut arity = 0usize;
+        let k = &n.kids;
+        let mut names = Vec::new();
+        for i in 0..k.len() - 1 {
+            let item = &nodes[k[i]];
+            if names.contains(&item.text) { return Err(error(item.at, "duplicate declaration")); }
+            names.push(item.text.clone());
+            if item.kind == Kind::Param {
+                if !item.text.as_bytes()[0].is_ascii_lowercase() {
+                    return Err(error(item.at, "expected lowercase parameter"));
+                }
+                arity += 1;
+            } else if !item.text.as_bytes()[0].is_ascii_uppercase() {
+                return Err(error(item.at, "expected uppercase constructor"));
+            }
+        }
+        self.definitions.push(Definition { id, arity });
+        let def = &self.definitions[self.definitions.len() - 1];
+        for i in arity..k.len() - 1 {
+            for field in &nodes[k[i]].kids { self.validate(nodes, *field, def)?; }
+        }
+        Ok(())
+    }
+}
+
+fn expand(nodes: &[Node], id: usize, formals: &[usize], args: &[Ty]) -> Ty {
+    let n = &nodes[id];
+    for i in 0..args.len() {
+        if nodes[formals[i]].text == n.text { return args[i].clone(); }
+    }
+    let mut fields = Vec::new();
+    for child in &n.kids { fields.push(expand(nodes, *child, formals, args)); }
+    con(&n.text, fields)
+}
+
+pub fn fields(nodes: &[Node], def: &Definition, tag: usize, args: &[Ty]) -> Vec<Ty> {
+    let mut result = Vec::new();
+    for id in &nodes[tag].kids {
+        result.push(expand(nodes, *id, &nodes[def.id].kids, args));
+    }
+    result
+}
+
+pub fn construct(c: &mut Checker, nodes: &[Node], id: usize) -> Result<Ty, Error> {
+    let n = &nodes[id];
+    let tag = c.links.target[id];
+    let Some(i) = c.catalog.owner(nodes, tag) else {
+        return Err(error(n.at, "expected constructor"));
+    };
+    let required = nodes[tag].kids.len();
+    if n.kids.len() != required {
+        return Err(error(n.at, &format!("{} expects {} fields", n.text, required)));
+    }
+    let arity = c.catalog.definitions[i].arity;
+    let mut args = Vec::new();
+    for _ in 0..arity { args.push(c.fresh()); }
+    let def = &c.catalog.definitions[i];
+    let expected = fields(nodes, def, tag, &args);
+    let result = con(&nodes[def.id].text, args);
+    for j in 0..required {
+        let child = n.kids[j];
+        let actual = c.infer(nodes, child)?;
+        c.arena.unify(&expected[j], &actual, nodes[child].at)?;
+    }
+    Ok(result)
+}
+
+pub fn cases(c: &mut Checker, nodes: &[Node], id: usize) -> Result<Ty, Error> {
+    let k = &nodes[id].kids;
+    let subject = c.infer(nodes, k[0])?;
+    let result = c.fresh();
+    for i in 1..k.len() {
+        let arm = &nodes[k[i]];
+        let pattern = c.infer(nodes, arm.kids[0])?;
+        c.arena.unify(&subject, &pattern, arm.at)?;
+        let value = c.infer(nodes, arm.kids[1])?;
+        c.arena.unify(&result, &value, nodes[arm.kids[1]].at)?;
+    }
+    c.matches.push((id, subject));
+    Ok(result)
+}

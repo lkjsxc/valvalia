@@ -9,11 +9,13 @@ pub struct Checker {
     pub quantified: Vec<Vec<usize>>,
     pub links: Links,
     pub depth: usize,
+    pub catalog: crate::data::Catalog,
+    pub matches: Vec<(usize, Ty)>,
 }
 
 impl Checker {
     pub fn new(links: Links, size: usize) -> Checker {
-        Checker { quantified: vec![Vec::new(); size], arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
+        Checker { catalog: crate::data::Catalog { definitions: Vec::new() }, matches: Vec::new(), quantified: vec![Vec::new(); size], arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
     }
 
     pub fn fresh(&mut self) -> Ty {
@@ -83,6 +85,14 @@ impl Checker {
             Kind::Int => Ok(base("Int")),
             Kind::Bool => Ok(base("Bool")),
             Kind::Var => self.variable(n, id),
+            Kind::Construct => crate::data::construct(self, nodes, id),
+            Kind::Match => crate::data::cases(self, nodes, id),
+            Kind::Param => {
+                let t = self.arena.fresh(self.depth, &n.text);
+                if n.text != "_" { self.bindings[id] = Some(t.clone()); }
+                Ok(t)
+            }
+            Kind::Data => Err(error(n.at, "types must precede expressions")),
             Kind::Rec => crate::group::solve(self, nodes, n),
             Kind::Let => {
                 let b = k[0];

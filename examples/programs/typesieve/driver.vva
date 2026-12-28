@@ -9,7 +9,13 @@ fn run(mode: &str, text: &str) -> Result<String, Error> {
     let mut links = crate::resolve::resolve(text, &nodes, false);
     if !links.errors.is_empty() { return Err(links.errors.remove(0)); }
     let mut checker = crate::infer::Checker::new(links, nodes.len());
-    let ty = checker.infer(&nodes, nodes.len() - 1)?;
+    let mut root = nodes.len() - 1;
+    while nodes[root].kind == crate::syntax::Kind::Data {
+        checker.catalog.declare(&nodes, root)?;
+        let kids = &nodes[root].kids;
+        root = kids[kids.len() - 1];
+    }
+    let ty = checker.infer(&nodes, root)?;
     if mode == "bindings" { return Ok(checker.report(&nodes, &ty)); }
     Ok(crate::render::show(&mut checker.arena, &ty))
 }
