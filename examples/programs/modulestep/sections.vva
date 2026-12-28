@@ -1,0 +1,48 @@
+use crate::reader::{Reader, Error, Reason, fail};
+
+pub struct Section<'a> {
+    pub id: u8,
+    pub start: usize,
+    pub data: &'a [u8],
+}
+
+pub fn split<'a>(bytes: &'a [u8]) -> Result<Vec<Section<'a>>, Error> {
+    let mut reader = Reader::new(bytes, 0);
+    for wanted in [0u8, 97, 115, 109, 1, 0, 0, 0] {
+        if reader.byte()? != wanted {
+            return Err(fail(Reason::Header, reader.at() - 1));
+        }
+    }
+    let mut sections = Vec::new();
+    let mut last = 0u8;
+    while reader.left() != 0 {
+        let at = reader.at();
+        let id = reader.byte()?;
+        if id > 11 {
+            return Err(fail(Reason::Section, at));
+        }
+        if id != 0 {
+            if id <= last {
+                return Err(fail(Reason::Order, at));
+            }
+            last = id;
+        }
+        if sections.len() == 64 {
+            return Err(fail(Reason::Limit, at));
+        }
+        let n = reader.size()?;
+        let start = reader.at();
+        let data = reader.take(n)?;
+        sections.push(Section { id, start, data });
+    }
+    Ok(sections)
+}
+
+pub fn describe(bytes: &[u8]) -> Result<String, Error> {
+    let sections = split(bytes)?;
+    let mut line = String::from("sections");
+    for section in &sections {
+        line.push_str(&format!(" {}@{}+{}", section.id, section.start, section.data.len()));
+    }
+    Ok(line)
+}

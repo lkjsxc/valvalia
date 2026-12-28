@@ -41,6 +41,8 @@ fn request(tag: u8, data: &[u8]) -> Answer<String> {
     let mut r = Input { data, offset: 0 };
     match tag {
         0..=3 => Ok(format!("{} {}", r.int(32 << (tag / 2), tag % 2 == 1)?, r.offset)),
+        4 => Ok(sections(data)?.iter().fold("sections".to_owned(), |s, (id, r)|
+            format!("{s} {id}@{}+{}", r.offset, r.data.len()))),
         _ => Err(("Request", 0)),
     }
 }
@@ -56,4 +58,27 @@ fn main() {
             Err((kind, at)) => println!("! {kind} {at}"),
         }
     }
+}
+
+fn sections(data: &[u8]) -> Answer<Vec<(u8, Input<'_>)>> {
+    let mut r = Input { data, offset: 0 };
+    for (i, b) in b"\0asm\x01\0\0\0".iter().enumerate() {
+        if r.byte()? != *b { return Err(("Header", i)); }
+    }
+    let mut list = vec![];
+    let mut allowed = 1;
+    while !r.data.is_empty() {
+        let id = r.byte()?;
+        let at = r.offset - 1;
+        match id {
+            0 => (),
+            12.. => return Err(("Section", at)),
+            _ if id < allowed => return Err(("Order", at)),
+            _ => allowed = id + 1,
+        }
+        if list.len() >= 64 { return Err(("Limit", at)); }
+        let len = r.size()?;
+        list.push((id, Input { offset: r.offset, data: r.take(len)? }));
+    }
+    Ok(list)
 }

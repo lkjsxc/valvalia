@@ -1,3 +1,4 @@
+mod sections;
 mod reader;
 use reader::{Reader, Error, Reason, fail};
 
@@ -13,6 +14,7 @@ fn request(tag: u8, bytes: &[u8]) -> Result<String, Error> {
         }
         return Ok(format!("{value} {at}"));
     }
+    if tag == 4 { return sections::describe(bytes); }
     Err(fail(Reason::Request, 0))
 }
 
