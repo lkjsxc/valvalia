@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 13
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -24,7 +24,7 @@ strictly increasing order, with opaque custom sections (0) anywhere.
 
 Tag 5 prints types (i32, i64, f32, f64), function imports, function type
 indices, exports and expanded locals with instruction byte ranges. This is
-a structural dump, so bodies may still fail validation. Each standard
+a structural dump, so bodies may still fail validation. Each top-level standard
 vector has at most 128 entries, with at most 16 arguments, one result,
 256 local groups and 256 extra locals per body. Names use up to 64 printable
 non-space ASCII bytes. Only functions can be imported and exported.
@@ -90,3 +90,38 @@ mutable memory during a host call, popped labels, growth while borrowed,
 and a call after moving an instance. The driver checks Rust diagnostic
 codes and valvalia codes and locations. See target/modulestep for sources
 and diagnostics.
+
+## Session and parallel execution
+
+Tag 8 invokes up to 64 named exports on one instance. Its payload is the
+module length and module bytes, then a count and that many calls. Each
+call has a length-prefixed name, argument count and typed arguments. Use
+u32 LEB128 for counts and lengths. Each argument is a WebAssembly value
+type byte followed by four or eight little-endian bytes. Results follow
+`=` in call order, with `void` for an absent result. Memory, globals,
+the host ledger and fuel persist until the frame ends. The first failure
+ends the frame. Request errors use payload offsets and module faults use
+module offsets. See `series` and `sessions` in fixtures.py for examples.
+
+Stage 13 also runs two independent instances of one prepared import-free
+module with nullary exports `left` and `right`. Each instance reads and
+changes its own memory and global. Both serial answers must match both
+parallel orders and separate Rust runs. The Linux native check samples
+the built child's task directory to confirm two live tasks. The interpreter
+uses reference scheduling. The parallel entry takes a raw module.
+
+```sh
+"$VALVALIA_COMPILER" run examples/programs/modulestep/parallel.vva --engine native --grant input --grant out --grant threads=2 < target/modulestep/paired.wasm
+```
+
+## Scope
+
+Use small fixture batches on a 64-bit host. The program buffers stdin and
+uses normal valvalia heap and stack limits. The independent Rust program
+is a test oracle for the generated cases. It uses a recursive instruction
+tree, while valvalia keeps borrowed body bytes, indexed instructions and
+control frames. This subset excludes start sections, imported memories,
+tables and globals, passive segments, multiple results, reference values,
+SIMD, atomics and prefixed instructions. Active segments use a literal
+zero flag byte. Fuel counts dispatched WebAssembly opcodes, including
+visited delimiters, across the entire instance.

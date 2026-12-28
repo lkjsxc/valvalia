@@ -1,5 +1,5 @@
-use crate::module::{Module, Ty, value};
-use crate::reader::{Error, Reader, Reason, fail};
+use crate::module::{value, Module, Ty};
+use crate::reader::{fail, Error, Reader, Reason};
 
 pub struct Op {
     pub plan: crate::fast::Plan,
@@ -38,7 +38,9 @@ impl<'a> Stream<'a> {
             0 | 1 | 5 | 15 | 27 => 0,
             2..=4 => {
                 let byte = r.byte()?;
-                if byte != 64 { result = value(byte, at + 1)?; }
+                if byte != 64 {
+                    result = value(byte, at + 1)?;
+                }
                 0
             }
             12 | 13 => r.size()? as u64,
@@ -62,14 +64,26 @@ impl<'a> Stream<'a> {
             11 | 26 | 69..=90 | 103..=138 | 167 | 172 | 173 => 0u64,
             _ => return Err(fail(Reason::Opcode, at)),
         };
-        Ok(Op { plan: crate::fast::Plan::Single, align, tag, at, arg, result, labels, end: 0, alternate: 0 })
+        Ok(Op {
+            plan: crate::fast::Plan::Single,
+            align,
+            tag,
+            at,
+            arg,
+            result,
+            labels,
+            end: 0,
+            alternate: 0,
+        })
     }
 }
 
 impl<'a> Iterator for Stream<'a> {
     type Item = Result<Op, Error>;
     fn next(&mut self) -> Option<Self::Item> {
-        if self.failed || self.input.left() == 0 { return None; }
+        if self.failed || self.input.left() == 0 {
+            return None;
+        }
         let item = self.decode();
         self.failed = item.is_err();
         Some(item)
@@ -77,7 +91,10 @@ impl<'a> Iterator for Stream<'a> {
 }
 
 fn instructions<'a>(code: &'a [u8], start: usize) -> impl Iterator<Item = Result<Op, Error>> + 'a {
-    Stream { input: Reader::new(code, start), failed: false }
+    Stream {
+        input: Reader::new(code, start),
+        failed: false,
+    }
 }
 
 pub fn compile(m: &Module) -> Result<Vec<Vec<Op>>, Error> {
@@ -88,33 +105,41 @@ pub fn compile(m: &Module) -> Result<Vec<Vec<Op>>, Error> {
         let mut finished = false;
         for item in instructions(b.code, b.start) {
             let op = item?;
-            if ops.len() == 4096 { return Err(fail(Reason::Limit, op.at)); }
-            if finished { return Err(fail(Reason::Trailing, op.at)); }
+            if ops.len() == 4096 {
+                return Err(fail(Reason::Limit, op.at));
+            }
+            if finished {
+                return Err(fail(Reason::Trailing, op.at));
+            }
             let pc = ops.len();
             match op.tag {
                 2..=4 => {
-                    if open.len() == 128 { return Err(fail(Reason::Limit, op.at)); }
+                    if open.len() == 128 {
+                        return Err(fail(Reason::Limit, op.at));
+                    }
                     open.push(pc);
                 }
                 5 => {
-                    if open.is_empty() { return Err(fail(Reason::Else, op.at)); }
+                    if open.is_empty() {
+                        return Err(fail(Reason::Else, op.at));
+                    }
                     let start = open[open.len() - 1];
                     if ops[start].tag != 4 || ops[start].alternate != 0 {
                         return Err(fail(Reason::Else, op.at));
                     }
                     ops[start].alternate = pc;
                 }
-                11 => {
-                    match open.pop() {
-                        Some(start) => ops[start].end = pc,
-                        None => finished = true,
-                    }
-                }
+                11 => match open.pop() {
+                    Some(start) => ops[start].end = pc,
+                    None => finished = true,
+                },
                 _ => {}
             }
             ops.push(op);
         }
-        if !finished { return Err(fail(Reason::End, b.start + b.code.len())); }
+        if !finished {
+            return Err(fail(Reason::End, b.start + b.code.len()));
+        }
         result.push(ops);
     }
     Ok(result)

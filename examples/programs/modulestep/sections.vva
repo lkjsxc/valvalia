@@ -1,4 +1,4 @@
-use crate::reader::{Reader, Error, Reason, fail};
+use crate::reader::{fail, Error, Reader, Reason};
 
 pub struct Section<'a> {
     pub id: u8,
@@ -42,7 +42,12 @@ pub fn describe(bytes: &[u8]) -> Result<String, Error> {
     let sections = split(bytes)?;
     let mut line = String::from("sections");
     for section in &sections {
-        line.push_str(&format!(" {}@{}+{}", section.id, section.start, section.data.len()));
+        line.push_str(&format!(
+            " {}@{}+{}",
+            section.id,
+            section.start,
+            section.data.len()
+        ));
     }
     Ok(line)
 }

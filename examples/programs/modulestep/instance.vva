@@ -1,7 +1,7 @@
-use crate::module::{Module, Ty, ty};
-use crate::reader::{Reader, Error, Reason, fail};
 use crate::linear::Linear;
 use crate::memory::offset;
+use crate::module::{ty, Module, Ty};
+use crate::reader::{fail, Error, Reader, Reason};
 
 pub struct Global {
     pub kind: Ty,
@@ -12,26 +12,38 @@ pub struct Global {
 pub fn global(r: &mut Reader) -> Result<Global, Error> {
     let kind = ty(r)?;
     let flags = r.byte()?;
-    if flags > 1 { return Err(fail(Reason::Kind, r.at() - 1)); }
+    if flags > 1 {
+        return Err(fail(Reason::Kind, r.at() - 1));
+    }
     let at = r.at();
     let op = r.byte()?;
     let initial = match op {
         65 => {
-            if kind != Ty::I32 { return Err(fail(Reason::Type, at)); }
+            if kind != Ty::I32 {
+                return Err(fail(Reason::Type, at));
+            }
             r.leb(32, true)? as u32 as u64
         }
         66 => {
-            if kind != Ty::I64 { return Err(fail(Reason::Type, at)); }
+            if kind != Ty::I64 {
+                return Err(fail(Reason::Type, at));
+            }
             r.leb(64, true)?
         }
         67 | 68 => {
-            if crate::floats::output(op) != kind { return Err(fail(Reason::Type, at)); }
+            if crate::floats::output(op) != kind {
+                return Err(fail(Reason::Type, at));
+            }
             crate::floats::literal(r, op)?
         }
         _ => return Err(fail(Reason::Opcode, at)),
     };
     r.expect(11)?;
-    Ok(Global { kind, mutable: flags == 1, initial })
+    Ok(Global {
+        kind,
+        mutable: flags == 1,
+        initial,
+    })
 }
 
 pub struct Element {
@@ -46,8 +58,14 @@ pub fn element(r: &mut Reader, functions: usize) -> Result<Element, Error> {
     let offset = offset(r)?;
     let count = r.bounded(256)?;
     let mut entries = Vec::new();
-    for _ in 0..count { entries.push(r.index(functions)?); }
-    Ok(Element { at, offset, entries })
+    for _ in 0..count {
+        entries.push(r.index(functions)?);
+    }
+    Ok(Element {
+        at,
+        offset,
+        entries,
+    })
 }
 
 // No references into the module or program. Instances can be discarded or
@@ -62,10 +80,14 @@ pub struct Instance {
 impl Instance {
     pub fn new(m: &Module) -> Result<Self, Error> {
         let mut globals = Vec::new();
-        for g in &m.globals { globals.push(g.initial); }
+        for g in &m.globals {
+            globals.push(g.initial);
+        }
         let mut table = Vec::new();
         if let Some(spec) = &m.table {
-            for _ in 0..spec.min { table.push(None); }
+            for _ in 0..spec.min {
+                table.push(None);
+            }
         }
         for segment in &m.elements {
             if segment.offset + segment.entries.len() > table.len() {
@@ -76,11 +98,24 @@ impl Instance {
             }
         }
         let memory = Linear::new(m)?;
-        Ok(Instance { globals, table, memory, fuel: 100000 })
+        Ok(Instance {
+            globals,
+            table,
+            memory,
+            fuel: 100000,
+        })
     }
 
-    pub fn lookup(&self, m: &Module, slot: usize, expected: usize, at: usize) -> Result<usize, Error> {
-        if slot >= self.table.len() { return Err(fail(Reason::Table, at)); }
+    pub fn lookup(
+        &self,
+        m: &Module,
+        slot: usize,
+        expected: usize,
+        at: usize,
+    ) -> Result<usize, Error> {
+        if slot >= self.table.len() {
+            return Err(fail(Reason::Table, at));
+        }
         let f = match self.table[slot] {
             Some(index) => index,
             None => return Err(fail(Reason::Uninitialized, at)),

@@ -57,7 +57,11 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8], base: usize) -> Self {
-        Self { bytes, base, pos: 0 }
+        Self {
+            bytes,
+            base,
+            pos: 0,
+        }
     }
 
     pub fn at(&self) -> usize {
@@ -99,7 +103,11 @@ impl<'a> Reader<'a> {
                     return Err(fail(Reason::Overlong, at));
                 }
                 // All unused bits must repeat the final sign bit (zero for uN).
-                let limit = if signed { 1u8 << (left - 1) } else { 1u8 << left };
+                let limit = if signed {
+                    1u8 << (left - 1)
+                } else {
+                    1u8 << left
+                };
                 if digit >= limit && (!signed || digit < 128 - limit) {
                     return Err(fail(Reason::Overflow, at));
                 }
@@ -124,25 +132,33 @@ impl<'a> Reader<'a> {
     pub fn bounded(&mut self, max: usize) -> Result<usize, Error> {
         let at = self.at();
         let n = self.size()?;
-        if n > max { return Err(fail(Reason::Limit, at)); }
+        if n > max {
+            return Err(fail(Reason::Limit, at));
+        }
         Ok(n)
     }
 
     pub fn index(&mut self, len: usize) -> Result<usize, Error> {
         let at = self.at();
         let n = self.size()?;
-        if n >= len { return Err(fail(Reason::Index, at)); }
+        if n >= len {
+            return Err(fail(Reason::Index, at));
+        }
         Ok(n)
     }
 
     pub fn expect(&mut self, byte: u8) -> Result<(), Error> {
         let at = self.at();
-        if self.byte()? != byte { return Err(fail(Reason::Kind, at)); }
+        if self.byte()? != byte {
+            return Err(fail(Reason::Kind, at));
+        }
         Ok(())
     }
 
     pub fn done(&self) -> Result<(), Error> {
-        if self.left() != 0 { return Err(fail(Reason::Trailing, self.at())); }
+        if self.left() != 0 {
+            return Err(fail(Reason::Trailing, self.at()));
+        }
         Ok(())
     }
 }

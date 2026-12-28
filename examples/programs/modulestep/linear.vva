@@ -1,18 +1,22 @@
-use crate::memory::{Memory, Bounds};
+use crate::memory::{Bounds, Memory};
 use crate::module::Module;
 use crate::reader::Error;
 
 const PAGE: usize = 65536;
 
 pub struct Linear {
-    pub bytes: Vec<u8>,
+    bytes: Vec<u8>,
     max: usize,
     pages: usize,
 }
 
 impl Linear {
     pub fn new(m: &Module) -> Result<Self, Error> {
-        let mut memory = Linear { bytes: Vec::new(), max: 0, pages: 0 };
+        let mut memory = Linear {
+            bytes: Vec::new(),
+            max: 0,
+            pages: 0,
+        };
         if let Some(spec) = &m.memory {
             memory.max = spec.max;
             memory.grow(spec.min);
@@ -34,7 +38,9 @@ impl Linear {
     // An unmaterialized suffix reads as zero. Expose a contiguous borrowed
     // view only after populating the requested range.
     fn materialize(&mut self, end: usize) {
-        if end > self.bytes.len() { self.bytes.resize(end, 0); }
+        if end > self.bytes.len() {
+            self.bytes.resize(end, 0);
+        }
     }
 
     pub fn view(&mut self, address: u64, n: usize, at: usize) -> Result<&[u8], Bounds> {
@@ -45,7 +51,9 @@ impl Linear {
 
     pub fn grow(&mut self, count: usize) -> u64 {
         let old = self.pages();
-        if count > self.max - old { return u32::MAX as u64; }
+        if count > self.max - old {
+            return u32::MAX as u64;
+        }
         self.pages += count;
         old as u64
     }
@@ -66,7 +74,9 @@ impl Memory<u64> for Linear {
         let start = self.check(address, width, at)?;
         let mut bits = 0u64;
         for i in 0..width {
-            if start + i >= self.bytes.len() { break; }
+            if start + i >= self.bytes.len() {
+                break;
+            }
             bits |= (self.bytes[start + i] as u64) << (i * 8);
         }
         Ok(bits)

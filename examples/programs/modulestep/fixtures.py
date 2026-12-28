@@ -32,7 +32,6 @@ def cases(stage):
                               HEADER + b'\0\0' * 65, HEADER + b'\x01' + b'\xff' * 5]):
         yield f'section-error/{i}', 4, data, None
 
-
     if stage < 3:
         return
     for i, data in enumerate(tables()):
@@ -79,6 +78,12 @@ def cases(stage):
 
     for i, data in enumerate(fused_cases()):
         yield f"fused/{i}", 6, data, None
+
+    if stage < 13:
+        return
+    for i, data in enumerate(sessions()):
+        yield f"session/{i}", 8, data, None
+
 
 HEADER = b'\0asm\1\0\0\0'
 
@@ -344,3 +349,40 @@ def fused_cases():
                      + hx('3a 00 00 41 01'), locals_='i', extra=memory())
     yield simple(hx('20 00 41 03 6a 22 00 20 00 41 01 6b 6c'), locals_='i')
     yield simple(hx('20 00 41 03 3a 00 00 20 00 2d 00 00'), locals_='i', extra=memory())
+
+
+def paired(iterations):
+    # Each entry reads the initial global and memory, then changes both.
+    # Sharing either mutable instance would change the second answer.
+    def worker(step):
+        ops = const(iterations) + hx('21 00 03 40 20 00 41 01 6b 22 00 0d 00 0b')
+        ops += hx('23 00 41 00 2d 00 00 6a') + const(step) + hx('6a 24 00')
+        ops += hx('41 00 23 00 3a 00 00 41 00 2d 00 00 0b')
+        return code(ops, 'i')
+    return wasm([worker(3), worker(11)], extra=[global_section(), *memory(segments=[(0, b'\x05')])],
+                exports=[(b'left', 0), (b'right', 1)])
+
+
+def series(data, *requests):
+    def arg(ty, bits):
+        return types(ty) + bits.to_bytes(4 if ty in 'if' else 8, 'little')
+    return blob(data) + vec([blob(name) + vec([arg(*a) for a in args]) for name, args in requests])
+
+
+def sessions():
+    data = paired(3)
+    for a, b in [(b'left', b'right'), (b'right', b'left')]:
+        yield series(data, (a, []), (b, []))
+    yield series(data, (b'unknown', []))
+    yield series(data, (b'left', [('i', 1)]))
+    store = wasm([code(hx('20 00 24 00 0b')), code(hx('23 00 0b'))],
+                 [sig('i', ''), sig()], [0, 1], extra=[global_section()],
+                 exports=[(b'set', 0), (b'get', 1)])
+    yield series(store, (b'get', []), (b'set', [('i', 99)]), (b'get', []))
+    yield series(store, (b'set', [('f', 99)]))
+    for ty in 'ilfd':
+        identity = wasm([code(hx('20 00 0b'))], [sig(ty, ty)])
+        yield series(identity, (b'run', [(ty, 0xdeadbeef)]))
+    imported = wasm([], [sig('ii')], [], [(b'env', b'sum', 0)],
+                    memory(segments=[(0, b'abc')]), [(b'check', 0)])
+    yield series(imported, (b'check', [('i', 1), ('i', 2)]))

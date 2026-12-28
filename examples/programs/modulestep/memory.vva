@@ -1,6 +1,6 @@
-use crate::reader::{Error, Reason, Reader, fail};
-use crate::module::Ty;
 use crate::instructions::Op;
+use crate::module::Ty;
+use crate::reader::{fail, Error, Reader, Reason};
 
 pub struct Bounds {
     pub at: usize,
@@ -28,10 +28,18 @@ pub struct Limits {
 pub fn limits(r: &mut Reader, ceiling: usize) -> Result<Limits, Error> {
     let at = r.at();
     let flags = r.byte()?;
-    if flags > 1 { return Err(fail(Reason::Limits, at)); }
+    if flags > 1 {
+        return Err(fail(Reason::Limits, at));
+    }
     let min = r.bounded(ceiling)?;
-    let max = if flags == 1 { r.bounded(ceiling)? } else { ceiling };
-    if min > max { return Err(fail(Reason::Limits, at)); }
+    let max = if flags == 1 {
+        r.bounded(ceiling)?
+    } else {
+        ceiling
+    };
+    if min > max {
+        return Err(fail(Reason::Limits, at));
+    }
     Ok(Limits { min, max })
 }
 
@@ -89,7 +97,12 @@ pub fn load<M: Memory<u64, Fault = Bounds>>(mem: &M, op: &Op, base: u64) -> Resu
     Ok(value)
 }
 
-pub fn store<M: Memory<u64, Fault = Bounds>>(mem: &mut M, op: &Op, base: u64, bits: u64) -> Result<(), Error> {
+pub fn store<M: Memory<u64, Fault = Bounds>>(
+    mem: &mut M,
+    op: &Op,
+    base: u64,
+    bits: u64,
+) -> Result<(), Error> {
     let width = 1usize << exponent(op.tag);
     mem.write(base + op.arg, width, bits, op.at)?;
     Ok(())

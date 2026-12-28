@@ -1,4 +1,4 @@
-use crate::reader::{Error, Reason, fail};
+use crate::reader::{fail, Error, Reason};
 
 pub fn unary(tag: u8) -> bool {
     match tag {
@@ -63,7 +63,13 @@ fn narrow(tag: u8, x: u32, y: u32, at: usize) -> Result<u32, Error> {
             (a / b) as u32
         }
         110 => x / y,
-        111 => if b == -1 { 0 } else { (a % b) as u32 },
+        111 => {
+            if b == -1 {
+                0
+            } else {
+                (a % b) as u32
+            }
+        }
         112 => x % y,
         113 => x & y,
         114 => x | y,
@@ -95,7 +101,13 @@ fn wide(tag: u8, x: u64, y: u64, at: usize) -> Result<u64, Error> {
             (a / b) as u64
         }
         128 => x / y,
-        129 => if b == -1 { 0 } else { (a % b) as u64 },
+        129 => {
+            if b == -1 {
+                0
+            } else {
+                (a % b) as u64
+            }
+        }
         130 => x % y,
         131 => x & y,
         132 => x | y,

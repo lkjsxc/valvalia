@@ -1,6 +1,6 @@
-use crate::instance::{Global, Element, global, element};
-use crate::memory::{Limits, Data, limits, segment};
-use crate::reader::{Reader, Error, Reason, fail};
+use crate::instance::{element, global, Element, Global};
+use crate::memory::{limits, segment, Data, Limits};
+use crate::reader::{fail, Error, Reader, Reason};
 use crate::sections::split;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub struct Module<'a> {
     pub bodies: Vec<Body<'a>>,
 }
 
-fn name(r: &mut Reader) -> Result<String, Error> {
+pub fn name(r: &mut Reader) -> Result<String, Error> {
     let n = r.bounded(64)?;
     let mut text = String::new();
     for _ in 0..n {
@@ -103,7 +103,11 @@ fn body<'a>(r: &mut Reader<'a>) -> Result<Body<'a>, Error> {
     let start = inner.at();
     let left = inner.left();
     let code = inner.take(left)?;
-    Ok(Body { locals, start, code })
+    Ok(Body {
+        locals,
+        start,
+        code,
+    })
 }
 
 pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
@@ -121,7 +125,9 @@ pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
     };
     let sections = split(bytes)?;
     for s in &sections {
-        if s.id == 0 { continue; }
+        if s.id == 0 {
+            continue;
+        }
         let mut r = Reader::new(s.data, s.start);
         let count = r.bounded(128)?;
         match s.id {
@@ -137,7 +143,11 @@ pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
                     let item = name(&mut r)?;
                     r.expect(0)?;
                     m.functions.push(r.index(m.types.len())?);
-                    m.imports.push(Import { at, namespace, name: item });
+                    m.imports.push(Import {
+                        at,
+                        namespace,
+                        name: item,
+                    });
                 }
             }
             3 => {
@@ -146,27 +156,39 @@ pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
                 }
             }
             4 => {
-                if count > 1 { return Err(fail(Reason::Table, s.start)); }
+                if count > 1 {
+                    return Err(fail(Reason::Table, s.start));
+                }
                 if count == 1 {
                     r.expect(112)?;
                     m.table = Some(limits(&mut r, 256)?);
                 }
             }
             6 => {
-                for _ in 0..count { m.globals.push(global(&mut r)?); }
+                for _ in 0..count {
+                    m.globals.push(global(&mut r)?);
+                }
             }
             9 => {
-                if count > 0 && m.table.is_none() { return Err(fail(Reason::Table, s.start)); }
+                if count > 0 && m.table.is_none() {
+                    return Err(fail(Reason::Table, s.start));
+                }
                 for _ in 0..count {
                     m.elements.push(element(&mut r, m.functions.len())?);
                 }
             }
             5 => {
-                if count > 1 { return Err(fail(Reason::Memory, s.start)); }
-                if count == 1 { m.memory = Some(limits(&mut r, 4)?); }
+                if count > 1 {
+                    return Err(fail(Reason::Memory, s.start));
+                }
+                if count == 1 {
+                    m.memory = Some(limits(&mut r, 4)?);
+                }
             }
             11 => {
-                if count > 0 && m.memory.is_none() { return Err(fail(Reason::Memory, s.start)); }
+                if count > 0 && m.memory.is_none() {
+                    return Err(fail(Reason::Memory, s.start));
+                }
                 for _ in 0..count {
                     m.data.push(segment(&mut r)?);
                 }
@@ -182,7 +204,10 @@ pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
                     }
                     r.expect(0)?;
                     let function = r.index(m.functions.len())?;
-                    m.exports.push(Export { name: item, function });
+                    m.exports.push(Export {
+                        name: item,
+                        function,
+                    });
                 }
             }
             10 => {

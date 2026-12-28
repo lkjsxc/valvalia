@@ -1,17 +1,18 @@
+mod execute;
 mod fast;
-mod host;
 mod floats;
+mod host;
 mod instance;
-mod memory;
-mod linear;
-mod validate;
 mod instructions;
 mod integer;
-mod execute;
+mod linear;
+mod memory;
 mod module;
-mod sections;
 mod reader;
-use reader::{Reader, Error, Reason, fail};
+mod sections;
+mod session;
+mod validate;
+use reader::{fail, Error, Reader, Reason};
 
 fn request(tag: u8, bytes: &[u8]) -> Result<String, Error> {
     let mut r = Reader::new(bytes, 0);
@@ -25,9 +26,18 @@ fn request(tag: u8, bytes: &[u8]) -> Result<String, Error> {
         }
         return Ok(format!("{value} {at}"));
     }
-    if tag == 4 { return sections::describe(bytes); }
-    if tag == 5 { return module::describe(bytes); }
-    if tag == 6 || tag == 7 { return execute::run(bytes, tag == 7); }
+    if tag == 4 {
+        return sections::describe(bytes);
+    }
+    if tag == 5 {
+        return module::describe(bytes);
+    }
+    if tag == 6 || tag == 7 {
+        return session::run(bytes, tag == 7);
+    }
+    if tag == 8 {
+        return session::series(bytes);
+    }
     Err(fail(Reason::Request, 0))
 }
 

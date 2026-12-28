@@ -1,16 +1,17 @@
+mod execute;
 mod fast;
-mod host;
 mod floats;
+mod host;
 mod instance;
-mod memory;
-mod linear;
-mod validate;
 mod instructions;
 mod integer;
-mod execute;
+mod linear;
+mod memory;
 mod module;
-mod sections;
 mod reader;
+mod sections;
+mod session;
+mod validate;
 use reader::Reader;
 
 // Use a separate entry so normal execution never needs the clock grant.
@@ -21,7 +22,7 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
         let n = r.size().unwrap();
         let source = r.take(n).unwrap();
         let start = clock.nanoseconds().unwrap();
-        let line = execute::run(source, false).unwrap();
+        let line = session::run(source, false).unwrap();
         let elapsed = clock.nanoseconds().unwrap() - start;
         out.write(format!("{elapsed} {line}\n").as_bytes());
     }

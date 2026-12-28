@@ -1,9 +1,9 @@
 // Control heights fence off the enclosing stack. Void on the operand stack
 // means an unknown value produced in unreachable code, never a real value.
-use crate::module::{Module, Ty};
 use crate::instructions::Op;
-use crate::reader::{Error, Reason, fail};
 use crate::integer;
+use crate::module::{Module, Ty};
+use crate::reader::{fail, Error, Reason};
 
 struct Control {
     tag: u8,
@@ -29,17 +29,23 @@ impl State {
     }
 
     fn push(&mut self, t: Ty) {
-        if t != Ty::Void { self.stack.push(t); }
+        if t != Ty::Void {
+            self.stack.push(t);
+        }
     }
 
     fn take(&mut self, wanted: Ty) -> Result<Ty, Error> {
         let top = &self.frames[self.frames.len() - 1];
         if self.stack.len() == top.height {
-            if top.dead { return Ok(wanted); }
+            if top.dead {
+                return Ok(wanted);
+            }
             return Err(fail(Reason::Stack, self.at));
         }
         let t = self.stack.pop().unwrap();
-        if t == Ty::Void { return Ok(wanted); }
+        if t == Ty::Void {
+            return Ok(wanted);
+        }
         if wanted != Ty::Void && wanted != t {
             return Err(fail(Reason::Type, self.at));
         }
@@ -47,7 +53,9 @@ impl State {
     }
 
     fn consume(&mut self, t: Ty) -> Result<(), Error> {
-        if t != Ty::Void { self.take(t)?; }
+        if t != Ty::Void {
+            self.take(t)?;
+        }
         Ok(())
     }
 
@@ -72,12 +80,18 @@ impl State {
             return Err(fail(Reason::Label, self.at));
         }
         let label = &self.frames[self.frames.len() - depth - 1];
-        if label.tag == 3 { return Ok(Ty::Void); }
+        if label.tag == 3 {
+            return Ok(Ty::Void);
+        }
         Ok(label.result)
     }
 
     fn branch(&mut self, op: &Op) -> Result<(), Error> {
-        let depth = if op.tag == 15 { self.frames.len() - 1 } else { op.arg as usize };
+        let depth = if op.tag == 15 {
+            self.frames.len() - 1
+        } else {
+            op.arg as usize
+        };
         let result = self.target(depth)?;
         if op.tag == 13 || op.tag == 14 {
             self.take(Ty::I32)?;
@@ -106,7 +120,9 @@ impl State {
             _ => Ty::I64,
         };
         self.take(input)?;
-        if !integer::unary(tag) { self.take(input)?; }
+        if !integer::unary(tag) {
+            self.take(input)?;
+        }
         self.push(output);
         Ok(())
     }
@@ -118,7 +134,9 @@ impl State {
             0 => self.unreachable(),
             1 => {}
             2..=4 => {
-                if op.tag == 4 { self.take(Ty::I32)?; }
+                if op.tag == 4 {
+                    self.take(Ty::I32)?;
+                }
                 self.enter(op.tag, op.result);
             }
             5 => {
@@ -135,11 +153,17 @@ impl State {
             12..=15 => self.branch(op)?,
             16 | 17 => {
                 let type_index = if op.tag == 16 {
-                    if index >= m.functions.len() { return Err(fail(Reason::Index, op.at)); }
+                    if index >= m.functions.len() {
+                        return Err(fail(Reason::Index, op.at));
+                    }
                     m.functions[index]
                 } else {
-                    if m.table.is_none() { return Err(fail(Reason::Table, op.at)); }
-                    if index >= m.types.len() { return Err(fail(Reason::Index, op.at)); }
+                    if m.table.is_none() {
+                        return Err(fail(Reason::Table, op.at));
+                    }
+                    if index >= m.types.len() {
+                        return Err(fail(Reason::Index, op.at));
+                    }
                     self.take(Ty::I32)?;
                     index
                 };
@@ -150,16 +174,22 @@ impl State {
                 self.push(signature.result);
             }
             35 | 36 => {
-                if index >= m.globals.len() { return Err(fail(Reason::Index, op.at)); }
+                if index >= m.globals.len() {
+                    return Err(fail(Reason::Index, op.at));
+                }
                 let g = &m.globals[index];
                 if op.tag == 35 {
                     self.push(g.kind);
                 } else {
-                    if !g.mutable { return Err(fail(Reason::Immutable, op.at)); }
+                    if !g.mutable {
+                        return Err(fail(Reason::Immutable, op.at));
+                    }
                     self.take(g.kind)?;
                 }
             }
-            26 => { self.take(Ty::Void)?; }
+            26 => {
+                self.take(Ty::Void)?;
+            }
             27 => {
                 self.take(Ty::I32)?;
                 let right = self.take(Ty::Void)?;
@@ -167,20 +197,36 @@ impl State {
                 self.stack.push(left);
             }
             32..=34 => {
-                if index >= locals.len() { return Err(fail(Reason::Index, op.at)); }
-                if op.tag != 32 { self.take(locals[index])?; }
-                if op.tag != 33 { self.push(locals[index]); }
+                if index >= locals.len() {
+                    return Err(fail(Reason::Index, op.at));
+                }
+                if op.tag != 32 {
+                    self.take(locals[index])?;
+                }
+                if op.tag != 33 {
+                    self.push(locals[index]);
+                }
             }
             40..=64 => {
-                if m.memory.is_none() { return Err(fail(Reason::Memory, op.at)); }
+                if m.memory.is_none() {
+                    return Err(fail(Reason::Memory, op.at));
+                }
                 if op.align > crate::memory::exponent(op.tag) as usize {
                     return Err(fail(Reason::Alignment, op.at));
                 }
                 let kind = crate::memory::kind(op.tag);
-                if op.tag >= 54 && op.tag <= 62 { self.take(kind)?; }
-                if op.tag != 63 { self.take(Ty::I32)?; }
-                if op.tag < 54 { self.push(kind); }
-                if op.tag >= 63 { self.push(Ty::I32); }
+                if op.tag >= 54 && op.tag <= 62 {
+                    self.take(kind)?;
+                }
+                if op.tag != 63 {
+                    self.take(Ty::I32)?;
+                }
+                if op.tag < 54 {
+                    self.push(kind);
+                }
+                if op.tag >= 63 {
+                    self.push(Ty::I32);
+                }
             }
             65 => self.push(Ty::I32),
             66 => self.push(Ty::I64),
@@ -188,7 +234,9 @@ impl State {
             91..=102 | 139..=166 | 168..=171 | 174..=191 => {
                 let input = crate::floats::input(op.tag);
                 self.take(input)?;
-                if crate::floats::binary(op.tag) { self.take(input)?; }
+                if crate::floats::binary(op.tag) {
+                    self.take(input)?;
+                }
                 self.push(crate::floats::output(op.tag));
             }
             _ => self.number(op.tag)?,
@@ -201,9 +249,17 @@ pub fn check(m: &Module, program: &[Vec<Op>]) -> Result<(), Error> {
     for i in 0..program.len() {
         let signature = &m.types[m.functions[i + m.imports.len()]];
         let mut locals = Vec::new();
-        for t in &signature.args { locals.push(*t); }
-        for t in &m.bodies[i].locals { locals.push(*t); }
-        let mut state = State { stack: Vec::new(), frames: Vec::new(), at: 0 };
+        for t in &signature.args {
+            locals.push(*t);
+        }
+        for t in &m.bodies[i].locals {
+            locals.push(*t);
+        }
+        let mut state = State {
+            stack: Vec::new(),
+            frames: Vec::new(),
+            at: 0,
+        };
         state.enter(0, signature.result);
         for op in &program[i] {
             state.step(op, &locals, m)?;
