@@ -1,0 +1,7 @@
+fn entry<'a>(table: &'a [u8]) -> &'a u8 {
+    let local = [table[0], 0];
+    &table[0]
+}
+fn main() {
+    let _value = *entry(&[7u8]);
+}

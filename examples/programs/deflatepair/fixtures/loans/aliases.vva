@@ -1,0 +1,6 @@
+fn main() {
+    let mut window = [1u8, 2];
+    let first = &mut window[0];
+    let second = &mut window[0];
+    *second = *first;
+}

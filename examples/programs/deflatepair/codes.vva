@@ -1,0 +1,123 @@
+//! Canonical codes are numbered in MSB order. Only the encoder reverses
+//! the significant bits, because Writer emits bit zero first.
+use crate::bits::{Reader, Writer};
+use crate::error::{fail, Error};
+
+pub struct Book {
+    pub lengths: Vec<u8>,
+    pub wire: Vec<usize>,
+    // Each width has a contiguous run starting at first[width].
+    first: [usize; 16],
+    count: [usize; 16],
+    start: [usize; 16],
+    symbols: Vec<usize>,
+    max: usize,
+}
+
+pub fn reverse(code: usize, n: usize) -> usize {
+    (code as u16)
+        .reverse_bits()
+        .checked_shr((16 - n) as u32)
+        .unwrap_or(0) as usize
+}
+
+pub fn build(lengths: &[u8], max_bits: usize, single: bool) -> Result<Book, Error> {
+    let mut count = [0usize; 16];
+    let mut max = 0;
+    for i in 0..lengths.len() {
+        let n = lengths[i] as usize;
+        if n > max_bits {
+            return Err(fail("width", i));
+        }
+        if n > 0 {
+            count[n] += 1;
+            max = max.max(n);
+        }
+    }
+    let mut first = [0usize; 16];
+    let mut start = [0usize; 16];
+    let mut next = 0;
+    let mut used = 0;
+    for n in 1..max + 1 {
+        next *= 2;
+        first[n] = next;
+        start[n] = used;
+        used += count[n];
+        next += count[n];
+        if next > 1usize << n {
+            return Err(fail("oversubscribed", n));
+        }
+    }
+    if next != 1usize << max && !(single && max == 1 && used == 1) {
+        return Err(fail("incomplete", max));
+    }
+
+    let mut cursor = [0usize; 16];
+    let mut symbols = vec![0usize; used];
+    let mut wire = vec![0usize; lengths.len()];
+    for sym in 0..lengths.len() {
+        let n = lengths[sym] as usize;
+        if n != 0 {
+            let rank = cursor[n];
+            wire[sym] = reverse(first[n] + rank, n);
+            symbols[start[n] + rank] = sym;
+            cursor[n] += 1;
+        }
+    }
+    Ok(Book {
+        lengths: lengths.to_vec(),
+        wire,
+        first,
+        count,
+        start,
+        symbols,
+        max,
+    })
+}
+
+impl Book {
+    pub fn write(&self, w: &mut Writer, sym: usize) {
+        w.put(self.wire[sym], self.lengths[sym] as usize);
+    }
+
+    pub fn symbol(&self, r: &mut Reader) -> Result<usize, Error> {
+        let mut value = 0;
+        for n in 1..self.max + 1 {
+            value = 2 * value + r.take(1)?;
+            let first = self.first[n];
+            if value >= first && value - first < self.count[n] {
+                return Ok(self.symbols[self.start[n] + value - first]);
+            }
+        }
+        Err(fail("code", r.pos))
+    }
+}
+
+pub fn exercise(lengths: &[u8], symbols: &[u8]) -> Result<String, Error> {
+    if lengths.len() > 256 {
+        return Err(fail("alphabet", 256));
+    }
+    let book = build(lengths, 15, true)?;
+    let mut w = crate::bits::start();
+    for &byte in symbols {
+        let sym = byte as usize;
+        if sym >= lengths.len() || lengths[sym] == 0 {
+            return Err(fail("symbol", sym));
+        }
+        book.write(&mut w, sym);
+    }
+    let mut r = Reader {
+        data: &w.data,
+        pos: 0,
+    };
+    let mut decoded = Vec::new();
+    for _ in 0..symbols.len() {
+        decoded.push(book.symbol(&mut r)? as u8);
+    }
+    Ok(format!(
+        "{} {} {}",
+        crate::hex(&w.data),
+        r.pos,
+        crate::hex(&decoded)
+    ))
+}

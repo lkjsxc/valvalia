@@ -1,0 +1,67 @@
+mod text;
+use text::hex;
+mod adler;
+mod bits;
+mod block;
+mod classes;
+mod codes;
+mod cost;
+mod dynamic;
+mod encode;
+mod error;
+mod fragments;
+mod frame;
+mod history;
+mod inflate;
+mod lz;
+mod runs;
+mod stored;
+mod weights;
+mod zlib;
+
+use error::{fail, Error};
+
+// The timing entry takes a single binary payload. Neither input nor
+// publication of the full result is inside the measured intervals.
+fn sample(input: &mut Stdin, clock: &mut Clock) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut buf) else {
+            return Err(fail("read", bytes.len()));
+        };
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > encode::MAX {
+            return Err(fail("limit", encode::MAX));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    let start = clock.nanoseconds().unwrap();
+    let member = zlib::compress(&bytes, "auto")?;
+    let middle = clock.nanoseconds().unwrap();
+    let plain = zlib::decompress(&member, bytes.len(), 4096)?;
+    let end = clock.nanoseconds().unwrap();
+    let mut result = Vec::new();
+    result.extend_from_slice(
+        format!(
+            "{} {} {} {}\n",
+            middle - start,
+            end - middle,
+            member.len(),
+            plain.len()
+        )
+        .as_bytes(),
+    );
+    result.extend_from_slice(&member);
+    result.extend_from_slice(&plain);
+    Ok(result)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    match sample(&mut input, &mut clock) {
+        Ok(data) => out.write(&data),
+        Err(e) => out.write(format!("err {} {}\n", e.name, e.at).as_bytes()),
+    }
+}

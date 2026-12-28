@@ -1,0 +1,94 @@
+//! Dynamic headers describe two alphabets with a third, shorter alphabet.
+use crate::bits::{Reader, Writer};
+use crate::block::{self, Books};
+use crate::codes::{build, Book};
+use crate::error::{fail, Error};
+use crate::lz::Token;
+use crate::runs::{self, Run, ORDER};
+use crate::weights;
+
+pub struct Plan {
+    pub books: Books,
+    pub lengths: Vec<u8>,
+    pub runs: Vec<Run>,
+    pub header: Book,
+    pub count: usize,
+}
+
+fn alphabet(runs: &[Run]) -> Result<Book, Error> {
+    let mut freq = [0usize; 19];
+    for run in runs {
+        freq[run.sym] += 1;
+    }
+    // The code-length alphabet must be complete even for a single run type.
+    if freq.iter().filter(|x| **x > 0).count() == 1 {
+        let extra = if freq[0] == 0 { 0 } else { 16 };
+        freq[extra] = 1;
+    }
+    let lens = weights::limited(&mut freq, 7);
+    build(&lens, 7, false)
+}
+
+pub fn plan(tokens: &[Token]) -> Result<Plan, Error> {
+    let books = weights::payload(tokens)?;
+    let mut lengths = books.lit.lengths.clone();
+    if let Some(dist) = &books.dist {
+        lengths.extend_from_slice(&dist.lengths);
+    }
+    let runs = runs::encode(&lengths);
+    let header = alphabet(&runs)?;
+    let mut count = 19;
+    while count > 4 && header.lengths[ORDER[count - 1]] == 0 {
+        count -= 1;
+    }
+    Ok(Plan {
+        books,
+        lengths,
+        runs,
+        header,
+        count,
+    })
+}
+
+impl Plan {
+    pub fn write(&self, w: &mut Writer, tokens: &[Token]) {
+        w.put(5, 3);
+        let literals = self.books.lit.lengths.len();
+        w.put(literals - 257, 5);
+        w.put(self.lengths.len() - literals - 1, 5);
+        w.put(self.count - 4, 4);
+        for i in 0..self.count {
+            w.put(self.header.lengths[ORDER[i]] as usize, 3);
+        }
+        for run in &self.runs {
+            self.header.write(w, run.sym);
+            w.put(run.extra, run.width);
+        }
+        block::emit(w, &self.books, tokens);
+    }
+}
+
+pub fn read(r: &mut Reader) -> Result<Books, Error> {
+    let literals = r.take(5)? + 257;
+    let distances = r.take(5)? + 1;
+    let count = r.take(4)? + 4;
+    if literals > 286 || distances > 30 {
+        return Err(fail("alphabet", r.pos));
+    }
+    let mut widths = [0u8; 19];
+    for i in 0..count {
+        widths[ORDER[i]] = r.take(3)? as u8;
+    }
+    let book = build(&widths, 7, false)?;
+    let lens = runs::decode(r, &book, literals + distances)?;
+    if lens[256] == 0 {
+        return Err(fail("no-end", r.pos));
+    }
+    let lit = build(&lens[..literals], 15, true)?;
+    let dist = if lens[literals..].iter().all(|x| *x == 0) {
+        None
+    } else {
+        Some(build(&lens[literals..], 15, true)?)
+    };
+    Ok(Books { lit, dist })
+}

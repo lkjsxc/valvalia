@@ -1,0 +1,121 @@
+//! A batch is a sequence of independent members. Prefixes count bytes,
+//! not bits. The outer record is the transaction boundary: a failed
+//! member never leaves a partially published batch.
+use crate::encode::MAX;
+use crate::error::{Error, fail};
+use crate::zlib;
+
+const MAX_MEMBERS: usize = 128;
+const MAX_TOTAL: usize = 300000;
+
+// Sealing the output budget into this callback lets the same collector
+// apply a byte limit to compression or expansion without a worker
+// touching mutable state owned by the other arm.
+struct Collector {
+    accept: Box<dyn Fn(usize, usize) -> bool>,
+    data: Vec<u8>,
+}
+
+fn collector(limit: usize) -> Collector {
+    Collector {
+        accept: Box::new(move |used, n| used <= limit && n <= limit - used),
+        data: Vec::new(),
+    }
+}
+
+impl Collector {
+    fn append(&mut self, bytes: &[u8], index: usize) -> Result<(), Error> {
+        if !(self.accept)(self.data.len(), bytes.len() + 4) {
+            return Err(fail("batch-limit", index));
+        }
+        self.data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        self.data.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+pub struct Request<'a> {
+    mode: &'a str,
+    parts: Vec<&'a [u8]>,
+    limit: usize,
+}
+
+pub fn parse<'a>(data: &'a [u8], mode: &'a str, limit: usize)
+    -> Result<Request<'a>, Error>
+{
+    if limit > MAX_TOTAL { return Err(fail("batch-bound", MAX_TOTAL)); }
+    if mode != "stored" && mode != "fixed" && mode != "dynamic"
+        && mode != "auto" && mode != "decode" {
+        return Err(fail("mode", 0));
+    }
+    let mut parts = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        if parts.len() == MAX_MEMBERS {
+            return Err(fail("members", parts.len()));
+        }
+        if data.len() - at < 4 {
+            return Err(fail("prefix", at));
+        }
+        let len = u32::from_le_bytes([data[at], data[at+1], data[at+2], data[at+3]]) as usize;
+        at += 4;
+        if len > data.len() - at {
+            return Err(fail("member-size", at));
+        }
+        if mode != "decode" && len > MAX {
+            return Err(fail("member-limit", parts.len()));
+        }
+        parts.push(&data[at..at+len]);
+        at += len;
+    }
+    Ok(Request { mode, parts, limit })
+}
+
+fn work(req: &Request, from: usize, to: usize) -> Result<Vec<Vec<u8>>, Error> {
+    let mut replies = Vec::new();
+    let mut used = 0;
+    for i in from..to {
+        if req.limit - used < 4 {
+            return Err(fail("batch-limit", i));
+        }
+        let room = req.limit - used - 4;
+        let data = req.parts[i];
+        let result = if req.mode == "decode" {
+            zlib::decompress(data, MAX.min(room), 4096)
+        } else {
+            zlib::compress(data, req.mode)
+        };
+        let bytes = match result {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                if e.name == "limit" && room < MAX {
+                    return Err(fail("batch-limit", i));
+                }
+                return Err(fail("member", i));
+            }
+        };
+        if bytes.len() > room {
+            return Err(fail("batch-limit", i));
+        }
+        used += bytes.len() + 4;
+        replies.push(bytes);
+    }
+    Ok(replies)
+}
+
+pub fn process(req: &Request, parallel: bool) -> Result<Vec<u8>, Error> {
+    let n = req.parts.len();
+    let mid = (n + 1) / 2;
+    let (left, right) = if parallel && n >= 2 {
+        par { work(req, 0, mid), work(req, mid, n) }
+    } else {
+        (work(req, 0, mid), work(req, mid, n))
+    };
+    let first = left?;
+    let second = right?;
+    let mut output = collector(req.limit);
+    for (i, member) in first.iter().chain(second.iter()).enumerate() {
+        output.append(member, i)?;
+    }
+    Ok(output.data)
+}
