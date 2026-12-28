@@ -2,7 +2,7 @@
 // Recompute the alignment, then read each source span from that alignment.
 // Reconstruct the output by walking its piece table, checking continuity,
 // selection order, marker boundaries and exact output bytes.
-use crate::block::{Block, align};
+use crate::block::{Block, paired, join};
 use crate::hunk::Span;
 use crate::lines::Text;
 use crate::plan::Region;
@@ -163,9 +163,31 @@ fn check(
     Ok(format!("V {} {} {}", blocks.len(), receipt.pieces.len(), receipt.data.len()))
 }
 
+fn check_paths<'a>(
+    raw: &'a [u8],
+    base: &Text,
+    left: &Text,
+    right: &Text,
+    l: &crate::plan::Edits,
+    r: &crate::plan::Edits,
+) -> Result<&'a [u8], crate::replay::Problem> {
+    if !raw.starts_with(b"T ") {
+        return Ok(raw);
+    }
+    let pair = crate::trace::read(raw)?;
+    crate::replay::verify('L', &pair.left, base, left, &l.path)?;
+    crate::replay::verify('R', &pair.right, base, right, &r.path)?;
+    Ok(pair.receipt)
+}
+
 pub fn run(raw: &[u8], base: &Text, left: &Text, right: &Text) -> Result<String, Error> {
-    let blocks = align(base, left, right)?;
-    match check(raw, &blocks, base, left, right) {
+    let (l, r) = paired(base, left, right);
+    let body = match check_paths(raw, base, left, right, &l, &r) {
+        Ok(bytes) => bytes,
+        Err(problem) => return Ok(crate::replay::describe(problem)),
+    };
+    let blocks = join(base, left, right, &l, &r)?;
+    match check(body, &blocks, base, left, right) {
         Ok(s) => Ok(s),
         Err(fault) => Ok(crate::receipt::diagnose(fault)),
     }

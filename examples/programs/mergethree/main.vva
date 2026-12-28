@@ -1,3 +1,8 @@
+mod limits;
+mod header;
+mod stream;
+mod replay;
+mod trace;
 mod receipt;
 mod scanner;
 mod audit;
@@ -54,20 +59,11 @@ fn execute(req: &Request) -> Result<String, Error> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let bytes = input.read_to_end().unwrap();
-    for line in bytes.split(|b| *b == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let result = match request::parse(line) {
-            Ok(req) => execute(&req),
-            Err(e) => Err(e),
-        };
-        match result {
-            Ok(s) => out.write(s.as_bytes()),
-            Err(e) => out.write(request::describe(e).as_bytes()),
-        }
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut source = stream::new();
+    if let Err(failure) = source.serve(&mut input, &mut out) {
+        let message = header::explain(failure);
+        out.write(message.as_bytes());
         out.write(b"\n");
     }
 }

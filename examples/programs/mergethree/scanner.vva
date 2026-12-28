@@ -134,7 +134,7 @@ impl<'a> Reader<'a> {
         self.expect(b'"')?;
         let mut data = Vec::new();
         while !self.accept(b'"') {
-            if data.len() == 4 * 1024 * 1024 {
+            if data.len() == crate::limits::OUTPUT {
                 return Err(Fault::Limit(self.at));
             }
             let pos = self.at;
@@ -158,7 +158,7 @@ impl<'a> Reader<'a> {
                 return Ok(result);
             }
             // Each region advances at least one of the three sources.
-            if result.len() == 3 * 2048 {
+            if result.len() == crate::limits::REGIONS {
                 return Err(Fault::Limit(self.at));
             }
             result.push(self.region()?);
@@ -171,7 +171,7 @@ impl<'a> Reader<'a> {
             self.expect(b' ')?;
             // A marked region emits three sources, four markers and
             // at most four separators. Clean regions emit one piece.
-            if result.len() == 11 * 3 * 2048 {
+            if result.len() == crate::limits::PIECES {
                 return Err(Fault::Limit(self.at));
             }
             result.push(self.piece()?);

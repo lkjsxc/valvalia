@@ -1,4 +1,4 @@
-use crate::block::{Block, align};
+use crate::block::{Block, paired, join};
 use crate::receipt::Piece;
 use crate::hunk::Span;
 use crate::fragment::{Fragment, fragments};
@@ -15,7 +15,7 @@ pub struct Output {
 // A marked result includes every input at most once plus four marker
 // lines and up to four separators per conflict. Bound the decoded output.
 fn append(mut output: Output, fragment: Fragment) -> Result<Output, Error> {
-    if fragment.bytes.len() > 4 * 1024 * 1024 - output.bytes.len() {
+    if fragment.bytes.len() > crate::limits::OUTPUT - output.bytes.len() {
         return Err(Error::Output);
     }
     let lo = output.bytes.len();
@@ -38,7 +38,13 @@ fn apply<'a>(
 }
 
 pub fn run(op: u8, base: &Text, left: &Text, right: &Text) -> Result<String, Error> {
-    let blocks = align(base, left, right)?;
+    let (l, r) = paired(base, left, right);
+    let blocks = join(base, left, right, &l, &r)?;
+    if op == b'T' {
+        let output = apply(&blocks, &Mark)?;
+        let receipt = crate::receipt::write(b'm', &blocks, &output);
+        return Ok(crate::trace::write(&l.path, &r.path, &receipt));
+    }
     let output = match op {
         b'b' => apply(&blocks, &Select { source: 'B' })?,
         b'l' => apply(&blocks, &Select { source: 'L' })?,

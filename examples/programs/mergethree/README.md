@@ -1,17 +1,46 @@
 # Merge Three
 
+Compute two shortest line edit scripts against a common base. Merge disjoint
+edits, report competing replacements and retain a byte map for every result.
 Run from the repository root with VALVALIA_COMPILER pointing at valvalia.
+The program reads stdin and writes stdout. The optional threads grant controls
+parallelism. Both diff workers share the immutable base line table. The join
+always assigns the results to left, then right.
 
 ```sh
 echo 'L 610d0a62' | "$VALVALIA_COMPILER" run examples/programs/mergethree/main.vva --engine interpreter --grant input --grant out
-python3 -B examples/programs/mergethree/check.py native --through 1
+printf '@m 1 1 1\nabc' | "$VALVALIA_COMPILER" run examples/programs/mergethree/main.vva --engine native --grant input --grant out --grant threads=2
 ```
 
-One LF-delimited request per line, fields separated by single spaces. Encode each
+## Input and operations
+
+Send one LF-delimited request per line, with fields separated by single spaces. Encode each
 source as hexadecimal or a dash for empty. L takes one source and returns the
 line count and half-open byte spans with C (CRLF), L (LF) or U (unterminated),
 then the exact bytes in hex. Each source is limited to 1 MiB and 2048 lines.
-The complete batch must fit in memory. Only stdin and stdout are used.
+Empty request lines are ignored. The last hex request can end at EOF.
+A bad field produces an error line and processing continues.
+
+To pass raw files, prefix the operation with @ and replace each source
+by its byte count in decimal. Follow the header LF with the exact file
+contents in order, with no separators. This works for all operations except
+V. A bad header, truncated frame, read error or oversized record ends the
+batch. The truncated diagnostic gives the zero-based source index and
+number of bytes received for it. The next header may immediately follow an
+unterminated source. For example, with three existing files in the current
+directory, run the following from the repository root.
+
+```sh
+{
+    printf '@m %d %d %d\n' "$(wc -c < base)" "$(wc -c < left)" "$(wc -c < right)"
+    cat base left right
+} | "$VALVALIA_COMPILER" run examples/programs/mergethree/main.vva --engine native --grant input --grant out --grant threads=2
+```
+
+The input reader buffers one record at a time and reads in 8192-byte
+chunks. [limits.vva](limits.vva) derives the record ceiling from the largest
+V request. The runtime still needs space for both traces, the sources, the
+decoded output, escaped text and tables. Exhaustion can trap before a result.
 
 D BASE SIDE returns the shortest count of line insertions and deletions.
 
@@ -51,7 +80,7 @@ the separator ======= and >>>>>>> RIGHT in that order, with left, base and right
 them. If a marker would start in the middle of a line, insert an LF first.
 The decoded result is limited to 4 MiB.
 
-### Provenance and verification
+## Provenance and verification
 
 Each lowercase response continues after the quoted output with two tables
 delimited by spaces and vertical bars. Parse the quote first or split from
@@ -76,7 +105,18 @@ to receipt byte offsets. Base, left, right, kind and region refer to region
 indices. Origin, source, offset, length and piece refer to piece indices.
 Byte refers to a decoded offset. Decimal fields have at most seven digits.
 
-### Cost and timings
+## Paired scripts
+
+T BASE LEFT RIGHT emits T, the left cost and steps, the right cost and
+steps, then the complete m response. V also accepts this form. It checks
+the paths against each pair of sources, recomputes shortest cost and
+checks the tie choice before accepting the marked result. Script errors
+give the side and a reason. Header errors locate a byte in the trace,
+step errors locate a zero-based operation, and short paths identify the
+first unconsumed line. Cost errors give the replayed edit count and
+nonminimal paths report the optimum.
+
+## Cost and timings
 
 Myers stores the previous diagonal row for D. Reconstruction saves earlier
 rows too, at most (base lines + 1) times (side lines + 1) coordinates.
@@ -90,9 +130,34 @@ Add `--part speed` to time freshly emitted IR against Rust for 500 mostly
 equal lines, 100 repeated lines, 60 alternating conflicts and two reductions.
 One wall time per input includes IR loading and engine startup.
 
-### Ownership controls
+## Ownership controls
 
 Each source in fixtures/ownership is shared with Rust. The _ok twin keeps
 the base alive, moves growth before the edit, serializes cursor reborrows,
 lends a fragment to the consumer or stores a longer-lived marker. The check
 compares refusals by code and checks valvalia locations before running twins.
+
+## Reproduce
+
+Use Python 3.10 or later and rustc with edition 2021 support on PATH.
+The Rust witness uses rectangular dynamic programming, computes connected
+components of an overlap graph and reconstructs every result from the
+source spans and generated markers. Python checks shortest cost by longest
+common subsequence and replays scripts in both directions. All temporary
+outputs go under target.
+
+```sh
+p=examples/programs/mergethree
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13 --mutation
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13 --mutation
+nice -n 19 ionice -c 3 python3 -B "$p/observe.py"
+```
+
+For shorter jobs append `--part NAME` to either cumulative check. At stage
+13 the complete set is pairs, regions, speed, ownership, input and threads.
+The threads batch uses 100 seeded triples and their side swaps. observe.py
+is a separate Linux check. It samples /proc for simultaneous tasks in one
+freshly built native image and can miss very short overlaps. Engine parity
+alone cannot establish simultaneous execution.

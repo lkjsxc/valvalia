@@ -1,0 +1,88 @@
+// Paired scripts preceding a marked receipt. Parsing does not allocate
+// copies of the two paths or the quoted body.
+use crate::replay::{Defect, Problem, Submitted};
+use crate::script::Script;
+
+pub struct Pair<'a> {
+    pub left: Submitted<'a>,
+    pub right: Submitted<'a>,
+    pub receipt: &'a [u8],
+}
+
+fn word<'a>(data: &'a [u8], start: usize) -> Result<&'a [u8], Defect> {
+    let mut end = start;
+    while end < data.len() && data[end] != b' ' {
+        end += 1;
+    }
+    if start == end {
+        return Err(Defect::Missing(start));
+    }
+    if end == data.len() {
+        return Err(Defect::Header(end));
+    }
+    Ok(&data[start..end])
+}
+
+fn count(digits: &[u8], start: usize) -> Result<usize, Defect> {
+    if digits.len() > 4 {
+        return Err(Defect::Overlong(start));
+    }
+    let mut value = 0usize;
+    for (i, d) in digits.iter().enumerate() {
+        if *d < b'0' || *d > b'9' {
+            return Err(Defect::Number(start + i));
+        }
+        value = value * 10 + (*d - b'0') as usize;
+    }
+    if value > crate::limits::SCRIPT {
+        return Err(Defect::Overlong(start));
+    }
+    Ok(value)
+}
+
+fn path<'a>(data: &'a [u8], at: usize) -> Result<(Submitted<'a>, usize), Defect> {
+    let digits = word(data, at)?;
+    let cost = count(digits, at)?;
+    let start = at + digits.len() + 1;
+    let encoded = word(data, start)?;
+    if encoded.len() > crate::limits::SCRIPT {
+        return Err(Defect::Overlong(start));
+    }
+    let end = start + encoded.len() + 1;
+    let steps = if encoded == b"." { &encoded[..0] } else { encoded };
+    Ok((Submitted { cost, steps }, end))
+}
+
+fn parse_side<'a>(
+    side: char,
+    data: &'a [u8],
+    at: usize,
+) -> Result<(Submitted<'a>, usize), Problem> {
+    match path(data, at) {
+        Ok(pair) => Ok(pair),
+        Err(defect) => Err(Problem { side, defect }),
+    }
+}
+
+pub fn read<'a>(data: &'a [u8]) -> Result<Pair<'a>, Problem> {
+    let (left, next) = parse_side('L', data, 2)?;
+    let (right, body) = parse_side('R', data, next)?;
+    let receipt = &data[body..];
+    if !receipt.starts_with(b"m ") {
+        return Err(Problem { side: 'R', defect: Defect::Header(body) });
+    }
+    Ok(Pair { left, right, receipt })
+}
+
+fn path_text<'a>(script: &'a Script) -> &'a str {
+    if script.steps.is_empty() {
+        "."
+    } else {
+        std::str::from_utf8(&script.steps).unwrap()
+    }
+}
+
+pub fn write(left: &Script, right: &Script, receipt: &str) -> String {
+    format!("T {} {} {} {} {}", left.cost, path_text(left),
+        right.cost, path_text(right), receipt)
+}

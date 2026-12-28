@@ -32,7 +32,7 @@ pub fn bytes(raw: &[u8]) -> Result<Vec<u8>, FieldError> {
     if raw.len() % 2 != 0 {
         return Err(FieldError::Odd);
     }
-    if raw.len() > 2 * 1024 * 1024 {
+    if raw.len() > 2 * crate::limits::SOURCE {
         return Err(FieldError::TooLong);
     }
     let mut decoded = Vec::with_capacity(raw.len() / 2);

@@ -14,7 +14,7 @@ pub fn split<'a>(data: &'a [u8]) -> Result<Text<'a>, Error> {
     let mut start = 0;
     for (i, b) in data.iter().enumerate() {
         if *b == b'\n' || i + 1 == data.len() {
-            if lines.len() >= 2048 {
+            if lines.len() >= crate::limits::LINES {
                 return Err(Error::Size);
             }
             lines.push(&data[start..i + 1]);

@@ -5,9 +5,9 @@ from itertools import product
 import os
 from pathlib import Path
 import subprocess
-import tempfile
 import random
 import shutil
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -91,6 +91,30 @@ def cases(stage):
                 yield packet(op, *args)
 
 
+    if stage >= 13:
+        for seed in range(100):
+            base, left, right = revisions(seed)
+            yield packet('T', base, left, right)
+            yield packet('T', base, right, left)
+
+
+def revisions(seed):
+    rng = random.Random(13000 + seed)
+    alphabet = [b'a\n', b'b\n', b'a\n', b'\r\n', b'\x00\n', b'\xff\n']
+    rows = rng.choices(alphabet, k=rng.randrange(9))
+
+    def edit():
+        side = rows.copy()
+        for _ in range(rng.randrange(1, 5)):
+            start = rng.randrange(len(side) + 1)
+            length = rng.randrange(4)
+            side[start:start + length] = rng.choices(alphabet, k=rng.randrange(4))
+        data = b''.join(side)
+        return data[:-1] if rng.randrange(4) == 0 else data
+
+    return b''.join(rows), edit(), edit()
+
+
 def resolution_cases():
     yield b'', b'', b''
     yield b'a\nb', b'a\nx', b'a\ny'
@@ -127,17 +151,29 @@ def replay(a, b, steps):
     assert forward == b''.join(b) and backward == b''.join(a)
 
 
+def split_lf(data):
+    chunks = data.split(b'\n')
+    return [x + b'\n' for x in chunks[:-1]] + ([chunks[-1]] if chunks[-1] else [])
+
+
 def verify(case, answer):
     op, *raw = case.split()
     fields = [bytes.fromhex(x) if x != '-' else b'' for x in raw]
+    if op == 'T':
+        _, lc, ls, rc, rs, marked = answer.split(' ', 5)
+        assert marked.startswith('m ')
+        for cost, path, side in ((lc, ls, fields[1]), (rc, rs, fields[2])):
+            a, b = split_lf(fields[0]), split_lf(side)
+            replay(a, b, '' if path == '.' else path)
+            assert int(cost) == distance(a, b)
     if op == 'S':
         _, cost, path = answer.split()
         steps = '' if path == '.' else path
-        a, b = (x.splitlines(True) for x in fields)
+        a, b = (split_lf(x) for x in fields)
         assert steps.count('+') + steps.count('-') == int(cost) == distance(a, b)
         replay(a, b, steps)
     if op == 'D':
-        assert int(answer[2:]) == distance(*(x.splitlines(True) for x in fields))
+        assert int(answer[2:]) == distance(*(split_lf(x) for x in fields))
     if op == 'L':
         recovered = b''.join(bytes.fromhex(x.split('=')[1]) for x in answer.split()[2:])
         assert recovered == fields[0]
@@ -175,17 +211,40 @@ def audit_cases(requests, answers):
         yield prefix + correct.replace(old, new, 1), 'error ' + expected
 
 
-def compare(engine, oracle, requests, source=HERE, audit=False):
+def trace_cases(requests, answers):
+    for case, answer in list(zip(requests, answers, strict=True))[:12]:
+        header, regions, pieces = answer.split(' ', 5)[5].rsplit(' |', 2)
+        data = ast.literal_eval('b' + header.split(' ', 3)[3])
+        yield ('V' + case[1:] + ' ' + answer,
+               f'V {len(regions.split())} {len(pieces.split())} {len(data)}')
+    valid = 'V 61 61 61 T 0 = 0 = m 0 open "a" | K:0-1:0-1:0-1 | 0:B:0-1'
+    yield valid, 'V 1 1 1'
+    for token, error in [('0 ?', 'opcode 0'), ('1 =', 'cost 0'), ('0 ==', 'past-base 1'),
+                         ('0 .', 'short-base 0'), ('2 -+', 'nonminimal 0'),
+                         ('0 +', 'short-base 0'), ('0 -', 'short-side 0')]:
+        yield valid.replace('T 0 =', 'T ' + token), 'error script L ' + error
+    yield valid.replace('= 0 =', '= 0 =+'), 'error script R past-side 1'
+    yield valid.replace('61 61 61', '61 62 61'), 'error script L unequal 0'
+    yield 'V 610a610a 610a - T 1 -= 2 -- m x', 'error script L tie 0'
+
+
+def compare(engine, oracle, requests, source=HERE, audit=False, threads=False):
     data = ('\n'.join(requests) + '\n').encode()
     expected = call([oracle], data).decode().splitlines()
     assert len(expected) == len(requests) > 0
-    if audit:
-        extra = list(audit_cases(requests, expected))
+    if audit or threads:
+        extra = list(audit_cases(requests, expected)) if audit else []
+        if threads:
+            triples = [(q, a) for q, a in zip(requests, expected, strict=True) if q[0] == 'T']
+            assert len(triples) == 200
+            extra.extend(trace_cases(*zip(*triples)))
         requests.extend(case for case, _ in extra)
         expected.extend(want for _, want in extra)
         data = ('\n'.join(requests) + '\n').encode()
     command = [COMPILER, 'run', source / 'main.vva', '--engine', engine,
                '--grant', 'input', '--grant', 'out']
+    if any(x[0] not in 'LDSH' for x in requests):
+        command.extend(['--grant', 'threads=2'])
     start = time.monotonic()
     observed = call(command, data).decode().splitlines()
     elapsed = time.monotonic() - start
@@ -225,9 +284,9 @@ def speeds():
     left, right = base.copy(), base.copy()
     left[120], right[330] = b'X\n', b'Y\n'
     yield 'equal500', packet('m', *(b''.join(x) for x in (base, left, right)))
-    sample = [b'%d\\n' % n for n in range(10)]
-    yield 'equal10', packet('m', b''.join(sample), b'X\\n' + b''.join(sample[1:]),
-                            b''.join(sample[:-1]) + b'Y\\n')
+    sample = [b'%d\n' % n for n in range(10)]
+    yield 'equal10', packet('m', b''.join(sample), b'X\n' + b''.join(sample[1:]),
+                            b''.join(sample[:-1]) + b'Y\n')
     yield 'ties100', triple('m', 'ab'*50, 'ba'*50, 'ba'*49+'bb')
     for count in (60, 5):
         yield f'conflicts{count}', triple('m', 'ak'*count, 'xk'*count, 'yk'*count)
@@ -243,7 +302,7 @@ def benchmark(engine, oracle, work):
             assert expected.split()[1] == name[9:].encode()
         start = time.monotonic()
         observed = call([COMPILER, 'run', ir, '--engine', engine,
-                         '--grant', 'input', '--grant', 'out'], data)
+                         '--grant', 'input', '--grant', 'out', '--grant', 'threads=2'], data)
         elapsed = time.monotonic() - start
         assert observed == expected, name
         print(f'{engine} {name} {elapsed:.4f}s {len(observed)} bytes', flush=True)
@@ -274,13 +333,48 @@ def ownership(engine, work):
     print('ownership complete 10/10')
 
 
+def framing(engine, oracle, work):
+    # Alternate raw frames and hex requests. The long source crosses
+    # the 8192-byte read boundary with a partial next record.
+    cases = [('L', [b'']), ('L', [b'\x00\xfe\r\n\n']),
+             ('D', [b'x' * 8200, b'']), ('S', [b'x', b'x\n']),
+             ('H', [b'', b'@m\n']), ('T', [b'x', b'y', b'z'])]
+    cases.extend((op, [b'a\nb', b'left\x00', b'\xff\n']) for op in 'Mblrm')
+    raw = bytearray()
+    ordinary = []
+    for op, fields in cases:
+        header = '@' + op + ' ' + ' '.join(str(len(f)) for f in fields) + '\n'
+        raw.extend(header.encode() + b''.join(fields) + b'L -\n')
+        ordinary.extend([packet(op, *fields), 'L -'])
+    expected = call([oracle], ('\n'.join(ordinary) + '\n').encode())
+    raw.extend(b'L f\nL ffgg\nL  00\nS 00\n@L 2049\n' + b'\n' * 2049)
+    expected += b'error odd\nerror digit\nerror missing\nerror syntax\nerror lines\n'
+    raw.extend(b'@m 1 2 3\naabx')
+    expected += b'error truncated 2 1\n'
+    ir = Path(work) / 'framing.vvair'
+    call([COMPILER, 'ir', HERE / 'main.vva', '-o', ir])
+    cmd = [COMPILER, 'run', ir, '--engine', engine,
+           '--grant', 'input', '--grant', 'out', '--grant', 'threads=2']
+    assert call(cmd, raw) == expected
+    failures = [(b'@? 0\n', b'operation'), (b'@L 1 1\n', b'fields'),
+                (b'@S 1 x\n', b'digit 1'), (b'@L 1048577\n', b'size 0')]
+    for data, error in failures:
+        assert call(cmd, data + b'L -\n') == b'error frame ' + error + b'\n'
+    count = len(expected.splitlines()) + len(failures)
+    print(f'{engine} input framing complete {count}/{count}')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 13), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 14), required=True)
     parser.add_argument('--mutation', action='store_true')
-    parser.add_argument('--part', choices=['speed', 'pairs', 'regions', 'ownership'])
+    parser.add_argument('--part', choices=['speed', 'pairs', 'regions', 'ownership', 'threads', 'input'])
     args = parser.parse_args()
+    minimum = {'pairs': 2, 'regions': 1, 'speed': 11, 'ownership': 12,
+               'threads': 13, 'input': 13}
+    if args.part and args.through < minimum[args.part]:
+        parser.error('the requested part is outside the selected stages')
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))
     with tempfile.TemporaryDirectory(dir=TARGET) as work:
@@ -289,6 +383,10 @@ def main():
         if args.mutation:
             mutation(args.engine, oracle, work)
             return
+        if args.through >= 13 and args.part in (None, 'input'):
+            framing(args.engine, oracle, work)
+            if args.part:
+                return
         if args.through >= 12 and args.part in (None, 'ownership'):
             ownership(args.engine, work)
             if args.part:
@@ -301,9 +399,12 @@ def main():
         if args.part == 'pairs':
             requests = [x for x in requests if x[0] in 'DS']
         if args.part == 'regions':
-            requests = [x for x in requests if x[0] not in 'DS']
-        audit = args.through >= 10 and args.part != 'pairs'
-        elapsed = compare(args.engine, oracle, requests, audit=audit)
+            requests = [x for x in requests if x[0] not in 'DST']
+        if args.part == 'threads':
+            requests = [x for x in requests if x[0] == 'T']
+        audit = args.through >= 10 and args.part in (None, 'regions')
+        threads = args.through >= 13 and args.part in (None, 'threads')
+        elapsed = compare(args.engine, oracle, requests, audit=audit, threads=threads)
         print(f'{args.engine} through {args.through} complete {len(requests)}/{len(requests)} {elapsed:.3f}s')
 
 

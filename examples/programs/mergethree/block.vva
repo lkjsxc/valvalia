@@ -1,5 +1,5 @@
 use crate::lines::Text;
-use crate::plan::{Region, diff};
+use crate::plan::{Edits, Region, diff};
 use crate::request::Error;
 
 // Each variant carries just the bytes a resolver can use. In particular
@@ -39,14 +39,29 @@ pub fn bind<'b, 'l, 'r>(
     Block { region, choice }
 }
 
+// Both workers read the same line table. The result order is fixed by
+// the source expressions even when the right side finishes first.
+pub fn paired(base: &Text, left: &Text, right: &Text) -> (Edits, Edits) {
+    par { diff(base, left), diff(base, right) }
+}
+
 // Scripts, cuts and cursors are not part of the returned value.
 pub fn align<'b, 'l, 'r>(
     base: &Text<'b>,
     left: &Text<'l>,
     right: &Text<'r>,
 ) -> Result<Vec<Block<'b, 'l, 'r>>, Error> {
-    let l = diff(base, left);
-    let r = diff(base, right);
+    let (l, r) = paired(base, left, right);
+    join(base, left, right, &l, &r)
+}
+
+pub fn join<'b, 'l, 'r>(
+    base: &Text<'b>,
+    left: &Text<'l>,
+    right: &Text<'r>,
+    l: &crate::plan::Edits,
+    r: &crate::plan::Edits,
+) -> Result<Vec<Block<'b, 'l, 'r>>, Error> {
     let regions = crate::sweep::combine(base.lines.len(), &l.changes, &r.changes)?;
     let mut blocks = Vec::with_capacity(regions.len());
     for region in regions {
