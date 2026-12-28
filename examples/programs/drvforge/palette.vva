@@ -1,0 +1,41 @@
+// Package definitions live outside the derivation writer.
+use crate::forge::{self, Output, Package, Recipe};
+
+struct Pigment<'a> { name: &'a str, color: &'a str }
+
+impl<'a> Package for Pigment<'a> {
+    fn recipe(&self) -> Recipe {
+        let mut recipe = forge::shell(self.name, "echo $color > $out");
+        recipe.env.insert("color".to_string(), self.color.to_string());
+        recipe
+    }
+}
+
+fn mix(name: &str, a: &Output, b: &Output) -> Recipe {
+    let mut script = forge::literal("read a < ");
+    script.use_output(a);
+    script.push("; read b < ");
+    script.use_output(b);
+    script.push("; echo $a+$b > $out");
+    forge::shell(name, "").script(script)
+}
+
+pub fn write(dir: &mut Directory) {
+    let boot = forge::shell("bootstrap",
+        "printf '#!/bin/sh\nexec /bin/sh \"$@\"\n' > $out; /root/.nix-profile/bin/chmod +x $out")
+        .write(dir);
+    let sh = &boot.out;
+    let pigment = Pigment { name: "red", color: "scarlet" };
+    let red = forge::configure(&pigment, |mut recipe| {
+        recipe.env.insert("color".to_string(), "ruby".to_string());
+        recipe
+    }).write_using(dir, sh);
+    let blue = Pigment { name: "blue", color: "azure" }.recipe().write_using(dir, sh);
+    let yellow = Pigment { name: "yellow", color: "lemon" }.recipe().write_using(dir, sh);
+    let purple = mix("purple", &red.out, &blue.out).write_using(dir, sh);
+    let green = mix("green", &blue.out, &yellow.out).write_using(dir, sh);
+    let orange = mix("orange", &yellow.out, &red.out).write_using(dir, sh);
+    let warm = mix("warm", &orange.out, &red.out).write_using(dir, sh);
+    let cool = mix("cool", &purple.out, &green.out).write_using(dir, sh);
+    mix("swatch", &warm.out, &cool.out).write_using(dir, sh);
+}

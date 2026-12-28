@@ -1,0 +1,20 @@
+mod path;
+mod fixed;
+mod forge;
+
+pub fn main() {
+    let file = path::text("note", b"ok");
+    let _ = path::StorePath::basename(&file);
+    let _ = fixed::Fixed {
+        hash: fixed::Sha256([0u8; 32]),
+        mode: fixed::Mode::Flat,
+    };
+    let mut recipe = forge::shell("test", "true");
+    recipe.system = forge::System::Linux64;
+}
+
+pub fn select(one: forge::Single, two: forge::Pair) {
+    let mut script = forge::literal("echo ");
+    script.use_output(&one.out);
+    let _ = forge::Pair { out: two.out, dev: two.dev };
+}
