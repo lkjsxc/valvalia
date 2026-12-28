@@ -163,6 +163,8 @@ pub(super) struct Contracts {
     pub(super) slot_labels: BTreeMap<usize, Vec<(super::origins::Label, crate::check::scoped::Region)>>,
     // Fixed input equalities hold in both forms of a definition.
     pub(super) member_inputs: BTreeMap<usize, Vec<(super::origins::Label, crate::check::scoped::Region)>>,
+    // A result may come from the fixed member even if it also has a written input.
+    pub(super) member_results: BTreeMap<usize, Vec<(Vec<ir::Projection>, crate::check::scoped::Region)>>,
     // Views in actual types and closures required by the bounds of a call.
     pub(super) slot_requirements: BTreeMap<usize, Vec<crate::check::scoped::Requirement>>,
     // Definitions that can still get slots while the slots are given.
@@ -2192,6 +2194,7 @@ impl super::Builder<'_, '_> {
         }
         if let Some(values) = self.lent_values(expression, index, target, base, span)? { return Ok(values); }
         self.source_method_with_application(
+            Some(expression),
             target,
             base,
             Instance {
@@ -2298,7 +2301,7 @@ impl super::Builder<'_, '_> {
         span: a::Span,
         region: Option<crate::generics::trait_regions::Argument>,
     ) -> Result<(usize, usize)> {
-        self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), None, region)
+        self.source_method_with_application(None, target, base, instance, types, args, span, BTreeMap::new(), None, region)
     }
 
     /// Evaluate one written argument. As in a function call, a declared reference
@@ -2348,6 +2351,7 @@ impl super::Builder<'_, '_> {
 
     pub(super) fn source_method_with_application(
         &mut self,
+        expression: Option<a::ExprId>,
         target: &ir::Place,
         base: usize,
         instance: Instance,
@@ -2394,7 +2398,18 @@ impl super::Builder<'_, '_> {
                     "method receiver differs from its implementation target",
                 ));
             }
-            self.reserve_receiver(target.clone(), mutable, args, span.line)?
+            // Only now is the receiver known to be borrowed, and in which mode.
+            // A shared borrow of a constant can supply a fixed item lifetime.
+            let mut place = target.clone();
+            if !mutable && target.projections.is_empty() {
+                if let Some(id) = expression {
+                    if let a::Expr::Method { receiver, .. } = self.compiler.source.exprs[id].kind {
+                        if self.fixed_item_lifetime() { self.promoted.insert(receiver); }
+                        if let Some(image) = self.promoted_place(receiver, base, span.line) { place = image; }
+                    }
+                }
+            }
+            self.reserve_receiver(place, mutable, args, span.line)?
         } else {
             return Err(err(
                 span,

@@ -627,6 +627,7 @@ impl Compiler<'_> {
         let mut requirements = Vec::new();
         self.bind_item_regions(instance, function, &mut bindings, &mut requirements)?;
         self.bind_callable_regions(instance, &mut bindings)?;
+        let mut applications = RegionBindings::new();
         // The caller's own `T: Trait<'x>` proves this function's bound, so the
         // lifetime this bound names is the caller's 'x.
         if let Some(contracts) = &self.contracts {
@@ -640,6 +641,7 @@ impl Compiler<'_> {
                 let Some(regions) = contracts.trait_lifetimes.get(&(*ty, application.owner)) else { continue; };
                 for (name, lifetime) in &application.lifetimes {
                     if let Some(region) = regions.get(name) {
+                        insert_region(&mut applications, Label::Lifetime(lifetime.clone()), region.clone());
                         insert_region(&mut bindings, Label::Lifetime(lifetime.clone()), region.clone());
                     }
                 }
@@ -733,7 +735,7 @@ impl Compiler<'_> {
         if let Some(contracts) = &self.contracts {
             if let Some(returned) = contracts.slot_requirements.get(&target) { requirements.extend_from_slice(returned); }
         }
-        let members = if bindings.is_empty() { Vec::new() } else { self.fixed_members(instance.source) };
+        let members = if applications.is_empty() { Vec::new() } else { self.fixed_members(instance.source) };
         let mut supplied: BTreeSet<String> = BTreeSet::new();
         for (argument, parameter) in self.source.functions[instance.source]
             .params
@@ -772,9 +774,9 @@ impl Compiler<'_> {
                 // A trait argument can fix the lifetime of an associated
                 // type on another parameter. A concrete iterator such as
                 // Vec::IntoIter carries that obligation in its stored views.
-                if !members.is_empty() {
+                if !members.is_empty() && !leaf.preserve && matches!(leaf.label, Label::Parameter(..)) {
                     for lifetime in self.member_lifetimes(&members, &leaf.label) {
-                        if let Some(required) = bindings.get(&Label::Lifetime(lifetime)) {
+                        if let Some(required) = applications.get(&Label::Lifetime(lifetime)) {
                             for region in required { regions.insert(region.clone()); }
                         }
                     }
@@ -1198,11 +1200,18 @@ impl Compiler<'_> {
             }
             for (instruction_index, instruction) in function.body.iter().enumerate() {
                 let ir::Op::Call {
-                    function: target, ..
+                    function: target, dst, ..
                 } = instruction.op
                 else {
                     continue;
                 };
+                if let Some(limits) = self.contracts.as_ref().and_then(|contracts| contracts.member_results.get(&target)) {
+                    for (path, region) in limits {
+                        let place = ir::Place { local: dst, projections: path.clone() };
+                        if !scope.result_limits.contains_key(&place) { scope.result_limits.insert(place.clone(), BTreeSet::new()); }
+                        scope.result_limits.get_mut(&place).unwrap().insert(region.clone());
+                    }
+                }
                 if let Some(problem) = failures.get(&target) {
                     let mut problem = problem.clone();
                     problem.file = function.file;
@@ -1227,7 +1236,7 @@ impl Compiler<'_> {
                 // The result's contract cannot name a class that holds several
                 // regions, so the definition compares the outermost occurrence.
                 if self.joins_regions(instance.source, result, function.result) {
-                    let alone = scope.calls.is_empty() && scope.annotations.bindings.is_empty()
+                    let alone = scope.calls.is_empty() && scope.result_limits.is_empty() && scope.annotations.bindings.is_empty()
                         && scope.annotations.checkpoints.is_empty() && scope.constructions.is_empty() && scope.environment.is_none();
                     if !alone {
                         problems.push(err(self.source.types[result].span, "E_UNSUPPORTED",
@@ -1240,7 +1249,7 @@ impl Compiler<'_> {
                     }
                 }
             }
-            scope.covered = !self.result_scope_required(function, &scope);
+            scope.covered = scope.result_limits.is_empty() && !self.result_scope_required(function, &scope);
             let asked = !scope.calls.is_empty()
                 || !scope.covered
                 || !scope.annotations.bindings.is_empty()

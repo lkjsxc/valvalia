@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {}
+// A closure can replace the initial reference with a shorter one.
+fn w<'a, 'b: 'a, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) -> &'b mut i64 {
+    i.fold(z, |_, item| item)
+}
+pub fn main() -> bool {
+    true
+}

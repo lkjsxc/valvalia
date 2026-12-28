@@ -1,0 +1,8 @@
+// expect: value true
+// The item can be shortened to the lifetime of the accumulator.
+fn w<'a: 'b, 'b, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) -> &'b mut i64 {
+    i.fold(z, |_, item| item)
+}
+pub fn main() -> bool {
+    true
+}

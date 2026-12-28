@@ -452,10 +452,11 @@ impl Compiler<'_> {
         Some(inputs)
     }
 
-    /// Whether a callable argument can give an exclusive view of a fixed member to
+    /// The fixed member regions that a callable argument can give to
     /// a result with this label, which the bounds do not fix: in
     /// `items.fold(first, |_, item| item)` the accumulator gets the item's region.
-    fn callable_gives(&mut self, instance: &Instance, members: &Members, labels: &BTreeMap<Label, BTreeSet<View>>, label: &Label) -> bool {
+    fn callable_regions(&mut self, instance: &Instance, members: &Members, labels: &BTreeMap<Label, BTreeSet<View>>, label: &Label) -> Option<BTreeSet<Region>> {
+        let mut regions: BTreeSet<Region> = BTreeSet::new();
         let index = instance.source;
         for parameter in self.scoped_parameters(index) {
             if parameter.lifetime || parameter.constant { continue; }
@@ -469,19 +470,22 @@ impl Compiler<'_> {
                 let a::Type::Tuple(parameters) = self.source.types[path.args[0]].kind.clone() else { continue; };
                 for output in self.region_leaves(index, path.args[1], signature.result) {
                     if output.label != *label { continue; }
-                    let Some(inputs) = self.returned_inputs(environment, members, &output.path) else { return true; };
+                    let inputs = self.returned_inputs(environment, members, &output.path)?;
                     for input in inputs {
                         if input.index == 0usize { continue; }
-                        let (Some(formal), Some(concrete)) = (parameters.get(input.index - 1usize), signature.arguments.get(input.index - 1usize)) else { return true; };
+                        let (Some(formal), Some(concrete)) = (parameters.get(input.index - 1usize), signature.arguments.get(input.index - 1usize)) else { return None; };
                         let given = self.region_leaves(index, *formal, *concrete).into_iter()
                             .find(|leaf: &super::origins::RegionLeaf| leaf.path == input.projections);
-                        let Some(given) = given else { return true; };
-                        if given.label != *label && self.fixed_regions(instance, members, labels, &given.label, *concrete, &given.path).is_some() { return true; }
+                        let given = given?;
+                        if given.label == *label { continue; }
+                        if let Some(fixed) = self.fixed_regions(instance, members, labels, &given.label, *concrete, &given.path) {
+                            for region in fixed? { regions.insert(region); }
+                        }
                     }
                 }
             }
         }
-        false
+        Some(regions)
     }
 
     /// The regions that bounds fix for a label. The outer None: no bound fixes it.
@@ -897,6 +901,21 @@ impl Compiler<'_> {
                     for region in regions { fixed.push((leaf.label.clone(), region)); }
                 }
             }
+            // An exclusive result can come from the item or from an explicit
+            // argument. The second source need not last as long as the first.
+            let result = function.result;
+            let mut limits: Vec<(Vec<ir::Projection>, Region)> = Vec::new();
+            for leaf in self.region_leaves(instance.source, source.result, result) {
+                if leaf.preserve || !self.exclusive_leaf(result, &leaf.path) { continue; }
+                let regions = match self.fixed_regions(instance, members, &labels, &leaf.label, result, &leaf.path) {
+                    Some(fixed) => fixed,
+                    None => self.callable_regions(instance, members, &labels, &leaf.label),
+                };
+                if let Some(regions) = regions {
+                    for region in regions { limits.push((leaf.path.clone(), region)); }
+                }
+            }
+            if !limits.is_empty() { self.contracts.as_mut().unwrap().member_results.insert(id, limits); }
             if !fixed.is_empty() { self.contracts.as_mut().unwrap().member_inputs.insert(id, fixed); }
             if let Some(requirements) = self.tied_views(instance, members, &locals) {
                 if !requirements.is_empty() { self.contracts.as_mut().unwrap().slot_requirements.insert(id, requirements); }
@@ -951,7 +970,8 @@ impl Compiler<'_> {
                     }
                 }
                 if views.is_empty() || mutable && supplied {
-                    if mutable && !views.is_empty() && self.callable_gives(instance, members, &labels, &label) { return Carried::Refused; }
+                    if mutable && !views.is_empty() && !self.callable_regions(instance, members, &labels, &label)
+                        .is_some_and(|regions| regions.is_empty()) { return Carried::Refused; }
                     let Some(before) = before else { return Carried::Refused; };
                     leaves.push(before);
                     continue;

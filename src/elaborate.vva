@@ -6561,6 +6561,7 @@ impl Builder<'_, '_> {
                 }
                 if let Some(values) = self.lent_values(expression, index, &target, base, span)? { return Ok(values); }
                 self.source_method_with_application(
+                    Some(expression),
                     &target,
                     base,
                     Instance {

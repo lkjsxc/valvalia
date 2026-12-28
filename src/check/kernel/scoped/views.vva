@@ -512,6 +512,14 @@ impl Views {
                     if !seen.insert((place.clone(), required.clone(), certain, fixed)) {
                         continue;
                     }
+                    if let Some(limits) = scope.result_limits.get(&place) {
+                        for region in limits {
+                            if !scope.outlives(region, required) {
+                                return Err(problem("E_BORROW", &format!(
+                                    "call result region {} does not outlive {}", title(region), title(required))));
+                            }
+                        }
+                    }
                     if let Some(declared) = self.declarations.get(&place) {
                         if let Some((region, location)) = declared
                             .iter()
