@@ -29,8 +29,8 @@ an ordinary tuple pattern and constructor. Here the generated body is
 
 Use `#[check_moves(of = advance, via = columns)]` above a written definition
 to keep its body and ask the same question. Both forms add an empty authority
-ceiling. Review the conversion paths printed with the answers. A mistaken
-choice of convention can still give a consistent result.
+ceiling. Supply a separate map for each conversion. This lets a reviewer
+keep the old convention in force across an edit to both functions.
 
 From the repository root, use Python 3.10 or later and a built compiler.
 Choose a fresh directory for `--out`. The first command leaves `expanded.vva`
@@ -39,18 +39,50 @@ and its checked `expanded.vvair` there. The second runs the full test.
 ```sh
 D=experiments/owner-transport
 python3 -B "$D/derive.py" --compiler target/valvalia --out target/owner-demo \
+    --map "$D/columns.map" --map "$D/by_axis.map" --map "$D/by_kind.map" \
     "$D/basis.vva" "$D/requests.vva"
 python3 -B "$D/replay.py" --compiler target/valvalia
 ```
 
-The source tool exits 0 for all accepted, 1 for a refusal, 2 if any answer
-is unknown and 3 if it cannot produce evidence. The optional `--pace FILE`
+The source tool publishes its directory and approved paths only if the
+whole batch passes. It exits 0 for all accepted, 1 for a refusal, 2 if any
+answer is unknown and 3 if it cannot produce evidence. The optional `--pace FILE`
 runs each compiler invocation through a Python launcher and passes through
 deferral status 75. Use a private working directory and an unchanged compiler.
 The experiment disables the library and store. Use the two-line, top-level
 forms above with simple names, a named tuple alias and the shown spacing.
 The input subset omits modules, macros, configuration, quoted literals,
 block comments and other attributes except `#[authority()]`.
+
+### Approve a conversion independently
+
+[columns.map](columns.map) names the function on line one. The following
+lines list result leaves in tuple order and the source of each owner.
+Each input leaf must occur exactly once.
+
+```text
+columns
+out.0.0 <- input.0.1
+out.0.1 <- input.1.1
+out.0.2 <- input.2.1
+out.1.0 <- input.0.0
+out.1.1 <- input.1.0
+out.1.2 <- input.2.0
+```
+
+The agreed first tag belongs to the first page. [reversed.map](reversed.map)
+assigns it to the last page and the last tag to the first. Both name
+`columns`. The generator never reads these lists. Choosing a file supplies
+the policy for this run. There is no authentication of the reviewer.
+
+The replay reverses the conversion's tags and rotates the helper's tags
+the other way. Either edit alone breaks the equation. Together they satisfy
+it, even with distinct payloads. The old map still refuses the pair with
+`columns out.0.0 approved input.0.1 got input.2.1`. Replacing only the map
+with `reversed.map` accepts the same bytes. Restoring the old map refuses
+them again. The reader reuses the four function traces and checks the
+chosen map afresh on every request. A diagnostic equation check alone
+returns no approved paths.
 
 ### How the independent check works
 
@@ -65,10 +97,10 @@ generation. It checks the numeric types, complete input and output coverage,
 both inverse identities for the conversion's path map and the equation
 `derived(via(r)) = via(original(r))` by owner.
 
-[The replay](replay.py) uses [written controls](controls.vva) and three
-independently admitted edits. It changes just the callee's tag order while
-holding the wrapper bytes fixed, redirects just the call index, then changes
-just the conversion. Each edit starts from the original. Repeated payloads
+[The replay](replay.py) uses [written controls](controls.vva), the paired
+edit above and three independently admitted single edits. It changes just
+the callee's tag order while holding the wrapper bytes fixed, redirects
+just the call index, then changes just the conversion. Repeated payloads
 hide the first error on both engines. The reader reports all three wrong tag
 paths. A wrapper that rotates tags backwards before calling the backwards
 implementation succeeds, exercising argument substitution.

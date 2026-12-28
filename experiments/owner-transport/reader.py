@@ -32,7 +32,7 @@ class Claim:
 class Answer:
     verdict: str
     detail: str
-    mapping: tuple = ()  # conversion result -> original input
+    mapping: tuple = ()  # Publish paths only after both review and equation succeed.
 
 
 @dataclass
@@ -44,6 +44,25 @@ class Transfer:
 
 def path(p):
     return "".join(f".{field}" for field in p)
+
+
+def mismatch(via, approved, mapping):
+    """Require the exact output list and a permutation of the actual input leaves."""
+    lines = approved.splitlines()
+    if not lines or lines[0] != via:
+        return f"missing approved map for {via}"
+    if len(lines) != len(mapping) + 1:
+        return f"{via} needs {len(mapping)} approved paths"
+    remaining = {"input" + path(p) for _, p in mapping}
+    first = None
+    for (q, p), row in zip(mapping, lines[1:], strict=True):
+        out, _, owner = row.partition(" <- ")
+        if out != "out" + path(q) or owner not in remaining:
+            return f"{via} invalid approved path at out{path(q)}"
+        remaining.remove(owner)
+        if first is None and owner != "input" + path(p):
+            first = f"{via} {out} approved {owner} got input{path(p)}"
+    return first
 
 
 class Unit:
@@ -176,7 +195,7 @@ class Unit:
         self.traces[number] = answer
         return answer
 
-    def compare(self, claim):
+    def compare(self, claim, approved):
         a = self.trace(self.names[claim.operation])
         c = self.trace(self.names[claim.via])
         b = self.trace(self.names[claim.candidate])
@@ -186,6 +205,12 @@ class Unit:
         need(all(c.origins[inverse[p]] == p for p in self.shapes[c.source])
              and all(inverse[c.origins[q]] == q for q in self.shapes[c.result]),
              "conversion has no two-sided inverse")
+        mapping = ()
+        if approved is not None:
+            mapping = tuple((q, c.origins[q]) for q in self.shapes[c.result])
+            error = mismatch(claim.via, approved, mapping)
+            if error:
+                return Answer("refused", error)
         errors = []
         for q in self.shapes[b.result]:
             expected = a.origins[c.origins[q]]
@@ -193,9 +218,9 @@ class Unit:
             if expected != got:
                 errors.append(f"out{path(q)} expected input{path(inverse[expected])} "
                               f"got input{path(b.origins[q])}")
-        return Answer("refused" if errors else "accepted",
-                      ", ".join(errors) or f"{len(b.origins)} owners",
-                      tuple(sorted(c.origins.items())))
+        if errors:
+            return Answer("refused", ", ".join(errors))
+        return Answer("accepted", f"{len(b.origins)} owners", mapping)
 
 
 class Reader:
@@ -204,12 +229,21 @@ class Reader:
     def __init__(self):
         self.data = self.unit = None
 
-    def audit(self, admitted, claim):
+    def equation(self, admitted, claim):
+        """Diagnostic control only. This never publishes an approved mapping."""
+        return self._ask(admitted, claim, None)
+
+    def audit(self, admitted, claim, approved):
+        if not approved:
+            return Answer("refused", f"missing approved map for {claim.via}")
+        return self._ask(admitted, claim, approved)
+
+    def _ask(self, admitted, claim, approved):
         try:
             if self.data != admitted:
                 # Construct before replacing both fields, even on decode failure.
                 self.unit, self.data = Unit(admitted), bytes(admitted)
-            return self.unit.compare(claim)
+            return self.unit.compare(claim, approved)
         except Unsupported as exc:
             return Answer("unknown", str(exc))
         except (MemoryError, RecursionError) as exc:
