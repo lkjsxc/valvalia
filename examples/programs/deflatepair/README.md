@@ -133,3 +133,17 @@ interleaved with repeated text, and 132 copies of the byte alphabet
 (33 KiB). The harness compares the original bytes with all three
 decodes by valvalia, Rust and Python zlib. The timing entry is separate
 so the record driver never needs a clock grant.
+
+## Ownership controls
+
+Stage 12 sends the same [source pairs](fixtures/loans) to valvalia
+`check` and `rustc --edition=2021 --emit=metadata`. Each error must be
+accompanied by the expected diagnostic and each `_ok` twin must compile.
+
+| Invalid operation | valvalia | Rust | Change in the twin |
+| --- | --- | --- | --- |
+| Read a bit slice after growing its vector | E_BORROW | E0502 | Borrow after growth |
+| Return an entry from a local table | E_BORROW | E0515 | Borrow the caller's table |
+| Hold two exclusive references to the same window slot | E_BORROW | E0499 | Split into disjoint ranges |
+| Read a writer after consuming it | E_MOVE | E0382 | Read the returned bytes |
+| Keep a callback borrowing an expired chunk | E_BORROW | E0597 | Move the chunk into the callback |

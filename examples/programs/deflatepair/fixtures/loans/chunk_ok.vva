@@ -1,0 +1,8 @@
+fn main() {
+    let callback;
+    {
+        let chunk = vec![5u8];
+        callback = move || chunk[0];
+    }
+    let _value = callback();
+}

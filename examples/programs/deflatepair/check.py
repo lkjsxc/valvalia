@@ -247,6 +247,9 @@ def main():
                 got = expand(got)
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))
+        if args.through >= 12:
+            import loans
+            loans.check(COMPILER, Path(td))
         if args.through >= 11:
             from timing import measure
             measure(args.engine, Path(td), model, run, COMPILER)
