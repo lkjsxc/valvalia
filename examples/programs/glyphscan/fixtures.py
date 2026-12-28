@@ -1,0 +1,40 @@
+"""Original outlines in eighths of an em. No external fonts."""
+from struct import pack
+
+
+def rect(x, y, w, h, reverse=False):
+    corners = [(x+w,y), (x+w,y+h), (x,y+h)]
+    if reverse:
+        corners.reverse()
+    return bytes([0,x,y] + [v for p in corners for v in (1,*p)] + [3])
+
+
+def font():
+    shapes = [
+        (4, b""),
+        (6, rect(0,0,5,3)+rect(1,1,3,1,True)),
+        (7, bytes([0,0,6,2,3,0,6,6,1,0,6,3])),
+        (5, rect(0,0,3,3)+rect(2,1,2,3)),
+        (5, bytes([0,0,0,2,2,2,4,4,2,4,4,4,4,3])),
+        (5, bytes([0,0,0,1,4,4,1,0,4,3])),
+    ]
+    cmap = bytes([32,0,65,2,66,3,68,4,79,1,86,5])
+    glyphs = b"".join(pack("<BH", a, len(s))+s for a,s in shapes)
+    pairs = bytes([5,2,15,1,5,17,2,5,14])
+    base = 10 + len(cmap)
+    return b"GS1" + pack("<BHHH", len(shapes), 10, base, base+len(glyphs)) + cmap + glyphs + pairs
+
+
+def cases():
+    data = font()
+    yield data
+    yield data[:9]
+    for offset, value in [(0,0),(4,9),(6,11),(8,255),(11,8),(12,32),
+                          (22,0),(23,255),(28,1),(29,33),(-3,9),(-1,50)]:
+        bad = bytearray(data)
+        bad[offset] = value
+        yield bytes(bad)
+
+
+def envelope():
+    return b"".join(pack("<H",len(d))+d for d in cases())

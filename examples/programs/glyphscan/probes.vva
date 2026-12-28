@@ -25,3 +25,18 @@ pub fn numbers(out: &mut Stdout) {
         }
     }
 }
+
+pub fn fields(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    for pair in face.map.chunks(2) {
+        out.write(format!("map {} {}\n", pair[0], face.lookup(pair[0])).as_bytes());
+    }
+    for glyph in &face.glyphs {
+        out.write(format!("glyph {} {}\n", glyph.advance, glyph.commands.len()).as_bytes());
+        out.write(glyph.commands);
+    }
+    for pair in face.pairs.chunks(3) {
+        let l = pair[0] as usize;
+        let r = pair[1] as usize;
+        out.write(format!("pair {} {} {}\n", l, r, face.kern(l, r)).as_bytes());
+    }
+}

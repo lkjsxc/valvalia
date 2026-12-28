@@ -1,6 +1,22 @@
+mod errors;
+mod font;
 mod fixed;
 mod probes;
 
-pub fn main(mut out: Stdout) {
+pub fn main(mut out: Stdout, mut input: Stdin) {
     probes::numbers(&mut out);
+    let data = input.read_to_end().unwrap();
+    let mut at = 0usize;
+    while at + 2 <= data.len() {
+        let len = font::word(&data, at);
+        at += 2;
+        if len > data.len() - at { break; }
+        match font::read(&data[at..at + len]) {
+            Ok(face) => {
+                probes::fields(&face, &mut out);
+            }
+            Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
+        }
+        at += len;
+    }
 }

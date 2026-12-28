@@ -1,0 +1,19 @@
+#[derive(Clone, Copy)]
+pub struct Fault {
+    pub code: i32,
+    pub at: usize,
+}
+
+pub fn fault(code: i32, at: usize) -> Fault {
+    Fault { code, at }
+}
+
+pub struct Short {
+    pub end: usize,
+}
+
+impl From<Short> for Fault {
+    fn from(value: Short) -> Fault {
+        fault(1, value.end)
+    }
+}

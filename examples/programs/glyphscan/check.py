@@ -4,7 +4,7 @@ from fractions import Fraction
 import os
 from pathlib import Path
 import subprocess
-import sys
+import fixtures
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -34,8 +34,21 @@ def check(engine, stage):
     expected = ("\n".join(numbers())+"\n").encode()
     grants = ["--grant", "out"]
     source = HERE / "main.vva"
+    data = b""
+    if stage >= 2:
+        grants += ["--grant", "input"]
+        data = fixtures.envelope()
+        model = WORK / "model"
+        run(["rustc", HERE / "model.rs", "-o", model])
+        expected += run([model], input=data)
+    else:
+        source = WORK / "main.vva"
+        for name in ("fixed.vva", "probes.vva", "errors.vva", "font.vva"):
+            (WORK / name).write_bytes((HERE / name).read_bytes())
+        source.write_text("mod fixed; mod probes; mod errors; mod font;\n"
+                          "pub fn main(mut out: Stdout) { probes::numbers(&mut out); }\n")
     (WORK / "expected").write_bytes(expected)
-    actual = run([COMPILER, "run", source.relative_to(ROOT), "--engine", engine, *grants])
+    actual = run([COMPILER, "run", source.relative_to(ROOT), "--engine", engine, *grants], input=data)
     (WORK / "actual").write_bytes(actual)
     if actual != expected:
         at = next((i for i, (x,y) in enumerate(zip(expected, actual)) if x != y),
@@ -47,6 +60,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     check(args.engine, args.through)

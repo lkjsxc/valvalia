@@ -1,0 +1,129 @@
+// GS1. Table ranges must partition the file after its ten-byte header.
+// Validate all references before exposing a borrowed glyph or pair.
+use crate::errors::{fault, Fault, Short};
+
+#[derive(Clone, Copy)]
+pub struct Glyph<'a> {
+    pub advance: i32,
+    pub commands: &'a [u8],
+}
+
+pub struct Font<'a> {
+    pub map: &'a [u8],
+    pub glyphs: Vec<Glyph<'a>>,
+    pub pairs: &'a [u8],
+}
+
+pub fn word(data: &[u8], at: usize) -> usize {
+    data[at] as usize + 256 * data[at + 1] as usize
+}
+
+fn take(data: &[u8], start: usize, len: usize) -> Result<&[u8], Short> {
+    if start > data.len() || len > data.len() - start {
+        return Err(Short { end: data.len() });
+    }
+    Ok(&data[start..start + len])
+}
+
+fn outline(data: &[u8], base: usize) -> Result<(), Fault> {
+    let mut open = false;
+    let mut i = 0usize;
+    while i < data.len() {
+        let tag = data[i];
+        let size = match tag {
+            0 => 3usize,
+            1 => 3,
+            2 => 5,
+            3 => 1,
+            _ => return Err(fault(6, base + i)),
+        };
+        if open == (tag == 0) || size > data.len() - i {
+            return Err(fault(6, base + i));
+        }
+        for j in i + 1..i + size {
+            if data[j] > 32 {
+                return Err(fault(7, base + j));
+            }
+        }
+        open = tag != 3;
+        i += size;
+    }
+    if open { return Err(fault(6, base + i)); }
+    Ok(())
+}
+
+pub fn read(bytes: &[u8]) -> Result<Font<'_>, Fault> {
+    let header = take(bytes, 0, 10)?;
+    if &header[..3] != b"GS1" { return Err(fault(2, 0)); }
+    let count = header[3] as usize;
+    let start = word(header, 4);
+    let middle = word(header, 6);
+    let end = word(header, 8);
+    if count == 0 || start != 10 || start > middle || middle > end ||
+        end > bytes.len() || bytes.len() > 65535 ||
+        (middle - start) % 2 != 0 || (bytes.len() - end) % 3 != 0 {
+        return Err(fault(3, 4));
+    }
+    let map = &bytes[start..middle];
+    let pairs = &bytes[end..];
+    let mut pos = start;
+    while pos < middle {
+        if bytes[pos + 1] as usize >= count ||
+            (pos != start && bytes[pos - 2] >= bytes[pos]) {
+            return Err(fault(4, pos));
+        }
+        pos += 2;
+    }
+
+    let mut glyphs = Vec::new();
+    for _ in 0..count {
+        if end - pos < 3 { return Err(fault(5, pos)); }
+        let advance = bytes[pos] as i32;
+        let len = word(bytes, pos + 1);
+        if advance == 0 || advance > 64 || len > end - pos - 3 {
+            return Err(fault(5, pos));
+        }
+        pos += 3;
+        let commands = &bytes[pos..pos + len];
+        outline(commands, pos)?;
+        glyphs.push(Glyph { advance, commands });
+        pos += len;
+    }
+    if pos != end { return Err(fault(5, pos)); }
+    while pos < bytes.len() {
+        let left = bytes[pos] as usize;
+        let right = bytes[pos + 1] as usize;
+        if left >= count || right >= count ||
+            bytes[pos + 2] > 32 || (pos > end && word(bytes, pos - 3) >= word(bytes, pos)) {
+            return Err(fault(8, pos));
+        }
+        pos += 3;
+    }
+    Ok(Font { map, glyphs, pairs })
+}
+
+impl<'a> Font<'a> {
+    pub fn lookup(&self, ch: u8) -> usize {
+        let mut first = 0usize;
+        let mut last = self.map.len() / 2;
+        while first < last {
+            let mid = (last + first) / 2;
+            let code = self.map[2 * mid];
+            if ch == code { return self.map[2 * mid + 1] as usize; }
+            if ch < code { last = mid; } else { first = mid + 1; }
+        }
+        0
+    }
+
+    pub fn kern(&self, left: usize, right: usize) -> i32 {
+        let key = left + 256 * right;
+        let mut i = 0usize;
+        while i < self.pairs.len() {
+            let pair = word(self.pairs, i);
+            if key == pair { return self.pairs[i + 2] as i32 - 16; }
+            if key < pair { break; }
+            i += 3;
+        }
+        0
+    }
+}
