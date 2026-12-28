@@ -1,4 +1,7 @@
 mod sampling;
+mod tile;
+mod grid;
+mod frame;
 mod trace;
 mod paint;
 mod lighting;
@@ -80,6 +83,11 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
             let settings = sampling::read(&mut f)?;
             f.end()?;
             sampling::report(world, cam, x, y, settings, out);
+        }
+        "render" => {
+            let plan = grid::plan(cam, &mut f)?;
+            let frame = frame::sequential(world, cam, plan);
+            frame.write(out);
         }
         _ => return Err(Report::from(Fault::Command)),
     }

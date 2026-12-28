@@ -131,6 +131,24 @@ impl World {
     }
 }
 
+
+impl World {
+    fn render(&self,cam:Camera,side:usize,depth:usize,count:usize,seed:usize) {
+        let cols=cam.w.div_ceil(side);
+        let jobs=cols*cam.h.div_ceil(side);
+        println!("frame {} {} {side} {jobs}",cam.w,cam.h);
+        for i in 0..jobs {println!("job {i} 1")}
+        for y in 0..cam.h {
+            for x in 0..cam.w {
+                let job=y/side*cols+x/side;
+                let pixel=y*cam.w+x;
+                let color=self.sample(cam,x,y,depth,count,seed);
+                println!("pixel {pixel} {job} 1 {color}");
+            }
+        }
+    }
+}
+
 fn main(){
     let mut input=String::new();
     io::stdin().read_to_string(&mut input).unwrap();
@@ -210,6 +228,7 @@ fn main(){
                 }
                 println!("sample {p} {}",world.sample(cam,x,y,depth,count,seed));
             }
+            "render"=>world.render(cam,a.id(),a.id(),a.id(),a.id()),
             _=>error("command")
         }
     }

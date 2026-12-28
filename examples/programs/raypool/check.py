@@ -13,7 +13,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
 def run(cmd, data=""):
-    p = subprocess.run(cmd, input=data, capture_output=True, text=True, timeout=45)
+    p = subprocess.run(cmd, input=data, capture_output=True, text=True, timeout=480)
     if p.returncode:
         raise RuntimeError(f"{cmd}\n{p.stderr}\n{p.stdout[-500:]}")
     return p.stdout
@@ -59,7 +59,31 @@ def cases(stage):
         data += (HERE / "fixtures/reflect.txt").read_text()
     if stage >= 8:
         data += (HERE / "fixtures/samples.txt").read_text()
+    if stage >= 9:
+        data += (HERE / "fixtures/tiles.txt").read_text()
     return data
+
+
+def coverage(text):
+    rows = iter(text.splitlines())
+    for row in rows:
+        if not row.startswith("frame "):
+            continue
+        width, height, side, jobs = map(int, row.split()[1:])
+        owners = {}
+        job = 0
+        for top in range(0, height, side):
+            for left in range(0, width, side):
+                assert next(rows) == f"job {job} 1"
+                for y in range(top, min(top + side, height)):
+                    for x in range(left, min(left + side, width)):
+                        pixel = y * width + x
+                        assert pixel not in owners
+                        owners[pixel] = job
+                job += 1
+        assert job == jobs and len(owners) == width * height
+        for i in range(width * height):
+            assert next(rows).split()[:4] == ["pixel", str(i), str(owners[i]), "1"]
 
 
 def shadow_control(cmd, oracle, tmp):
@@ -99,6 +123,7 @@ def check(engine, stage, tmp, mutant):
         return
     got = run(cmd, data)
     compare(got, want)
+    coverage(got)
     if stage >= 2:
         rays = [list(map(float, r.split()[1:])) for r in got.splitlines() if r.startswith("ray ")]
         assert all(abs(math.hypot(*d) - 1) < 1e-9 for d in rays)
