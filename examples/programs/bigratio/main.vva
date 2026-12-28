@@ -1,3 +1,5 @@
+mod ratio;
+mod operators;
 mod gcd;
 mod matrix;
 mod integer;
@@ -65,6 +67,9 @@ fn command(line: &str) -> String {
         let a = integer::parse(x).ok().unwrap();
         let b = integer::parse(y).ok().unwrap();
         return gcd::report(&a, &b);
+    }
+    if op == "ratio" {
+        return ratio::report(x, y, fields.next().unwrap().parse().unwrap());
     }
     String::from("unknown")
 }

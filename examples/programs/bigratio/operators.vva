@@ -1,0 +1,44 @@
+use std::ops::{Add, Sub, Mul, Div, Rem, Shl, Shr};
+use std::ops::{AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign};
+use crate::integer::Int;
+use crate::ratio::Ratio;
+
+macro_rules! binary {
+    ($lhs:ident, $op:ident, $name:ident, $assign:ident, $update:ident, $rhs:ident, $apply:ident) => {
+        impl $op<$rhs> for $lhs {
+            type Output = $lhs;
+            fn $name(self, rhs: $rhs) -> $lhs { self.$apply(&rhs) }
+        }
+        impl<'b> $op<&'b $rhs> for $lhs {
+            type Output = $lhs;
+            fn $name(self, rhs: &'b $rhs) -> $lhs { self.$apply(rhs) }
+        }
+        impl<'a> $op<$rhs> for &'a $lhs {
+            type Output = $lhs;
+            fn $name(self, rhs: $rhs) -> $lhs { self.$apply(&rhs) }
+        }
+        impl<'a, 'b> $op<&'b $rhs> for &'a $lhs {
+            type Output = $lhs;
+            fn $name(self, rhs: &'b $rhs) -> $lhs { self.$apply(rhs) }
+        }
+        impl $assign<$rhs> for $lhs {
+            fn $update(&mut self, rhs: $rhs) { *self = self.$apply(&rhs); }
+        }
+        impl<'b> $assign<&'b $rhs> for $lhs {
+            fn $update(&mut self, rhs: &'b $rhs) { *self = self.$apply(rhs); }
+        }
+    };
+}
+
+binary!(Int, Add, add, AddAssign, add_assign, Int, plus);
+binary!(Int, Sub, sub, SubAssign, sub_assign, Int, minus);
+binary!(Int, Mul, mul, MulAssign, mul_assign, Int, times);
+binary!(Int, Div, div, DivAssign, div_assign, Int, quotient);
+binary!(Int, Rem, rem, RemAssign, rem_assign, Int, remainder);
+binary!(Int, Shl, shl, ShlAssign, shl_assign, u32, left);
+binary!(Int, Shr, shr, ShrAssign, shr_assign, u32, right);
+
+binary!(Ratio, Add, add, AddAssign, add_assign, Ratio, plus);
+binary!(Ratio, Sub, sub, SubAssign, sub_assign, Ratio, minus);
+binary!(Ratio, Mul, mul, MulAssign, mul_assign, Ratio, times);
+binary!(Ratio, Div, div, DivAssign, div_assign, Ratio, quotient);

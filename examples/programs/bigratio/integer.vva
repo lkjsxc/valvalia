@@ -1,7 +1,6 @@
 use crate::limbs::{self, Nat, BASE};
 use crate::{text, product, division};
-use std::ops::{Add, Sub, Mul, Div, Rem, Neg, Shl, Shr};
-use std::ops::{AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign};
+use std::ops::Neg;
 use std::convert::{From, TryFrom};
 
 #[derive(Clone)]
@@ -69,10 +68,10 @@ impl Int {
         }
     }
 
-    fn plus(&self, b: &Int) -> Int { self.combine(b, false) }
-    fn minus(&self, b: &Int) -> Int { self.combine(b, true) }
+    pub(crate) fn plus(&self, b: &Int) -> Int { self.combine(b, false) }
+    pub(crate) fn minus(&self, b: &Int) -> Int { self.combine(b, true) }
 
-    fn times(&self, b: &Int) -> Int {
+    pub(crate) fn times(&self, b: &Int) -> Int {
         signed(self.negative != b.negative, product::multiply(&self.mag, &b.mag))
     }
 
@@ -87,10 +86,10 @@ impl Int {
         (signed(negative, q), signed(sign, r))
     }
 
-    fn quotient(&self, b: &Int) -> Int { self.quotient_pair(b, true).0 }
-    fn remainder(&self, b: &Int) -> Int { self.quotient_pair(b, true).1 }
+    pub(crate) fn quotient(&self, b: &Int) -> Int { self.quotient_pair(b, true).0 }
+    pub(crate) fn remainder(&self, b: &Int) -> Int { self.quotient_pair(b, true).1 }
 
-    fn left(&self, bits: &u32) -> Int {
+    pub(crate) fn left(&self, bits: &u32) -> Int {
         let mut n = self.mag.clone();
         let mut k = *bits;
         while k > 0 && !n.is_empty() {
@@ -101,7 +100,7 @@ impl Int {
         signed(self.negative, n)
     }
 
-    fn right(&self, bits: &u32) -> Int {
+    pub(crate) fn right(&self, bits: &u32) -> Int {
         let mut n = self.mag.clone();
         let mut k = *bits;
         let mut lost = false;
@@ -125,38 +124,3 @@ impl Neg for &Int {
     type Output = Int;
     fn neg(self) -> Int { signed(!self.negative, self.mag.clone()) }
 }
-
-macro_rules! binary {
-    ($op:ident, $name:ident, $assign:ident, $update:ident, $rhs:ident, $apply:ident) => {
-        impl $op<$rhs> for Int {
-            type Output = Int;
-            fn $name(self, rhs: $rhs) -> Int { self.$apply(&rhs) }
-        }
-        impl<'b> $op<&'b $rhs> for Int {
-            type Output = Int;
-            fn $name(self, rhs: &'b $rhs) -> Int { self.$apply(rhs) }
-        }
-        impl<'a> $op<$rhs> for &'a Int {
-            type Output = Int;
-            fn $name(self, rhs: $rhs) -> Int { self.$apply(&rhs) }
-        }
-        impl<'a, 'b> $op<&'b $rhs> for &'a Int {
-            type Output = Int;
-            fn $name(self, rhs: &'b $rhs) -> Int { self.$apply(rhs) }
-        }
-        impl $assign<$rhs> for Int {
-            fn $update(&mut self, rhs: $rhs) { *self = self.$apply(&rhs); }
-        }
-        impl<'b> $assign<&'b $rhs> for Int {
-            fn $update(&mut self, rhs: &'b $rhs) { *self = self.$apply(rhs); }
-        }
-    };
-}
-
-binary!(Add, add, AddAssign, add_assign, Int, plus);
-binary!(Sub, sub, SubAssign, sub_assign, Int, minus);
-binary!(Mul, mul, MulAssign, mul_assign, Int, times);
-binary!(Div, div, DivAssign, div_assign, Int, quotient);
-binary!(Rem, rem, RemAssign, rem_assign, Int, remainder);
-binary!(Shl, shl, ShlAssign, shl_assign, u32, left);
-binary!(Shr, shr, ShrAssign, shr_assign, u32, right);

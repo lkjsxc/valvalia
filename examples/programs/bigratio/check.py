@@ -1,5 +1,6 @@
 """Deterministic batch oracle. Keep both sides under target for replay."""
 import argparse
+from fractions import Fraction
 import math
 import os
 from pathlib import Path
@@ -87,6 +88,18 @@ def cases(stage):
         y *= -1 if b < 0 else 1
         assert a*x+b*y == math.gcd(a, b) == u
         yield f"gcd {a} {b}", f"{u} {x} {y}"
+    if stage < 7:
+        return
+    for p, q, r, s, k in [(2, -6, 6, 9, 23), (0, 2, 0, 1, 10), (-4, -2, 8, 4, 0),
+                           (-7, 3, 1, 2, 1), (1, -101, 0, -4, 2),
+                           (BASE**3+3, 9, BASE**2, -21, 15)]:
+        a, b = Fraction(p, q), Fraction(r, s)
+        scaled = int(a*10**k)
+        digits = str(abs(scaled)).zfill(k+1)
+        fixed = ("-" if scaled < 0 else "") + (digits[:-k]+"."+digits[-k:] if k else digits)
+        result = [a, b, (a>b)-(a<b), a+b, a-b, a*b, a/b if b else "zero", fixed]
+        yield f"ratio {p}/{q} {r}/{s} {k}", " ".join(map(str, result))
+    yield "ratio 1/0 2/3 4", "zero"
 
 
 def batch(engine, stage):
@@ -112,6 +125,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), default=6)
+    parser.add_argument("--through", type=int, choices=range(1, 8), default=7)
     args = parser.parse_args()
     batch(args.engine, args.through)
