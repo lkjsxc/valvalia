@@ -55,7 +55,7 @@ pub fn replay(log: &[Vec<usize>], out: &mut String) {
                 dirty::mark(&mut damage, frame::bounds(&p));
                 panes.push(p);
             }
-            12..=17 | 20 | 25 => {
+            12..=17 | 20 | 25..=27 => {
                 for p in &mut panes {
                     if p.id == a[1] {
                         dirty::before(&mut damage, p, a);

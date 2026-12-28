@@ -8,6 +8,7 @@ pub struct Pane {
     pub id: usize,
     pub screen: Screen<80>,
     pub history: History<80>,
+    pub stream: crate::stream::Stream,
     pub left: usize,
     pub top: usize,
     pub visible: bool,
@@ -20,6 +21,7 @@ pub fn create(a: &[usize]) -> Pane {
         top: a[3],
         screen: row::screen::<80>(a[4], a[5]),
         history: history::ring::<80>(a[6]),
+        stream: crate::stream::start(),
         visible: true,
     }
 }
@@ -62,6 +64,12 @@ pub fn edit(p: &mut Pane, a: &[usize], rules: &[glyph::Width], out: &mut String)
         12 => row::position(&mut p.screen, a[2], a[3]),
         13 => write(p, a, rules, out),
         14 => history::scroll(&mut p.screen, &mut p.history, a[2], a[3], a[4]),
+        26 => feed(p, a, rules, out),
+        27 => {
+            if let Some(offset) = crate::stream::end(&mut p.stream) {
+                out.push_str(&format!("E {} {}\n", p.id, offset));
+            }
+        }
         25 => row::erase(&mut p.screen, a[2]),
         20 => crate::resize::resize(p, a[2], a[3]),
         16 => p.visible = a[2] != 0,
@@ -71,5 +79,15 @@ pub fn edit(p: &mut Pane, a: &[usize], rules: &[glyph::Width], out: &mut String)
             history::dump(&p.history, p.screen.width, out);
         }
         _ => {}
+    }
+}
+
+fn feed(p: &mut Pane, a: &[usize], rules: &[glyph::Width], out: &mut String) {
+    let batch = crate::stream::push(&mut p.stream, a[2], &a[3..]);
+    for item in batch.events {
+        apply(p, item.event, item.style, rules);
+    }
+    if let Some(offset) = batch.fault {
+        out.push_str(&format!("E {} {}\n", p.id, offset));
     }
 }

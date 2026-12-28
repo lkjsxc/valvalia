@@ -19,7 +19,7 @@ fn cells<const SIZE: usize>(log: &[Vec<usize>]) {
 fn main() {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).unwrap();
-    let log: Vec<Vec<usize>> = text.lines().map(|l|l.split_whitespace().map(|s|s.parse().unwrap()).collect()).collect();
+    let log: Vec<Vec<usize>> = text.lines().map(parse).collect();
     cells::<8>(&log);
     cells::<16>(&log);
     // Each following scene starts afresh.
@@ -77,6 +77,7 @@ fn write_cell(row: &mut [u64], w:usize, cursor:&mut usize, last:&mut Option<usiz
 struct Pane {
     id: usize, left: usize, top: usize, visible: bool,
     width: usize, rows: Vec<Vec<u64>>, limit: usize, past: Vec<Vec<u64>>,
+    stream: Vec<(u8,usize)>, offset: usize, failed: bool,
     x: usize, y: usize, last: Option<usize>
 }
 impl Pane {
@@ -122,10 +123,11 @@ fn replay(log:&[Vec<usize>]){
     let (mut w,mut h)=(1,1);
     let mut clip=(80,24,1,1);
     let mut old=vec![0];
+    let mut frame=None;
     let mut panes:Vec<Pane>=vec![];
     for a in log {
         match a[0] {
-            10=>{panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);old=vec![0;w*h];}
+            10=>{frame=None;panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);old=vec![0;w*h];}
             18=>clip=(a[1],a[2],a[3],a[4]),
             24=>{
                 let grid=compose(&panes,w,h,clip);
@@ -138,7 +140,14 @@ fn replay(log:&[Vec<usize>]){
                 let msg=runs(&grid,&old,w,false);
                 packet(&msg,a[1],a[2]);
             }
+            30=>frame=Some(0usize),
             22=>{
+                if let Some(n)=&mut frame {
+                    *n+=1;
+                    let mut ordered:Vec<_>=panes.iter().collect();
+                    ordered.sort_by_key(|p|p.id);
+                    for p in ordered {println!("K {} {} {} {}",n,p.id,p.x,p.y);}
+                }
                 let grid=compose(&panes,w,h,clip);
                 print!("F\n{}.\n",runs(&grid,&old,w,a[1]!=0));
                 old=grid;
@@ -157,12 +166,17 @@ fn replay(log:&[Vec<usize>]){
                 println!();
             }
             11=>panes.push(Pane{id:a[1],left:a[2],top:a[3],visible:true,width:a[4],rows:vec![vec![0;a[4]];a[5]],limit:a[6],..Default::default()}),
-            12..=17|20|25=>{
+            12..=17|20|25..=27=>{
                 let p=panes.iter_mut().find(|p|p.id==a[1]).unwrap();
                 match a[0] {
                     12=>p.position(a[2],a[3]),
                     13=>p.write(a),
                     14=>p.scroll(a[2],a[3],a[4]),
+                    26=>p.feed(a),
+                    27=>{
+                        if !p.failed && !p.stream.is_empty(){println!("E {} {}",p.id,p.offset);}
+                        p.failed=false;p.stream.clear();p.offset=0;
+                    }
                     25=>for x in p.x..p.width.min(p.x+a[2]) {remove(&mut p.rows[p.y],x);},
                     20=>p.resize(a[2],a[3]),
                     16=>p.visible=a[2]!=0,
@@ -175,7 +189,7 @@ fn replay(log:&[Vec<usize>]){
     }
 }
 fn compose(panes:&[Pane],w:usize,h:usize,(left,top,cw,ch):(usize,usize,usize,usize))->Vec<u64>{
-    (0..w*h).map(|i|{
+    let raw:Vec<_>=(0..w*h).map(|i|{
         let x=i%w+80; let y=i/w+24;
         if !(left..left+cw).contains(&x)||!(top..top+ch).contains(&y){return 0}
         panes.iter().rev().find_map(|p|{
@@ -183,6 +197,13 @@ fn compose(panes:&[Pane],w:usize,h:usize,(left,top,cw,ch):(usize,usize,usize,usi
             let row=p.rows.get(y.checked_sub(p.top)?)?;
             Some(*row.get(x.checked_sub(p.left)?)?+((p.id as u64)<<56))
         }).unwrap_or(0)
+    }).collect();
+    raw.iter().enumerate().map(|(i,&cell)|{
+        let owner = (cell>>56)<<56;
+        let same = |j:usize| raw[j]>>56 == cell>>56;
+        if cell&HEAD!=0 && (i%w==w-1 || !same(i+1)) {return owner}
+        if cell&TAIL!=0 && (i%w==0 || !same(i-1)) {return owner}
+        cell
     }).collect()
 }
 impl Pane {
@@ -219,4 +240,51 @@ fn packet(msg:&str,limit:usize,stop:usize){
     print!("W {} {}",calls+usize::from(failed),if failed{format!("!{n}")}else{"ok".into()});
     for byte in accepted.bytes(){print!(" {byte}");}
     println!();
+}
+
+fn parse(line:&str)->Vec<usize> {
+    let (head,rest)=line.split_once('"').unwrap_or((line,""));
+    let mut words:Vec<usize>=head.split_whitespace().map(|v|v.parse().unwrap()).collect();
+    let mut bytes=rest.bytes();
+    while let Some(b)=bytes.next() {
+        let value=match b {
+            b'"'=>break,
+            b'\\'=>match bytes.next().unwrap(){
+                b'n'=>10,b't'=>9,b'r'=>13,
+                b'x'=>{
+                    let digits=bytes.by_ref().take(2).map(char::from).collect::<String>();
+                    u8::from_str_radix(&digits,16).unwrap()
+                }
+                c=>c,
+            },
+            c=>c
+        };
+        words.push(value as usize);
+    }
+    words
+}
+
+impl Pane {
+    fn feed(&mut self,a:&[usize]) {
+        if self.failed{return}
+        for &byte in &a[3..] {
+            self.stream.push((byte as u8,a[2]));
+            let raw:Vec<_>=self.stream.iter().map(|e|e.0).collect();
+            match std::str::from_utf8(&raw) {
+                Ok(_)=>{
+                    let mut cmd=vec![13,self.id,self.stream[0].1];
+                    cmd.extend(raw.iter().map(|&v|v as usize));
+                    self.write(&cmd);
+                    self.offset+=raw.len();
+                    self.stream.clear();
+                }
+                Err(err) if err.error_len().is_none()=>(),
+                Err(_)=>{
+                    println!("E {} {}",self.id,self.offset);
+                    self.failed=true;
+                    break
+                }
+            }
+        }
+    }
 }

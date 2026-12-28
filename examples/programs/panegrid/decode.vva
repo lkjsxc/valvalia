@@ -99,3 +99,7 @@ pub fn finish(d: &Decoder) -> Result<(), Invalid> {
     }
     Ok(())
 }
+
+pub fn pending(d: &Decoder) -> bool {
+    d.needed != 0
+}

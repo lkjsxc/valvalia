@@ -37,10 +37,13 @@ pub fn mark(d: &mut Damage, area: Rect) {
     if hit.x >= hit.end_x {
         return;
     }
+    // Include glyph partners across the bounds of a moving overlay.
+    let left = (hit.x - 80).saturating_sub(1);
+    let right = (hit.end_x - 80 + 1).min(d.width);
     for y in hit.y..hit.end_y {
         let row = &mut d.rows[y - 24];
-        row.start = row.start.min(hit.x - 80);
-        row.end = row.end.max(hit.end_x - 80);
+        row.start = row.start.min(left);
+        row.end = row.end.max(right);
     }
 }
 
@@ -52,6 +55,7 @@ pub fn before(d: &mut Damage, p: &Pane, a: &[usize]) {
     }
     let s = &p.screen;
     match a[0] {
+        26 => mark(d, frame::bounds(p)),
         13 => {
             if a.len() == 4 && a[3] >= 32 && a[3] < 127 {
                 let x = p.left + s.x;

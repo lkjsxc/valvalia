@@ -43,11 +43,21 @@ def check(engine, stage):
         extra = (HERE/"fixtures/retry.log").read_bytes() + (HERE/"fixtures/style.log").read_bytes()
         data += extra
         scenes += extra
+    if stage >= 13:
+        data += (HERE/"fixtures/stream.log").read_bytes()
+        data += (HERE/"fixtures/edges.log").read_bytes()
+    if stage >= 11:
+        cases = suite(120)
+        data += cases
+        scenes += cases
     expected = run([WORK/"reference"], data)
     (WORK/"expected").write_bytes(expected)
     cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE/"main.vva",
            "--engine", engine, "--grant", "input", "--grant", "out"]
-    actual = run(cmd, data)
+    if stage >= 11:
+        actual = benchmark(engine, cmd, data)
+    else:
+        actual = run(cmd, data)
     (WORK/"actual").write_bytes(actual)
     if stage >= 8:
         verify(scenes, actual)
@@ -56,29 +66,24 @@ def check(engine, stage):
             if a != b:
                 raise SystemExit(f"line {i} got {a[:160]!r} expected {b[:160]!r}")
         raise SystemExit(f"length {len(actual)} expected {len(expected)}")
-    if stage >= 11:
-        benchmark(engine, cmd, 120)
     if stage >= 12:
         import verdicts
         verdicts.compare(HERE, WORK)
+    if stage >= 13:
+        import paired
+        paired.compare(HERE, WORK, cmd, run)
     print(engine, "complete", stage, "of", stage, len(expected.splitlines()), "records")
 
-def benchmark(engine, cmd, n):
-    import time
-    log = suite(n)
-    start = time.monotonic()
-    expected = run([WORK/"reference"], log)
-    rust = time.monotonic()-start
-    result = run(cmd + ["--entry", "timed", "--grant", "clock"], log, timeout=480)
+def benchmark(engine, cmd, data):
+    result = run(cmd + ["--entry", "timed", "--grant", "clock"], data, timeout=180)
     elapsed = [int(row[2:]) for row in result.splitlines() if row.startswith(b"T ")]
-    actual = b"".join(row for row in result.splitlines(True) if not row.startswith(b"T "))
-    assert len(elapsed) == 3 and expected == actual
-    verify(log, actual)
-    print(engine, "frames/path", n, "sparse/scroll/move ns", *elapsed, "Rust process s", round(rust, 4))
+    assert len(elapsed) >= 3 and min(elapsed[-3:]) > 0
+    print(engine, "120 frames/path, sparse/scroll/move ns", *elapsed[-3:])
+    return b"".join(row for row in result.splitlines(True) if not row.startswith(b"T "))
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     check(args.engine, args.through)

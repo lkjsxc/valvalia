@@ -1,3 +1,14 @@
+mod playback;
+mod wire;
+mod word;
+mod edges;
+mod literal;
+mod stream;
+mod pairing;
+mod worker;
+mod schedule;
+mod collect;
+mod parallel;
 mod decimal;
 mod protocol;
 mod source;
@@ -42,7 +53,7 @@ fn play<const N: usize>(log: &[Vec<usize>], out: &mut String) {
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let log = match source::read(&mut input) {
+    let log = match source::read(&mut input, false) {
         Ok(log) => log,
         Err(e) => {
             out.write(source::describe(&e).as_bytes());
@@ -50,23 +61,34 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         }
     };
     let mut result = String::new();
-    play::<4>(&log, &mut result);
-    play::<8>(&log, &mut result);
-    for a in &log { if a[0] == 4 { input::trace(a, &mut result); } }
+    diagnostics(&log, &mut result);
     scene::replay(&log, &mut result);
     out.write(result.as_bytes());
+}
+
+fn diagnostics(log: &[Vec<usize>], out: &mut String) {
+    play::<4>(log, out);
+    play::<8>(log, out);
+    for a in log {
+        if a[0] == 4 {
+            input::trace(a, out);
+        }
+    }
 }
 
 // Each case begins with a fresh viewport. Keep text decoding and host
 // stream operations outside the interval, and include trace encoding.
 pub fn timed(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
-    let log = match source::read(&mut input) {
+    let log = match source::read(&mut input, false) {
         Ok(log) => log,
         Err(e) => {
             out.write(source::describe(&e).as_bytes());
             return;
         }
     };
+    let mut prefix = String::new();
+    diagnostics(&log, &mut prefix);
+    out.write(prefix.as_bytes());
     let mut start = 0usize;
     while start < log.len() {
         let mut end = start + 1;
@@ -80,5 +102,46 @@ pub fn timed(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
         out.write(format!("T {}\n", elapsed).as_bytes());
         out.write(result.as_bytes());
         start = end;
+    }
+}
+
+pub fn threaded(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let log = match source::read(&mut input, true) {
+        Ok(log) => log,
+        Err(e) => {
+            out.write(source::describe(&e).as_bytes());
+            return;
+        }
+    };
+    let mut result = String::new();
+    let mut begin = 0usize;
+    while begin < log.len() {
+        let mut end = begin + 1;
+        while end < log.len() && log[end][0] != 10 {
+            end += 1;
+        }
+        let scene = &log[begin..end];
+        threads.run(|| parallel::replay(scene, &mut result));
+        begin = end;
+    }
+    out.write(result.as_bytes());
+}
+
+pub fn replay(mut input: Stdin, mut out: Stdout) {
+    let bytes = match source::collect(&mut input) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            out.write(source::describe(&e).as_bytes());
+            return;
+        }
+    };
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => {
+            match playback::expand(text) {
+                Ok(result) => out.write(result.as_bytes()),
+                Err(e) => out.write(source::describe(&e).as_bytes()),
+            }
+        }
+        Err(_) => out.write(b"ERROR 0 0 trace is not UTF-8\n"),
     }
 }

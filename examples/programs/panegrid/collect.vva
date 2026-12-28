@@ -1,0 +1,84 @@
+use crate::dirty::{self, Damage};
+use crate::frame::{self, Frame};
+use crate::geometry::Rect;
+use crate::runs;
+use crate::schedule::Barrier;
+use crate::trace;
+use crate::worker::Update;
+
+// The collector owns both grids. A worker may finish an entire window
+// before its sibling starts. Only the frame number, pane ID and original
+// stacking order affect the trace.
+pub struct Collector {
+    pub current: Frame,
+    previous: Frame,
+    damage: Damage,
+    clip: Rect,
+    next: usize,
+}
+
+pub fn start(width: usize, height: usize, clip: Rect) -> Collector {
+    let mut damage = dirty::empty(width, height);
+    dirty::mark(&mut damage, clip);
+    Collector {
+        current: frame::blank(width, height),
+        previous: frame::blank(width, height),
+        damage,
+        clip,
+        next: 1,
+    }
+}
+
+fn merge(total: &mut Damage, incoming: &Damage) {
+    for y in 0..incoming.rows.len() {
+        let src = incoming.rows[y];
+        if src.start < src.end {
+            let dest = &mut total.rows[y];
+            dest.start = dest.start.min(src.start);
+            dest.end = dest.end.max(src.end);
+        }
+    }
+}
+
+fn record(s: &mut Collector, item: &Update, out: &mut String) {
+    assert_eq!(s.next, item.number);
+    merge(&mut s.damage, &item.damage);
+    let p = &item.image;
+    out.push_str(&format!("K {} {} {} {}\n", item.number, p.id, p.screen.x, p.screen.y));
+    out.push_str(&item.diagnostics);
+}
+
+fn change_clip(s: &mut Collector, clip: Rect) {
+    let prior = s.clip;
+    if prior.x != clip.x || prior.y != clip.y ||
+       prior.end_x != clip.end_x || prior.end_y != clip.end_y {
+        dirty::mark(&mut s.damage, prior);
+        dirty::mark(&mut s.damage, clip);
+        s.clip = clip;
+    }
+}
+
+pub fn present(
+    s: &mut Collector,
+    barrier: &Barrier,
+    lower: Update,
+    upper: Update,
+    out: &mut String,
+) {
+    assert_eq!(s.next, barrier.frame);
+    change_clip(s, barrier.clip);
+    if lower.image.id < upper.image.id {
+        record(s, &lower, out);
+        record(s, &upper, out);
+    } else {
+        record(s, &upper, out);
+        record(s, &lower, out);
+    }
+
+    let layers = [lower.image, upper.image];
+    frame::redraw(&mut s.current, &layers, s.clip, &s.damage);
+    let it = runs::scan(&s.damage, &s.current, &s.previous);
+    trace::dispatch(it, barrier.reverse, &mut s.previous, out);
+    dirty::clear(&mut s.damage);
+    s.next += 1;
+}

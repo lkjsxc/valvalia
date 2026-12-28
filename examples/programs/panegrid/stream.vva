@@ -1,0 +1,67 @@
+// A byte stream can span frame boundaries. The style of the lead byte
+// belongs to the whole scalar. After an error suppress the rest of the
+// stream up to the explicit terminator, reporting one absolute offset.
+use crate::decode::{self, Decoder, Event};
+
+pub struct Stream {
+    decoder: Decoder,
+    failed: bool,
+    lead_style: usize,
+}
+
+pub struct Styled {
+    pub event: Event,
+    pub style: usize,
+}
+
+pub fn start() -> Stream {
+    Stream {
+        decoder: decode::fresh(),
+        failed: false,
+        lead_style: 0,
+    }
+}
+
+pub struct Batch {
+    pub events: Vec<Styled>,
+    pub fault: Option<usize>,
+}
+
+pub fn push(stream: &mut Stream, style: usize, input: &[usize]) -> Batch {
+    let mut result = Batch { events: Vec::new(), fault: None };
+    if stream.failed {
+        return result;
+    }
+
+    // Decode one whole chunk. Only the first event can belong to a
+    // prefix from an earlier chunk. If no scalar finished, retain the
+    // old style unless the prefix itself began in this chunk.
+    let prior = decode::pending(&stream.decoder);
+    let mut raw = Vec::new();
+    let bytes: Vec<u8> = input.iter().map(|v| *v as u8).collect();
+    if let Err(error) = decode::feed(&mut stream.decoder, &bytes, &mut raw) {
+        stream.failed = true;
+        result.fault = Some(error.at);
+    }
+    let mut first = true;
+    for event in raw {
+        let attr = if first && prior { stream.lead_style } else { style };
+        result.events.push(Styled { event, style: attr });
+        first = false;
+    }
+    if !prior || !first {
+        stream.lead_style = style;
+    }
+    result
+}
+
+pub fn end(stream: &mut Stream) -> Option<usize> {
+    let mut fault = None;
+    if !stream.failed {
+        if let Err(error) = decode::finish(&stream.decoder) {
+            fault = Some(error.at);
+        }
+    }
+    *stream = start();
+    fault
+}

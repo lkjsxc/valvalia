@@ -1,6 +1,6 @@
 // Bound the log at the input boundary. No pane mutates until every
 // record has passed both syntax and state-dependent validation.
-use crate::protocol;
+use crate::{pairing, protocol};
 
 const MAX_BYTES: usize = 1048576;
 const MAX_COMMANDS: usize = 8192;
@@ -20,7 +20,7 @@ fn fault(line: usize, field: usize, reason: &'static str) -> Problem {
     Problem { line, field, reason }
 }
 
-fn collect(input: &mut Stdin) -> Result<Vec<u8>, Problem> {
+pub fn collect(input: &mut Stdin) -> Result<Vec<u8>, Problem> {
     let mut chunk = [0u8; 4096];
     let mut bytes = Vec::new();
     loop {
@@ -53,18 +53,24 @@ fn number(word: &str, line: usize, field: usize) -> Result<usize, Problem> {
 
 fn record(text: &str, line: usize) -> Result<Vec<usize>, Problem> {
     let mut words = Vec::new();
-    for token in text.split_whitespace() {
+    let quoted = text.split_once('"');
+    let prefix = match quoted { Some((head, _)) => head, None => text };
+    for token in prefix.split_whitespace() {
         let field = words.len() + 1;
         if field > MAX_FIELDS {
             return Err(fault(line, field, "record too long"));
         }
         words.push(number(token, line, field)?);
     }
+    if let Some((_, suffix)) = quoted {
+        crate::literal::append(suffix, line, &mut words, MAX_FIELDS)?;
+    }
     Ok(words)
 }
 
-pub fn parse(text: &str) -> Result<Vec<Vec<usize>>, Problem> {
+pub fn parse(text: &str, paired: bool) -> Result<Vec<Vec<usize>>, Problem> {
     let mut state = protocol::start();
+    let mut sequence = pairing::empty();
     let mut log = Vec::new();
     let mut line = 0usize;
     for raw in text.lines() {
@@ -76,18 +82,33 @@ pub fn parse(text: &str) -> Result<Vec<Vec<usize>>, Problem> {
         if log.len() >= MAX_COMMANDS {
             return Err(fault(line, 0, "too many commands"));
         }
-        match protocol::check(&mut state, &words) {
-            Ok(()) => log.push(words),
+        match protocol::check(&mut state, &words, paired) {
+            Ok(()) => {
+                if paired {
+                    if let Err(e) = pairing::accept(&mut sequence, &words) {
+                        return Err(fault(line, e.index + 1, e.reason));
+                    }
+                }
+                log.push(words);
+            }
             Err(e) => return Err(fault(line, e.index + 1, e.reason)),
+        }
+    }
+    if let Err(e) = protocol::finish(&state) {
+        return Err(fault(line + 1, e.index + 1, e.reason));
+    }
+    if paired {
+        if let Err(e) = pairing::finish(&sequence) {
+            return Err(fault(line + 1, e.index + 1, e.reason));
         }
     }
     Ok(log)
 }
 
-pub fn read(input: &mut Stdin) -> Result<Vec<Vec<usize>>, Problem> {
+pub fn read(input: &mut Stdin, paired: bool) -> Result<Vec<Vec<usize>>, Problem> {
     let bytes = collect(input)?;
     match std::str::from_utf8(&bytes) {
-        Ok(text) => parse(text),
+        Ok(text) => parse(text, paired),
         Err(_) => Err(fault(0, 0, "log is not UTF-8")),
     }
 }

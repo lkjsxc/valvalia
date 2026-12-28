@@ -4,10 +4,12 @@ pub struct State {
     active: bool,
     count: usize,
     height: [usize; 256],
+    streaming: [bool; 256],
+    unfinished: usize,
 }
 
 pub fn start() -> State {
-    State { active: false, count: 0, height: [0usize; 256] }
+    State { active: false, count: 0, height: [0usize; 256], streaming: [false; 256], unfinished: 0 }
 }
 
 pub struct Issue {
@@ -15,7 +17,7 @@ pub struct Issue {
     pub reason: &'static str,
 }
 
-fn invalid(index: usize, reason: &'static str) -> Issue {
+pub fn invalid(index: usize, reason: &'static str) -> Issue {
     Issue { index, reason }
 }
 
@@ -104,6 +106,23 @@ fn edit(s: &mut State, a: &[usize]) -> Result<(), Issue> {
     }
     match a[0] {
         12 => arity(a, 4),
+        26 => {
+            bytes(a, 3)?;
+            if !s.streaming[a[1]] {
+                s.streaming[a[1]] = true;
+                s.unfinished += 1;
+            }
+            range(a, 2, 0, 255)
+        }
+        27 => {
+            arity(a, 2)?;
+            if !s.streaming[a[1]] {
+                return Err(invalid(1, "stream not started"));
+            }
+            s.streaming[a[1]] = false;
+            s.unfinished -= 1;
+            Ok(())
+        }
         13 => {
             bytes(a, 3)?;
             range(a, 2, 0, 255)
@@ -134,12 +153,13 @@ fn edit(s: &mut State, a: &[usize]) -> Result<(), Issue> {
     }
 }
 
-pub fn check(s: &mut State, a: &[usize]) -> Result<(), Issue> {
+pub fn check(s: &mut State, a: &[usize], paired: bool) -> Result<(), Issue> {
     let op = a[0];
     if op <= 4 {
         return row_command(a);
     }
     if op == 10 {
+        finish(s)?;
         arity(a, 3)?;
         dimensions(a, 1)?;
         *s = start();
@@ -149,9 +169,12 @@ pub fn check(s: &mut State, a: &[usize]) -> Result<(), Issue> {
     if !s.active {
         return Err(invalid(0, "expected viewport"));
     }
+    if paired && op == 30 {
+        return arity(a, 2);
+    }
     match op {
         11 => open(s, a),
-        12..=17 | 20 | 25 => edit(s, a),
+        12..=17 | 20 | 25..=27 => edit(s, a),
         18 => {
             arity(a, 5)?;
             origin(a, 1)?;
@@ -169,4 +192,11 @@ pub fn check(s: &mut State, a: &[usize]) -> Result<(), Issue> {
         }
         _ => Err(invalid(0, "unknown command")),
     }
+}
+
+pub fn finish(s: &State) -> Result<(), Issue> {
+    if s.unfinished != 0 {
+        return Err(invalid(0, "unterminated byte stream"));
+    }
+    Ok(())
 }

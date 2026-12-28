@@ -38,6 +38,10 @@ pub fn compose(f: &mut Frame, panes: &[Pane], clip: Rect) {
     for p in panes {
         layer(f, p, visible);
     }
+    for y in 0..f.height {
+        let base = y * f.width;
+        crate::edges::repair(&mut f.cells[base..base + f.width], 0, f.width);
+    }
 }
 
 pub fn dump(f: &Frame, out: &mut String) {
@@ -79,5 +83,6 @@ pub fn redraw(f: &mut Frame, panes: &[Pane], clip: Rect, damage: &crate::dirty::
                 row[x - 80] = owner | src[x - p.left];
             }
         }
+        crate::edges::repair(row, band.start, band.end);
     }
 }
