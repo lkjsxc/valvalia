@@ -44,6 +44,7 @@ struct Op {
 }
 #[derive(Default,Clone)]
 struct Doc {
+    ignored: usize,
     pending: Vec<usize>,
     released: Vec<usize>,
     rows: BTreeMap<Key, (char,Option<(usize,usize)>)>,
@@ -52,6 +53,10 @@ struct Doc {
 
 impl Doc {
     fn send(&mut self,n:usize,ops:&[Op]) {
+        if self.clock[ops[n].site] >= ops[n].tick || self.pending.contains(&n) {
+            self.ignored+=1;
+            return;
+        }
         self.pending.push(n);
         while let Some(i) = self.pending.iter().position(|&j| ops[j].needs.iter().zip(self.clock).all(|(&x,y)|x<=y)) {
             let j=self.pending.remove(i);
@@ -118,6 +123,7 @@ fn main() {
                 cut=None;
                 for (s,n) in delayed.drain(..) {docs[s].send(n,&ops);}
             }
+            "ignored" => println!("ignored {}",docs[w[1].parse::<usize>().unwrap()].ignored),
             "queue" => {
                 let d=&docs[w[1].parse::<usize>().unwrap()];
                 print!("released");

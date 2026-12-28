@@ -15,11 +15,15 @@ def between(left, right, site, tick):
 
 class Doc:
     def __init__(self):
+        self.ignored = 0
         self.pending, self.released = [], []
         self.rows = []
         self.clock = [0] * 8
 
     def send(self, n, op):
+        if self.clock[op[0]] >= op[1] or any(n == i for i, _ in self.pending):
+            self.ignored += 1
+            return
         self.pending.append((n, op))
         while True:
             for i, (index, message) in enumerate(self.pending):
@@ -88,6 +92,8 @@ def predict(log):
             for site, n in delayed:
                 docs[site].send(n, ops[n])
             cut, delayed = None, []
+        elif cmd == 'ignored':
+            yield f'ignored {docs[int(args[0])].ignored}'
         elif cmd == 'queue':
             d = docs[int(args[0])]
             yield ' '.join(map(str, ['released', *d.released, 'waiting', *(i for i, _ in d.pending)]))

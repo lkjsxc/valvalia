@@ -11,10 +11,11 @@ struct Envelope {
 pub struct Inbox {
     waiting: Vec<Envelope>,
     released: Vec<usize>,
+    pub ignored: usize,
 }
 
 pub fn new() -> Inbox {
-    Inbox { waiting: Vec::new(), released: Vec::new() }
+    Inbox { ignored: 0, waiting: Vec::new(), released: Vec::new() }
 }
 
 impl Inbox {
@@ -32,6 +33,11 @@ impl Inbox {
     pub fn receive<R: Replica<Entry, Clock = Vector, Op = Operation>>(
         &mut self, doc: &mut R, number: usize, op: Operation,
     ) {
+        let seen = doc.clock().seen[op.stamp.site];
+        if seen >= op.stamp.tick || self.waiting.iter().any(|m| m.op.stamp == op.stamp) {
+            self.ignored += 1;
+            return;
+        }
         self.waiting.push(Envelope { number, op });
         while let Some(i) = self.ready(&doc.clock()) {
             let message = self.waiting.remove(i);

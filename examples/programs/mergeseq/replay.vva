@@ -91,6 +91,9 @@ impl Replay {
             }
             return Ok(String::new());
         }
+        if w[0] == "ignored" && w.len() == 2 {
+            return Ok(format!("ignored {}\n", self.queues[site].ignored));
+        }
         if w[0] == "queue" && w.len() == 2 {
             return Ok(self.queues[site].describe());
         }
