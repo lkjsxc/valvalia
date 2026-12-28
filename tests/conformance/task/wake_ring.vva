@@ -1,0 +1,25 @@
+// expect: value 27
+// Wake Ring's paired executor with a small service.
+use std::task;
+pub fn pair(first: &str, second: &str, reverse: bool) -> (String, String) {
+    let pool = task::Pool::new(vec![String::new(), String::new()]);
+    let mut values = pool.round(|i, output| {
+        let text = if (i == 0) != reverse { first } else { second };
+        *output = crate::service::run(text);
+    }).shutdown();
+    if reverse { values.swap(0, 1); }
+    let right = values.pop().unwrap();
+    (values.pop().unwrap(), right)
+}
+
+mod service {
+    pub fn run(text: &str) -> String { text.to_string() }
+}
+
+fn main(threads: Threads) -> usize {
+    let (a, b) = pair("ok", "pending", true);
+    let (x, y) = pair("ok", "pending", false);
+    assert_eq!(a, x);
+    assert_eq!(b, y);
+    a.len() * 10 + b.len()
+}

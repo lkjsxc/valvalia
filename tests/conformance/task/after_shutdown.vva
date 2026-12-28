@@ -1,0 +1,8 @@
+// expect: reject E_MOVE 6
+use std::task;
+fn main() {
+    let pool = task::Pool::new(vec![7usize]);
+    let states = pool.shutdown();
+    let next = pool.round(|_, state| *state += 1);
+    next.shutdown();
+}

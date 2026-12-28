@@ -1,0 +1,9 @@
+// expect: reject E_MOVE 7
+use std::task;
+fn main() {
+    let pool = task::Pool::new(vec![0usize]);
+    let (pool, replies) = pool.request(|_, _, version| version);
+    let (pool, first) = pool.accept(replies);
+    let (pool, second) = pool.accept(replies);
+    pool.shutdown();
+}

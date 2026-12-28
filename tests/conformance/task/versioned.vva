@@ -1,0 +1,21 @@
+// expect: value 243
+use std::task;
+fn main(threads: Threads) -> usize {
+    let pool = task::Pool::new(vec![0usize, 1]);
+    let other = task::Pool::new(vec![7usize]);
+    let (other, alien) = other.request(|_, _, version| version);
+    let (pool, old) = pool.request(|_, count, version| { *count += 1; version });
+    let (pool, wrong_owner) = pool.accept(alien);
+    assert!(wrong_owner.is_none());
+    assert_eq!(other.shutdown()[0], 7);
+    let (pool, latest) = pool.request(|_, count, version| {
+        *count += 1;
+        version * 10 + *count
+    });
+    let (pool, stale) = pool.accept(old);
+    assert!(stale.is_none());
+    let (pool, current) = pool.accept(latest);
+    let values = current.unwrap();
+    assert_eq!(pool.shutdown()[0], 2);
+    values[0] * 10 + values[1]
+}

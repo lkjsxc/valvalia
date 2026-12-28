@@ -9,10 +9,10 @@ count=0
 finish() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" = 0 ] && [ "$count" = 10 ]; then
-        echo "task witness complete ($count/10)"
+    if [ "$status" = 0 ] && [ "$count" = 15 ]; then
+        echo "task witness complete ($count/15)"
     else
-        echo "task witness failed ($count/10, exit $status)" >&2
+        echo "task witness failed ($count/15, exit $status)" >&2
         exit 1
     fi
 }
@@ -45,6 +45,79 @@ mod task {
         lanes.into_iter().flatten().collect()
     }
 
+    pub struct Pool<S> {
+        states: Vec<S>,
+        owner: std::sync::Arc<()>,
+        version: usize,
+    }
+
+    pub struct Replies<T> {
+        owner: std::sync::Arc<()>,
+        version: usize,
+        values: Vec<T>,
+    }
+
+    impl<S: Send> Pool<S> {
+        pub fn new(states: Vec<S>) -> Self {
+            Self { states, owner: std::sync::Arc::new(()), version: 0 }
+        }
+
+        pub fn round(mut self, visit: impl Fn(usize, &mut S) + Sync) -> Self {
+            self.version += 1;
+            std::thread::scope(|scope| {
+                let visit = &visit;
+                for (i, state) in self.states.iter_mut().enumerate() {
+                    scope.spawn(move || visit(i, state));
+                }
+            });
+            self
+        }
+
+        pub fn request<T: Send>(mut self, work: impl Fn(usize, &mut S, usize) -> T + Sync)
+            -> (Self, Replies<T>) {
+            self.version += 1;
+            let version = self.version;
+            let values = std::thread::scope(|scope| {
+                let work = &work;
+                let jobs: Vec<_> = self.states.iter_mut().enumerate()
+                    .map(|(i, state)| scope.spawn(move || work(i, state, version))).collect();
+                jobs.into_iter().map(|job| job.join().unwrap()).collect()
+            });
+            let owner = self.owner.clone();
+            (self, Replies { owner, version, values })
+        }
+
+        pub fn accept<T>(self, replies: Replies<T>) -> (Self, Option<Vec<T>>) {
+            let fresh = std::sync::Arc::ptr_eq(&self.owner, &replies.owner)
+                && self.version == replies.version;
+            (self, fresh.then_some(replies.values))
+        }
+
+        pub fn stream<T: Send>(mut self, next: impl Fn(usize, &mut S) -> Option<T> + Sync,
+            mut receive: impl FnMut(usize, T)) -> Self {
+            self.version += 1;
+            let mut live: Vec<_> = self.states.iter_mut().enumerate().collect();
+            while !live.is_empty() {
+                std::thread::scope(|scope| {
+                    let next = &next;
+                    let jobs: Vec<_> = live.drain(..).map(|(i, state)| {
+                        scope.spawn(move || (i, next(i, state), state))
+                    }).collect();
+                    let wave: Vec<_> = jobs.into_iter().map(|j| j.join().unwrap()).collect();
+                    for (i, message, state) in wave {
+                        if let Some(value) = message {
+                            receive(i, value);
+                            live.push((i, state));
+                        }
+                    }
+                });
+            }
+            self
+        }
+
+        pub fn shutdown(self) -> Vec<S> { self.states }
+    }
+
     pub struct Join<T>(T);
     impl<T> Join<T> {
         pub fn join(self) -> T { self.0 }
@@ -73,11 +146,12 @@ mod task {
     }
 }
 RS
-cases='owned shared update nested transfer pipeline fanout request_reply merge_seq filtered'
+cases='owned shared update nested transfer pipeline fanout request_reply merge_seq filtered pool_cache versioned shutdown stream wake_ring'
 for name in $cases; do
     file=tests/conformance/task/$name.vva
     echo "mod $name {"
     sed -e 's/^use std::task;$/use super::task;/' \
+        -e 's/crate::service::run/service::run/' \
         -e 's/^fn main(threads: Threads)/pub fn run()/' "$file"
     echo '}'
 done >> "$work/twins.rs"

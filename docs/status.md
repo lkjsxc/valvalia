@@ -6,7 +6,9 @@
   rule. The worker's result must be joined once. Both closures can read the
   same state and its owner can commit both changes.
   [Ordered phases](language.md#ordered-message-batches) transfer owned messages
-  to the next batch. [Cases](../tests/conformance/task/)
+  to the next batch. [Worker pools](language.md#worker-pools) keep state
+  across rounds, reject stale replies and stream one message per worker
+  per step. [Cases](../tests/conformance/task/)
   · [Rust twins](../tools/task-witness.sh)
 
 - [Tuple comparisons](../tests/conformance/tuple_comparison/) check every
