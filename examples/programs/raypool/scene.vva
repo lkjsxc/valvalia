@@ -47,10 +47,11 @@ pub struct Object {
 pub struct Scene {
     pub objects: Vec<Object>,
     index: tree::Tree,
+    pub paint: crate::paint::Palette,
 }
 
 pub fn empty() -> Scene {
-    Scene { objects: Vec::new(), index: tree::empty() }
+    Scene { objects: Vec::new(), index: tree::empty(), paint: crate::paint::palette() }
 }
 
 pub fn read_ray(f: &mut Fields) -> Result<Ray, Fault> {

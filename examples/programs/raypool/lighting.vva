@@ -1,0 +1,64 @@
+use crate::algebra::Metric;
+use crate::camera::Ray;
+use crate::paint::{black, tint, Lamp};
+use crate::scene::{Hit, Scene};
+use crate::vector::V;
+
+pub struct Point {
+    pub position: V,
+    pub normal: V,
+}
+
+pub fn point(incoming: Ray, hit: Hit) -> Point {
+    let normal = if hit.normal.dot(incoming.dir) > 0.0 {
+        hit.normal * -1.0
+    } else {
+        hit.normal
+    };
+    Point {
+        position: incoming.origin + incoming.dir * hit.distance,
+        normal,
+    }
+}
+
+pub struct Exposure {
+    pub blocker: usize,
+    pub diffuse: V,
+}
+
+pub fn illuminate(world: &Scene, at: &Point, pigment: V, lamp: Lamp) -> Exposure {
+    let delta = lamp.position - at.position;
+    let distance = delta.length();
+    if distance <= 0.000001 { return Exposure { blocker: 0, diffuse: black() }; }
+    let dir = delta * (1.0 / distance);
+    let cosine = at.normal.dot(dir);
+    if cosine <= 0.0 { return Exposure { blocker: 0, diffuse: black() }; }
+    let shadow = Ray {
+        origin: at.position,
+        dir,
+        low: 0.000001,
+        high: distance,
+    };
+    if let Some(hit) = world.closest(shadow) {
+        return Exposure { blocker: hit.id, diffuse: black() };
+    }
+    Exposure {
+        blocker: 0,
+        diffuse: tint(pigment, lamp.power) * cosine,
+    }
+}
+
+pub fn diffuse(world: &Scene, ray: Ray, out: &mut Stdout) {
+    if let Some(hit) = world.closest(ray) {
+        let at = point(ray, hit);
+        let pigment = world.paint.materials[hit.material].pigment;
+        for lamp in &world.paint.lamps {
+            let lit = illuminate(world, &at, pigment, *lamp);
+            let c = crate::paint::rgb(lit.diffuse);
+            out.write(format!("light {} {} {} {} {}\n",
+                hit.id, lit.blocker, c[0], c[1], c[2]).as_bytes());
+        }
+    } else {
+        out.write(b"miss\n");
+    }
+}

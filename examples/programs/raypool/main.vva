@@ -1,3 +1,5 @@
+mod paint;
+mod lighting;
 mod bounds;
 mod tree;
 mod scan;
@@ -62,6 +64,10 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
             f.end()?;
             scan::survey(world, count, seed, out);
         }
+        "material" => world.paint.material(&mut f)?,
+        "light" => world.paint.lamp(&mut f)?,
+        "sky" => world.paint.background(&mut f)?,
+        "diffuse" => lighting::diffuse(world, scene::read_ray(&mut f)?, out),
         _ => return Err(Report::from(Fault::Command)),
     }
     Ok(())

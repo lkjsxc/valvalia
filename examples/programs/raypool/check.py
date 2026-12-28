@@ -2,6 +2,7 @@
 import argparse
 import math
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -52,16 +53,46 @@ def cases(stage):
         data += (HERE / "fixtures/triangle.txt").read_text()
     if stage >= 5:
         data += (HERE / "fixtures/tree.txt").read_text()
+    if stage >= 6:
+        data += (HERE / "fixtures/shadow.txt").read_text()
     return data
 
 
-def check(engine, stage, tmp):
+def shadow_control(cmd, oracle, tmp):
+    data = (HERE / "fixtures/shadow.txt").read_text()
+    expected = run([oracle], data)
+    assert expected.splitlines() == ["light 9 0 204 102 51", "light 9 8 0 0 0"]
+    compare(run(cmd, data), expected)
+    scratch = tmp / "mutant"
+    scratch.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copy(path, scratch)
+    path = scratch / "lighting.vva"
+    code = path.read_text()
+    assert code.count("high: distance,") == 1
+    path.write_text(code.replace("high: distance,", "high: f64::INFINITY,"))
+    edited = cmd.copy()
+    edited[2] = scratch / "main.vva"
+    got = run(edited, data)
+    assert got.splitlines() == ["light 9 4 0 0 0", "light 9 8 0 0 0"], got
+    try:
+        compare(got, expected)
+    except AssertionError as exc:
+        print("shadow control rejected", exc)
+    else:
+        raise AssertionError("unbounded shadow passed")
+
+
+def check(engine, stage, tmp, mutant):
     oracle = tmp / "oracle"
     run(["rustc", "--edition=2021", HERE / "oracle.rs", "-o", oracle])
     data = cases(stage)
     want = run([oracle], data)
     cmd = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
            "--grant", "input", "--grant", "out"]
+    if mutant:
+        shadow_control(cmd, oracle, tmp)
+        return
     got = run(cmd, data)
     compare(got, want)
     if stage >= 2:
@@ -75,7 +106,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True)
+    parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
-        check(args.engine, args.through, Path(folder))
+        check(args.engine, args.through, Path(folder), args.mutant)

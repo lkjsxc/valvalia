@@ -40,7 +40,7 @@ struct Ray{ o:V,d:V,lo:f64,hi:f64 }
 struct Hit{ t:f64,id:usize,m:usize,n:V }
 enum Shape{ Ball(V,f64), Face(V,V,V) }
 #[derive(Default)]
-struct World { objects:std::collections::BTreeMap<usize,(usize,Shape)> }
+struct World { sky:V, lamps:Vec<(V,V)>, colors:std::collections::HashMap<usize,(V,f64)>, objects:std::collections::BTreeMap<usize,(usize,Shape)> }
 impl Args<'_> {
     fn ray(&mut self)->Ray { Ray{o:self.vec(),d:unit(self.vec()),lo:self.num(),hi:self.num()} }
 }
@@ -72,6 +72,28 @@ impl World {
             if best.is_none_or(|h:Hit|t<h.t) {best=Some(Hit{t,id,m,n})}
         }
         best
+    }
+}
+
+
+fn rgb(v:V)->String {
+    let [r,g,b]=v.map(|x|(x.clamp(0.,1.)*255.).round() as u32);
+    format!("{r} {g} {b}")
+}
+impl World{
+    fn lit(&self,ray:Ray,h:Hit,(light,power):(V,V))->(usize,V){
+        let p=add(ray.o,mul(ray.d,h.t));
+        let n=if dot(ray.d,h.n)>0.{mul(h.n,-1.)}else{h.n};
+        let delta=sub(light,p);
+        let d=unit(delta);
+        let amount=dot(n,d);
+        let hi=dot(delta,delta).sqrt();
+        if amount<=0. || hi<=1e-6 {return (0,[0.;3])}
+        if let Some(blocker)=self.hit(Ray{o:p,d,lo:1e-6,hi}){
+            return (blocker.id,[0.;3])
+        }
+        let paint=self.colors.get(&h.m).map_or([1.;3],|x|x.0);
+        (0,std::array::from_fn(|i|power[i]*paint[i]*amount))
     }
 }
 
@@ -124,6 +146,18 @@ fn main(){
                         None=>println!("miss")
                     }
                 }
+            }
+            "material"=>{world.colors.insert(a.id(),(a.vec(),a.num()));}
+            "light"=>world.lamps.push((a.vec(),a.vec())),
+            "sky"=>world.sky=a.vec(),
+            "diffuse"=>{
+                let r=a.ray();
+                if let Some(h)=world.hit(r){
+                    for &lamp in &world.lamps {
+                        let (b,c)=world.lit(r,h,lamp);
+                        println!("light {} {} {}",h.id,b,rgb(c));
+                    }
+                }else{println!("miss")}
             }
             _=>error("command")
         }
