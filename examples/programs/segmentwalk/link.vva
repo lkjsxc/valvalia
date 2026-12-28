@@ -27,18 +27,19 @@ pub struct Datagram {
 // Delayed packets own wire bytes, never references to the sender.
 pub struct Channel {
     pub sent: usize,
+    pub lost: usize,
     pub pending: Vec<Datagram>,
 }
 
 impl Channel {
     pub fn new() -> Channel {
-        Channel { sent: 0, pending: Vec::new() }
+        Channel { sent: 0, lost: 0, pending: Vec::new() }
     }
 
     pub fn post(&mut self, now: usize, flight: Flight) {
         self.sent += 1;
         let route = flight.route;
-        if route.delay == 0 { return; }
+        if route.delay == 0 { self.lost += 1; return; }
         if route.duplicate > 0 {
             self.pending.push(Datagram {
                 due: now + route.duplicate,
@@ -66,6 +67,7 @@ impl Channel {
 }
 
 pub struct Port<'a, L> {
+    pub verbose: bool,
     pub now: usize,
     pub side: &'a str,
     pub link: &'a L,
@@ -77,9 +79,11 @@ impl<L: Link<Fields, Error = Fault>> Port<'_, L> {
     pub fn transmit(&mut self, h: Fields, body: Parts<'_>) -> Result<(), Fault> {
         let number = self.output.sent + 1;
         let flight = self.link.send(number, h, body)?;
-        self.log.push_str(&format!("tx {} {} {} {} {} {} {} {} {} {}\n",
-            self.now, self.side, number, h.kind, h.seq, h.ack, h.window,
-            body.first.len() + body.second.len(), flight.route.delay, flight.route.duplicate));
+        if self.verbose {
+            self.log.push_str(&format!("tx {} {} {} {} {} {} {} {} {} {}\n",
+                self.now, self.side, number, h.kind, h.seq, h.ack, h.window,
+                body.first.len() + body.second.len(), flight.route.delay, flight.route.duplicate));
+        }
         self.output.post(self.now, flight);
         Ok(())
     }

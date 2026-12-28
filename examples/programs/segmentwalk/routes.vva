@@ -35,3 +35,29 @@ impl Link<Fields> for Scripted {
         Ok(flight)
     }
 }
+
+// Deterministic stratified loss. Each group of 50 transmissions drops
+// exactly one, chosen from its ordinal and the direction's seed.
+pub struct Lossy {
+    pub seed: usize,
+}
+
+impl Lossy {
+    pub fn drops(&self, index: usize) -> bool {
+        let ordinal = index - 1;
+        let group = ordinal / 50;
+        let position = (self.seed + group * 17 + group * group * 3) % 50;
+        ordinal % 50 == position
+    }
+}
+
+impl Link<Fields> for Lossy {
+    type Error = Fault;
+    fn send(&self, index: usize, h: Fields, body: Parts<'_>) -> Result<Flight, Fault> {
+        let mut flight = Perfect {}.send(index, h, body)?;
+        if self.drops(index) {
+            flight.route.delay = 0;
+        }
+        Ok(flight)
+    }
+}

@@ -1,0 +1,106 @@
+// Exercise the same packet codec, ring, ACK policy, timer wheel and
+// link interface as scripted runs. Only the application driver changes.
+use crate::error::Error;
+use crate::link::{Channel, Port};
+use crate::peer::Peer;
+use crate::routes::Lossy;
+use crate::send::Sender;
+use crate::seq::Seq;
+
+const BLOCK: usize = 50000;
+const LIMIT: usize = 400;
+
+struct Path {
+    peer: Peer,
+    output: Channel,
+    link: Lossy,
+}
+
+impl Path {
+    fn new(local: u32, remote: u32, seed: usize) -> Path {
+        let mut peer = Peer::new(local, remote);
+        // Keep one full segment in flight per round trip. The storage is
+        // deliberately larger so most writes span the ring boundary.
+        peer.sender = Sender::new(Seq(local) + 1, 65535, BLOCK);
+        peer.receiver.window = BLOCK as u16;
+        peer.receiver.verbose = false;
+        Path {
+            peer,
+            output: Channel::new(),
+            link: Lossy { seed },
+        }
+    }
+
+    fn round(&mut self, now: usize, side: &str, input: Vec<Vec<u8>>,
+             log: &mut String) -> Result<(), Error> {
+        let mut port = Port {
+            verbose: false,
+            now,
+            side,
+            link: &self.link,
+            output: &mut self.output,
+            log,
+        };
+        self.peer.step(&mut port, input)?;
+        Ok(())
+    }
+}
+
+// Each block is distinguishable even after byte values repeat.
+fn prepare(bytes: &mut [u8], index: usize) {
+    let fill = if index % 2 == 0 { 0u8 } else { 255u8 };
+    bytes.fill(fill);
+    bytes[..4].copy_from_slice(&(index as u32).to_le_bytes());
+    bytes[BLOCK - 1] = 255;
+}
+
+// Check every byte without scalar iteration. An unsigned byte sum is
+// zero or maximal iff EVERY byte is the corresponding extreme.
+fn verify(data: &[u8], index: usize, weights: &[i8]) -> bool {
+    if data.len() != BLOCK || data[BLOCK - 1] != 255 { return false; }
+    if data[..4] != (index as u32).to_le_bytes() { return false; }
+    let body = &data[4..BLOCK - 1];
+    let expected = if index % 2 == 0 { 0 } else { 255 * body.len() as i32 };
+    std::simd::i32_dot_u8_i8(body, weights) == expected
+}
+
+pub fn transfer(count: usize, log: &mut String) -> Result<(), Error> {
+    if count == 0 || count > LIMIT { return Err(Error::Limit); }
+    let mut a = Path::new(4294967292, 17, 23);
+    let mut b = Path::new(17, 4294967292, 37);
+    a.peer.active = true;
+    let mut supplied = 0;
+    let mut received = 0;
+    let mut trace = String::new();
+    let weights = vec![1i8; BLOCK - 5];
+    let mut bytes = vec![0u8; BLOCK];
+    for now in 0..10000 {
+        if a.peer.sender.drained() {
+            if supplied < count {
+                prepare(&mut bytes, supplied);
+                if !a.peer.sender.enqueue(&bytes) { return Err(Error::Full); }
+                supplied += 1;
+            } else {
+                a.peer.close.request();
+            }
+        }
+        let to_a = b.output.take(now);
+        let to_b = a.output.take(now);
+        a.round(now, "A", to_a, &mut trace)?;
+        b.round(now, "B", to_b, &mut trace)?;
+        trace.clear();
+        let bytes = &mut b.peer.receiver.bytes;
+        if !bytes.is_empty() {
+            if !verify(bytes, received, &weights) { return Err(Error::Mismatch); }
+            received += 1;
+            *bytes = Vec::new();
+        }
+        if a.peer.name() == "closed" && b.peer.name() == "closed" {
+            if received != count { return Err(Error::Mismatch); }
+            log.push_str(&format!("bulk {} ticks {} tx {} {} loss {} {} verified\n",
+                received * BLOCK, now + 1, a.output.sent, b.output.sent, a.output.lost, b.output.lost));
+            return Ok(());
+        }
+    }
+    Err(Error::Limit)
+}

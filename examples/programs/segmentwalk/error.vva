@@ -8,6 +8,7 @@ pub enum Error {
     Limit,
     Closed,
     Full,
+    Mismatch,
 }
 
 impl From<Fault> for Error {
@@ -40,6 +41,7 @@ impl Error {
             Error::Limit => "value outside limits".to_string(),
             Error::Closed => "write after close".to_string(),
             Error::Full => "send queue full".to_string(),
+            Error::Mismatch => "transfer mismatch".to_string(),
         }
     }
 }

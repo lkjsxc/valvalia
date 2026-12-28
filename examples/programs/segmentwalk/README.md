@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 10
-python3 -B examples/programs/segmentwalk/check.py native --through 10
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 11
+python3 -B examples/programs/segmentwalk/check.py native --through 11
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -89,3 +89,27 @@ prefix. Six 10-*.sw cases mix lost, delayed and duplicated packets. The
 Rust model works in absolute application offsets with a time-ordered
 event map. Python independently verifies all delivery prefixes, byte
 totals and the arrival schedule reconstructed from tx lines.
+
+## Timed transfer
+
+`bulk 400` runs an independent 20,000,000-byte connection. A supplies
+one 50,000-byte block at a time, waiting for its ACK, and closes after
+the last. The 65535-byte ring wraps across block boundaries. Each
+direction drops one packet per full group of 50. For group g starting
+at zero drop zero-based position (seed + 17g + 3g²) mod 50 with seeds
+23 and 37. A partial group may also lose one. The command accepts
+1..400 blocks with a 10000 tick deadline.
+
+The application checks a little-endian block index in the first four
+bytes, a final 255 and a body alternating by block between all 0 and
+all 255. An exact dot product with ones checks the entire body against
+its minimum or maximum possible sum. Only one byte sequence attains
+each extreme. The receiver releases each checked block. The Rust model
+retains both streams and checks equality. The summary gives byte count,
+elapsed ticks, tx counts and loss counts A then B.
+
+From stage 11 the harness separately times this transfer with Rust -O
+and fresh valvalia IR. The wall times include startup and IR loading
+and exclude compilation to IR and compilation of the model. Rust models
+transport events without doing wire serialization. Use these numbers to
+compare runs of each implementation on the same host.

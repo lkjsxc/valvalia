@@ -37,11 +37,9 @@ struct Writer<'a> {
 }
 
 fn sum(bytes: &[u8]) -> u16 {
-    let mut n = 0u32;
-    for byte in bytes {
-        n += *byte as u32;
-    }
-    n as u16
+    // Each summand is at most 255 and payloads fit the dot intrinsic.
+    let ones = vec![1i8; bytes.len()];
+    std::simd::i32_dot_u8_i8(bytes, &ones) as u16
 }
 
 fn checksum(bytes: &[u8]) -> u16 {

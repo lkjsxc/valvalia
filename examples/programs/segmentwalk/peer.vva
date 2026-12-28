@@ -70,8 +70,10 @@ impl Peer {
         for bytes in incoming {
             let packet = wire::decode(&bytes)?;
             let h = packet.header.fields();
-            port.log.push_str(&format!("rx {} {} {} {} {} {} {}\n",
-                port.now, port.side, h.kind, h.seq, h.ack, h.window, packet.payload.len()));
+            if port.verbose {
+                port.log.push_str(&format!("rx {} {} {} {} {} {} {}\n",
+                    port.now, port.side, h.kind, h.seq, h.ack, h.window, packet.payload.len()));
+            }
             if h.kind == SYN || h.kind == SYN_ACK || !Seq(h.ack).before(self.sender.base()) {
                 self.sender.credit = h.window as usize;
             }

@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import delivery
+import speed
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -32,18 +33,18 @@ def inspect(output):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     compiler = os.environ["VALVALIA_COMPILER"]
     inputs = sorted(FIX.glob("*.sw"))
-    selected = [p for p in inputs if int(p.name[:2]) <= args.through]
+    selected = [p for p in inputs if int(p.name[:2]) <= min(10, args.through)]
     script = "".join(p.read_text() for p in selected)
     expected = "".join(p.with_suffix(".txt").read_text() for p in selected)
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as work:
         model = Path(work) / "model"
-        subprocess.run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model],
+        subprocess.run(["rustc", "--edition=2021", "-O", HERE / "model.rs", "-o", model],
                        check=True, timeout=30)
         for name, cmd in [("Rust", [model]), (args.engine, [
                 compiler, "run", HERE / "main.vva", "--engine", args.engine,
@@ -53,7 +54,10 @@ def main():
             delivery.verify(script, actual)
             delivery.arrivals(actual)
             compare(name, expected, actual)
-            print(f"{name} through {args.through} PASS {len(actual.splitlines())} lines")
+            print(f"{name} through {min(10, args.through)} PASS {len(actual.splitlines())} lines", flush=True)
+        if args.through >= 11:
+            speed.transfer(HERE, work, model, compiler, args.engine)
+        print(f"{args.engine} through {args.through} PASS", flush=True)
 
 
 if __name__ == "__main__":

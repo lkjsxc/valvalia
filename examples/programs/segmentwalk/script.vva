@@ -20,6 +20,7 @@ impl Station {
 
     fn step(&mut self, now: usize, side: &str, input: Vec<Vec<u8>>, log: &mut String) -> Result<(), Error> {
         let mut port = Port {
+            verbose: true,
             now, side, link: &self.link, output: &mut self.output, log,
         };
         self.peer.step(&mut port, input)?;
@@ -73,6 +74,9 @@ impl WorldPair {
             return Ok(());
         }
         if words.len() < 2 { return Err(Error::Syntax); }
+        if cmd == "bulk" && words.len() == 2 {
+            return crate::bulk::transfer(number(words[1])?, log);
+        }
         if cmd == "tick" && words.len() == 2 {
             return self.ticks(number(words[1])?, log);
         }
