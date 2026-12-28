@@ -1,0 +1,31 @@
+// Serial numbers are comparable only within half the sequence space.
+// The simulator caps every window at 65535 bytes.
+use std::ops::{Add, Sub};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Seq(pub u32);
+
+impl Add<usize> for Seq {
+    type Output = Seq;
+    fn add(self, count: usize) -> Seq {
+        Seq(self.0.wrapping_add(count as u32))
+    }
+}
+
+impl Sub for Seq {
+    type Output = usize;
+    fn sub(self, earlier: Seq) -> usize {
+        self.0.wrapping_sub(earlier.0) as usize
+    }
+}
+
+impl Seq {
+    pub fn before(self, other: Seq) -> bool {
+        let d = other - self;
+        d > 0 && d < 2147483648
+    }
+
+    pub fn covered(self, start: Seq, len: usize) -> bool {
+        self - start <= len
+    }
+}

@@ -22,3 +22,14 @@ pub fn header(log: &mut String) {
     }
     log.push('\n');
 }
+
+pub fn sequence(log: &mut String) {
+    for x in [0u32, 1, 4294967293, 4294967295] {
+        let a = crate::seq::Seq(x);
+        for n in [0usize, 1, 4, 65535, 2147483647, 2147483648, 2147483649] {
+            let b = a + n;
+            log.push_str(&format!("{} + {} = {} {} {} {}\n",
+                x, n, b.0, b - a, a.before(b), b.before(a)));
+        }
+    }
+}

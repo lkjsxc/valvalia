@@ -33,7 +33,18 @@ fn main() {
     for line in script.lines() {
         match line {
             "header" => header(),
+            "sequence" => sequence(),
             _ => panic!("{line}"),
+        }
+    }
+}
+
+fn sequence() {
+    for x in [0u32, 1, u32::MAX-2, u32::MAX] {
+        for n in [0u32, 1, 4, 65535, 2147483647, 2147483648, 2147483649] {
+            let b = (u64::from(x) + u64::from(n)) as u32;
+            let d = b.wrapping_sub(x);
+            println!("{x} + {n} = {b} {d} {} {}", (d as i32)>0, (x.wrapping_sub(b) as i32)>0);
         }
     }
 }
