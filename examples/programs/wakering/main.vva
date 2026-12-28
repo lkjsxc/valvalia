@@ -1,0 +1,6 @@
+mod executor;
+mod rounds;
+
+pub fn main(mut out: Stdout) {
+    out.write(rounds::demo().as_bytes());
+}

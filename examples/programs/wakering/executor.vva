@@ -1,0 +1,79 @@
+//! One slot per task. Only the executor may invoke a slot's poll method.
+use std::collections::VecDeque;
+
+pub trait Task<C> {
+    type Output;
+    fn poll(&mut self, cx: &mut C) -> Option<Self::Output>;
+}
+
+// The dispatch table needs one concrete signature.
+pub trait Runnable {
+    fn step(&mut self, cx: &mut Context) -> Option<usize>;
+}
+
+pub struct Erase<T> {
+    pub inner: T,
+}
+
+impl<T: Task<Context, Output = usize>> Runnable for Erase<T> {
+    fn step(&mut self, cx: &mut Context) -> Option<usize> {
+        self.inner.poll(cx)
+    }
+}
+
+pub struct Context {
+    pub current: usize,
+    pub log: String,
+    ready: VecDeque<usize>,
+}
+
+impl Context {
+    pub fn again(&mut self) {
+        self.ready.push_back(self.current);
+    }
+
+    pub fn event(&mut self, kind: &str, value: usize) {
+        self.log.push_str(&format!("{} {} {}\n", self.current, kind, value));
+    }
+}
+
+pub struct Pool {
+    pub cx: Context,
+    slots: Vec<Box<dyn Runnable>>,
+    results: Vec<Option<usize>>,
+}
+
+impl Pool {
+    pub fn new() -> Pool {
+        Pool {
+            cx: Context {
+                current: 0,
+                log: String::new(),
+                ready: VecDeque::new(),
+            },
+            slots: Vec::new(),
+            results: Vec::new(),
+        }
+    }
+
+    pub fn spawn(&mut self, job: Box<dyn Runnable>) -> usize {
+        let id = self.slots.len();
+        self.slots.push(job);
+        self.results.push(None);
+        self.cx.ready.push_back(id);
+        id
+    }
+
+    pub fn run(&mut self) {
+        while let Some(id) = self.cx.ready.pop_front() {
+            self.cx.current = id;
+            assert!(self.results[id].is_none());
+            self.cx.event("poll", id);
+            self.results[id] = self.slots[id].step(&mut self.cx);
+        }
+        for id in 0..self.results.len() {
+            self.cx.current = id;
+            self.cx.event("result", self.results[id].unwrap());
+        }
+    }
+}
