@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 12
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -193,3 +193,11 @@ fell further proportionally. The changes also include single-pass inline
 tokenization, reusing formatted counter digits, and preserving the existing
 name allocation when a field changes. These are single runs at varying host
 load. They measure the combined effect of the changes on this mix.
+
+## Ownership checks
+
+The pairs in `fixtures/ownership` use the same source with rustc and valvalia.
+The harness checks both rejection codes and runs both passing twins with
+assertions. It covers compaction with a live argument, simultaneous mutable
+references to one value, a returned range iterator past its set's lifetime,
+a view of a local reply and reuse of a moved log.

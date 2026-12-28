@@ -9,6 +9,7 @@ import time
 
 import fixtures
 import speed
+import ownership
 
 HERE = Path(__file__).resolve().parent
 COMPILER = os.environ['VALVALIA_COMPILER']
@@ -34,6 +35,8 @@ def check(options, work):
     if options.speed_only:
         speed.measure(command, model, work, run, compare)
         return
+    if options.through >= 12:
+        ownership.check(COMPILER, options.engine, work)
     cases = list(fixtures.cases(options.through))
     script = b''.join(data for _, data in cases)
     expected = work / 'expected'
@@ -177,7 +180,7 @@ def mutation(command, model, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 13), required=True)
     parser.add_argument('--mutation', action='store_true')
     parser.add_argument('--speed-only', action='store_true')
     args = parser.parse_args()

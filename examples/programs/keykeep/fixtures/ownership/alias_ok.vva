@@ -1,0 +1,8 @@
+pub fn main() {
+    let mut value = vec![1u8];
+    let first = &mut value[0];
+    *first += 2;
+    let second = &mut value[0];
+    *second += 4;
+    assert!(value[0] == 7);
+}
