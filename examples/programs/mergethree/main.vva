@@ -1,3 +1,4 @@
+mod hunk;
 mod script;
 mod frontier;
 mod codec;
@@ -10,6 +11,11 @@ fn execute(req: &Request) -> Result<String, Error> {
     let base = lines::split(&req.fields[0])?;
     if req.fields.len() == 2 {
         let side = lines::split(&req.fields[1])?;
+        if req.op == b'H' {
+            let edits = script::between(&base.lines, &side.lines);
+            let changes = hunk::group(&edits, base.lines.len(), side.lines.len());
+            return Ok(hunk::report(&changes, &side));
+        }
         if req.op == b'S' {
             return Ok(script::report(&script::between(&base.lines, &side.lines)));
         }

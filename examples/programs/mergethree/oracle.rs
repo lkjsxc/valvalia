@@ -43,6 +43,7 @@ fn costs(a: &[&[u8]], b: &[&[u8]]) -> Vec<Vec<usize>> {
 fn solve(op: &str, fields: &[Vec<u8>]) -> String {
     match op {
         "L" => spans(&fields[0]),
+        "H" => hunks(fields),
         "S" => {
             let s = script(&lines(&fields[0]), &lines(&fields[1]));
             let cost = s.bytes().filter(|b| *b != 61).count();
@@ -95,4 +96,29 @@ fn script(a: &[&[u8]], b: &[&[u8]]) -> String {
     s.extend(vec![b'='; x]);
     s.reverse();
     String::from_utf8(s).unwrap()
+}
+
+#[derive(Clone,Copy,Debug)]
+struct Hunk { x: usize, end: usize, y: usize, stop: usize }
+
+fn changes(s: &str) -> Vec<Hunk> {
+    let (mut x, mut y) = (0,0);
+    let mut result = vec![];
+    for run in s.split('=') {
+        let end = x + run.matches('-').count();
+        let stop = y + run.matches('+').count();
+        if !run.is_empty() { result.push(Hunk{x,end,y,stop}); }
+        (x,y) = (end+1,stop+1);
+    }
+    result
+}
+
+fn hunks(fields: &[Vec<u8>]) -> String {
+    let b = lines(&fields[1]);
+    let edits = changes(&script(&lines(&fields[0]),&b));
+    let mut out = format!("H {}", edits.len());
+    for Hunk{x,end,y,stop} in edits {
+        write!(out, " {x}-{end}:{y}-{stop}={}",hex(&b[y..stop].concat())).unwrap();
+    }
+    out
 }

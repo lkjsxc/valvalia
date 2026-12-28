@@ -50,6 +50,10 @@ def cases(stage):
             yield packet('S', a, b)
 
 
+    if stage >= 4:
+        yield from (HERE / "fixtures/hunks.txt").read_text().splitlines()
+
+
 def replay(a, b, steps):
     i = j = 0
     forward, backward = bytearray(), bytearray()
@@ -104,7 +108,7 @@ def compare(engine, oracle, requests, source=HERE):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 4), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))

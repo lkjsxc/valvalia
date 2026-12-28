@@ -19,3 +19,6 @@ S BASE SIDE returns the cost and script (= keep, - delete, + insert, . empty).
 At each diagonal choose the edit reaching the largest base coordinate before
 extending the equal run. Insertion wins equal endpoints. Thus a repeated line
 already matched in the initial equal run stays matched.
+
+H BASE SIDE reports maximal non-keep runs as base and side half-open line
+ranges followed by the replacement bytes in hexadecimal.

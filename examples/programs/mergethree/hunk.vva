@@ -1,0 +1,75 @@
+use crate::script::{Script, KEEP, DROP};
+use crate::lines::Text;
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub lo: usize,
+    pub hi: usize,
+}
+
+impl Span {
+    pub fn len(&self) -> usize {
+        self.hi - self.lo
+    }
+
+    pub fn empty(&self) -> bool {
+        self.lo == self.hi
+    }
+
+    pub fn bytes<'a>(&self, text: &Text<'a>) -> &'a [u8] {
+        &text.data[text.cuts[self.lo]..text.cuts[self.hi]]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Hunk {
+    pub old: Span,
+    pub new: Span,
+}
+
+// Walk back from the known terminal offsets. A pending keep separates
+// runs and must be consumed by the outer loop, including the first keep.
+pub fn group(script: &Script, base_len: usize, side_len: usize) -> Vec<Hunk> {
+    let mut x = base_len;
+    let mut y = side_len;
+    let mut changes = Vec::new();
+    let mut cursor = script.steps.iter().rev().peekable();
+    while let Some(step) = cursor.next() {
+        if *step == KEEP {
+            x -= 1;
+            y -= 1;
+            continue;
+        }
+        let end_x = x;
+        let end_y = y;
+        let mut op = *step;
+        loop {
+            if op == DROP {
+                x -= 1;
+            } else {
+                y -= 1;
+            }
+            match cursor.peek() {
+                Some(next) if **next != KEEP => {
+                    op = *cursor.next().unwrap();
+                }
+                _ => break,
+            }
+        }
+        changes.push(Hunk {
+            old: Span { lo: x, hi: end_x },
+            new: Span { lo: y, hi: end_y },
+        });
+    }
+    changes.reverse();
+    changes
+}
+
+pub fn report(changes: &[Hunk], side: &Text) -> String {
+    let mut out = format!("H {}", changes.len());
+    for h in changes {
+        out.push_str(&format!(" {}-{}:{}-{}=", h.old.lo, h.old.hi, h.new.lo, h.new.hi));
+        crate::codec::hex(&mut out, h.new.bytes(side));
+    }
+    out
+}
