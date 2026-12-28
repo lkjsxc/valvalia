@@ -1,0 +1,39 @@
+// expect: value 1
+// witness: {}
+// The range chosen in a direct loop is relative to the slice still held.
+pub fn probe() -> usize {
+    let mut a = [1usize, 2, 3];
+    let mut reverse = a.rchunks_mut(2);
+    let _ = reverse.next();
+    let mut count = 0;
+    for group in reverse { count += group.len(); group[0] += 10; }
+    assert_eq!(a, [11, 2, 3]);
+
+    let mut b = [1usize, 2, 3, 4, 5, 6, 7];
+    let mut mixed = b.rchunks_mut(2);
+    assert_eq!(mixed.next_back().unwrap().len(), 1);
+    assert_eq!(mixed.next().unwrap()[0], 6);
+    let mut digits = 0;
+    for group in mixed { digits = digits * 10 + group[0]; group[1] += 10; }
+    assert_eq!(digits, 42);
+    assert_eq!(b, [1, 2, 13, 4, 15, 6, 7]);
+
+    let mut empty = b.rchunks_mut(8);
+    let _ = empty.next_back();
+    for group in empty { count += group.len(); }
+    let mut ended = b.rchunks_mut(7);
+    let _ = ended.next();
+    assert!(ended.next().is_none());
+    for group in ended { count += group.len(); }
+
+    let mut forward = b.chunks_mut(2);
+    let _ = forward.next();
+    let _ = forward.next_back();
+    for group in forward { group[0] += 10; }
+    assert_eq!(b, [1, 2, 23, 4, 25, 6, 7]);
+    let mut exact = b.chunks_exact_mut(2);
+    let _ = exact.next();
+    for group in exact { group[1] += 10; }
+    assert_eq!(b, [1, 2, 23, 14, 25, 16, 7]);
+    count
+}

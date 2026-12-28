@@ -1169,7 +1169,9 @@ impl<'a, T> crate::iter::ExactSizeIterator for ChunksExactMut<'a, T> {
 pub struct RChunksMut<'a, T> { rest: Option<&'a mut [T]>, start: usize, end: usize, size: usize }
 impl<'a, T> GroupStep for RChunksMut<'a, T> {
     fn step(&mut self) -> bool {
-        self.end = self.start;
+        let Option::Some(rest) = &self.rest else { return false; };
+        // next and next_back shorten the slice before a loop takes over.
+        self.end = if self.start < rest.len() { self.start } else { rest.len() };
         self.start = if self.end < self.size { 0 } else { self.end - self.size };
         self.end != 0
     }
