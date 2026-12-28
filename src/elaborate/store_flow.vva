@@ -496,6 +496,18 @@ impl Compiler<'_> {
                     || !self.behind_exclusive(function.locals[parameter].ty, &to) { continue; }
                 let ir::TypeKind::Ref { inner, mutable: true } = self.types[function.locals[other].ty].kind else { continue; };
                 if !matches!(self.types[inner].kind, ir::TypeKind::Vec { .. }) { continue; }
+                // An independently typed closure must work for every pair of
+                // lifetimes in its signature, even when one call could use the
+                // same lifetime for both. Argument zero is the environment.
+                if let Some(bound) = self.standalone_parameters(index) {
+                    let left = bound.arguments[parameter - 1];
+                    let right = bound.arguments[other - 1];
+                    if !self.inferred_element(left) || !self.inferred_element(right) {
+                        let target = self.region_leaves(bound.scope, left, function.locals[parameter].ty);
+                        let origin = self.region_leaves(bound.scope, right, function.locals[other].ty);
+                        if !self.related_regions(bound.scope, region_label(&target, &to), region_label(&origin, &from)) { continue; }
+                    }
+                }
             }
             let input = ir::InputLeaf { index: other, projections: from };
             if supplied(&function.return_source, parameter, &to, &input) { continue; }
@@ -530,6 +542,14 @@ impl Compiler<'_> {
         exclusive
     }
 
+    /// In `&mut Vec<_>` the element type is inferred as a whole. Unlike
+    /// `&mut Vec<K>`, it declares no fresh lifetime on the element.
+    fn inferred_element(&self, syntax: a::TypeId) -> bool {
+        let a::Type::Ref { inner, .. } = self.source.types[syntax].kind else { return false; };
+        let a::Type::Path(path) = &self.source.types[inner].kind else { return false; };
+        path.args.len() == 1 && matches!(self.source.types[path.args[0]].kind, a::Type::Infer)
+    }
+
     /// An authored signature keeps two unrelated lifetimes apart.
     fn exchanges(&self, function: &ir::Function, source: Option<usize>, parameter: usize,
         to: &[ir::Projection], from: &[ir::Projection]) -> bool {
@@ -539,8 +559,10 @@ impl Compiler<'_> {
         // its captures: the function that lends them answers for the exchange.
         let Some(source) = source else { return parameter == 0usize || super::authority_contracts::adapter(function); };
         let leaves = self.region_leaves(source, self.source.functions[source].params[parameter].ty, function.locals[parameter].ty);
-        let stored = region_label(&leaves, to);
-        let supplied = region_label(&leaves, from);
+        self.related_regions(source, region_label(&leaves, to), region_label(&leaves, from))
+    }
+
+    fn related_regions(&self, source: usize, stored: Option<Label>, supplied: Option<Label>) -> bool {
         let (Some(stored), Some(supplied)) = (stored, supplied) else { return false; };
         if matches!(stored, Label::Unknown) || matches!(supplied, Label::Unknown) { return false; }
         if stored == supplied { return true; }

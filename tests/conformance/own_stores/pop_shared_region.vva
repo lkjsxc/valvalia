@@ -1,0 +1,20 @@
+// expect: value 7
+// witness: {}
+// The callable bound supplies one lifetime for both element types.
+struct K<'a> { r: &'a u64 }
+fn apply<'a, F: Fn(&mut Vec<K<'a>>, &mut Vec<K<'a>>)>(
+    f: F, x: &mut Vec<K<'a>>, y: &mut Vec<K<'a>>,
+) { f(x, y) }
+fn transfer<'a>(x: &mut Vec<K<'a>>, y: &mut Vec<K<'a>>) {
+    apply(|x, y| { y.push(x.pop().unwrap()); }, x, y)
+}
+pub fn probe() -> u64 {
+    let zero = 1u64;
+    let numbers = vec![7u64];
+    let mut output = vec![K { r: &zero }];
+    {
+        let mut input = vec![K { r: &numbers[0] }];
+        transfer(&mut input, &mut output);
+    }
+    *output[1].r
+}
