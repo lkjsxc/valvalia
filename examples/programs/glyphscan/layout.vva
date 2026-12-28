@@ -1,0 +1,132 @@
+// Paragraphs split on LF. Ignore leading and trailing spaces on each
+// line, retaining every interior space. An oversized glyph owns its line.
+use crate::errors::{fault, Fault};
+use crate::fixed::Dot;
+use crate::run::{origin, shape, Metrics, Run, Style};
+
+#[derive(Clone, Copy)]
+pub enum Align {
+    Left,
+    Right,
+    Centre,
+    Justify,
+}
+
+pub fn alignment(value: u8) -> Result<Align, Fault> {
+    match value {
+        0 => Ok(Align::Left),
+        1 => Ok(Align::Right),
+        2 => Ok(Align::Centre),
+        3 => Ok(Align::Justify),
+        _ => Err(fault(22, value as usize)),
+    }
+}
+
+pub struct Line<'a> {
+    pub run: Run<'a>,
+    pub offset: Dot,
+    pub start: usize,
+    pub final_line: bool,
+}
+
+pub struct Paragraph<'a> {
+    pub lines: Vec<Line<'a>>,
+}
+
+fn skip(text: &[u8], mut at: usize) -> usize {
+    while at < text.len() && text[at] == 32 { at += 1; }
+    at
+}
+
+fn trim(text: &[u8], mut end: usize) -> usize {
+    while end > 0 && text[end - 1] == 32 { end -= 1; }
+    end
+}
+
+fn fit(metrics: &dyn Metrics, style: &Style, text: &[u8], limit: i32)
+       -> Result<usize, Fault> {
+    let mut pen = origin();
+    let mut space = 0usize;
+    for i in 0..text.len() {
+        if text[i] == 32 { space = i; }
+        let glyph = pen.step(metrics, style, text[i], i)?;
+        if glyph.end.0 > limit {
+            if i == 0 { return Ok(1); }
+            let stop = if space != 0 { space } else { i };
+            return Ok(trim(text, stop));
+        }
+    }
+    Ok(trim(text, text.len()))
+}
+
+// Spread the remainder over the first few spaces. Each adjustment is
+// integral in the pen grid, so the last advance lands exactly on the margin.
+fn justify(run: &mut Run<'_>, extra: i32) -> Result<(), Fault> {
+    let count = run.text.iter().filter(|byte| **byte == 32).count() as i32;
+    if count == 0 { return Ok(()); }
+    let step = extra / count;
+    let mut remainder = extra % count;
+    let mut shift = 0;
+    for i in 0..run.glyphs.len() {
+        let mut g = run.glyphs[i];
+        g.x = match g.x + Dot(shift) {
+            Some(x) => x,
+            None => return Err(fault(20, i)),
+        };
+        if g.code == 32 {
+            shift += step;
+            if remainder > 0 {
+                shift += 1;
+                remainder -= 1;
+            }
+        }
+        g.end = match g.end + Dot(shift) {
+            Some(x) => x,
+            None => return Err(fault(20, i)),
+        };
+        run.glyphs[i] = g;
+    }
+    run.width = Dot(run.width.0 + extra);
+    Ok(())
+}
+
+fn align(run: &mut Run<'_>, limit: i32, mode: Align, last: bool) -> Result<Dot, Fault> {
+    let extra = limit - run.width.0;
+    match mode {
+        Align::Left => Ok(Dot(0)),
+        Align::Centre => Ok(Dot(extra / 2)),
+        Align::Right => Ok(Dot(extra)),
+        Align::Justify => {
+            if !last && extra > 0 { justify(run, extra)?; }
+            Ok(Dot(0))
+        }
+    }
+}
+
+pub fn wrap<'a>(metrics: &dyn Metrics, style: &Style, text: &'a [u8],
+                limit: i32, mode: Align) -> Result<Paragraph<'a>, Fault> {
+    if text.len() > 65535 || limit <= 0 || limit > 4194304 {
+        return Err(fault(21, text.len()));
+    }
+    let mut lines = Vec::new();
+    let mut begin = 0usize;
+    loop {
+        let mut end = begin;
+        while end < text.len() && text[end] != 10 { end += 1; }
+        let part = &text[begin..end];
+        let mut pos = skip(part, 0);
+        loop {
+            let length = fit(metrics, style, &part[pos..], limit)?;
+            let next = skip(part, pos + length);
+            let last = next == part.len();
+            let mut run = shape(metrics, style, &part[pos..pos + length])?;
+            let offset = align(&mut run, limit, mode, last)?;
+            lines.push(Line { run, offset, start: begin + pos, final_line: last });
+            if last { break; }
+            pos = next;
+        }
+        if end == text.len() { break; }
+        begin = end + 1;
+    }
+    Ok(Paragraph { lines })
+}

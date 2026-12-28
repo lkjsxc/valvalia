@@ -116,6 +116,7 @@ fn main() {
                 areas(&f); // stage 5
                 trace(&f); // stage 6
                 pens(&f); // stage 7
+                breaks(&f); // stage 8
             }
             Err((c, i)) => println!("error {c} {i}"),
         }
@@ -366,6 +367,94 @@ fn pens(f: &Face) {
                 (x - 13).div_euclid(64),
                 (x - 13).rem_euclid(64)
             )
+        }
+    }
+}
+type Positions = Vec<(usize, i32, i32)>;
+struct Row<'a> {
+    start: usize,
+    text: &'a [u8],
+    offset: i32,
+    last: bool,
+    width: i32,
+    items: Positions,
+}
+fn wrap<'a>(f: &Face, size: i32, track: i32, text: &'a [u8], limit: i32, mode: u8) -> Vec<Row<'a>> {
+    let mut result = vec![];
+    let mut begin = 0;
+    for part in text.split(|&c| c == 10) {
+        let mut pos = 0;
+        loop {
+            while part.get(pos) == Some(&32) {
+                pos += 1;
+            }
+            let src = &part[pos..];
+            let all = shape(f, size, track, src);
+            let mut len = all.iter().take_while(|p| p.2 <= limit).count();
+            if len < src.len() {
+                len = src[..=len]
+                    .iter()
+                    .rposition(|&c| c == 32)
+                    .unwrap_or(len)
+                    .max(1);
+            }
+            while len > 0 && src[len - 1] == 32 {
+                len -= 1
+            }
+            let last = src[len..].iter().all(|&c| c == 32);
+            let line = &src[..len];
+            let mut items = all[..len].to_vec();
+            let mut width = items.last().map_or(0, |p| p.2);
+            let space = limit - width;
+            let offset = match mode {
+                1 => space,
+                2 => space / 2,
+                _ => 0,
+            };
+            if mode == 3 && !last && space > 0 {
+                let n = line.iter().filter(|&&c| c == 32).count() as i32;
+                if n > 0 {
+                    let mut seen = 0;
+                    for (c, p) in line.iter().zip(&mut items) {
+                        p.1 += seen * (space / n) + seen.min(space % n);
+                        seen += i32::from(*c == 32);
+                        p.2 += seen * (space / n) + seen.min(space % n);
+                    }
+                    width = limit;
+                }
+            }
+            result.push(Row {
+                start: begin + pos,
+                text: line,
+                offset,
+                last,
+                width,
+                items,
+            });
+            if last {
+                break;
+            }
+            pos += len;
+        }
+        begin += part.len() + 1;
+    }
+    result
+}
+fn breaks(f: &Face) {
+    for n in 0..4 {
+        for row in wrap(f, 8, 1, b"  A V B   AVAVAVAV  O\n\nV A  ", 28 * 64, n) {
+            print!(
+                "W {} {} {} {} {}",
+                row.start,
+                row.offset,
+                row.width,
+                row.last,
+                std::str::from_utf8(row.text).unwrap()
+            );
+            for (_, x, _) in row.items {
+                print!(" {x}")
+            }
+            println!()
         }
     }
 }

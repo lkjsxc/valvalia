@@ -103,3 +103,21 @@ pub fn pens(face: &crate::font::Font<'_>, out: &mut Stdout) {
         }
     }
 }
+
+pub fn breaks(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    let style = crate::run::style(8, 1).unwrap();
+    let text = b"  A V B   AVAVAVAV  O\n\nV A  ";
+    for n in 0u8..4 {
+        let mode = crate::layout::alignment(n).unwrap();
+        let paragraph = crate::layout::wrap(face, &style, text, 28 * 64, mode).unwrap();
+        for line in &paragraph.lines {
+            out.write(format!("W {} {} {} {} ", line.start, line.offset.0,
+                              line.run.width.0, line.final_line).as_bytes());
+            out.write(line.run.text);
+            for p in &line.run.glyphs {
+                out.write(format!(" {}", p.x.0).as_bytes());
+            }
+            out.write(b"\n");
+        }
+    }
+}
