@@ -112,7 +112,7 @@ finite domains for small coverage cases.
 ```sh
 D=examples/programs/typesieve
 for engine in interpreter native; do
-  python3 -B "$D/check.py" "$engine" --through 12
+  python3 -B "$D/check.py" "$engine" --through 13
   python3 -B "$D/mutation.py" "$engine"
 done
 ```
@@ -129,3 +129,27 @@ Stage 12 compiles and executes five ownership examples in Rust and the
 selected valvalia engine. The harness edits a private copy of each example
 to invalidate a borrow or reuse a moved value. It requires a specific
 Rust error code and a located valvalia diagnostic for each change.
+
+## Two independent modules
+
+A request starting with `modules`, `modules-reverse` or `modules-serial`
+takes exactly two expressions separated by a line containing `%%`.
+Each expression has its own scope, type arena and line numbers. The first
+two modes submit the pair in opposite orders. Results always appear in
+input order. Each module prints either its binding report or its compact
+diagnostics. These modes do not evaluate expressions.
+
+```sh
+printf '%s\n' modules 'let x = 7 in x' '%%' 'match true with true -> 0 end' |
+  "$VALVALIA_COMPILER" run examples/programs/typesieve/main.vva --no-store \
+    --engine native --grant input --grant out --grant threads=2
+```
+
+With the optional thread grant omitted, execution has width one. The
+interpreter checks the reference ordering. Stage 13 compares serial output
+and both submission orders to Rust and written answers. The native check
+also builds a temporary Linux executable and samples its own child's
+`/proc/PID/task` while checking two modules of 6,000 bindings each. It
+requires a peak of one thread in the serial path and two in both parallel
+paths. This check needs Linux procfs and enough scheduling time to observe
+the overlap. The program itself cannot observe the scheduling decision.

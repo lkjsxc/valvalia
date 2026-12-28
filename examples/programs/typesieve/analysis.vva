@@ -1,0 +1,66 @@
+//! Each analysis owns its resolution, inference and coverage state. A
+//! parallel worker returns only owned text. Rendering with erased reporters
+//! and running user closures stay outside the parallel call graph.
+use crate::infer::Checker;
+use crate::parser::parse;
+use crate::syntax::{Error, Kind, Node};
+use crate::types::Ty;
+
+pub struct Checked {
+    pub checker: Checker,
+    pub root: usize,
+    pub ty: Ty,
+}
+
+pub fn check(source: &str, nodes: &[Node], recover: bool) -> Result<Checked, Vec<Error>> {
+    let links = crate::resolve::resolve(source, nodes, false);
+    if !links.errors.is_empty() {
+        return Err(links.errors);
+    }
+    let mut checker = Checker::new(links, nodes.len());
+    checker.recover = recover;
+    let mut root = nodes.len() - 1;
+    while nodes[root].kind == Kind::Data {
+        if let Err(e) = checker.catalog.declare(nodes, root) {
+            return Err(vec![e]);
+        }
+        let kids = &nodes[root].kids;
+        root = kids[kids.len() - 1];
+    }
+    let ty = match checker.infer(nodes, root) {
+        Ok(t) => t,
+        Err(e) => return Err(vec![e]),
+    };
+    if !checker.errors.is_empty() {
+        checker.errors.sort_by_key(|e| e.at.start);
+        return Err(checker.errors);
+    }
+    let errors = crate::coverage::inspect(&mut checker, nodes);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(Checked { checker, root, ty })
+}
+
+fn diagnostics(errors: &[Error]) -> String {
+    let mut lines = Vec::new();
+    for e in errors {
+        lines.push(format!("{}:{} {}", e.at.line, e.at.col, e.message));
+    }
+    lines.join("\n")
+}
+
+pub fn module(source: &str) -> String {
+    let nodes = match parse(source) {
+        Ok(tree) => tree,
+        Err(e) => return diagnostics(&[e]),
+    };
+    match check(source, &nodes, true) {
+        Ok(mut checked) => checked.checker.report(&nodes, &checked.ty),
+        Err(errors) => diagnostics(&errors),
+    }
+}
+
+pub fn combine(left: &str, right: &str) -> String {
+    format!("module 1\n{}\nmodule 2\n{}\n", left, right)
+}

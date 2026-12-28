@@ -25,7 +25,12 @@ def witness(tmp):
     root.write_text(modules + """
 fn main() {
     let input = std::io::read_to_string(std::io::stdin()).unwrap();
-    print!("{}", driver::batch(&input));
+    if let Some(body) = input.strip_prefix("modules-serial\\n") {
+        let (a, b) = body.split_once("\\n%%\\n").unwrap();
+        print!("{}", analysis::combine(&analysis::module(a), &analysis::module(b)));
+    } else {
+        print!("{}", driver::batch(&input));
+    }
 }
 """)
     exe = tmp / "rust"
@@ -74,6 +79,9 @@ def check(engine, stage, tmp):
     rust = witness(tmp)
     compare(rust, data, want, "rust")
     compare(command(engine), data, want, engine)
+    if stage >= 13:
+        from threads import verify as verify_threads
+        verify_threads(engine, COMPILER, command(engine), rust, compare, tmp)
     if stage >= 12:
         from ownership import verify
         verify(tmp, COMPILER, engine)

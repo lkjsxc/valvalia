@@ -13,27 +13,14 @@ fn run(mode: &str, text: &str) -> Result<String, Error> {
     if mode == "tree" {
         return Ok(tree(&nodes, nodes.len() - 1));
     }
-    let links = crate::resolve::resolve(text, &nodes, false);
-    if !links.errors.is_empty() {
-        return Ok(format_errors(mode, text, &links.errors));
-    }
-    let mut checker = crate::infer::Checker::new(links, nodes.len());
-    checker.recover = mode == "diagnose" || mode == "run";
-    let mut root = nodes.len() - 1;
-    while nodes[root].kind == crate::syntax::Kind::Data {
-        checker.catalog.declare(&nodes, root)?;
-        let kids = &nodes[root].kids;
-        root = kids[kids.len() - 1];
-    }
-    let ty = checker.infer(&nodes, root)?;
-    if !checker.errors.is_empty() {
-        checker.errors.sort_by_key(|e| e.at.start);
-        return Ok(format_errors(mode, text, &checker.errors));
-    }
-    let errors = crate::coverage::inspect(&mut checker, &nodes);
-    if !errors.is_empty() {
-        return Ok(format_errors(mode, text, &errors));
-    }
+    let recover = mode == "diagnose" || mode == "run";
+    let checked = match crate::analysis::check(text, &nodes, recover) {
+        Ok(result) => result,
+        Err(errors) => return Ok(format_errors(mode, text, &errors)),
+    };
+    let mut checker = checked.checker;
+    let ty = checked.ty;
+    let root = checked.root;
     if mode == "value" || mode == "run" {
         let value = crate::eval::evaluate(&nodes, root, &checker.links)?;
         if mode == "value" {

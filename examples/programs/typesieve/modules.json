@@ -1,0 +1,12 @@
+[
+  [
+    "let id x = x in (id 1, id true)",
+    "([1,true],\n [false,2])",
+    "module 1\n1:5 id : (a -> a)\n1:8 x : a\n(Int, Bool)\nmodule 2\n1:5 mismatch Int vs Bool\n2:9 mismatch Bool vs Int\n"
+  ],
+  [
+    "let x = 1 in\n (missing, other)",
+    "match true with\n true -> 1\n | true -> 2 end",
+    "module 1\n2:3 unbound missing\n2:12 unbound other\nmodule 2\n1:1 missing false\n3:4 unreachable arm\n"
+  ]
+]

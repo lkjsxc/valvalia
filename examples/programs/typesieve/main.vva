@@ -1,3 +1,4 @@
+mod analysis;
 mod countdown;
 mod coverage;
 mod data;
@@ -16,7 +17,25 @@ mod syntax;
 mod types;
 mod value;
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    if let Some((mode, body)) = text.split_once('\n') {
+        if matches!(mode, "modules" | "modules-reverse" | "modules-serial") {
+            let Some((left, right)) = body.split_once("\n%%\n") else {
+                out.write(b"expected two modules\n");
+                return;
+            };
+            let (a, b) = if mode == "modules-reverse" {
+                let (second, first) = par { analysis::module(right), analysis::module(left) };
+                (first, second)
+            } else if mode == "modules" {
+                par { analysis::module(left), analysis::module(right) }
+            } else {
+                (analysis::module(left), analysis::module(right))
+            };
+            out.write(analysis::combine(&a, &b).as_bytes());
+            return;
+        }
+    }
     out.write(driver::batch(&text).as_bytes());
 }
