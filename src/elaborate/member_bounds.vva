@@ -364,7 +364,12 @@ impl Compiler<'_> {
 
 /// Name these inputs too for a part of the result.
 fn keep_tied(named: &mut Vec<ir::ReturnLeaf>, leaf: ir::ReturnLeaf) {
-    let Some(at) = named.iter().position(|known: &ir::ReturnLeaf| known.store == leaf.store && known.projections == leaf.projections) else { named.push(leaf); return; };
+    let mut at = 0usize;
+    while at < named.len() {
+        if named[at].store == leaf.store && named[at].projections == leaf.projections { break; }
+        at += 1usize;
+    }
+    if at == named.len() { named.push(leaf); return; }
     let mut inputs: Vec<ir::InputLeaf> = Vec::new();
     for first in [true, false] {
         let origin = if first { &named[at].origin } else { &leaf.origin };

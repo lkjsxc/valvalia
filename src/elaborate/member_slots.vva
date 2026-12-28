@@ -271,7 +271,7 @@ impl Compiler<'_> {
         }
         let mut found: BTreeSet<View> = BTreeSet::new();
         for ((ty, owner, known), views) in members {
-            if *ty != receiver || known != member || !owners.is_empty() && !owners.contains(owner) { continue; }
+            if *ty != receiver || known.as_str() != member || !owners.is_empty() && !owners.contains(owner) { continue; }
             for view in views { if view.path == *relative { found.insert(view.clone()); } }
         }
         if found.is_empty() { None } else { Some(found) }
@@ -448,7 +448,9 @@ impl Compiler<'_> {
             ir::LeafOrigin::Taken(input) => vec![input.clone()],
             ir::LeafOrigin::Static => Vec::new(),
         };
-        if body.is_none() { for input in &mut inputs { input.index += 1usize; } }
+        if body.is_none() {
+            for at in 0usize..inputs.len() { inputs[at].index += 1usize; }
+        }
         Some(inputs)
     }
 
@@ -1249,17 +1251,17 @@ impl Compiler<'_> {
         moved.points.push(slotted.body.len());
         if let Some(mut body) = body {
             body.move_positions(&moved, &slotted.body);
-            for annotation in &mut body.annotations.bindings { shift(&mut annotation.place, &mapping); }
-            for annotation in &mut body.parameters { shift(&mut annotation.place, &mapping); }
+            for at in 0usize..body.annotations.bindings.len() { shift(&mut body.annotations.bindings[at].place, &mapping); }
+            for at in 0usize..body.parameters.len() { shift(&mut body.parameters[at].place, &mapping); }
             let mut checkpoints: BTreeMap<usize, Vec<Annotation>> = BTreeMap::new();
             for (point, mut entries) in std::mem::replace(&mut body.annotations.checkpoints, BTreeMap::new()) {
-                for entry in &mut entries { shift(&mut entry.place, &mapping); }
+                for at in 0usize..entries.len() { shift(&mut entries[at].place, &mapping); }
                 checkpoints.insert(point, entries);
             }
             body.annotations.checkpoints = checkpoints;
             let mut constructions: BTreeMap<usize, Vec<Construction>> = BTreeMap::new();
             for (point, mut entries) in std::mem::replace(&mut body.constructions, BTreeMap::new()) {
-                for entry in &mut entries { shift(&mut entry.place, &mapping); }
+                for at in 0usize..entries.len() { shift(&mut entries[at].place, &mapping); }
                 constructions.insert(point, entries);
             }
             body.constructions = constructions;
