@@ -377,7 +377,7 @@ impl Compiler<'_> {
             if helper.is_none() {
                 let Some((source, compiled)) = self.compiled_source(target)? else { continue; };
                 for attribute in &self.source.functions[source].attrs {
-                    if matches!(attribute.name.as_str(), "requires" | "ensures" | "authority") {
+                    if matches!(attribute.name.as_str(), "requires" | "ensures" | "authority" | "returns_owner") {
                         return Err(self.at(&function, &instruction,
                             "a helper with a contract cannot take the operations of a suspended function yet"));
                     }

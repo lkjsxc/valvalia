@@ -1,0 +1,58 @@
+valvalia-ir 1
+# expect: reject E_OWNER_ORIGIN
+# unchecked: 42
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+# Two indistinguishable payloads make the same sum after a swap.
+type "Ticket" struct consume "id" 3
+seal-members 7 2
+type "(Ticket, Ticket)" struct move "0" 7 "1" 7
+fn "pack" 2 8
+owner-leaf 0 field 0 from 1
+owner-leaf 0 field 1 from 0
+local "a" 7 let
+local "b" 7 let
+local "pair" 8 let
+@1:1 struct 2 1 0
+@2:1 return 2
+endfn
+fn "route" 2 8
+owner-leaf 0 field 0 from 0
+owner-leaf 0 field 1 from 1
+local "a" 7 let
+local "b" 7 let
+local "pair" 8 let
+@3:1 call 2 0 0 1
+@4:1 return 2
+endfn
+fn "probe" 0 3
+local "$" 3 let
+local "$" 3 let
+local "$" 7 let
+local "$" 7 let
+local "$" 8 let
+local "$" 7 let
+local "$" 7 let
+local "$" 3 let
+local "$" 3 let
+local "$" 3 let
+@5:1 int 0 21
+@6:1 int 1 21
+@7:1 struct 2 0
+@8:1 struct 3 1
+@9:1 call 4 1 2 3
+@10:1 read 5 move 4 field 0
+@11:1 read 6 move 4 field 1
+@12:1 drop 4
+@13:1 read 7 move 5 field 0
+@14:1 drop 5
+@15:1 read 8 move 6 field 0
+@16:1 drop 6
+@17:1 binary 9 + 7 8
+@18:1 return 9
+endfn

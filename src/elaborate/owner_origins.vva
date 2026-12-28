@@ -1,0 +1,63 @@
+//! Resolve authored paths to ordinals. The checker proves the map on the IR.
+use super::{a, err, ir, Compiler, Result};
+use crate::syntax::identifier_name;
+
+impl Compiler<'_> {
+    pub(super) fn owner_map(&self, source: &a::Function, locals: &[ir::Local], result: usize) -> Result<ir::ReturnSource> {
+        let scope = self.names.scope(&source.module);
+        let mut leaves = Vec::new();
+        for attr in &source.attrs {
+            if attr.name != "returns_owner" { continue; }
+            let invalid = || err(attr.span, "E_CONTRACT", "expected returns_owner(result path, parameter path)");
+            let Some(comma) = attr.args.iter().position(|arg| arg == ",") else { return Err(invalid()); };
+            if comma == 0 || attr.args[0] != "result" || comma + 1usize >= attr.args.len() { return Err(invalid()); }
+            let name = identifier_name(&attr.args[comma + 1usize]);
+            let Some(local) = locals.iter().position(|param| param.name == name) else {
+                return Err(err(attr.span, "E_CONTRACT", "unknown owner parameter"));
+            };
+            let projections = self.owner_path(scope, attr.span, result, &attr.args[1..comma])?;
+            let input = self.owner_path(scope, attr.span, locals[local].ty, &attr.args[comma + 2usize..])?;
+            leaves.push(ir::OwnerLeaf { projections, input: ir::Place { local, projections: input } });
+        }
+        Ok(ir::ReturnSource::Owners(leaves))
+    }
+
+    fn owner_path(&self, scope: a::ModuleId, span: a::Span, mut ty: usize, tokens: &[String]) -> Result<Vec<ir::Projection>> {
+        let invalid = || err(span, "E_CONTRACT", "expected a field or variant payload in owner path");
+        let mut path = Vec::new();
+        let mut variant: Option<usize> = None;
+        let mut at = 0usize;
+        while at < tokens.len() {
+            if tokens[at] != "." || at + 1usize >= tokens.len() { return Err(invalid()); }
+            // As in a tuple projection, the lexer can join two indices into one number.
+            for part in tokens[at + 1usize].split('.') {
+                let name = identifier_name(part);
+                let (fields, tag) = match &self.types[ty].kind {
+                    ir::TypeKind::Struct { fields, .. } => {
+                        self.field_access(ty, name, scope, span)?;
+                        (fields, None)
+                    }
+                    ir::TypeKind::Enum { variants, .. } => {
+                        let Some(tag) = variant else {
+                            let Some(index) = variants.iter().position(|v| v.name == name) else { return Err(invalid()); };
+                            variant = Some(index);
+                            continue;
+                        };
+                        variant = None;
+                        (&variants[tag].fields, Some(tag))
+                    }
+                    _ => return Err(invalid()),
+                };
+                let Some(field) = fields.iter().position(|field| field.name == name) else { return Err(invalid()); };
+                ty = fields[field].ty;
+                path.push(match tag {
+                    None => ir::Projection::Field(field),
+                    Some(tag) => ir::Projection::VariantField(tag, field),
+                });
+            }
+            at += 2usize;
+        }
+        if variant.is_some() { return Err(invalid()); }
+        Ok(path)
+    }
+}

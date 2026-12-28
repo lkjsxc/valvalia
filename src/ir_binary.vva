@@ -123,6 +123,10 @@ fn returns(out: &mut Vec<u8>, value: &Option<ir::ReturnSource>) {
             out.push(1); word(out, *index); projections(out, path);
         }
         Some(ir::ReturnSource::Static) => out.push(2),
+        Some(ir::ReturnSource::Owners(leaves)) => {
+            out.push(4); word(out, leaves.len());
+            for leaf in leaves { projections(out, &leaf.projections); place(out, &leaf.input); }
+        }
         Some(ir::ReturnSource::Leaves(leaves)) => {
             out.push(3); word(out, leaves.len());
             for leaf in leaves {
@@ -450,6 +454,14 @@ impl<'a> Reader<'a> {
             0 => None,
             1 => Some(ir::ReturnSource::Parameter { index: self.word()?, projections: self.projections()? }),
             2 => Some(ir::ReturnSource::Static),
+            4 => {
+                let count = self.count(3)?;
+                let mut leaves = Vec::new();
+                for _ in 0..count {
+                    leaves.push(ir::OwnerLeaf { projections: self.projections()?, input: self.place()? });
+                }
+                Some(ir::ReturnSource::Owners(leaves))
+            }
             3 => {
                 let mut remaining = self.count(2)?; let mut leaves = Vec::new();
                 while remaining > 0usize {

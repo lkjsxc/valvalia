@@ -1999,6 +1999,52 @@ and raw IR through admission, publication, both engines and unchecked independen
 interpretation, with exact payload identity/drop traces and conservative boundary
 controls. This is executable qualification, not a formal machine-code proof.
 
+## Returned owners
+
+```text
+owner-leaf 0 [RESULT_PROJECTION ...] from PARAMETER [INPUT_PROJECTION ...]
+```
+
+The root of the result place is zero. Each step is `field N` or
+`variant TAG N`. Parameter indices and field ordinals are zero-based.
+Binary return-source tag 4 carries the leaf count and, for each entry,
+its result projections and input place. A map cannot coexist with a view
+or store contract, a callable binding or dynamic dispatch. Unit admission
+compares the ordered map, and the checked interface and link identity
+include it. The operation has no runtime representation.
+
+For a linear result, descend through struct products (including tuples)
+to each `struct consume` atom. Require a bijection between these output
+and input atoms with identical types. Alternatively, a single sealed
+move-only struct result without linear contents can select one such
+input place inside a sole sealed move-only receiver which also has no
+linear contents. View parameters and results are excluded. An enum step can select a receiver payload
+in this latter case.
+
+On every normal return the owner at each result place must be the one
+moved from the declared place at entry. After ordinary move and cleanup
+checks, the [checker](../src/check/kernel/owner_origins.vva) follows a
+single return through fresh local definitions. Ordinary checking rejects
+fallthrough. A body with no `return`, such as an empty loop in a projected
+declaration, has no normal exit to prove. Import admission still requires
+the provider's checked signature. A moving read prepends its source
+projection, an assignment forwards its operand, and a product
+constructor selects the corresponding operand. Constructing the atom
+itself fails. At a direct call, substitute the argument at the specified
+input index of the callee's proved map. Reject missing maps and cycles.
+
+A single consuming slot exchange may borrow a parameter place exclusively,
+construct an empty variant, call `replace`, then test and branch on the
+old variant. The return must trace through the old value. Other paths may
+trap. Refuse other writes, loans, joins and additional returns. The rule
+does not establish termination, failure behavior, payload equality or drop
+order. No caller gains access to private fields or a new loan.
+
+Run `bash tools/transport-test.sh target/valvalia` for the
+[source and raw IR cases](../tests/conformance/transport/), independent
+unchecked execution, serialization, stale imports and changes behind an
+unchanged contract.
+
 ## Returned views
 
 A view result declares its allowed origins, and the checker verifies the body:

@@ -617,6 +617,19 @@ fn return_leaf(words: &[String], line: usize) -> Result<ReturnLeaf> {
     };
     Ok(ReturnLeaf { store: if store { Some(result.local) } else { None }, separated: words[pivot] == "disjoint", projections: result.projections, origin })
 }
+fn append_owner_leaf(source: &mut Option<ReturnSource>, words: &[String], line: usize) -> Result<()> {
+    let pivot = words.iter().position(|word| word == "from")
+        .ok_or_else(|| error(line, "owner leaf needs an input place"))?;
+    let result = place(&words[..pivot], 1, line)?;
+    if result.local != 0 { return Err(error(line, "result place uses root zero")); }
+    let input = place(words, pivot + 1, line)?;
+    if source.is_none() { *source = Some(ReturnSource::Owners(Vec::new())); }
+    let Some(ReturnSource::Owners(leaves)) = source else {
+        return Err(error(line, "cannot combine owner and view return contracts"));
+    };
+    leaves.push(OwnerLeaf { projections: result.projections, input });
+    Ok(())
+}
 fn append_return_leaf(source: &mut Option<ReturnSource>, leaf: ReturnLeaf, line: usize) -> Result<()> {
     if source.is_none() { *source = Some(ReturnSource::Leaves(Vec::new())); }
     match source {
@@ -687,6 +700,10 @@ pub fn read(text: &str) -> Result<Program> {
                                 ReturnSource::Parameter { index: source.local, projections: source.projections }
                             });
                         }
+                        "slot-owner-leaf" => {
+                            let slot = slots.last_mut().ok_or_else(|| error(line, "slot origin needs a slot"))?;
+                            append_owner_leaf(&mut slot.return_source, &words, line)?;
+                        }
                         "slot-return-leaf" => {
                             let slot = slots.last_mut().ok_or_else(|| error(line, "slot origin needs a slot"))?;
                             append_return_leaf(&mut slot.return_source, return_leaf(&words, line)?, line)?;
@@ -747,6 +764,7 @@ pub fn read(text: &str) -> Result<Program> {
                         mutable: flag(&words, 3, "mut", "let", line)?,
                     });
                 }
+                "owner-leaf" => append_owner_leaf(&mut function.return_source, &words, line)?,
                 "return-leaf" | "store-leaf" => {
                     append_return_leaf(&mut function.return_source, return_leaf(&words, line)?, line)?;
                 }
@@ -1243,7 +1261,7 @@ pub fn read_located(text: &str, path: &str) -> Result<Program> {
             if let Some(bound) = &mut program.functions[function].authority {
                 bound.file = 0; bound.line = line; bound.column = 1;
             }
-        } else if inside && fields[0] != "local" && fields[0] != "return-leaf" && fields[0] != "store-leaf" {
+        } else if inside && fields[0] != "local" && fields[0] != "return-leaf" && fields[0] != "store-leaf" && fields[0] != "owner-leaf" {
             let instruction = &mut program.functions[function].body[instruction_index];
             instruction.file = None;
             instruction.line = line;
@@ -1293,6 +1311,7 @@ pub fn write(program: &Program) -> String {
                     write_spec_clauses(&mut text, "slot-requires", &slot.requires);
                     write_spec_clauses(&mut text, "slot-ensures", &slot.ensures);
                     match &slot.return_source {
+                        Some(ReturnSource::Owners(leaves)) => write_owner_leaves(&mut text, "slot-owner-leaf", leaves),
                         Some(ReturnSource::Static) => text.push_str("slot-from static\n"),
                         Some(ReturnSource::Parameter { index, projections }) => {
                             text.push_str(&format!("slot-from {index}")); write_projections(&mut text, projections); text.push('\n');
@@ -1399,6 +1418,16 @@ pub fn write(program: &Program) -> String {
     text
 }
 
+fn write_owner_leaves(text: &mut String, name: &str, leaves: &[OwnerLeaf]) {
+    for leaf in leaves {
+        text.push_str(name);
+        text.push_str(" 0");
+        write_projections(text, &leaf.projections);
+        text.push_str(" from");
+        write_place(text, &leaf.input);
+        text.push('\n');
+    }
+}
 fn write_return_leaf(text: &mut String, name: &str, leaf: &ReturnLeaf) {
     if let Some(index) = leaf.store {
         text.push_str(&format!("store-leaf {index}"));
@@ -1442,7 +1471,7 @@ fn write_function_into(text: &mut String, function: &Function) {
                 write_projections(text, projections);
             }
             ReturnSource::Static => text.push_str(" from static"),
-            ReturnSource::Leaves(_) => {}
+            ReturnSource::Leaves(_) | ReturnSource::Owners(_) => {}
         }
     }
     if function.test {
@@ -1458,6 +1487,9 @@ fn write_function_into(text: &mut String, function: &Function) {
     write_spec_clauses(text, "ensures", &function.ensures);
     if let Some(ReturnSource::Leaves(leaves)) = &function.return_source {
         for leaf in leaves { write_return_leaf(text, "return-leaf", leaf); }
+    }
+    if let Some(ReturnSource::Owners(leaves)) = &function.return_source {
+        write_owner_leaves(text, "owner-leaf", leaves);
     }
     for local in &function.locals {
         text.push_str(&format!(

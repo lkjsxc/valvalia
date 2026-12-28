@@ -608,6 +608,8 @@ impl Compiler<'_> {
         let mut args = Vec::new();
         for index in 1usize..output { args.push(index); }
         let mut return_source = contract.return_source.clone();
+        // An indirect callable does not advertise the target's direct owner map.
+        if matches!(return_source, Some(ir::ReturnSource::Owners(_))) { return_source = None; }
         match &mut return_source {
             Some(ir::ReturnSource::Parameter { index, .. }) => *index += 1,
             Some(ir::ReturnSource::Leaves(leaves)) => behind_receiver(leaves),

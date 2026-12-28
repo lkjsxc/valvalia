@@ -205,7 +205,7 @@ impl Compiler<'_> {
                         source == &result.region || source.name == "'static"
                     })
                 }
-                None => false,
+                None | Some(ir::ReturnSource::Owners(_)) => false,
             };
             if !covered { return true; }
         }

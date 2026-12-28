@@ -51,6 +51,28 @@ for source in tests/conformance/transport/*.vva tests/conformance/transport/*.vv
     phase "$source" "$kind" "$expected" native "$compiler" run "$source" --no-store --engine native
     phase "$source" "$kind" "$expected" interpreter "$compiler" run "$source" --no-store --engine interpreter
 done
+# The unchecked interpreter observes the actual route, even for a false
+# owner promise. Identical payloads can conceal a different move.
+for source in tests/conformance/transport/raw_owner_*.vvair; do
+    read -r expected < <(sed -n 's/^# unchecked: //p' "$source")
+    phase "$source" value "$expected" unchecked "$compiler" run "$source" --no-store --engine interpreter --unchecked-ir
+done
+# Check the emitted numeric paths before independent interpretation.
+for name in columns take ticket; do
+    source=tests/conformance/transport/owner_$name.vva
+    read -r kind expected _ < <(sed -n 's@^// expect: @@p' "$source")
+    ir="$out/owner_$name.vvair"
+    "$compiler" ir "$source" --no-store -o "$ir" || fail "$name IR export"
+    case $name in
+        columns) row='owner-leaf 0 field 0 field 0 from 0 field 0 field 1'; count=12 ;;
+        take) row='owner-leaf 0 from 0 field 1 variant 1 0'; count=1 ;;
+        ticket) row='owner-leaf 0 field 1 from 0'; count=1 ;;
+    esac
+    grep -Fxq "$row" "$ir" && [[ $(grep -c '^owner-leaf ' "$ir") == "$count" ]] || fail "$name owner map"
+    phase "$source" "$kind" "$expected" unchecked "$compiler" run "$ir" --no-store --engine interpreter --unchecked-ir
+done
+grep -Fq 'result.0.0 requires input 0.0.1, found input 0.2.1' "$out/owner_coordinated.vva.preflight" || fail 'wrong columns path'
+grep -Fq 'requires input 0.1.variant(1).0, found input 0.2.variant(1).0' "$out/owner_tail.vva.preflight" || fail 'wrong cleanup path'
 # Recheck transformed IR as well as the default public CLI routes.
 for mode in off on; do
     "$compiler" test tests/conformance/transport --library-dir "$PWD/library" \
@@ -61,6 +83,7 @@ mkdir -p "$out/core"
 sh tools/harness-closure.sh tests/fixtures/transport_core.vva "$out/core"
 "$compiler" build main.vva --source-dir "$out/core" --library-dir "$PWD/library" --grant out --no-store -o "$out/core-test" > "$out/core-build.log" 2>&1 || { cat "$out/core-build.log" >&2; fail 'real checker fixture build'; }
 "$out/core-test" > "$out/core.log" 2>&1 || { cat "$out/core.log" >&2; fail 'real checker fixture'; }
+grep -Fxq 'owner origin controls passed' "$out/core.log" || fail 'owner checker fixture oracle'
 grep -Fxq 'transport checker and unit controls passed' "$out/core.log" || fail 'real checker fixture oracle'
 bash tools/transport-units-test.sh "$compiler" "$out/units"
 sh tools/check-independence.sh

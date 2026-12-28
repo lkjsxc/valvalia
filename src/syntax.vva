@@ -83,7 +83,7 @@ pub(crate) fn identifier_name(spelling: &str) -> &str {
     if spelling.starts_with("r#") { &spelling[2usize..] } else { spelling }
 }
 fn specification_attribute(name: &str) -> bool {
-    name == "requires" || name == "ensures"
+    name == "requires" || name == "ensures" || name == "returns_owner"
 }
 fn seal_code(name: &str) -> &'static str {
     if name == "sealed" { "E_SEAL" } else { "E_OBLIGATION" }
@@ -1901,6 +1901,18 @@ impl Parser {
                 || self.tokens[start..end].iter().any(|token| token.context != 0usize || token.origin != token.span) {
                 return Err(Diagnostic::new(input.attribute.span, "E_CONTRACT",
                     "macro-generated specification contracts require hygienic signature binding and are not supported"));
+            }
+            if name == "returns_owner" {
+                for token in &self.tokens[start..end] {
+                    let admitted = match token.kind {
+                        TokenKind::Ident => token.text == "self" || identifier_spelling(&token.text),
+                        TokenKind::Number => token.text.as_bytes().iter().all(|b| b.is_ascii_digit() || *b == b'.'),
+                        TokenKind::Symbol => token.text == "." || token.text == ",",
+                        _ => false,
+                    };
+                    if !admitted { return Err(Diagnostic::new(token.span, "E_CONTRACT", "expected an owner path")); }
+                }
+                return Ok(());
             }
             for (offset, token) in self.tokens[start..end].iter().enumerate() {
                 let admitted = match token.kind {
@@ -4108,6 +4120,9 @@ impl Parser {
             self.no_specification(&attrs)?;
             self.no_authority(&attrs)?;
         }
+        if let Some(attribute) = attrs.iter().find(|attribute| attribute.name == "returns_owner") {
+            return Err(Diagnostic::new(attribute.span, "E_CONTRACT", "owner maps require a free function or inherent method"));
+        }
         if let Some(attribute) = attrs.iter().find(|attribute| specification_attribute(&attribute.name)) {
             if !owner_specification_generics {
                 return Err(Diagnostic::new(attribute.span, "E_CONTRACT",
@@ -4226,6 +4241,11 @@ impl Parser {
         if !method { self.no_specification(&attrs)?; }
         if !method { self.no_authority(&attrs)?; }
         if method || self.declaration_probe && self.declaration_probe_function() {
+            if trait_impl {
+                if let Some(attribute) = attrs.iter().find(|attribute| attribute.name == "returns_owner") {
+                    return Err(Diagnostic::new(attribute.span, "E_CONTRACT", "owner maps require a free function or inherent method"));
+                }
+            }
             if let Some(attribute) = attrs.iter().find(|attribute| specification_attribute(&attribute.name)) {
                 if !owner_specification_generics {
                     return Err(Diagnostic::new(attribute.span, "E_CONTRACT",

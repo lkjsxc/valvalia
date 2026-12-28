@@ -86,6 +86,7 @@ impl Keys {
                 Some(ir::ReturnSource::Parameter { .. }) => 1u8,
                 Some(ir::ReturnSource::Static) => 2u8,
                 Some(ir::ReturnSource::Leaves(_)) => 3u8,
+                Some(ir::ReturnSource::Owners(_)) => 4u8,
             };
             hash.update(&[kind]);
         }

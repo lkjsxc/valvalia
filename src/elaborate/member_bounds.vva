@@ -331,7 +331,7 @@ impl Compiler<'_> {
     /// A result contract, written leaf by leaf.
     pub(super) fn restated(&self, locals: &[ir::Local], result: usize, contract: &Option<ir::ReturnSource>) -> Vec<ir::ReturnLeaf> {
         match contract {
-            None => Vec::new(),
+            None | Some(ir::ReturnSource::Owners(_)) => Vec::new(),
             Some(ir::ReturnSource::Leaves(leaves)) => leaves.clone(),
             Some(ir::ReturnSource::Parameter { index, projections }) => self.parameter_leaves(locals, result, *index, projections),
             Some(ir::ReturnSource::Static) => {

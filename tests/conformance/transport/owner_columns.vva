@@ -1,0 +1,47 @@
+// expect: value 462351
+linear struct Buffer { id: i32 }
+impl Buffer {
+    fn new(id: i32) -> Self { Self { id } }
+    fn observe(self) -> i64 { let Buffer { id } = self; id as i64 }
+}
+type Page = (Buffer, Buffer);
+type Rows = (Page, Page, Page);
+type Track = (Buffer, Buffer, Buffer);
+type Banks = (Track, Track);
+
+#[returns_owner(result.0.0, r.0.1)]
+#[returns_owner(result.0.1, r.1.1)]
+#[returns_owner(result.0.2, r.2.1)]
+#[returns_owner(result.1.0, r.0.0)]
+#[returns_owner(result.1.1, r.1.0)]
+#[returns_owner(result.1.2, r.2.0)]
+fn columns(r: Rows) -> Banks {
+    let ((a, x), (b, y), (c, z)) = r;
+    ((x, y, z), (a, b, c))
+}
+
+fn advance_columns(b: Banks) -> Banks {
+    let ((x, y, z), (a, b, c)) = b;
+    ((y, z, x), (b, c, a))
+}
+
+// Whole pages move, then the checked callee moves individual owners.
+#[returns_owner(result.0.0, r.1.1)]
+#[returns_owner(result.0.1, r.2.1)]
+#[returns_owner(result.0.2, r.0.1)]
+#[returns_owner(result.1.0, r.1.0)]
+#[returns_owner(result.1.1, r.2.0)]
+#[returns_owner(result.1.2, r.0.0)]
+fn route(r: Rows) -> Banks { columns((r.1, r.2, r.0)) }
+
+fn pages() -> Rows {
+    ((Buffer::new(1), Buffer::new(2)), (Buffer::new(3), Buffer::new(4)), (Buffer::new(5), Buffer::new(6)))
+}
+fn digits(t: Track) -> i64 { 100 * t.0.observe() + 10 * t.1.observe() + t.2.observe() }
+fn code(b: Banks) -> i64 { 1000 * digits(b.0) + digits(b.1) }
+
+pub fn probe() -> i64 {
+    let reference = code(route(pages()));
+    assert_eq!(reference, code(advance_columns(columns(pages()))));
+    reference
+}

@@ -74,3 +74,42 @@ cmp "$work/image" "$work/prior-image" || fail 'changed callee replaced prior lin
 cp "$work/provider.saved" "$work/source/provider.vva"
 build restored
 printf 'ok transport source units: cold/warm/body reuse, both engines, stale caller and changed callee refusals\n'
+
+# Keep the sealed cleanup example identical to the whole-source fixture. Edit
+# one numeric path in the body, then publish the change with its own contract.
+mkdir -p "$work/owner" "$work/owner-store"
+cp "$work/source/units.vva" "$work/owner/"
+sed '/^pub fn main/,$d' tests/conformance/transport/owner_take.vva > "$work/owner/provider.vva"
+cat > "$work/owner/app.vva" <<'SOURCE'
+use crate::provider::Frame;
+pub fn main(k: Stdout, d: Stdout, t: Stdout, mut out: Stdout) {
+    let item = Frame::make(k, d, t).take();
+    out.write(b"|");
+    drop(item);
+    out.write(b"\n");
+}
+SOURCE
+owner_build() {
+    local status=0
+    "$compiler" build-units units.vva --source-dir "$work/owner" --library-dir "$PWD/library" \
+        --store "$work/owner-store" --store-key "$work/key" --grant k --grant d --grant t --grant out \
+        -o "$work/owner-image" > "$work/$1.stats" 2> "$work/$1.err" || status=$?
+    if [[ $1 == owner-lie ]]; then
+        [[ $status == 1 ]] && grep -Fq E_OWNER_ORIGIN "$work/$1.err" || fail 'owner lie was not refused'
+        cmp "$work/owner-image" "$work/owner-before" || fail 'owner lie replaced the prior image'
+        return
+    fi
+    [[ $status == 0 ]] || { cat "$work/$1.err" >&2; fail "$1 build"; }
+    grep -Fq "$2" "$work/$1.stats" || { cat "$work/$1.stats" >&2; fail "$1 admission counts"; }
+    "$work/owner-image" > "$work/$1.out" 2> "$work/$1.runerr" || fail "$1 image"
+    printf '%s\n' "$3" > "$work/$1.expected"
+    cmp "$work/$1.expected" "$work/$1.out" || fail "$1 selected the wrong owner"
+}
+owner_build owner-cold 'checked=2 reused=0' '124|3'
+owner_build owner-warm 'checked=0 reused=2 emitted=0' '124|3'
+cp "$work/owner-image" "$work/owner-before"
+sed -i 's/replace(\&mut self.data/replace(\&mut self.tail/' "$work/owner/provider.vva"
+owner_build owner-lie
+sed -i 's/self.data.Full.0/self.tail.Full.0/' "$work/owner/provider.vva"
+owner_build owner-changed 'checked=2 reused=0' '123|4'
+printf 'ok owner source units: cold and warm, refused lie, changed map and caller admission\n'

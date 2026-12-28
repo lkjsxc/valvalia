@@ -36,6 +36,7 @@ pub(super) fn contract(types: &[Type], function: &Function, erase_self: bool) ->
     let paths = reference_paths(types, function.result);
     let mut leaves = match &function.return_source {
         None => { if !paths.is_empty() { return None; } Vec::new() }
+        Some(ReturnSource::Owners(_)) => return None,
         Some(ReturnSource::Leaves(leaves)) => leaves.clone(),
         Some(ReturnSource::Static) => {
             let mut leaves = Vec::new();

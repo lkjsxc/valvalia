@@ -1,0 +1,5 @@
+// expect: reject E_OWNER_ORIGIN
+linear struct Token { n: i32 }
+#[returns_owner(result.0, pair.0)]
+fn keep(pair: (Token, Token)) -> (Token, Token) { pair }
+pub fn probe() -> i64 { 42 }

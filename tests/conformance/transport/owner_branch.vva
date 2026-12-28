@@ -1,0 +1,18 @@
+// expect: reject E_OWNER_ORIGIN
+linear struct Token { n: i32 }
+impl Token {
+    fn mint(n: i32) -> Self { Self { n } }
+    fn spend(self) -> i64 { let Token { n } = self; n as i64 }
+}
+
+#[returns_owner(result.0, pair.0)]
+#[returns_owner(result.1, pair.1)]
+fn choose(pair: (Token, Token), keep: bool) -> (Token, Token) {
+    if keep { return pair; }
+    (pair.1, pair.0)
+}
+
+pub fn probe() -> i64 {
+    let pair = choose((Token::mint(21), Token::mint(21)), true);
+    pair.0.spend() + pair.1.spend()
+}

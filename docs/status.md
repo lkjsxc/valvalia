@@ -2,6 +2,12 @@
 
 ## Compiler
 
+- [Returned owners](language.md#returning-a-particular-owner) can declare
+  which input supplied each linear result or one sealed payload. The
+  [transport controls](../tools/transport-test.sh) exercise changed routes,
+  reminting and wrong-slot transfers, including unit admission. Conditional
+  result variants and cleanup order remain open.
+
 - [Scoped tasks](language.md#scoped-tasks) run two closures under the paired-call
   rule. The worker's result must be joined once. Both closures can read the
   same state and its owner can commit both changes.

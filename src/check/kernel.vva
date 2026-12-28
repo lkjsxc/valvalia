@@ -93,6 +93,7 @@ mod spec_index;
 pub(crate) mod cursor_replay;
 mod separation;
 mod slots;
+mod owner_origins;
 mod redivide;
 mod classes;
 mod mutations;
@@ -4715,7 +4716,11 @@ fn check_function_observed(
             }
             problem
         },
-    )
+    )?;
+    if let Some(ReturnSource::Owners(leaves)) = &function.return_source {
+        owner_origins::body(program, function, leaves)?;
+    }
+    Ok(())
 }
 fn check_function_body(
     program: &Program,
@@ -5485,7 +5490,7 @@ fn check_function_body(
                             effects: BTreeSet::new(),
                             crossed: Vec::new(),
                         }),
-                        None | Some(ReturnSource::Leaves(_)) => None,
+                        None | Some(ReturnSource::Leaves(_) | ReturnSource::Owners(_)) => None,
                     };
                     if let Some(ReturnSource::Leaves(_)) = &callee.return_source {
                         returned = mapped_call_provenance(
@@ -6752,18 +6757,22 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             }
         }
         if let Some(source) = &function.return_source {
-            let valid = (is_view(&program.types, function.result) || has_stores(&function.return_source))
-                && match source {
-                    ReturnSource::Parameter { index, projections } => {
-                        parameter_source(&program.types, function, *index, projections).is_some()
-                    }
-                    ReturnSource::Static => reference_paths(&program.types, function.result)
-                        .iter()
-                        .all(|(_, mutable)| !mutable),
-                    ReturnSource::Leaves(leaves) => {
-                        valid_leaf_contract(&program.types, function, leaves)
-                    }
-                };
+            let valid = match source {
+                ReturnSource::Owners(leaves) => {
+                    owner_origins::signature(&program.types, function, &linear, leaves)?;
+                    true
+                }
+                ReturnSource::Parameter { index, projections } => {
+                    is_view(&program.types, function.result)
+                        && parameter_source(&program.types, function, *index, projections).is_some()
+                }
+                ReturnSource::Static => is_view(&program.types, function.result)
+                    && reference_paths(&program.types, function.result).iter().all(|(_, mutable)| !mutable),
+                ReturnSource::Leaves(leaves) => {
+                    (is_view(&program.types, function.result) || has_stores(&function.return_source))
+                        && valid_leaf_contract(&program.types, function, leaves)
+                }
+            };
             if !valid {
                 return Err(error(
                     1,
@@ -6773,6 +6782,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             }
         }
     }
+    owner_origins::acyclic(program)?;
     let mut declared = Vec::new();
     for (ty, called) in &program.destructors {
         if *ty >= program.types.len() || *called >= program.functions.len() || declared.contains(ty)

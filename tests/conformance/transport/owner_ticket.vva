@@ -1,0 +1,17 @@
+// expect: value 42
+linear struct Ticket { code: i32 }
+impl Ticket {
+    fn mint(code: i32) -> Self { Self { code } }
+    fn spend(self) -> i32 { let Ticket { code } = self; code }
+}
+sealed struct One { item: Option<i32>, ticket: Ticket }
+impl One {
+    #[returns_owner(result.ticket, ticket)]
+    fn direct(ticket: Ticket, item: Option<i32>) -> Self {
+        Self { item, ticket }
+    }
+    fn spend(self) -> i64 {
+        (self.ticket.spend() + self.item.unwrap()) as i64
+    }
+}
+pub fn probe() -> i64 { One::direct(Ticket::mint(40), Some(2)).spend() }

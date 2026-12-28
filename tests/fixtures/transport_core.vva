@@ -53,7 +53,107 @@ fn refused(program: ir::Program, expected: &str, out: &mut Stdout) {
     assert!(problems.iter().any(|problem| problem.code == expected));
     let _ = out.write(format!("{} {}\n", problems[0].code, problems[0].message).as_bytes());
 }
+fn owners(out: &mut Stdout) {
+    let valid = ir_text::read(r#"valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Ticket" struct consume "id" 3
+type "(Ticket, Ticket)" struct move "0" 7 "1" 7
+fn "pack" 2 8
+owner-leaf 0 field 0 from 1
+owner-leaf 0 field 1 from 0
+local "a" 7 let
+local "b" 7 let
+local "pair" 8 let
+@1:1 struct 2 1 0
+@2:1 return 2
+endfn
+"#).unwrap();
+    let admitted = check::check_all(valid.clone()).unwrap();
+    assert_eq!(ir_binary::read(&ir_binary::write(&valid)).unwrap(), valid);
+    assert_eq!(ir_text::read(&ir_text::write(&valid)).unwrap(), valid);
+    assert_eq!(ir_binary::read_function(&ir_binary::write_function(&valid.functions[0])).unwrap(), valid.functions[0]);
+    for variant in 0usize..6usize {
+        let mut wrong = valid.clone();
+        if let Some(ir::ReturnSource::Owners(map)) = &mut wrong.functions[0].return_source {
+            match variant {
+                0 => { map.pop(); }
+                1 => map[1].input.local = 1,
+                2 => map[1].projections = vec![ir::Projection::Field(0)],
+                3 => map[1].input.local = 2,
+                4 => map[1].input.projections.push(ir::Projection::Field(0)),
+                _ => map[1].input.projections.push(ir::Projection::Deref),
+            }
+        }
+        refused(wrong, "E_OWNER_ORIGIN", out);
+    }
+    // A projected declaration loops forever. Falling off the end still
+    // fails ordinary checks, and a later trap cannot excuse a lying return.
+    let mut looping = valid.clone();
+    looping.functions[0].body[0].op = ir::Op::Loop;
+    looping.functions[0].body[1].op = ir::Op::End;
+    check::check_all(looping).unwrap();
+    let mut falls_through = valid.clone();
+    falls_through.functions[0].body.pop();
+    refused(falls_through, "E_IR", out);
+    let mut wrong_exit = valid.clone();
+    wrong_exit.functions[0].body[0].op = ir::Op::Struct { dst: 2, fields: vec![0usize, 1] };
+    let mut trap = wrong_exit.functions[0].body[0].clone();
+    trap.op = ir::Op::Trap { message: "unreachable".to_string() };
+    wrong_exit.functions[0].body.push(trap);
+    refused(wrong_exit, "E_OWNER_ORIGIN", out);
+    let mut cycle = valid.clone();
+    cycle.functions[0].body[0].op = ir::Op::Call { dst: 2, function: 0, args: vec![0usize, 1] };
+    refused(cycle, "E_OWNER_ORIGIN", out);
+    let none: Vec<Import> = Vec::new();
+    let old = units::check_unit("pack", "old", valid.clone(), &none).unwrap();
+    // Introduce a fresh move without changing the map.
+    let mut moved = valid.clone();
+    let mut read = moved.functions[0].body[0].clone();
+    read.op = ir::Op::Read { dst: 3, place: ir::Place::local(1), moving: true };
+    let local = moved.functions[0].locals[1].clone();
+    moved.functions[0].locals.push(local);
+    moved.functions[0].body[0].op = ir::Op::Struct { dst: 2, fields: vec![3usize, 0] };
+    moved.functions[0].body.insert(0, read);
+    let same = units::check_unit("pack", "same-map", moved, &none).unwrap();
+    assert_eq!(old.interface().identity(), same.interface().identity());
+    assert!(old.interface().body_identity() != same.interface().body_identity());
+    let mut next = valid.clone();
+    next.functions[0].body[0].op = ir::Op::Struct { dst: 2, fields: vec![0usize, 1] };
+    let errors = check::recheck_all(&admitted, next.clone()).err().unwrap();
+    assert_eq!(errors[0].code, "E_OWNER_ORIGIN");
+    let errors = units::check_unit("pack", "lie", next.clone(), &none).err().unwrap();
+    assert_eq!(errors[0].code, "E_OWNER_ORIGIN");
+    if let Some(ir::ReturnSource::Owners(map)) = &mut next.functions[0].return_source {
+        map[0].input.local = 0;
+        map[1].input.local = 1;
+    }
+    assert!(reuse::Keys::new(&valid).graph() != reuse::Keys::new(&next).graph());
+    let new = units::check_unit("pack", "new", next, &none).unwrap();
+    assert!(old.interface().identity() != new.interface().identity());
+    let prior = old.interface().program().clone();
+    units::check_unit("client", "good", prior.clone(), &[imports(same.interface())]).unwrap();
+    let errors = units::check_unit("client", "stale", prior, &[imports(new.interface())]).err().unwrap();
+    assert_eq!(errors[0].code, "E_UNIT");
+    let mut forged = new.interface().program().clone();
+    forged.functions[0].return_source = None;
+    let errors = units::check_unit("client", "erased", forged, &[imports(new.interface())]).err().unwrap();
+    assert_eq!(errors[0].code, "E_UNIT");
+    let producer = [31u8; 32]; let key = [19u8; 32];
+    let receipt = old.interface().receipt();
+    let seal = old.interface().seal(&producer, &key);
+    assert!(receipt.authenticate(&producer, &key, "pack", "old", old.interface().dependencies(), &seal).is_some());
+    let changed = new.interface().seal(&producer, &key);
+    assert!(receipt.authenticate(&producer, &key, "pack", "old", old.interface().dependencies(), &changed).is_none());
+    let _ = out.write(b"owner origin controls passed\n");
+}
 pub fn main(mut out: Stdout) {
+    owners(&mut out);
     let valid = provider();
     let admitted = check::check_all(valid.clone()).unwrap();
     assert_eq!(admitted.program(), &valid);

@@ -288,7 +288,7 @@ impl Compiler<'_> {
                 }
                 self.views_of_type(function, args[*index], wanted, next)
             }
-            Some(ir::ReturnSource::Static) => Some(()),
+            Some(ir::ReturnSource::Static | ir::ReturnSource::Owners(_)) => Some(()),
             None => if dst == local { None } else { Some(()) },
         }
     }

@@ -1948,6 +1948,40 @@ is added. See the two-recipient pipe specimen and runtime-sized vector specimen 
 `bash tools/cancel-delivery-test.sh` and `bash tools/linear-sealed-test.sh`
 after bootstrap.
 
+### Returning a particular owner
+
+A free function or inherent method can promise where each returned owner
+came from. Write one `#[returns_owner(result_path, input_path)]` per owner.
+For example, this operation must return the original two tickets in reverse
+order, even when their codes are equal.
+
+```rust
+linear struct Ticket { code: i32 }
+
+#[returns_owner(result.0, pair.1)]
+#[returns_owner(result.1, pair.0)]
+fn flip(pair: (Ticket, Ticket)) -> (Ticket, Ticket) {
+    (pair.1, pair.0)
+}
+```
+
+Use field names and tuple positions. Cover every linear owner in the input
+and result products once. A transfer can move whole subtrees, construct
+products and call other functions with checked maps. Spending a ticket and
+constructing another with its code breaks the promise. A missing, ambiguous
+or unsupported transfer fails with `E_OWNER_ORIGIN`.
+
+A single sealed move-only receiver without linear contents can also
+return a sealed move-only record as the owner. For example, [a consuming method](../tests/conformance/transport/owner_take.vva)
+declares `#[returns_owner(result, self.data.Full.0)]`. On normal return the
+caller receives the original payload of the `Full` variant of `self.data`.
+The slot may be empty and the method may trap. This says nothing about
+construction of the receiver or the order of cleanup.
+
+The [checked map](ir.md#returned-owners) travels with the direct function
+signature. Views, indirect calls, general branches and conditional result
+variants are outside this rule.
+
 ## Inference, generics and traits
 
 **Where a type comes from.** The type of a local or a closure parameter can come from any place in the

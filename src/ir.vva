@@ -1050,7 +1050,14 @@ pub struct ReturnLeaf {
     pub origin: LeafOrigin,
 }
 #[derive(Clone, PartialEq, Eq)]
+pub struct OwnerLeaf {
+    pub projections: Vec<Projection>,
+    pub input: Place,
+}
+#[derive(Clone, PartialEq, Eq)]
 pub enum ReturnSource {
+    /// Returned owners use only numeric field and variant steps.
+    Owners(Vec<OwnerLeaf>),
     /// A complete, unique contract for every reference leaf in the result.
     Leaves(Vec<ReturnLeaf>),
     /// Reference leaves in a parameter value, after the declared dereferences.
@@ -1079,7 +1086,7 @@ pub fn map_contract(source: &mut Option<ReturnSource>, types: &[Option<usize>]) 
             true
         }
         Some(ReturnSource::Parameter { projections, .. }) => map_selector(projections, types),
-        Some(ReturnSource::Static) | None => true,
+        Some(ReturnSource::Static | ReturnSource::Owners(_)) | None => true,
     }
 }
 /// The types that a contract names.
@@ -1095,7 +1102,7 @@ pub fn contract_types(source: &Option<ReturnSource>) -> std::collections::BTreeS
             }
         }
         Some(ReturnSource::Parameter { projections, .. }) => named_types(projections, &mut types),
-        Some(ReturnSource::Static) | None => {}
+        Some(ReturnSource::Static | ReturnSource::Owners(_)) | None => {}
     }
     types
 }
@@ -1135,11 +1142,11 @@ pub fn has_stores(source: &Option<ReturnSource>) -> bool {
 pub fn has_taken(source: &Option<ReturnSource>) -> bool {
     matches!(source, Some(ReturnSource::Leaves(leaves)) if leaves.iter().any(|leaf| matches!(leaf.origin, LeafOrigin::Taken(_))))
 }
-/// Why an unknown caller cannot use this contract: it would have to know which
-/// storage behind the arguments the call changes.
+/// Some transfer contracts require a direct edge to a known function.
 pub fn direct_only(source: &Option<ReturnSource>) -> Option<&'static str> {
     if has_stores(source) { return Some("store-leaf contracts require direct calls"); }
     if has_taken(source) { return Some("taken result leaves require direct calls"); }
+    if matches!(source, Some(ReturnSource::Owners(_))) { return Some("owner leaves require direct calls"); }
     None
 }
 /// Monomorphic method contract. Input zero is the implicit borrowed receiver.

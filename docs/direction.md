@@ -22,6 +22,10 @@ Choose surface forms for the concepts they express. The optional Rust witness
 checks shared behavior. Prefer existing IR and library contracts. Evaluate new
 trusted semantics against an explicit model and real programs.
 
+Keep [owner origins](ir.md#returned-owners) explicit in direct signatures.
+Check moves independently and bind the map into link identity. Equal
+payloads alone cannot establish that the same owner came back.
+
 Total scalar predicates and captured lengths belong in checked function interfaces;
 both engines enforce preconditions and normal-return postconditions.
 Diagnose direct-call overflow using exact operands and existing scalar semantics.

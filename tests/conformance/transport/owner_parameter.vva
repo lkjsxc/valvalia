@@ -1,0 +1,5 @@
+// expect: reject E_CONTRACT
+linear struct Token { n: i32 }
+#[returns_owner(result, other)]
+fn keep(token: Token) -> Token { token }
+pub fn probe() -> i64 { 42 }

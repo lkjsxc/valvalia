@@ -788,6 +788,7 @@ impl Compiler<'_> {
         let mut leaves = Vec::new();
         match previous {
             None => {}
+            Some(ir::ReturnSource::Owners(owners)) => return Some(ir::ReturnSource::Owners(owners)),
             Some(ir::ReturnSource::Leaves(original)) => leaves = original,
             Some(ir::ReturnSource::Static) => {
                 for (path, _) in crate::check::reference_paths(&self.types, result) {

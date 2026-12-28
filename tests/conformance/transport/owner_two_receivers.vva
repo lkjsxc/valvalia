@@ -1,0 +1,7 @@
+// expect: reject E_OWNER_ORIGIN
+sealed struct Packet { n: i32 }
+impl Packet {
+    #[returns_owner(result, self)]
+    fn keep(self, other: Packet) -> Packet { drop(other); self }
+}
+pub fn probe() -> i64 { 42 }

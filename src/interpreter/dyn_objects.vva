@@ -140,6 +140,7 @@ impl<H: Host> Interpreter<'_, H> {
                 if !outputs.is_empty() { return Err(self.invalid("dynamic returned views lack an origin contract")); }
                 return Ok(Vec::new());
             }
+            Some(ir::ReturnSource::Owners(_)) => return Err(self.invalid("dynamic method has an owner contract")),
             Some(ir::ReturnSource::Leaves(leaves)) => leaves.clone(),
             Some(ir::ReturnSource::Static) => {
                 let mut leaves = Vec::new();

@@ -4,6 +4,7 @@ mod place_order;
 mod array_drop_order;
 mod authority_contracts;
 mod spec_contracts;
+mod owner_origins;
 mod associated_bindings;
 mod borrow_cleanup;
 mod box_methods;
@@ -1495,6 +1496,12 @@ impl Compiler<'_> {
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
         let (previous, infer) = self.with_member_views(source_index, source, locals, result, previous, infer);
         let (contract, wider) = self.store_contract(source_index, source, locals, result, previous, substitutions);
+        if let Some(attr) = source.attrs.iter().find(|attr| attr.name == "returns_owner") {
+            if contract.is_some() || !wider.is_empty() {
+                return Err(err(attr.span, "E_CONTRACT", "owner maps cannot carry a view contract"));
+            }
+            return Ok((Some(self.owner_map(source, locals, result)?), None));
+        }
         let infer = match infer {
             Some(proof) => Some(proof),
             None => self.returned_storage(&locals[..source.params.len()], result, &contract),
