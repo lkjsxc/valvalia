@@ -43,6 +43,7 @@ touch tests/conformance/{README.md,case.vva,case.vvair,.skip.vva}
     conformance_cases() { echo "$1"; [[ $1 != "${fail_on:-}" ]]; }
     parallel_step() { if [[ $2 == conformance* ]]; then "${@:3}"; fi; }
     check_binary=compiler check_suite_jobs=4 check_reuse=() check_timeout=()
+    check_cow_timeout=1s check_units_timeout=1s
     for seconds in 270 300 600 900 1200 1500 1800 2700; do check_timeout[$seconds]=1s; done
     gate_parallel_suites | LC_ALL=C sort > roots
     printf '%s\n' tests/conformance/{case.vva,case.vvair,fail,linear,other,pass} | diff -u - roots

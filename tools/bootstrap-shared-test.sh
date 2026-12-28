@@ -76,6 +76,39 @@ for value in '' "${token%:*}:$(printf '0%.0s' {1..64})"; do
         echo 'FAIL gate accepted a wrong digest' >&2; exit 1
     fi
     grep -F 'FAIL bootstrap (status 1' out
+    if grep -q '^gate watchdogs ' out; then exit 1; fi
     [[ ! -e ran ]]
 done
+# Keep the real gate and digest checks. Move just the two timed commands into
+# a scratch shard. The stub's first invocation advances the synthetic clock.
+awk '{
+    for (i=1; i<=NF; i++) if ($i=="std-cow" || $i=="checked-units") $i=""
+    print
+} END { print "probe std-cow checked-units" }' tools/gate-shards.txt > manifest
+mv manifest tools/gate-shards.txt
+mkdir bin
+printf '#!/bin/sh\nif test -f ran; then echo "$VERIFY_NS"; else echo 0; fi\n' > bin/date
+printf '#!/bin/sh\necho "$@"\nexit "$SUITE_STATUS"\n' > bin/timeout
+chmod +x bin/{date,timeout}
+probe() {
+    reset
+    local status=0
+    PATH="$PWD/bin:$PATH" VERIFY_NS=$1 VALVALIA_GATE_WATCHDOG_SCALE=$2 SUITE_STATUS=${5:-0} \
+        VALVALIA_BOOTSTRAP_SHARED=$token VALVALIA_STORE_KEY=key VALVALIA_STORE=target/store \
+        bash tools/check.sh --shard probe > out 2>&1 || status=$?
+    [[ $(<ran) == check-library ]]
+    grep -Fx -- "--kill-after=10s $3 bash tools/std-cow-test.sh target/valvalia" target/gate/details-std-cow.log
+    grep -Fx -- "--kill-after=10s $4 env VALVALIA_BINARY=target/valvalia sh tools/check-units.sh" target/gate/details-checked-units.log
+    if [[ ${5:-0} == 0 ]]; then
+        [[ $status == 0 ]]
+    else
+        [[ $status == 1 ]]
+        grep -F "FAIL checked-units (status $5," out
+    fi
+}
+probe 1           4  2400s  3600s
+probe 16000000000 4  2544s  4656s
+probe 16000000001 4  2545s  4657s
+probe 24051000000 4  3825s  6999s 124
+probe 24051000000 99 94647s 173222s
 printf 'ok shared bootstrap handoff and refusals\n'

@@ -14,6 +14,16 @@ declare -a check_timeout=()
 for check_seconds in 270 300 600 900 1200 1500 1800 2700; do
     check_timeout[$check_seconds]="$((check_seconds * check_watchdog_scale))s"
 done
+check_cow_timeout=${check_timeout[600]}
+check_units_timeout=${check_timeout[900]}
+# Hosted suite time tracks this shard's shared bootstrap verification. Allow
+# three times the median suite/verification ratio at the hosted scale of four.
+# Round up and never shorten the ordinary budget. See docs/gate-watchdogs.md.
+hosted_watchdog() {
+    local verify_ms=$1 ratio=$2 floor=${3%s} seconds
+    seconds=$(((verify_ms * ratio * 3 * check_watchdog_scale + 3999) / 4000))
+    printf '%ds' "$((seconds > floor ? seconds : floor))"
+}
 if [[ "$check_jobs" != 4 ]]; then
     echo 'VALVALIA_GATE_JOBS must be four (the process pool specimens exercise four workers)' >&2
     exit 1
@@ -74,6 +84,13 @@ step() {
         return "$result"
     fi
     elapsed_ns=$(($(date +%s%N)-started_ns))
+    if [[ $label == bootstrap && -v VALVALIA_BOOTSTRAP_SHARED && ! -v VALVALIA_BOOTSTRAP_HANDOFF ]] && ((elapsed_ns > 0)); then
+        # Milliseconds keep even the largest positive nanosecond delta in range.
+        local verify_ms=$((1 + (elapsed_ns - 1) / 1000000))
+        check_cow_timeout=$(hosted_watchdog "$verify_ms" 53 "$check_cow_timeout")
+        check_units_timeout=$(hosted_watchdog "$verify_ms" 97 "$check_units_timeout")
+        printf 'gate watchdogs verify_ms=%d std-cow=%s checked-units=%s\n' "$verify_ms" "$check_cow_timeout" "$check_units_timeout"
+    fi
     read -r load_end _ < /proc/loadavg
     awk -v label="$label" -v elapsed_ns="$elapsed_ns" -v before="$load_start" -v after="$load_end" -v offset_ns="$offset_ns" '
         label ~ /^macro-origins-/ && /^macro-origins (shard |scope=|entry=)/ { print }

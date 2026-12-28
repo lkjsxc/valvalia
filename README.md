@@ -221,6 +221,8 @@ SHA-256 to the native shards and the host-tool job as a job output. Each of them
 [checks that digest](tools/bootstrap-shared.sh), and a digest of the source,
 library and seed, before it runs the file. If the bootstrap job fails, no shard
 starts and `gate` fails.
+Each shard uses the time spent verifying the compiler to adjust the
+[outer watchdogs for `std-cow` and `checked-units`](docs/gate-watchdogs.md).
 
 The shards do not wait for the fixed point. Beside them, the `fixed-point` job takes
 the same file by the same digests, builds the third generation with it and requires
