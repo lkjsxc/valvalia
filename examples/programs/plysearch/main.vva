@@ -1,3 +1,5 @@
+mod frames;
+mod prune;
 mod score;
 mod material;
 mod reference;
@@ -36,7 +38,7 @@ fn depth(s: &str) -> Result<usize, Error> {
     }
 }
 
-fn command(board: &mut Board, line: &str) -> Result<String, Error> {
+fn command(board: &mut Board, stats: &mut frames::Frame, line: &str) -> Result<String, Error> {
     let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
     match op {
         "position" => {
@@ -61,6 +63,14 @@ fn command(board: &mut Board, line: &str) -> Result<String, Error> {
             let d = depth(arg)?;
             let mut nodes = 0u64;
             let line = reference::search(board, d, &material::Material {}, &mut nodes);
+            *stats = frames::fresh();
+            stats.nodes = nodes;
+            Ok(score::write(&line, d))
+        }
+        "stats" if arg.is_empty() => Ok(frames::write(stats)),
+        "prune" => {
+            let d = depth(arg)?;
+            let line = prune::search(board, d, &material::Material {}, stats);
             Ok(score::write(&line, d))
         }
         "count" => Ok(divide::print(&divide::divide(board, depth(arg)?))),
@@ -74,9 +84,10 @@ const INITIAL: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
 fn script(text: &str) -> String {
     let mut board = fen::parse(INITIAL).ok().unwrap();
+    let mut stats = frames::fresh();
     let mut out = String::new();
     for line in text.lines() {
-        match command(&mut board, line) {
+        match command(&mut board, &mut stats, line) {
             Ok(s) => out.push_str(&s),
             Err(e) => out.push_str(&format!("error {} {}", e.at, e.reason)),
         }

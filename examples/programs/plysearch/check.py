@@ -110,6 +110,16 @@ def fixtures(stage):
                 if p.isupper() == b.white:
                     expected += f"{name(sq)} {VALUES[p.lower()]}\n"
             expected += f"balance {material(b)}\n{report(b, int(depth))}\n{fen}\n"
+            if stage >= 7:
+                ties = fen.startswith("7k/8/8/8/8/8/8/K7 ")
+                if ties:
+                    data += "stats\n"
+                    expected += "nodes 13 cutoffs 0 hits 0 collisions 0\n"
+                data += f"prune {depth}\ntrace\n"
+                expected += f"{report(b, int(depth))}\n{fen}\n"
+                if ties:
+                    data += "stats\n"
+                    expected += "nodes 9 cutoffs 2 hits 0 collisions 0\n"
     return data, expected
 
 
@@ -135,7 +145,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 7), default=6)
+    parser.add_argument("--through", type=int, choices=range(1, 8), default=7)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

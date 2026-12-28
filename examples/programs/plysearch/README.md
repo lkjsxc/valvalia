@@ -57,3 +57,9 @@ Equal scores choose the first coordinate in lexical order at each ply.
 A search prints `depth N best MOVE score S line MOVES...`. The line starts
 with the best move, or is empty with best `-` if there is no move to
 report. The oracle replays each full line and checks its endpoint.
+
+`prune N` uses the same ordering with alpha-beta cutoffs. `stats` prints
+node visits (including the root), cutoffs, table hits and collisions for
+the last search separately. The opposite-corner kings fixture has 13
+visits at depth two by exhaustive search and 9 with two cutoffs. Every
+move ties. Both searches must return a1a2 h8g7 and restore the board.
