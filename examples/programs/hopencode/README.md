@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 12
-python3 -B examples/programs/hopencode/check.py native --through 12
+python3 -B examples/programs/hopencode/check.py interpreter --through 13
+python3 -B examples/programs/hopencode/check.py native --through 13
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -81,3 +81,34 @@ Stage 12 checks five invalid programs and their valid twins with both
 compilers. The width example takes the real `word.vva` definition. Static
 callers must supply an i32 field. Text operands are dynamically checked before
 the encoder narrows their bits.
+
+`parallel LEFT;RIGHT` and `reverse LEFT;RIGHT` assemble the same two sections.
+Grant `--grant threads=2` for concurrent scheduling. Reverse swaps submission
+order. The join keeps source order, rebases the second label table, and relaxes
+cross-section references. Both workers read the shared instruction rows.
+The Rust harness uses a scoped thread for the paired call. The native check
+also builds the valvalia application under target and observes its own Linux
+/proc task count while the application assembles two sections. The output
+bytes remain data. No additional grants are needed for the sequential commands.
+
+## Scope
+
+The `asm` and `run` commands use one logical source line per | segment, without
+comments or leading indentation. Mixed instructions and data are allowed but
+disassembly assumes a stream of instructions. Register IDs cover low-byte
+registers only at width 8. There are no legacy high bytes, address-size
+overrides, segment overrides, SIMD, prefixes other than REX or system calls.
+The supported spellings are mov, lea, add, sub, and, or, xor, cmp, test,
+two- and three-operand imul, shl, shr, sar, push, pop, call, ret, jmp, and
+j/set with suffix o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le or g.
+The shortest form preserves the explicit operand width and address fields.
+An immediate encoded as a full-width bit pattern may print as a negative
+decimal. Scale is 1, 2, 4 or 8. Displacements and near branches are signed
+32-bit values. Programs and answers are buffered in memory, subject to the
+engine's allocation and stack ceilings. The checks use Python 3.11+, Linux
+and Rust 1.98.1. Allow time for large interpreter workloads.
+
+Encoding references used for the independent cases include the public
+[MOV](https://www.felixcloutier.com/x86/mov), [ADD](https://www.felixcloutier.com/x86/add),
+[IMUL](https://www.felixcloutier.com/x86/imul) and [Jcc](https://www.felixcloutier.com/x86/jcc)
+instruction tables.

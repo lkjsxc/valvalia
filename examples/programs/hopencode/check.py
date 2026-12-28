@@ -145,11 +145,41 @@ def layout():
     case("layout ;a:|jmp b|b:|ret", "a,b 2 1")
 
 
+def sections():
+    for left, right, expected in [
+        ("top:|jmp next", "next:|jne top|ret", "1 eb0075fcc3"),
+        ("mov eax, [rip+value]|ret", "value:|.long 77", "1 8b0501000000c34d000000"),
+        ("f:|ret", "call f|ret", "1 c3e8faffffffc3"),
+        ("jmp end|" + "ret|" * 127 + "ret", "end:|ret", "2 e980000000" + "c3" * 129),
+    ]:
+        case("asm " + left + "|" + right, expected)
+        for mode in ("parallel", "reverse"):
+            case(mode + " " + left + ";" + right, expected)
+    for code, cc in enumerate("o no b ae e ne be a s ns p np l ge le g".split()):
+        for asm, data in [
+            (f"j{cc} 1", f"{112+code:02x}01"),
+            (f"j{cc} 130", f"0f{128+code:02x}82000000"),
+            (f"set{cc} al", f"0f{144+code:02x}c0"),
+        ]:
+            case("encode " + asm, data)
+            case("decode " + data, asm)
+    case("parallel L:|ret;L:|ret", "error 1 duplicate")
+    case("reverse L:|ret;L:|ret", "error 1 duplicate")
+
+
 def rust_model(tmp):
     source = (HERE / "main.vva").read_text().split("pub fn main(")[0]
     for path in HERE.glob("*.vva"):
         if path.stem != "main":
-            (tmp / (path.stem + ".rs")).write_text(path.read_text())
+            body = path.read_text()
+            if path.stem == "sections":
+                paired = "par { parse(rows, first), parse(rows, second) }"
+                assert body.count(paired) == 1
+                body = body.replace(paired, """std::thread::scope(|scope| {
+        let worker = scope.spawn(|| parse(rows, second));
+        (parse(rows, first), worker.join().unwrap())
+    })""")
+            (tmp / (path.stem + ".rs")).write_text(body)
     (tmp / "main.rs").write_text(source + """
 fn main() {
     let text = std::io::read_to_string(std::io::stdin()).unwrap();
@@ -179,7 +209,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), default=12)
+    parser.add_argument("--through", type=int, choices=range(1, 14), default=13)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -206,6 +236,7 @@ def main():
         case("asm L0:|ret|L1:|ret|L2:|push rax|ret", "1 c3c350c3")
         case("asm L0:|ret|L1:|ret|L0:|ret", "error 5:1 duplicate | L0:")
         case("asm L0:|push 1|L1:|push 11|L2:|push 111", "1 6a016a0b6a6f")
+    if args.through >= 13: sections()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:
@@ -215,6 +246,11 @@ def main():
         model = rust_model(Path(directory))
         engine = [os.environ["VALVALIA_COMPILER"], "run", HERE / "main.vva", "--no-store",
                   "--engine", args.engine, "--grant", "input", "--grant", "out"]
+        if args.through >= 13:
+            engine += ["--grant", "threads=2"]
+            if args.engine == "native":
+                import threads
+                threads.observe(engine[0], HERE / "main.vva", Path(directory))
         if args.through >= 11:
             import benchmark
             benchmark.speed(model, engine, args.engine, ROOT)

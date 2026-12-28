@@ -1,0 +1,40 @@
+// The instruction table is shared read-only. Each worker owns its fixups,
+// symbols and encoded bytes until the join.
+use crate::assemble::{Unit, parse, link, Problem};
+use crate::types::*;
+use crate::table::Row;
+
+fn submit<'a>(rows: &[Row], first: &'a str, second: &'a str)
+    -> (Result<Unit<'a>, Problem>, Result<Unit<'a>, Problem>) {
+    par { parse(rows, first), parse(rows, second) }
+}
+
+fn merge<'a>(mut left: Unit<'a>, right: Unit<'a>, preceding: usize) -> Result<Unit<'a>, Error> {
+    let offset = left.lines.len();
+    for (name, slot) in right.labels {
+        if left.labels.insert(name, slot + offset).is_some() {
+            return Err(fault(1, "duplicate"));
+        }
+    }
+    for mut line in right.lines {
+        line.number += preceding;
+        left.lines.push(line);
+    }
+    Ok(left)
+}
+
+pub fn assemble(rows: &[Row], input: &str, reverse: bool) -> Result<String, Error> {
+    let (left, right) = input.split_once(';').ok_or(fault(1, "sections"))?;
+    let (a, b) = if reverse {
+        let (r, l) = submit(rows, right, left);
+        (l, r)
+    } else {
+        submit(rows, left, right)
+    };
+    let first = a.map_err(|p| p.source)?;
+    let second = b.map_err(|p| p.source)?;
+    let count = left.split('|').count();
+    let mut unit = merge(first, second, count)?;
+    let image = link(rows, &mut unit).map_err(|p| p.source)?;
+    Ok(format!("{} {}", image.rounds, crate::pack::hex(&image.bytes)))
+}
