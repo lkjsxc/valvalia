@@ -1,5 +1,6 @@
 """Cumulative script comparisons. All temporary sources stay under target."""
 import argparse
+from oracle import Position, name
 import difflib
 import os
 from pathlib import Path
@@ -46,7 +47,17 @@ def compare(label, expected, got):
 
 def fixtures(stage):
     root = HERE / "fixtures"
-    return (root / "positions.in").read_text(), (root / "positions.out").read_text()
+    data = (root / "positions.in").read_text()
+    expected = (root / "positions.out").read_text()
+    if stage >= 2:
+        for fen in (root / "geometry").read_text().splitlines():
+            b = Position.parse(fen)
+            data += f"position {fen}\nattacks w\nattacks b\ncandidates\n"
+            expected += fen + "\n"
+            for white in [True, False]:
+                expected += " ".join(sorted(map(name, b.attacks(white)))) + "\n"
+            expected += " ".join(sorted(b.candidates())) + "\n"
+    return data, expected
 
 
 def check(args, work):
@@ -61,7 +72,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 2), default=1)
+    parser.add_argument("--through", type=int, choices=range(1, 3), default=2)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

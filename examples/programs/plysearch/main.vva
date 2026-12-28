@@ -1,3 +1,5 @@
+mod generate;
+mod geometry;
 mod board;
 mod fen;
 mod notation;
@@ -24,6 +26,9 @@ fn command(board: &mut Board, line: &str) -> Result<String, Error> {
             Ok(fen::write(board))
         }
         "move" => Ok(coordinate(parse_move(arg)?)),
+        "attacks" if arg == "w" => Ok(geometry::attacks(board, WHITE)),
+        "attacks" if arg == "b" => Ok(geometry::attacks(board, BLACK)),
+        "candidates" if arg.is_empty() => Ok(generate::list(generate::candidates(board))),
         _ => Err(Error { at: 0, reason: "command" }),
     }
 }

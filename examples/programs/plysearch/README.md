@@ -23,3 +23,6 @@ python3 -B "$p/check.py" native --through 1
 
 The harness builds a Rust witness from the same modules with a standard I/O
 entry point and compares both tools against the written transcript.
+* `attacks w` and `attacks b` list controlled squares, including defended
+  pieces and attacks by pinned pieces. `candidates` lists moves before
+  checking own king safety. Lists are space-separated in coordinate order.

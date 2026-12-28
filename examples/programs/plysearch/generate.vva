@@ -1,0 +1,83 @@
+use crate::board::*;
+use crate::geometry::*;
+
+fn push(moves: &mut Vec<Move>, from: usize, to: usize) {
+    moves.push(Move { from, to, promotion: 0 });
+}
+
+fn pawn(b: &Board, from: usize, moves: &mut Vec<Move>) {
+    let step = b.side * 10;
+    let one = shift(from, step);
+    if b.cells[one] == 0 {
+        push(moves, from, one);
+        let home = if b.side == WHITE { 1 } else { 6 };
+        if rank(from) == home && b.cells[shift(one, step)] == 0 {
+            push(moves, from, shift(one, step));
+        }
+    }
+    for to in [one - 1, one + 1] {
+        let p = b.cells[to];
+        if p != WALL && p * b.side < 0 && p != -b.side * KING {
+            push(moves, from, to);
+        }
+    }
+}
+
+fn ray(b: &Board, from: usize, step: i32, slide: bool, moves: &mut Vec<Move>) {
+    let mut to = shift(from, step);
+    loop {
+        let p = b.cells[to];
+        if p == WALL || p * b.side > 0 || p == -b.side * KING {
+            break;
+        }
+        push(moves, from, to);
+        if p != 0 || !slide {
+            break;
+        }
+        to = shift(to, step);
+    }
+}
+
+pub fn candidates(b: &Board) -> Vec<Move> {
+    let mut moves = Vec::new();
+    for from in occupied(b) {
+        let kind = b.cells[from] * b.side;
+        if kind == PAWN {
+            pawn(b, from, &mut moves);
+        } else if kind == KNIGHT {
+            for step in JUMPS {
+                ray(b, from, step, false, &mut moves);
+            }
+        } else {
+            for i in 0..8 {
+                if (kind != BISHOP || i >= 4) && (kind != ROOK || i < 4) {
+                    ray(b, from, STEPS[i], kind != KING, &mut moves);
+                }
+            }
+        }
+    }
+    moves
+}
+
+// Coordinate order is file-major at both ends.
+fn key(m: Move) -> usize {
+    let start = file(m.from) * 8 + rank(m.from);
+    let end = file(m.to) * 8 + rank(m.to);
+    (start * 64 + end) * 128 + letter(-m.promotion) as usize
+}
+
+pub fn order(moves: &mut Vec<Move>) {
+    moves.sort_by_key(|m| key(*m));
+}
+
+pub fn list(mut moves: Vec<Move>) -> String {
+    order(&mut moves);
+    let mut text = String::new();
+    for m in moves {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&coordinate(m));
+    }
+    text
+}
