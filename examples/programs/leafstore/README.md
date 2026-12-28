@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 11
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 12
 done
 ```
 
@@ -343,3 +343,19 @@ hint to the new right leaf, and a delete clears it before any page can
 be retired. The audit checks the hint against the final leaf. Interior
 search starts at child zero and finds the greatest matching minimum in
 one binary search.
+
+## Borrow checks
+
+Stage 12 adds [five checks](fixtures/loans.vva) to a temporary copy of
+the cache module so the tests can use its private pin operations.
+The passing entry uses a fresh work directory, output and two permitted
+threads. It reads a pinned leaf before unpinning, consumes a cursor before
+dropping its store, finishes one frame edit before the next, and reads a
+value before overwriting it. Two parallel writers use disjoint halves of
+the cache's frame array.
+
+The harness reverses each of the first four pairs separately and then
+tries giving both writers the same mutable slice. Each variant must fail
+with E_BORROW at the conflicting operation and identify the expected
+shared or exclusive loan and its holder. A parse error, a trap or a
+different refusal fails the test.

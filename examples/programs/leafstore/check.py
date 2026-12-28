@@ -656,6 +656,61 @@ def marker_control(engine, program, root):
     return matched
 
 
+def loan_checks(engine, root):
+    # Pin and unpin are private. Extend the cache in an isolated source
+    # tree so both sides of every test exercise the actual store.
+    scratch = root / "loans"
+    work = scratch / "work"
+    work.mkdir(parents=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch / path.name)
+    main = scratch / "main.vva"
+    with main.open("a") as entry:
+        entry.write("""
+pub fn loans(mut work: Directory, threads: Threads, mut out: Stdout) {
+    cache::loans(&mut work);
+    out.write(b"five twins ok\\n");
+}
+""")
+    cache = scratch / "cache.vva"
+    base = cache.read_text() + "\n"
+    lines = (HERE / "fixtures/loans.vva").read_text().splitlines(keepends=True)
+    cache.write_text(base + "".join(lines))
+    cmd = [COMPILER, "run", main, "--engine", engine, "--entry", "loans",
+           "--grant", f"work={work}", "--grant", "out", "--grant", "threads=2"]
+    passed = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, check=True, timeout=120)
+    if passed.stdout != b"five twins ok\n":
+        raise AssertionError(("passing twins", passed.stdout))
+
+    # Move the invalidating operation before the final use, or give
+    # both simultaneous writers the same slice. Check the actual loan.
+    cases = [
+        ("cache.unpin(slot);", 5, "shared", "leaf.bytes"),
+        ("drop(store);", 10, "shared", "cursor.pages"),
+        ("let second = cache.edit(1).unwrap();", 18, "exclusive", "first"),
+        ('store.put(b"k", b"3").unwrap();', 5, "shared", "value"),
+        ("write_frame(right, 5)", 45, "exclusive", "$"),
+    ]
+    for anchor, column, kind, holder in cases:
+        changed = lines.copy()
+        i, = [i for i, line in enumerate(lines) if anchor in line]
+        if anchor.startswith("write_frame"):
+            changed[i] = lines[i].replace("right, 5", "left, 5")
+        else:
+            changed[i - 1], changed[i] = changed[i], changed[i - 1]
+            i -= 1
+        cache.write_text(base + "".join(changed))
+        bad = subprocess.run([COMPILER, "check", main], cwd=ROOT, capture_output=True,
+                             text=True, timeout=120)
+        number = base.count("\n") + i + 1
+        site = f"cache.vva:{number}:{column}: E_BORROW "
+        reason = f"conflicts with {kind} borrow held by {holder} (created at "
+        if bad.returncode != 1 or not any(site in line and reason in line
+                                          for line in bad.stderr.splitlines()):
+            raise AssertionError((anchor, site, reason, bad.returncode, bad.stderr, bad.stdout))
+    return 1
+
+
 def measure(engine, program, count):
     command = [COMPILER, "run", program, "--engine", engine, "--entry", "measure",
                "--grant", "input", "--grant", "out", "--grant", "clock"]
@@ -701,7 +756,7 @@ def route_probe(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 12))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 13))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -732,6 +787,9 @@ def main():
         if args.through >= 10:
             n += verify_runs(args.engine, program, root)
             evidence += ", five page flips located"
+        if args.through >= 12:
+            n += loan_checks(args.engine, root)
+            evidence += ", five located borrow refusals and five passing twins"
         n += run(args.engine, program, workload(args.through))
         if args.through >= 11:
             route_probe(args.engine)
