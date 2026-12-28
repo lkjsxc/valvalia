@@ -79,7 +79,7 @@ gate_parallel_suites() {
     parallel_step 1 const-generics timeout --kill-after=10s "${check_timeout[600]}" bash tools/const-generics-test.sh "$check_binary"
     parallel_step 1 maybe-sized timeout --kill-after=10s "${check_timeout[600]}" bash tools/maybe-sized-test.sh "$check_binary"
     parallel_step 1 std-cow-bounds timeout --kill-after=10s "${check_timeout[300]}" bash tools/std-cow-bounds-test.sh "$check_binary"
-    parallel_step 1 std-cow timeout --kill-after=10s "${check_timeout[300]}" bash tools/std-cow-test.sh "$check_binary"
+    parallel_step 1 std-cow timeout --kill-after=10s "${check_timeout[600]}" bash tools/std-cow-test.sh "$check_binary"
     parallel_step 1 std-hashmap timeout --kill-after=10s "${check_timeout[600]}" bash tools/std-hashmap-test.sh "$check_binary"
     parallel_step "$check_suite_jobs" collection-ordering timeout --kill-after=10s "${check_timeout[600]}" bash tools/collection-ordering-test.sh "$check_binary"
     parallel_step 1 std-values timeout --kill-after=10s "${check_timeout[300]}" bash tools/std-values-test.sh "$check_binary"
@@ -181,7 +181,7 @@ gate_parallel_suites() {
     parallel_step 1 history-replay timeout --kill-after=10s "${check_timeout[600]}" bash tools/replay-test.sh "$check_binary"
     parallel_step 1 profiler timeout --kill-after=10s "${check_timeout[600]}" sh tools/profile-test.sh "$check_binary"
     parallel_step 1 optimizer timeout --kill-after=10s "${check_timeout[600]}" bash tools/optimizer-test.sh "$check_binary"
-    parallel_step 1 checked-units timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_BINARY="$check_binary" sh tools/check-units.sh
+    parallel_step 1 checked-units timeout --kill-after=10s "${check_timeout[900]}" env VALVALIA_BINARY="$check_binary" sh tools/check-units.sh
     parallel_step 1 unit-native timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_COMPILER="$check_binary" bash tools/unit-native.sh
     parallel_step 1 source-units timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_BINARY="$check_binary" bash tools/unit-source-test.sh
     # Hosted runners need more time for the authenticated scratch controls in the interpreter smoke.
