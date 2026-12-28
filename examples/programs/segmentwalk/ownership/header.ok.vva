@@ -1,0 +1,7 @@
+struct Header<'a> { bytes: &'a [u8] }
+pub fn main() {
+    let mut packet = vec![1u8; 16];
+    let header = Header { bytes: &packet[..16] };
+    assert_eq!(header.bytes[0], 1);
+    packet[0] = 2;
+}

@@ -1,0 +1,11 @@
+struct Connection { pending: Vec<usize> }
+fn segments(c: &Connection) -> impl Iterator<Item = &usize> + '_ {
+    c.pending.iter()
+}
+pub fn main() {
+    {
+        let connection = Connection { pending: vec![7usize] };
+        let iter = segments(&connection);
+        assert_eq!(iter.count(), 1);
+    }
+}

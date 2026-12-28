@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 11
-python3 -B examples/programs/segmentwalk/check.py native --through 11
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 12
+python3 -B examples/programs/segmentwalk/check.py native --through 12
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -113,3 +113,18 @@ and fresh valvalia IR. The wall times include startup and IR loading
 and exclude compilation to IR and compilation of the model. Rust models
 transport events without doing wire serialization. Use these numbers to
 compare runs of each implementation on the same host.
+
+## Ownership checks
+
+Stage 12 requires the intended location and borrow or move diagnostic
+and runs each .ok.vva twin. Rust checks the very same files as 2021
+edition source. The six cases cover reused header storage, overlapping
+writers, a consumed state, a returned segment iterator, an endpoint
+captured by a timer and an ACK invalidating a live payload loan.
+
+The link borrows both ring parts for the duration of send. Queued
+datagrams own the encoded bytes. The ACK path can advance the ring once
+send returns. Keeping a payload loan across that advance fails in both
+languages. The returned iterator in send.vva needs an explicit + '_
+bound in valvalia. The generic Link fixes its associated error at the
+call site using static dispatch. A generic dyn Link is unsupported.

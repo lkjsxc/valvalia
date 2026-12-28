@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import delivery
 import speed
+import ownership
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -33,7 +34,7 @@ def inspect(output):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     compiler = os.environ["VALVALIA_COMPILER"]
     inputs = sorted(FIX.glob("*.sw"))
@@ -55,6 +56,8 @@ def main():
             delivery.arrivals(actual)
             compare(name, expected, actual)
             print(f"{name} through {min(10, args.through)} PASS {len(actual.splitlines())} lines", flush=True)
+        if args.through >= 12:
+            ownership.check(HERE, Path(work), compiler, args.engine)
         if args.through >= 11:
             speed.transfer(HERE, work, model, compiler, args.engine)
         print(f"{args.engine} through {args.through} PASS", flush=True)

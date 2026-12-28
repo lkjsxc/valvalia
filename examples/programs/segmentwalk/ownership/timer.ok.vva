@@ -1,0 +1,9 @@
+struct Endpoint { next: usize }
+pub fn main() {
+    let timer;
+    {
+        let peer = Endpoint { next: 4 };
+        timer = || peer.next;
+        assert_eq!(timer(), 4);
+    }
+}
