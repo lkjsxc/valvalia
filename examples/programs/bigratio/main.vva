@@ -1,3 +1,4 @@
+mod division;
 mod product;
 mod text;
 mod limbs;
@@ -48,6 +49,13 @@ fn command(line: &str) -> String {
         let b = text::parse(y).ok().unwrap();
         if op == "school" { return text::decimal(&product::school(&a, &b)); }
         return text::decimal(&product::multiply(&a, &b));
+    }
+    if op == "divrem" {
+        let a = text::parse(x).ok().unwrap();
+        let b = text::parse(y).ok().unwrap();
+        if b.is_empty() { return String::from("zero"); }
+        let (q, r) = division::div_rem(&a, &b);
+        return format!("{} {}", text::decimal(&q), text::decimal(&r));
     }
     String::from("unknown")
 }

@@ -49,6 +49,17 @@ def cases(stage):
     for a, b in operands:
         for op in ("school", "mul"):
             yield f"{op} {a} {b}", str(a*b)
+    if stage < 4:
+        return
+    correction = (HERE / "fixtures/correction.txt").read_text().split()
+    for a, b in [tuple(map(int, correction)), (0, 1), (1, 2), (BASE, BASE),
+                 (BASE**7-1, BASE**2+1), (BASE**8, BASE-1),
+                 (BASE**3-2, BASE**2-1)] + [
+                     (rng.randrange(BASE**(i+3)), rng.randrange(1, BASE**i))
+                     for i in range(1, 24)]:
+        q, r = divmod(a, b)
+        yield f"divrem {a} {b}", f"{q} {r}"
+    yield "divrem 18 0", "zero"
 
 
 def batch(engine, stage):
@@ -74,6 +85,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), default=3)
+    parser.add_argument("--through", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
     batch(args.engine, args.through)

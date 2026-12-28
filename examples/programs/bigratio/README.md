@@ -5,8 +5,8 @@ From the repository root with a valvalia compiler in `VALVALIA_COMPILER`
 ```sh
 printf 'limbs 999999999,1 1\ntext 0x2A\n' |
   "$VALVALIA_COMPILER" run examples/programs/bigratio/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 3
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 4
 ```
 
 Input is a batch of UTF-8 lines on stdin. Each nonblank line produces one
@@ -26,3 +26,11 @@ well-formed values in 0 through 999999999.
   The first switches to Karatsuba when both inputs have at least 24 limbs
   and both have nonempty upper halves after splitting at half the longer length.
   The second always multiplies row by row.
+- `divrem A B` prints unsigned quotient and remainder or `zero` for division
+  by zero. Multi-limb division uses normalized long division (Algorithm D).
+
+Run `nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/correction.py interpreter`
+and repeat with `native` to verify the correction step in a scratch copy.
+For B = 500000000000000000000000001 and A = 2B − 1, the two highest
+divisor limbs allow an estimate of 2. Only subtracting the full product reveals
+the borrow. Disabling add-back must give 2 and a wrapped remainder of 10^27 − 1.

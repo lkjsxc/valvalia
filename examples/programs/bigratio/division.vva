@@ -1,0 +1,81 @@
+use crate::limbs::{Nat, BASE, order, scale, divide_small, normalize, accumulate};
+
+pub fn word(value: u32) -> Nat {
+    if value == 0 { Vec::new() } else { vec![value] }
+}
+
+// D3. The scaled leading divisor digit is at least BASE/2. Use the
+// next digit to reduce a possible two-unit overestimate to at most one.
+fn estimate(u: &[u32], v: &[u32]) -> u64 {
+    let n = v.len();
+    let top = u[n] as u64 * BASE + u[n-1] as u64;
+    let first = v[n-1] as u64;
+    let mut q = (top / first).min(BASE - 1);
+    let mut r = top - q * first;
+    while r < BASE && q * v[n-2] as u64 > r * BASE + u[n-2] as u64 {
+        q -= 1;
+        r += first;
+    }
+    q
+}
+
+// Subtract q*v in place modulo BASE^(n+1). At each step include
+// the previous high product digit and the borrow in the next product.
+fn subtract_product(u: &mut [u32], v: &[u32], q: u64) -> bool {
+    let mut carry = 0u64;
+    let mut i = 0;
+    while i < v.len() {
+        let product = q * v[i] as u64 + carry;
+        let biased = BASE + u[i] as u64 - product % BASE;
+        u[i] = (biased % BASE) as u32;
+        carry = product / BASE + 1 - biased / BASE;
+        i += 1;
+    }
+    let top = BASE + u[i] as u64 - carry;
+    u[i] = (top % BASE) as u32;
+    top < BASE
+}
+
+fn step(window: &mut [u32], divisor: &[u32]) -> u32 {
+    let mut digit = estimate(window, divisor);
+    let negative = subtract_product(window, divisor, digit);
+    if negative {
+        // D6. The carry cancels the borrow from the extra digit.
+        digit -= 1;
+        let overflow = accumulate(window, divisor);
+        assert!(overflow == 1);
+    }
+    digit as u32
+}
+
+pub fn div_rem(a: &[u32], b: &[u32]) -> (Nat, Nat) {
+    assert!(!b.is_empty());
+    if order(a, b) < 0 { return (Vec::new(), a.to_vec()); }
+    let mut u = a.to_vec();
+    if b.len() == 1 {
+        let r = divide_small(&mut u, b[0]);
+        return (u, word(r));
+    }
+    let n = b.len();
+    let d = (BASE / (1 + b[n-1] as u64)) as u32;
+    let mut v = b.to_vec();
+    if d != 1 {
+        scale(&mut u, d, 0);
+        scale(&mut v, d, 0);
+    }
+    if u.len() == a.len() { u.push(0); }
+    let mut i = u.len() - n;
+    let mut quotient = vec![0u32; i];
+    while i > 0 {
+        i -= 1;
+        quotient[i] = step(&mut u[i..i+n+1], &v);
+    }
+    normalize(&mut quotient);
+    u.truncate(n);
+    normalize(&mut u);
+    if d != 1 {
+        let rem = divide_small(&mut u, d);
+        assert!(rem == 0);
+    }
+    (quotient, u)
+}

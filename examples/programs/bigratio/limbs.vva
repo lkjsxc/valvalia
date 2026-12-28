@@ -63,3 +63,26 @@ pub fn difference(a: &[u32], b: &[u32]) -> Nat {
     normalize(&mut result);
     result
 }
+
+// Multiplier and addend must each be below BASE.
+pub fn scale(n: &mut Nat, multiplier: u32, addend: u32) {
+    let mut carry = addend as u64;
+    for digit in n.iter_mut() {
+        let value = *digit as u64 * multiplier as u64 + carry;
+        *digit = (value % BASE) as u32;
+        carry = value / BASE;
+    }
+    if carry > 0 { n.push(carry as u32); }
+    normalize(n);
+}
+
+pub fn divide_small(n: &mut Nat, divisor: u32) -> u32 {
+    let mut rem = 0u64;
+    for digit in n.iter_mut().rev() {
+        let value = rem * BASE + *digit as u64;
+        *digit = (value / divisor as u64) as u32;
+        rem = value % divisor as u64;
+    }
+    normalize(n);
+    rem as u32
+}
