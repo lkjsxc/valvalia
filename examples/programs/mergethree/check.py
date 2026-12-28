@@ -44,11 +44,40 @@ def cases(stage):
     if stage >= 2:
         for a, b in product(small(), repeat=2):
             yield packet('D', a, b)
+    if stage >= 3:
+        yield from (HERE / 'fixtures/ties.txt').read_text().splitlines()
+        for a, b in product(small(), repeat=2):
+            yield packet('S', a, b)
+
+
+def replay(a, b, steps):
+    i = j = 0
+    forward, backward = bytearray(), bytearray()
+    for step in steps:
+        if step == '=':
+            assert a[i] == b[j]
+            forward.extend(a[i])
+            backward.extend(b[j])
+        elif step == '-':
+            backward.extend(a[i])
+        else:
+            assert step == '+'
+            forward.extend(b[j])
+        i += step != '+'
+        j += step != '-'
+    assert (i, j) == (len(a), len(b))
+    assert forward == b''.join(b) and backward == b''.join(a)
 
 
 def verify(case, answer):
     op, *raw = case.split()
     fields = [bytes.fromhex(x) if x != '-' else b'' for x in raw]
+    if op == 'S':
+        _, cost, path = answer.split()
+        steps = '' if path == '.' else path
+        a, b = (x.splitlines(True) for x in fields)
+        assert steps.count('+') + steps.count('-') == int(cost) == distance(a, b)
+        replay(a, b, steps)
     if op == 'D':
         assert int(answer[2:]) == distance(*(x.splitlines(True) for x in fields))
     if op == 'L':
@@ -75,7 +104,7 @@ def compare(engine, oracle, requests, source=HERE):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 3), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))

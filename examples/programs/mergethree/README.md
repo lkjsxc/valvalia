@@ -14,3 +14,8 @@ then the exact bytes in hex. Each source is limited to 1 MiB and 2048 lines.
 The complete batch must fit in memory. Only stdin and stdout are used.
 
 D BASE SIDE returns the shortest count of line insertions and deletions.
+
+S BASE SIDE returns the cost and script (= keep, - delete, + insert, . empty).
+At each diagonal choose the edit reaching the largest base coordinate before
+extending the equal run. Insertion wins equal endpoints. Thus a repeated line
+already matched in the initial equal run stays matched.

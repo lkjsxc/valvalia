@@ -43,6 +43,11 @@ fn costs(a: &[&[u8]], b: &[&[u8]]) -> Vec<Vec<usize>> {
 fn solve(op: &str, fields: &[Vec<u8>]) -> String {
     match op {
         "L" => spans(&fields[0]),
+        "S" => {
+            let s = script(&lines(&fields[0]), &lines(&fields[1]));
+            let cost = s.bytes().filter(|b| *b != 61).count();
+            format!("S {cost} {}", if s.is_empty() {"."} else {&s})
+        }
         "D" => {
             let (a,b) = (lines(&fields[0]), lines(&fields[1]));
             format!("D {}", costs(&a,&b)[a.len()][b.len()])
@@ -59,4 +64,35 @@ fn main() {
         let fields: Vec<_> = parts.map(decode).collect();
         println!("{}", solve(op, &fields));
     }
+}
+
+// Select the last edit by scanning all optimal predecessor cells, not
+// by storing the path taken during DP. A longer equal suffix loses ties.
+fn script(a: &[&[u8]], b: &[&[u8]]) -> String {
+    let table = costs(a, b);
+    let (mut x,mut y) = (a.len(),b.len());
+    let mut s = Vec::new();
+    while table[x][y] != 0 {
+        let d = table[x][y];
+        loop {
+            if y > 0 && table[x][y-1] + 1 == d {
+                s.push(b'+');
+                y -= 1;
+                break;
+            }
+            if x > 0 && table[x-1][y] + 1 == d {
+                s.push(b'-');
+                x -= 1;
+                break;
+            }
+            assert_eq!(a[x-1], b[y-1]);
+            s.push(b'=');
+            x -= 1;
+            y -= 1;
+        }
+    }
+    assert_eq!(x, y);
+    s.extend(vec![b'='; x]);
+    s.reverse();
+    String::from_utf8(s).unwrap()
 }
