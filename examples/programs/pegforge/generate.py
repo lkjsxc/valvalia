@@ -16,7 +16,7 @@ def expressions():
     def emit(node, start):
         if isinstance(node, int):
             s = str(node)
-            return s, f"int@{start}:{start + len(s)}", node
+            return s, f"int-{s}@{start}:{start + len(s)}", node
         op, *args = node
         a, left, x = emit(args[0], start + 1)
         if op == "neg":

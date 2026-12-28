@@ -1,3 +1,4 @@
+use crate::walk::{self, Event};
 use crate::tree::Tree;
 use crate::lex::skip;
 
@@ -32,23 +33,40 @@ fn binary(op: u8, a: i64, b: i64, at: usize) -> Result<i64, Fault> {
     }
 }
 
-// Walk only reachable nodes, left first. Reporting errors here lets
-// syntax errors anywhere in the input precede arithmetic faults.
-pub fn evaluate(tree: &Tree, text: &str, id: usize) -> Result<i64, Fault> {
+// Children leave in evaluation order. Each completed subtree places
+// one value on the stack. Binary operators pop the right operand first.
+fn reduce(tree: &Tree, text: &str, id: usize, values: &mut Vec<i64>) -> Result<i64, Fault> {
     let node = &tree.nodes[id];
-    if node.children.is_empty() {
-        let value = text[node.start..node.end].parse::<i64>().ok();
-        return checked(value, node.start);
-    }
-    let left = node.children[0];
-    let a = evaluate(tree, text, left)?;
-    if node.children.len() == 1 {
-        if node.tag == "neg" {
-            return checked(a.checked_neg(), node.start);
+    match node.children.len() {
+        0 => {
+            let value = text[node.start..node.end].parse::<i64>().ok();
+            checked(value, node.start)
         }
-        return Ok(a);
+        1 => {
+            let value = values.pop().unwrap();
+            if node.tag == "neg" {
+                checked(value.checked_neg(), node.start)
+            } else {
+                Ok(value)
+            }
+        }
+        _ => {
+            let right = values.pop().unwrap();
+            let left = values.pop().unwrap();
+            let op = skip(text, tree.end(node.children[0]));
+            binary(text.as_bytes()[op], left, right, op)
+        }
     }
-    let b = evaluate(tree, text, node.children[1])?;
-    let op = skip(text, tree.end(left));
-    binary(text.as_bytes()[op], a, b, op)
+}
+
+// Delay evaluation until the input has passed the whole grammar.
+pub fn evaluate(tree: &Tree, text: &str, root: usize) -> Result<i64, Fault> {
+    let mut values = Vec::new();
+    for event in walk::from(tree, root) {
+        if let Event::Leave(id) = event {
+            let result = reduce(tree, text, id, &mut values)?;
+            values.push(result);
+        }
+    }
+    Ok(values.pop().unwrap())
 }

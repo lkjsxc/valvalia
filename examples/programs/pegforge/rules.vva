@@ -2,6 +2,7 @@
 // characters in an alternative consume themselves.
 use crate::engine::{self, Grammar, Session};
 use crate::peg::Failure;
+use crate::diagnostic::merge;
 use crate::pattern::{capital, literal, split_body, Step, Atom, Mode};
 
 struct Rule {
@@ -138,11 +139,24 @@ impl Rules {
     }
 
     fn atom(&self, state: &mut Session, atom: &Atom, at: usize) -> Result<(usize, Option<usize>), Failure> {
+        state.budget.step(at)?;
         match atom {
             Atom::Call(name) => {
                 let id = self.find(*name).unwrap();
                 let child = state.call(self, id, at)?;
                 Ok((state.tree.end(child), Some(child)))
+            }
+            Atom::Class(class) => {
+                let end = class.scan(state.text, at)?;
+                Ok((end, None))
+            }
+            Atom::Scalar => {
+                let end = crate::charset::scalar(state.text, at)?;
+                Ok((end, None))
+            }
+            Atom::End => {
+                let end = crate::charset::end(state.text, at)?;
+                Ok((end, None))
             }
             Atom::Text(word) => {
                 let end = literal(state.text, at, word)?;
@@ -178,7 +192,7 @@ impl Rules {
                         return Ok(end);
                     }
                     if at == end {
-                        return Err(engine::error(at, "progress"));
+                        return Err(state.budget.stop(at, "progress"));
                     }
                     at = end;
                 }
@@ -192,13 +206,28 @@ impl Rules {
         }
     }
 
-    fn sequence(&self, state: &mut Session, rule: &Rule, arm: &[Step], start: usize) -> Result<usize, Failure> {
+    // Carry failures from earlier alternatives through successful child
+    // nodes. A later required token can fail before the position inspected
+    // by a longer alternative. Cache hits recover the same information.
+    fn child_failures(&self, state: &Session, children: &[usize], mut best: Failure) -> Failure {
+        for child in children {
+            if let Some(e) = &state.tree.nodes[*child].recovered {
+                best = merge(best, e.clone());
+            }
+        }
+        best
+    }
+
+    fn sequence(&self, state: &mut Session, arm: &[Step], start: usize) -> Result<(usize, Vec<usize>), Failure> {
         let mut children = Vec::new();
         let mut at = start;
         for step in arm {
-            at = self.execute(state, step, at, &mut children)?;
+            match self.execute(state, step, at, &mut children) {
+                Ok(next) => at = next,
+                Err(e) => return Err(self.child_failures(state, &children, e)),
+            }
         }
-        Ok(state.tree.add(format!("{}", rule.name as char), start, at, children))
+        Ok((at, children))
     }
 }
 
@@ -207,11 +236,18 @@ impl Grammar for Rules {
         let rule = &self.entries[id];
         let mut best = engine::error(at, "");
         for arm in &rule.choices {
-            match self.sequence(state, rule, arm, at) {
-                Ok(node) => return Ok(node),
-                Err(e) => {
-                    best = crate::diagnostic::merge(best, e);
+            state.budget.status()?;
+            match self.sequence(state, arm, at) {
+                Ok((end, children)) => {
+                    best = self.child_failures(state, &children, best);
+                    let name = format!("{}", rule.name as char);
+                    let node = state.tree.add(name, at, end, children);
+                    if !best.expected.is_empty() {
+                        state.tree.nodes[node].recovered = Some(best);
+                    }
+                    return Ok(node);
                 }
+                Err(e) => best = merge(best, e),
             }
         }
         Err(best)
@@ -227,8 +263,12 @@ pub fn run(request: &str, cached: bool, stats: bool) -> String {
         Ok(rules) => rules,
         Err(e) => return e,
     };
+    parse(&rules, text, cached, stats)
+}
+
+pub fn parse(rules: &Rules, text: &str, cached: bool, stats: bool) -> String {
     let mut state = engine::new(text, cached);
-    let output = match state.whole(&rules) {
+    let output = match state.whole(rules) {
         Ok(root) => state.tree.render(root),
         Err(e) => crate::diagnostic::render(text, e),
     };

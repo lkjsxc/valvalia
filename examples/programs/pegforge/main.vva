@@ -1,3 +1,9 @@
+mod capture;
+mod walk;
+mod limits;
+mod charset;
+mod escapes;
+mod batch;
 mod pattern;
 mod memo;
 mod diagnostic;
@@ -35,11 +41,9 @@ fn run(request: &str) -> String {
     let s = &request[1..];
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
+        b'U' => capture::nullable(s),
+        b'V' => capture::run(s),
         b'H' => diagnostic::probe(s),
-        b'K' | b'k' => config::run(s, request.starts_with("k")),
-        b'X' | b'x' => expression::run(s, request.starts_with("x")),
-        b'Z' => rules::run(s, true, true),
-        b'R' | b'r' => rules::run(s, request.starts_with("r"), false),
         b'?' | b'*' | b'+' => {
             let quantifier = match request.as_bytes()[0] {
                 b'?' => Quantifier::Optional,
@@ -103,13 +107,18 @@ fn run(request: &str) -> String {
     }
 }
 
-pub fn main(mut args: Arguments, mut out: Stdout) {
-    let args = args.args();
-    for arg in &args {
-        let request = std::str::from_utf8(arg).unwrap();
-        if !request.is_empty() && request.as_bytes()[0] < 128 {
-            out.write(run(request).as_bytes());
-            out.write(b"\n");
-        }
+fn write(out: &mut Stdout, results: &[String]) {
+    for value in results {
+        out.write(value.as_bytes());
+        out.write(b"\n");
     }
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout, threads: Threads) {
+    let args = args.args();
+    let mut grammars = batch::catalog();
+    let jobs = grammars.plan(&args);
+    let (first, second) = batch::process(&grammars, &jobs);
+    write(&mut out, &first);
+    write(&mut out, &second);
 }

@@ -1,3 +1,5 @@
+use crate::walk::{self, Event};
+
 // Nodes are immutable after insertion. A failed branch can leave unreachable
 // nodes here. That keeps successful child IDs valid for later alternatives.
 pub struct Node {
@@ -5,6 +7,8 @@ pub struct Node {
     pub start: usize,
     pub end: usize,
     pub children: Vec<usize>,
+    pub recovered: Option<crate::peg::Failure>,
+    expanded: usize,
 }
 
 pub struct Tree {
@@ -14,7 +18,14 @@ pub struct Tree {
 impl Tree {
     pub fn add(&mut self, tag: String, start: usize, end: usize, children: Vec<usize>) -> usize {
         let id = self.nodes.len();
-        self.nodes.push(Node { tag, start, end, children });
+        // Two edges can reference the same cached empty match. Count
+        // expanded occurrences before writing a potentially enormous DAG.
+        let mut expanded = 1usize;
+        for child in &children {
+            expanded += self.nodes[*child].expanded;
+            if expanded > crate::limits::TREE_NODES { break; }
+        }
+        self.nodes.push(Node { tag, start, end, children, expanded, recovered: None });
         id
     }
 
@@ -22,7 +33,7 @@ impl Tree {
         self.nodes[id].end
     }
 
-    fn write(&self, id: usize, output: &mut String) {
+    fn header(&self, id: usize, output: &mut String) {
         let node = &self.nodes[id];
         output.push_str(&node.tag);
         output.push('@');
@@ -31,17 +42,25 @@ impl Tree {
         offset(output, node.end);
         if !node.children.is_empty() {
             output.push('(');
-            for (i, child) in node.children.iter().enumerate() {
-                if i != 0 { output.push(','); }
-                self.write(*child, output);
-            }
-            output.push(')');
         }
     }
 
     pub fn render(&self, id: usize) -> String {
+        if self.nodes[id].expanded > crate::limits::TREE_NODES {
+            return String::from("tree limit");
+        }
         let mut output = String::new();
-        self.write(id, &mut output);
+        for event in walk::from(self, id) {
+            match event {
+                Event::Enter(node) => self.header(node, &mut output),
+                Event::Between => output.push(','),
+                Event::Leave(node) => {
+                    if !self.nodes[node].children.is_empty() {
+                        output.push(')');
+                    }
+                }
+            }
+        }
         output
     }
 }

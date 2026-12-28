@@ -11,19 +11,15 @@ pub struct Session<'a> {
     pub text: &'a str,
     pub tree: Tree,
     pub memo: crate::memo::Memo,
-    depth: usize,
-    remaining: usize,
-    stopped: bool,
+    pub budget: crate::limits::Budget,
 }
 
 pub fn new(text: &str, cached: bool) -> Session {
     Session {
         text,
         tree: Tree { nodes: Vec::new() },
-        depth: 0,
+        budget: crate::limits::fresh(),
         memo: crate::memo::new(cached, text.len()),
-        remaining: 100_000,
-        stopped: false,
     }
 }
 
@@ -33,20 +29,13 @@ pub fn error(at: usize, expected: &str) -> Failure {
 
 impl<'a> Session<'a> {
     pub fn call<G: Grammar>(&mut self, grammar: &G, rule: usize, at: usize) -> Result<usize, Failure> {
-        if self.stopped || self.depth >= 512 || self.remaining == 0 {
-            self.stopped = true;
-            return Err(error(at, "limit"));
-        }
-        self.remaining -= 1;
+        self.budget.enter(at)?;
         if let Some(value) = self.memo.find(rule, at) {
+            self.budget.leave()?;
             return value;
         }
-        self.depth += 1;
         let result = grammar.apply(self, rule, at);
-        self.depth -= 1;
-        if self.stopped {
-            return Err(error(at, "limit"));
-        }
+        self.budget.leave()?;
         self.memo.record(rule, at, &result);
         result
     }
@@ -55,7 +44,11 @@ impl<'a> Session<'a> {
         let root = self.call(grammar, 0, 0)?;
         let end = self.tree.end(root);
         if end != self.text.len() {
-            return Err(error(end, "end"));
+            let final_error = error(end, "end");
+            if let Some(e) = &self.tree.nodes[root].recovered {
+                return Err(crate::diagnostic::merge(e.clone(), final_error));
+            }
+            return Err(final_error);
         }
         Ok(root)
     }

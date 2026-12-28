@@ -17,6 +17,9 @@ pub enum Mode {
 pub enum Atom {
     Call(u8),
     Text(String),
+    Class(crate::charset::Class),
+    Scalar,
+    End,
 }
 
 pub struct Step {
@@ -44,10 +47,14 @@ fn postfix(byte: u8) -> Mode {
     }
 }
 
+fn atom_start(byte: u8) -> bool {
+    matches!(byte, b'[' | b'\\' | b'.' | b'$') || capital(byte)
+}
+
 fn literal_end(bytes: &[u8], start: usize) -> usize {
     let mut end = start + 1;
     while end < bytes.len() {
-        if capital(bytes[end]) || special(bytes[end]) {
+        if atom_start(bytes[end]) || special(bytes[end]) {
             break;
         }
         if end + 1 < bytes.len() && suffix(bytes[end + 1]) {
@@ -74,15 +81,29 @@ fn sequence(arm: &str) -> Result<Vec<Step>, String> {
         }
         let first = bytes[at];
         let mut end = at + 1;
-        let quantified = end < bytes.len() && suffix(bytes[end]);
-        let atom = if capital(first) {
-            Atom::Call(first)
-        } else {
-            if !predicate && !quantified {
-                end = literal_end(bytes, at);
+        let atom = match first {
+            b'[' => {
+                let (class, next) = crate::charset::parse(arm, at)?;
+                end = next;
+                Atom::Class(class)
             }
-            Atom::Text(arm[at..end].to_string())
+            b'\\' => {
+                let (class, next) = crate::charset::single(arm, at)?;
+                end = next;
+                Atom::Class(class)
+            }
+            b'.' => Atom::Scalar,
+            b'$' => Atom::End,
+            b'A'..=b'Z' => Atom::Call(first),
+            _ => {
+                let modified = end < bytes.len() && suffix(bytes[end]);
+                if !predicate && !modified {
+                    end = literal_end(bytes, at);
+                }
+                Atom::Text(arm[at..end].to_string())
+            }
         };
+        let quantified = end < bytes.len() && suffix(bytes[end]);
         if quantified {
             if predicate { return Err(String::from("syntax")); }
             mode = postfix(bytes[end]);
@@ -104,6 +125,7 @@ pub fn split_body(body: &str) -> Result<Vec<Vec<Step>>, String> {
 
 impl Step {
     pub fn skips(&self) -> bool {
+        if matches!(self.atom, Atom::End) { return true; }
         match self.mode {
             Mode::Optional | Mode::Many | Mode::Positive | Mode::Negative => true,
             _ => false,
@@ -113,7 +135,7 @@ impl Step {
     pub fn target(&self) -> Option<u8> {
         match &self.atom {
             Atom::Call(name) => Some(*name),
-            Atom::Text(_) => None,
+            _ => None,
         }
     }
 }

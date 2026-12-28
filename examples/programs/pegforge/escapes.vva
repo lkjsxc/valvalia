@@ -1,0 +1,86 @@
+// Decode JSON-style string escapes. Return an offset in the original
+// text, even when two UTF-16 code units produce a single scalar.
+use crate::engine::error;
+use crate::peg::Failure;
+
+fn digit(byte: u8) -> Option<u32> {
+    match byte {
+        b'0'..=b'9' => Some((byte - b'0') as u32),
+        b'a'..=b'f' => Some((byte - b'a') as u32 + 10),
+        b'A'..=b'F' => Some((byte - b'A') as u32 + 10),
+        _ => None,
+    }
+}
+
+fn unit(bytes: &[u8], start: usize) -> Result<u32, Failure> {
+    let mut value = 0u32;
+    for i in 0..4 {
+        let at = start + i;
+        if at >= bytes.len() {
+            return Err(error(at, "hex"));
+        }
+        match digit(bytes[at]) {
+            Some(n) => value = value * 16 + n,
+            None => return Err(error(at, "hex")),
+        }
+    }
+    Ok(value)
+}
+
+fn high(value: u32) -> bool {
+    value >= 0xd800 && value <= 0xdbff
+}
+
+fn low(value: u32) -> bool {
+    value >= 0xdc00 && value <= 0xdfff
+}
+
+fn pair(bytes: &[u8], at: usize, first: u32) -> Result<u32, Failure> {
+    if at + 1 >= bytes.len() || bytes[at] != b'\\' || bytes[at + 1] != b'u' {
+        return Err(error(at, "low-surrogate"));
+    }
+    let second = unit(bytes, at + 2)?;
+    if !low(second) {
+        return Err(error(at + 2, "low-surrogate"));
+    }
+    let upper = (first - 0xd800) * 1024;
+    Ok(0x10000 + upper + (second - 0xdc00))
+}
+
+fn unicode(bytes: &[u8], start: usize) -> Result<(char, usize), Failure> {
+    let first = unit(bytes, start)?;
+    let mut end = start + 4;
+    if low(first) {
+        return Err(error(start, "scalar"));
+    }
+    let value = if high(first) {
+        let code = pair(bytes, end, first)?;
+        end += 6;
+        code
+    } else {
+        first
+    };
+    match char::from_u32(value) {
+        Some(c) => Ok((c, end)),
+        None => Err(error(start, "scalar")),
+    }
+}
+
+pub fn read(bytes: &[u8], at: usize) -> Result<(char, usize), Failure> {
+    if at == bytes.len() {
+        return Err(error(at, "escape"));
+    }
+    let value = match bytes[at] {
+        b'u' => return unicode(bytes, at + 1),
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        b'b' => 8u8 as char,
+        b'f' => 12u8 as char,
+        b'"' => '"',
+        b'\\' => '\\',
+        b'/' => '/',
+        _ => return Err(error(at, "escape")),
+    };
+    Ok((value, at + 1))
+}

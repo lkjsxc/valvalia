@@ -1,0 +1,129 @@
+// Character classes in the named grammar describe ASCII bytes. Even a
+// negated class stops at a UTF-8 lead byte. A dot consumes a full scalar.
+use crate::engine::error;
+use crate::peg::Failure;
+
+struct Interval {
+    first: u8,
+    last: u8,
+}
+
+pub struct Class {
+    label: String,
+    excluded: bool,
+    ranges: Vec<Interval>,
+}
+
+fn nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+// Hex escapes also quote the three delimiters consumed by the outer
+// grammar reader, so a class cannot hide a rule or alternative boundary.
+fn escape(bytes: &[u8], at: usize) -> Option<u8> {
+    if at + 3 >= bytes.len() || bytes[at + 1] != b'x' {
+        return None;
+    }
+    let hi = nibble(bytes[at + 2])?;
+    let lo = nibble(bytes[at + 3])?;
+    if hi > 7 { return None; }
+    Some(hi * 16 + lo)
+}
+
+fn item(bytes: &[u8], at: usize) -> Result<(u8, usize), String> {
+    if at == bytes.len() || bytes[at] == b']' {
+        return Err(String::from("class"));
+    }
+    if bytes[at] != b'\\' {
+        return Ok((bytes[at], at + 1));
+    }
+    match escape(bytes, at) {
+        Some(b) => Ok((b, at + 4)),
+        None => Err(String::from("class")),
+    }
+}
+
+pub fn single(arm: &str, start: usize) -> Result<(Class, usize), String> {
+    let (value, end) = item(arm.as_bytes(), start)?;
+    let range = Interval { first: value, last: value };
+    let class = Class {
+        label: arm[start..end].to_string(),
+        excluded: false,
+        ranges: vec![range],
+    };
+    Ok((class, end))
+}
+
+pub fn parse(arm: &str, start: usize) -> Result<(Class, usize), String> {
+    let bytes = arm.as_bytes();
+    let mut at = start + 1;
+    let excluded = at < bytes.len() && bytes[at] == b'^';
+    if excluded { at += 1; }
+    let mut ranges = Vec::new();
+    while at < bytes.len() && bytes[at] != b']' {
+        let (first, next) = item(bytes, at)?;
+        at = next;
+        let mut last = first;
+        if at < bytes.len() && bytes[at] == b'-' {
+            let (upper, end) = item(bytes, at + 1)?;
+            if upper < first {
+                return Err(String::from("class"));
+            }
+            last = upper;
+            at = end;
+        }
+        ranges.push(Interval { first, last });
+    }
+    if at == bytes.len() || ranges.is_empty() {
+        return Err(String::from("class"));
+    }
+    at += 1;
+    let class = Class {
+        label: arm[start..at].to_string(),
+        excluded,
+        ranges,
+    };
+    Ok((class, at))
+}
+
+impl Class {
+    fn contains(&self, byte: u8) -> bool {
+        if byte >= 128 {
+            return false;
+        }
+        for range in &self.ranges {
+            if byte >= range.first && byte <= range.last {
+                return !self.excluded;
+            }
+        }
+        self.excluded
+    }
+
+    pub fn scan(&self, source: &str, start: usize) -> Result<usize, Failure> {
+        if start < source.len() && self.contains(source.as_bytes()[start]) {
+            Ok(start + 1)
+        } else {
+            Err(error(start, &self.label))
+        }
+    }
+}
+
+pub fn scalar(source: &str, at: usize) -> Result<usize, Failure> {
+    match source[at..].chars().next() {
+        Some(c) => Ok(at + c.len_utf8()),
+        None => Err(error(at, "character")),
+    }
+}
+
+pub fn end(source: &str, at: usize) -> Result<usize, Failure> {
+    if at == source.len() {
+        Ok(at)
+    } else {
+        Err(error(at, "end"))
+    }
+}

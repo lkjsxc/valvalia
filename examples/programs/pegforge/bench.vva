@@ -1,3 +1,7 @@
+mod walk;
+mod limits;
+mod charset;
+mod escapes;
 mod pattern;
 mod memo;
 mod diagnostic;
@@ -15,8 +19,8 @@ mod peg;
 fn timed(request: &str) -> String {
     let text = &request[1..];
     match request.as_bytes()[0] {
-        b'x' | b'X' => expression::run(text, request.starts_with("x")),
-        b'k' | b'K' => config::run(text, request.starts_with("k")),
+        b'x' | b'X' => expression::parse(&expression::Expression {}, text, request.starts_with("x")),
+        b'k' | b'K' => config::parse(&config::Config {}, text, request.starts_with("k")),
         _ => rules::run(text, request.starts_with("r"), false),
     }
 }

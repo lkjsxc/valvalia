@@ -7,6 +7,7 @@ import tempfile
 from generate import expressions, configurations
 import speed
 import refusals
+import workers
 
 EXPRS = expressions()
 CONFIGS = configurations()
@@ -56,8 +57,38 @@ STAGES.append([op + body for op in "Rr" for body in (
 
 STAGES.append([])  # Compile-only ownership fixtures.
 
+STAGES.append([op + source for op in "Rr" for source in (
+    "A=abc|a:ab!", "A=Bx;B=abc|a:ab?", "A=&Bz;B=abc|a:ab?",
+    "A=&BBz;B=abc|a:ab?", "A=Bx|By;B=abc|ab:ab?", "A=Bx|By;B=abc|ab:aby")])
+
+STAGES[-1].extend([op + text for op in "Kk" for text in (
+    r'"\u0041\u0000\t"', r'"\u96eA"', r'"\ud83d\ude00"', r'"\uDBFF\uDFFF"',
+    r'"\uD800x"', r'"\uD800\u0041"', r'"\uDC00"', r'"\u00g0"', r'"\u12', r'"\b\f\/"')])
+
+
+STAGES[-1].extend([op + body for op in "Rr" for body in (
+    "A=[a-zA-Z_][0-9a-z_]*$:Ab2", "A=[a-zA-Z_][0-9a-z_]*$:Ab!",
+    "A=[^0-9]+:xyz", "A=[^0-9]:雪", "A=..$:雪λ", "A=..$:雪",
+    "A=BB;B=[0-9]:01", r"A=\x41\x3a\x3b\x7c:A:;|", r"A=[\x41-\x5a]+:AB",
+    "A=[z-a]:", "A=[a:", "A=[]:", "A=$A:", "A=$*:", "A=+a:", "A=!:")])
+
+
+STAGES[-1].extend(["Vab:ab", "Vab1:ab2", "Vax:ab", "Vab:a", "U", "U雪",
+                   "X" + "+".join(str(i) for i in range(128))])
+
+# Boundary controls have explicit expected results. Rust has no session
+# limits, so these run beside the differential cases.
+LIMITS = {
+    "K" + " " * 8190 + "1": "num-1@8190:8191 keys",
+    "K" + " " * 8191 + "1": "request limit",
+    "X" + "-" * 510 + "1": "err 510 1:511 depth-limit",
+    "rA=B*|x;B=:x": "err 0 1:1 progress",
+    "r" + ";".join(chr(65+i) + "=" + chr(66+i)*2 for i in range(16)) + ";Q=:": "tree limit",
+}
+
+
 def output(cmd):
-    return subprocess.check_output(cmd, timeout=40, text=True).splitlines()
+    return subprocess.check_output(cmd, timeout=120, text=True).splitlines()
 
 
 def main():
@@ -72,6 +103,9 @@ def main():
         subprocess.run(["rustc", "--edition=2021", HERE / "oracle.rs", "-o", oracle],
                        check=True, timeout=30)
         expected = output([oracle, *cases])
+        if args.through >= 13:
+            cases.extend(LIMITS)
+            expected.extend(LIMITS.values())
         (Path(work) / "expected.txt").write_text("\n".join(expected) + "\n")
         actual = output([COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
                          "--grant", "args", "--grant", "out", "--", *cases])
@@ -84,6 +118,8 @@ def main():
             speed.run(COMPILER, args.engine, oracle)
         if args.through >= 12:
             refusals.run(COMPILER, Path(work))
+        if args.through >= 13:
+            workers.run(COMPILER, args.engine, oracle, Path(work))
         print(f"{args.engine} through {args.through} PASS {len(cases)} requests")
 
 

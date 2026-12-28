@@ -88,9 +88,9 @@ impl Grammar for Config {
     }
 }
 
-pub fn run(text: &str, cached: bool) -> String {
+pub fn parse(grammar: &Config, text: &str, cached: bool) -> String {
     let mut state = engine::new(text, cached);
-    match document(&mut state, &Config {}) {
+    match document(&mut state, grammar) {
         Ok(root) => format!("{} {}", state.tree.render(root), keys::index(&state.tree, text)),
         Err(e) => crate::diagnostic::render(text, e),
     }
