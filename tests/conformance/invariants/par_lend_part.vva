@@ -1,0 +1,14 @@
+// expect: value 5
+use std::marker::Invariant;
+sealed struct Count { n: usize }
+impl Invariant for Count { fn holds(&self) -> bool { self.n <= 100usize } }
+fn set(x: &mut usize) { *x = 5usize; }
+fn nothing() {}
+impl Count {
+    fn run(mut self) -> usize {
+        par { set(&mut self.n), nothing() };
+        self.n
+    }
+    fn new() -> Self { Self { n: 1usize } }
+}
+pub fn main() -> usize { Count::new().run() }

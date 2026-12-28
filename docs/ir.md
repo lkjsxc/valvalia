@@ -1241,8 +1241,10 @@ Every other operation is a boundary, which requires the owner closed first:
   drop, a consuming use or an exclusive borrow of the local is a change. A write
   through it is not;
 - an edge to an instruction where such a local no longer holds a value;
-- `par`, for every open owner. Both calls start with the same guarantees, so a
-  guard in one call cannot establish an invariant for the other.
+- `par`, for each owner that either call would require closed on entry. Both
+  calls use the facts from before the fork. A guard in one call cannot establish
+  an invariant for the other. An unrelated owner may remain open, as may an
+  owner whose field alone is lent to a call;
 - `return`, for every owner behind a reference. Storage of the frame ends unseen.
 
 A `drop`, `drop-if` or `assign` that ends exactly the storage of the owner is no
