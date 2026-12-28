@@ -1,4 +1,5 @@
 import itertools
+from copy import deepcopy
 
 
 def between(left, right, site, tick):
@@ -63,6 +64,9 @@ class Doc:
         self.apply(op)
         return op
 
+    def queue(self):
+        return ' '.join(map(str, ['released', *self.released, 'waiting', *(i for i, _ in self.pending)]))
+
     def render(self):
         text = ''.join(c for _, c in self.visible())
         digest = 0
@@ -74,12 +78,32 @@ class Doc:
 def predict(log):
     docs, ops = [Doc() for _ in range(8)], []
     cut, delayed = None, []
+    saved = []
     ids = [()]
     for line in log.splitlines():
         cmd, *args = line.split()
         if cmd == 'reset':
             docs, ops = [Doc() for _ in range(8)], []
             cut, delayed = None, []
+            saved = []
+        elif cmd == 'save':
+            i = int(args[0])
+            yield f'saved {len(saved)} {i} {len(ops)}'
+            saved.append((i, len(ops), deepcopy(docs[i])))
+        elif cmd == 'inspect':
+            slot = int(args[0])
+            s, at, d = saved[slot]
+            yield f'snapshot {slot} from {s} at {at} {d.render()} {d.queue()}'
+        elif cmd in ('load', 'join'):
+            i, slot = map(int, args)
+            image = saved[slot][2]
+            if cmd == 'join' and (any(docs[i].clock) or docs[i].pending):
+                yield 'error occupied'
+            elif docs[i].clock[i] != image.clock[i]:
+                yield 'error reuse'
+            else:
+                docs[i] = deepcopy(image)
+                yield f'loaded {i} {slot}'
         elif cmd == 'send':
             site, n = map(int, args)
             if (site == cut) != (ops[n][0] == cut):
@@ -96,7 +120,7 @@ def predict(log):
             yield f'ignored {docs[int(args[0])].ignored}'
         elif cmd == 'queue':
             d = docs[int(args[0])]
-            yield ' '.join(map(str, ['released', *d.released, 'waiting', *(i for i, _ in d.pending)]))
+            yield d.queue()
         elif cmd == 'orders':
             for order in itertools.permutations(ops):
                 replica = Doc()

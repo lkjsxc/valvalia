@@ -1,6 +1,7 @@
 mod arena;
 mod flat;
 mod paired;
+mod snapshot;
 mod orders;
 mod inbox;
 mod network;

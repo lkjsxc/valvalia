@@ -111,6 +111,7 @@ fn permutations(order: &mut [usize], at: usize, visit: &mut impl FnMut(&[usize])
 }
 
 fn main() {
+    let mut saved:Vec<(usize,usize,Doc)>=vec![];
     let mut cut = None;
     let mut delayed: Vec<(usize,usize)> = vec![];
     let mut docs = vec![Doc::default();8];
@@ -120,7 +121,29 @@ fn main() {
         let line = line.unwrap();
         let w: Vec<_> = line.split_whitespace().collect();
         match w[0] {
-            "reset" => { docs = vec![Doc::default();8]; ops.clear(); cut=None; delayed.clear(); }
+            "reset" => { docs = vec![Doc::default();8]; ops.clear(); saved.clear(); cut=None; delayed.clear(); }
+            "save" => {
+                let i:usize=w[1].parse().unwrap();
+                println!("saved {} {i} {}",saved.len(),ops.len());
+                saved.push((i,ops.len(),docs[i].clone()));
+            }
+            "inspect" => {
+                let k:usize=w[1].parse().unwrap();
+                let (s,at,d)=&saved[k];
+                print!("snapshot {k} from {s} at {at} {} released",d.render());
+                for n in &d.released {print!(" {n}");}
+                print!(" waiting");
+                for n in &d.pending {print!(" {n}");}
+                println!();
+            }
+            "load" | "join" => {
+                let i:usize=w[1].parse().unwrap();
+                let k:usize=w[2].parse().unwrap();
+                let d=&saved[k].2;
+                if w[0]=="join" && (docs[i].clock!=[0;8] || !docs[i].pending.is_empty()) {println!("error occupied")}
+                else if docs[i].clock[i]!=d.clock[i] {println!("error reuse")}
+                else {docs[i]=d.clone();println!("loaded {i} {k}")}
+            }
             "send" => {
                 let s:usize=w[1].parse().unwrap();
                 let n:usize=w[2].parse().unwrap();

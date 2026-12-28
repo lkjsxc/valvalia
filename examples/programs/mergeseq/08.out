@@ -1,0 +1,18 @@
+op 0 0:1 +A 536870912.1.1
+op 1 0:2 +B 805306368.1.2
+saved 0 1 2
+1 [AB] 16771
+snapshot 0 from 1 at 2 [] 0 released waiting 1
+loaded 1 0
+released waiting 1
+saved 1 0 2
+op 2 0:3 - 536870912.1.1
+op 3 0:4 +C 939524096.1.4
+snapshot 1 from 0 at 2 [AB] 16771 released waiting
+loaded 2 1
+agree [BC] 17029 [BC] 17029
+agree [BC] 17029 [BC] 17029
+error reuse
+error occupied
+snapshot 0 from 1 at 2 [] 0 released waiting 1
+0 [BC] 17029

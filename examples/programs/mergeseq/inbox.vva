@@ -19,6 +19,10 @@ pub fn new() -> Inbox {
 }
 
 impl Inbox {
+    pub fn idle(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
     fn ready(&self, local: &Vector) -> Option<usize> {
         for i in 0..self.waiting.len() {
             if local.dominates(&self.waiting[i].op.needs) {

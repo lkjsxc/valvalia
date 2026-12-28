@@ -1,9 +1,11 @@
-use crate::paired::{Pair, empty};
+use std::rc::Rc;
+use crate::snapshot::{State, Catalog, LoadError, blank, catalog};
 use crate::edit::{EditError, Operation, Replica, prepare, render};
 use crate::clock::WIDTH;
 
 pub enum Error {
     Syntax,
+    Snapshot(LoadError),
     Edit(EditError),
 }
 
@@ -13,14 +15,20 @@ impl From<EditError> for Error {
     }
 }
 
+impl From<LoadError> for Error {
+    fn from(e: LoadError) -> Error {
+        Error::Snapshot(e)
+    }
+}
+
 fn number(s: &str) -> Result<usize, Error> {
     s.parse::<usize>().map_err(|_| Error::Syntax)
 }
 
 pub struct Replay {
-    docs: Vec<Pair>,
+    docs: Vec<Rc<State>>,
     log: Vec<Operation>,
-    queues: Vec<crate::inbox::Inbox>,
+    saved: Catalog,
     link: crate::network::Link,
     delayed: Vec<(usize, usize)>,
 }
@@ -28,12 +36,12 @@ pub struct Replay {
 pub fn start() -> Replay {
     let mut docs = Vec::new();
     for _ in 0..WIDTH {
-        docs.push(empty());
+        docs.push(blank());
     }
     Replay {
         docs,
         log: Vec::new(),
-        queues: vec![crate::inbox::new(); WIDTH],
+        saved: catalog(),
         link: crate::network::open(),
         delayed: Vec::new(),
     }
@@ -42,7 +50,7 @@ pub fn start() -> Replay {
 impl Replay {
     fn deliver(&mut self, site: usize, n: usize) {
         let op = self.log[n].clone();
-        self.queues[site].receive(&mut self.docs[site], n, op);
+        Rc::make_mut(&mut self.docs[site]).receive(n, op);
     }
 
     pub fn step(&mut self, w: &[&str]) -> Result<String, Error> {
@@ -73,14 +81,25 @@ impl Replay {
             return Err(Error::Syntax);
         }
         let site = number(w[1])?;
+        if w[0] == "inspect" && w.len() == 2 {
+            return Ok(self.saved.inspect(site)?);
+        }
         if site >= WIDTH {
             return Err(Error::Syntax);
         }
+        if w[0] == "save" && w.len() == 2 {
+            return Ok(self.saved.save(site, &self.docs[site], self.log.len()));
+        }
+        if (w[0] == "load" || w[0] == "join") && w.len() == 3 {
+            let slot = number(w[2])?;
+            self.saved.load(slot, site, &mut self.docs[site], w[0] == "join")?;
+            return Ok(format!("loaded {} {}\n", site, slot));
+        }
         if w[0] == "both" && w.len() == 2 {
-            return Ok(self.docs[site].compare());
+            return Ok(self.docs[site].doc.compare());
         }
         if w[0] == "show" && w.len() == 2 {
-            return Ok(format!("{} {}\n", site, render(&self.docs[site])));
+            return Ok(format!("{} {}\n", site, render(&self.docs[site].doc)));
         }
         if w[0] == "send" && w.len() == 3 {
             let n = number(w[2])?;
@@ -95,10 +114,10 @@ impl Replay {
             return Ok(String::new());
         }
         if w[0] == "ignored" && w.len() == 2 {
-            return Ok(format!("ignored {}\n", self.queues[site].ignored));
+            return Ok(format!("ignored {}\n", self.docs[site].queue.ignored));
         }
         if w[0] == "queue" && w.len() == 2 {
-            return Ok(self.queues[site].describe());
+            return Ok(self.docs[site].queue.describe());
         }
         if w[0] == "cut" && w.len() == 2 {
             self.link = crate::network::cut(site);
@@ -117,9 +136,9 @@ impl Replay {
             return Err(Error::Syntax);
         };
         let at = number(w[2])?;
-        let op = prepare(&self.docs[site], site, at, value)?;
+        let op = prepare(&self.docs[site].doc, site, at, value)?;
         let row = format!("op {} {}\n", self.log.len(), op.describe());
-        self.docs[site].integrate(op.clone());
+        Rc::make_mut(&mut self.docs[site]).doc.integrate(op.clone());
         self.log.push(op);
         Ok(row)
     }
@@ -130,6 +149,9 @@ pub fn dispatch(state: &mut Replay, words: &[&str]) -> String {
         Ok(row) => row,
         Err(Error::Edit(EditError::Position)) => "error position\n".to_string(),
         Err(Error::Edit(EditError::Exhausted)) => "error exhausted\n".to_string(),
+        Err(Error::Snapshot(LoadError::Reuse)) => "error reuse\n".to_string(),
+        Err(Error::Snapshot(LoadError::Unknown)) => "error snapshot\n".to_string(),
+        Err(Error::Snapshot(LoadError::Occupied)) => "error occupied\n".to_string(),
         Err(Error::Syntax) => "error syntax\n".to_string(),
     }
 }
