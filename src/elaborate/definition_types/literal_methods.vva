@@ -6,22 +6,124 @@ use super::super::methods;
 use super::super::primitive_methods::{self as primitive, adapted_rank};
 use super::super::reference_methods::{Supplied, implemented_trait, supplied, view_rank};
 
+/// The receiver of a method call as it was before its numbers took their default.
+pub(in super::super) struct OpenReceiver {
+    pub(in super::super) receiver: usize,
+    /// Each open number in it: its part of the type, and what is written.
+    pub(in super::super) literals: Vec<(usize, OpenLiteral)>,
+    /// Whether the type depends on one that cannot be varied.
+    pub(in super::super) fixed: bool,
+    /// Whether another type of a number can change more than that part, as in a projection.
+    pub(in super::super) projected: bool,
+    /// Whether the type was found only from the default of a number: any number of a
+    /// default type in it counts as open then.
+    pub(in super::super) derived: bool,
+}
+
+/// A method call whose receiver has a part without a type when only the defaults are left.
+pub(super) struct Waiting {
+    expression: a::ExprId,
+    receiver: Variable,
+    others: usize,
+    /// The receiver with a hole for each such part, and the part of each hole.
+    known: Variable,
+    holes: BTreeMap<Variable, Variable>,
+}
+
+impl DefinitionTypes {
+    pub(in super::super) fn open_receiver(&self, call: a::ExprId) -> Option<OpenReceiver> {
+        let (receiver, fixed) = *self.open_receivers.get(&call)?;
+        let mut literals = Vec::new();
+        let mut pending = vec![receiver];
+        let mut seen = BTreeSet::<Variable>::new();
+        let mut projected = false;
+        while let Some(variable) = pending.pop() {
+            let root = self.root(variable);
+            if !seen.insert(root) { continue; }
+            if let Some(literal) = self.open_literals.get(&root) { literals.push((root, literal.clone())); continue; }
+            if let Some(shape) = self.shape(root) {
+                projected |= matches!(&shape, Shape::Projection(..) | Shape::Projected(..));
+                let mut parts = shape.children();
+                while let Some(part) = parts.pop() { pending.push(part); }
+            }
+        }
+        Some(OpenReceiver { receiver, literals, fixed, projected, derived: self.derived_receivers.contains(&call) })
+    }
+
+    /// Whether the types of this call leave a choice to check.
+    pub(in super::super) fn guessed(&self, call: a::ExprId) -> bool {
+        self.open_receivers.contains_key(&call) || self.literal_sources.contains_key(&call)
+    }
+
+    /// The type of that receiver if its numbers have these types.
+    pub(in super::super) fn typed_receiver(&self, open: &OpenReceiver, types: &[usize], compiler: &mut Compiler<'_>,
+        substitutions: &BTreeMap<String, usize>, span: a::Span) -> Option<usize> {
+        let mut known = BTreeMap::new();
+        for index in 0..types.len() { known.insert(open.literals[index].0, Some(types[index])); }
+        self.materialize(open.receiver, compiler, substitutions, &mut known, span).ok()?
+    }
+
+    pub(in super::super) fn ruled_out(&self, call: a::ExprId, implementation: usize, form: usize) -> bool {
+        self.ruled_out.get(&call).is_some_and(|found| found.contains(&(implementation, form)))
+    }
+
+    /// The implementations whose equations gave a number its type at this call.
+    pub(in super::super) fn literal_sources_of(&self, call: a::ExprId) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        if let Some(sources) = self.literal_sources.get(&call) {
+            for source in sources { found.push(*source); }
+        }
+        found
+    }
+}
+
 impl Infer<'_, '_, '_> {
     /// Runs once every ordinary constraint is known and before the numeric
     /// defaults, one call at a time in source order.
     pub(super) fn settle_literal_methods(&mut self) -> Result<bool> {
         let mut changed = false;
         for id in 0..self.obligations.len() {
-            let Some(Obligation::Method { receiver, name, scope, span, .. }) = self.obligations[id].clone() else { continue; };
+            let Some(Obligation::Method { expression, receiver, name, scope, span, .. }) = self.obligations[id].clone() else { continue; };
             let (literals, others) = self.open_parts(receiver);
             if literals == 0usize || others != 0usize { continue; }
-            self.settle_literal_method(receiver, &name, scope, span)?;
+            self.settle_literal_method(expression, receiver, &name, scope, span)?;
             if self.open_parts(receiver).0 == literals { continue; }
             self.enqueue(id);
             self.solve()?;
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// Note a method call whose receiver holds a number or a closure parameter that
+    /// has no type yet, also behind a coercion that is still undecided. A later use
+    /// may give it one, which Rust does not know at the call.
+    pub(super) fn read_receiver(&mut self, expression: a::ExprId, receiver: Variable) {
+        self.method_receivers.push((expression, receiver));
+        let mut pending = vec![receiver];
+        let mut seen = std::collections::BTreeSet::<Variable>::new();
+        while let Some(variable) = pending.pop() {
+            let root = self.definition.root(variable);
+            if !seen.insert(root) { continue; }
+            if let Some(shape) = self.shape(root) { pending.extend_from_slice(&shape.children()); continue; }
+            let node = &self.definition.nodes[root];
+            if node.integer || node.float || node.parameter {
+                self.definition.late_receivers.insert(expression);
+                return;
+            }
+            for id in &self.coerced_by[root] {
+                if let Some(Obligation::Coercion { source, .. }) = &self.obligations[*id] { pending.push(*source); }
+            }
+        }
+    }
+
+    /// Every ordinary constraint is known. What is still open in a receiver now was
+    /// open at its call as well.
+    pub(super) fn late_receivers(&mut self) {
+        for index in 0..self.method_receivers.len() {
+            let (expression, receiver) = self.method_receivers[index];
+            if self.open_parts(receiver) != (0usize, 0usize) { self.definition.late_receivers.insert(expression); }
+        }
     }
 
     /// The open numbers in a type, and its other open parts.
@@ -45,7 +147,7 @@ impl Infer<'_, '_, '_> {
     /// Equate the receiver with the target of the one implementation in the
     /// earliest receiver form. Only an implementation of the program does so:
     /// the library's own headers already type their literals.
-    fn settle_literal_method(&mut self, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<()> {
+    fn settle_literal_method(&mut self, expression: a::ExprId, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<()> {
         let mut owners = vec![receiver];
         let mut references = Vec::new();
         let mut base = receiver;
@@ -86,7 +188,11 @@ impl Infer<'_, '_, '_> {
                 if methods::view_member(self.source, index, name) || !self.visible_trait(index, scope, span) { continue; }
                 let environment = match self.implementation_environment(index, owner)? {
                     projection_equations::Match::No => continue,
-                    projection_equations::Match::Deferred => None,
+                    projection_equations::Match::Deferred => {
+                        let partial = self.partial_environment(index, owner)?;
+                        if !self.source.impls[index].module.starts_with("$std") && self.never_fits(index, &partial)? { continue; }
+                        None
+                    }
                     projection_equations::Match::Yes(environment) => {
                         if self.unmet(index, name, &environment)? { continue; }
                         Some(environment)
@@ -111,6 +217,7 @@ impl Infer<'_, '_, '_> {
         let Some((index, owner, environment)) = found.pop() else { return Ok(()); };
         let implementation = self.source.impls[index].clone();
         if implementation.module.starts_with("$std") { return Ok(()); }
+        let cause = std::mem::replace(&mut self.cause, Some((expression, index)));
         let mut environment = match environment {
             Some(environment) => environment,
             None => {
@@ -126,6 +233,427 @@ impl Infer<'_, '_, '_> {
         environment.insert("Self".to_string(), owner);
         self.parameter_equations(&implementation.generics, &mut environment, false)?;
         self.predicate_equations(&implementation.predicates, &mut environment, false)?;
+        self.cause = cause;
         self.solve()
+    }
+
+    /// Whether no type of the open numbers lets this implementation apply, all its
+    /// bounds at once. Rust rules it out then, so it types nothing. The numbers of one
+    /// parameter are tried together; what else is open excludes nothing.
+    pub(super) fn never_fits(&mut self, index: usize, environment: &BTreeMap<String, Variable>) -> Result<bool> {
+        self.lacking = BTreeMap::new();
+        self.never_fits_within(index, environment, 0usize)
+    }
+
+    fn never_fits_within(&mut self, index: usize, environment: &BTreeMap<String, Variable>, depth: usize) -> Result<bool> {
+        if self.surely_excluded(index, environment, depth)? { return Ok(true); }
+        for parameter in self.source.impls[index].generics.clone() {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
+            let numbers = self.open_numbers(argument);
+            if numbers.is_empty() { continue; }
+            if numbers.len() > 2usize {
+                // Too many to try together: a bound behind this one may ask about fewer.
+                for bound in self.written_bounds(index, &parameter.name) {
+                    if self.surely_lacks(argument, bound, environment, depth, true)? { return Ok(true); }
+                }
+                continue;
+            }
+            let mut floats = Vec::new();
+            for number in &numbers { floats.push(self.definition.nodes[*number].float); }
+            let mut fits = false;
+            for first in 0..super::super::guessed_choices::number_kinds(floats[0usize]) {
+                let others = if numbers.len() == 2usize { super::super::guessed_choices::number_kinds(floats[1usize]) } else { 1usize };
+                for second in 0..others {
+                    let mut typed = BTreeMap::<Variable, Variable>::new();
+                    let given = self.atom(super::super::guessed_choices::number_kind(floats[0usize], first));
+                    typed.insert(numbers[0usize], given);
+                    if numbers.len() == 2usize {
+                        let given = self.atom(super::super::guessed_choices::number_kind(floats[1usize], second));
+                        typed.insert(numbers[1usize], given);
+                    }
+                    let mut told = BTreeMap::new();
+                    for (name, value) in environment { told.insert(name.clone(), self.typed_copy(*value, &typed)); }
+                    if !self.surely_excluded(index, &told, depth)? { fits = true; break; }
+                }
+                if fits { break; }
+            }
+            if !fits { return Ok(true); }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn open_numbers(&self, value: Variable) -> Vec<Variable> {
+        let mut pending = vec![value];
+        let mut seen = BTreeSet::<Variable>::new();
+        let mut found = Vec::new();
+        while let Some(variable) = pending.pop() {
+            let root = self.definition.root(variable);
+            if !seen.insert(root) { continue; }
+            match self.shape(root) {
+                Some(shape) => pending.extend_from_slice(&shape.children()),
+                None => if self.definition.nodes[root].integer || self.definition.nodes[root].float { found.push(root); },
+            }
+        }
+        found
+    }
+
+    /// The type with these numbers given. A part without one is shared.
+    fn typed_copy(&mut self, value: Variable, typed: &BTreeMap<Variable, Variable>) -> Variable {
+        let root = self.definition.root(value);
+        if let Some(given) = typed.get(&root) { return *given; }
+        let Some(shape) = self.shape(root) else { return root; };
+        if matches!(shape, Shape::Closure(..) | Shape::Opaque(..)) { return root; }
+        let mut parts = shape.children();
+        let mut changed = false;
+        for index in 0..parts.len() {
+            let part = self.typed_copy(parts[index], typed);
+            if part != self.definition.root(parts[index]) { parts[index] = part; changed = true; }
+        }
+        if !changed { return root; }
+        match shape.rebuilt(parts) { Some(shape) => self.shaped(shape), None => root }
+    }
+
+    /// Whether these arguments surely fail a bound of the implementation, also where
+    /// the implementation that could meet the bound fails one of its own.
+    fn surely_excluded(&mut self, index: usize, environment: &BTreeMap<String, Variable>, depth: usize) -> Result<bool> {
+        if depth == 64usize { return Ok(false); }
+        if self.arguments_excluded(index, environment)? { return Ok(true); }
+        for parameter in self.source.impls[index].generics.clone() {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
+            for bound in self.written_bounds(index, &parameter.name) {
+                if self.surely_lacks(argument, bound, environment, depth, false)? { return Ok(true); }
+            }
+        }
+        for predicate in self.source.impls[index].predicates.clone() {
+            // A bound on a parameter alone is among those above.
+            if matches!(&self.source.types[predicate.target].kind, a::Type::Path(path) if path.declaration.is_none() && path.args.is_empty()) { continue; }
+            let target = self.source_type(predicate.target, environment)?;
+            for bound in predicate.bounds {
+                if self.surely_lacks(target, bound, environment, depth, false)? { return Ok(true); }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether no implementation gives this type the program's trait of a bound. With
+    /// `open` the numbers that are still open are tried where a bound asks about them.
+    fn surely_lacks(&mut self, argument: Variable, bound: a::TypeId, environment: &BTreeMap<String, Variable>, depth: usize,
+        open: bool) -> Result<bool> {
+        let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(false); };
+        let Some(declaration) = path.declaration else { return self.signature_differs(argument, &path, environment); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
+        if super::super::library_file(self.source, self.source.traits[owner].span.file) || self.implementations.accepts_callables(owner)
+            || !matches!(self.shape(argument), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _)
+                | Shape::Atom(_) | Shape::Box(_) | Shape::Ref(_, _) | Shape::Tuple(_))) { return Ok(false); }
+        for index in self.declared_bounds.clone() {
+            let target = self.trait_headers[index].receiver;
+            if self.may_equal_arguments(&[target], &[argument]) { return Ok(false); }
+        }
+        let Some((_, arguments, _)) = self.trait_application(argument, &path, environment)? else { return Ok(false); };
+        let mut asked = format!("{owner} {open} ");
+        for part in [argument].iter().chain(arguments.iter()) {
+            if self.uncounted(*part) { return Ok(false); }
+            self.write_key(*part, &mut asked);
+        }
+        // Bounds that branch ask the same again and again. One that is asked within
+        // its own answer excludes nothing.
+        if let Some(known) = self.lacking.get(&asked) { return Ok(*known); }
+        self.lacking.insert(asked.clone(), false);
+        let lacks = self.none_applies(owner, argument, &arguments, depth, open)?;
+        self.lacking.insert(asked, lacks);
+        Ok(lacks)
+    }
+
+    fn none_applies(&mut self, owner: usize, argument: Variable, arguments: &[Variable], depth: usize, open: bool) -> Result<bool> {
+        let head = self.shape_head(argument);
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
+        for candidate in self.implementations.trait_candidates_by_head(owner, head) {
+            match self.implementation_application_environment(candidate, argument, Some(arguments))? {
+                projection_equations::Match::No => {}
+                projection_equations::Match::Deferred => return Ok(false),
+                projection_equations::Match::Yes(inputs) => {
+                    let excluded = if open { self.never_fits_within(candidate, &inputs, depth + 1usize)? }
+                        else { self.surely_excluded(candidate, &inputs, depth + 1usize)? };
+                    if !excluded { return Ok(false); }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether a function has other parameters or another result than a bound such as
+    /// `Fn(T) -> T` asks for.
+    fn signature_differs(&mut self, argument: Variable, path: &a::Path, environment: &BTreeMap<String, Variable>) -> Result<bool> {
+        if !matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce") || path.args.len() != 2usize { return Ok(false); }
+        let a::Type::Tuple(written) = self.source.types[path.args[0]].kind.clone() else { return Ok(false); };
+        let mut parts = match self.shape(argument) {
+            Some(Shape::FunctionItem(function, parts)) => {
+                let first = parts.len() - 1usize - self.source.functions[function].params.len();
+                parts[first..].to_vec()
+            }
+            Some(Shape::Function(parameters, result, _)) => { let mut parts = parameters; parts.push(result); parts }
+            Some(Shape::Closure(expression, _)) => match self.definition.closures.get(&expression) {
+                Some(closure) => { let mut parts = closure.arguments.clone(); parts.push(closure.result); parts }
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        let Some(result) = parts.pop() else { return Ok(false); };
+        if parts.len() != written.len() { return Ok(true); }
+        for index in 0..parts.len() {
+            let wanted = self.source_type(written[index], environment)?;
+            if self.differs(parts[index], wanted) { return Ok(true); }
+        }
+        let wanted = self.source_type(path.args[1], environment)?;
+        Ok(self.differs(result, wanted))
+    }
+
+    /// Append a type so that equal texts are equal types.
+    fn write_key(&self, value: Variable, text: &mut String) {
+        let root = self.definition.root(value);
+        let Some(shape) = self.shape(root) else { text.push_str(&format!("?{root} ")); return; };
+        let name = match &shape {
+            Shape::Atom(name) => name.clone(),
+            Shape::Constant(length) => format!("={length}"),
+            Shape::Vec(_) => "Vec".to_string(),
+            Shape::Box(_) => "Box".to_string(),
+            Shape::Slice(_) => "Slice".to_string(),
+            Shape::Array(_, _) => "Array".to_string(),
+            Shape::Ref(mutable, _) => if *mutable { "&mut".to_string() } else { "&".to_string() },
+            Shape::Tuple(parts) => format!("({}", parts.len()),
+            Shape::Nominal(declaration, _) => format!("#{declaration}"),
+            // Any other type is itself only.
+            _ => { text.push_str(&format!("!{root} ")); return; }
+        };
+        text.push_str(&name);
+        text.push(' ');
+        for part in shape.children() { self.write_key(part, text); }
+    }
+
+    /// The arguments that a header gets from a receiver whose numbers it types: of
+    /// two types for one parameter the known one.
+    fn partial_environment(&mut self, index: usize, receiver: Variable) -> Result<BTreeMap<String, Variable>> {
+        let implementation = self.source.impls[index].clone();
+        let mut environment = BTreeMap::new();
+        for parameter in &implementation.generics {
+            if !parameter.lifetime { environment.insert(parameter.name.clone(), self.unknown()); }
+        }
+        let target = self.source_type(implementation.target, &environment)?;
+        let mut given = BTreeMap::<Variable, Variable>::new();
+        let mut pending = vec![(target, receiver)];
+        while let Some((pattern, actual)) = pending.pop() {
+            let pattern = self.definition.root(pattern);
+            let actual = self.definition.root(actual);
+            if environment.values().any(|value| *value == pattern) {
+                let known = match given.get(&pattern) {
+                    Some(before) => self.shape(*before).is_some(),
+                    None => false,
+                };
+                if !known { given.insert(pattern, actual); }
+                continue;
+            }
+            let (Some(first), Some(second)) = (self.shape(pattern), self.shape(actual)) else { continue; };
+            let first = first.children();
+            let second = second.children();
+            if first.len() != second.len() { continue; }
+            for part in 0..first.len() { pending.push((first[part], second[part])); }
+        }
+        let mut told = BTreeMap::new();
+        for (name, value) in environment { told.insert(name, match given.get(&value) { Some(actual) => *actual, None => value }); }
+        Ok(told)
+    }
+
+    /// The equations of a candidate give this open part its type.
+    pub(super) fn note_literal_source(&mut self, part: Variable) {
+        let Some((call, implementation)) = self.cause else { return; };
+        if !self.definition.nodes[part].integer && !self.definition.nodes[part].float { return; }
+        let mut sources = match self.definition.literal_sources.get(&call) { Some(sources) => sources.clone(), None => BTreeSet::new() };
+        if sources.insert(implementation) { self.definition.literal_sources.insert(call, sources); }
+    }
+
+    /// Only the defaults are left to type a number now. Rust has chosen each method
+    /// while the numbers in its receiver were open, so a copy keeps them open.
+    /// Returns the calls whose receiver has another open part.
+    pub(super) fn keep_open_receivers(&mut self) -> Result<Vec<Waiting>> {
+        let mut waiting = Vec::new();
+        let mut copies = BTreeMap::<Variable, Variable>::new();
+        for index in 0..self.method_receivers.len() {
+            let (expression, receiver) = self.method_receivers[index];
+            let others = self.open_parts(receiver).1;
+            let fixed = self.fixed_literal(receiver);
+            if others == 0usize { self.rule_out(expression, receiver)?; }
+            match self.open_copy(receiver, &mut copies) {
+                Some(copy) => { self.definition.open_receivers.insert(expression, (copy, fixed)); }
+                None => if fixed { self.definition.open_receivers.insert(expression, (receiver, true)); },
+            }
+            if others != 0usize {
+                let known = match self.definition.open_receivers.get(&expression) { Some(open) => open.0, None => receiver };
+                let mut holes = BTreeMap::new();
+                let known = self.with_holes(known, &mut holes);
+                waiting.push(Waiting { expression, receiver, others, known, holes });
+            }
+        }
+        if self.definition.open_literals.is_empty() { return Ok(waiting); }
+        for (expression, variable) in &self.definition.expressions {
+            let written = match &self.source.exprs[*expression].kind {
+                a::Expr::Int(text) => integer_suffix(text).is_none(),
+                a::Expr::Float(text) => !text.ends_with("f32") && !text.ends_with("f64"),
+                _ => false,
+            };
+            if !written { continue; }
+            let Some(copy) = copies.get(&self.definition.root(*variable)) else { continue; };
+            if let Some(literal) = self.definition.open_literals.get_mut(copy) {
+                if literal.written.is_none() { literal.written = Some(*expression); }
+            }
+        }
+        Ok(waiting)
+    }
+
+    /// Note the program's implementations with this method that no types of the numbers
+    /// in the receiver let apply, however many numbers there are.
+    fn rule_out(&mut self, expression: a::ExprId, receiver: Variable) -> Result<()> {
+        if self.open_numbers(receiver).is_empty() { return Ok(()); }
+        let a::Expr::Method { name, .. } = &self.source.exprs[expression].kind else { return Ok(()); };
+        let mut found = BTreeSet::new();
+        let mut candidates = Vec::new();
+        for index in primitive::candidates(self.source, self.implementations, None, name) {
+            if !self.source.impls[index].module.starts_with("$std") { candidates.push(index); }
+        }
+        if candidates.is_empty() { return Ok(()); }
+        let mut owner = receiver;
+        let mut form = 0usize;
+        loop {
+            let shared = self.shaped(Shape::Ref(false, owner));
+            let lent = self.shaped(Shape::Ref(true, owner));
+            for (position, ty) in [owner, shared, lent].into_iter().enumerate() {
+                // A method of this form takes itself by value, or by this very reference.
+                let mut owners = vec![ty];
+                if let Some(Shape::Ref(_, inner)) = self.shape(ty) { owners.push(inner); }
+                for index in &candidates {
+                    let mut excluded = false;
+                    let mut fits = false;
+                    for owner in &owners {
+                        if matches!(self.implementation_environment(*index, *owner)?, projection_equations::Match::No) { continue; }
+                        let partial = self.partial_environment(*index, *owner)?;
+                        if self.never_fits(*index, &partial)? { excluded = true; } else { fits = true; break; }
+                    }
+                    if excluded && !fits { found.insert((*index, form + position)); }
+                }
+            }
+            let Some(Shape::Ref(_, inner)) = self.shape(owner) else { break; };
+            owner = inner;
+            form += 3usize;
+        }
+        if !found.is_empty() { self.definition.ruled_out.insert(expression, found); }
+        Ok(())
+    }
+
+    /// Only the defaults settled these parts, as the item of `vec![1].into_iter()`:
+    /// the type depends on a number that does not show in it.
+    pub(super) fn note_defaulted_receivers(&mut self, waiting: &[Waiting]) {
+        for call in waiting {
+            if self.open_parts(call.receiver).1 >= call.others { continue; }
+            let (receiver, fixed) = match self.definition.open_receivers.get(&call.expression) { Some(open) => *open, None => (call.receiver, false) };
+            if !fixed {
+                if let Some(copy) = self.reopened(call.known, &call.holes, false) {
+                    self.definition.derived_receivers.insert(call.expression);
+                    self.definition.open_receivers.insert(call.expression, (copy, false));
+                    continue;
+                }
+            }
+            self.definition.open_receivers.insert(call.expression, (receiver, true));
+        }
+    }
+
+    /// A copy of a type before the numbers get their default, with a hole for each part
+    /// that has no type yet and is no number.
+    fn with_holes(&mut self, value: Variable, holes: &mut BTreeMap<Variable, Variable>) -> Variable {
+        let root = self.definition.root(value);
+        if self.definition.open_literals.contains_key(&root) { return root; }
+        if self.shape(root).is_some() && self.open_parts(root) == (0usize, 0usize) { return root; }
+        match self.shape(root) {
+            None | Some(Shape::Closure(..) | Shape::Opaque(..) | Shape::Projection(..) | Shape::Projected(..)) => {}
+            Some(shape) => {
+                let mut parts = shape.children();
+                for index in 0..parts.len() { parts[index] = self.with_holes(parts[index], holes); }
+                if let Some(shape) = shape.rebuilt(parts) { return self.shaped(shape); }
+            }
+        }
+        let hole = self.unknown();
+        holes.insert(hole, root);
+        hole
+    }
+
+    /// The type with its holes filled, and each number of a default type in one open:
+    /// it may follow from a number of the receiver. None if a closure or another part
+    /// whose types follow from it is in a hole.
+    fn reopened(&mut self, value: Variable, holes: &BTreeMap<Variable, Variable>, late: bool) -> Option<Variable> {
+        let root = self.definition.root(value);
+        if self.definition.open_literals.contains_key(&root) { return Some(root); }
+        if let Some(part) = holes.get(&root) { return self.reopened(*part, holes, true); }
+        let shape = self.shape(root)?;
+        match &shape {
+            _ if !late && matches!(shape, Shape::Closure(..) | Shape::Opaque(..) | Shape::Projection(..) | Shape::Projected(..)) => return Some(root),
+            Shape::Closure(..) | Shape::Opaque(..) | Shape::Projection(..) | Shape::Projected(..) => return None,
+            Shape::Atom(name) => {
+                if !late || name != "i32" && name != "f64" { return Some(root); }
+                let float = name == "f64";
+                let copy = self.unknown();
+                self.definition.open_literals.insert(copy, OpenLiteral { float, written: None });
+                return Some(copy);
+            }
+            _ => {}
+        }
+        let mut parts = shape.children();
+        for index in 0..parts.len() { parts[index] = self.reopened(parts[index], holes, late)?; }
+        let shape = shape.rebuilt(parts)?;
+        Some(self.shaped(shape))
+    }
+
+    /// Whether a closure or an opaque type in this one holds an open number.
+    fn fixed_literal(&self, value: Variable) -> bool {
+        let mut pending = vec![value];
+        let mut seen = BTreeSet::<Variable>::new();
+        while let Some(variable) = pending.pop() {
+            let root = self.definition.root(variable);
+            if !seen.insert(root) { continue; }
+            let Some(shape) = self.shape(root) else { continue; };
+            if matches!(shape, Shape::Closure(..) | Shape::Opaque(..)) {
+                if self.open_parts(root).0 != 0usize { return true; }
+            } else { pending.extend_from_slice(&shape.children()); }
+        }
+        false
+    }
+
+    /// A copy of a type that holds an open number. A part without one is shared, so
+    /// what is still found out about it counts. A closure or an opaque type is such a
+    /// part in any case: its body belongs to the types that it has.
+    fn open_copy(&mut self, value: Variable, copies: &mut BTreeMap<Variable, Variable>) -> Option<Variable> {
+        let root = self.definition.root(value);
+        if let Some(copy) = copies.get(&root) { return Some(*copy); }
+        let copy = match self.shape(root) {
+            None => {
+                let node = &self.definition.nodes[root];
+                let float = node.float;
+                if !node.integer && !float { return None; }
+                let copy = self.unknown();
+                self.definition.open_literals.insert(copy, OpenLiteral { float, written: None });
+                copy
+            }
+            Some(shape) => {
+                let mut parts = shape.children();
+                let mut open = false;
+                for index in 0..parts.len() {
+                    if let Some(part) = self.open_copy(parts[index], copies) { parts[index] = part; open = true; }
+                }
+                if !open { return None; }
+                let shape = shape.rebuilt(parts)?;
+                self.shaped(shape)
+            }
+        };
+        copies.insert(root, copy);
+        Some(copy)
     }
 }

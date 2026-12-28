@@ -1,0 +1,36 @@
+// expect: value 22222222
+// witness: {}
+// No type of the number has the first method, so it is ruled out before it types anything:
+// a bound behind another bound, a type that the header gives, bounds that ask for two types,
+// four numbers, and numbers that only show in the item or the result of an earlier call.
+trait Never {}
+impl Never for bool {}
+trait Number {}
+impl<T: Never> Number for T {}
+trait Left {}
+impl Left for Option<u16> {}
+trait Right {}
+impl Right for u8 {}
+trait First { fn go(self) -> usize; }
+impl<T: Number> First for T { fn go(self) -> usize { 1 } }
+trait Second { fn go(&self) -> usize; }
+impl<T> Second for T { fn go(&self) -> usize { 2 } }
+trait Same { fn same(self) -> usize; }
+impl<T: Never> Same for (T, T) { fn same(self) -> usize { 1 } }
+impl<T: Number> Same for (T, T, T, T) { fn same(self) -> usize { 1 } }
+trait Other { fn same(&self) -> usize; }
+impl<T> Other for T { fn same(&self) -> usize { 2 } }
+trait Both { fn both(self) -> usize; }
+impl<T: Right> Both for T where Option<T>: Left { fn both(self) -> usize { 1 } }
+trait Either { fn both(&self) -> usize; }
+impl<T> Either for T { fn both(&self) -> usize { 2 } }
+trait Floats { fn total(self) -> usize; }
+impl<I: Iterator<Item = f64>> Floats for I { fn total(self) -> usize { 1 } }
+trait Whole { fn total(self) -> usize; }
+impl<I: Iterator<Item = i32>> Whole for I { fn total(self) -> usize { 2 } }
+pub fn probe() -> usize {
+    let n: usize = 3;
+    4.go() + 10 * (n, 0).same() + 100 * (1, 2, 3, 4).same() + 1000 * 4.both()
+        + 10000 * 4.max(5).go() + 100000 * (0..4).len().go()
+        + 1000000 * (1..4).filter(|x| *x > 1).total() + 10000000 * ((1, 2), (3, 4)).same()
+}

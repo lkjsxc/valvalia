@@ -134,7 +134,10 @@ impl Infer<'_, '_, '_> {
                     Obligation::Index { source, result, .. } if self.holds_elements(*source) => *result,
                     _ => continue,
                 };
-                if self.solve_obligation(id, step)? { self.obligations[id] = None; self.finish_operation(result); }
+                let cause = std::mem::replace(&mut self.cause, self.causes[id]);
+                let done = self.solve_obligation(id, step)?;
+                self.cause = cause;
+                if done { self.obligations[id] = None; self.finish_operation(result); }
             }
         }
         Ok(self.early(left))

@@ -141,7 +141,8 @@ impl Infer<'_, '_, '_> {
                     projection_equations::Match::No => continue,
                     projection_equations::Match::Deferred => {}
                     projection_equations::Match::Yes(environment) => {
-                        if self.arguments_excluded(candidate, &environment)? { continue; }
+                        if self.arguments_excluded(candidate, &environment)?
+                            || !self.source.impls[candidate].module.starts_with("$std") && self.never_fits(candidate, &environment)? { continue; }
                     }
                 }
                 let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };

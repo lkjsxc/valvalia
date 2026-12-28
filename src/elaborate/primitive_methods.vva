@@ -338,7 +338,7 @@ impl Builder<'_, '_> {
                         continue;
                     }
                     if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
-                        let missing = self.compiler.open_library_problem(index, &application, &problem, name, span);
+                        let missing = self.open_library_problem(expression, index, &application, &problem, name, span);
                         // Equations from this application cannot authorize a different tier.
                         if let Some(inferred) = self.inferred.method_applications.get(&expression) {
                             if inferred.implementation == index && inferred.method == candidate { return Err(missing.unwrap_or(problem)); }

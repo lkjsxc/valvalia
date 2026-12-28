@@ -58,21 +58,22 @@ impl Compiler<'_> {
     /// Whether Rust may give the traits that this implementation of the program lacks
     /// here. The library declares less than Rust: that it has no `Shl<u8>` for i32 says
     /// nothing about the implementation. One bound that fails in Rust too rules it out.
-    pub(super) fn open_library_bounds(&mut self, index: usize, substitutions: &BTreeMap<String, usize>) -> bool {
-        self.open_bounds(index, substitutions, 0usize)
+    pub(super) fn open_library_bounds(&mut self, index: usize, substitutions: &BTreeMap<String, usize>, late: bool) -> bool {
+        self.open_bounds(index, substitutions, late, 0usize)
     }
 
     /// The error of a call whose method has only such a bound against it. It stands at
     /// the call: the implementation may be right, and another method can be named.
-    pub(super) fn open_library_problem(&mut self, index: usize, substitutions: &BTreeMap<String, usize>,
+    /// `late` says that the receiver got its type only after the call: see `Types::late_receivers`.
+    pub(super) fn open_library_problem(&mut self, index: usize, substitutions: &BTreeMap<String, usize>, late: bool,
         problem: &a::Diagnostic, name: &str, span: a::Span) -> Option<a::Diagnostic> {
-        if !self.open_library_bounds(index, substitutions) { return None; }
+        if !self.open_library_bounds(index, substitutions, late) { return None; }
         Some(err(span, "E_TRAIT", &format!(
             "cannot call {name}: {} in this library, though it may in Rust; help: to call another method {name}, name its trait, as in Trait::{name}(..)",
             problem.message)))
     }
 
-    fn open_bounds(&mut self, index: usize, substitutions: &BTreeMap<String, usize>, depth: usize) -> bool {
+    fn open_bounds(&mut self, index: usize, substitutions: &BTreeMap<String, usize>, late: bool, depth: usize) -> bool {
         let implementation = self.source.impls[index].clone();
         if depth > 8usize || implementation.module.starts_with("$std") { return false; }
         let mut environment = substitutions.clone();
@@ -98,14 +99,14 @@ impl Compiler<'_> {
         let mut open = false;
         for (ty, bound) in asked {
             if self.check_type_bound(ty, bound, &environment, implementation.span).is_ok() { continue; }
-            if !self.library_gap(ty, bound, &environment, depth) { return false; }
+            if !self.library_gap(ty, bound, &environment, late, depth) { return false; }
             open = true;
         }
         open
     }
 
     /// Whether Rust may give this type the trait of a bound that fails here.
-    fn library_gap(&mut self, ty: usize, bound: a::TypeId, environment: &BTreeMap<String, usize>, depth: usize) -> bool {
+    fn library_gap(&mut self, ty: usize, bound: a::TypeId, environment: &BTreeMap<String, usize>, late: bool, depth: usize) -> bool {
         let node = self.source.types[bound].clone();
         let a::Type::Path(path) = node.kind else { return false; };
         let Some(declaration) = path.declaration else { return false; };
@@ -121,7 +122,7 @@ impl Compiler<'_> {
             let target = self.source.impls[candidate].target;
             if !self.infer_type_bindings(target, ty, &mut substitutions).unwrap_or(false) { continue; }
             substitutions.insert("Self".to_string(), ty);
-            if self.open_bounds(candidate, &substitutions, depth + 1usize) { return true; }
+            if self.open_bounds(candidate, &substitutions, late, depth + 1usize) { return true; }
         }
         if !library { return false; }
         // A type parameter has its bounds and what Rust gives every type. Of that, only
@@ -130,15 +131,28 @@ impl Compiler<'_> {
             return matches!(name.as_str(), "$std::convert::Into" | "$std::convert::TryFrom" | "$std::convert::TryInto");
         }
         let arguments = identity.arguments();
+        let operator = name.starts_with("$std::ops::");
+        // The library declares every operator and every From that Rust has between numbers. A type
+        // that was open at the call proves nothing: Rust may have read another one from the bound.
+        if (operator || name == "$std::convert::From") && !late && self.number(ty) && arguments.iter().all(|argument: &usize| self.number(*argument)) { return false; }
         if arguments.is_empty() { return self.undeclared(ty, &name, &identity); }
         if complete_trait(&name) { return false; }
         // Rust's library has no implementation that names a type of the program, except
         // TryFrom and TryInto, which hold for every type. Outside of std::ops a trait
         // can reach a reference through its referent, as AsRef does.
         if matches!(name.as_str(), "$std::convert::TryFrom" | "$std::convert::TryInto") { return true; }
-        let operator = name.starts_with("$std::ops::");
         if (operator || !matches!(self.types[ty].kind, super::ir::TypeKind::Ref { .. })) && self.program_type(ty) { return false; }
         !arguments.iter().any(|argument: &usize| self.program_type(*argument))
+    }
+
+    /// A number, bool or char, or a reference to one.
+    fn number(&self, ty: usize) -> bool {
+        match self.types[ty].kind {
+            super::ir::TypeKind::Ref { inner, .. } => self.number(inner),
+            super::ir::TypeKind::Bool | super::ir::TypeKind::Char | super::ir::TypeKind::Int { .. }
+            | super::ir::TypeKind::F32 | super::ir::TypeKind::F64 => true,
+            _ => false,
+        }
     }
 
     /// Whether this is a type of the program, an object of its trait, or a reference to one.

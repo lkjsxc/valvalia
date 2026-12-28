@@ -1,0 +1,29 @@
+// expect: value 22222
+// witness: {}
+// Nothing is guessed here: a written type, no number type that fits, a bound that no
+// fitting type meets, and more numbers than are tried where none can fit.
+struct W<T> { v: T }
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<T: Number> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+trait Never {}
+impl Never for bool {}
+trait Flag { fn flag(self) -> usize; }
+impl<T: Never> Flag for &W<T> { fn flag(self) -> usize { 1 } }
+impl<T> Flag for &&W<T> { fn flag(self) -> usize { 2 } }
+trait Signed {}
+impl<T: Small + std::ops::Neg> Signed for T {}
+trait First { fn go(self) -> usize; }
+impl<T: Signed> First for W<T> { fn go(self) -> usize { 1 } }
+impl<T: Signed, U, V, X> First for (T, U, V, X) { fn go(self) -> usize { 1 } }
+trait Second { fn go(&self) -> usize; }
+impl<T> Second for T { fn go(&self) -> usize { 2 } }
+pub fn probe() -> usize {
+    let typed: i32 = 4;
+    (&W { v: 4i32 }).pick() + 10 * (&W { v: typed }).pick() + 100 * (&W { v: 4 }).flag()
+        + 1000 * W { v: 4 }.go() + 10000 * (1, 2, 3, 4).go()
+}

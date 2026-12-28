@@ -1,0 +1,20 @@
+// expect: value 2111
+// witness: {}
+// An implementation for `&u8` has an earlier receiver form than `&mut self` of an i32, so it
+// types the number: the first that fits decides, not the only one written for a number itself.
+trait Small {}
+impl Small for u16 {}
+trait First { fn go(self) -> usize; }
+impl First for &u8 { fn go(self) -> usize { 1 } }
+impl First for &f32 { fn go(self) -> usize { 1 } }
+trait Second { fn go(&mut self) -> usize; }
+impl Second for i32 { fn go(&mut self) -> usize { 2 } }
+trait Lent { fn lend(&mut self) -> usize; }
+impl Lent for u8 { fn lend(&mut self) -> usize { 1 } }
+trait Shared { fn lend(self) -> usize; }
+impl<T: Small> Shared for &T { fn lend(self) -> usize { 2 } }
+pub fn probe() -> usize {
+    let mut r = 4;
+    let mut s = 5;
+    r.go() + 10 * 4.go() + 100 * 4.5.go() + 1000 * s.lend()
+}

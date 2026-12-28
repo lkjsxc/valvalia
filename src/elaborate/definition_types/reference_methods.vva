@@ -616,6 +616,7 @@ impl Infer<'_, '_, '_> {
     fn implementation_header(&mut self, chosen: (usize, usize, a::ExprId), types: &[a::TypeId], arguments: &[Variable],
         result: Variable, mut environment: BTreeMap<String, Variable>, span: a::Span) -> Result<bool> {
         let (candidate, method, expression) = chosen;
+        let cause = std::mem::replace(&mut self.cause, Some((expression, candidate)));
         let implementation = self.source.impls[candidate].clone();
         self.parameter_equations(&implementation.generics, &mut environment, false)?;
         self.predicate_equations(&implementation.predicates, &mut environment, false)?;
@@ -624,9 +625,12 @@ impl Infer<'_, '_, '_> {
             self.trait_equations(owner, "Self", bound, &mut environment, false)?;
         }
         if matches!(self.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
-            return self.primitive_default_header((candidate, method, expression), types, arguments, result, environment, span);
+            let complete = self.primitive_default_header((candidate, method, expression), types, arguments, result, environment, span)?;
+            self.cause = cause;
+            return Ok(complete);
         }
         self.method_application_header((candidate, method, expression), types, arguments, result, environment, span)?;
+        self.cause = cause;
         Ok(true)
     }
 

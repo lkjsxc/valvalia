@@ -59,7 +59,24 @@ impl Infer<'_, '_, '_> {
             }
             found = Some((declaration, owner));
         }
+        if found.is_some() && self.taken_by_reference(number, name, scope, span)? { return Ok(None); }
         Ok(found)
+    }
+
+    /// Whether an implementation for a reference to a number has this method, as in
+    /// `impl Pick for &u8`. Its receiver form can come before that of a method for the
+    /// number itself, so the number is then typed by `settle_literal_method`.
+    fn taken_by_reference(&mut self, number: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<bool> {
+        for mutable in [false, true] {
+            let borrowed = self.shaped(Shape::Ref(mutable, number));
+            for candidate in primitive::candidates(self.source, self.implementations, None, name) {
+                if self.source.impls[candidate].module.starts_with("$std") || !self.visible_trait(candidate, scope, span)
+                    || !matches!(&self.source.types[self.source.impls[candidate].target].kind, a::Type::Ref { .. })
+                    || matches!(self.implementation_environment(candidate, borrowed)?, projection_equations::Match::No) { continue; }
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn primitive_method_header(
@@ -209,6 +226,7 @@ impl Infer<'_, '_, '_> {
                 return Ok(Some(self.shared_method_header(expression, owner, declaration, name, types, arguments, result, span)?));
             }
             let implementation = self.source.impls[candidate].clone();
+            let cause = std::mem::replace(&mut self.cause, Some((expression, candidate)));
             self.parameter_equations(&implementation.generics, &mut environment, false)?;
             self.predicate_equations(&implementation.predicates, &mut environment, false)?;
             if let Some(bound) = implementation.trait_ty {
@@ -216,11 +234,14 @@ impl Infer<'_, '_, '_> {
                 self.trait_equations(owner, "Self", bound, &mut environment, false)?;
             }
             if matches!(self.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
-                return Ok(Some(self.primitive_default_header((candidate, method, expression),
-                    types, arguments, result, environment, span)?));
+                let complete = self.primitive_default_header((candidate, method, expression),
+                    types, arguments, result, environment, span)?;
+                self.cause = cause;
+                return Ok(Some(complete));
             }
             self.method_application_header((candidate, method, expression),
                 types, arguments, result, environment, span)?;
+            self.cause = cause;
             return Ok(Some(true));
         }
         if owned_dyn || super::super::methods::direct(Shape::Atom(primitive_name).primitive(), name).is_some() {

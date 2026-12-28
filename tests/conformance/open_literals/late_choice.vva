@@ -1,0 +1,17 @@
+// expect: value 2
+// Rust takes the first `pick`, which makes x a u16, and refuses the u8 below (E0308). Here the
+// method is chosen by the type that x has in the end.
+struct W<T> { v: T }
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<T: Number> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+pub fn probe() -> usize {
+    let x = 4;
+    let picked = (&W { v: x }).pick();
+    let y: u8 = x;
+    picked + (y as usize - 4)
+}
