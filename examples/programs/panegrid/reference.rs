@@ -119,21 +119,43 @@ impl Pane {
     }
 }
 fn replay(log:&[Vec<usize>]){
+    let (mut w,mut h)=(1,1);
+    let mut clip=(80,24,1,1);
     let mut panes:Vec<Pane>=vec![];
     for a in log {
         match a[0] {
-            10=>panes.clear(),
+            10=>{panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);}
+            18=>clip=(a[1],a[2],a[3],a[4]),
+            19=>{
+                let grid=compose(&panes,w,h,clip);
+                print!("G");
+                for cell in grid { print!(" {cell}"); }
+                println!();
+            }
             11=>panes.push(Pane{id:a[1],left:a[2],top:a[3],visible:true,width:a[4],rows:vec![vec![0;a[4]];a[5]],limit:a[6],..Default::default()}),
-            12..=15=>{
+            12..=17=>{
                 let p=panes.iter_mut().find(|p|p.id==a[1]).unwrap();
                 match a[0] {
                     12=>p.position(a[2],a[3]),
                     13=>p.write(a),
                     14=>p.scroll(a[2],a[3],a[4]),
+                    16=>p.visible=a[2]!=0,
+                    17=>{p.left=a[2];p.top=a[3];}
                     _=>p.dump()
                 }
             }
             _=>()
         }
     }
+}
+fn compose(panes:&[Pane],w:usize,h:usize,(left,top,cw,ch):(usize,usize,usize,usize))->Vec<u64>{
+    (0..w*h).map(|i|{
+        let x=i%w+80; let y=i/w+24;
+        if !(left..left+cw).contains(&x)||!(top..top+ch).contains(&y){return 0}
+        panes.iter().rev().find_map(|p|{
+            if !p.visible{return None}
+            let row=p.rows.get(y.checked_sub(p.top)?)?;
+            Some(*row.get(x.checked_sub(p.left)?)?+((p.id as u64)<<56))
+        }).unwrap_or(0)
+    }).collect()
 }

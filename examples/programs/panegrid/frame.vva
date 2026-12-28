@@ -1,0 +1,49 @@
+use crate::geometry::{self, Rect};
+use crate::pane::Pane;
+
+pub struct Frame {
+    pub width: usize,
+    pub height: usize,
+    pub cells: Vec<u64>,
+}
+
+pub fn blank(width: usize, height: usize) -> Frame {
+    Frame { width, height, cells: vec![0u64; width * height] }
+}
+
+pub fn bounds(p: &Pane) -> Rect {
+    geometry::rect(p.left, p.top, p.screen.width, p.screen.rows.len())
+}
+
+pub fn layer(f: &mut Frame, p: &Pane, clip: Rect) {
+    if !p.visible {
+        return;
+    }
+    let area = geometry::intersect(bounds(p), clip);
+    let owner = (p.id as u64) << 56;
+    for y in area.y..area.end_y {
+        let src = &p.screen.rows[y - p.top].cells;
+        let base = (y - 24) * f.width;
+        for x in area.x..area.end_x {
+            f.cells[base + (x - 80)] = owner | src[x - p.left];
+        }
+    }
+}
+
+pub fn compose(f: &mut Frame, panes: &[Pane], clip: Rect) {
+    let visible = geometry::intersect(clip, geometry::viewport(f.width, f.height));
+    for i in 0..f.cells.len() {
+        f.cells[i] = 0;
+    }
+    for p in panes {
+        layer(f, p, visible);
+    }
+}
+
+pub fn dump(f: &Frame, out: &mut String) {
+    out.push_str("G");
+    for cell in &f.cells {
+        out.push_str(&format!(" {}", *cell));
+    }
+    out.push('\n');
+}
