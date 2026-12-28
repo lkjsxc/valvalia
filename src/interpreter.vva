@@ -667,6 +667,7 @@ struct Frame {
     locals: Vec<Location>,
     return_to: ReturnTo,
     spec_arguments: Vec<Option<u64>>,
+    spec_fields: Vec<spec_value::FieldWord>,
     /// Stack cells charged when this frame was entered.
     charge: usize,
     /// Work index of the suspended caller, or `usize::MAX` for the entry.
@@ -2231,8 +2232,9 @@ impl<H: Host> Interpreter<'_, H> {
         }
         self.host.enter_instance(function);
         let spec_arguments = self.spec_arguments(function, &args)?;
+        let spec_fields = self.spec_fields(function, &args)?;
         let requires = self.program.functions[function].requires.clone();
-        self.specifications(function, &requires, &spec_arguments, None, false)?;
+        self.specifications(function, &requires, &spec_arguments, None, &spec_fields, false)?;
         if self.flow[function].is_none() {
             self.flow[function] = Some(self.prepare_flow(function)?);
         }
@@ -2253,6 +2255,7 @@ impl<H: Host> Interpreter<'_, H> {
             locals,
             return_to,
             spec_arguments,
+            spec_fields,
             charge,
             caller,
         }))?;
@@ -2329,7 +2332,9 @@ impl<H: Host> Interpreter<'_, H> {
         }
         let ensures = self.program.functions[frame.function].ensures.clone();
         let result = if ensures.is_empty() { None } else { self.spec_snapshot(ty, &value, false)? };
-        self.specifications(frame.function, &ensures, &frame.spec_arguments, result, true)?;
+        let fields = if ensures.is_empty() { Vec::new() }
+            else { self.spec_result_fields(frame.function, &frame.spec_fields, ty, &value)? };
+        self.specifications(frame.function, &ensures, &frame.spec_arguments, result, &fields, true)?;
         // Check escaping addresses before reporting leaked locals: this names the
         // actual dangling reference rather than trusting a static return contract.
         let mut pending = vec![value.clone()];

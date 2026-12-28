@@ -262,6 +262,14 @@ fn spec_clause(words: &[String], file: usize, line: usize) -> Result<SpecClause>
                 return Err(error(line, "invalid specification usize literal"));
             }
             SpecOp::Usize(value.parse::<u64>().map_err(|_| error(line, "invalid specification usize literal"))?)
+        } else if let Some(value) = value.as_str().strip_prefix("param_field:") {
+            let (parameter, path) = value.split_once(':').ok_or_else(|| error(line, "invalid specification field parameter"))?;
+            SpecOp::ParamField {
+                parameter: parameter.parse::<usize>().map_err(|_| error(line, "invalid specification field parameter"))?,
+                path: spec_field_path(path, line)?,
+            }
+        } else if let Some(value) = value.as_str().strip_prefix("result_field:") {
+            SpecOp::ResultField(spec_field_path(value, line)?)
         } else if let Some(value) = value.as_str().strip_prefix("param_owned_len:") {
             SpecOp::ParamOwnedLen(value.parse::<usize>().map_err(|_| error(line, "invalid specification owned-length parameter"))?)
         } else if let Some(value) = value.as_str().strip_prefix("param_len:") {
@@ -1480,6 +1488,28 @@ fn write_spec_clauses(text: &mut String, name: &str, clauses: &[SpecClause]) {
     }
 }
 
+// Field ordinals in canonical decimal, joined by dots: `0.2`.
+fn spec_field_path(text: &str, line: usize) -> Result<Vec<usize>> {
+    let mut path = Vec::new();
+    for part in text.split('.') {
+        if part.is_empty() || !part.as_bytes().iter().all(|byte| byte.is_ascii_digit())
+            || (part.len() > 1usize && part.as_bytes()[0] == b'0') {
+            return Err(error(line, "invalid specification field path"));
+        }
+        path.push(part.parse::<usize>().map_err(|_| error(line, "invalid specification field path"))?);
+    }
+    Ok(path)
+}
+
+pub(crate) fn spec_field_text(path: &[usize]) -> String {
+    let mut text = String::new();
+    for (at, ordinal) in path.iter().enumerate() {
+        if at != 0usize { text.push('.'); }
+        text.push_str(&ordinal.to_string());
+    }
+    text
+}
+
 pub(crate) fn write_spec_nodes(text: &mut String, nodes: &[SpecOp]) {
     for node in nodes {
         match node {
@@ -1489,6 +1519,8 @@ pub(crate) fn write_spec_nodes(text: &mut String, nodes: &[SpecOp]) {
             SpecOp::ParamLen(index) => text.push_str(&format!(" param_len:{index}")),
             SpecOp::ParamOwnedLen(index) => text.push_str(&format!(" param_owned_len:{index}")),
             SpecOp::ResultOwnedLen => text.push_str(" result_owned_len"),
+            SpecOp::ParamField { parameter, path } => text.push_str(&format!(" param_field:{parameter}:{}", spec_field_text(path))),
+            SpecOp::ResultField(path) => text.push_str(&format!(" result_field:{}", spec_field_text(path))),
             SpecOp::ResultLen => text.push_str(" result_len"),
             SpecOp::Param(index) => text.push_str(&format!(" param:{index}")),
             SpecOp::Result => text.push_str(" result"),

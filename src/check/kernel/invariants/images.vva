@@ -83,6 +83,8 @@ impl Reader<'_> {
                 let (_, mut at) = self.part(ty, at, path)?;
                 Some(self.word(&mut at) as i128)
             }
+            // No static holds a vector, so its count is never known here.
+            Operand::Count(_) => None,
         }
     }
 

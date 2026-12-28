@@ -1,0 +1,18 @@
+// expect: trap R0009 10
+// The helper cannot know that its argument is a part of an owner.
+use std::marker::Invariant;
+sealed struct Cursor { text: Vec<u8>, at: usize }
+impl Invariant for Cursor { fn holds(&self) -> bool { self.at <= self.text.len() } }
+fn wipe(text: &mut Vec<u8>) { text.clear(); }
+impl Cursor {
+    fn new(text: Vec<u8>) -> Cursor { Cursor { text, at: 0usize } }
+    fn step(&mut self) { if self.at < self.text.len() { self.at += 1usize; } }
+    fn reset(&mut self) { wipe(&mut self.text); }
+    fn at(&self) -> usize { self.at }
+}
+pub fn main() -> usize {
+    let mut cursor = Cursor::new(vec![7u8, 8u8]);
+    cursor.step();
+    cursor.reset();
+    cursor.at()
+}

@@ -41,8 +41,10 @@ pub(crate) fn sequent(program: &Program, function: &Function, premise: &[SpecCla
 
 fn holds(program: &Program, function: &Function, clauses: &[SpecClause], values: &[Option<u64>])
     -> Option<bool> {
+    // A field observation has no slot here, so its clause is not decided.
+    let fields: Vec<spec_value::FieldWord> = Vec::new();
     for clause in clauses {
-        if !spec_value::evaluate(program, function, clause, values, values[function.params]).ok()? {
+        if !spec_value::evaluate(program, function, clause, values, values[function.params], &fields).ok()? {
             return Some(false);
         }
     }

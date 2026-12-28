@@ -1,0 +1,10 @@
+struct Window { lo: usize, hi: usize }
+trait Maker {
+    #[ensures(result.lo <= result.hi)]
+    fn make(&self, at: usize) -> Window;
+}
+struct Point;
+impl Maker for Point {
+    fn make(&self, at: usize) -> Window { Window { lo: at + 1usize, hi: at } }
+}
+fn main() -> usize { Point.make(4usize).hi }

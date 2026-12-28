@@ -277,7 +277,8 @@ ensures @0/3:1 result param:0 binary:>:0:1
 
 Nodes are `bool:true`, `bool:false`, `int:SIGNED_I64`, `usize:UNSIGNED_64`,
 `param:INDEX`, `param_len:INDEX`, `param_owned_len:INDEX`, `result`,
-`result_len`, `result_owned_len`, `not:NODE`, or `binary:OP:LEFT:RIGHT`.
+`result_len`, `result_owned_len`, `param_field:INDEX:PATH`, `result_field:PATH`,
+`not:NODE`, or `binary:OP:LEFT:RIGHT`.
 The owned-length operations are semantically distinct from view-length reads,
 even where one native word happens to contain both counts. Unsigned literals encode the complete fixed 64-bit range.
 Every referenced node strictly precedes its user. Parameter indices address the
@@ -304,6 +305,35 @@ descriptor independently.
 This bound is an IR representation contract, not a call to a potentially
 user-defined `len` method. Counts are vector element counts (including ZST) or
 String byte counts; no element bytes are inspected.
+
+A field observation reads one scalar inside a parameter or the result.
+`PATH` is one or more field ordinals in canonical decimal joined by dots, in
+the declaration order of the checked struct: `param_field:1:0` is field 0 of
+parameter 1 and `result_field:0.2` is field 2 of field 0 of the result. The
+root type is a struct, or a `Ref { mutable: false }` whose inner type is a
+struct. A root behind an exclusive reference is refused in both kinds of
+clause. Every step must be a field of a struct that is neither sealed nor
+must-consume, so a path enters no reference, box, vector, array, enum or cell
+and asks no owner for access. The path must end at a bool or a signed or
+unsigned 64-bit integer. The checker refuses an empty path, an ordinal outside
+its struct, and `result_field` in a precondition. The raw interpreter makes
+the same checks on its own, and again on the value while it reads.
+
+A parameter field is one word captured **once at entry**, with the other
+parameter observations and before the precondition runs. A referent is read
+through its live shared loan as an ordinary read. A result field is captured at
+a normal return before the transfer. A body that changes a struct it received
+by value does not change what a postcondition reads. The checker keeps no fact
+about a field observation, proves no clause from one and discharges no call
+with one. The clause is a guard that both engines always run.
+A dyn slot clause may read a field of a
+[struct parameter](../tests/conformance/ir/spec_field_dyn_parameter.vvair). Its
+receiver is the interface type, which has no fields, so a
+[receiver field](../tests/conformance/ir/spec_field_dyn_receiver.vvair) is
+refused, and so is a witness whose
+[clause differs](../tests/conformance/ir/spec_field_dyn_witness.vvair) from the slot.
+The [implication checker](proof.md) and the counterexample search model one
+value per signature position, and decline a clause with a field observation.
 
 Parameter observations snapshot the count **once at entry**, before any body
 mutation, including through an exclusive receiver. `old(v.len())` in an
@@ -473,7 +503,10 @@ on its selected concrete function. The body retains its authored trap sites.
 Authenticated type interfaces and checked graph identity include slot predicates.
 
 Binary function/program formats are `VVAIRF04` / `VVAIRB10`. Predicate nodes,
-clause order and coordinates are losslessly encoded. Semantic comparisons erase
+clause order and coordinates are losslessly encoded. Node tags 11 and 12 are the
+two field observations: tag 11 is followed by the parameter index, the step
+count and each ordinal, and tag 12 by the count and the ordinals. A count of
+zero is refused when the node is checked. Semantic comparisons erase
 coordinates but retain graph structure; they do not prove logical equivalence
 between different graphs. Checked source edits can require identical ordered
 graphs over matching function instances. Graph reads retain their positional
@@ -1247,8 +1280,32 @@ See [unit boundary proofs](../formal/sealed-owners.md).
 The ordinary borrowed witness for `dyn $std::marker::Invariant` selects the
 sealed payload and its numeric `holds` member. The checker verifies the
 signature and interprets the selected body in a total fragment of typed
-comparisons over integer values and immutable slice lengths. A predicate
+comparisons over integer values, immutable slice lengths and the lengths of
+vectors that the owner holds. A predicate
 selector addresses initialized fields starting at the shared receiver.
+The length of an owned vector is `vec_len` of a shared `borrow` of a path of
+fields whose place has the checked `Vec { inner }` kind. A name or a layout
+admits nothing. That borrow may feed only the length. The predicate reads the
+whole field: an exclusive use of the vector, or of one element in it, opens
+the owner like a write of a scalar field does. A literal slot of a fixed array
+is a field step, as it is for a scalar operand: a predicate may read the vector
+in slot 1 of `[Vec<u8>; 2]`. A write to literal slot 0 then
+[leaves the owner closed](../tests/conformance/invariants/vector_other_slot.vvair),
+and a write through `[j]` [opens it](../tests/conformance/invariants/forged_vector_slot_indexed.vvair).
+An open owner closes without a guard only where the facts at that point prove
+the predicate. After `at = 0` the predicate `at <= text.len()` holds for every
+length, so an exclusive loan of the vector
+[may leave that method](../tests/conformance/invariants/vector_any_length_loan.vvair).
+Without the write it [may not](../tests/conformance/invariants/forged_vector_loan_returned.vvair).
+
+Two holes are known, so a predicate is not yet guaranteed against hand-written
+IR. The checker admits a module that reads a local as an index while that local
+is exclusively lent; a write through the loan then renames the owner that a
+later guard proves. The interpreter stops there with `M_CONFLICTING_ACCESS`,
+native does not, and the source twin is refused with `E_BORROW`. The checker
+also lets a guard in one call of a `par` close the owner for the other call,
+which native runs beside it on two threads. Both apply to every predicate, not
+only to a vector length.
 
 An owner is *open* from the first exclusive use of a part that its predicate
 reads: a write, a move, a drop, or an exclusive `borrow`, `slice-borrow` or

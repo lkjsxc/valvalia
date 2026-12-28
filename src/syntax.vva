@@ -1913,11 +1913,20 @@ impl Parser {
                     }
                     TokenKind::Symbol => matches!(token.text.as_str(),
                         "(" | ")" | "!" | "+" | "-" | "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">=")
+                        // The length of a named value: `text.len()`, never of a field.
                         || (token.text == "." && offset > 0usize && start + offset + 3usize < end
                             && self.tokens[start + offset - 1usize].kind == TokenKind::Ident
+                            && (offset < 2usize || self.tokens[start + offset - 2usize].text != ".")
                             && self.tokens[start + offset + 1usize].text == "len"
                             && self.tokens[start + offset + 2usize].text == "("
-                            && self.tokens[start + offset + 3usize].text == ")"),
+                            && self.tokens[start + offset + 3usize].text == ")")
+                        // A field of a named value: `w.lo`, `w.a.b`. No call and no type argument follows.
+                        || (token.text == "." && offset > 0usize && start + offset + 1usize < end
+                            && self.tokens[start + offset - 1usize].kind == TokenKind::Ident
+                            && self.tokens[start + offset + 1usize].kind == TokenKind::Ident
+                            && identifier_spelling(&self.tokens[start + offset + 1usize].text)
+                            && (start + offset + 2usize >= end
+                                || !matches!(self.tokens[start + offset + 2usize].text.as_str(), "(" | "::" | ":"))),
                     _ => false,
                 };
                 if !admitted {

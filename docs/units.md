@@ -807,6 +807,9 @@ Both omitted and changed imported predicates are rejected. Unsigned literals,
 parameter-length observations and result-length observations use distinct node
 tags, including their exact values and signature positions. Header admission
 independently rejects a length node on a non-view or mutable input.
+A field observation carries its parameter position and field ordinals. Header
+admission checks the path against the struct types of the importing program,
+so a provider that reorders or seals a field changes or refuses the header.
 
 A same-line body edit that retains the contracts and other exported facts can
 reuse the dependent unit. Changing a predicate, length bound or observed input
@@ -828,7 +831,8 @@ authenticated imports, with unit reuse/invalidation and query controls in
 The authenticated sealed-owner record also associates a declared invariant
 with its member identity and a digest of the checked predicate. The digest
 binds the comparison, integer width and signedness, literals, and ordered
-private field selectors. The optional `INV1` section of `VVAUNIT7` records
+private field selectors. A selector says whether it reads a value, the length
+of a slice or the length of an owned vector. The optional `INV1` section of `VVAUNIT7` records
 this association by projected sealed type slot. A consumer may use the
 admitted intact value and call its checked owner methods. It cannot open
 the private predicate or reuse a declaration with a different association.

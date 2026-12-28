@@ -9,6 +9,11 @@ The command makes no claim about an execution, caller compatibility, effects
 or ownership. It leaves runtime guards unchanged. Guard policy can also invoke the
 same kernel on its own admitted graphs.
 
+A position has one value here. A clause that reads a
+[field](ir.md#function-specifications) of a parameter or of the result is
+outside the kernel, because two fields of one parameter are different values.
+A proof over such a clause fails with `E_PROOF`.
+
 For example, the [transitive fixture](../tests/fixtures/proof-kernel/obligations.vva)
 has `x <= y && y <= z` as hypothesis and `x <= z` as goal.
 

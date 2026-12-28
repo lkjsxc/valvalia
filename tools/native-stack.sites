@@ -1,4 +1,4 @@
-owner src/native.vva shared cc7fdd31d63a1707dadb27076789a9eaa6880f57e24cc833cbd76b2b10e8bcbf
+owner src/native.vva shared fa3a3bc917f6e88d5b0bd312f6b5bc1621b3baf11b0c06b663a13e803f9a40f5
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -657,7 +657,7 @@ owner src/native/registers.vva shared d62d2f2fccf4863213ae92420f1d5ae270c3c58b32
 owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e70d6086eb0fb3c2aaf75
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
-owner src/native/spec_contracts.vva shared 072676f6ddbed26039a384c9ea79b5043496f671fedc9ab84ac12bbfb8b7c5e6
+owner src/native/spec_contracts.vva shared 22af1abb44467726f72c71e76c3153a7d37098c87f5d0420c2c03d06346fcde2
 owner src/native/storage.vva linux b7fa024aa7f47270a01ac207e5f23bc942ac7646b69a3bf974893c421066d20f
 src/native/storage.vva emit
   helper_frame(a,p,32)

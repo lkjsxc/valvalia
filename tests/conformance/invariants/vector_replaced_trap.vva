@@ -1,0 +1,15 @@
+// expect: trap R0009 9
+// Replacing the vector is an exclusive use of the part the predicate reads.
+use std::marker::Invariant;
+sealed struct Cursor { text: Vec<u8>, at: usize }
+impl Invariant for Cursor { fn holds(&self) -> bool { self.at <= self.text.len() } }
+impl Cursor {
+    fn new(text: Vec<u8>) -> Cursor { Cursor { text, at: 0usize } }
+    fn step(&mut self) { if self.at < self.text.len() { self.at += 1usize; } }
+    fn swap(&mut self, text: Vec<u8>) -> Vec<u8> { std::mem::replace(&mut self.text, text) }
+}
+pub fn main() -> usize {
+    let mut cursor = Cursor::new(vec![7u8, 8u8]);
+    cursor.step();
+    cursor.swap(Vec::new()).len()
+}

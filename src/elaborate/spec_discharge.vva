@@ -135,14 +135,37 @@ impl Order {
     }
 }
 
+// The struct type that a field path starts in, through at most one shared reference.
+fn field_root(types: &[ir::Type], ty: usize) -> usize {
+    match types[ty].kind {
+        TypeKind::Ref { inner, mutable: false } => inner,
+        _ => ty,
+    }
+}
+
+// Whether a field path from a parameter or result type ends in a usize.
+fn field_word(types: &[ir::Type], root: usize, path: &[usize]) -> bool {
+    let mut ty = field_root(types, root);
+    for ordinal in path {
+        let TypeKind::Struct { fields, .. } = &types[ty].kind else { return false; };
+        let Some(field) = fields.get(*ordinal) else { return false; };
+        ty = field.ty;
+    }
+    word(&types[ty].kind)
+}
+
 struct Boundary<'a> {
     function: &'a ir::Function,
     args: &'a [Value],
     result: Option<Value>,
+    // The caller's local behind each argument and behind the result. A field
+    // leaf reads the facts of that local.
+    roots: &'a [usize],
+    result_root: Option<usize>,
 }
 
 impl Boundary<'_> {
-    fn term(&self, types: &[ir::Type], node: &SpecOp) -> Option<Value> {
+    fn term(&self, types: &[ir::Type], order: &mut Order, fields: &mut Fields, node: &SpecOp) -> Option<Value> {
         let f = self.function;
         match node {
             SpecOp::Usize(value) => Some(Value::Literal(*value)),
@@ -150,18 +173,22 @@ impl Boundary<'_> {
             SpecOp::ParamLen(i) if length(types, f.locals[*i].ty) => Some(self.args[*i]),
             SpecOp::Result if word(&types[f.result].kind) => self.result,
             SpecOp::ResultLen if length(types, f.result) => self.result,
+            SpecOp::ParamField { parameter, path } if field_word(types, f.locals[*parameter].ty, path) =>
+                Some(fields.value(order, self.roots[*parameter], path)),
+            SpecOp::ResultField(path) if field_word(types, f.result, path) =>
+                Some(fields.value(order, self.result_root?, path)),
             _ => None,
         }
     }
 
-    fn clauses(&self, types: &[ir::Type], paths: &[String], order: &mut Order, clauses: &[ir::SpecClause],
-        obligation: Option<(a::Span, &str)>) -> Result<()> {
+    fn clauses(&self, types: &[ir::Type], paths: &[String], order: &mut Order, fields: &mut Fields,
+        clauses: &[ir::SpecClause], obligation: Option<(a::Span, &str)>) -> Result<()> {
         for clause in clauses {
             let nodes = &clause.nodes;
             if nodes.len() != 3 { continue; }
             let SpecOp::Binary { op, left: 0, right: 1 } = nodes[2] else { continue; };
-            let Some(x) = self.term(types, &nodes[0]) else { continue; };
-            let Some(y) = self.term(types, &nodes[1]) else { continue; };
+            let Some(x) = self.term(types, order, fields, &nodes[0]) else { continue; };
+            let Some(y) = self.term(types, order, fields, &nodes[1]) else { continue; };
             let assume = obligation.is_none();
             let ok = match op {
                 BinaryOp::Eq => order.bound(x, y, false, assume) && order.bound(y, x, false, assume),
@@ -173,7 +200,8 @@ impl Boundary<'_> {
                 let (span, label) = obligation.unwrap();
                 let mut problem = err(span, "E_CONTRACT", &format!(
                     "cannot prove {label} of `{}`: {} {} {} (declared at {}:{}:{})",
-                    self.function.name, operand_name(&nodes[0]), op.as_str(), operand_name(&nodes[1]),
+                    self.function.name, operand_name(types, self.function, &nodes[0]), op.as_str(),
+                    operand_name(types, self.function, &nodes[1]),
                     paths[clause.file], clause.line, clause.column));
                 problem.path = paths[span.file].clone();
                 return Err(problem);
@@ -183,20 +211,36 @@ impl Boundary<'_> {
     }
 }
 
-fn operand_name(node: &SpecOp) -> String {
+fn operand_name(types: &[ir::Type], function: &ir::Function, node: &SpecOp) -> String {
     match node {
         SpecOp::Usize(n) => format!("{n}usize"),
         SpecOp::Param(i) => format!("arg{i}"),
         SpecOp::ParamLen(i) => format!("arg{i}.len()"),
         SpecOp::Result => "result".to_string(),
         SpecOp::ResultLen => "result.len()".to_string(),
+        SpecOp::ParamField { parameter, path } =>
+            field_name(types, function.locals[*parameter].ty, path, format!("arg{parameter}")),
+        SpecOp::ResultField(path) => field_name(types, function.result, path, "result".to_string()),
         _ => unreachable!(),
     }
 }
 
+fn field_name(types: &[ir::Type], root: usize, path: &[usize], mut name: String) -> String {
+    let mut ty = field_root(types, root);
+    for ordinal in path {
+        let TypeKind::Struct { fields, .. } = &types[ty].kind else { unreachable!() };
+        name.push('.');
+        name.push_str(&fields[*ordinal].name);
+        ty = fields[*ordinal].ty;
+    }
+    name
+}
+
 // Field values of locals, keyed by a path of field indices. A path describes a
 // value stored by `Struct` or a field assignment until the local is written,
-// mutably borrowed or dropped.
+// mutably borrowed or dropped. A shared reference carries the facts of the
+// struct it lends: that struct is not written while the reference is used.
+// An exclusive reference carries none.
 struct Fields {
     facts: BTreeMap<(usize, Vec<usize>), Value>,
 }
@@ -209,6 +253,30 @@ impl Fields {
             path.push(*i);
         }
         Some(path)
+    }
+
+    // The path of a read or a shared loan. It may first leave a shared reference.
+    fn through(types: &[ir::Type], function: &ir::Function, place: &ir::Place) -> Option<Vec<usize>> {
+        let mut start = 0usize;
+        if matches!(place.projections.first(), Some(ir::Projection::Deref)) {
+            if !matches!(types[function.locals[place.local].ty].kind, TypeKind::Ref { mutable: false, .. }) { return None; }
+            start = 1usize;
+        }
+        let mut path = Vec::new();
+        for projection in &place.projections[start..] {
+            let ir::Projection::Field(i) = projection else { return None; };
+            path.push(*i);
+        }
+        Some(path)
+    }
+
+    // The value of one field. An unknown value gets a name that lasts until the field is forgotten.
+    fn value(&mut self, order: &mut Order, local: usize, path: &[usize]) -> Value {
+        if let Some(value) = self.facts.get(&(local, path.to_vec())) { return *value; }
+        let id = order.next;
+        order.next += 1;
+        self.facts.insert((local, path.to_vec()), Value::Symbol(id));
+        Value::Symbol(id)
     }
 
     fn forget(&mut self, local: usize, prefix: &[usize]) {
@@ -240,14 +308,35 @@ fn check_body(program: &ir::Program, caller: &ir::Function, inherited: bool, pat
     let mut slots: Vec<Value> = caller.locals.iter().map(|local| order.fresh(types, local.ty)).collect();
     let entry = slots[..caller.params].to_vec();
     let mut fields = Fields { facts: BTreeMap::new() };
-    Boundary { function: caller, args: &entry, result: None }.clauses(types, paths, &mut order, &caller.requires, None)?;
+    // Numbers past the last local name values that no instruction can write:
+    // the entry copy of each parameter, then the result of the call at hand.
+    let kept: Vec<usize> = (caller.locals.len()..caller.locals.len() + caller.params).collect();
+    let returned = caller.locals.len() + caller.params;
+    let live: Vec<usize> = (0..caller.params).collect();
+    Boundary { function: caller, args: &entry, result: None, roots: &live, result_root: None }
+        .clauses(types, paths, &mut order, &mut fields, &caller.requires, None)?;
+    if inherited {
+        // A postcondition reads parameter fields as they were at entry.
+        for clause in &caller.ensures {
+            for node in &clause.nodes {
+                if let SpecOp::ParamField { parameter, path } = node {
+                    if field_word(types, caller.locals[*parameter].ty, path) { fields.value(&mut order, *parameter, path); }
+                }
+            }
+        }
+        for parameter in 0..caller.params { fields.copy(parameter, &[0usize; 0], kept[parameter], &[0usize; 0]); }
+    }
     for instruction in &caller.body {
         let op = &instruction.op;
+        // These arms below set a value and copy no field, so what the destination held is forgotten here.
+        if matches!(op, Op::Int { .. } | Op::Text { .. } | Op::Intrinsic { .. } | Op::Binary { .. }) {
+            if let Some(dst) = op.destination() { fields.forget(dst, &[0usize; 0]); }
+        }
         match op {
             Op::Return { src } => {
                 if inherited {
-                    Boundary { function: caller, args: &entry, result: Some(slots[*src]) }
-                        .clauses(types, paths, &mut order, &caller.ensures,
+                    Boundary { function: caller, args: &entry, result: Some(slots[*src]), roots: &kept, result_root: Some(*src) }
+                        .clauses(types, paths, &mut order, &mut fields, &caller.ensures,
                             Some((location(caller, instruction), "inherited postcondition")))?;
                 }
                 break;
@@ -258,13 +347,16 @@ fn check_body(program: &ir::Program, caller: &ir::Function, inherited: bool, pat
                 let callee = &program.functions[*function];
                 let actuals: Vec<Value> = args.iter().map(|arg| slots[*arg]).collect();
                 let result = order.fresh(types, callee.result);
-                let boundary = Boundary { function: callee, args: &actuals, result: Some(result) };
-                boundary.clauses(types, paths, &mut order, &callee.requires,
+                let boundary = Boundary { function: callee, args: &actuals, result: Some(result), roots: args,
+                    result_root: Some(returned) };
+                boundary.clauses(types, paths, &mut order, &mut fields, &callee.requires,
                     Some((location(caller, instruction), "precondition")))?;
                 // Reaching the next instruction implies normal completion of all exit guards.
-                boundary.clauses(types, paths, &mut order, &callee.ensures, None)?;
+                // Argument fields still hold their entry values here: the destination is replaced last.
+                boundary.clauses(types, paths, &mut order, &mut fields, &callee.ensures, None)?;
                 slots[*dst] = result;
-                fields.forget(*dst, &[0usize; 0]);
+                fields.copy(returned, &[0usize; 0], *dst, &[0usize; 0]);
+                fields.forget(returned, &[0usize; 0]);
             }
             Op::Int { dst, value } => slots[*dst] = Value::Literal(*value as u64),
             Op::Text { dst, bytes } => slots[*dst] = Value::Literal(bytes.len() as u64),
@@ -272,8 +364,8 @@ fn check_body(program: &ir::Program, caller: &ir::Function, inherited: bool, pat
                 slots[*dst] = slots[place.local];
                 fields.copy(place.local, &[0usize; 0], *dst, &[0usize; 0]);
             }
-            Op::Read { dst, place, .. } if Fields::path(place).is_some() => {
-                let path = Fields::path(place).unwrap();
+            Op::Read { dst, place, .. } if Fields::through(types, caller, place).is_some() => {
+                let path = Fields::through(types, caller, place).unwrap();
                 slots[*dst] = match fields.facts.get(&(place.local, path.clone())) {
                     Some(value) => *value,
                     None => order.fresh(types, caller.locals[*dst].ty),
@@ -315,13 +407,26 @@ fn check_body(program: &ir::Program, caller: &ir::Function, inherited: bool, pat
                     && ((reborrow && (length(types, ty) || fixed)) || (place.projections.is_empty() && fixed)) {
                     slots[place.local]
                 } else { order.fresh(types, caller.locals[*dst].ty) };
+                fields.forget(*dst, &[0usize; 0]);
+                if !*mutable && matches!(op, Op::Borrow { .. }) {
+                    if let Some(path) = Fields::through(types, caller, place) {
+                        fields.copy(place.local, &path, *dst, &[0usize; 0]);
+                    }
+                }
             }
-            Op::ViewRange { dst, start, end, inclusive: false, .. } => {
+            Op::ViewRange { dst, place, start, end, inclusive: false, mutable } => {
+                if *mutable { fields.forget(place.local, &[0usize; 0]); }
+                fields.forget(*dst, &[0usize; 0]);
                 slots[*dst] = match (slots[*start], slots[*end]) {
                     (Value::Literal(0), end) => end,
                     (Value::Literal(a), Value::Literal(b)) if b >= a => Value::Literal(b - a),
                     _ => order.fresh(types, caller.locals[*dst].ty),
                 };
+            }
+            Op::ViewRange { dst, place, mutable, .. } => {
+                if *mutable { fields.forget(place.local, &[0usize; 0]); }
+                fields.forget(*dst, &[0usize; 0]);
+                slots[*dst] = order.fresh(types, caller.locals[*dst].ty);
             }
             Op::Intrinsic { dst, name: ir::IntrinsicOp::VecLen | ir::IntrinsicOp::StrLen, args }
                 if length(types, caller.locals[args[0]].ty) => slots[*dst] = slots[args[0]],
@@ -362,7 +467,7 @@ fn check_body(program: &ir::Program, caller: &ir::Function, inherited: bool, pat
                     }
                 }
             }
-            Op::Read { dst, .. } | Op::ViewRange { dst, .. } | Op::Float { dst, .. } | Op::Unit { dst }
+            Op::Read { dst, .. } | Op::Float { dst, .. } | Op::Unit { dst }
                 | Op::ImageRef { dst, .. } | Op::Array { dst, .. }
                 | Op::Variant { dst, .. } | Op::Discriminant { dst, .. } | Op::TagTest { dst, .. }
                 | Op::Unary { dst, .. } | Op::Binary { dst, .. } | Op::Intrinsic { dst, .. }

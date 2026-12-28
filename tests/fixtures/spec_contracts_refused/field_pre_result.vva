@@ -1,0 +1,4 @@
+struct Window { lo: usize, hi: usize }
+#[requires(result.lo == 0usize)]
+fn window() -> Window { Window { lo: 0usize, hi: 2usize } }
+fn main() -> i64 { 42 }

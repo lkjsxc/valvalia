@@ -1,0 +1,7 @@
+struct Window { lo: usize, hi: usize }
+trait Span {
+    #[requires(self.lo <= self.hi)]
+    fn width(&self) -> usize;
+}
+impl Span for Window { fn width(&self) -> usize { self.hi - self.lo } }
+fn main() -> usize { let w = Window { lo: 1usize, hi: 3usize }; let d: &dyn Span = &w; d.width() }

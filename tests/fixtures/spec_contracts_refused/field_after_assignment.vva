@@ -1,0 +1,10 @@
+struct Window { lo: usize, hi: usize }
+#[requires(w.lo <= w.hi)]
+fn width(w: &Window) -> usize { w.hi - w.lo }
+fn unknown() -> usize { 7usize }
+fn main() -> usize {
+    let mut w = Window { lo: 1usize, hi: 2usize };
+    let a = width(&w);
+    w.lo = unknown();
+    a + width(&w)
+}
