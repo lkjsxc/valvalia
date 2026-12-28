@@ -1,0 +1,43 @@
+// Zero is blank. The low 21 bits hold a Unicode scalar.
+#[derive(Clone, Copy)]
+pub struct Row<const N: usize> {
+    pub cells: [u64; N],
+}
+
+pub fn empty<const N: usize>() -> Row<N> {
+    Row { cells: [0u64; N] }
+}
+
+pub struct Screen<const N: usize> {
+    pub rows: Vec<Row<N>>,
+    pub width: usize,
+    pub x: usize,
+    pub y: usize,
+}
+
+pub fn screen<const N: usize>(width: usize, height: usize) -> Screen<N> {
+    let mut rows = Vec::new();
+    for _ in 0..height {
+        rows.push(empty::<N>());
+    }
+    Screen { rows, width, x: 0, y: 0 }
+}
+
+pub fn position<const N: usize>(s: &mut Screen<N>, x: usize, y: usize) {
+    s.x = x.min(s.width - 1);
+    s.y = y.min(s.rows.len() - 1);
+}
+
+pub fn erase<const N: usize>(s: &mut Screen<N>, count: usize) {
+    let end = (s.x + count).min(s.width);
+    for x in s.x..end {
+        s.rows[s.y].cells[x] = 0;
+    }
+}
+
+pub fn put<const N: usize>(s: &mut Screen<N>, scalar: usize, style: usize) {
+    s.rows[s.y].cells[s.x] = scalar as u64 | ((style as u64) << 48);
+    if s.x + 1 < s.width {
+        s.x += 1;
+    }
+}

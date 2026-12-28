@@ -1,0 +1,43 @@
+mod row;
+
+fn dump<const N: usize>(s: &row::Screen<N>, out: &mut String) {
+    out.push_str(&format!("C {} {}", s.x, s.y));
+    for line in &s.rows {
+        for x in 0..s.width {
+            out.push_str(&format!(" {}", line.cells[x]));
+        }
+    }
+    out.push('\n');
+}
+
+fn play<const N: usize>(log: &[Vec<usize>], out: &mut String) {
+    let mut s = row::screen::<N>(N, 2);
+    for a in log {
+        match a[0] {
+            1 => row::position(&mut s, a[1], a[2]),
+            2 => row::put(&mut s, a[1], a[2]),
+            3 => row::erase(&mut s, a[1]),
+            _ => continue,
+        }
+        dump(&s, out);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let mut log: Vec<Vec<usize>> = Vec::new();
+    for line in text.lines() {
+        let mut words = Vec::new();
+        for word in line.split_whitespace() {
+            words.push(word.parse::<usize>().unwrap());
+        }
+        if !words.is_empty() {
+            log.push(words);
+        }
+    }
+    let mut result = String::new();
+    play::<4>(&log, &mut result);
+    play::<8>(&log, &mut result);
+    out.write(result.as_bytes());
+}

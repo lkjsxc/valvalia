@@ -1,0 +1,38 @@
+"""Run one engine on a batch and compare every line with the Rust model."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+WORK = HERE.parents[2] / "target" / "panegrid"
+
+def run(args, data=b""):
+    p = subprocess.run(args, input=data, stdout=subprocess.PIPE, timeout=45)
+    if p.returncode:
+        raise SystemExit(p.returncode)
+    return p.stdout
+
+def check(engine, stage):
+    WORK.mkdir(parents=True, exist_ok=True)
+    run(["rustc", "--edition=2021", HERE/"reference.rs", "-o", WORK/"reference"])
+    data = (HERE/"fixtures/cells.log").read_bytes()
+    expected = run([WORK/"reference"], data)
+    (WORK/"expected").write_bytes(expected)
+    cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE/"main.vva",
+           "--engine", engine, "--grant", "input", "--grant", "out"]
+    actual = run(cmd, data)
+    (WORK/"actual").write_bytes(actual)
+    if actual != expected or not expected:
+        for i, (a, b) in enumerate(zip(actual.splitlines(), expected.splitlines()), 1):
+            if a != b:
+                raise SystemExit(f"line {i} got {a[:160]!r} expected {b[:160]!r}")
+        raise SystemExit(f"length {len(actual)} expected {len(expected)}")
+    print(engine, "complete", stage, "of", stage, len(expected.splitlines()), "records")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = parser.parse_args()
+    check(args.engine, args.through)
