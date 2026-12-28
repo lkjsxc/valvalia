@@ -90,6 +90,21 @@ def fixtures(n):
         c.edit(0, 5, "", "delete")
         c.edit(0, len(c.text.encode()), "")
         c.edit(0, 0, "🐟", "insert")
+    if n >= 5:
+        for s in ["", "\n\n", "α\r\n🐣\n", "x"*63 + "🐟β\nZ"]:
+            c.reset(s)
+            at = row = col = 0
+            for ch in s + " ":
+                c.add(f"locate {at}", f"pos {row} {col}")
+                c.add(f"byte {row} {col}", f"byte {at}")
+                if ch == "\n":
+                    row, col = row + 1, 0
+                else:
+                    col += 1
+                at += len(ch.encode())
+            c.add(f"byte {row} {col}", "outside")
+            c.add(f"byte {row+1} 0", "outside")
+        c.add("locate 64", "continuation")
     return c
 
 
@@ -120,7 +135,7 @@ def verify(c, engine, witness):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 5))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 6))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"

@@ -1,0 +1,99 @@
+use crate::cut::Offset;
+use crate::leaf::{self, Size};
+use crate::rope::{Rope, Tree};
+
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub line: usize,
+    pub column: usize,
+}
+
+fn prefix(root: &Rope, at: usize) -> Result<Size, Offset> {
+    if at > root.size.bytes {
+        return Err(Offset::Outside);
+    }
+    if at == root.size.bytes {
+        return Ok(root.size);
+    }
+    match &root.tree {
+        Tree::Leaf(text) => {
+            if text.is_char_boundary(at) {
+                Ok(leaf::scan(&text[..at]))
+            } else {
+                Err(Offset::Continuation)
+            }
+        }
+        Tree::Branch(left, right) => {
+            if at < left.size.bytes {
+                prefix(left, at)
+            } else {
+                let last = prefix(right, at - left.size.bytes)?;
+                Ok(leaf::append(left.size, last))
+            }
+        }
+    }
+}
+
+pub fn locate(root: &Rope, at: usize) -> Result<Position, Offset> {
+    let size = prefix(root, at)?;
+    Ok(Position { line: size.lines, column: size.tail })
+}
+
+// A prefix that does not reach the target line can be discarded in full.
+// Once on that line a prefix can only be discarded if it contains no LF.
+pub fn byte(root: &Rope, pos: Position) -> Option<usize> {
+    if pos.line > root.size.lines {
+        return None;
+    }
+    match &root.tree {
+        Tree::Leaf(text) => {
+            let mut row = 0usize;
+            let mut col = 0usize;
+            for (i, c) in text.char_indices() {
+                if pos.line == row && pos.column == col {
+                    return Some(i);
+                }
+                if c == '\n' {
+                    row += 1;
+                    col = 0;
+                } else {
+                    col += 1;
+                }
+            }
+            if pos.line == row && pos.column == col {
+                Some(text.len())
+            } else {
+                None
+            }
+        }
+        Tree::Branch(left, right) => {
+            let n = left.size;
+            if pos.line < n.lines || (pos.line == n.lines && pos.column <= n.tail) {
+                return byte(left, pos);
+            }
+            let line = pos.line - n.lines;
+            let column = if line == 0 { pos.column - n.tail } else { pos.column };
+            let tail = byte(right, Position { line, column })?;
+            Some(n.bytes + tail)
+        }
+    }
+}
+
+pub fn query(root: &Rope, op: &str, arg: &str) -> String {
+    if op == "locate" {
+        let at = arg.parse::<usize>().unwrap();
+        match locate(root, at) {
+            Ok(pos) => {
+                assert!(byte(root, pos) == Some(at));
+                format!("pos {} {}\n", pos.line, pos.column)
+            }
+            Err(e) => format!("{}\n", crate::cut::name(e)),
+        }
+    } else {
+        let (line, column) = crate::edit::pair(arg).unwrap();
+        match byte(root, Position { line, column }) {
+            Some(at) => format!("byte {}\n", at),
+            None => String::from("outside\n"),
+        }
+    }
+}

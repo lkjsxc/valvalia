@@ -59,6 +59,32 @@ fn main() {
                 else if !s.is_char_boundary(b) { print!("continuation "); }
                 else { s.replace_range(a..b, &val); }
             }
+            "locate" => {
+                let at: usize = arg.parse().unwrap();
+                if let Some(prefix) = s.get(..at) {
+                    println!("pos {} {}", prefix.matches('\n').count(),
+                             prefix.rsplit('\n').next().unwrap().chars().count());
+                } else if at > s.len() { println!("outside"); }
+                else { println!("continuation"); }
+                continue;
+            }
+            "byte" => {
+                let (a, b) = arg.split_once(' ').unwrap();
+                let (row, col): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+                let mut offset = 0;
+                let mut found = None;
+                for (i, part) in s.split('\n').enumerate() {
+                    if i == row && col <= part.chars().count() {
+                        found = Some(offset + part.chars().take(col).map(char::len_utf8).sum::<usize>());
+                    }
+                    offset += part.len() + 1;
+                }
+                match found {
+                    Some(n) => println!("byte {n}"),
+                    None => println!("outside"),
+                }
+                continue;
+            }
             "set" => s = t,
             "left" => s.insert_str(0, &t),
             "right" => s.push_str(&t),
