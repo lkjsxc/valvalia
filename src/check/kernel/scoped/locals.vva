@@ -143,6 +143,10 @@ impl Observation {
             contracts: scope.contracts.clone(),
             signed: scope.signed.clone(),
         };
+        for (place, region, _) in &scope.limits {
+            let node = Origin { root: Root::Local(place.local), projections: place.projections.clone() };
+            get_or_default(&mut result.declared, node).insert(region.clone());
+        }
         for annotation in &annotations.bindings {
             if annotation.place.projections.contains(&Projection::Deref) {
                 get_or_default(&mut result.indirect, annotation.place.local)
@@ -811,6 +815,40 @@ impl Observation {
             self.blocked.insert(node_class(types, function, &node), line);
         }
     }
+    /// A closure can return a literal through a view with a shorter
+    /// declared lifetime. Keep that limit even when return refinement
+    /// correctly identifies static storage. Follow the same descriptor
+    /// classes and alternatives that carry demands back from a return.
+    fn result_limits(&self, types: &[Type], function: &Function)
+        -> Result<BTreeSet<(Vec<Projection>, Region)>, Diagnostic> {
+        let mut limits: BTreeSet<(Vec<Projection>, Region)> = BTreeSet::new();
+        for (path, _) in reference_paths(types, function.result) {
+            let mut pending: Vec<Origin> = Vec::new();
+            for instruction in &function.body {
+                if let Op::Return { src } = instruction.op {
+                    let node = Origin { root: Root::Local(src), projections: path.clone() };
+                    pending.push(node_class(types, function, &node));
+                }
+            }
+            let mut seen: BTreeSet<Origin> = BTreeSet::new();
+            while let Some(node) = pending.pop() {
+                if !seen.insert(node.clone()) { continue; }
+                if let Some(line) = self.blocked.get(&node) {
+                    return Err(error(*line, "E_UNSUPPORTED",
+                        "a closure result with named regions needs an exact descriptor storage contract"));
+                }
+                if let Some(regions) = self.declared.get(&node) {
+                    for region in regions {
+                        if !region.is_static() { limits.insert((path.clone(), region.clone())); }
+                    }
+                }
+                if let Some(sources) = self.edges.get(&node) {
+                    for source in sources { pending.push(source.clone()); }
+                }
+            }
+        }
+        Ok(limits)
+    }
     pub(in super::super) fn finish(
         mut self,
         scope: &Scope,
@@ -819,6 +857,11 @@ impl Observation {
     ) -> Result<Requirements, Diagnostic> {
         std::mem::take(&mut self.views).check(scope, types, function, false)?;
         self.class_nodes(types, function);
+        let limits = if scope.closure_result && !self.declared.is_empty() {
+            self.result_limits(types, function)?
+        } else {
+            BTreeSet::new()
+        };
         let mut pending: Vec<(Origin, Region, (usize, usize))> = Vec::new();
         for (node, regions) in &self.demands {
             for (region, site) in regions {
@@ -881,6 +924,7 @@ impl Observation {
             get_or_default(&mut values, node.root).insert(node.projections, constraints);
         }
         Ok(Requirements {
+            limits,
             values,
             invariant: self.invariant,
         })
@@ -893,6 +937,7 @@ pub(in super::super) struct Constraint {
     created: (usize, usize),
 }
 pub(in super::super) struct Requirements {
+    pub(in super::super) limits: BTreeSet<(Vec<Projection>, Region)>,
     values: BTreeMap<Root, BTreeMap<Vec<Projection>, Vec<Constraint>>>,
     invariant: BTreeMap<Origin, BTreeSet<Region>>,
 }

@@ -67,6 +67,9 @@ impl Views {
                 scope.parameter_sites.get(leaf).copied().unwrap_or((1, 1)),
             );
         }
+        for (place, region, created) in &scope.limits {
+            get_or_default(&mut result.declarations, place.clone()).insert(region.clone(), *created);
+        }
         for annotation in &scope.annotations.bindings {
             result.declare(
                 annotation.place.clone(),
