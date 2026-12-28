@@ -32,6 +32,15 @@ fn main() {
         let (op, arg) = line.split_once(' ').unwrap();
         let t = decode(arg);
         match op {
+            "split" => {
+                let at: usize = arg.parse().unwrap();
+                if at > s.len() { print!("outside "); }
+                else if !s.is_char_boundary(at) { print!("continuation "); }
+                else {
+                    let (l, r) = s.split_at(at);
+                    print!("parts {} {} |{}|{} ", l.len(), r.len(), escape(l), escape(r));
+                }
+            }
             "set" => s = t,
             "left" => s.insert_str(0, &t),
             "right" => s.push_str(&t),

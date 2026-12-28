@@ -46,6 +46,18 @@ def fixtures(n):
                 s = part + c.text if side == "left" else c.text + part
                 c.add(side + " " + part, show(s))
                 c.text = s
+    if n >= 3:
+        for s in ["", "ø", "x水y", "🌱aé", "A\n字\r\n", "β"*31 + "🌱"*2 + "z"]:
+            c.reset(s)
+            b = s.encode()
+            for at in range(len(b) + 2):
+                try:
+                    l, r = b[:at].decode(), b[at:].decode()
+                    result = (f"parts {at} {len(b)-at} |{esc(l)}|{esc(r)}"
+                              if at <= len(b) else "outside")
+                except UnicodeDecodeError:
+                    result = "continuation"
+                c.add(f"split {at}", result + " " + show(s))
     return c
 
 
@@ -76,7 +88,7 @@ def verify(c, engine, witness):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 3))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 4))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"

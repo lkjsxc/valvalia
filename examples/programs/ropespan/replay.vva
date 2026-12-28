@@ -1,3 +1,4 @@
+use crate::cut;
 use crate::leaf;
 use crate::rope;
 
@@ -45,6 +46,20 @@ pub fn run(log: &str) -> String {
     let mut text = rope::from_text("");
     for line in log.lines() {
         let (op, arg) = line.split_once(' ').unwrap();
+        if op == "split" {
+            let at = arg.parse::<usize>().unwrap();
+            match cut::split(&text, at) {
+                Ok((l, r)) => {
+                    let left = rope::checked(&l);
+                    let right = rope::checked(&r);
+                    output.push_str(&format!("parts {} {} |{}|{} ", l.size.bytes, r.size.bytes, escaped(&left), escaped(&right)));
+                    text = rope::join(l, r);
+                }
+                Err(e) => output.push_str(&format!("{} ", cut::name(e))),
+            }
+            output.push_str(&show(&rope::checked(&text), text.size));
+            continue;
+        }
         let other = rope::from_text(&decode(arg));
         text = match op {
             "set" => other,

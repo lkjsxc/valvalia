@@ -4,8 +4,8 @@ Run from the repository root with a prebuilt valvalia in `VALVALIA_COMPILER`.
 
 ```sh
 printf '%s\n' 'set leaf🌱\n' | "$VALVALIA_COMPILER" run examples/programs/ropespan/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 2
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 2
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 3
 ```
 
 The driver needs Python 3 and rustc. One UTF-8 command per LF-terminated line.
@@ -13,3 +13,4 @@ The driver needs Python 3 and rustc. One UTF-8 command per LF-terminated line.
 as `\n`, `\r` and `\\`. Each reply gives `ok BYTES SCALARS LFS |TEXT` after
 checking the summary. The log and output must fit in memory.
 Use `left TEXT` to prepend and `right TEXT` to append. Each reply checks AVL balance and cached heights as well.
+`split BYTE` reports the two byte lengths and escaped halves, rejoins and shows the result. Invalid offsets report `outside` or `continuation` with unchanged state.
