@@ -37,6 +37,7 @@ fn main() {
     io::stdin().read_to_string(&mut log).unwrap();
     let mut s = String::new();
     let mut marks: Vec<(usize, usize, usize)> = Vec::new();
+    let mut saved = std::collections::BTreeMap::new();
     for line in log.lines() {
         let (op, arg) = line.split_once(' ').unwrap();
         let t = decode(arg);
@@ -160,6 +161,27 @@ fn main() {
                 for id in ids { print!(" {id}"); }
                 println!();
                 continue;
+            }
+            "save" | "load" | "view" | "forget" | "shared" => {
+                let id: usize = arg.parse().unwrap();
+                if op == "save" {
+                    if saved.contains_key(&id) { println!("duplicate"); continue; }
+                    saved.insert(id, (s.clone(), marks.clone()));
+                }
+                let Some((value, list)) = saved.get(&id) else { println!("missing"); continue; };
+                if op == "view" {
+                    println!("{} {}", listing(list), show(value));
+                    continue;
+                }
+                if op == "shared" {
+                    // This fixture overwrites only the first or last leaf.
+                    assert!(s.len() > 128 && s.get(64..128) == value.get(64..128));
+                    println!("shared");
+                    continue;
+                }
+                if op == "load" { s = value.clone(); marks = list.clone(); }
+                if op == "forget" { saved.remove(&id); }
+                print!("{} ", listing(&marks));
             }
             "set" => { s = t; marks.clear(); }
             "left" => {

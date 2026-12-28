@@ -4,8 +4,8 @@ Run from the repository root with a prebuilt valvalia in `VALVALIA_COMPILER`.
 
 ```sh
 printf '%s\n' 'set leaf🌱\n' | "$VALVALIA_COMPILER" run examples/programs/ropespan/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 10
 ```
 
 The driver needs Python 3 and rustc. One UTF-8 command per LF-terminated line.
@@ -25,3 +25,8 @@ later ones shift left, and a span reduced to a point disappears. Inserting at
 A then moves starts at or after A and ends strictly after A. This excludes
 insertions on either outer edge. If there were marks before an edit, its
 reply includes the resulting marks before the text, even on refusal.
+
+`save ID` retains an immutable version. `load ID` switches the working copy,
+`view ID` shows a retained version, and `forget ID` releases it. `shared ID`
+checks actual Rc identity anywhere between the saved and live text trees.
+A same-byte-count replacement inside one leaf uses copy-on-write down its path.

@@ -46,8 +46,14 @@ pub fn run(log: &str) -> String {
     let mut output = String::new();
     let mut text = rope::from_text("");
     let mut marks: crate::interval::Index = None;
+    let mut saved: Vec<crate::history::Snapshot> = Vec::new();
     for line in log.lines() {
         let (op, arg) = line.split_once(' ').unwrap();
+        if op == "save" || op == "load" || op == "forget" || op == "view" || op == "shared" {
+            let id = edit::position(arg).unwrap();
+            output.push_str(&crate::history::command(&mut saved, &mut text, &mut marks, op, id));
+            continue;
+        }
         if op == "mark" || op == "unmark" {
             output.push_str(&crate::marks::modify(&text, &mut marks, op, arg));
             continue;
@@ -61,12 +67,16 @@ pub fn run(log: &str) -> String {
         if op == "insert" || op == "delete" || op == "replace" {
             let change = edit::parse(op, arg).unwrap();
             let annotated = marks.is_some();
-            match edit::apply(&text, &change) {
-                Ok(next) => {
-                    marks = crate::anchors::apply(&marks, &change);
-                    text = next;
+            if crate::overwrite::attempt(&mut text, &change) {
+                marks = crate::anchors::apply(&marks, &change);
+            } else {
+                match edit::apply(&text, &change) {
+                    Ok(next) => {
+                        marks = crate::anchors::apply(&marks, &change);
+                        text = next;
+                    }
+                    Err(e) => output.push_str(&format!("{} ", edit::message(e))),
                 }
-                Err(e) => output.push_str(&format!("{} ", edit::message(e))),
             }
             if annotated {
                 output.push_str(crate::marks::describe(&marks).trim_end());

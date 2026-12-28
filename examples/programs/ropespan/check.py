@@ -23,6 +23,7 @@ def show(text):
 class Cases:
     def __init__(self):
         self.commands = []
+        self.saved = {}
         self.answers = []
 
     def add(self, command, answer):
@@ -95,6 +96,30 @@ class Cases:
         if band:
             command = f"band {band[0]} {band[1]} {x} {y}"
         self.add(command, "hits" + "".join(f" {key}" for key in sorted(keys)))
+
+
+    def version(self, op, key):
+        command = f"{op} {key}"
+        if op == "save":
+            if key in self.saved:
+                self.add(command, "duplicate")
+                return
+            self.saved[key] = (self.text, self.marks.copy())
+        if key not in self.saved:
+            self.add(command, "missing")
+            return
+        if op == "shared":
+            self.add(command, "shared")
+            return
+        old = self.text, self.marks
+        if op in ("load", "view"):
+            self.text, marks = self.saved[key]
+            self.marks = marks.copy()
+        if op == "forget":
+            del self.saved[key]
+        self.add(command, self.listing() + " " + show(self.text))
+        if op == "view":
+            self.text, self.marks = old
 
 
 def fixtures(n):
@@ -189,6 +214,26 @@ def fixtures(n):
                 c.mark(key, x, y)
             c.edit(a, b, value)
             c.query(0, 10)
+    if n >= 10:
+        c.reset("a"*128 + "🍎" + "b"*63)
+        c.mark(42, 0, 64)
+        c.version("save", 0)
+        c.edit(0, 1, "A")
+        c.version("shared", 0)
+        c.version("save", 1)
+        c.version("load", 0)
+        c.edit(128, 132, "pear")
+        c.version("shared", 1)
+        c.version("save", 2)
+        c.version("forget", 0)
+        c.version("view", 0)
+        for key in (1, 2):
+            c.version("load", key)
+            c.edit(7, 40, "🍎")
+            c.version("save", key+2)
+        for key in range(1, 5):
+            c.version("view", key)
+        c.version("save", 2)
     return c
 
 
@@ -242,7 +287,7 @@ def touching(tmp, witness, engine):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 10))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 11))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"
