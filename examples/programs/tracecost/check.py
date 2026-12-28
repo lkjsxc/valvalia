@@ -40,6 +40,14 @@ def cases(stage):
         for left, right in [(a, b), (b, a), (a, a), ("run empty", a)]:
             yield f"diff\n{left.rstrip()}\n---\n{right}", oracle.diff(left, right)
         yield "diff\nrun single", "error 0 1 pair\n"
+    if stage >= 7:
+        body = (FIX / "paths.trace").read_text().split("\n", 1)[1]
+        rows = oracle.immediate(body)
+        for t, lo, hi in [("*", 0, 8), ("*", 0, 3), ("*", 3, 8), ("*", 2, 7),
+                          ("*", 3, 3), (1, 0, 6), (2, 3, 9), (99, 0, 100)]:
+            hits = [r for r in rows[lo:hi] if t == "*" or r[2] == t]
+            yield f"select {t} {lo} {hi}\n{body}", oracle.folded(hits)
+        yield f"select * 7 3\n{body}", "error 0 4 window\n"
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -82,14 +90,25 @@ def run(engine, stage, tmp):
                    timeout=30, check=True)
     compare("rust", execute([witness], data), expected)
     cmd = [V, "run", HERE / "main.vva", *OPTIONS, "--engine", engine, *GRANTS]
-    compare(engine, execute(cmd, data), expected)
+    result = execute(cmd, data)
+    compare(engine, result, expected)
+    if stage >= 7:
+        from collections import Counter
+        replies = result.decode().split("%%\n")
+        windows = {}
+        for (case, _), reply in zip(fixtures, replies):
+            header = case.splitlines()[0]
+            if header.startswith("select * ") and not reply.startswith("error"):
+                windows[header] = Counter({p: int(n) for p, n in
+                                           (line.split() for line in reply.splitlines())})
+        assert windows["select * 0 3"] + windows["select * 3 8"] == windows["select * 0 8"]
     print(f"complete through {stage} | {engine} and Rust | {len(fixtures)}/{len(fixtures)} requests")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 6
-python3 -B "$T/check.py" native --through 6
+python3 -B "$T/check.py" interpreter --through 7
+python3 -B "$T/check.py" native --through 7
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -61,3 +61,8 @@ restart at each `run`. Every path in either run appears as `PATH BEFORE AFTER
 SIGNED_CHANGE`. Missing paths count as zero. Sort order is largest increase
 first, then path in byte order. Address moves preserve identity by name.
 See [the two-run example](fixtures/diff.trace).
+
+`select THREAD START END` produces folded output using only the indicated
+thread ID (or `*` for all) and the half-open sequence interval [START, END).
+Sequence numbers include every sample before filtering. Windows may be
+empty or extend beyond the run. Reversed bounds are an error.

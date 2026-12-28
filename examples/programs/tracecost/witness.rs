@@ -156,6 +156,18 @@ fn symbol(table: &Symbols, pc: u32) -> String {
 
 fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
     let mut out = String::new();
+    let mut window = None;
+    if mode.starts_with("select ") {
+        let mut row = Row::new(0, mode);
+        row.take()?;
+        let t = row.take()?;
+        let id = if t == "*" { None } else { Some(t.parse::<u32>().map_err(|_| row.fail("thread"))?) };
+        let first = row.number()? as usize;
+        let end = row.number()? as usize;
+        if first > end { return Err(row.fail("window")); }
+        row.finish()?;
+        window = Some((id, first..end));
+    }
     let mut paths = std::collections::BTreeMap::<String, u64>::new();
     let mut heat = Heat::default();
     let mut table = Symbols::new();
@@ -179,7 +191,10 @@ fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
                 if mode != "maps" {
                     let names: Vec<_> = stack.iter().map(|&pc| symbol(&table, pc)).collect();
                     if mode == "hot" { heat.hit(&names, u64::from(weight)); continue; }
-                    if mode == "folded" {
+                    if let Some((thread, range)) = &window {
+                        if !range.contains(&seq) || thread.is_some_and(|t| t != id) { continue; }
+                    }
+                    if mode == "folded" || window.is_some() {
                         *paths.entry(names.join(";")).or_default() += u64::from(weight);
                         continue;
                     }
