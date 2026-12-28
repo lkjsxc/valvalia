@@ -1,0 +1,130 @@
+"""Read the generated call sites and the two runs without trusting the search loop."""
+
+from dataclasses import dataclass
+from itertools import product
+import re
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def bindings(ir, requests):
+    """Narrow audit of the generated wrappers in ordinary admitted, unoptimized IR."""
+    require(ir.startswith("valvalia-ir 1\n"), "unexpected IR")
+    functions = re.findall(r'^fn "([^"]+)" ([^\n]+)\n(.*?)^endfn$', ir, re.M | re.S)
+    names = [name for name, _, _ in functions]
+
+    def body(name):
+        require(names.count(name) == 1, f"missing or ambiguous function {name}")
+        return functions[names.index(name)][2]
+
+    def calls(name):
+        return [line.split() for line in body(name).splitlines() if re.match(r"^@\S+ call ", line)]
+
+    def target(call):
+        return names[int(call[3])]
+
+    def site(call):
+        return f"f{call[3]}{call[0]}"
+
+    dispatch = calls("compare")
+    require(list(map(target, dispatch)) == [r.name for r in requests], "comparison dispatch changed")
+    for caller, callee, count in [("main", "search", len(requests)), ("search", "sample", 1),
+                                  ("replay", "sample", 1), ("sample", "compare", 1)]:
+        require(list(map(target, calls(caller))).count(callee) == count, f"{caller} lost {callee}")
+
+    sites = []
+    for request, branch in zip(requests, dispatch, strict=True):
+        name = request.name
+        code = body(name)
+        require(re.match(r"authority @\S+\n", code), f"{name} missing empty authority")
+        chain = [c for c in calls(name) if not target(c).startswith("$std::")]
+        require(len(chain) == 6, f"{name} expected two start/join/driver chains")
+        for offset, endpoint in [(0, request.left), (3, request.right)]:
+            start, join, driver = chain[offset:offset + 3]
+            require(target(start) == f"$start:{endpoint}" and target(join).startswith("$join:")
+                    and target(driver) == request.driver, f"{name} wrong start, join or driver")
+            require(join[5:] == [start[2]] and driver[4] == join[2]
+                    and len(driver[5:]) == 1 + request.cleanup, f"{name} wrong turn argument")
+            require(f" read {driver[5]} copy 0\n" in code, f"{name} wrong choice slice")
+        sites.append(f"{name} {site(branch)} " + " ".join(map(site, chain)))
+    return sites
+
+
+@dataclass(frozen=True)
+class Row:
+    word: str
+    left: tuple[str, str] | None
+    right: tuple[str, str] | None
+
+    def ready(self):
+        return self.left is not None and self.right is not None
+
+
+@dataclass(frozen=True)
+class Result:
+    verdict: str
+    total: int
+    pending: int
+    frontier_pending: int
+    selected: Row
+
+
+def read_answer(stream):
+    header = stream.readline()
+    if header == b"?\n":
+        return None
+    sizes = re.fullmatch(rb"([0-9]+) ([0-9]+)\n", header)
+    require(sizes, f"bad answer header {header!r}")
+    value, log = map(int, sizes.groups())
+    payload = stream.read(value + log)
+    require(len(payload) == value + log, "incomplete answer")
+    return payload[:value].decode(), payload[value:].decode()
+
+
+def read_row(stream, index, word):
+    require(stream.readline() == f"{index} {word}\n".encode(),
+            f"missing or out of order comparison {index} word {word!r}")
+    return Row(word, read_answer(stream), read_answer(stream))
+
+
+def reduce_search(stream, requests, check_row=None):
+    results = []
+    for i, request in enumerate(requests):
+        total = pending = frontier_pending = 0
+        unresolved = None
+        for length in range(request.depth + 1):
+            for letters in product(request.replies, repeat=length):
+                row = read_row(stream, i, "".join(letters))
+                if check_row is not None:
+                    check_row(request, row)
+                total += 1
+                if not row.ready():
+                    pending += 1
+                    frontier_pending += length == request.depth
+                    if length == request.depth or row.left != row.right:
+                        unresolved = row
+                elif row.left != row.right:
+                    break
+            else:
+                continue
+            break
+        if row.ready() and row.left != row.right:
+            verdict = "refused"
+        elif unresolved is not None:
+            verdict = "unknown"
+            row = unresolved
+        else:
+            verdict = "accepted"
+        results.append(Result(verdict, total, pending, frontier_pending, row))
+    require(not stream.read(1), "unexpected search suffix")
+    return results
+
+
+def check_replay(stream, results):
+    for index, result in enumerate(results):
+        row = result.selected
+        require(read_row(stream, index, row.word) == row, f"replay mismatch at {index} {row.word!r}")
+    require(not stream.read(1), "unexpected replay suffix")
