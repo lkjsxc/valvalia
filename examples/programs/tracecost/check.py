@@ -52,6 +52,12 @@ def cases(stage):
         for name in ("delayed", "wrong"):
             data = (FIX / f"{name}.trace").read_text()
             yield data, oracle.replay(data)
+    if stage >= 9:
+        data = (FIX / "cancel.trace").read_text()
+        for request in [data, data + "cancel 0\n", data + "cancel 2\n",
+                        data + "cancel 4\n", data.replace("cancel 2", "cancel 1"),
+                        "track\nrun nothing\n", "track\nrun bad\ncancel 0\n"]:
+            yield request, oracle.replay(request)
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -112,7 +118,7 @@ def run(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

@@ -51,6 +51,12 @@ impl Reader {
         }
     }
 
+    pub fn cancel(&mut self, id: usize) -> Option<Release> {
+        let index = self.pending.iter().position(|batch| batch.id == id)?;
+        let batch = self.pending.remove(index);
+        Some(Release { batch: id, worker: self.id, version: batch.version })
+    }
+
     pub fn collect(&mut self) -> Vec<Reply> {
         std::mem::take(&mut self.replies)
     }

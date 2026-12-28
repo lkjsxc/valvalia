@@ -1,25 +1,84 @@
 use crate::maps::{Table, empty};
 use crate::trace::{Publication, Problem};
+use crate::worker::Release;
 
-/// The owner publishes snapshots. A worker borrows one only inside a drain.
+// Slot identity is never reused. Empty slots carry no symbol payload.
+struct Slot {
+    table: Option<Table>,
+    readers: [usize; 2],
+}
+
+impl Slot {
+    fn new(table: Table) -> Self {
+        Self { table: Some(table), readers: [0, 0] }
+    }
+
+    fn idle(&self) -> bool {
+        self.readers[0] == 0 && self.readers[1] == 0
+    }
+}
+
 pub struct Store {
-    versions: Vec<Table>,
+    versions: Vec<Slot>,
+    current: usize,
+    closed: bool,
 }
 
 impl Store {
     pub fn new() -> Store {
         let mut versions = Vec::new();
-        versions.push(empty());
-        Store { versions }
+        versions.push(Slot::new(empty()));
+        Store { versions, current: 0, closed: false }
     }
 
     pub fn publish(&mut self, edit: &Publication) -> Result<(), Problem> {
-        let next = self.versions.last().unwrap().publish(edit)?;
-        self.versions.push(next);
+        let old = self.current;
+        let next = self.versions[old].table.as_ref().unwrap().publish(edit)?;
+        self.current = next.id;
+        self.versions.push(Slot::new(next));
+        self.reclaim(old);
         Ok(())
     }
 
+    pub fn retain(&mut self, key: &Release) {
+        assert_eq!(self.current, key.version);
+        self.versions[key.version].readers[key.worker] += 1;
+    }
+
+    pub fn release(&mut self, key: &Release) {
+        let count = &mut self.versions[key.version].readers[key.worker];
+        assert!(*count > 0);
+        *count -= 1;
+        self.reclaim(key.version);
+    }
+
+    fn reclaim(&mut self, version: usize) {
+        if (self.closed || version != self.current) && self.versions[version].idle() {
+            let retired = self.versions[version].table.take().unwrap();
+            assert_eq!(retired.id, version);
+            drop(retired);
+        }
+    }
+
     pub fn borrow(&self, version: usize) -> &Table {
-        &self.versions[version]
+        self.versions[version].table.as_ref().unwrap()
+    }
+
+    pub fn describe(&self, log: &mut String) {
+        log.push_str("live");
+        for (i, slot) in self.versions.iter().enumerate() {
+            if slot.table.is_some() {
+                log.push_str(&format!(" {i}"));
+            }
+        }
+        log.push('\n');
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+        self.reclaim(self.current);
+        for slot in &self.versions {
+            assert!(slot.table.is_none());
+        }
     }
 }

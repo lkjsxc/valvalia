@@ -111,6 +111,8 @@ def replay(data):
     records = immediate(data)
     queues = [[], []]
     log = []
+    track = data.splitlines()[0] == "track"
+    cancelled = set()
     version = 0
     batch = 0
     sequence = 0
@@ -121,7 +123,12 @@ def replay(data):
                 log.append(f"done {key} {worker} {v}\n")
             del queues[worker][:n]
 
-    for row in data.splitlines()[1:]:
+    def live():
+        if track:
+            ids = {version} | {v for queue in queues for _, v, _ in queue}
+            log.append("live" + "".join(f" {v}" for v in sorted(ids)) + "\n")
+
+    for line, row in enumerate(data.splitlines()[1:], 1):
         verb, *words = row.split()
         if verb == "map":
             version += 1
@@ -132,6 +139,25 @@ def replay(data):
             sequence += size
         if verb == "drain":
             drain(map(int, words))
+        if verb == "cancel":
+            target = int(words[0])
+            found = False
+            for worker, queue in enumerate(queues):
+                for ix, (key, v, samples) in enumerate(queue):
+                    if key == target:
+                        cancelled.update(samples)
+                        del queue[ix]
+                        log.append(f"cancel {key} {worker} {v}\n")
+                        found = True
+                        break
+            if not found:
+                return f"error {line} 1 pending\n"
+        if verb in {"map", "enqueue", "cancel", "drain"}:
+            live()
     drain([batch, batch])
+    live()
+    if track:
+        log.append("live\n")
     assert sequence == len(records)
+    records = [r for r in records if r[0] not in cancelled]
     return "".join(log) + frames(records) + hot(records)

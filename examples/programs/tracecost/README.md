@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 8
-python3 -B "$T/check.py" native --through 8
+python3 -B "$T/check.py" interpreter --through 9
+python3 -B "$T/check.py" native --through 9
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -76,3 +76,12 @@ at most LEFT and RIGHT FIFO batches on the respective readers. EOF flushes
 both. Each `done BATCH WORKER VERSION` reports a completed batch in reader
 order within the round. The frame and hot reports follow in sample order.
 See [three outstanding versions](fixtures/delayed.trace).
+
+`cancel ID` removes one pending batch and reports `cancel BATCH WORKER VERSION`.
+Cancelling an unknown or settled batch fails the request. Cancelled samples
+leave gaps in the sequence and do not contribute any weight. `track` adds a
+`live` line with the sorted version IDs after each map, enqueue, drain and
+cancel, after the automatic flush, and after closing the final map. The owner
+keeps one linear claim per batch until a completion or cancellation notice
+matches it. Publication retires the previous table. Its payload is freed when
+retired and unclaimed. Empty ID slots stay until the request ends.

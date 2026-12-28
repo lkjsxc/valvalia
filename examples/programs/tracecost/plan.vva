@@ -25,6 +25,7 @@ pub enum Command {
     Publish(Publication),
     Enqueue(Batch),
     Drain(Limits),
+    Cancel(usize, usize),
 }
 
 struct Decoder {
@@ -105,6 +106,11 @@ pub fn decode(body: &str) -> Result<Vec<Command>, Problem> {
                 let batch = decoder.batch(&mut row, &lines)?;
                 i += batch.samples.len();
                 commands.push(Command::Enqueue(batch));
+            }
+            "cancel" => {
+                let id = row.number()? as usize;
+                row.end()?;
+                commands.push(Command::Cancel(row.line, id));
             }
             "drain" => {
                 let left = row.number()? as usize;

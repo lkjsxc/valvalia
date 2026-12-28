@@ -18,6 +18,7 @@ struct State {
     readers: [VecDeque<Batch>; 2],
     records: Vec<Record>,
     log: String,
+    track: bool,
 }
 
 fn resolve(batch: Batch) -> (usize, usize, Vec<Record>) {
@@ -30,6 +31,15 @@ fn resolve(batch: Batch) -> (usize, usize, Vec<Record>) {
 }
 
 impl State {
+    fn observe(&mut self) {
+        if !self.track { return; }
+        let mut ids = std::collections::BTreeSet::from([self.version]);
+        ids.extend(self.readers.iter().flatten().map(|batch| batch.version));
+        self.log.push_str("live");
+        for id in ids { write!(self.log, " {id}").unwrap(); }
+        self.log.push('\n');
+    }
+
     fn drain(&mut self, limits: [usize; 2]) {
         thread::scope(|scope| {
             let jobs: Vec<_> = self.readers.iter_mut().zip(limits).map(|(queue, n)| {
@@ -49,6 +59,8 @@ impl State {
 
     fn finish(mut self) -> String {
         self.drain([usize::MAX; 2]);
+        self.observe();
+        if self.track { self.log.push_str("live\n"); }
         self.records.sort_by_key(|row| row.0);
         let mut heat = Heat::default();
         for (seq, version, tid, weight, names) in self.records {
@@ -59,8 +71,8 @@ impl State {
     }
 }
 
-pub fn replay(body: &str) -> Answer<String> {
-    let mut state = State::default();
+pub fn replay(body: &str, track: bool) -> Answer<String> {
+    let mut state = State { track, ..State::default() };
     let mut seq = 0;
     let mut batch_id = 0;
     let mut lines = body.lines().enumerate();
@@ -68,7 +80,7 @@ pub fn replay(body: &str) -> Answer<String> {
         let mut fields = line.split_ascii_whitespace();
         let command = fields.next().unwrap();
         match command {
-            "run" | "thread" => (),
+            "run" | "thread" => continue,
             "map" => {
                 let mut edits = Vec::new();
                 while let Some(op) = fields.next() {
@@ -98,9 +110,18 @@ pub fn replay(body: &str) -> Answer<String> {
                 });
                 batch_id += 1;
             }
+            "cancel" => {
+                let id: usize = fields.next().unwrap().parse().unwrap();
+                let Some((worker, at)) = state.readers.iter().enumerate().find_map(|(w, q)| {
+                    q.iter().position(|b| b.id == id).map(|at| (w, at))
+                }) else { return Err(format!("error {} 1 pending\n", i+1)); };
+                let batch = state.readers[worker].remove(at).unwrap();
+                writeln!(state.log, "cancel {id} {worker} {}", batch.version).unwrap();
+            }
             "drain" => state.drain(std::array::from_fn(|_| fields.next().unwrap().parse().unwrap())),
             _ => panic!("bad witness command: {command}"),
         }
+        state.observe();
     }
     Ok(state.finish())
 }
