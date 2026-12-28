@@ -1,0 +1,8 @@
+struct Event { amount: i32 }
+struct System<'a> { last: &'a Event }
+fn main() {
+    let system;
+    let event = Event { amount: 3 };
+    system = System { last: &event };
+    assert_eq!(system.last.amount, 3);
+}

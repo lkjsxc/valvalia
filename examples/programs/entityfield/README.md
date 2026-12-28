@@ -134,3 +134,10 @@ checking every trace against both models. Sparse moves 100 of 200 entities
 for two ticks. Dense installs 64 particles and resolves all 2016 contacts
 on the second tick. Churn queues one particle per tick for 50 ticks,
 detaching the preceding velocity and replacing that particle each time.
+
+Stage 12 checks five pairs of shared Rust and valvalia sources in
+`probes/`. The invalid member of each pair must produce the expected
+diagnostic at the expected site. The corrected twin executes assertions
+under Rust and the selected engine. Cases cover growth during a mutable
+query, aliased velocities, a retained local event, reuse after moving a
+command and a component returned from a destroyed world.

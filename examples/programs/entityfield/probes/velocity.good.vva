@@ -1,0 +1,8 @@
+fn main() {
+    let mut velocity = 3i32;
+    let first = &mut velocity;
+    *first += 2;
+    let second = &mut velocity;
+    *second *= 2;
+    assert_eq!(velocity, 10);
+}

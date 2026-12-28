@@ -1,0 +1,9 @@
+struct WorldState { health: Vec<i32> }
+fn health<'a>(world: &'a WorldState) -> &'a i32 {
+    let temporary = WorldState { health: vec![10] };
+    &temporary.health[0]
+}
+fn main() {
+    let state = WorldState { health: vec![10] };
+    assert_eq!(*health(&state), 10);
+}

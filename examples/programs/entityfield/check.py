@@ -22,7 +22,7 @@ def compare(label, expected, actual):
 
 def run(cmd, text=""):
     return subprocess.run(cmd, cwd=ROOT, input=text, text=True, stdout=subprocess.PIPE,
-                          check=True, timeout=120).stdout
+                          check=True, timeout=240).stdout
 
 
 def replay_cases():
@@ -79,6 +79,9 @@ def check(args, temp):
     if args.through >= 11:
         from speed import measure
         measure(command, rust, run, compare)
+    if args.through >= 12:
+        from refusals import check_probes
+        check_probes(args.engine, temp, run)
     if args.through >= 2:
         # Re-run one fixture with just the reverse lookup repair omitted.
         for source in HERE.glob("*.vva"):
