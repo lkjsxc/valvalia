@@ -78,6 +78,7 @@ cat > "$work/source/snapshot.vva" <<'VVA'
 #[cfg(not(debug_assertions))] fn probe() -> i64 { release_only() }
 VVA
 snapshot_args=(snapshot.vva --source-dir "$work/source" --library-dir "$PWD/library" --entry probe)
+snapshot_store=(--store "$work/store" --store-key "$work/key")
 for setting in on off; do
     expected=41; bool=true
     if [[ $setting == off ]]; then expected=17; bool=false; fi
@@ -97,7 +98,15 @@ for setting in on off; do
     for pass in cold warm; do
         [[ $("$compiler" run "${args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key") == "$expected" ]] || fail "$setting $pass cache"
     done
-    "$compiler" build "${snapshot_args[@]}" --debug-assertions "$setting" --index --store "$work/store" --store-key "$work/key" -o "$work/image-$setting" > "$work/index-$setting"
+    "$compiler" build "${snapshot_args[@]}" --debug-assertions "$setting" --index "${snapshot_store[@]}" -o "$work/image-$setting" > "$work/index-$setting"
+    if [[ $setting == on ]]; then
+        # Check one full-library snapshot at the default capacity. Keeping both
+        # configurations selectable takes about 276 MB, above the 256 MiB default.
+        "$compiler" query "${snapshot_args[@]}" --debug-assertions on "${snapshot_store[@]}" --kind outline --limit 100 --bytes 32768 > "$work/default-on"
+        grep -q debug_only "$work/default-on" || fail 'default store lost debug declaration'
+        if grep -q release_only "$work/default-on"; then fail 'default store used opposite configuration'; fi
+        snapshot_store+=(--store-bytes 1073741824)
+    fi
 done
 on_snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/index-on")
 off_snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/index-off")
@@ -107,18 +116,18 @@ off_source=$(sed -n 's/.* source=\([^ ]*\).*/\1/p' "$work/index-off")
 [[ ${#on_source} == 64 && ${#off_source} == 64 && $on_source != "$off_source" ]] || fail 'configuration source identity collision'
 # Both config snapshots must remain independently selectable after the opposite build.
 for setting in on off; do
-    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key" --kind outline --limit 100 --bytes 32768 > "$work/query-$setting"
+    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" "${snapshot_store[@]}" --kind outline --limit 100 --bytes 32768 > "$work/query-$setting"
     active=debug_only; inactive=release_only
     if [[ $setting == off ]]; then active=release_only; inactive=debug_only; fi
     grep -q "$active" "$work/query-$setting" || fail "$setting snapshot lost active declaration"
     if grep -q "$inactive" "$work/query-$setting"; then fail "$setting snapshot used opposite configuration"; fi
     selected_snapshot=$on_snapshot; opposite_snapshot=$off_snapshot
     if [[ $setting == off ]]; then selected_snapshot=$off_snapshot; opposite_snapshot=$on_snapshot; fi
-    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key" --snapshot "$selected_snapshot" --kind outline --limit 100 --bytes 32768 > "$work/pinned-$setting"
+    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" "${snapshot_store[@]}" --snapshot "$selected_snapshot" --kind outline --limit 100 --bytes 32768 > "$work/pinned-$setting"
     grep -q "$selected_snapshot" "$work/pinned-$setting" || fail 'pinned snapshot identity'
     grep -q "$active" "$work/pinned-$setting" || fail 'pinned active declaration'
     if grep -q "$inactive" "$work/pinned-$setting"; then fail 'pinned opposite declaration'; fi
-    if "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key" --snapshot "$opposite_snapshot" > "$work/out" 2> "$work/err"; then fail 'snapshot crossed configurations'; fi
+    if "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" "${snapshot_store[@]}" --snapshot "$opposite_snapshot" > "$work/out" 2> "$work/err"; then fail 'snapshot crossed configurations'; fi
     grep -q E_QUERY_SNAPSHOT "$work/err" || fail 'opposite snapshot diagnostic'
 done
 [[ $("$compiler" run "${args[@]}" --no-opt --no-store) == 41 ]] || fail 'default differs from on'
