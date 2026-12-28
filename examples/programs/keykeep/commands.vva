@@ -112,7 +112,10 @@ impl Table {
 
     pub fn execute(&self, db: &mut Store, args: &[&[u8]], out: &mut Vec<u8>) {
         let result = match self.lookup(args) {
-            Ok(command) => command.call(db, args, out),
+            Ok(command) => {
+                db.journal.record(args);
+                command.call(db, args, out)
+            }
             Err(problem) => Err(problem),
         };
         if let Err(problem) = result {

@@ -1,0 +1,45 @@
+use crate::journal::Log;
+use crate::recovery::{self, Failure};
+use crate::replay::Server;
+
+pub struct Disk {
+    pub file: File,
+    pub name: String,
+}
+
+impl Log for Disk {
+    type Error = Failure;
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        self.file.write_all(bytes)?;
+        self.file.sync()?;
+        Ok(())
+    }
+}
+
+fn read(root: &mut Directory, name: &str) -> Result<Vec<u8>, Failure> {
+    let mut file = root.open(name)?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let count = file.read(&mut chunk)?;
+        if count == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+}
+
+pub fn open(root: &mut Directory, server: &mut Server, slot: i64) -> Result<Disk, Failure> {
+    let name = format!("{slot}.aof");
+    let mut file = root.open_append(&name)?;
+    root.sync()?;
+    let bytes = read(root, &name)?;
+    let valid = recovery::load(&mut server.db, &server.table, &bytes)?;
+    if valid < bytes.len() {
+        file.truncate(valid)?;
+        file.sync()?;
+    }
+    server.db.journal.enabled = true;
+    Ok(Disk { file, name })
+}

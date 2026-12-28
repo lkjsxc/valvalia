@@ -1,0 +1,58 @@
+mod journal;
+mod replay;
+mod transaction;
+mod commands;
+mod ordered;
+mod sorted;
+mod hashes;
+mod lists;
+mod ranks;
+mod expiry;
+mod supplied;
+mod timebase;
+mod errors;
+mod store;
+mod strings;
+mod number;
+mod wire;
+mod reply;
+mod connection;
+
+mod disk;
+mod recovery;
+
+use crate::recovery::Failure;
+use crate::replay::{Script, Server};
+
+fn serve(root: &mut Directory, bytes: &[u8], out: &mut Stdout) -> Result<(), Failure> {
+    let mut lock = root.open_append("keykeep.lock")?;
+    lock.lock_exclusive()?;
+    let mut script = Script { bytes, at: 0 };
+    let mut server = Server::new();
+    let mut log = disk::open(root, &mut server, 0)?;
+    while let Some(packet) = script.next() {
+        if packet.id == 10 {
+            // The recovery fixture can open many independent torn copies
+            // in one process. Discard all per-connection state on restart.
+            let slot = match number::parse(packet.data) {
+                Ok(n) if n >= 0 => n,
+                _ => return Err(Failure::Control),
+            };
+            server = Server::new();
+            log = disk::open(root, &mut server, slot)?;
+        } else {
+            server.feed(packet, &mut log, out)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut files: Directory) {
+    let bytes = input.read_to_end().unwrap();
+    match serve(&mut files, &bytes, &mut out) {
+        Ok(()) => {}
+        Err(Failure::Io(errno)) => out.write(format!("-IO {errno}\r\n").as_bytes()),
+        Err(Failure::Corrupt(offset)) => out.write(format!("-CORRUPT {offset}\r\n").as_bytes()),
+        Err(Failure::Control) => out.write(b"-ERR invalid log slot\r\n"),
+    }
+}

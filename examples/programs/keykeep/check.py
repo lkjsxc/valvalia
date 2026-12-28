@@ -38,10 +38,76 @@ def check(options, work):
     actual = run(command, script)
     elapsed = time.monotonic() - start
     compare('replies', expected.read_bytes(), actual)
+    if options.through >= 9:
+        recovery(command, model, work)
     if options.mutation:
         mutation(command, model, work)
     print(f'{options.engine} through {options.through}, {len(cases)} cases, '
           f'{len(list(fixtures.splits()))} splits, {len(actual)} bytes, {elapsed:.3f}s complete')
+
+
+def disk_command(command, root):
+    root.mkdir()
+    disk = command.copy()
+    disk[2] = HERE / 'durable.vva'
+    return disk + ['--grant', f'files={root.resolve()}']
+
+
+def after(model, setup, reads):
+    initial = run([model], setup)
+    both = run([model], setup + reads)
+    compare('oracle setup', initial, both[:len(initial)])
+    return both[len(initial):]
+
+
+def recovery(command, model, work):
+    base, batch, reads, prefix, tail = fixtures.recovery_rows()
+    before = fixtures.commands(*base)
+    full = before + fixtures.commands(*batch)
+    probes = fixtures.commands(*reads)
+    expected = run([model], full)
+    journal = prefix + tail
+    memory = fixtures.packet(10) + full + fixtures.packet(11)
+    compare('memory log', expected + journal, run(command, memory))
+
+    root = work / 'recovery'
+    disk = disk_command(command, root)
+    compare('initial file replies', expected, run(disk, full))
+    original = root / '0.aof'
+    compare('append log', journal, original.read_bytes())
+    old = after(model, before, probes)
+    new = after(model, full, probes)
+    if old == new:
+        raise ValueError('tail has no observable effect')
+
+    # File zero loads at process startup. Open a new independent file and
+    # construct a fresh server for each subsequent byte cut.
+    script = bytearray(probes)
+    replies = bytearray(new)
+    paths = [(original, journal)]
+    for cut in range(len(tail) + 1):
+        slot = cut + 1
+        path = root / f'{slot}.aof'
+        path.write_bytes(prefix + tail[:cut])
+        script.extend(fixtures.packet(10, str(slot).encode()) + probes)
+        complete = cut == len(tail)
+        replies.extend(new if complete else old)
+        paths.append((path, journal if complete else prefix))
+    want = work / 'recovery.expected'
+    want.write_bytes(replies)
+    compare('tail recovery', want.read_bytes(), run(disk, script))
+    suffix = b''.join(fixtures.record(row) for row in reads)
+    for path, recovered in paths:
+        compare(path.name, recovered + suffix, path.read_bytes())
+
+    bad = root / '999.aof'
+    damaged = prefix + fixtures.record(('BAD', 'k'))
+    bad.write_bytes(damaged)
+    compare('corrupt record', b'-CORRUPT %d\r\n' % (len(prefix) + 8),
+            run(disk, fixtures.packet(10, b'999') + probes))
+    compare('preserved on refusal', damaged, bad.read_bytes())
+    print(f'log {len(journal)} bytes, {len(tail)+1} cuts, {len(paths)} repaired or '
+          'intact files checked after append, corruption refused')
 
 
 def mutation(command, model, work):
@@ -68,7 +134,7 @@ def mutation(command, model, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 9), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 10), required=True)
     parser.add_argument('--mutation', action='store_true')
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)

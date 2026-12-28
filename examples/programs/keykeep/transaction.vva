@@ -50,6 +50,7 @@ impl Session {
     }
 
     fn watch(&mut self, db: &mut Store, key: &[u8]) {
+        db.journal.touch(key);
         let slot = db.slot(key);
         db.expire(slot, false);
         for previous in &self.watches {
@@ -63,6 +64,7 @@ impl Session {
     fn conflict(&self, db: &mut Store) -> bool {
         let mut changed = false;
         for watch in &self.watches {
+            db.journal.touch(&db.entries[watch.slot].key);
             db.expire(watch.slot, false);
             if db.entries[watch.slot].version != watch.version {
                 changed = true;

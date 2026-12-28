@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 9
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -35,7 +35,7 @@ are limited to 1 MiB each. Integers are signed 64-bit decimal without a plus.
 The script and the reply to each packet must fit in memory. An incomplete
 frame is retained and reparsed on the next packet.
 
-Channels 1 through 8 share a store. Commands are uppercase. SET key bytes
+Channels 1 through 9 share a store. Commands are uppercase. SET key bytes
 replaces the value. GET key returns a bulk string or null. APPEND key bytes
 returns the new byte count. INCR and DECR take a key, INCRBY and DECRBY
 also take an amount. Missing counters start at zero. Failed parsing and
@@ -87,3 +87,36 @@ Pops and deletes count only when they remove something. Version counters use
 usize and share the engine's checked arithmetic limit. Only queued commands
 own their input bytes. Direct requests borrow slices from the read buffer
 while writing to the same connection's separate reply field.
+
+## Append log
+
+For a persistent run grant a dedicated directory with no other users. Use a
+fresh directory for an empty store. The default log is `0.aof`.
+
+```sh
+mkdir -p target/keykeep-data
+"$VALVALIA_COMPILER" run examples/programs/keykeep/durable.vva --engine native \
+  --grant input --grant out --grant files=target/keykeep-data < script.bin
+```
+
+The server holds an exclusive lock on `keykeep.lock`. Each record begins with
+an eight-byte big-endian unsigned body size and contains one or more canonical
+bulk-array commands. One EXEC is one record. Unexecuted queues disappear on
+restart. The log includes reads because even a failed operation can expire a
+key or establish first-access order. Watch checks replay as TTL reads. The
+clock and outstanding traces are part of the stored state.
+
+All records completed by one packet are written and synced before its replies.
+An I/O error stops processing. A failed sync leaves the outcome uncertain.
+Restart reads the whole file and truncates an incomplete final header or body
+before appending. It refuses malformed complete frames or unknown commands.
+This handles torn suffixes. There is no checksum or protection against edits
+to otherwise valid records or lengths. Logs, packets and queued requests must
+fit in memory. Inline arguments have the same 1 MiB limit as bulk arguments.
+
+The fixture runner can switch to a new store within one process. Channel 10
+in the persistent entry takes a nonnegative decimal slot number and reopens
+`SLOT.aof` with fresh clients. In the in-memory entry channel 10 starts recording
+and channel 11 emits the raw log and ends recording. The recovery check uses
+both entries, checks every byte cut of the last transaction against Rust, then
+checks each repaired file after another append.

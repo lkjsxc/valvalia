@@ -147,6 +147,9 @@ pub fn request(bytes: &[u8]) -> Result<Frame<'_>, Fault> {
             while i < line.len() && line[i] != b' ' {
                 i += 1;
             }
+            if i - start > 1048576 {
+                return Err(Fault::Invalid(start + 1048576));
+            }
             args.push(&line[start..i]);
         }
         if args.is_empty() || args.len() > 1024 {

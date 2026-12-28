@@ -1,0 +1,65 @@
+use crate::commands::Table;
+use crate::connection::Connection;
+use crate::journal::Log;
+use crate::store::Store;
+
+pub struct Packet<'a> {
+    pub id: usize,
+    pub data: &'a [u8],
+}
+
+pub struct Script<'a> {
+    pub bytes: &'a [u8],
+    pub at: usize,
+}
+
+impl<'a> Script<'a> {
+    pub fn next(&mut self) -> Option<Packet<'a>> {
+        let start = self.at;
+        if start == self.bytes.len() {
+            return None;
+        }
+        assert!(self.bytes.len() - start >= 5);
+        let id = self.bytes[start] as usize;
+        let mut len = 0usize;
+        for &byte in &self.bytes[start + 1..start + 5] {
+            len = len * 256 + byte as usize;
+        }
+        let data = start + 5;
+        assert!(len <= self.bytes.len() - data);
+        self.at = data + len;
+        Some(Packet { id, data: &self.bytes[data..self.at] })
+    }
+}
+
+pub struct Server {
+    pub db: Store,
+    pub table: Table,
+    clients: Vec<Connection>,
+}
+
+impl Server {
+    pub fn new() -> Self {
+        let mut clients = Vec::new();
+        for _ in 0..10usize {
+            clients.push(Connection::new());
+        }
+        Self { db: Store::new(), table: Table::new(), clients }
+    }
+
+    pub fn feed<L: Log>(
+        &mut self,
+        packet: Packet<'_>,
+        log: &mut L,
+        out: &mut Stdout,
+    ) -> Result<(), L::Error> {
+        let client = &mut self.clients[packet.id];
+        client.feed(packet.data, packet.id, &self.table, &mut self.db);
+        self.db.journal.flush(log)?;
+        if !client.write.is_empty() {
+            out.write(&client.write);
+            client.write.clear();
+        }
+        Ok(())
+    }
+}

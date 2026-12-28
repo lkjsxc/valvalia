@@ -1,0 +1,57 @@
+use crate::commands::Table;
+use crate::store::Store;
+use crate::wire;
+
+pub enum Failure {
+    Io(i64),
+    Corrupt(usize),
+    Control,
+}
+
+impl From<i64> for Failure {
+    fn from(errno: i64) -> Self {
+        Self::Io(errno)
+    }
+}
+
+// The caller always supplies a fresh store. A malformed complete record
+// rejects the whole startup. Only a short final header or body is repairable.
+pub fn load(db: &mut Store, table: &Table, bytes: &[u8]) -> Result<usize, Failure> {
+    let mut at = 0usize;
+    let mut discard = Vec::new();
+    while bytes.len() - at >= 8 {
+        let start = at + 8;
+        let mut len = 0usize;
+        for &ch in &bytes[at..start] {
+            len = len * 256 + ch as usize;
+        }
+        if len > bytes.len() - start {
+            break;
+        }
+        if len == 0 {
+            return Err(Failure::Corrupt(at));
+        }
+        let end = start + len;
+        let mut pos = start;
+        while pos < end {
+            if bytes[pos] != b'*' {
+                return Err(Failure::Corrupt(pos));
+            }
+            let frame = match wire::request(&bytes[pos..end]) {
+                Ok(frame) => frame,
+                Err(_) => return Err(Failure::Corrupt(pos)),
+            };
+            let command = match table.lookup(&frame.args) {
+                Ok(command) => command,
+                Err(_) => return Err(Failure::Corrupt(pos)),
+            };
+            // A type or arithmetic error can still have caused lazy expiry.
+            // Re-run that access and discard both successful and error replies.
+            let _ = command.call(db, &frame.args, &mut discard);
+            discard.clear();
+            pos += frame.end;
+        }
+        at = end;
+    }
+    Ok(at)
+}

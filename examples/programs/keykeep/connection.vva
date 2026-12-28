@@ -48,6 +48,9 @@ impl Connection {
                             }
                         } else {
                             self.session.request(table, db, &frame.args, &mut self.write);
+                            if db.journal.enabled {
+                                db.journal.finish();
+                            }
                         }
                         Ok(frame.end)
                     }

@@ -1,3 +1,6 @@
+mod journal;
+mod replay;
+mod memory;
 mod transaction;
 mod commands;
 mod ordered;
@@ -17,29 +20,19 @@ mod reply;
 mod connection;
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let script = input.read_to_end().unwrap();
-    let table = commands::Table::new();
-    let mut db = store::Store::new();
-    let mut clients = Vec::new();
-    for _ in 0..10usize {
-        clients.push(connection::Connection::new());
-    }
-    let mut i = 0usize;
-    while i < script.len() {
-        let id = script[i] as usize;
-        assert!(id < clients.len() && script.len() - i >= 5);
-        let mut n = 0usize;
-        for &byte in &script[i + 1..i + 5] {
-            n = n * 256 + byte as usize;
+    let bytes = input.read_to_end().unwrap();
+    let mut script = replay::Script { bytes: &bytes, at: 0 };
+    let mut server = replay::Server::new();
+    let mut log = memory::Buffer { bytes: Vec::new() };
+    while let Some(packet) = script.next() {
+        if packet.id == 10 {
+            log.bytes.clear();
+            server.db.journal.enabled = true;
+        } else if packet.id == 11 {
+            out.write(&log.bytes);
+            server.db.journal.enabled = false;
+        } else {
+            server.feed(packet, &mut log, &mut out).unwrap();
         }
-        i += 5;
-        assert!(n <= script.len() - i);
-        let client = &mut clients[id];
-        client.feed(&script[i..i + n], id, &table, &mut db);
-        if !client.write.is_empty() {
-            out.write(&client.write);
-            client.write.clear();
-        }
-        i += n;
     }
 }

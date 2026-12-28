@@ -160,3 +160,29 @@ def transactions():
         send(4, ('EXEC',), ('GET', 'w')),
         *(packet(i) for i in range(1, 5)),
     ])
+
+
+def record(*rows):
+    body = b''.join(frame(*row) for row in rows)
+    return struct.pack('>Q', len(body)) + body
+
+
+def recovery_rows():
+    base = [
+        ('TIME', 12), ('SET', 's', b'a\x00'), ('SET', 'n', -3),
+        ('RPUSH', 'l', 1), ('LPUSH', 'l', 2), ('HSET', 'h', 'z', 7),
+        ('HSET', 'h', 'a', 'v'), ('ZADD', 'z', 5, 'b', 5, 'a'),
+        ('EXPIRE', 's', 5), ('SET', 'gone', 'x'), ('EXPIRE', 'gone', 2),
+        ('TIME', 14), ('WATCH', 'gone'), ('TIME', 13), ('UNWATCH',),
+        ('MULTI',), ('SET', 'n', 50), ('DISCARD',),
+    ]
+    # Discarded writes never appear. The watch expired 'gone' at tick 14.
+    prefix = b''.join(record(row) for row in base[:12] + [('TTL', 'gone'), ('TIME', 13)])
+    changes = [('INCR', 'n'), ('APPEND', 's', b'\xff')]
+    batch = [('MULTI',), *changes, ('EXEC',)]
+    reads = [
+        ('GET', 's'), ('GET', 'n'), ('LRANGE', 'l', 0, -1), ('HGETALL', 'h'),
+        ('ZRANGE', 'z', 0, -1), ('TTL', 's'), ('GET', 'gone'), ('TRACE',),
+        ('INCR', 'n'),
+    ]
+    return base, batch, reads, prefix, record(*changes)

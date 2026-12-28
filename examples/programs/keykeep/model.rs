@@ -85,7 +85,16 @@ fn event(s: &[u8], i: &mut usize, depth: usize) -> Parse<()> {
 fn request(s: &[u8], i: &mut usize) -> Parse<Args> {
     let start = *i;
     if s[*i] != b'*' {
-        let args: Args = line(s, i)?
+        let text = line(s, i)?;
+        let mut begin = 0;
+        for (offset, &ch) in text.iter().enumerate() {
+            if ch == 32 {
+                begin = offset + 1
+            } else if offset - begin == 1048576 {
+                return Err(Some(start + offset));
+            }
+        }
+        let args: Args = text
             .split(|&x| x == 32)
             .filter(|b| !b.is_empty())
             .map(|b| b.to_vec())

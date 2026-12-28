@@ -24,6 +24,7 @@ impl Entry {
 }
 
 pub struct Store {
+    pub journal: crate::journal::Journal,
     pub now: i64,
     pub removals: Vec<crate::expiry::Removal>,
     pub entries: Vec<Entry>,
@@ -31,7 +32,7 @@ pub struct Store {
 
 impl Store {
     pub fn new() -> Self {
-        Self { now: 0, removals: Vec::new(), entries: Vec::new() }
+        Self { journal: crate::journal::Journal::new(), now: 0, removals: Vec::new(), entries: Vec::new() }
     }
 
     // Stable slot numbers survive deletion so that watches can see reinsertion.
