@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 3
-python3 -B examples/programs/casecut/check.py native --through 3
+python3 -B examples/programs/casecut/check.py interpreter --through 4
+python3 -B examples/programs/casecut/check.py native --through 4
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -31,3 +31,10 @@ invalid. A difference from naive splitting in field count gives failure F.
 hex and zero-based input offsets. G ranges from 1 to the number of units.
 The ith boundary is floor(i × units / G). LF ends a line and stays attached,
 including after CR. A final unterminated fragment is a line.
+
+`run ID local|pipe line|byte HEX` asks for the original at round and
+trial zero. Further trials and rounds start at one. Each reply is echoed.
+Begin at min(2,n) parts, commit the first matching failure code and restart.
+After a miss double G up to n, stopping on a miss at n or empty input.
+The cut record gives ID, round, trial, unit, G, current half-open byte
+range and verdict. The done record gives ID, final hex and original offsets.

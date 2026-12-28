@@ -177,6 +177,65 @@ def partitions(c):
     c.check("cuts line 1 -\n", "error limit\n")
 
 
+def reference(data, mode="byte", driver=judge, ident=1):
+    # Generate *all* alternatives from lists of indexed bytes before
+    # deciding which replies would be observed on a serial wire.
+    original = driver(data)
+    log = [f"ask {ident} 0 0 {encoded(data)}", f"say {ident} 0 0 {original}"]
+    kept = list(enumerate(data))
+    if not original.startswith("fail "):
+        log.append(f"skip {ident} {original}")
+        return log, kept
+    round_id = 0
+    for unit in [mode]:
+        g = 2
+        while kept:
+            rows = units(kept, unit)
+            g = min(len(rows), g)
+            round_id += 1
+            alternatives = list(deletions(rows, g))
+            answers = [driver(payload(rest)) for _,_,rest in alternatives]
+            winner = next((k for k,x in enumerate(answers) if x == original), None)
+            for k, (_,_,rest) in enumerate(alternatives):
+                key = f"{ident} {round_id} {k+1}"
+                log += [f"ask {key} {encoded(payload(rest))}", f"say {key} {answers[k]}"]
+                if k == winner:
+                    break
+            if winner is None:
+                log.append(f"miss {ident} {round_id} {unit} {g}")
+                if g == len(rows):
+                    break
+                g *= 2
+            else:
+                a,b,kept = alternatives[winner]
+                log.append(f"cut {ident} {round_id} {winner+1} {unit} {g} {a} {b} {original}")
+                g = 2
+    log.append(f"done {ident} {encoded(payload(kept))} {offsets(kept)}")
+    return log, kept
+
+
+def lines(rows):
+    return "".join(row + "\n" for row in rows)
+
+
+def replies(rows):
+    return lines(row for row in rows if row.startswith("say "))
+
+
+@stage
+def reductions(c):
+    for mode in ["line","byte"]:
+        text = expected = ""
+        for data in [b"", b"XYZ", b"B", b"ABC", b"ACd", b"A\nC\nend", b"\nA\nA\nC\nC\n"]:
+            log, _ = reference(data, mode)
+            text += f"run 1 local {mode} {encoded(data)}\n"
+            expected += lines(log)
+        c.check(text, expected)
+    for data, driver in [(b'a,"b,c",d',csv_driver), (b'abc', lambda s:"fail E"), (b'', lambda s:"fail E")]:
+        log, _ = reference(data, driver=driver)
+        c.check(f"run 1 pipe byte {encoded(data)}\n"+replies(log), lines(log))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
