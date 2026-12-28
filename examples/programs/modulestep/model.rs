@@ -218,26 +218,119 @@ fn arithmetic(op: u8, stack: &mut Vec<u64>, at: usize) -> Answer<u64> {
     Ok(v.rem_euclid(modulo) as u64)
 }
 
-fn call(w: &Wasm, f: usize, mut vars: Vec<u64>) -> Answer<u64> {
-    let (locals, offset, data) = &w.code[f-w.imports.len()];
-    let mut r = Input { data, offset: *offset };
-    vars.resize(vars.len() + locals.len(), 0);
-    let mut s = Vec::new();
-    while !r.data.is_empty() {
-        let at = r.offset;
+struct Instr {
+    pos: usize,
+    op: u8,
+    arg: u64,
+    targets: Vec<usize>,
+    result: T,
+    yes: Vec<Instr>,
+    no: Vec<Instr>,
+    alt: Option<usize>,
+    end: usize,
+}
+
+// Parse a tree. The interpreter returns branch depths through Rust recursion.
+fn tree(r: &mut Input, level: usize) -> Answer<(Vec<Instr>,u8,usize)> {
+    let mut out = vec![];
+    loop {
+        let pos = r.offset;
+        if r.data.is_empty() { return Err(("End",pos)); }
         let op = r.byte()?;
+        if op==5 || op==11 { return Ok((out,op,pos)); }
+        let mut i = Instr { pos,op,arg:0,targets:vec![],result:Void,
+                            yes:vec![],no:vec![],alt:None,end:pos };
         match op {
-            11 => return Ok(s.pop().unwrap_or(0)),
+            2..=4 => {
+                let t = r.byte()?;
+                if t != 64 { i.result = val(t,pos+1)?; }
+                if level==128 { return Err(("Limit",pos)); }
+                let (yes,delim,mut end) = tree(r,level+1)?;
+                i.yes = yes;
+                if delim==5 {
+                    if op!=4 { return Err(("Else",end)); }
+                    i.alt = Some(end);
+                    let (no,last,q) = tree(r,level+1)?;
+                    if last!=11 { return Err(("Else",q)); }
+                    i.no = no;
+                    end=q;
+                }
+                i.end=end;
+            }
+            14 => {
+                for _ in 0..r.num(128)? { i.targets.push(r.size()?); }
+                i.arg = r.size()? as u64;
+            }
+            12|13|32..=34 => i.arg=r.size()? as u64,
+            65 => i.arg=r.int(32,true)? as u32 as u64,
+            66 => i.arg=r.int(64,true)? as u64,
+            0|1|15|26|27|69..=90|103..=138|167|172|173 => (),
+            _ => return Err(("Opcode",pos)),
+        }
+        out.push(i);
+    }
+}
+
+fn sequence(ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -> Answer<Option<usize>> {
+    for i in ops {
+        let (op,at,n)=(i.op,i.pos,i.arg as usize);
+        match op {
+            0 => return Err(("Unreachable",at)),
+            1 => (),
+            2..=4 => {
+                let body=if op==4 && s.pop()==Some(0) { &i.no } else { &i.yes };
+                let len=s.len();
+                loop {
+                    match sequence(body,s,vars)? {
+                        Some(0) if op==3 => { s.truncate(len); continue; }
+                        Some(0) => {
+                            let v = if i.result!=Void { s.pop() } else { None };
+                            s.truncate(len);
+                            s.extend(v);
+                        }
+                        Some(k) => return Ok(Some(k-1)),
+                        None => (),
+                    }
+                    break;
+                }
+            }
+            12 => return Ok(Some(n)),
+            13 => if s.pop()!=Some(0) { return Ok(Some(n)); },
+            14 => {
+                let k=s.pop().unwrap() as usize;
+                return Ok(Some(i.targets.get(k).copied().unwrap_or(n)));
+            }
+            15 => return Ok(Some(usize::MAX)),
             26 => { s.pop().unwrap(); }
-            32 => s.push(vars[r.size()?]),
-            33 => vars[r.size()?] = s.pop().unwrap(),
-            34 => vars[r.size()?] = *s.last().unwrap(),
-            65 => s.push(r.int(32,true)? as u32 as u64),
-            66 => s.push(r.int(64,true)? as u64),
-            _ => { let z = arithmetic(op, &mut s, at)?; s.push(z); }
+            27 => {
+                let test=s.pop().unwrap();
+                let y=s.pop().unwrap();
+                if test==0 { *s.last_mut().unwrap()=y; }
+            }
+            32 => s.push(vars[n]),
+            33 => vars[n]=s.pop().unwrap(),
+            34 => vars[n]=*s.last().unwrap(),
+            65|66 => s.push(i.arg),
+            _ => { let z=arithmetic(op,s,at)?; s.push(z); }
         }
     }
-    Err(("End", r.offset))
+    Ok(None)
+}
+
+fn function(w: &Wasm, f: usize) -> Answer<(Vec<Instr>,usize)> {
+    let (_, offset, data)=&w.code[f-w.imports.len()];
+    let mut r=Input { data, offset:*offset };
+    let (ops,last,end)=tree(&mut r,0)?;
+    if last!=11 { return Err(("Else",end)); }
+    if !r.data.is_empty() { return Err(("Trailing",r.offset)); }
+    Ok((ops,end))
+}
+fn call(w: &Wasm, f: usize, mut vars: Vec<u64>) -> Answer<u64> {
+    let (ops,_) = function(w,f)?;
+    vars.resize(vars.len()+w.code[f-w.imports.len()].0.len(),0);
+    let mut s=vec![];
+    sequence(&ops,&mut s,&mut vars)?;
+    Ok(if w.types[w.funcs[f]].1==Void { 0 } else { s.pop().unwrap() })
 }
 fn execute(data: &[u8]) -> Answer<String> {
     let w = parse(data)?;

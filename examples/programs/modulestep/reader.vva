@@ -23,6 +23,9 @@ pub enum Reason {
     Export,
     End,
     Fuel,
+    Unreachable,
+    Label,
+    Else,
 }
 
 #[derive(Debug, Copy, Clone)]

@@ -43,6 +43,11 @@ def cases(stage):
     for name, data, answer in integer_cases():
         yield name, 6, data, answer
 
+    if stage < 5:
+        return
+    for i, (data, v) in enumerate(control()):
+        yield f"control/{i}", 6, data, None if v is None else f"= {v}"
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -135,3 +140,23 @@ def integer_cases():
                 yield f'int{width}/{base+i}/{x}/{y}', data, answer
     for op, wide, answer in [(167, True, 2**32-1), (172, False, 2**64-1), (173, False, 2**32-1)]:
         yield f'cast/{op}', simple(const(-1, wide) + bytes([op]), 'i' if wide else 'l'), f'= {answer}'
+
+
+def hx(text):
+    return bytes.fromhex(text)
+
+
+def control():
+    for c in (0, 1, 2, -1):
+        yield simple(const(c) + hx('04 7f 41 0a 05 41 14 0b')), 10 if c else 20
+        yield simple(hx('41 01 41 02') + const(c) + b'\x1b'), 1 if c else 2
+        # br_table targets the inner block at zero and the outer by default.
+        yield simple(hx('02 7f 02 7f 41 09') + const(c) +
+                     hx('0e 01 00 01 0b 41 01 6a 0b')), 9 if c else 10
+        yield simple(hx('02 7f 41 06') + const(c) + hx('0d 00 1a 41 07 0b')), 6 if c else 7
+    yield simple(hx('02 40 41 0f 0f 0b 41 00')), 15
+    yield simple(hx('02 7f 41 09 41 04 0c 00 0b')), 4
+    yield simple(hx('41 05 21 00 02 40 03 40 20 00 45 0d 01 20 01 20 00 6a 21 01 '
+                    '20 00 41 01 6b 21 00 0c 00 0b 0b 20 01'), locals_='ii'), 15
+    yield simple(hx('41 01 22 00 1a 20 00'), locals_='i'), 1
+    yield simple(hx('00')), None
