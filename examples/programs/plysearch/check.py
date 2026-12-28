@@ -1,6 +1,6 @@
 """Cumulative script comparisons. All temporary sources stay under target."""
 import argparse
-from oracle import Position, name
+from oracle import Position, divide, name
 import difflib
 import os
 from pathlib import Path
@@ -83,6 +83,22 @@ def fixtures(stage):
                     if len(m) > 4 or m[2:] == b.target or m in b.castles():
                         data += f"trace {m}\n"
                         expected += f"{fen}\n> {b.child(m).fen()}\n< {fen}\n"
+    if stage >= 5:
+        for i, row in enumerate((root / "count").read_text().splitlines()):
+            limit, fen = row.split(" ", 1)
+            b = Position.parse(fen)
+            data += "position " + fen + "\n"
+            expected += fen + "\n"
+            for depth in range(int(limit) + 1):
+                answer = divide(b, depth)
+                if i == 0:
+                    assert answer.endswith(f"total {[1, 20, 400, 8902][depth]}\n")
+                data += f"count {depth}\n"
+                expected += answer
+            data += "trace\n"
+            expected += fen + "\n"
+        data += "count 6\ncount -1\n"
+        expected += "error 0 depth\n" * 2
     return data, expected
 
 
@@ -98,7 +114,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--through", type=int, choices=range(1, 6), default=5)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

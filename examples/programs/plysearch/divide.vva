@@ -1,0 +1,65 @@
+// Count paths of exactly the requested length. Terminal positions
+// reached early have no continuation.
+use crate::board::*;
+use crate::generate::order;
+use crate::legal::{in_check, options};
+use crate::play::{make, undo};
+
+fn count(b: &mut Board, depth: usize) -> u64 {
+    if depth == 0 {
+        return 1;
+    }
+    if depth == 1 {
+        return crate::legal::leaf_count(b);
+    }
+    let mut total = 0u64;
+    let side = b.side;
+    for m in options(b) {
+        let ticket = make(b, m);
+        if !in_check(b, side) {
+            total += count(b, depth - 1);
+        }
+        undo(b, ticket);
+    }
+    total
+}
+
+pub struct Branch {
+    pub first: Move,
+    pub paths: u64,
+}
+
+pub struct Divide {
+    pub branches: Vec<Branch>,
+    pub total: u64,
+}
+
+pub fn divide(b: &mut Board, depth: usize) -> Divide {
+    let mut branches = Vec::new();
+    if depth == 0 {
+        return Divide { branches, total: 1 };
+    }
+    let mut total = 0u64;
+    let side = b.side;
+    let mut moves = options(b);
+    order(&mut moves);
+    for first in moves {
+        let ticket = make(b, first);
+        if !in_check(b, side) {
+            let paths = count(b, depth - 1);
+            branches.push(Branch { first, paths });
+            total += paths;
+        }
+        undo(b, ticket);
+    }
+    Divide { branches, total }
+}
+
+pub fn print(result: &Divide) -> String {
+    let mut text = String::new();
+    for row in &result.branches {
+        text.push_str(&format!("{} {}\n", coordinate(row.first), row.paths));
+    }
+    text.push_str(&format!("total {}", result.total));
+    text
+}

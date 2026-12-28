@@ -67,3 +67,48 @@ pub fn has_move(b: &mut Board) -> bool {
     }
     false
 }
+
+// With a stationary king, removing a single friendly piece can expose
+// only a sliding attack along a ray through that piece. Collect the
+// pinned first blockers once per leaf. The en passant exception
+// can remove a second blocker on a different square.
+fn blockers(b: &Board, king: usize) -> [bool; 120] {
+    let mut blocked = [false; 120];
+    for step in crate::geometry::STEPS {
+        let mut at = crate::geometry::shift(king, step);
+        while b.cells[at] == 0 {
+            at = crate::geometry::shift(at, step);
+        }
+        if b.cells[at] == WALL || b.cells[at] * b.side < 0 {
+            continue;
+        }
+        let first = at;
+        at = crate::geometry::shift(at, step);
+        while b.cells[at] == 0 {
+            at = crate::geometry::shift(at, step);
+        }
+        let p = -b.side * b.cells[at];
+        let straight = step == 1 || step == -1 || step == 10 || step == -10;
+        let expected = if straight { ROOK } else { BISHOP };
+        blocked[first] = p == QUEEN || p == expected;
+    }
+    blocked
+}
+
+pub fn leaf_count(b: &mut Board) -> u64 {
+    let side = b.side;
+    let king = if side == WHITE { b.white } else { b.black };
+    let checked = in_check(b, side);
+    let blocked = blockers(b, king);
+    let mut total = 0u64;
+    for m in options(b) {
+        if checked || m.from == king || m.to == b.target || blocked[m.from] {
+            if safe(b, m) {
+                total += 1;
+            }
+        } else {
+            total += 1;
+        }
+    }
+    total
+}

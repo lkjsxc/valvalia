@@ -34,3 +34,13 @@ entry point and compares both tools against the written transcript.
 * `legal` includes both castles and rejects self-check, including exposed
   rays after en passant. Candidates include promotions and en passant, and
   leave castling to the legality pass. Trace accepts legal moves only.
+* `count N` prints one `MOVE PATHS` per legal root move and a final
+  `total PATHS`. N is one digit from 0 to 5. Depth zero has one empty
+  path. A position with no legal moves at positive depth contributes
+  zero. Even 64 pieces with 32 moves each fit the u64 path count
+  at this limit. Large trees can still be expensive.
+
+`check.py` uses Rust 2021 and Python 3. The Python oracle represents a board
+as a dictionary of occupied file/rank pairs, walks attacks outward, and
+copies a fresh dictionary on each move. Initial counts through depth three
+are also checked against 1, 20, 400 and 8902.

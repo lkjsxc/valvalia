@@ -154,3 +154,17 @@ class Position:
     def legal(self):
         moves = list(self.candidates()) + list(self.castles())
         return sorted(m for m in moves if not self.child(m).checked(self.white))
+
+
+def count(b, depth):
+    if depth == 0:
+        return 1
+    if depth == 1:
+        return len(b.legal())
+    return sum(count(b.child(m), depth - 1) for m in b.legal())
+
+
+def divide(b, depth):
+    branches = {m: count(b.child(m), depth - 1) for m in b.legal()} if depth else {}
+    total = sum(branches.values()) if depth else 1
+    return "".join(f"{m} {n}\n" for m, n in branches.items()) + f"total {total}\n"

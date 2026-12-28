@@ -1,3 +1,4 @@
+mod divide;
 mod legal;
 mod play;
 mod trace;
@@ -21,6 +22,17 @@ impl From<Fault> for Error {
     }
 }
 
+// Even a syntactically valid position with 64 pieces has fewer
+// than 64 * 32 moves. That bound to the fifth power fits in u64.
+fn depth(s: &str) -> Result<usize, Error> {
+    let bytes = s.as_bytes();
+    if bytes.len() == 1 && bytes[0] >= b'0' && bytes[0] <= b'5' {
+        Ok((bytes[0] - b'0') as usize)
+    } else {
+        Err(Error { at: 0, reason: "depth" })
+    }
+}
+
 fn command(board: &mut Board, line: &str) -> Result<String, Error> {
     let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
     match op {
@@ -41,6 +53,7 @@ fn command(board: &mut Board, line: &str) -> Result<String, Error> {
         }
         "attacks" if arg == "w" => Ok(geometry::attacks(board, WHITE)),
         "attacks" if arg == "b" => Ok(geometry::attacks(board, BLACK)),
+        "count" => Ok(divide::print(&divide::divide(board, depth(arg)?))),
         "legal" if arg.is_empty() => Ok(generate::list(legal::moves(board))),
         "candidates" if arg.is_empty() => Ok(generate::list(generate::candidates(board))),
         _ => Err(Error { at: 0, reason: "command" }),
