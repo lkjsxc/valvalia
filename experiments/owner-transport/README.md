@@ -84,6 +84,64 @@ them again. The reader reuses the four function traces and checks the
 chosen map afresh on every request. A diagnostic equation check alone
 returns no approved paths.
 
+### Require the promise from the caller
+
+A producer can edit the helper, the conversion and its own map together.
+[caller.vva](caller.vva) supplies the reviewer's requirement independently.
+The proposed syntax is read by [promise.py](promise.py) outside the compiler.
+Keep it separate from the files given to `derive.py`.
+
+```rust
+owner_map PageColumns for columns(r: Rows) -> Banks =
+    ((r.0.1, r.1.1, r.2.1), (r.0.0, r.1.0, r.2.0));
+
+#[check_moves(of = advance, via = columns, map = PageColumns)]
+fn through_call(b: Banks) -> Banks;
+```
+
+The position in the tuple names an output owner. The projection there names
+its required input. The declaration executes no code. The reader consumes
+one declaration and one signature with the spelling above. It checks the
+tuple against the result type and uses each input leaf exactly once.
+
+The full replay above includes this check. To call the library from the
+experiment directory, supply the bytes of the already admitted
+`expanded.vvair` produced by the replay's three source fragments. The
+numeric bindings below belong to that fixture. The caller supplies them
+separately because the IR erases the source aliases.
+
+```python
+from pathlib import Path
+from promise import Caller, Relation
+
+caller = Caller(dict(advance=0, columns=1, through_call=10), dict(Rows=19, Banks=21))
+
+def check_pages(admitted_bytes):
+    fragment = Path("caller.vva").read_text(encoding="ascii")
+    offers = [Relation(0, 1, 10, Path("columns.map").read_text(encoding="ascii"))]
+    return caller.check(admitted_bytes, fragment, offers)
+```
+
+The producer supplies data for each relation in operation, conversion,
+candidate and map order. The reader requires exactly one record, checks
+all three function indices, checks its map and equation on actual bodies,
+then compares every origin with the caller's declaration. Only an accepted
+answer carries a mapping. Each request checks both inputs afresh, even
+when the unit and its move traces are reused.
+
+On the coordinated edit the producer can satisfy its own map and equation.
+The original caller gets `columns out.0.0 caller input.0.1 producer input.2.1`.
+Reversing the caller's tag projections accepts those same bytes. Omitting,
+duplicating or redirecting the relation to `backwards_tags` still fails.
+That sibling has the same signature and moves as `through_call` in the
+edited unit. Restoring the original declaration refuses the edit again.
+
+This assumes the reviewer controls the fragment and the local bindings.
+The replay pins the two probe calls to function 10. The library itself
+checks a relation between functions. It cannot establish that a given
+client uses that function or that the reviewed operation is the intended
+rotation. It authenticates no source, binding or build.
+
 ### How the independent check works
 
 The tool compiles the expanded program, runs ordinary IR admission again and
