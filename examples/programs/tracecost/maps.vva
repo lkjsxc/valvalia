@@ -1,0 +1,99 @@
+use crate::trace::{Edit, Event, Publication, Run, Problem, explain, address};
+use crate::lookup::{Names, Lookup, printable};
+
+#[derive(Clone)]
+pub struct Range {
+    pub lo: u32,
+    pub hi: u32,
+    pub name: String,
+}
+
+#[derive(Clone)]
+pub struct Table {
+    pub id: usize,
+    ranges: Vec<Range>,
+}
+
+impl Lookup<u32> for Table {
+    type Value = Range;
+
+    fn lookup(&self, pc: u32) -> Option<&Range> {
+        // The only candidate is the last interval beginning at or before pc.
+        let upper = self.ranges.partition_point(|r| r.lo <= pc);
+        if upper == 0 { return None; }
+        let r = &self.ranges[upper - 1];
+        if pc < r.hi { Some(r) } else { None }
+    }
+}
+
+impl Names for Table {
+    fn name(&self, pc: u32) -> Option<&str> {
+        let range = self.lookup(pc)?;
+        Some(range.name.as_str())
+    }
+}
+
+pub fn empty() -> Table {
+    Table { id: 0, ranges: Vec::new() }
+}
+
+impl Table {
+    // The draft is private. Even the last edit can abort publication.
+    pub fn publish(&self, change: &Publication) -> Result<Table, Problem> {
+        let mut draft = self.ranges.clone();
+        for edit in &change.edits {
+            match edit {
+                Edit::Load(lo, hi, name) => {
+                    if lo >= hi {
+                        return Err(Problem::Invalid(change.line, "range".to_string()));
+                    }
+                    let at = draft.partition_point(|r| r.lo < *lo);
+                    if (at > 0 && draft[at - 1].hi > *lo) ||
+                       (at < draft.len() && draft[at].lo < *hi) {
+                        return Err(Problem::Invalid(change.line, "overlap".to_string()));
+                    }
+                    draft.insert(at, Range { lo: *lo, hi: *hi, name: name.clone() });
+                }
+                Edit::Unload(lo) => {
+                    let at = draft.partition_point(|r| r.lo < *lo);
+                    if at == draft.len() || draft[at].lo != *lo {
+                        return Err(Problem::Invalid(change.line, "unload".to_string()));
+                    }
+                    draft.remove(at);
+                }
+            }
+        }
+        Ok(Table { id: self.id + 1, ranges: draft })
+    }
+
+    fn describe(&self, out: &mut String) {
+        out.push_str(&format!("version {}", self.id));
+        for r in &self.ranges {
+            out.push_str(&format!(" {}..{}={}", r.lo, r.hi, r.name));
+        }
+        out.push('\n');
+    }
+}
+
+pub fn audit(run: &Run) -> String {
+    let mut table = empty();
+    let mut out = String::new();
+    for event in &run.events {
+        match event {
+            Event::Map(change) => {
+                match table.publish(change) {
+                    Ok(next) => table = next,
+                    Err(e) => out.push_str(&explain(e)),
+                }
+                table.describe(&mut out);
+            }
+            Event::Hit(s) => {
+                for i in 0..s.stack.len() / 4 {
+                    let pc = address(&s.stack, i);
+                    out.push_str(&format!("at {pc} {}\n", printable(&table, pc)));
+                }
+            }
+        }
+    }
+    out
+}

@@ -5,6 +5,7 @@ import difflib
 import os
 from pathlib import Path
 import subprocess
+import oracle
 from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
@@ -16,6 +17,11 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 def cases(stage):
     yield (FIX / "read.trace").read_text(), (FIX / "read.out").read_text()
+    if stage >= 2:
+        data = (FIX / "maps.trace").read_text()
+        expected = (FIX / "maps.out").read_text()
+        compare("range model", oracle.audit(data).encode(), expected.encode())
+        yield data, expected
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -65,7 +71,7 @@ def run(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

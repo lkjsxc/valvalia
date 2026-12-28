@@ -1,3 +1,5 @@
+mod maps;
+mod lookup;
 mod fields;
 mod trace;
 
@@ -8,6 +10,7 @@ fn request(text: &str) -> Result<String, Problem> {
     let run = trace::read(body)?;
     match mode {
         "read" => Ok(trace::describe(&run)),
+        "maps" => Ok(maps::audit(&run)),
         _ => Err(Problem::Invalid(0, "mode".to_string())),
     }
 }

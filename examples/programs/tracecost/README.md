@@ -30,6 +30,13 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 1
-python3 -B "$T/check.py" native --through 1
+python3 -B "$T/check.py" interpreter --through 2
+python3 -B "$T/check.py" native --through 2
 ~~~
+
+`maps` audits edits. Version 0 is empty. Edits run left to right, using
+half-open address ranges and requiring an exact starting address on unload.
+An empty or reversed range, overlap or missing unload rejects the entire
+publication. This report continues after a rejection, prints the current
+version and sorted ranges after every attempt, and probes each sample address.
+An unknown address prints as `@` followed by its decimal value.

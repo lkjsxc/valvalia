@@ -98,6 +98,7 @@ fn request(text: &str) -> Answer<String> {
         }
         r.finish()?;
     }
+    if mode == "maps" { return analyze(mode, events); }
     if mode != "read" { return Err("error 0 1 mode\n".into()); }
     for event in events {
         match event {
@@ -126,4 +127,55 @@ fn main() {
     for part in input.split("\n%%\n") {
         print!("{}%%\n", request(part).unwrap_or_else(|e| e));
     }
+}
+
+type Symbols = std::collections::BTreeMap<u32, (u32, String)>;
+
+fn change(old: &Symbols, edits: Vec<(u32, Option<(u32, String)>)>) -> Answer<Symbols> {
+    let mut draft = old.clone();
+    for (lo, load) in edits {
+        if let Some((hi, name)) = load {
+            if hi <= lo { return Err("range".into()); }
+            if draft.iter().any(|(&a, (b, _))| lo < *b && a < hi) {
+                return Err("overlap".into());
+            }
+            draft.insert(lo, (hi, name));
+        } else if draft.remove(&lo).is_none() {
+            return Err("unload".into());
+        }
+    }
+    Ok(draft)
+}
+
+fn symbol(table: &Symbols, pc: u32) -> String {
+    match table.range(..=pc).next_back() {
+        Some((_, (end, name))) if pc < *end => name.clone(),
+        _ => format!("@{pc}"),
+    }
+}
+
+fn analyze(_mode: &str, events: Vec<Event>) -> Answer<String> {
+    let mut out = String::new();
+    let mut table = Symbols::new();
+    let mut version = 0;
+    for event in events {
+        match event {
+            Event::Map(line, edits) => {
+                match change(&table, edits) {
+                    Ok(next) => {
+                        table = next;
+                        version += 1;
+                    }
+                    Err(msg) => writeln!(out, "error {line} 1 {msg}").unwrap(),
+                }
+                write!(out, "version {version}").unwrap();
+                for (lo, (hi, name)) in &table { write!(out, " {lo}..{hi}={name}").unwrap(); }
+                out.push('\n');
+            }
+            Event::Hit(_, _, _, stack) => {
+                for pc in stack { writeln!(out, "at {pc} {}", symbol(&table, pc)).unwrap(); }
+            }
+        }
+    }
+    Ok(out)
 }
