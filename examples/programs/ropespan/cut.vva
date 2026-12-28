@@ -1,0 +1,54 @@
+use crate::rope::{self, Tree, Rope};
+
+#[derive(Clone, Copy)]
+pub enum Offset {
+    Outside,
+    Continuation,
+    Reversed,
+}
+
+pub fn name(err: Offset) -> &'static str {
+    match err {
+        Offset::Outside => "outside",
+        Offset::Continuation => "continuation",
+        Offset::Reversed => "reversed",
+    }
+}
+
+// Distinguish offsets beyond the end from those inside a scalar.
+// Edge splits retain the entire root, even when it is a single leaf.
+pub fn split(root: &Rope, at: usize) -> Result<(Rope, Rope), Offset> {
+    let end = root.size.bytes;
+    if at > end {
+        return Err(Offset::Outside);
+    }
+    if at == 0 {
+        return Ok((rope::from_text(""), root.clone()));
+    }
+    if at == end {
+        return Ok((root.clone(), rope::from_text("")));
+    }
+    match &root.tree {
+        Tree::Leaf(s) => {
+            if !s.is_char_boundary(at) {
+                return Err(Offset::Continuation);
+            }
+            let l = rope::single(s[..at].to_string());
+            let r = rope::single(s[at..].to_string());
+            Ok((l, r))
+        }
+        Tree::Branch(a, b) => {
+            let mid = a.size.bytes;
+            if at == mid {
+                return Ok((a.clone(), b.clone()));
+            }
+            if at < mid {
+                let (l, r) = split(a, at)?;
+                Ok((l, rope::join(r, b.clone())))
+            } else {
+                let (l, r) = split(b, at - mid)?;
+                Ok((rope::join(a.clone(), l), r))
+            }
+        }
+    }
+}

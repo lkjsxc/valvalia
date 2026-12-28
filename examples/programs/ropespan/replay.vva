@@ -1,0 +1,56 @@
+use crate::leaf;
+
+pub fn decode(raw: &str) -> String {
+    let mut result = String::new();
+    let mut escape = false;
+    for c in raw.chars() {
+        if escape {
+            match c {
+                'n' => result.push('\n'),
+                'r' => result.push('\r'),
+                '\\' => result.push('\\'),
+                _ => panic!("bad escape"),
+            }
+            escape = false;
+        } else if c == '\\' {
+            escape = true;
+        } else {
+            result.push(c);
+        }
+    }
+    assert!(!escape);
+    result
+}
+
+pub fn escaped(text: &str) -> String {
+    let mut result = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\\' => result.push_str("\\\\"),
+            _ => result.push(c),
+        }
+    }
+    result
+}
+
+pub fn show(text: &str, size: leaf::Size) -> String {
+    format!("ok {} {} {} |{}\n", size.bytes, size.scalars, size.lines, escaped(text))
+}
+
+pub fn run(log: &str) -> String {
+    let mut state = crate::session::empty();
+    let mut output = String::new();
+    for line in log.lines() {
+        let (op, arg) = line.split_once(' ').unwrap();
+        if op == "band" {
+            // This optional query uses erased calls. Worker entries have
+            // no reason to reach it and use only the ordinary step below.
+            output.push_str(&crate::selection::band(&state.marks, arg));
+        } else {
+            output.push_str(&crate::session::step(&mut state, op, arg));
+        }
+    }
+    output
+}

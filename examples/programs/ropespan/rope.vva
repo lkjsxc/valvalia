@@ -1,0 +1,138 @@
+use std::rc::Rc;
+use crate::leaf::{self, Size};
+use crate::summary::{self, Measure};
+
+#[derive(Clone)]
+pub enum Tree<T> {
+    Leaf(T),
+    Branch(Rc<Node<T>>, Rc<Node<T>>),
+}
+
+#[derive(Clone)]
+pub struct Node<T> {
+    pub tree: Tree<T>,
+    pub height: usize,
+    pub size: Size,
+}
+
+pub type Rope = Rc<Node<String>>;
+
+impl Measure<Node<String>> for leaf::TextMeasure {
+    type Value = Size;
+
+    fn of(node: &Node<String>) -> Size {
+        node.size
+    }
+
+    fn combine(left: Size, right: Size) -> Size {
+        leaf::append(left, right)
+    }
+}
+
+pub fn single(text: String) -> Rope {
+    let size = leaf::scan(&text);
+    assert!(size.bytes <= leaf::CAP);
+    Rc::new(Node {
+        tree: Tree::Leaf(text),
+        height: 1,
+        size,
+    })
+}
+
+fn branch(left: Rope, right: Rope) -> Rope {
+    let height = left.height.max(right.height) + 1;
+    let size = summary::pair::<Node<String>, leaf::TextMeasure>(&left, &right);
+    Rc::new(Node {
+        tree: Tree::Branch(left, right),
+        height,
+        size,
+    })
+}
+
+pub fn children(node: &Rope) -> (Rope, Rope) {
+    match &node.tree {
+        Tree::Leaf(_) => panic!("expected branch"),
+        Tree::Branch(a, b) => (a.clone(), b.clone()),
+    }
+}
+
+// The recursive join changes a child height by at most one.
+// A double rotation is necessary only if the inner grandchild is taller.
+fn balanced(a: Rope, b: Rope) -> Rope {
+    if a.height > b.height + 1 {
+        let (l, r) = children(&a);
+        if l.height >= r.height {
+            return branch(l, branch(r, b));
+        }
+        let (x, y) = children(&r);
+        return branch(branch(l, x), branch(y, b));
+    }
+    if b.height > a.height + 1 {
+        let (l, r) = children(&b);
+        if r.height >= l.height {
+            return branch(branch(a, l), r);
+        }
+        let (x, y) = children(&l);
+        return branch(branch(a, x), branch(y, r));
+    }
+    branch(a, b)
+}
+
+pub fn join(left: Rope, right: Rope) -> Rope {
+    if left.size.bytes == 0 {
+        return right;
+    }
+    if right.size.bytes == 0 {
+        return left;
+    }
+    if left.height > right.height + 1 {
+        let (a, b) = children(&left);
+        return balanced(a, join(b, right));
+    }
+    if right.height > left.height + 1 {
+        let (a, b) = children(&right);
+        return balanced(join(left, a), b);
+    }
+    branch(left, right)
+}
+
+fn assemble(parts: &[String]) -> Rope {
+    if parts.len() == 1 {
+        return single(parts[0].clone());
+    }
+    let mid = parts.len() / 2;
+    branch(assemble(&parts[..mid]), assemble(&parts[mid..]))
+}
+
+pub fn from_text(text: &str) -> Rope {
+    if text.is_empty() {
+        return single(String::new());
+    }
+    let parts = leaf::pack(text);
+    assemble(&parts)
+}
+
+fn walk(root: &Rope, flat: &mut String) -> (usize, Size) {
+    let (height, size) = match &root.tree {
+        Tree::Leaf(text) => {
+            assert!(text.len() <= leaf::CAP);
+            flat.push_str(text);
+            (1usize, leaf::scan(text))
+        }
+        Tree::Branch(a, b) => {
+            let (ha, sa) = walk(a, flat);
+            let (hb, sb) = walk(b, flat);
+            assert!(sa.bytes > 0 && sb.bytes > 0);
+            assert!(ha <= hb + 1 && hb <= ha + 1);
+            (ha.max(hb) + 1, leaf::append(sa, sb))
+        }
+    };
+    assert!(root.height == height && root.size == size);
+    (height, size)
+}
+
+pub fn checked(root: &Rope) -> String {
+    let mut flat = String::new();
+    walk(root, &mut flat);
+    flat
+}

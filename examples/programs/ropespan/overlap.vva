@@ -1,0 +1,55 @@
+use crate::interval::Index;
+
+#[derive(Clone, Copy)]
+pub struct Window {
+    pub start: usize,
+    pub end: usize,
+}
+
+fn collect(root: &Index, q: Window, output: &mut Vec<usize>) {
+    let Some(n) = root else { return; };
+    if n.max_end <= q.start {
+        return;
+    }
+    collect(&n.left, q, output);
+    let s = n.span;
+    if s.start < q.end && s.end > q.start {
+        output.push(s.id);
+    }
+    // Right keys start at least as late as this span.
+    if s.start < q.end {
+        collect(&n.right, q, output);
+    }
+}
+
+pub fn range(root: &Index, q: Window) -> Vec<usize> {
+    let mut ids = Vec::new();
+    if q.start < q.end {
+        collect(root, q, &mut ids);
+        ids.sort();
+    }
+    ids
+}
+
+pub fn point(root: &Index, at: usize) -> Vec<usize> {
+    // The largest usize cannot be inside a half-open interval.
+    range(root, Window { start: at, end: at.saturating_add(1) })
+}
+
+pub fn report(ids: &[usize]) -> String {
+    let mut result = String::from("hits");
+    for key in ids {
+        result.push_str(&format!(" {}", *key));
+    }
+    result.push('\n');
+    result
+}
+
+pub fn query(root: &Index, op: &str, arg: &str) -> String {
+    if op == "point" {
+        let offset = crate::edit::position(arg).unwrap();
+        return report(&point(root, offset));
+    }
+    let (start, end) = crate::edit::pair(arg).unwrap();
+    report(&range(root, Window { start, end }))
+}

@@ -1,0 +1,15 @@
+use crate::anchors;
+use crate::edit::{self, Edit, Failure};
+use crate::interval::Index;
+use crate::overwrite;
+use crate::rope::Rope;
+
+// On failure both roots retain their original identity. If the fast path
+// mutates a unique leaf, all validation has already succeeded.
+pub fn apply(text: &mut Rope, marks: &mut Index, change: &Edit) -> Result<(), Failure> {
+    if !overwrite::attempt(text, change) {
+        *text = edit::apply(text, change)?;
+    }
+    *marks = anchors::apply(marks, change);
+    Ok(())
+}
