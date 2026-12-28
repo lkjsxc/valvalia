@@ -1,3 +1,4 @@
+mod combine;
 mod parser;
 mod terminal;
 
@@ -20,6 +21,13 @@ fn run(request: &str) -> String {
     let s = &request[1..];
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
+        b'S' => {
+            let pair = combine::Then { first: ab, second: range("digit", b'0', b'9') };
+            match pair.parse(s, 0) {
+                Ok(((word, byte), n)) => format!("ok {n} {word} {byte}"),
+                Err(e) => fail(s, e),
+            }
+        }
         b'L' => match ab.parse(s, 0) {
             Ok((word, n)) => format!("ok {n} {word}"),
             Err(e) => fail(s, e),

@@ -1,5 +1,12 @@
 fn answer(cmd: u8, s: &str) -> String {
     match cmd {
+        b'S' => match s.strip_prefix("ab") {
+            None => "err 0 ab".into(),
+            Some(t) => match t.as_bytes().first() {
+                Some(b @ b'0'..=b'9') => format!("ok 3 {} {b}", &s[..2]),
+                _ => "err 2 digit".into(),
+            },
+        },
         b'L' if s.starts_with("ab") => format!("ok 2 {}", &s[..2]),
         b'L' => "err 0 ab".into(),
         b'D' if s.starts_with(|c: char| c.is_ascii_digit()) => format!("ok 1 {}", &s[..1]),
