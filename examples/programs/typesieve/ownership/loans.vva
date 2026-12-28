@@ -1,0 +1,10 @@
+struct Arena { root: usize }
+
+pub fn main() {
+    let mut arena = Arena { root: 0 };
+    let a = &mut arena;
+    a.root = 2;
+    let b = &mut arena;
+    b.root += 3;
+    assert_eq!(b.root, 5);
+}

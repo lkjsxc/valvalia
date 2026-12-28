@@ -1,0 +1,8 @@
+fn name(source: &str) -> &str {
+    let local = "temp".to_string();
+    &source[..2]
+}
+
+pub fn main() {
+    assert_eq!(name("id xy"), "id");
+}

@@ -112,7 +112,7 @@ finite domains for small coverage cases.
 ```sh
 D=examples/programs/typesieve
 for engine in interpreter native; do
-  python3 -B "$D/check.py" "$engine" --through 11
+  python3 -B "$D/check.py" "$engine" --through 12
   python3 -B "$D/mutation.py" "$engine"
 done
 ```
@@ -124,3 +124,8 @@ valvalia timing includes compilation and execution. Rust timings run the
 previously built debug witness. Ratios include those different startup costs.
 The mutation test builds a temporary copy that generalizes captured
 variables and checks the precise wrong result on the unchanged input.
+
+Stage 12 compiles and executes five ownership examples in Rust and the
+selected valvalia engine. The harness edits a private copy of each example
+to invalidate a borrow or reuse a moved value. It requires a specific
+Rust error code and a located valvalia diagnostic for each change.

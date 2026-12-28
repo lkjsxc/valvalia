@@ -74,6 +74,9 @@ def check(engine, stage, tmp):
     rust = witness(tmp)
     compare(rust, data, want, "rust")
     compare(command(engine), data, want, engine)
+    if stage >= 12:
+        from ownership import verify
+        verify(tmp, COMPILER, engine)
     if stage >= 11:
         from speed import measure
         measure(engine, rust, command(engine))
