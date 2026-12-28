@@ -60,6 +60,18 @@ def cases(stage):
         q, r = divmod(a, b)
         yield f"divrem {a} {b}", f"{q} {r}"
     yield "divrem 18 0", "zero"
+    if stage < 5:
+        return
+    for i, (a, b) in enumerate([(0, -1), (-1, 3), (21, -7), (-21, -5),
+                                (BASE**5+1, BASE**2-7), (1-BASE**5, 13),
+                                (-BASE**4, -BASE), (45, -200), (-17, 5)]):
+        k = [0, 1, 28, 29, 30, 75, 150, 60, 2][i]
+        t = abs(a)//abs(b) * (-1 if a*b < 0 else 1)
+        values = [a+b, a-b, a*b, a//b, a%b, a<<k, a>>k, t, a-b*t, -a]
+        yield f"int {a} {b} {k}", " ".join(map(str, values))
+    yield "int 0 0 1", "zero"
+    yield "int 5 1 4294967296", "width"
+    yield "int 5 1 -1", "width"
 
 
 def batch(engine, stage):
@@ -85,6 +97,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--through", type=int, choices=range(1, 6), default=5)
     args = parser.parse_args()
     batch(args.engine, args.through)
