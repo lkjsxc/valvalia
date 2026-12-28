@@ -1,0 +1,181 @@
+// A frame is smaller than the largest encoded case plus its envelope.
+// The reader stops at LF even when the driver keeps its pipe open.
+pub const MAX_BYTES: usize = 4096;
+pub const MAX_LINE: usize = 2 * MAX_BYTES + 256;
+
+pub enum Fault {
+    Read,
+    Eof,
+    Limit,
+    Syntax,
+    Hex,
+    Number,
+    Identity,
+    Verdict,
+}
+
+impl Fault {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Fault::Read => "read",
+            Fault::Eof => "eof",
+            Fault::Limit => "limit",
+            Fault::Syntax => "syntax",
+            Fault::Hex => "hex",
+            Fault::Number => "number",
+            Fault::Identity => "identity",
+            Fault::Verdict => "verdict",
+        }
+    }
+}
+
+impl From<i64> for Fault {
+    fn from(_errno: i64) -> Fault { Fault::Read }
+}
+
+pub fn line(input: &mut Stdin) -> Result<Option<String>, Fault> {
+    let mut frame = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        if input.read(&mut byte)? == 0 {
+            if frame.is_empty() { return Ok(None); }
+            return Err(Fault::Eof);
+        }
+        let b = byte[0];
+        if b == b'\n' {
+            return Ok(Some(String::from_utf8(frame).unwrap()));
+        }
+        if b < 32 || b > 126 { return Err(Fault::Syntax); }
+        if frame.len() == MAX_LINE { return Err(Fault::Limit); }
+        frame.push(b);
+    }
+}
+
+pub fn words(line: &str) -> Result<Vec<&str>, Fault> {
+    let mut fields = Vec::new();
+    for field in line.split(' ') {
+        if field.is_empty() || fields.len() == 16 {
+            return Err(Fault::Syntax);
+        }
+        fields.push(field);
+    }
+    Ok(fields)
+}
+
+pub fn number(text: &str) -> Result<usize, Fault> {
+    if text.is_empty() || text.len() > 9 { return Err(Fault::Number); }
+    if text.len() > 1 && text.as_bytes()[0] == b'0' {
+        return Err(Fault::Number);
+    }
+    let mut value = 0usize;
+    for &b in text.as_bytes() {
+        if b < b'0' || b > b'9' { return Err(Fault::Number); }
+        value = 10 * value + (b - b'0') as usize;
+    }
+    Ok(value)
+}
+
+fn nibble(b: u8) -> Result<u8, Fault> {
+    if b >= b'0' && b <= b'9' { return Ok(b - b'0'); }
+    if b >= b'a' && b <= b'f' { return Ok(10 + (b - b'a')); }
+    Err(Fault::Hex)
+}
+
+pub fn decode(text: &str) -> Result<Vec<u8>, Fault> {
+    if text == "-" { return Ok(Vec::new()); }
+    let digits = text.as_bytes();
+    if digits.len() > 2 * MAX_BYTES { return Err(Fault::Limit); }
+    if digits.is_empty() || digits.len() % 2 != 0 { return Err(Fault::Hex); }
+    let mut data = Vec::with_capacity(digits.len() / 2);
+    let mut index = 0usize;
+    while index < digits.len() {
+        let high = nibble(digits[index])?;
+        let low = nibble(digits[index + 1])?;
+        data.push(16 * high + low);
+        index += 2;
+    }
+    Ok(data)
+}
+
+fn append_hex(buf: &mut Vec<u8>, data: &[u8]) {
+    let alphabet = b"0123456789abcdef";
+    for &b in data {
+        buf.push(alphabet[(b >> 4) as usize]);
+        buf.push(alphabet[(b & 15) as usize]);
+    }
+}
+
+pub fn hex(left: &[u8], right: &[u8]) -> String {
+    let size = left.len() + right.len();
+    if size == 0 { return String::from("-"); }
+    let mut buf = Vec::with_capacity(2 * size);
+    append_hex(&mut buf, left);
+    append_hex(&mut buf, right);
+    String::from_utf8(buf).unwrap()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Verdict {
+    Pass,
+    Invalid,
+    Fail(u8),
+}
+
+impl Verdict {
+    pub fn text(&self) -> String {
+        match self {
+            Verdict::Pass => String::from("pass"),
+            Verdict::Invalid => String::from("invalid"),
+            Verdict::Fail(code) => format!("fail {}", *code as char),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Key {
+    pub id: usize,
+    pub round: usize,
+    pub trial: usize,
+}
+
+impl Key {
+    pub fn text(&self) -> String {
+        format!("{} {} {}", self.id, self.round, self.trial)
+    }
+}
+
+pub struct Reply {
+    pub key: Key,
+    pub verdict: Verdict,
+}
+
+pub fn read_reply(input: &mut Stdin) -> Result<Reply, Fault> {
+    let frame = line(input)?.ok_or(Fault::Eof)?;
+    let parts = words(&frame)?;
+    if parts.len() < 5 || parts[0] != "say" { return Err(Fault::Syntax); }
+    let key = Key {
+        id: number(parts[1])?,
+        round: number(parts[2])?,
+        trial: number(parts[3])?,
+    };
+    let verdict = match parts[4] {
+        "pass" if parts.len() == 5 => Verdict::Pass,
+        "invalid" if parts.len() == 5 => Verdict::Invalid,
+        "fail" if parts.len() == 6 => {
+            let code = parts[5].as_bytes();
+            if code.len() != 1 || code[0] < b'A' || code[0] > b'Z' {
+                return Err(Fault::Verdict);
+            }
+            Verdict::Fail(code[0])
+        }
+        _ => return Err(Fault::Verdict),
+    };
+    Ok(Reply { key, verdict })
+}
+
+pub fn exchange(input: &mut Stdin, out: &mut Stdout, key: Key, left: &[u8], right: &[u8]) -> Result<Verdict, Fault> {
+    out.write(format!("ask {} {}\n", key.text(), hex(left, right)).as_bytes());
+    let reply = read_reply(input)?;
+    if reply.key != key { return Err(Fault::Identity); }
+    Ok(reply.verdict)
+}

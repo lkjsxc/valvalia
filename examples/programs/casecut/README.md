@@ -1,0 +1,22 @@
+# Case Cut
+
+From the repository root set VALVALIA_COMPILER to an absolute path with its
+library beside it. The check requires Python 3 and rustc. It emits fresh
+valvalia IR in target/ and checks exact transcripts.
+
+```sh
+python3 -B examples/programs/casecut/check.py interpreter --through 1
+python3 -B examples/programs/casecut/check.py native --through 1
+"$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
+```
+
+One frame per LF, printable ASCII, exactly one space between fields. Send
+`probe ID HEX`. Answer `ask ID 0 0 HEX` with `say ID 0 0 VERDICT`. Only
+`fail X` (any single uppercase letter) starts a reduction. Both `pass` and
+`invalid` skip it. This command stops after the initial verdict. Integers
+are unsigned decimal with at most nine digits and no leading zero. Bytes
+are lowercase hex or `-` for empty, up to 4096 bytes. Maximum input frame
+8448 bytes excluding LF. An error ends the session. EOF is clean only
+between commands. No command execution, file access or ambient authority.

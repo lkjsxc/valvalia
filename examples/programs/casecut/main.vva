@@ -1,0 +1,30 @@
+mod wire;
+use wire::{Fault, Key, Verdict};
+
+fn command(input: &mut Stdin, out: &mut Stdout, line: &str) -> Result<(), Fault> {
+    let fields = wire::words(line)?;
+    if fields.len() != 3 || fields[0] != "probe" { return Err(Fault::Syntax); }
+    let id = wire::number(fields[1])?;
+    let data = wire::decode(fields[2])?;
+    let key = Key { id, round: 0, trial: 0 };
+    let verdict = wire::exchange(input, out, key, &data, b"")?;
+    let state = match verdict {
+        Verdict::Fail(_) => "start",
+        _ => "skip",
+    };
+    out.write(format!("{state} {id} {}\n", verdict.text()).as_bytes());
+    Ok(())
+}
+
+fn session(input: &mut Stdin, out: &mut Stdout) -> Result<(), Fault> {
+    while let Some(line) = wire::line(input)? {
+        command(input, out, &line)?;
+    }
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    if let Err(fault) = session(&mut input, &mut out) {
+        out.write(format!("error {}\n", fault.label()).as_bytes());
+    }
+}
