@@ -104,3 +104,53 @@ provider guard. It supports neither general recursion, arbitrary aliases
 and destructors nor asynchronous or failing cleanup. Python memory and
 recursion limits and valvalia's checked arithmetic and runtime limits
 still apply. Logical slots imply no physical heap or stack reservation.
+
+## Can another reader check the reserve?
+
+Run the certificate experiment from the same repository root.
+
+```sh
+python3 -B experiments/reserve/replay_certificates.py target/valvalia
+```
+
+The command admits six units, saves the source, IR and candidate JSON,
+and checks both sides of each capacity transition on both engines. It
+uses the same output options as the first replay. The two orders and
+the three files retain their original requests. The test also adds a
+second reborrow and an alternative target with the same signature as
+`save`. A write through the reborrow that immediately restores the old
+balance can exceed the reserve without changing the observed peak.
+
+[The producer](certificate.py) asks the original reader for a candidate.
+[The verifier](verify.py) imports only the Python standard library.
+Its `verify(ir, name, param, slots, cert)` inputs are the exact canonical
+text emitted and checked by valvalia, a separately selected request and
+an untrusted decoded JSON value. It assumes ordinary IR admission, a
+single file with unescaped canonical tokens and an initially idle pool.
+It does not authenticate an arbitrary source file or admit IR itself.
+
+- The header binds the IR digest, request and numeric provider parameter
+  and types. The verifier enumerates the direct-call closure including
+  both arms of every branch. The ordered `sites` rows give function,
+  instruction, opcode and operands for reads, writes, borrows, transfers,
+  branches, comparisons, returns and traps. Missing, duplicate and
+  redirected sites fail before evaluating a cost.
+- The `paths` cover stop zero and every acquisition prefix. Each gives
+  the root return, owners, settlements, guards, writes, peak and failing
+  capacity intervals. A site such as `f1.13/f87.32/f7.8` follows two
+  numeric call sites to an instruction. Failure rows include the guard,
+  trap, live and peak counters and the still unsettled owner origins.
+- The verifier follows exclusive reborrows from the entry, checks each
+  settlement against the original acquisition and evaluates the guarded
+  stores on each path. It derives the intervals and minimum again before
+  comparing the claims. A valid certificate may establish that a budget
+  is too small. That refusal retains the derived minimum. Invalid
+  evidence and unsupported cases provide no bound.
+
+The fragment requires a straight sequence of root acquisitions on
+completion, direct calls, plain payloads, checked usize arithmetic and
+explicit settlement. Loops, recursive calls, returned loans, embedded
+references, custom cleanup and unknown effects withhold an answer.
+The [replay](replay_certificates.py) includes a returned loan with two
+possible input origins. It checks that the verifier declines to pick one.
+This experiment confers no language guarantee.
