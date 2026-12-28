@@ -1,3 +1,4 @@
+mod middleware;
 mod echo;
 mod lookup;
 mod handler;
@@ -8,6 +9,9 @@ mod headers;
 mod line;
 
 fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
+    if stage == 7 {
+        return middleware::trace(input, option as usize);
+    }
     let request = line::parse(input)?;
     if stage >= 2 {
         let fields = headers::parse(input, request.end)?;

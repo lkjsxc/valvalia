@@ -1,6 +1,7 @@
 use std::io::{self,Read,Write};
 type Answer = Result<Vec<u8>,u16>;
 fn inspect(stage:u8, option:u8, data:&[u8])->Answer {
+    if stage==7{return trace(data,option)}
     let i=data.iter().position(|b|matches!(b,10|13)).unwrap_or(data.len());
     if i>256 {return Err(414)}
     if data.get(i..i+2)!=Some(b"\r\n"){return Err(400)}
@@ -141,4 +142,30 @@ fn handle(name:&str,value:&str,body:&[u8])->(u16, Vec<u8>) {
         }
     };
     (200,answer.to_vec())
+}
+
+fn trace(mut data:&[u8],limit:u8)->Answer{
+    let mut counts=std::collections::HashMap::new();
+    let mut trace=String::new();
+    let mut seen=0;
+    while !data.is_empty(){
+        let diag=inspect(3,0,data)?;
+        let meta=std::str::from_utf8(diag.split(|b|*b==10).next().unwrap()).unwrap();
+        let end=meta.split(' ').next().unwrap().parse::<usize>().unwrap();
+        let size=meta.split(' ').last().unwrap().parse::<usize>().unwrap();
+        let line=std::str::from_utf8(&data[..end-size]).unwrap();
+        let mut parts=line.split(' ');
+        let (name,value)=route(parts.next().unwrap(),parts.next().unwrap(),false)?;
+        let count=counts.entry(name).or_insert(0);
+        seen+=1;
+        if size>limit as usize{
+            trace+=&format!("count {seen} limit {name} {count} 413\n");
+        }else{
+            *count+=1;
+            let code=handle(name,value,&data[end-size..end]).0;
+            trace+=&format!("count {seen} limit {name} {count} handle {code}\n");
+        }
+        data=&data[end..];
+    }
+    Ok(trace.into_bytes())
 }

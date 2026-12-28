@@ -1,0 +1,76 @@
+use crate::{body, headers, line, router, handler};
+
+// Each connection owns the callbacks. A rejected upload increments the
+// attempt counter but never reaches the per-handler counter.
+pub struct Filters {
+    next: Box<dyn FnMut() -> usize>,
+    allowed: Box<dyn Fn(usize) -> bool>,
+    counts: [usize; 5],
+}
+
+pub struct Visit {
+    pub sequence: usize,
+    pub count: usize,
+    pub allowed: bool,
+}
+
+fn index(name: &str) -> usize {
+    match name {
+        "echo" => 0,
+        "post" => 1,
+        "lookup" => 2,
+        "new" => 3,
+        _ => 4,
+    }
+}
+
+pub fn filters(limit: usize) -> Filters {
+    let mut seen = 0usize;
+    Filters {
+        next: Box::new(move || {
+            seen += 1;
+            seen
+        }),
+        allowed: Box::new(move |n| n <= limit),
+        counts: [0; 5],
+    }
+}
+
+impl Filters {
+    pub fn enter(&mut self, name: &str, size: usize) -> Visit {
+        let sequence = (self.next)();
+        let allowed = (self.allowed)(size);
+        let slot = index(name);
+        if allowed {
+            self.counts[slot] += 1;
+        }
+        Visit { sequence, count: self.counts[slot], allowed }
+    }
+}
+
+pub fn trace(input: &[u8], limit: usize) -> Result<Vec<u8>, u16> {
+    let mut filters = filters(limit);
+    let mut pos = 0;
+    let mut output = Vec::new();
+    while pos < input.len() {
+        let data = &input[pos..];
+        let request = line::parse(data)?;
+        let fields = headers::parse(data, request.end)?;
+        let entity = body::parse(data, &fields)?;
+        let route = router::choose(request.method, request.target, false)?;
+        let visit = filters.enter(route.handler, entity.bytes.len());
+        let prefix = format!("count {} limit {} {} ", visit.sequence, route.handler, visit.count);
+        output.extend_from_slice(prefix.as_bytes());
+        if visit.allowed {
+            let code = match handler::dispatch(&route, &entity.bytes) {
+                Ok(response) => response.status,
+                Err(problem) => handler::error(problem).0,
+            };
+            output.extend_from_slice(format!("handle {}\n", code).as_bytes());
+        } else {
+            output.extend_from_slice(b"413\n");
+        }
+        pos += entity.end;
+    }
+    Ok(output)
+}

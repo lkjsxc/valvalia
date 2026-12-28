@@ -107,6 +107,15 @@ def fixtures(through):
         case(6, request(path), answer)
     case(6, request(b"/echo/a", b"POST", b"Content-Length: 3\r\n", b"a\0b"), b"a\0b")
 
+    if through < 7:
+        return
+    mixed = (request(b"/echo/a")+request(b"/echo/x", b"POST", b"Content-Length: 4\r\n", b"over")
+             +request(b"/item/x")+request(b"/echo/b")
+             +request(b"/echo/x", b"POST", b"Content-Length: 3\r\n", b"yes"))
+    case(7, mixed, b"count 1 limit echo 1 handle 200\ncount 2 limit post 0 413\n"
+         b"count 3 limit lookup 1 handle 400\ncount 4 limit echo 2 handle 200\n"
+         b"count 5 limit post 1 handle 200\n", 3)
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=150).stdout
@@ -130,7 +139,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=6)
+    parser.add_argument("--through", type=int, default=7)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)
