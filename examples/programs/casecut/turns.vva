@@ -61,7 +61,7 @@ impl Cursor {
     }
 
     // The turn has to disappear before advance can replace the input.
-    fn decide(&self, input: &mut Stdin, out: &mut Stdout, builtin: bool) -> Result<Decision, Fault> {
+    fn decide(&self, input: &mut wire::Reader, out: &mut Stdout, builtin: bool) -> Result<Decision, Fault> {
         let cut = self.cuts[self.index];
         let pair = cuts::split(&self.case.data, cut);
         let key = self.case.key(self.index + 1);
@@ -69,7 +69,7 @@ impl Cursor {
         drive(input, out, builtin, key, &pair, cut, self.case.target, last)
     }
 
-    fn step(&mut self, input: &mut Stdin, out: &mut Stdout, builtin: bool) -> Result<(), Fault> {
+    fn step(&mut self, input: &mut wire::Reader, out: &mut Stdout, builtin: bool) -> Result<(), Fault> {
         match self.decide(input, out, builtin)? {
             Decision::Continue => {
                 self.index += 1;
@@ -83,7 +83,7 @@ impl Cursor {
     }
 }
 
-fn enter(input: &mut Stdin, out: &mut Stdout, request: Request) -> Result<Option<Cursor>, Fault> {
+fn enter(input: &mut wire::Reader, out: &mut Stdout, request: Request) -> Result<Option<Cursor>, Fault> {
     if let Some(case) = serial::begin(input, out, request)? {
         if case.finished {
             case.result(out);
@@ -94,7 +94,7 @@ fn enter(input: &mut Stdin, out: &mut Stdout, request: Request) -> Result<Option
     Ok(None)
 }
 
-fn tick(slot: &mut Option<Cursor>, input: &mut Stdin, out: &mut Stdout, builtin: bool) -> Result<(), Fault> {
+fn tick(slot: &mut Option<Cursor>, input: &mut wire::Reader, out: &mut Stdout, builtin: bool) -> Result<(), Fault> {
     if let Some(cursor) = slot {
         cursor.step(input, out, builtin)?;
         if cursor.case.finished {
@@ -105,7 +105,7 @@ fn tick(slot: &mut Option<Cursor>, input: &mut Stdin, out: &mut Stdout, builtin:
     Ok(())
 }
 
-pub fn alternate(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+pub fn alternate(input: &mut wire::Reader, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
     if fields.len() != 7 { return Err(Fault::Syntax); }
     let a = serial::parse(&fields[..5])?;
     let b = serial::parse(&["run", fields[5], fields[2], fields[3], fields[6]])?;
@@ -120,7 +120,7 @@ pub fn alternate(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result
     Ok(())
 }
 
-fn drive<'a>(input: &mut Stdin, out: &mut Stdout, builtin: bool, key: Key, pair: &'a Pieces<'a>, cut: Cut, target: Verdict, last: bool) -> Result<Decision, Fault> {
+fn drive<'a>(input: &mut wire::Reader, out: &mut Stdout, builtin: bool, key: Key, pair: &'a Pieces<'a>, cut: Cut, target: Verdict, last: bool) -> Result<Decision, Fault> {
     let mut turn = suspend search_turn(_, key, pair, cut, target, last);
     loop {
         turn = match turn {

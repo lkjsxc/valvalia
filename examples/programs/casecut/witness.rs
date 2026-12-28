@@ -1,3 +1,4 @@
+mod fast;
 use std::io::{self, BufRead};
 
 fn probes() -> Result<(), &'static str> {
@@ -31,6 +32,11 @@ fn hex(data: &[u8]) -> String {
 }
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("fast") => return fast::serve(false),
+        Some("scoped") => return fast::serve(true),
+        _ => ()
+    }
     if std::env::args().nth(1).as_deref() == Some("cuts") { return cuts() }
     if let Err(error) = probes() { println!("error {error}"); }
 }

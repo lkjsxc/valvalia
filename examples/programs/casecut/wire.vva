@@ -37,19 +37,40 @@ impl From<i64> for Fault {
     fn from(_errno: i64) -> Fault { Fault::Read }
 }
 
-pub fn line(input: &mut Stdin) -> Result<Option<String>, Fault> {
+// Preserve any bytes read past LF for the next frame. A short read
+// from a pipe can finish a request without waiting for EOF or a refill.
+pub struct Reader {
+    source: Stdin,
+    buffer: [u8; 4096],
+    at: usize,
+    filled: usize,
+}
+
+impl Reader {
+    pub fn new(source: Stdin) -> Reader {
+        Reader { source, buffer: [0u8; 4096], at: 0, filled: 0 }
+    }
+
+    fn refill(&mut self) -> Result<bool, Fault> {
+        self.filled = self.source.read(&mut self.buffer)?;
+        self.at = 0;
+        Ok(self.filled != 0)
+    }
+}
+
+pub fn line(input: &mut Reader) -> Result<Option<String>, Fault> {
     frame(input, MAX_LINE)
 }
 
-pub fn frame(input: &mut Stdin, maximum: usize) -> Result<Option<String>, Fault> {
+pub fn frame(input: &mut Reader, maximum: usize) -> Result<Option<String>, Fault> {
     let mut frame = Vec::new();
-    let mut byte = [0u8; 1];
     loop {
-        if input.read(&mut byte)? == 0 {
+        if input.at == input.filled && !input.refill()? {
             if frame.is_empty() { return Ok(None); }
             return Err(Fault::Eof);
         }
-        let b = byte[0];
+        let b = input.buffer[input.at];
+        input.at += 1;
         if b == b'\n' {
             return Ok(Some(String::from_utf8(frame).unwrap()));
         }
@@ -157,7 +178,7 @@ pub struct Reply {
     pub verdict: Verdict,
 }
 
-pub fn read_reply(input: &mut Stdin) -> Result<Reply, Fault> {
+pub fn read_reply(input: &mut Reader) -> Result<Reply, Fault> {
     let frame = line(input)?.ok_or(Fault::Eof)?;
     let parts = words(&frame)?;
     if parts.len() < 5 || parts[0] != "say" { return Err(Fault::Syntax); }
@@ -181,7 +202,7 @@ pub fn read_reply(input: &mut Stdin) -> Result<Reply, Fault> {
     Ok(Reply { key, verdict })
 }
 
-pub fn exchange(input: &mut Stdin, out: &mut Stdout, key: Key, left: &[u8], right: &[u8]) -> Result<Verdict, Fault> {
+pub fn exchange(input: &mut Reader, out: &mut Stdout, key: Key, left: &[u8], right: &[u8]) -> Result<Verdict, Fault> {
     out.write(format!("ask {} {}\n", key.text(), hex(left, right)).as_bytes());
     let reply = read_reply(input)?;
     if reply.key != key { return Err(Fault::Identity); }

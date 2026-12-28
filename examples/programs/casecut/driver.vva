@@ -9,6 +9,7 @@ use crate::wire::{self, Fault, Reply};
 pub fn announce(log: &mut Journal, lane: &Lane) -> Result<usize, Fault> {
     if !lane.active { return Ok(0); }
     let count = lane.queries;
+    if log.compact { return Ok(count); }
     for i in 0..lane.slots.len() {
         let slot = &lane.slots[i];
         if slot.first != i { continue; }
@@ -23,11 +24,11 @@ pub fn announce(log: &mut Journal, lane: &Lane) -> Result<usize, Fault> {
 }
 
 pub fn local(lane: &mut Lane) -> Result<(), Fault> {
+    let index = rule::prepare(&lane.case.data);
     for i in 0..lane.slots.len() {
         if lane.slots[i].first != i { continue; }
         let key = lane.slots[i].key;
-        let pair = cuts::split(&lane.case.data, lane.slots[i].cut);
-        let verdict = rule::judge(pair.left, pair.right);
+        let verdict = index.judge(lane.slots[i].cut);
         lane.receive(Reply { key, verdict })?;
     }
     Ok(())
@@ -48,11 +49,11 @@ fn collect(log: &mut Journal, lanes: &mut [Lane], pending: usize) -> Result<(), 
     Ok(())
 }
 
-pub fn run(input: &mut Stdin, out: &mut Stdout, fields: &[&str], replay: bool) -> Result<(), Fault> {
+pub fn run(input: &mut wire::Reader, out: &mut Stdout, fields: &[&str], replay: bool) -> Result<(), Fault> {
     if fields.is_empty() || (fields[0] != "batch" && fields[0] != "unique" && fields[0] != "limit") {
         return Err(Fault::Syntax);
     }
-    let mut log = Journal { input, out, replay, row: 0 };
+    let mut log = Journal { input, out, replay, compact: false, row: 0 };
     let unique = fields[0] != "batch";
     if fields[0] == "limit" {
         if fields.len() < 2 { return Err(Fault::Syntax); }
@@ -94,4 +95,18 @@ fn reduce(log: &mut Journal, fields: &[&str], unique: bool, limit: Budget) -> Re
             lane.settle(log, builtin)?;
         }
     }
+}
+
+// A local-only run need not serialize trial payloads. It still records
+// every decision and the same accounting as a complete transcript.
+pub fn compact(input: &mut wire::Reader, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+    if fields.len() != 5 { return Err(Fault::Syntax); }
+    let unique = match fields[1] {
+        "batch" => false,
+        "unique" => true,
+        _ => return Err(Fault::Syntax),
+    };
+    let args = ["run", fields[2], "local", fields[3], fields[4]];
+    let mut log = Journal { input, out, replay: false, compact: true, row: 0 };
+    reduce(&mut log, &args, unique, Budget::Unlimited)
 }

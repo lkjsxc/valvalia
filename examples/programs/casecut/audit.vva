@@ -4,7 +4,7 @@ use crate::cuts::{self, Cut, Pieces};
 use crate::serial;
 use crate::wire::{self, Fault, Key, Verdict};
 
-pub fn verify(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+pub fn verify(input: &mut wire::Reader, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
     if fields.len() != 4 { return Err(Fault::Syntax); }
     let id = wire::number(fields[1])?;
     let code = fields[2].as_bytes();

@@ -6,7 +6,7 @@ struct Rule<F> {
     matches: F,
 }
 
-trait Policy {
+pub trait Policy {
     fn same(&self, a: u8, b: u8) -> bool;
 }
 
@@ -30,6 +30,12 @@ impl Scan {
         }
         false
     }
+}
+
+pub fn prepare(data: &[u8]) -> crate::index::Index {
+    let start = b'A';
+    let rule = Rule { matches: move |a: u8, b: u8| a >= start && a == b };
+    crate::index::build(&rule, data)
 }
 
 pub fn judge(left: &[u8], right: &[u8]) -> Verdict {

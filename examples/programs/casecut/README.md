@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 10
-python3 -B examples/programs/casecut/check.py native --through 10
+python3 -B examples/programs/casecut/check.py interpreter --through 11
+python3 -B examples/programs/casecut/check.py native --through 11
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -87,3 +87,21 @@ For a fresh check use `audit ID CODE HEX` with the external driver. The
 program checks the final failure again and, if it matches, asks separately
 about every single deletion. It reports lost, minimal, or each removable
 index and a redundant count. Only a completed audit supports the claim.
+
+## Compact local runs
+
+`compact batch|unique ID MODE HEX` omits request and verdict frames.
+It keeps every cut, miss, result and count. It cannot be replayed. Batch
+judgments use an index of A, B and C positions. The earliest surviving A
+must precede the last surviving C for X. The ordinary serial rule scans
+two slices and also checks local replay independently of this index.
+
+The speed check times a ready process over pipes, including hex input,
+both passes and compact output, after a warm-up probe. It compares each
+complete decision stream with the Python oracle. Each workload contains
+64 lines of 16 bytes including LF. A starts the first line and C ends
+the last before LF. Filler is x or a zero-padded decimal line number.
+Rust uses a direct loop and materializes its equality keys. Its timing
+includes those allocations. The interpreter runs once per variant,
+native ten times and Rust thirty times. Results are arithmetic means.
+Ratios include pipe overhead. They do not measure compiler startup.

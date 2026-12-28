@@ -491,6 +491,21 @@ def replays(c):
         c.check(*audit(data,judge,"X"))
 
 
+@stage
+def speed(c):
+    import speed as bench
+    import itertools
+    text = expected = ""
+    for n in range(4):
+        for word in itertools.product(b"ABC",repeat=n):
+            data = bytes(word)
+            for mode in ["batch","unique"]:
+                text += f"compact {mode} 1 both {encoded(data)}\n"
+                expected += bench.compact(batch_log([(1,data)],"both",unique=mode=="unique")[0])
+    c.check(text,expected)
+    bench.benchmark(c,batch_log)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])

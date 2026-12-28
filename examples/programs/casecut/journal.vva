@@ -7,9 +7,10 @@ use crate::rule;
 use crate::wire::{self, Fault, Reply};
 
 pub struct Journal<'a> {
-    pub input: &'a mut Stdin,
+    pub input: &'a mut wire::Reader,
     pub out: &'a mut Stdout,
     pub replay: bool,
+    pub compact: bool,
     pub row: usize,
 }
 
@@ -34,6 +35,7 @@ impl<'a> Journal<'a> {
     }
 
     pub fn verdicts(&mut self, lane: &mut Lane, builtin: bool) -> Result<(), Fault> {
+        if self.compact { return Ok(()); }
         for i in 0..lane.slots.len() {
             if lane.slots[i].first != i { continue; }
             let key = lane.slots[i].key;
