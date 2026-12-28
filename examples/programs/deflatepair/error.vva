@@ -1,0 +1,14 @@
+pub struct Error {
+    pub name: String,
+    pub at: usize,
+}
+
+pub fn fail(name: &str, at: usize) -> Error {
+    Error { name: name.to_string(), at }
+}
+
+impl From<crate::bits::Short> for Error {
+    fn from(short: crate::bits::Short) -> Error {
+        fail("short", short.at)
+    }
+}

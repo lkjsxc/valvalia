@@ -1,0 +1,77 @@
+//! Wire positions count low bits first. Padding never counts as payload.
+pub struct Short {
+    pub at: usize,
+}
+
+pub struct Reader<'a> {
+    pub data: &'a [u8],
+    pub pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn take(&mut self, width: usize) -> Result<usize, Short> {
+        if self.pos + width > self.data.len() * 8 {
+            return Err(Short { at: self.data.len() * 8 });
+        }
+        let mut value = 0usize;
+        let mut done = 0;
+        while done < width {
+            let offset = self.pos % 8;
+            let n = (8 - offset).min(width - done);
+            let byte = self.data[self.pos / 8] as usize;
+            value |= ((byte >> offset) & ((1usize << n) - 1)) << done;
+            self.pos += n;
+            done += n;
+        }
+        Ok(value)
+    }
+}
+
+pub struct Writer {
+    pub data: Vec<u8>,
+    pub pos: usize,
+}
+
+pub fn start() -> Writer {
+    Writer { data: Vec::new(), pos: 0 }
+}
+
+impl Writer {
+    pub fn put(&mut self, mut value: usize, mut width: usize) {
+        while width > 0 {
+            let offset = self.pos % 8;
+            let n = (8 - offset).min(width);
+            if offset == 0 {
+                self.data.push(0);
+            }
+            self.data[self.pos / 8] |= ((value & ((1usize << n) - 1)) << offset) as u8;
+            self.pos += n;
+            width -= n;
+            value >>= n;
+        }
+    }
+}
+
+// Each item holds a width and a little-endian word.
+pub trait Width {
+    const MAX: usize;
+}
+pub trait Field<T>: Width {
+    type Item;
+    fn get(bytes: &[T]) -> Self::Item;
+}
+
+pub fn fields<'a, F: Width + Field<u8, Item = usize>>(data: &'a [u8])
+    -> Result<(Writer, &'a [u8]), Short>
+{
+    let end = data.len() / 3 * 3;
+    let w = data[..end].chunks(3).try_fold(start(), |mut w, row| {
+        let n = row[0] as usize;
+        if n > <F as Width>::MAX {
+            return Err(Short { at: w.pos });
+        }
+        w.put(F::get(row), n);
+        Ok(w)
+    })?;
+    Ok((w, &data[end..]))
+}

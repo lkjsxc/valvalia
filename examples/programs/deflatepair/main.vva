@@ -1,0 +1,104 @@
+mod error;
+mod bits;
+
+use error::{Error, fail};
+
+struct Word {}
+impl bits::Width for Word {
+    const MAX: usize = 16;
+}
+impl bits::Field<u8> for Word {
+    type Item = usize;
+    fn get(bytes: &[u8]) -> usize {
+        u16::from_le_bytes([bytes[1], bytes[2]]) as usize
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    if data.is_empty() {
+        return "-".to_string();
+    }
+    let digits = b"0123456789abcdef";
+    let mut out = Vec::new();
+    for &byte in data {
+        out.push(digits[(byte / 16) as usize]);
+        out.push(digits[(byte % 16) as usize]);
+    }
+    String::from_utf8(out).unwrap()
+}
+
+fn nibble(b: u8, i: usize) -> Result<u8, Error> {
+    if b >= 48 && b <= 57 { return Ok(b - 48); }
+    if b >= 97 && b <= 102 { return Ok(b - 87); }
+    Err(fail("hex", i))
+}
+
+fn unhex(s: &str) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    if s == "-" { return Ok(out); }
+    let bytes = s.as_bytes();
+    if bytes.len() % 2 != 0 { return Err(fail("hex", bytes.len())); }
+    for i in 0..bytes.len() / 2 {
+        let at = 2 * i;
+        out.push(nibble(bytes[at], at)? * 16 + nibble(bytes[at + 1], at + 1)?);
+    }
+    Ok(out)
+}
+
+fn execute(words: &[&str]) -> Result<String, Error> {
+    if words.len() < 2 { return Err(fail("record", 0)); }
+    let data = unhex(words[1])?;
+    match words[0] {
+        "pack" => {
+            let (w, rest) = bits::fields::<Word>(&data)?;
+            Ok(format!("{} {} {}", hex(&w.data), w.pos, hex(rest)))
+        }
+        "read" if words.len() == 3 => {
+            let mut r = bits::Reader { data: &data, pos: 0 };
+            let mut values = Vec::new();
+            for width in unhex(words[2])? {
+                if width > 16 { return Err(fail("width", r.pos)); }
+                let value = r.take(width as usize)?;
+                values.extend_from_slice(&(value as u16).to_le_bytes());
+            }
+            Ok(format!("{} {}", hex(&values), r.pos))
+        }
+        _ => Err(fail("record", 0)),
+    }
+}
+
+fn line(bytes: &[u8], out: &mut Stdout) {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        out.write(b"err text 0\n");
+        return;
+    };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    match execute(&words) {
+        Ok(value) => out.write(value.as_bytes()),
+        Err(e) => out.write(format!("err {} {}", e.name, e.at).as_bytes()),
+    }
+    out.write(b"\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut buf = [0u8; 4096];
+    let mut record = Vec::new();
+    loop {
+        let Ok(n) = input.read(&mut buf) else { out.write(b"err input 0\n"); return; };
+        if n == 0 {
+            if !record.is_empty() { line(&record, &mut out); }
+            return;
+        }
+        for &b in &buf[..n] {
+            if b == 10 {
+                line(&record, &mut out);
+                record.clear();
+            } else if record.len() < 600000 {
+                record.push(b);
+            } else {
+                out.write(b"err record 600000\n");
+                return;
+            }
+        }
+    }
+}
