@@ -139,7 +139,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), default=5)
+    parser.add_argument("--through", type=int, choices=range(1, 7), default=6)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -151,6 +151,10 @@ def main():
         case("decode 488dc1", "error 3 address")
         case("decode 0", "error 1 hex")
     if args.through >= 5: labels()
+    if args.through >= 6:
+        case("asm mov rax, [rip+v]|ret|v:|.quad 0x1234", "1 488b0501000000c33412000000000000")
+        case("asm v:|.byte 1, 2, 255|lea r10, [rip+v+1]", "1 0102ff4c8d15f7ffffff")
+        case("asm mov dword [rip+dest], 42|dest:|.long -1", "1 c705000000002a000000ffffffff")
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:

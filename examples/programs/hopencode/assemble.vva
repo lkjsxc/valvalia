@@ -10,6 +10,7 @@ pub struct Line<'a> {
     pub bytes: Vec<u8>,
     pub target: &'a str,
     pub near: bool,
+    pub rip: bool,
     pub col: usize,
 }
 
@@ -26,6 +27,10 @@ pub struct Problem {
 pub fn issue(line: usize, source: Error) -> Problem { Problem { line, source } }
 
 fn instruction<'a>(rows: &[Row], text: &'a str, number: usize) -> Result<Line<'a>, Error> {
+    if text.starts_with('.') {
+        let bytes = crate::data::directive(text)?;
+        return Ok(Line { text, number, offset: 0, bytes, target: "", near: false, rip: false, col: 1 });
+    }
     let mut ins = read(text)?;
     let mut target = "";
     if let Arg::Label(label) = ins.a {
@@ -37,7 +42,11 @@ fn instruction<'a>(rows: &[Row], text: &'a str, number: usize) -> Result<Line<'a
     if !target.is_empty() && !rows.iter().any(|r| r.name == ins.name && r.form == Form::Near) {
         return Err(fault(ins.col, "operands"));
     }
-    Ok(Line { text, number, offset: 0, bytes, target, near, col: ins.col })
+    let (symbol, pos) = crate::data::reference(ins);
+    let rip = !symbol.is_empty();
+    let col = if rip { pos } else { ins.col };
+    if rip { target = symbol; }
+    Ok(Line { text, number, offset: 0, bytes, target, near, rip, col })
 }
 
 pub fn parse<'a>(rows: &[Row], src: &'a str) -> Result<Unit<'a>, Problem> {
@@ -106,7 +115,7 @@ pub fn link(rows: &[Row], unit: &mut Unit<'_>) -> Result<Image, Problem> {
         let starts = offsets(&mut unit.lines);
         let mut changed = false;
         for i in 0..unit.lines.len() {
-            if !unit.lines[i].target.is_empty() && !unit.lines[i].near {
+            if !unit.lines[i].target.is_empty() && !unit.lines[i].near && !unit.lines[i].rip {
                 let disp = relative(unit, &starts, i)?;
                 if !crate::pack::fits_byte(disp) {
                     let number = unit.lines[i].number;
@@ -126,6 +135,11 @@ pub fn link(rows: &[Row], unit: &mut Unit<'_>) -> Result<Image, Problem> {
         } else {
             let disp = relative(unit, &starts, i)?;
             if !crate::pack::fits_word(disp) { return Err(issue(line.number, fault(line.col, "range"))); }
+            if line.rip {
+                let patched = crate::data::fixup(rows, line.text, disp).map_err(|e| issue(line.number, e))?;
+                bytes.extend_from_slice(&patched);
+                continue;
+            }
             let count = if line.near { 4 } else { 1 };
             let prefix = line.bytes.len() - count;
             bytes.extend_from_slice(&line.bytes[..prefix]);

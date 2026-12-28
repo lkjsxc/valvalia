@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 5
-python3 -B examples/programs/hopencode/check.py native --through 5
+python3 -B examples/programs/hopencode/check.py interpreter --through 6
+python3 -B examples/programs/hopencode/check.py native --through 6
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -30,3 +30,6 @@ signed immediates and skips redundant encodings when the text is reassembled.
 `asm PROGRAM` takes instructions and standalone labels such as `again:` separated
 by |. It prints the number of relaxation rounds including the final stable
 pass, then the linked bytes. See [cascade](fixtures/cascade.asm).
+
+`.byte`, `.long` and `.quad` write comma-separated literal values little endian.
+`[rip+symbol+4]` measures from instruction end, including immediate fields.
