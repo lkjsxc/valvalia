@@ -1,0 +1,5 @@
+struct Window { lo: usize, hi: usize }
+struct Holder<'a> { window: &'a Window }
+#[requires(holder.window.lo == 0usize)]
+fn held(holder: &Holder<'_>) -> usize { holder.window.hi }
+fn main() -> i64 { 42 }

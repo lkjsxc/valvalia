@@ -659,6 +659,49 @@ sed -i 's/{ values\[\.\.count\].len() }/{ if values.len() == 0usize { return 0us
 assert_trap trait-ensure R0010 4 'postcondition failed'
 grep -Fq 'checked=2 reused=0' "$work/trait-ensure.stats" || fail 'trait predicate reused stale consumer'
 
+# A field observation crosses the unit boundary in the predicate graph of the
+# header. The consumer checks the path against the struct it imports.
+cat > "$work/source/provider.vva" <<'SOURCE'
+pub struct Window { pub lo: usize, pub hi: usize }
+#[authority()]
+#[requires(w.lo <= w.hi)]
+#[ensures(result + w.lo == w.hi)]
+pub fn width(w: &Window) -> usize { w.hi - w.lo }
+SOURCE
+cat > "$work/source/app.vva" <<'SOURCE'
+use crate::provider::{width, Window};
+pub fn main(mut out: Stdout) {
+    let w = Window { lo: 2usize, hi: 7usize };
+    let _ = out.write(format!("{}\n", width(&w)).as_bytes());
+}
+SOURCE
+for phase in field-cold field-warm; do
+    unit_build "$phase"
+    image_value "$work/$phase" 5
+done
+grep -Fq 'checked=2 reused=0' "$work/field-cold.stats" || fail 'field cold admission'
+grep -Fq 'checked=0 reused=2 emitted=0' "$work/field-warm.stats" || fail 'field warm reuse'
+source_values field-cold 5
+index_source
+"$compiler" query whole.vva "${source_options[@]}" --kind contracts --id provider::width \
+    > "$work/query" 2> "$work/error" || fail 'field contract query'
+grep -Fq '= arg0.0;' "$work/query" || fail 'query omitted the first field observation'
+grep -Fq '= arg0.1;' "$work/query" || fail 'query omitted the second field observation'
+# Exchanging two fields of one type changes the ordinals that the graph names
+# and the struct that the consumer builds. Nothing of the old header is reused.
+sed -i 's/{ pub lo: usize, pub hi: usize }/{ pub hi: usize, pub lo: usize }/' "$work/source/provider.vva"
+unit_build field-exchange
+grep -Fq 'checked=2 reused=0' "$work/field-exchange.stats" || fail 'field exchange reused a stale consumer'
+image_value "$work/field-exchange" 5
+source_values field-exchange 5
+# The caller knows both fields of the struct it built, so a false comparison is
+# refused where the call is unconditional.
+sed -i 's/lo: 2usize, hi: 7usize/lo: 7usize, hi: 2usize/' "$work/source/app.vva"
+assert_discharge_refusal 'precondition of `provider::width`: arg0\.lo <= arg0\.hi' field-false
+# After a branch only the guard of the linked callee remains.
+sed -i 's/^    let _ = out/    if w.lo == 0usize { return; }\n    let _ = out/' "$work/source/app.vva"
+assert_trap field-guard R0009 3 'precondition failed'
+
 [[ $upgrades == 20 ]] || fail "expected 20 upgrade verdicts, completed $upgrades"
 printf 'direct imports expected=20 completed=%d results=%d complete\n' "$upgrades" "$upgrades"
 elapsed=$(awk -v ns="$(($(date +%s%N)-started))" 'BEGIN {printf "%.3f", ns/1000000000}')

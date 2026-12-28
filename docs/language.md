@@ -4393,7 +4393,34 @@ or globals. Calls, arithmetic other than the single widened unsigned delta,
 indexing, casts, dereferences, blocks and macros are outside the fragment. Invalid expressions and attachments produce a located
 `E_CONTRACT`. Inherent methods use the same signature slots, including `self`
 only when its resolved type has an admitted scalar or immutable-view shape.
-Neither field access nor ordinary method calls are predicate observations.
+An ordinary method call is no predicate observation.
+
+A clause can read a field of a parameter or of the result: `w.lo`, `self.hi`,
+`result.window.lo`.
+
+```rust
+struct Window { lo: usize, hi: usize }
+
+#[requires(w.lo <= w.hi)]
+#[requires(w.hi <= text.len())]
+fn show<'a>(text: &'a [u8], w: &Window) -> &'a [u8] { &text[w.lo..w.hi] }
+```
+
+The parameter is a struct taken by value or by shared reference. Every step is
+a named field of a struct that is not sealed, and the last one is a bool, i64
+or usize. The function must be allowed to name each field, or the clause
+produces `E_PRIVACY`. A parameter behind `&mut` is refused: take a shared
+reference or the value. A sealed type states such a rule in its
+[`Invariant`](#mutable-sealed-invariants) instead. Tuple fields such as `w.0`,
+the length of a field, a field behind a second reference, indexing and method
+calls stay outside the fragment. A field of a parameter is its entry value, as
+every parameter read is, also after the body
+[changes its own copy](../tests/fixtures/spec_contracts_fields.vva). A field of
+the result is read at a normal return. A clause of a trait method is read
+against each implementing type, so `self.lo` needs that field in every
+implementation. Behind `dyn` the receiver has no fields and such a clause is
+[refused](../tests/fixtures/spec_contracts_refused/field_dyn_self.vva); a field
+of a struct parameter is still read.
 A selected trait implementation inherits its declaring method's ordered
 predicates by signature position, not by parameter spelling. An implementation
 may omit either kind or repeat its entire graph exactly; any different explicit
@@ -4446,7 +4473,14 @@ subtraction and division supply order bounds; subtracting a literal also lowers 
 literal lower bound by that amount. A strict comparison with a literal equals the
 non-strict one offset by one, so `m > 3` establishes `m >= 4` and `m <= 8`
 establishes `m < 9`. A mutable loan or drop of a local discards its earlier value
-and field values. Proof stops at the first branch or loop, so an `if` before a
+and field values. A field observation is such a field value: it is known from
+a struct literal, from an assignment to the field, or from a postcondition of
+the call that returned the struct, and a shared reference carries what its
+struct was known to hold. After `widen(&mut w)` nothing is known about `w`, so
+a following `show(&text, &w)` is
+[refused](../tests/fixtures/spec_contracts_refused/field_after_write.vva) with
+``cannot prove precondition of `show`: arg1.lo <= arg1.hi``.
+Proof stops at the first branch or loop, so an `if` before a
 call keeps a call the proof cannot discharge on its runtime guard. Path-dependent
 calls and returns, indirect calls, owned-container observations and compound
 predicates retain their runtime guards. Source

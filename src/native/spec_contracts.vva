@@ -7,31 +7,62 @@ pub(super) struct Storage {
     /// High signed limb of exact usize +/- usize, distinct from the low word.
     pub highs: Vec<i64>,
     pub result: Option<i64>,
+    /// One word for each field that a clause reads: the parameter, or none
+    /// for the result, then the field path and the frame slot.
+    pub fields: Vec<(Option<usize>, Vec<usize>, i64)>,
 }
-fn inputs(clauses: &[ir::SpecClause], used: &mut [bool], count: &mut usize) -> bool {
+fn inputs(clauses: &[ir::SpecClause], used: &mut [bool], count: &mut usize,
+    fields: &mut Vec<(Option<usize>, Vec<usize>)>) -> bool {
     let mut result = false;
     for clause in clauses {
         *count = (*count).max(clause.nodes.len());
         for node in &clause.nodes {
-            match node {
+            let field = match node {
                 ir::SpecOp::Param(index) | ir::SpecOp::ParamLen(index)
-                | ir::SpecOp::ParamOwnedLen(index) => used[*index] = true,
-                ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen => result = true,
-                _ => {}
-            }
+                | ir::SpecOp::ParamOwnedLen(index) => { used[*index] = true; continue; }
+                ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen => { result = true; continue; }
+                ir::SpecOp::ParamField { parameter, path } => (Some(*parameter), path.clone()),
+                ir::SpecOp::ResultField(path) => (None, path.clone()),
+                _ => continue,
+            };
+            if !fields.contains(&field) { fields.push(field); }
         }
     }
     result
 }
+// The type that a field path reaches, and whether it starts behind a reference.
+// The checker has admitted the path.
+fn field_place(program: &Program, local: usize, root: usize, path: &[usize]) -> (Place, usize) {
+    let mut projections = Vec::new();
+    let mut ty = root;
+    if let TypeKind::Ref { inner, .. } = program.types[root].kind {
+        projections.push(Projection::Deref);
+        ty = inner;
+    }
+    for ordinal in path {
+        projections.push(Projection::Field(*ordinal));
+        if let TypeKind::Struct { fields, .. } = &program.types[ty].kind { ty = fields[*ordinal].ty; }
+    }
+    (Place { local, projections }, ty)
+}
+fn field_kind(program: &Program, root: usize, path: &[usize]) -> u8 {
+    match program.types[field_place(program, 0usize, root, path).1].kind {
+        TypeKind::Bool => 1u8,
+        TypeKind::Int { signed: false, bits: 64 } => 3u8,
+        _ => 2u8,
+    }
+}
 impl Storage {
     pub(super) fn new(function: &Function, frame: &mut u64, site: Span) -> Result<Self, Diagnostic> {
         if function.requires.is_empty() && function.ensures.is_empty() {
-            return Ok(Self { parameters: Vec::new(), values: Vec::new(), highs: Vec::new(), result: None });
+            return Ok(Self { parameters: Vec::new(), values: Vec::new(), highs: Vec::new(), result: None,
+                fields: Vec::new() });
         }
         let mut used = vec![false; function.params];
         let mut count = 0usize;
-        inputs(&function.requires, &mut used, &mut count);
-        let needs_result = inputs(&function.ensures, &mut used, &mut count);
+        let mut read: Vec<(Option<usize>, Vec<usize>)> = Vec::new();
+        inputs(&function.requires, &mut used, &mut count, &mut read);
+        let needs_result = inputs(&function.ensures, &mut used, &mut count, &mut read);
         let mut parameters = Vec::new();
         for used in used {
             parameters.push(if used { Some(allocate_slot(frame, 8, 8, site)?) } else { None });
@@ -43,11 +74,34 @@ impl Storage {
             highs.push(allocate_slot(frame, 8, 8, site)?);
         }
         let result = if needs_result { Some(allocate_slot(frame, 8, 8, site)?) } else { None };
-        Ok(Self { parameters, values, highs, result })
+        let mut fields = Vec::new();
+        for (parameter, path) in read { fields.push((parameter, path, allocate_slot(frame, 8, 8, site)?)); }
+        Ok(Self { parameters, values, highs, result, fields })
     }
 }
 impl Body<'_> {
-    pub(super) fn capture_spec_arguments(&mut self) {
+    // Store the scalar that a field path reaches in a parameter or in the
+    // returned local, as an ordinary read of that place would load it.
+    fn capture_spec_field(&mut self, local: usize, path: &[usize], slot: i64) -> Result<(), Diagnostic> {
+        let (place, _) = field_place(self.program, local, self.ty(local), path);
+        let (ty, base, offset) = self.place_memory(&place)?;
+        let bytes = self.layout.storage(ty).bytes as u8;
+        let signed = self.layout.storage(ty).signed;
+        self.a.load_width(A, base, offset, bytes, signed);
+        self.a.store(BP, slot, A);
+        Ok(())
+    }
+    fn spec_field_slot(&self, parameter: Option<usize>, path: &[usize]) -> Result<i64, Diagnostic> {
+        for (owner, known, slot) in &self.spec.fields {
+            if *owner == parameter && known.as_slice() == path { return Ok(*slot); }
+        }
+        Err(self.problem("contract field has no snapshot"))
+    }
+    pub(super) fn capture_spec_arguments(&mut self) -> Result<(), Diagnostic> {
+        let fields = self.spec.fields.clone();
+        for (parameter, path, slot) in &fields {
+            if let Some(parameter) = parameter { self.capture_spec_field(*parameter, path, *slot)?; }
+        }
         for index in 0..self.spec.parameters.len() {
             if let Some(slot) = self.spec.parameters[index] {
                 let ty = self.ty(index);
@@ -72,6 +126,7 @@ impl Body<'_> {
                 self.a.store(BP, slot, A);
             }
         }
+        Ok(())
     }
     pub(super) fn specifications(
         &mut self, clauses: &[ir::SpecClause], result: Option<usize>, post: bool,
@@ -89,6 +144,13 @@ impl Body<'_> {
                     self.read(local, A);
                 }
                 self.a.store(BP, slot, A);
+            }
+            let fields = self.spec.fields.clone();
+            for (parameter, path, slot) in &fields {
+                if parameter.is_none() {
+                    let local = result.ok_or_else(|| self.problem("postcondition has no return value"))?;
+                    self.capture_spec_field(local, path, *slot)?;
+                }
             }
         }
         for clause in clauses {
@@ -113,6 +175,8 @@ impl Body<'_> {
                         TypeKind::Int { signed: false, bits: 64 } => 3u8,
                         _ => 2u8,
                     },
+                    ir::SpecOp::ParamField { parameter, path } => field_kind(self.program, self.ty(*parameter), path),
+                    ir::SpecOp::ResultField(path) => field_kind(self.program, self.function.result, path),
                     ir::SpecOp::Binary { op: BinaryOp::Add | BinaryOp::Sub, .. } => 4u8,
                     ir::SpecOp::Binary { .. } => 1u8,
                 };
@@ -129,6 +193,14 @@ impl Body<'_> {
                     ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen => {
                         let slot = self.spec.result
                             .ok_or_else(|| self.problem("contract result has no return snapshot"))?;
+                        self.a.load(A, BP, slot);
+                    }
+                    ir::SpecOp::ParamField { parameter, path } => {
+                        let slot = self.spec_field_slot(Some(*parameter), path)?;
+                        self.a.load(A, BP, slot);
+                    }
+                    ir::SpecOp::ResultField(path) => {
+                        let slot = self.spec_field_slot(None, path)?;
                         self.a.load(A, BP, slot);
                     }
                     ir::SpecOp::Not(source) => {

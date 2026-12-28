@@ -1,0 +1,17 @@
+struct Window { lo: usize, hi: usize }
+#[requires(w.lo <= w.hi)]
+#[requires(w.hi <= text.len())]
+fn show<'a>(text: &'a [u8], w: &Window) -> &'a [u8] { &text[w.lo..w.hi] }
+#[requires(n <= 4096usize)]
+#[requires(lo <= 4096usize)]
+#[ensures(result.lo <= result.hi)]
+#[ensures(result.hi <= 8192usize)]
+fn window(lo: usize, n: usize) -> Window { Window { lo: lo, hi: lo + n } }
+fn widen(w: &mut Window) { w.hi += 1; }
+pub fn main() -> usize {
+    let text = [7u8; 9000];
+    let mut w = window(10, 5);
+    let a = show(&text, &w).len();
+    widen(&mut w);
+    a + show(&text, &w).len()
+}

@@ -34,6 +34,23 @@ impl<H: Host> Interpreter<'_, H> {
             _ => Ok(false),
         }
     }
+    // The scalar that a path of fields reaches from a struct or from one
+    // shared reference to a struct. No step enters a sealed struct.
+    fn spec_field_kind(&self, root: usize, path: &[usize]) -> Result<Kind, RunError> {
+        let mut ty = match self.kind(root)? {
+            TypeKind::Ref { inner, mutable: false } => *inner,
+            TypeKind::Ref { .. } => return Err(self.invalid("specification field cannot be read through an exclusive reference")),
+            _ => root,
+        };
+        if path.is_empty() { return Err(self.invalid("specification field path is empty")); }
+        for ordinal in path {
+            let TypeKind::Struct { fields, sealed: false, must_consume: false, .. } = self.kind(ty)? else {
+                return Err(self.invalid("specification field path must stay in structs that are not sealed"));
+            };
+            ty = fields.get(*ordinal).ok_or_else(|| self.invalid("specification field is outside its struct"))?.ty;
+        }
+        self.spec_kind(ty)
+    }
     pub(super) fn spec_clause(
         &self, function: &ir::Function, clause: &ir::SpecClause, post: bool,
     ) -> Result<(), RunError> {
@@ -77,6 +94,16 @@ impl<H: Host> Interpreter<'_, H> {
                         return Err(self.invalid("specification owned result length is not an owned postcondition"));
                     }
                     Kind::Usize
+                }
+                ir::SpecOp::ParamField { parameter, path } => {
+                    if *parameter >= function.params || *parameter >= function.locals.len() {
+                        return Err(self.invalid("specification field parameter is outside the signature"));
+                    }
+                    self.spec_field_kind(function.locals[*parameter].ty, path)?
+                }
+                ir::SpecOp::ResultField(path) => {
+                    if !post { return Err(self.invalid("precondition cannot read a result field")); }
+                    self.spec_field_kind(function.result, path)?
                 }
                 ir::SpecOp::ResultLen => {
                     if !post { return Err(self.invalid("precondition cannot read the result length")); }
@@ -200,6 +227,85 @@ impl<H: Host> Interpreter<'_, H> {
             _ => Ok(None),
         }
     }
+    // Read one field word from a value that is being passed or returned. A
+    // referent is read through its loan with the ordinary read permission, and
+    // a cell that holds no value stops the run. Every step is checked again
+    // here: this does not rely on the clause having been validated.
+    fn spec_field_word(&self, root: usize, value: &Value, path: &[usize]) -> Result<(u64, bool), RunError> {
+        if path.is_empty() { return Err(self.invalid("specification field path is empty")); }
+        match self.kind(root)? {
+            TypeKind::Ref { inner, mutable: false } => {
+                let Value::Reference(reference) = value else {
+                    return Err(self.invalid("specification field loan is not a reference"));
+                };
+                let access = self.reference_access(reference)?;
+                self.access(&access, false, true)?;
+                self.spec_field_step(*inner, self.value(access.cell)?, path)
+            }
+            TypeKind::Ref { .. } => Err(self.invalid("specification field cannot be read through an exclusive reference")),
+            _ => self.spec_field_step(root, value, path),
+        }
+    }
+    // The first step of a path into this struct value, then the rest. With no
+    // step left the value is the scalar.
+    fn spec_field_step(&self, ty: usize, value: &Value, path: &[usize]) -> Result<(u64, bool), RunError> {
+        let Some(ordinal) = path.first() else {
+            let signed = match self.kind(ty)? {
+                TypeKind::Bool => false,
+                TypeKind::Int { bits: 64, signed } => *signed,
+                _ => return Err(self.invalid("specification field must be bool, i64 or usize")),
+            };
+            let Value::Bits(word) = value else {
+                return Err(self.invalid("specification field value is not a scalar"));
+            };
+            return Ok((*word, signed));
+        };
+        let TypeKind::Struct { fields, sealed: false, must_consume: false, .. } = self.kind(ty)? else {
+            return Err(self.invalid("specification field path must stay in structs that are not sealed"));
+        };
+        let Value::Aggregate { variant: None, fields: cells } = value else {
+            return Err(self.invalid("specification field owner is not a struct value"));
+        };
+        if cells.len() != fields.len() {
+            return Err(self.invalid("specification field owner differs from its struct"));
+        }
+        let field = fields.get(*ordinal).ok_or_else(|| self.invalid("specification field is outside its struct"))?;
+        self.spec_field_step(field.ty, self.value(cells[*ordinal])?, &path[1usize..])
+    }
+    // Every parameter field that a clause of this function reads, captured once at entry.
+    pub(super) fn spec_fields(
+        &self, function: usize, args: &[(usize, Value)],
+    ) -> Result<Vec<spec_value::FieldWord>, RunError> {
+        let declaration = &self.program.functions[function];
+        let mut captured: Vec<spec_value::FieldWord> = Vec::new();
+        if declaration.requires.is_empty() && declaration.ensures.is_empty() { return Ok(captured); }
+        for clause in declaration.requires.iter().chain(declaration.ensures.iter()) {
+            for node in &clause.nodes {
+                let ir::SpecOp::ParamField { parameter, path } = node else { continue; };
+                if captured.iter().any(|known| known.parameter == Some(*parameter) && &known.path == path) { continue; }
+                let (ty, value) = args.get(*parameter)
+                    .ok_or_else(|| self.invalid("specification field parameter is outside the call"))?;
+                let (word, signed) = self.spec_field_word(*ty, value, path)?;
+                captured.push(spec_value::FieldWord { parameter: Some(*parameter), path: path.clone(), word, signed });
+            }
+        }
+        Ok(captured)
+    }
+    // The entry words followed by every result field that a postcondition reads.
+    pub(super) fn spec_result_fields(
+        &self, function: usize, entry: &[spec_value::FieldWord], ty: usize, value: &Value,
+    ) -> Result<Vec<spec_value::FieldWord>, RunError> {
+        let mut captured = entry.to_vec();
+        for clause in &self.program.functions[function].ensures {
+            for node in &clause.nodes {
+                let ir::SpecOp::ResultField(path) = node else { continue; };
+                if captured.iter().any(|known| known.parameter.is_none() && &known.path == path) { continue; }
+                let (word, signed) = self.spec_field_word(ty, value, path)?;
+                captured.push(spec_value::FieldWord { parameter: None, path: path.clone(), word, signed });
+            }
+        }
+        Ok(captured)
+    }
     pub(super) fn spec_arguments(
         &self, function: usize, args: &[(usize, Value)],
     ) -> Result<Vec<Option<u64>>, RunError> {
@@ -213,12 +319,12 @@ impl<H: Host> Interpreter<'_, H> {
     }
     pub(super) fn specifications(
         &mut self, function: usize, clauses: &[ir::SpecClause],
-        args: &[Option<u64>], result: Option<u64>, post: bool,
+        args: &[Option<u64>], result: Option<u64>, fields: &[spec_value::FieldWord], post: bool,
     ) -> Result<(), RunError> {
         let previous = self.site;
         for clause in clauses {
             self.site = Site { function, file: clause.file, line: clause.line };
-            if !spec_value::evaluate(self.program, &self.program.functions[function], clause, args, result)
+            if !spec_value::evaluate(self.program, &self.program.functions[function], clause, args, result, fields)
                 .map_err(|message: String| -> RunError { self.invalid(&message) })? {
                 return Err(if post { self.trap(10, "postcondition failed") }
                     else { self.trap(9, "precondition failed") });

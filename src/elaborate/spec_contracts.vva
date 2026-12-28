@@ -88,6 +88,9 @@ struct Parser<'a> {
     values: Vec<usize>,
     operators: Vec<String>,
     comparisons: Vec<bool>,
+    // Every field that a clause reads, with the struct that declares it.
+    // The caller checks that the declaring function may name each one.
+    reads: Vec<(usize, String)>,
 }
 
 impl Parser<'_> {
@@ -233,6 +236,67 @@ impl Parser<'_> {
         self.push(ir::SpecOp::Param(index), kind);
         Ok(())
     }
+    /// A bool, i64 or usize that a path of named fields reaches in a parameter
+    /// or in the result. The parameter is a plain struct or a shared reference
+    /// to one: nothing changes its fields before the snapshot is taken.
+    fn field(&mut self, token: &str, names: &[String]) -> Result<()> {
+        let name = crate::syntax::identifier_name(token);
+        let (root, parameter) = if name == "result" {
+            if !self.post {
+                return Err(self.problem("result is available only in a postcondition"));
+            }
+            (self.result, None)
+        } else {
+            let mut found = None;
+            for (index, parameter) in self.declaration.params.iter().enumerate() {
+                if parameter.name == name { found = Some(index); break; }
+            }
+            let Some(index) = found else {
+                return Err(self.problem(&format!("unknown specification parameter {name}")));
+            };
+            (self.locals[index].ty, Some(index))
+        };
+        let types = self.types;
+        let mut ty = match types.get(root).map(|ty: &ir::Type| &ty.kind) {
+            Some(ir::TypeKind::Ref { inner, mutable: false }) => *inner,
+            Some(ir::TypeKind::Ref { .. }) => return Err(self.problem(&format!(
+                "a specification cannot read a field of {name}: it is a &mut reference; help: take a shared reference or the value"))),
+            _ => root,
+        };
+        let mut path = Vec::new();
+        for field in names {
+            let field = crate::syntax::identifier_name(field);
+            let Some(owner) = types.get(ty) else {
+                return Err(self.problem("specification field has no type"));
+            };
+            let ir::TypeKind::Struct { fields, .. } = &owner.kind else {
+                return Err(self.problem(&format!(
+                    "{field} is not a field of a struct: a specification reads fields of plain structs, without a second reference, box, array or enum on the way")));
+            };
+            if owner.sealed() {
+                return Err(self.problem(&format!(
+                    "a specification cannot read field {field} of the sealed type {}; help: state it in the Invariant of that type", owner.name)));
+            }
+            let mut ordinal = None;
+            for (index, declared) in fields.iter().enumerate() {
+                if declared.name == field { ordinal = Some(index); break; }
+            }
+            let Some(ordinal) = ordinal else {
+                return Err(self.problem(&format!("{} has no field {field}", owner.name)));
+            };
+            self.reads.push((ty, field.to_string()));
+            path.push(ordinal);
+            ty = fields[ordinal].ty;
+        }
+        let Some(kind) = scalar(types, ty) else {
+            return Err(self.problem("a specification can read only bool, i64 or usize fields"));
+        };
+        match parameter {
+            Some(parameter) => self.push(ir::SpecOp::ParamField { parameter, path }, kind),
+            None => self.push(ir::SpecOp::ResultField(path), kind),
+        }
+        Ok(())
+    }
     /// The body can change what a `&mut` parameter holds, so a reader takes its
     /// bare length in a postcondition for the one at return. The observation is
     /// the entry count, and `old` has to say so.
@@ -242,7 +306,7 @@ impl Parser<'_> {
             Some(ir::TypeKind::Ref { mutable: true, .. })) { return Ok(()); }
         Err(self.problem(&format!("{token}.len() in a postcondition is ambiguous: {token} is a &mut parameter; help: write old({token}.len()) for its length at entry, or return the new length and use result")))
     }
-    fn parse(mut self) -> Result<ir::SpecClause> {
+    fn parse(mut self) -> Result<(ir::SpecClause, Vec<(usize, String)>)> {
         let mut at = 0usize;
         let mut operand = true;
         while at < self.attribute.args.len() {
@@ -295,18 +359,32 @@ impl Parser<'_> {
                     if precedence(&token) != 0usize || token == ")" {
                         return Err(self.problem("expected a specification scalar or parenthesized expression"));
                     }
-                    let observe_length = at < self.attribute.args.len() && self.attribute.args[at] == ".";
+                    let dotted = at < self.attribute.args.len() && self.attribute.args[at] == ".";
+                    let observe_length = dotted && at + 3usize < self.attribute.args.len()
+                        && self.attribute.args[at + 1usize] == "len"
+                        && self.attribute.args[at + 2usize] == "("
+                        && self.attribute.args[at + 3usize] == ")";
                     if observe_length {
-                        if at + 3usize >= self.attribute.args.len()
-                            || self.attribute.args[at + 1usize] != "len"
-                            || self.attribute.args[at + 2usize] != "("
-                            || self.attribute.args[at + 3usize] != ")" {
-                            return Err(self.problem("specification length must be a named parameter or result followed by .len()"));
-                        }
                         at += 4usize;
+                        self.atom(&token, true)?;
+                        if self.post { self.refuse_loan_length(&token)?; }
+                    } else if dotted {
+                        // A path of fields: name.field.field
+                        let mut names: Vec<String> = Vec::new();
+                        while at < self.attribute.args.len() && self.attribute.args[at] == "." {
+                            if at + 1usize >= self.attribute.args.len() {
+                                return Err(self.problem("specification field path is incomplete"));
+                            }
+                            names.push(self.attribute.args[at + 1usize].clone());
+                            at += 2usize;
+                        }
+                        if at < self.attribute.args.len() && self.attribute.args[at] == "(" {
+                            return Err(self.problem("a method call is outside the specification fragment; only .len() of a named parameter or result is observed"));
+                        }
+                        self.field(&token, &names)?;
+                    } else {
+                        self.atom(&token, false)?;
                     }
-                    self.atom(&token, observe_length)?;
-                    if self.post && observe_length { self.refuse_loan_length(&token)?; }
                 }
                 operand = false;
                 continue;
@@ -357,12 +435,14 @@ impl Parser<'_> {
             return Err(self.problem("a specification clause must have type bool"));
         }
         let span = self.attribute.span;
-        Ok(ir::SpecClause { nodes: self.nodes, file: span.file, line: span.line, column: span.column })
+        Ok((ir::SpecClause { nodes: self.nodes, file: span.file, line: span.line, column: span.column }, self.reads))
     }
 }
 
+/// `reads` receives every field that a clause reads: the struct that declares
+/// it, its name and the attribute that names it.
 pub(super) fn lower(declaration: &a::Function, types: &[ir::Type], locals: &[ir::Local],
-    result: usize) -> Result<(Vec<ir::SpecClause>, Vec<ir::SpecClause>)> {
+    result: usize, reads: &mut Vec<(usize, String, a::Span)>) -> Result<(Vec<ir::SpecClause>, Vec<ir::SpecClause>)> {
     let mut requires = Vec::new();
     let mut ensures = Vec::new();
     for attribute in &declaration.attrs {
@@ -374,8 +454,10 @@ pub(super) fn lower(declaration: &a::Function, types: &[ir::Type], locals: &[ir:
         let parser = Parser {
             declaration, attribute, types, locals, result, post,
             nodes: Vec::new(), kinds: Vec::new(), values: Vec::new(), operators: Vec::new(), comparisons: vec![false],
+            reads: Vec::new(),
         };
-        let clause = parser.parse()?;
+        let (clause, fields) = parser.parse()?;
+        for (ty, name) in fields { reads.push((ty, name, attribute.span)); }
         if post { ensures.push(clause); } else { requires.push(clause); }
     }
     Ok((requires, ensures))
@@ -396,9 +478,9 @@ impl Compiler<'_> {
                 if declaration.params.len() != locals.len() {
                     return Err(err(source.span, "E_CONTRACT", "implementation specification signature differs from its trait"));
                 }
-                let (requires, ensures) = lower(declaration, &self.types, locals, result)?;
+                let (requires, ensures) = self.lower_visible(declaration, locals, result)?;
                 if authored(source) {
-                    let (actual_pre, actual_post) = lower(source, &self.types, locals, result)?;
+                    let (actual_pre, actual_post) = self.lower_visible(source, locals, result)?;
                     // Omitted kinds inherit. Explicit restatements must preserve
                     // the entire ordered graph; do not attempt implication.
                     if !actual_pre.is_empty() && !ir::same_spec_clauses(&requires, &actual_pre) {
@@ -413,6 +495,19 @@ impl Compiler<'_> {
                 return Ok((requires, ensures));
             }
         }
-        lower(source, &self.types, locals, result)
+        self.lower_visible(source, locals, result)
+    }
+
+    /// Lower the clauses of a declaration. A clause may read only the fields
+    /// that the body of the declaring function could name.
+    pub(super) fn lower_visible(&self, declaration: &a::Function, locals: &[ir::Local], result: usize)
+        -> Result<(Vec<ir::SpecClause>, Vec<ir::SpecClause>)> {
+        let mut reads = Vec::new();
+        let clauses = lower(declaration, &self.types, locals, result, &mut reads)?;
+        if !reads.is_empty() {
+            let scope = self.names.scope(&declaration.module);
+            for (ty, name, span) in &reads { self.field_access(*ty, name, scope, *span)?; }
+        }
+        Ok(clauses)
     }
 }

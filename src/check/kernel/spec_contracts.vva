@@ -44,6 +44,33 @@ fn owned_length(types: &[crate::ir::Type], ty: usize, parameter: bool) -> bool {
     }
 }
 
+// The scalar kind that a field path reaches from a parameter or result type,
+// or the reason it is no observation. The root is a struct or one shared
+// reference to a struct. Every step is a field of a struct that is not sealed,
+// so no principal is asked for access and no cell, box, vector, array, enum or
+// second reference is entered. A referent is read through its live loan.
+fn field(program: &Program, root: usize, path: &[usize]) -> Result<u8, String> {
+    let mut ty = match program.types.get(root).map(|value| &value.kind) {
+        Some(TypeKind::Ref { inner, mutable: false }) => *inner,
+        Some(TypeKind::Ref { .. }) => return Err("specification field cannot be read through an exclusive reference".to_string()),
+        _ => root,
+    };
+    if path.is_empty() { return Err("specification field path is empty".to_string()); }
+    for ordinal in path {
+        let Some(owner) = program.types.get(ty) else { return Err("specification field path leaves the type table".to_string()); };
+        let TypeKind::Struct { fields, .. } = &owner.kind else {
+            return Err("specification field path must stay in structs".to_string());
+        };
+        if owner.sealed() { return Err("specification field path cannot enter a sealed struct".to_string()); }
+        let Some(next) = fields.get(*ordinal) else { return Err("specification field is outside its struct".to_string()); };
+        ty = next.ty;
+    }
+    match scalar(program, ty) {
+        0 => Err("specification field must be bool, i64 or usize".to_string()),
+        kind => Ok(kind),
+    }
+}
+
 fn clause(program: &Program, function: &Function, value: &SpecClause, post: bool) -> Result<(), Diagnostic> {
     if (!program.sources.is_empty() && value.file >= program.sources.len())
         || (program.sources.is_empty() && value.file != 0)
@@ -89,6 +116,16 @@ fn clause(program: &Program, function: &Function, value: &SpecClause, post: bool
                     return Err(error(value, "specification owned result length requires an owned Vec/String"));
                 }
                 3
+            }
+            SpecOp::ParamField { parameter, path } => {
+                if *parameter >= function.params {
+                    return Err(error(value, "specification field parameter is outside the function signature"));
+                }
+                field(program, function.locals[*parameter].ty, path).map_err(|message: String| error(value, &message))?
+            }
+            SpecOp::ResultField(path) => {
+                if !post { return Err(error(value, "result field is only available in a postcondition")); }
+                field(program, function.result, path).map_err(|message: String| error(value, &message))?
             }
             SpecOp::ResultLen => {
                 if !post { return Err(error(value, "result length is only available in a postcondition")); }

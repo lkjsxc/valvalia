@@ -86,7 +86,7 @@ proofs_lane() {
 }
 values=0 traps=0 refusals=0
 fixture_checks() {
-for name in values extra owned lengths generic methods methods_views traits containers arith; do
+for name in values extra owned lengths generic methods methods_views traits containers arith fields; do
     for debug in on off; do
         for inline in 0 64; do
             for engine in native interpreter; do
@@ -185,6 +185,9 @@ arith_pre|R0009|1|precondition failed||
 arith_borrow|R0009|1|precondition failed||
 arith_post|R0010|1|postcondition failed||
 arith_growth_post|R0010|1|postcondition failed||
+fields_pre|R0009|2|precondition failed||
+fields_post|R0010|2|postcondition failed||
+fields_entry_post|R0010|3|postcondition failed||
 CASES
 
 for engine in native interpreter; do

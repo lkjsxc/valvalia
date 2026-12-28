@@ -807,6 +807,9 @@ Both omitted and changed imported predicates are rejected. Unsigned literals,
 parameter-length observations and result-length observations use distinct node
 tags, including their exact values and signature positions. Header admission
 independently rejects a length node on a non-view or mutable input.
+A field observation carries its parameter position and field ordinals. Header
+admission checks the path against the struct types of the importing program,
+so a provider that reorders or seals a field changes or refuses the header.
 
 A same-line body edit that retains the contracts and other exported facts can
 reuse the dependent unit. Changing a predicate, length bound or observed input

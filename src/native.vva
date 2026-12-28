@@ -2005,7 +2005,7 @@ fn emit_function(
         spec,
     };
     for local in 0..function.params { body.load_view(local); }
-    body.capture_spec_arguments();
+    body.capture_spec_arguments()?;
     body.specifications(&function.requires, None, false)?;
     let mut at = 0usize;
     while at < function.body.len() { at = body.step(at)?; }

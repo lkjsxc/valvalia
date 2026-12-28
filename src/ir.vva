@@ -1190,6 +1190,11 @@ pub enum SpecOp {
     ResultLen,
     /// Owned Vec/String result count captured before return transfer.
     ResultOwnedLen,
+    /// Entry value of a bool, i64 or usize that a path of struct fields reaches
+    /// in a parameter, read through at most one shared reference.
+    ParamField { parameter: usize, path: Vec<usize> },
+    /// The same read of the returned value, before its transfer.
+    ResultField(Vec<usize>),
     Not(usize),
     Binary { op: BinaryOp, left: usize, right: usize },
 }

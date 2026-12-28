@@ -15,9 +15,28 @@ impl SpecNumber {
     }
 }
 
+/// One captured field word. `parameter` is absent for a field of the result.
+#[derive(Clone)]
+pub(crate) struct FieldWord {
+    pub(crate) parameter: Option<usize>,
+    pub(crate) path: Vec<usize>,
+    pub(crate) word: u64,
+    pub(crate) signed: bool,
+}
+
+fn field(fields: &[FieldWord], parameter: Option<usize>, path: &[usize]) -> Result<SpecNumber, String> {
+    for captured in fields {
+        if captured.parameter == parameter && captured.path.as_slice() == path {
+            let high = if captured.signed && (captured.word as i64) < 0 { -1 } else { 0 };
+            return Ok(SpecNumber { low: captured.word, high });
+        }
+    }
+    Err("specification field snapshot is missing".to_string())
+}
+
 pub(crate) fn evaluate(
     program: &ir::Program, declaration: &ir::Function, clause: &ir::SpecClause,
-    args: &[Option<u64>], result: Option<u64>,
+    args: &[Option<u64>], result: Option<u64>, fields: &[FieldWord],
 ) -> Result<bool, String> {
     let mut values: Vec<SpecNumber> = Vec::new();
     for node in &clause.nodes {
@@ -34,6 +53,8 @@ pub(crate) fn evaluate(
                 let word = result.ok_or_else(|| -> String { "specification return snapshot is missing".to_string() })?;
                 SpecNumber::snapshot(&program.types[declaration.result].kind, word)
             }
+            ir::SpecOp::ParamField { parameter, path } => field(fields, Some(*parameter), path)?,
+            ir::SpecOp::ResultField(path) => field(fields, None, path)?,
             ir::SpecOp::Not(source) => {
                 let value = values.get(*source)
                     .ok_or_else(|| -> String { "specification operand must precede its use".to_string() })?;

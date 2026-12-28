@@ -1,0 +1,4 @@
+struct Window { lo: usize, hi: usize }
+#[ensures(result.lo <= result.hi)]
+fn window(lo: usize, hi: usize) -> Window { Window { lo: lo, hi: hi } }
+fn main() -> usize { window(5usize, 2usize).hi }

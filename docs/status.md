@@ -195,6 +195,10 @@
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.
   A predicate reads the [length of a vector it owns](language.md#mutable-sealed-invariants): a method that
   shortens the text below the position [stops where it returns](../tests/conformance/invariants/vector_cursor_trap.vva).
+- A clause reads [scalar fields](language.md#function-specifications) of a parameter or of the result
+  ([values](../tests/fixtures/spec_contracts_fields.vva)). Both engines guard them, and a call after an exclusive
+  loan of the struct is [refused](../tests/fixtures/spec_contracts_refused/field_after_write.vva).
+  The checker keeps no fact about a field, so a range check that depends on one stays in the residual report.
 - [UEFI M1](uefi.md#m1-memory-and-child-route) owns page tables and runs a checked ring-3 child with affine frames.
 - [HTTP header rejection](../tests/beyond-census/21-universal-http-rejection/NOTE.md)
   reaches the status caller under stated frame and allocator premises.
