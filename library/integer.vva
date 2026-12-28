@@ -1736,6 +1736,7 @@ impl IntegerArithmetic for isize {
 /// Ordinary integer methods without new checked-IR operations.
 pub trait SignedIntegerArithmetic: Sized {
     fn abs(self) -> Self;
+    fn checked_abs(self) -> Option<Self>;
     fn wrapping_abs(self) -> Self;
     fn saturating_abs(self) -> Self;
     fn saturating_neg(self) -> Self;
@@ -1747,6 +1748,9 @@ impl SignedIntegerArithmetic for i8 {
             if cfg!(debug_assertions) { assert!(self != __valvalia_i8_min); }
             (0i8).wrapping_sub(self)
         } else { self }
+    }
+    fn checked_abs(self) -> Option<i8> {
+        if self < 0 { self.checked_neg() } else { Some(self) }
     }
     fn wrapping_abs(self) -> i8 {
         if self < 0 { (0i8).wrapping_sub(self) } else { self }
@@ -1766,6 +1770,9 @@ impl SignedIntegerArithmetic for i16 {
             (0i16).wrapping_sub(self)
         } else { self }
     }
+    fn checked_abs(self) -> Option<i16> {
+        if self < 0 { self.checked_neg() } else { Some(self) }
+    }
     fn wrapping_abs(self) -> i16 {
         if self < 0 { (0i16).wrapping_sub(self) } else { self }
     }
@@ -1783,6 +1790,9 @@ impl SignedIntegerArithmetic for i32 {
             if cfg!(debug_assertions) { assert!(self != __valvalia_i32_min); }
             (0i32).wrapping_sub(self)
         } else { self }
+    }
+    fn checked_abs(self) -> Option<i32> {
+        if self < 0 { self.checked_neg() } else { Some(self) }
     }
     fn wrapping_abs(self) -> i32 {
         if self < 0 { (0i32).wrapping_sub(self) } else { self }
@@ -1802,6 +1812,9 @@ impl SignedIntegerArithmetic for i64 {
             (0i64).wrapping_sub(self)
         } else { self }
     }
+    fn checked_abs(self) -> Option<i64> {
+        if self < 0 { self.checked_neg() } else { Some(self) }
+    }
     fn wrapping_abs(self) -> i64 {
         if self < 0 { (0i64).wrapping_sub(self) } else { self }
     }
@@ -1820,6 +1833,9 @@ impl SignedIntegerArithmetic for i128 {
             (0i128).wrapping_sub(self)
         } else { self }
     }
+    fn checked_abs(self) -> Option<i128> {
+        if self < 0 { self.checked_neg() } else { Some(self) }
+    }
     fn wrapping_abs(self) -> i128 {
         if self < 0 { (0i128).wrapping_sub(self) } else { self }
     }
@@ -1837,6 +1853,9 @@ impl SignedIntegerArithmetic for isize {
             if cfg!(debug_assertions) { assert!(self != __valvalia_isize_min); }
             (0isize).wrapping_sub(self)
         } else { self }
+    }
+    fn checked_abs(self) -> Option<isize> {
+        if self < 0 { self.checked_neg() } else { Some(self) }
     }
     fn wrapping_abs(self) -> isize {
         if self < 0 { (0isize).wrapping_sub(self) } else { self }

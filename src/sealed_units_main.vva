@@ -174,6 +174,44 @@ fn membership_receipts(world: &mut World) {
     }
 }
 
+// Exchange the client's probe with the provider's imported factory. The
+// linked images have equal sizes and different principal tables.
+fn selection_controls(world: &mut World, provider: &CheckedUnit, client: &ir::Program) {
+    let probe = client.functions.iter().position(|f| f.name == "probe").unwrap();
+    let factory = client.functions.iter().position(|f| f.name == "make_view").unwrap();
+    let mut altered = client.clone();
+    altered.functions.swap(probe, factory);
+    for row in &mut altered.functions[factory].body {
+        if let ir::Op::Call { function, .. } = &mut row.op {
+            if *function == factory { *function = probe; }
+        }
+    }
+    units::check_unit("client", "reordered", altered.clone(), &[imports(provider, &altered)]).unwrap();
+    let mut images = Vec::new();
+    for input in [client, &altered] {
+        let import = imports(provider, input);
+        images.push(unit_interpreter::link_provider("client", input.clone(), provider, import.types, import.functions).unwrap());
+    }
+    assert_eq!(images[0].program().functions.len(), images[1].program().functions.len());
+    assert_eq!(images[0].program().types.len(), images[1].program().types.len());
+    assert!(client.functions.len() < images[0].program().functions.len());
+    let mut host: Vec<u8> = Vec::new();
+    for at in 0usize..2usize {
+        let entry = if at == 0usize { probe } else { factory };
+        let result = images[at].run(entry, &[0u64; 0], &mut host).unwrap();
+        assert!(matches!(result.value, interpreter::Scalar::Int { value: 42, .. }));
+        let error = interpreter::run_selected(images[at].program(), images[1usize - at].selection(),
+            entry, &[0u64; 0], None, &mut host).err().unwrap();
+        assert_eq!(error.code(), "M_INVALID_IR");
+        assert_eq!(error.message, "unit origin tables belong to another image");
+        let error = images[at].run(client.functions.len(), &[0u64; 0], &mut host).err().unwrap();
+        assert_eq!(error.code(), "M_INVALID_IR");
+        assert_eq!(error.message, "entry is outside the selected unit");
+    }
+    assert!(host.is_empty());
+    world.stdout().write(b"ok linked tables belong to one image and its client entries\n");
+}
+
 fn run(world: &mut World, provider_name: &str, fixture: &str, line: usize) -> Result<(), String> {
     let raw = load(world, provider_name);
     let provider = units::check_unit(provider_name, "fixed-raw-owner", raw, &no_imports())
@@ -198,6 +236,9 @@ fn run(world: &mut World, provider_name: &str, fixture: &str, line: usize) -> Re
     if provider_name == "even" && fixture == "honest" {
         identity_controls(&provider, &client, provider_name);
         membership_receipts(world);
+    }
+    if provider_name == "view_text" && fixture == "view_text_forward" {
+        selection_controls(world, &provider, &client);
     }
     let image = unit_interpreter::link_provider("client", client, &provider, import.types, import.functions)
         .map_err(|error: Diagnostic| describe(&error))?;

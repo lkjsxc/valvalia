@@ -1,0 +1,35 @@
+// expect: value 42
+// A function outside the sealed type may forward it. Its contract names the borrow
+// behind the private field and opens nothing.
+sealed struct Bal { why: &'static str }
+struct Book { name: &'static str }
+impl Bal {
+    fn issue() -> Bal { Bal { why: "paid" } }
+    fn open(self) -> Book { Book { name: self.why } }
+    fn seen(&self) -> Book { Book { name: self.why } }
+    fn bare(&self) -> &'static str { self.why }
+}
+fn export(b: Bal) -> Book { b.open() }
+fn look(b: &Bal) -> Book { b.seen() }
+fn bare(b: &Bal) -> &'static str { b.bare() }
+
+sealed struct View<'a> { value: &'a usize }
+impl<'a> View<'a> {
+    fn new(value: &'a usize) -> Result<Self, ()> { Ok(Self { value }) }
+    fn sure(value: &'a usize) -> Self { Self { value } }
+    fn read(&self) -> usize { *self.value }
+}
+fn unwrapped(n: &usize) -> usize { View::new(n).unwrap().read() }
+fn turned(n: &usize) -> Option<usize> { let v = View::new(n).ok()?; Some(v.read()) }
+fn named(n: &usize) -> Option<usize> {
+    let open = View::new;
+    let v = match open(n) { Ok(v) => v, Err(_) => return None };
+    Some(v.read())
+}
+fn mapped(n: &usize) -> Option<usize> { Some(n).map(View::sure).map(|v| v.read()) }
+
+pub fn probe() -> usize {
+    let words = export(Bal::issue()).name.len() + look(&Bal::issue()).name.len() + bare(&Bal::issue()).len();
+    let n = 6usize;
+    words + unwrapped(&n) + turned(&n).unwrap() + named(&n).unwrap() + mapped(&n).unwrap() + n
+}

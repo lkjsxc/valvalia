@@ -597,7 +597,6 @@ impl Compiler<'_> {
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
         result: usize, previous: Option<ir::ReturnSource>, substitutions: &BTreeMap<String, usize>,
     ) -> (Option<ir::ReturnSource>, Vec<ir::ReturnLeaf>) {
-        let own = substitutions.get(&"Self".to_string()).copied();
         let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
         // Only exclusive input descriptors can reach external storage.
         if !source.params.iter().enumerate().any(|(index, _)| {
@@ -613,10 +612,7 @@ impl Compiler<'_> {
         for (index, parameter) in source.params.iter().enumerate() {
             if !self.has_view(locals[index].ty) { continue; }
             for leaf in self.signature_leaves(source, source_index, parameter.ty, locals[index].ty, true) {
-                if !matches!(leaf.label, Label::Unknown | Label::Elided { .. })
-                    && !self.hidden(locals[index].ty, &leaf.path, own) {
-                    inputs.push((index, leaf));
-                }
+                if !matches!(leaf.label, Label::Unknown | Label::Elided { .. }) { inputs.push((index, leaf)); }
             }
         }
         let families = self.families(source_index);
@@ -693,17 +689,6 @@ impl Compiler<'_> {
             if self.holds(self.leaf_type(root, &whole), to) { found.push(ir::InputLeaf { index: input.index, projections: whole }); }
         }
         found
-    }
-
-    /// Whether a path enters a sealed value whose fields a method of `own` may
-    /// not name. No contract of such a method can state an exchange with it.
-    fn hidden(&self, root: usize, path: &[ir::Projection], own: Option<usize>) -> bool {
-        (0usize..path.len()).any(|end: usize| -> bool {
-            matches!(path[end], ir::Projection::Field(_) | ir::Projection::VariantField(..))
-                && self.leaf_type(root, &path[..end]).is_some_and(|ty: usize| -> bool {
-                    self.types[ty].sealed() && own != Some(ty) && !self.has_companion(ty)
-                })
-        })
     }
 
     /// Append store leaves to a result contract, restating it leaf by leaf.

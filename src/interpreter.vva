@@ -767,17 +767,30 @@ struct Flow {
 struct RuntimeState<'a> {
     memory: &'a mut crate::runtime_memory::Memory,
 }
-// Selected by the linker from unit membership and admitted type-slot maps.
-struct UnitOrigins {
+/// A linked program owns its function and type principals and package frames.
+/// A frame may inspect its family and the option envelopes of checked
+/// substitution. The argument's representation stays opaque.
+pub struct Selection {
+    program: Program,
+    entries: usize,
     functions: Vec<usize>,
     types: Vec<Option<usize>>,
     families: Vec<Option<ir::PackageFrame>>,
+}
+impl Selection {
+    /// The linker supplies the tables at the point of remapping. Only the
+    /// first `entries` functions occur in the client's original symbol table.
+    pub fn bind(program: Program, entries: usize, functions: Vec<usize>,
+        types: Vec<Option<usize>>, families: Vec<Option<ir::PackageFrame>>) -> Self {
+        Self { program, entries, functions, types, families }
+    }
+    pub fn program(&self) -> &Program { &self.program }
 }
 struct Interpreter<'a, H: Host> {
     // Pure evaluation can detect recursive calls with identical scalar inputs.
     constant_calls: Option<Vec<Option<(usize, Vec<u64>)>>>,
     constant_parts: Vec<Scalar>,
-    origins: Option<UnitOrigins>,
+    origins: Option<&'a Selection>,
     program: &'a Program,
     host: &'a mut H,
     runtime: Option<RuntimeState<'a>>,
@@ -847,7 +860,7 @@ impl<H: Host> Interpreter<'_, H> {
     fn seal_permitted(&self, function: usize, ty: usize) -> Result<bool, RunError> {
         let declared = self.program.types.get(ty).ok_or_else(|| self.invalid("missing type declaration"))?;
         if !declared.sealed() { return Ok(true); }
-        if let Some(origins) = &self.origins {
+        if let Some(origins) = self.origins {
             let principal = origins.functions.get(function).ok_or_else(|| self.invalid("missing function principal"))?;
             let owner = origins.types.get(ty).ok_or_else(|| self.invalid("missing type origin"))?;
             if owner != &Some(*principal) { return Ok(false); }
@@ -857,7 +870,7 @@ impl<H: Host> Interpreter<'_, H> {
         Ok(declared.seal_member(function))
     }
     fn require_representation(&self, function: usize, ty: usize) -> Result<(), RunError> {
-        if let Some(origins) = &self.origins {
+        if let Some(origins) = self.origins {
             let family = origins.families.get(function).ok_or_else(|| self.invalid("missing package frame restriction"))?;
             if family.as_ref().is_some_and(|frame| frame.representation != ty && !frame.options.contains(&ty)) {
                 return Err(self.error(InterpreterError::SealedRepresentation,
@@ -903,69 +916,14 @@ impl<H: Host> Interpreter<'_, H> {
         }
         Ok(())
     }
-    fn check_origin_projection(&self, function: usize, mut ty: usize, path: &[Projection]) -> Result<(), RunError> {
-        for step in path {
-            if matches!(step, Projection::Field(_) | Projection::VariantField(_, _)) {
-                self.require_representation(function, ty)?;
-            }
-            ty = match (step, self.kind(ty)?) {
-                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => *inner,
-                (Projection::Each, TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. }) => *inner,
-                (Projection::Knot(exit), _) => { self.kind(*exit)?; *exit }
-                (Projection::Field(index), TypeKind::Struct { fields, .. }) =>
-                    fields.get(*index).ok_or_else(|| self.invalid("invalid origin field"))?.ty,
-                (Projection::Field(0), TypeKind::Guard { reference, .. }) => *reference,
-                (Projection::VariantField(tag, index), TypeKind::Enum { variants, .. }) =>
-                    variants.get(*tag).and_then(|v| v.fields.get(*index)).ok_or_else(|| self.invalid("invalid origin variant field"))?.ty,
-                _ => return Err(self.invalid("invalid origin projection")),
-            };
+    fn validate_unit_origins(&mut self, entry: usize) -> Result<(), RunError> {
+        let Some(origins) = self.origins else { return Ok(()); };
+        if origins.program() != self.program {
+            return Err(self.invalid("unit origin tables belong to another image"));
         }
-        Ok(())
-    }
-    fn seal_return_origin(&self, id: usize, result: usize, params: &[usize],
-        source: &ir::ReturnSource) -> Result<(), RunError> {
-        match source {
-            ir::ReturnSource::Leaves(leaves) => {
-                for leaf in leaves {
-                    if let Some(index) = leaf.store {
-                        let ty = params.get(index).ok_or_else(|| self.invalid("invalid store parameter"))?;
-                        self.check_origin_projection(id, *ty, &leaf.projections)?;
-                    } else if self.seal_permitted(id, result)? {
-                        self.check_origin_projection(id, result, &leaf.projections)?;
-                    }
-                    let inputs = match &leaf.origin {
-                        ir::LeafOrigin::Inputs { inputs, .. } => inputs.clone(),
-                        ir::LeafOrigin::Taken(input) => vec![input.clone()],
-                        ir::LeafOrigin::Static => Vec::new(),
-                    };
-                    for input in &inputs {
-                        let ty = params.get(input.index).ok_or_else(|| self.invalid("invalid origin parameter"))?;
-                        self.check_origin_projection(id, *ty, &input.projections)?;
-                    }
-                }
-            }
-            ir::ReturnSource::Parameter { index, projections } => {
-                let mut ty = *params.get(*index).ok_or_else(|| self.invalid("invalid origin parameter"))?;
-                if projections.is_empty() && ty == result && !self.seal_permitted(id, result)? { return Ok(()); }
-                for step in projections {
-                    if *step != Projection::Deref { return Err(self.invalid("invalid parameter origin dereference")); }
-                    ty = self.reference_type(ty)?.0;
-                }
-                for (path, _) in self.dyn_leaves(ty)? { self.check_origin_projection(id, ty, &path)?; }
-                if self.seal_permitted(id, result)? {
-                    for (path, _) in self.dyn_leaves(result)? { self.check_origin_projection(id, result, &path)?; }
-                }
-            }
-            ir::ReturnSource::Static => {
-                if self.seal_permitted(id, result)? {
-                    for (path, _) in self.dyn_leaves(result)? { self.check_origin_projection(id, result, &path)?; }
-                }
-            }
+        if origins.entries > origins.functions.len() || entry >= origins.entries {
+            return Err(self.invalid("entry is outside the selected unit"));
         }
-        Ok(())
-    }
-    fn validate_unit_origins(&mut self) -> Result<(), RunError> {
-        let Some(origins) = &self.origins else { return Ok(()); };
         if origins.functions.len() != self.program.functions.len() || origins.types.len() != self.program.types.len()
             || origins.families.len() != self.program.functions.len() {
             return Err(self.invalid("unit origin table has the wrong length"));
@@ -987,21 +945,6 @@ impl<H: Host> Interpreter<'_, H> {
                 }
             }
         }
-        Ok(())
-    }
-    fn validate_seal_contracts(&mut self) -> Result<(), RunError> {
-        if !self.has_seals && self.origins.is_none() { return Ok(()); }
-        let entry = self.site;
-        for (id, function) in self.program.functions.iter().enumerate() {
-            if let Some(source) = &function.return_source {
-                self.site = Site { function: id, file: function.file, line: 1 };
-                let mut params = Vec::new();
-                if function.params > function.locals.len() { return Err(self.invalid("missing origin parameters")); }
-                for local in &function.locals[..function.params] { params.push(local.ty); }
-                self.seal_return_origin(id, function.result, &params, source)?;
-            }
-        }
-        self.site = entry;
         Ok(())
     }
     fn trap(&self, code: u64, message: &str) -> RunError {
@@ -3543,17 +3486,6 @@ impl<H: Host> Interpreter<'_, H> {
                     return Err(self.invalid("dynamic invocation target is not a reference"));
                 };
                 self.reference_access(&reference)?;
-                if self.origins.is_some() {
-                    let TypeKind::Dyn { slots, .. } = self.kind(reference.referent)? else {
-                        return Err(self.invalid("dynamic call receiver lacks slots"));
-                    };
-                    let formal = slots.get(slot).ok_or_else(|| self.invalid("missing dynamic slot"))?;
-                    if let Some(source) = &formal.return_source {
-                        let mut params = vec![self.local(&frame, callee)?.ty];
-                        params.extend_from_slice(&formal.params);
-                        self.seal_return_origin(frame.function, formal.result, &params, source)?;
-                    }
-                }
                 let function = self.dyn_target(&reference, slot)?;
                 let declaration = &self.program.functions[function];
                 if declaration.result != self.local(&frame, dst)?.ty || declaration.params != args.len() + 1usize {
@@ -3795,23 +3727,13 @@ pub fn run<H: Host>(
     run_inner(program, entry, args, host, None, None, None, None, None)
 }
 
-/// Execute a selected multi-unit image. The caller supplies the membership of
-/// the selected definitions and the sealed declaration owners after remapping
-/// to this image's IDs. This interpreter independently guards each access.
-pub fn run_with_unit_origins<H: Host>(
-    program: &Program, entry: usize, args: &[u64], host: &mut H,
-    function_units: &[usize], type_units: &[Option<usize>],
+/// Run one function of a linked image under the tables bound to it. Without
+/// grants the entry takes plain arguments.
+pub fn run_selected<H: Host>(
+    program: &Program, selection: &Selection, entry: usize, args: &[u64],
+    grants: Option<&[ir::EntryGrant]>, host: &mut H,
 ) -> Result<RunResult, RunError> {
-    let origins = UnitOrigins { functions: function_units.to_vec(), types: type_units.to_vec(), families: vec![None; function_units.len()] };
-    run_inner(program, entry, args, host, None, None, Some(origins), None, None)
-}
-
-pub fn run_with_origins_and_grants<H: Host>(
-    program: &Program, entry: usize, functions: &[usize], types: &[Option<usize>],
-    grants: &[ir::EntryGrant], host: &mut H,
-) -> Result<RunResult, RunError> {
-    let origins = UnitOrigins { functions: functions.to_vec(), types: types.to_vec(), families: vec![None; functions.len()] };
-    run_inner(program, entry, &[0u64; 0], host, None, Some(grants), Some(origins), None, None)
+    run_inner(program, entry, args, host, None, grants, Some(selection), None, None)
 }
 
 /// Run with explicit host-provisioned capabilities. The model validates the
@@ -3859,7 +3781,7 @@ fn run_inner<'a, H: Host>(
     host: &'a mut H,
     runtime: Option<RuntimeState<'a>>,
     grants: Option<&[ir::EntryGrant]>,
-    origins: Option<UnitOrigins>,
+    origins: Option<&'a Selection>,
     mut machine: Option<&mut MachineModel>,
     constant_parts: Option<&mut Vec<Scalar>>,
 ) -> Result<RunResult, RunError> {
@@ -3906,8 +3828,7 @@ fn run_inner<'a, H: Host>(
         site,
         result: None,
     };
-    interpreter.validate_unit_origins()?;
-    interpreter.validate_seal_contracts()?;
+    interpreter.validate_unit_origins(entry)?;
     interpreter.validate_specifications()?;
     interpreter.validate_dyn_objects()?;
     let function = program
@@ -4388,21 +4309,4 @@ pub(crate) fn assert_reference_reuse() {
     reference_probe_checked(interpreter.release_reference(&joined));
     assert!(interpreter.loans.is_empty());
     reference_probe_checked(interpreter.access(&access, true, true));
-}
-
-/// Package frames may inspect their concrete family and the option envelopes
-/// selected by checked substitution. The argument's representation stays opaque.
-pub fn run_with_package_origins<H: Host>(
-    program: &Program, entry: usize, args: &[u64], host: &mut H,
-    functions: &[usize], types: &[Option<usize>], families: &[Option<ir::PackageFrame>],
-) -> Result<RunResult, RunError> {
-    let origins = UnitOrigins { functions: functions.to_vec(), types: types.to_vec(), families: families.to_vec() };
-    run_inner(program, entry, args, host, None, None, Some(origins), None, None)
-}
-pub fn run_with_package_origins_and_grants<H: Host>(
-    program: &Program, entry: usize, functions: &[usize], types: &[Option<usize>],
-    families: &[Option<ir::PackageFrame>], grants: &[ir::EntryGrant], host: &mut H,
-) -> Result<RunResult, RunError> {
-    let origins = UnitOrigins { functions: functions.to_vec(), types: types.to_vec(), families: families.to_vec() };
-    run_inner(program, entry, &[0u64; 0], host, None, Some(grants), Some(origins), None, None)
 }

@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// The forwarded view keeps borrowing the source that the sealed value holds.
+sealed struct View<'a> { value: &'a usize }
+impl<'a> View<'a> {
+    fn of(value: &'a usize) -> Self { Self { value } }
+    fn open(self) -> &'a usize { self.value }
+}
+fn forward<'a>(v: View<'a>) -> &'a usize { v.open() }
+pub fn probe() -> usize {
+    let first = 1usize;
+    let mut kept = &first;
+    { let n = 6usize; kept = forward(View::of(&n)); }
+    *kept
+}

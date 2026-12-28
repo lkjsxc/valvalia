@@ -1,0 +1,26 @@
+// expect: value 91
+// A function outside the sealed type may hand a view to the member that stores it,
+// and may keep a view that a member hands out.
+sealed struct Selection<'a> { cursor: usize, tags: &'a [usize] }
+impl<'a> Selection<'a> {
+    fn new(tags: &'a [usize]) -> Self { Self { cursor: tags.len(), tags } }
+    fn select(&mut self, tags: &'a [usize]) { self.cursor = self.cursor.min(tags.len()); self.tags = tags; }
+    fn all(&self) -> &'a [usize] { self.tags }
+    fn score(&self) -> usize { self.cursor * self.tags.len() }
+}
+fn update<'a>(s: &mut Selection<'a>, tags: &'a [usize]) { s.select(tags) }
+struct Body<'a, 'b> { from: &'b Selection<'a>, last: &'a [usize] }
+impl<'a, 'b> Body<'a, 'b> { fn keep(&mut self) { self.last = self.from.all(); } }
+fn kept<'a>(s: &Selection<'a>, last: &'a [usize]) -> &'a [usize] {
+    let mut body = Body { from: s, last };
+    body.keep();
+    body.last
+}
+pub fn probe() -> usize {
+    let a = [1usize, 2];
+    let b = [3usize];
+    let mut s = Selection::new(&a);
+    update(&mut s, &b);
+    let last = kept(&s, &a);
+    last[0] * 30 + s.score()
+}

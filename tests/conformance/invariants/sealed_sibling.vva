@@ -1,6 +1,6 @@
 // expect: value 47
-// A sealed view shares a lifetime with the field beside it. No method of the
-// record can name what the view holds, so its contract leaves that out.
+// The sealed view and its sibling share a lifetime. Both sources stay
+// live through the last use of the sibling.
 mod select {
     pub sealed struct View<'d> { source: &'d Vec<i64> }
     impl<'d> View<'d> {

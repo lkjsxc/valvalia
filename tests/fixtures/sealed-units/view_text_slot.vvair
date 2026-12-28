@@ -1,0 +1,53 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "str" str
+type "&str" ref shared 7
+type "View" struct sealed copy "text" 8
+type "Reader" dyn
+slot "read" shared 8 9
+slot-return-leaf 0 exact 1 field 0
+endtype
+type "Key" struct copy "value" 3
+type "&Key" ref shared 11
+type "&Reader" ref shared 10
+witness borrowed 10 11 none 2
+fn "make_view" 0 9 from static
+endfn
+fn "text" 1 8
+return-leaf 0 exact 0 field 0
+local "v" 9 let
+endfn
+fn "read" 2 8
+return-leaf 0 exact 1 field 0
+local "self" 12 let
+local "v" 9 let
+local "s" 8 let
+@20 call 2 1 1
+@21 drop 0
+@22 return 2
+endfn
+fn "probe" 0 3
+local "v" 9 let
+local "n" 3 let
+local "key" 11 let
+local "kr" 12 let
+local "o" 13 let
+local "s" 8 let
+local "r" 3 let
+@30 call 0 0
+@31 int 1 1
+@32 struct 2 1
+@33 borrow 3 shared 2
+@34 dyn-bind 4 0 3
+@35 dyn-call 5 4 0 0
+@36 drop 5
+@37 int 6 42
+@38 drop 2
+@39 return 6
+endfn

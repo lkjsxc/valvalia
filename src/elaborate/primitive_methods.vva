@@ -129,7 +129,7 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
         | "checked_neg" | "wrapping_neg" | "wrapping_shl")
     { return Some(("integer", "IntegerArithmetic")); }
     if integer(primitive) && primitive.starts_with("i")
-        && matches!(name, "abs" | "wrapping_abs" | "saturating_abs" | "saturating_neg")
+        && matches!(name, "abs" | "checked_abs" | "wrapping_abs" | "saturating_abs" | "saturating_neg")
     { return Some(("integer", "SignedIntegerArithmetic")); }
     if integer(primitive) && primitive.starts_with("u") && matches!(name,
         "isqrt" | "is_power_of_two" | "next_power_of_two" | "checked_next_power_of_two")

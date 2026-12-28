@@ -120,8 +120,9 @@ negates only zero. `wrapping_neg` is modular, and `wrapping_shl` reduces its
 `u32` amount modulo the receiver width.
 
 Signed integers expose `abs`; the signed minimum traps with debug assertions on
-and returns itself with them off. `wrapping_abs` always returns that minimum
-unchanged; `saturating_abs` and `saturating_neg` return the maximum for it.
+and returns itself with them off. `checked_abs` returns `None` for that minimum.
+`wrapping_abs` always returns it unchanged; `saturating_abs` and `saturating_neg`
+return the maximum for it.
 Unsigned integers expose `isqrt` (rounded down),
 `is_power_of_two` and `next_power_of_two`. Zero is not a power of two, but its
 next power of two is one. A next-power result outside the receiver width traps
@@ -2790,6 +2791,14 @@ A [local or closure parameter](../tests/conformance/signature_sources/member_loc
 can name that lifetime on the item. This [does not extend another borrow](../tests/conformance/signature_sources/reject_member_local.vva).
 A [different lifetime](../tests/conformance/signature_sources/reject_member_lifetime.vva)
 still needs its own source.
+A function outside a sealed type can [forward its views](../tests/conformance/signature_sources/sealed_forwarded.vva), since
+naming a borrow behind a private field [reads nothing](../tests/conformance/signature_sources/reject_sealed_read.vva). The views
+[keep borrowing the source](../tests/conformance/signature_sources/reject_sealed_outlives.vva).
+Sealed and unsealed views lend under the same lifetime rules. If a method's
+signature lets it store a borrow from a view in a sibling field, that field
+[cannot outlive the source](../tests/conformance/invariants/reject_sealed_sibling_lifetime.vva)
+even when the method only reads the view. [Keeping both sources live](../tests/conformance/invariants/sealed_sibling.vva)
+allows the call and later use of the field.
 When a direct call returns an exclusive reference, or a value whose references include an exclusive one
 and all name one lifetime, it [keeps a shared argument](../tests/conformance/signature_sources/reject_shared_argument.vva)
 of that lifetime borrowed through the result's [last use](../tests/conformance/signature_sources/shared_argument.vva).

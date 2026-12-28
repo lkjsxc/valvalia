@@ -3754,57 +3754,6 @@ fn seal_initializer(types: &[Type], denied: &[bool], root: usize, line: usize) -
     Ok(())
 }
 
-fn seal_contract_path(types: &[Type], denied: &[bool], mut ty: usize,
-    path: &[Projection], line: usize) -> Result<(), Diagnostic> {
-    for at in 0usize..path.len() {
-        if matches!(path[at], Projection::Field(_) | Projection::VariantField(_, _)) {
-            require_seal_access(types, denied, ty, line)?;
-        }
-        // A component jump may cross otherwise invisible sealed fields.
-        if matches!(path[at], Projection::Knot(_)) {
-            for candidate in 0..types.len() {
-                if denied[candidate] && classes::same_knot(types, ty, candidate) {
-                    require_seal_access(types, denied, candidate, line)?;
-                }
-            }
-        }
-        ty = projected_type(types, ty, &path[at..at + 1usize])
-            .ok_or_else(|| error(line, "E_BORROW", "invalid returned-view projection"))?;
-    }
-    Ok(())
-}
-
-// Expand shorthand contracts too: 'from parameter' can denote every reference
-// leaf of an aggregate, even when no field is written in its spelling.
-fn seal_signature(types: &[Type], f: &Function, denied: &[bool], line: usize) -> Result<(), Diagnostic> {
-    if f.return_source.is_none() { return Ok(()); }
-    // A root bound on the same opaque nominal promises only the supplying
-    // parameter's lifetime, not the identity of any hidden field. Ordinary
-    // provenance checking still verifies every returned leaf against that root.
-    if let Some(ReturnSource::Parameter { index, projections }) = &f.return_source {
-        if projections.is_empty() && *index < f.params && denied[f.result]
-            && local_type(f, *index, line)? == f.result { return Ok(()); }
-    }
-    let leaves = dyn_objects::contract(types, f, false)
-        .ok_or_else(|| error(line, "E_BORROW", "invalid returned-view contract"))?;
-    for leaf in &leaves {
-        // Returning a whole sealed value can carry the owner's checked loan
-        // metadata. These result paths describe the loans already in the value;
-        // selecting a hidden input leaf still requires representation access.
-        if let Some(parameter) = leaf.store {
-            seal_contract_path(types, denied, local_type(f, parameter, line)?, &leaf.projections, line)?;
-        } else if !denied[f.result] {
-            seal_contract_path(types, denied, f.result, &leaf.projections, line)?;
-        }
-        if let LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
-            for input in inputs {
-                seal_contract_path(types, denied, local_type(f, input.index, line)?, &input.projections, line)?;
-            }
-        }
-    }
-    Ok(())
-}
-
 fn seal_denials(program: &Program, function: usize) -> Vec<bool> {
     program.types.iter().map(|ty| ty.sealed() && !ty.seal_member(function)).collect()
 }
@@ -3814,11 +3763,10 @@ fn seal_problem(f: &Function, mut problem: Diagnostic) -> Diagnostic {
     problem
 }
 
+// A returned-view contract is no access. It only says which borrows a result or a
+// store may hold, the borrow check proves it against this body, and a body without
+// access can meet it only through members. Every row that opens a value is checked.
 fn check_sealed_function(program: &Program, f: &Function, denied: &[bool]) -> Result<(), Diagnostic> {
-    seal_signature(&program.types, f, denied, 1).map_err(|mut problem| {
-        problem.file = f.file;
-        seal_problem(f, problem)
-    })?;
     for inst in &f.body {
         if let Err(mut problem) = seal_instruction(program, f, denied, inst) {
             problem.file = inst.file.unwrap_or(f.file);
@@ -3853,10 +3801,6 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
             if matches!(inst.op, Op::TagTest { .. }) { tag(ty)?; }
             Ok(())
         }
-        Op::DynCall { callee, slot, .. } => {
-            let formal = dyn_objects::declared_call_signature(program, f, *callee, *slot, line)?;
-            seal_signature(types, &formal, denied, line)
-        }
         Op::ImageRef { dst, .. } => seal_initializer(types, denied, local(*dst)?, line),
         Op::Intrinsic { dst, name, .. } => match name {
             // These move or copy existing whole elements. None constructs a
@@ -3879,7 +3823,7 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
         },
         Op::Text { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
         | Op::Array { .. } | Op::Unary { .. } | Op::Binary { .. } | Op::Par | Op::Call { .. }
-        | Op::Bind { .. } | Op::Invoke { .. } | Op::DynBind { .. }
+        | Op::Bind { .. } | Op::Invoke { .. } | Op::DynBind { .. } | Op::DynCall { .. }
         | Op::If { .. } | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
         | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. } => Ok(()),
     }
