@@ -2,6 +2,11 @@
 
 ## Compiler
 
+- [Scoped tasks](language.md#scoped-tasks) run two closures under the paired-call
+  rule. The worker's result must be joined once. Both closures can read the
+  same state and its owner can commit both changes. [Cases](../tests/conformance/task/)
+  · [Rust twins](../tools/task-witness.sh)
+
 - [Tuple comparisons](../tests/conformance/tuple_comparison/) check every
   field at any arity. The compiler also accepts [nested attributes, type
   arguments and array lengths](../tests/conformance/source_depth/) beyond

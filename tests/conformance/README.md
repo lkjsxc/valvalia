@@ -43,9 +43,11 @@ generous suite watchdog and accounts for all workers within VALVALIA_GATE_JOBS
 (2..8). The HTTP suite reserves two workers for its server/client pair; individual
 `valvalia test --jobs 1` runs remain available.
 
-Only borrowed_closure_escape remains pending. The former claim of three scoped-task
-cases was stale; concurrency now uses isolated processes, without shared-address-space
-thread rules. Unrelated rejection, wrong results and malformed worker output fail.
+Only borrowed_closure_escape remains pending. [Paired calls](par/) and
+[scoped tasks](task/) share memory under checked loans. Run
+`sh tools/par-test.sh target/valvalia` to exercise thread grants and trap
+order, and `sh tools/task-witness.sh` for the optional Rust comparison.
+Unrelated rejection, wrong results and malformed worker output fail.
 
 The mandatory native gate bootstraps from the seed and runs without Rust or Node.
 The mandatory real-program host-tool job uses Node to test census, projection,

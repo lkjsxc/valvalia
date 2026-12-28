@@ -34,6 +34,9 @@ Require direct calls to declare every possible new source stored behind a
 mutable parameter. Parallel processes use separate heaps and immutable
 transfers. Scoped parallel calls share ordinary storage under one checked
 loan set and empty host authority, with deterministic serial semantics.
+[Scoped tasks](language.md#scoped-tasks) keep the wait inside the fork
+and require the owner to consume the result. Both jobs can propose
+changes to one value. Its owner applies them after both shared loans end.
 Foreign code runs in confined processes. Evaluate mutable views in
 containers, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.

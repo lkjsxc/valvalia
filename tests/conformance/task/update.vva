@@ -1,0 +1,11 @@
+// expect: value 346
+use std::task;
+fn main(threads: Threads) -> usize {
+    let mut log = vec![3usize];
+    task::update(&mut log, |old| old[0] + old.len(), |old| vec![old[0], old[0]],
+        |out, first, pair| {
+            out.push(first);
+            out.push(pair[0] + pair[1]);
+        });
+    log[0] * 100 + log[1] * 10 + log[2]
+}

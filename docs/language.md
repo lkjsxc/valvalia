@@ -4887,6 +4887,38 @@ slot. [Llama matrix multiplication](../examples/llama/math.vva) passes
 two shared slices and splits only the output rows.
 [Execution checks](../tools/par-test.sh)
 
+### Scoped tasks
+
+[`std::task::spawn(worker, local)`](../library/task.vva) runs two
+`FnOnce` closures in one scope. Put the work to overlap with the worker
+in `local`. Both calls have finished when `spawn` returns. The caller gets
+a [linear](#linear-values-and-normal-return-obligations) right to the
+worker's answer and the local result. Transfer that right or call
+`join()` exactly once on each normal path, even for a scalar answer.
+Joining retrieves the value without waiting or allocating a thread.
+
+```rust
+fn main(threads: Threads) -> usize {
+    let batch = vec![20usize, 21];
+    let (worker, extra) = std::task::spawn(move || batch[0] + batch[1], || 1usize);
+    worker.join() + extra
+}
+```
+
+The caller is the left arm of a [paired call](#paired-calls), so a
+caller trap has priority. The same grants, capture restrictions and
+serial fallback apply. Both closures can read a [shared slice](../tests/conformance/task/shared.vva).
+A captured exclusive loan, a shared cell or an Rc handle cannot cross.
+There is no way to detach a worker or wait on a peer.
+
+`std::task::update(&mut state, worker, local, commit)` gives both jobs a
+shared view of the same state. After they finish, the owner calls
+`commit(&mut state, worker_result, local_result)` once. Neither task
+can write through its view. A trap in either task skips the commit.
+The programmer chooses how to combine the results.
+[Appending two proposals](../tests/conformance/task/update.vva) preserves argument order
+at every width. [Rust comparison](../tools/task-witness.sh)
+
 ## Suspended functions
 
 A function that takes its operations as `ops: &mut C`, with one trait bound on

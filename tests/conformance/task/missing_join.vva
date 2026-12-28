@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION 3
+use std::task;
+fn main() {
+    let (task, ()) = task::spawn(|| 7usize, || ());
+}

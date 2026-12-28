@@ -49,6 +49,7 @@ pub fn library(path: &str) -> Option<Vec<u8>> {
         "$std/mem.vva" => include_str!("../library/mem.vva"),
         "$std/num.vva" => include_str!("../library/num.vva"),
         "$std/slice.vva" => include_str!("../library/slice.vva"),
+        "$std/task.vva" => include_str!("../library/task.vva"),
         "$std/marker.vva" => include_str!("../library/marker.vva"),
         "$std/range.vva" => include_str!("../library/range.vva"),
         "$std/integer.vva" => include_str!("../library/integer.vva"),

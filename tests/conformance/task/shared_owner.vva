@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+use std::rc::Rc;
+use std::task;
+fn main() -> usize {
+    let input = Rc::new(7usize);
+    let other = input.clone();
+    let (task, here) = task::spawn(move || *other, move || *input);
+    task.join() + here
+}

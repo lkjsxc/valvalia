@@ -1,0 +1,6 @@
+// expect: reject E_MOVE 5
+use std::task;
+fn main() -> usize {
+    let (task, ()) = task::spawn(|| 7usize, || ());
+    task.join() + task.join()
+}

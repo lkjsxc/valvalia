@@ -1,0 +1,7 @@
+// expect: reject E_MOVE 6
+use std::task;
+fn main() -> usize {
+    let batch = vec![7usize];
+    let (task, ()) = task::spawn(move || batch, || ());
+    task.join()[0] + batch[0]
+}

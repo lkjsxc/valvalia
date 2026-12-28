@@ -1,0 +1,11 @@
+// expect: value 17
+use std::task;
+fn start(value: usize) -> task::Join<usize> {
+    let (answer, ()) = task::spawn(move || value + 1, || ());
+    answer
+}
+fn main(threads: Threads) -> usize {
+    let first = start(6);
+    let second = start(9);
+    second.join() + first.join()
+}

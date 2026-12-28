@@ -49,6 +49,11 @@ for case in stored_views result_views capture_chunks; do
     "$compiler" ir "tests/conformance/par/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
+# The scoped API must still lower to a real pair at every grant width.
+for case in nested update priority worker_trap; do
+    "$compiler" ir "tests/conformance/task/$case.vva" --library-dir library -o "$work/$case.vvair"
+    grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
+done
 for case in traps log log_chunks; do
     "$compiler" ir "tests/par/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
@@ -84,20 +89,28 @@ for engine in interpreter native; do
         test "$(cat "$work/out")" = 42
         "$compiler" run "$work/capture_chunks.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 771342
+        "$compiler" run "$work/nested.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 1234
+        "$compiler" run "$work/update.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 346
         "$compiler" run "$work/log.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/input" > "$work/out"
         cmp "$work/expected" "$work/out"
         "$compiler" run "$work/log_chunks.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/utf8" > "$work/out"
         cmp "$work/totals" "$work/out"
-        if "$compiler" run "$work/traps.vvair" --engine "$engine" "$@" > "$work/out" 2> "$work/err"; then
-            echo "missing trap on $engine width $width" >&2
-            exit 1
-        fi
-        test ! -s "$work/out"
-        grep -q 'traps.vva:4: R0003' "$work/err" || { cat "$work/err" >&2; exit 1; }
-        if [ ! -e "$work/first" ]; then cp "$work/err" "$work/first"; fi
-        cmp "$work/first" "$work/err"
+        for case in traps priority worker_trap; do
+            line=5
+            if [ "$case" = traps ]; then line=4; fi
+            if "$compiler" run "$work/$case.vvair" --engine "$engine" "$@" > "$work/out" 2> "$work/err"; then
+                echo "missing $case trap on $engine width $width" >&2
+                exit 1
+            fi
+            test ! -s "$work/out"
+            grep -Fq "$case.vva:$line: R0003" "$work/err" || { cat "$work/err" >&2; exit 1; }
+            if [ ! -e "$work/$case.first" ]; then cp "$work/err" "$work/$case.first"; fi
+            cmp "$work/$case.first" "$work/err"
+        done
     done
     for bad in threads threads= threads=0 threads=-1 threads=+2 threads=18446744073709551616; do
         if "$compiler" run "$work/traps.vvair" --engine "$engine" --grant "$bad" > "$work/out" 2> "$work/err"; then
@@ -107,4 +120,4 @@ for engine in interpreter native; do
         grep -q 'E_ENTRY' "$work/err" || { cat "$work/err" >&2; exit 1; }
     done
 done
-echo 'ok paired calls, recursive sort and sum, chunks, stored views, owned log totals, nested traps and thread grants'
+echo 'ok paired calls, scoped tasks, recursive sort and sum, chunks, stored views, owned log totals, nested traps and thread grants'

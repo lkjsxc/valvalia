@@ -1,0 +1,10 @@
+// expect: trap R0003 5
+use std::task;
+fn worker() -> usize {
+    let values = vec![1usize];
+    values[1]
+}
+fn main(threads: Threads) -> usize {
+    let (task, here) = task::spawn(worker, || 7usize);
+    task.join() + here
+}

@@ -70,6 +70,7 @@ fn complete_library(files: &mut Vec<source::SourceInput>) {
         "$std/float_math.vva".to_string(),
         "$std/unicode.vva".to_string(),
         "$std/slice.vva".to_string(),
+        "$std/task.vva".to_string(),
         "$std/marker.vva".to_string(),
         "$std/convert.vva".to_string(),
         "$std/ops.vva".to_string(),

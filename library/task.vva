@@ -1,0 +1,45 @@
+//! A worker runs while the caller does the second job. The scope ends in
+//! spawn, so a join only transfers the result. No handle can wait on a peer.
+
+// A linear owner has one nongeneric payload. Keep the output alongside it
+// so even a Copy answer requires exactly one join.
+struct Ready;
+linear struct Ticket { ready: Ready }
+
+impl Ticket {
+    fn issue() -> Ticket { Ticket { ready: Ready } }
+    fn consume(self) { let _ready = self.ready; }
+}
+
+/// The worker's answer. Transfer it or join it exactly once on normal return.
+pub sealed struct Join<T> { ticket: Ticket, value: T }
+
+impl<T> Join<T> {
+    fn new(value: T) -> Self { Self { ticket: Ticket::issue(), value } }
+
+    pub fn join(self) -> T {
+        self.ticket.consume();
+        self.value
+    }
+}
+
+fn run<T, F: FnOnce() -> T>(job: F) -> T { job() }
+
+/// The caller is the left arm of par and has priority on failure.
+/// Both closures obey the same transfer and authority rules as direct arms.
+pub fn spawn<T, U, F: FnOnce() -> T, G: FnOnce() -> U>(worker: F, local: G) -> (Join<T>, U) {
+    let (here, there) = par { run(local), run(worker) };
+    (Join::new(there), here)
+}
+
+/// Both tasks read the same state. Only the owner commits the two proposals,
+/// once, in worker and caller argument order, after the shared loans end.
+pub fn update<S, T, U, F: FnOnce(&S) -> T, G: FnOnce(&S) -> U, C: FnOnce(&mut S, T, U)>(
+    state: &mut S, worker: F, local: G, commit: C,
+) {
+    let (task, here) = {
+        let snapshot = &*state;
+        spawn(move || worker(snapshot), move || local(snapshot))
+    };
+    commit(state, task.join(), here);
+}

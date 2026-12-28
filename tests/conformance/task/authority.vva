@@ -1,0 +1,8 @@
+// expect: reject E_AUTHORITY
+use std::task;
+#[authority(stdout_write)]
+fn worker() -> usize { 1 }
+fn main() -> usize {
+    let (answer, ()) = task::spawn(worker, || ());
+    answer.join()
+}

@@ -1,0 +1,10 @@
+// expect: value 1234
+use std::task;
+fn pair(x: usize, y: usize) -> usize {
+    let (worker, local) = task::spawn(move || x, move || y);
+    worker.join() * 10 + local
+}
+fn main(threads: Threads) -> usize {
+    let (outer, right) = task::spawn(|| pair(1, 2), || pair(3, 4));
+    outer.join() * 100 + right
+}

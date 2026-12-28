@@ -1,0 +1,11 @@
+// expect: value 42
+use std::task;
+fn grow(mut batch: Vec<usize>) -> Vec<usize> {
+    batch.push(batch[0] + batch[1]);
+    batch
+}
+fn main(threads: Threads) -> usize {
+    let batch = vec![20usize, 21];
+    let (task, extra) = task::spawn(move || grow(batch), || 1usize);
+    task.join()[2] + extra
+}

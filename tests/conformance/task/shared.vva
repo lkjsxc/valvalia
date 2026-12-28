@@ -1,0 +1,10 @@
+// expect: value 73
+use std::task;
+fn main(threads: Threads) -> usize {
+    let mut log = vec![7usize, 3];
+    let view = &log[..];
+    let (task, here) = task::spawn(move || view[0] * 10, move || view[1]);
+    let total = task.join() + here;
+    log.push(total);
+    log[2]
+}
