@@ -6,6 +6,10 @@ struct Field {
     generations: Vec<i32>,
     alive: BTreeMap<i32, i32>,
     mass: BTreeMap<i32, i32>,
+    clock: i32,
+    health: BTreeMap<i32, i32>,
+    life: BTreeMap<i32, i32>,
+    pending: Vec<(&'static str, Vec<i32>)>,
     free: Vec<i32>,
     rows: [Vec<i32>; 2],
     values: [BTreeMap<i32, (i32, i32)>; 2],
@@ -28,6 +32,8 @@ impl Field {
 
     fn release(&mut self, id: i32) -> bool {
         let Some(i) = self.alive.remove(&id) else { return false };
+        self.life.remove(&id);
+        self.health.remove(&id);
         self.mass.remove(&id);
         for col in 0..2 { self.erase(col, id); }
         let generation = &mut self.generations[i as usize];
@@ -106,6 +112,64 @@ impl Field {
         }
     }
 
+    fn state(&self) {
+        println!("state {}", self.clock);
+        for key in self.alive.keys() {
+            print!("entity {key}");
+            for values in &self.values {
+                match values.get(key) {
+                    Some((x,y)) => print!(" {x} {y}"),
+                    None => print!(" - -"),
+                }
+            }
+            for values in [&self.mass, &self.health, &self.life] {
+                match values.get(key) {
+                    Some(x) => print!(" {x}"),
+                    None => print!(" -"),
+                }
+            }
+            println!();
+        }
+        println!("end");
+    }
+
+    fn tick(&mut self) {
+        self.clock += 1;
+        println!("tick {}", self.clock);
+        self.advance();
+        self.resolve();
+        for (&key, life) in &mut self.life {
+            *life -= 1;
+            if *life == 0 { self.pending.push(("expire", vec![key])); }
+        }
+        for (reason, args) in std::mem::take(&mut self.pending) {
+            if reason == "spawn" {
+                let Some(key) = self.allocate() else { println!("full"); continue };
+                println!("spawn {key}");
+                self.execute("p", &[key, args[0], args[1]]);
+                self.execute("v", &[key, args[2], args[3]]);
+                self.mass.insert(key, args[4]);
+                self.health.insert(key, args[5]);
+                self.life.insert(key, args[6]);
+            } else {
+                let key = args[0];
+                if !self.alive.contains_key(&key) {
+                    println!("stale {reason} {key}");
+                    continue;
+                }
+                println!("{reason} {key}");
+                let parts = [self.life.contains_key(&key), self.health.contains_key(&key),
+                    self.mass.contains_key(&key), self.values[1].contains_key(&key),
+                    self.values[0].contains_key(&key)];
+                self.release(key);
+                for (tag, present) in "lhmvp".chars().zip(parts) {
+                    if present { println!("drop {key} {tag}"); }
+                }
+            }
+        }
+        self.state();
+    }
+
     fn execute(&mut self, op: &str, a: &[i32]) {
         match op {
             "new" => match self.allocate() {
@@ -176,6 +240,10 @@ impl Field {
                 self.resolve();
                 self.execute("join", &[]);
             }
+            "spawn" => self.pending.push(("spawn", a.to_vec())),
+            "remove" => self.pending.push(("remove", a.to_vec())),
+            "tick" => self.tick(),
+            "state" => self.state(),
             _ => panic!("{op}"),
         }
     }

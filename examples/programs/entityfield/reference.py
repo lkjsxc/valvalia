@@ -5,6 +5,8 @@ class Field:
     def __init__(self):
         self.next = 0
         self.free = []
+        self.clock = 0
+        self.commands = []
         self.live = {}
         self.rows = {"p": [], "v": []}
         self.current = {}
@@ -75,6 +77,46 @@ class Field:
             u[axis], v[axis] = v[axis], u[axis]
             emit("hit", i, j, "xy"[axis])
 
+    def state(self, emit):
+        emit("state", self.clock)
+        for key, row in sorted(self.live.items()):
+            emit("entity", key, *row.get("p", "--"), *row.get("v", "--"),
+                 *(row.get(k, "-") for k in "mhl"))
+        emit("end")
+
+    def tick(self, emit):
+        self.clock += 1
+        emit("tick", self.clock)
+        self.advance(emit)
+        self.resolve(emit)
+        for key, row in sorted(self.live.items()):
+            if "l" in row:
+                row["l"] -= 1
+                if row["l"] == 0:
+                    self.commands.append(("expire", [key]))
+        for op, args in self.commands:
+            if op == "spawn":
+                key = self.allocate()
+                if key is None:
+                    emit("full")
+                    continue
+                emit(op, key)
+                self.live[key].update(p=args[:2], v=args[2:4], m=args[4], h=args[5], l=args[6])
+                for tag in self.rows:
+                    self.rows[tag].append(key)
+            else:
+                key = args[0]
+                parts = set(self.live.get(key, {}))
+                if self.release(key):
+                    emit(op, key)
+                    for tag in "lhmvp":
+                        if tag in parts:
+                            emit("drop", key, tag)
+                else:
+                    emit("stale", op, key)
+        self.commands.clear()
+        self.state(emit)
+
     def execute(self, op, a, emit):
         if op == "new":
             key = self.allocate()
@@ -132,6 +174,12 @@ class Field:
         elif op == "collide":
             self.resolve(emit)
             self.execute("join", [], emit)
+        elif op in ("spawn", "remove"):
+            self.commands.append((op, a))
+        elif op == "state":
+            self.state(emit)
+        elif op == "tick":
+            self.tick(emit)
         else:
             raise ValueError(op)
 

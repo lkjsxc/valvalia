@@ -1,0 +1,33 @@
+use crate::{Field, motion, collision, deferred, systems, state};
+
+fn order() -> Vec<usize> {
+    let mut graph = systems::Graph::new();
+    graph.before(0, 1);
+    graph.before(1, 2);
+    graph.before(2, 4);
+    graph.before(3, 4);
+    graph.plan().unwrap()
+}
+
+fn integrate(field: &mut Field, log: &mut String) {
+    let mut impacts = Vec::new();
+    motion::advance(field, &mut impacts);
+    for impact in impacts {
+        log.push_str(&format!("wall {} {}\n", impact.id, impact.mass));
+    }
+}
+
+pub fn run(field: &mut Field, log: &mut String) {
+    field.clock += 1;
+    log.push_str(&format!("tick {}\n", field.clock));
+    for system in order() {
+        match system {
+            0 => integrate(field, log),
+            1 => collision::resolve(&field.pos, &mut field.vel, log),
+            2 => {}
+            3 => deferred::age(field),
+            _ => deferred::commit(field, log),
+        }
+    }
+    state::report(field, log);
+}

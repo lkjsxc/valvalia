@@ -7,11 +7,18 @@ mod motion;
 mod systems;
 mod grid;
 mod collision;
+mod deferred;
+mod tick;
+mod state;
 mod ids;
 use ids::Pool;
 
 struct Field {
     mass: Store<i32>,
+    clock: usize,
+    health: Store<i32>,
+    life: Store<i32>,
+    commands: Vec<deferred::Command>,
     pool: Pool,
     pos: Store<Position>,
     vel: Store<Velocity>,
@@ -21,6 +28,10 @@ impl Field {
     fn new() -> Field {
         Field {
             mass: Store::empty(),
+            clock: 0,
+            health: Store::empty(),
+            life: Store::empty(),
+            commands: Vec::new(),
             pool: Pool::new(),
             pos: Store::empty(),
             vel: Store::empty(),
@@ -28,6 +39,8 @@ impl Field {
     }
 
     fn clear(&mut self, id: usize) {
+        self.health.remove(id);
+        self.life.remove(id);
         self.mass.remove(id);
         self.pos.remove(id);
         self.vel.remove(id);
@@ -118,6 +131,10 @@ impl Field {
                 collision::resolve(&self.pos, &mut self.vel, log);
                 query::report(&self.pos, &self.vel, &self.mass, log);
             }
+            "spawn" => self.commands.push(deferred::spawn(a)),
+            "remove" => self.commands.push(deferred::remove(a[0] as usize)),
+            "tick" => tick::run(self, log),
+            "state" => state::report(self, log),
             _ => log.push_str("unknown\n"),
         }
     }

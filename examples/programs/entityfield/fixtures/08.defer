@@ -1,0 +1,18 @@
+spawn 10 0 1 0 1 10 1
+spawn 20 0 -2 0 3 5 2
+state
+tick
+remove 0
+spawn 0 0 0 1 5 8 3
+remove 0
+tick
+has 0
+has 256
+unvel 1
+tick
+tick
+tick
+new
+p 513 2 3
+remove 513
+tick

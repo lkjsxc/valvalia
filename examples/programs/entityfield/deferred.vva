@@ -1,0 +1,115 @@
+use std::cell::RefCell;
+use crate::Field;
+use crate::components::{Position, Velocity};
+
+pub struct Seed {
+    pub at: Position,
+    pub speed: Velocity,
+    pub mass: i32,
+    pub health: i32,
+    pub remaining: i32,
+}
+
+pub enum Command {
+    Spawn(Seed),
+    Remove(usize),
+    Expire(usize),
+}
+
+pub fn spawn(a: &[i32]) -> Command {
+    Command::Spawn(Seed {
+        at: Position { x: a[0], y: a[1] },
+        speed: Velocity { dx: a[2], dy: a[3] },
+        mass: a[4],
+        health: a[5],
+        remaining: a[6],
+    })
+}
+
+pub fn remove(id: usize) -> Command {
+    Command::Remove(id)
+}
+
+fn install(field: &mut Field, seed: Seed, log: &mut String) {
+    if let Some(id) = field.pool.allocate() {
+        field.pos.put(id, seed.at);
+        field.vel.put(id, seed.speed);
+        field.mass.put(id, seed.mass);
+        field.health.put(id, seed.health);
+        field.life.put(id, seed.remaining);
+        log.push_str(&format!("spawn {id}\n"));
+    } else {
+        log.push_str("full\n");
+    }
+}
+
+// Each record owns the component removed from the store. The shared
+// journal observes destructor order, including holes in a sparse row.
+struct Retired<'a, T> {
+    part: Option<T>,
+    tag: &'static str,
+    id: usize,
+    journal: &'a RefCell<String>,
+}
+
+impl<'a, T> Drop for Retired<'a, T> {
+    fn drop(&mut self) {
+        if self.part.is_some() {
+            let mut journal = self.journal.borrow_mut();
+            journal.push_str(&format!("drop {} {}\n", self.id, self.tag));
+        }
+    }
+}
+
+fn retire(field: &mut Field, id: usize, reason: &str, log: &mut String) {
+    if !field.pool.release(id) {
+        log.push_str(&format!("stale {reason} {id}\n"));
+        return;
+    }
+    log.push_str(&format!("{reason} {id}\n"));
+    let journal = RefCell::new(String::new());
+    {
+        // Locals are destroyed in reverse declaration order.
+        let _p = Retired {
+            part: field.pos.remove(id), tag: "p", id, journal: &journal,
+        };
+        let _v = Retired {
+            part: field.vel.remove(id), tag: "v", id, journal: &journal,
+        };
+        let _m = Retired {
+            part: field.mass.remove(id), tag: "m", id, journal: &journal,
+        };
+        let _h = Retired {
+            part: field.health.remove(id), tag: "h", id, journal: &journal,
+        };
+        let _l = Retired {
+            part: field.life.remove(id), tag: "l", id, journal: &journal,
+        };
+    }
+    log.push_str(&journal.into_inner());
+}
+
+pub fn age(field: &mut Field) {
+    let mut expired = Vec::new();
+    for (&id, life) in field.life.keys.iter().zip(field.life.data.iter_mut()) {
+        *life -= 1;
+        if *life == 0 {
+            expired.push(id);
+        }
+    }
+    expired.sort_unstable();
+    for id in expired {
+        field.commands.push(Command::Expire(id));
+    }
+}
+
+pub fn commit(field: &mut Field, log: &mut String) {
+    let pending = std::mem::take(&mut field.commands);
+    for change in pending {
+        match change {
+            Command::Spawn(seed) => install(field, seed, log),
+            Command::Remove(id) => retire(field, id, "remove", log),
+            Command::Expire(id) => retire(field, id, "expire", log),
+        }
+    }
+}
