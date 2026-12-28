@@ -2278,7 +2278,7 @@ impl<H: Host> Interpreter<'_, H> {
             return Err(self.invalid("returned type differs from the signature"));
         }
         let ensures = self.program.functions[frame.function].ensures.clone();
-        let result = if ensures.is_empty() { None } else { self.spec_snapshot(ty, &value, false)? };
+        let result = self.spec_result(frame.function, ty, &value)?;
         let fields = if ensures.is_empty() { Vec::new() }
             else { self.spec_result_fields(frame.function, &frame.spec_fields, ty, &value)? };
         self.specifications(frame.function, &ensures, &frame.spec_arguments, result, &fields, true)?;

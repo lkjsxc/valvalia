@@ -1,0 +1,47 @@
+valvalia-ir 1
+# expect: reject E_SEAL
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "text" text
+type "Envelope" struct sealed move "contents" 7
+seal-members 8 0
+type "&mut text" ref mut 7
+type "str" str
+type "&str" ref shared 10
+type "Loan" ref shared 8
+fn "main" 0 4
+local "bytes" 7 mut
+local "dst" 9 let
+local "src" 11 let
+local "done" 0 let
+local "value" 8 mut
+local "returned" 8 let
+local "answer" 4 let
+local "loan" 12 let
+local "out" 0 let
+@1 intrinsic 0 "vec_new"
+@2 borrow 1 mut 0
+@3 text 2 "616263"
+@4 intrinsic 3 "text_append" 1 2
+@5 drop 3
+@6 struct 4 0
+@7 borrow 7 shared 4
+@8 call 8 1 7
+@8 drop 8
+@8 drop 4
+@9 int 6 7
+@10 return 6
+endfn
+fn "observe" 1 0
+local "input" 12 let
+local "out" 0 let
+requires @0/11:1 param_owned_len:0 usize:3 binary:==:0:1
+@11 drop 0
+@12 unit 1
+@13 return 1
+endfn

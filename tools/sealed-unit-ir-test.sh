@@ -37,6 +37,19 @@ refused obligation foreign_extract 21:2
 pair views whole_view_relay
 pair view_text view_text_forward
 pair view_text view_text_slot
+# A relay can promise a constant without inspecting its sealed argument or
+# result. A length clause reads the hidden text even when the body only forwards.
+pair text_wrapper text_relay
+provider="$fixtures/text_wrapper.vvair"
+client="$work/length.vvair"
+for term in param_owned_len:0 result_owned_len; do
+    sed "s/bool:true/$term usize:3 binary:==:0:1/" "$fixtures/text_relay.vvair" > "$client"
+    line=$(awk '/^ensures / { print NR }' "$client")
+    if "$compiler" check "$client" --unit-provider "$provider" > "$work/diagnostic" 2>&1; then exit 1; fi
+    grep -F "$client:$line:1: E_SEAL" "$work/diagnostic"
+    if "$compiler" run "$client" --unit-provider "$provider" --engine interpreter --unchecked-ir > "$work/diagnostic" 2>&1; then exit 1; fi
+    grep -F "$client:$line: M_SEAL" "$work/diagnostic"
+done
 # Both checked routes must reject an invalid signature, including a dyn slot.
 # Even unchecked linkage requires structurally valid paths. A false static
 # claim is well formed and the body still runs when body checking is disabled.
