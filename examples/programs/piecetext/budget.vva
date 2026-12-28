@@ -1,0 +1,25 @@
+use crate::errors::Fault;
+
+pub const MAX_FILE: usize = 262144;
+pub const MAX_LIVE: usize = 524288;
+
+pub struct Budget {
+    pub file: usize,
+    pub live: usize,
+}
+
+pub fn standard() -> Budget {
+    Budget { file: crate::chunks::DOCUMENT, live: crate::workspace::TOTAL }
+}
+
+impl Budget {
+    pub fn is_standard(&self) -> bool {
+        self.file == crate::chunks::DOCUMENT && self.live == crate::workspace::TOTAL
+    }
+}
+
+pub fn choose(file: usize, live: usize) -> Result<Budget, Fault> {
+    if file == 0 || file > MAX_FILE { return Err(Fault { reason: "file", at: file }); }
+    if live == 0 || live > MAX_LIVE { return Err(Fault { reason: "live", at: live }); }
+    Ok(Budget { file, live })
+}

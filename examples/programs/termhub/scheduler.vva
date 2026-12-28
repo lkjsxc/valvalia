@@ -9,18 +9,20 @@ pub struct Scheduler {
     cursor: usize,
     grants: [usize; 8],
     due: [usize; 8],
+    skipped: [usize; 8],
+    worst: [usize; 8],
     sent: [usize; 8],
     received: [usize; 8],
     read_until: [usize; 8],
     write_until: [usize; 8],
-    idle_ns: usize,
+    pub idle_ns: usize,
 }
 
 pub fn scheduler() -> Scheduler {
     let mut sockets = Vec::new();
     for _ in 0..8 { sockets.push(transport::vacant()); }
     Scheduler { hub: dispatch::hub(), sockets, cursor: 0,
-        grants: [0; 8], due: [0; 8], sent: [0; 8], received: [0; 8],
+        grants: [0; 8], due: [0; 8], skipped: [0; 8], worst: [0; 8], sent: [0; 8], received: [0; 8],
         read_until: [0; 8], write_until: [0; 8], idle_ns: 30000000000usize }
 }
 
@@ -145,6 +147,14 @@ impl Scheduler {
         }
         let round = super::rotation::select(mask, self.cursor);
         self.cursor = round.next;
+        for i in 0..8 {
+            if mask & (1usize << i) == 0 || round.slots.contains(&i) {
+                self.skipped[i] = 0;
+            } else {
+                self.skipped[i] += 1;
+                self.worst[i] = self.worst[i].max(self.skipped[i]);
+            }
+        }
         for i in round.slots {
             self.grants[i] += 1;
             self.turn(i, ready, out);
@@ -199,6 +209,12 @@ impl Scheduler {
             let ms = c.args[0].parse::<usize>().ok()?;
             if ms == 0 || ms > 600000 { return None; }
             self.idle_ns = ms * 1000000;
+            return Some(());
+        }
+        if c.verb == "wait" {
+            let i = self.hub.book.slot(c.args[0])?;
+            out.write(format!("wait {} {} {} {} {}\n", c.args[0], self.due[i],
+                self.grants[i], self.skipped[i], self.worst[i]).as_bytes());
             return Some(());
         }
         if c.verb == "service" {

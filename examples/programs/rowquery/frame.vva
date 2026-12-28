@@ -1,0 +1,21 @@
+//! A bounded tail of one ordered partition. The caller supplies rows
+//! in stable order and chooses the key and aggregation semantics.
+pub trait Ordered {
+    type Key;
+    fn key(&self) -> Self::Key;
+    fn belongs(&self, key: Self::Key) -> bool;
+}
+
+pub struct Frame<T> {
+    pub items: Vec<T>,
+}
+
+impl<T: Ordered> Frame<T> {
+    pub fn push(&mut self, item: T, preceding: usize) {
+        if !self.items.is_empty() && !self.items[0].belongs(item.key()) {
+            self.items.clear();
+        }
+        while self.items.len() > preceding { self.items.remove(0); }
+        self.items.push(item);
+    }
+}

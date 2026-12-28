@@ -1,0 +1,27 @@
+mod error;
+mod dependency;
+mod publication;
+mod retention;
+
+use error::{Fault, fault};
+
+fn generate(input: &mut Stdin, src: &mut Directory) -> Result<(), Fault> {
+    let version = dependency::load(input, 9)?;
+    if version.is_empty() || version[0] == b'0' ||
+       !version.iter().all(|&b| b >= b'0' && b <= b'9') {
+        return Err(fault("version", 0));
+    }
+    let mut line = b"#define BUILD ".to_vec();
+    line.extend_from_slice(&version);
+    line.push(b'\n');
+    publication::write(src, "generated.new", &line)?;
+    src.rename("generated.new", "generated.h").map_err(|_| fault("install", 0))?;
+    src.sync().map_err(|_| fault("install-sync", 0))
+}
+
+pub fn main(mut input: Stdin, mut src: Directory, mut out: Stdout) {
+    match generate(&mut input, &mut src) {
+        Ok(()) => { out.write(b"generated.h\n"); }
+        Err(e) => { out.write(format!("error {} {}\n", e.op, e.at).as_bytes()); }
+    }
+}

@@ -1,0 +1,5 @@
+build end,end,tool
+end result copy - @content | @tool @tool
+tool stamp copy - version
+content text copy - document
+skip unused copy - missing

@@ -1,0 +1,33 @@
+//! Substitute a write through a helper to check the Aggregate contract.
+mod value;
+mod error;
+mod aggregate;
+use aggregate::{Aggregate, Overflow, apply};
+use value::Cell;
+
+struct Probe {
+    out: Stdout,
+}
+
+fn trace(out: &mut Stdout, n: i64) -> i64 {
+    out.write(b"write\n");
+    n
+}
+
+impl Aggregate for Probe {
+    type State = i64;
+    type Output = i64;
+    fn step(&mut self, state: i64, input: &Cell) -> Result<i64, Overflow> {
+        let next = state + input.number;
+        Ok(next) // pure
+    }
+}
+
+pub fn main(out: Stdout) {
+    let mut probe = Probe { out };
+    let mut total = 0i64;
+    for n in [1i64, 2, 2] {
+        total = apply(&mut probe, total, &value::integer(n)).ok().unwrap();
+    }
+    probe.out.write(format!("{}\n", total).as_bytes());
+}

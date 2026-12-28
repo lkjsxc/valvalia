@@ -56,12 +56,21 @@ fn wrapper(stream: &[u8]) -> Result<(), Error> {
 /// Count the final compressed byte once, including any alignment bits.
 /// Do not use a scan pass to infer an allocation size from the input.
 pub fn expand(stream: &[u8], expected: usize) -> Result<Vec<u8>, Error> {
+    inflate(stream, expected, true)
+}
+
+pub fn limited(stream: &[u8], ceiling: usize) -> Result<Vec<u8>, Error> {
+    inflate(stream, ceiling, false)
+}
+
+fn inflate(stream: &[u8], expected: usize, exact: bool) -> Result<Vec<u8>, Error> {
     wrapper(stream)?;
     let trailer = stream.len() - 4;
     let compressed = &stream[2..trailer];
     let report = puff::puff(compressed, Some(expected));
     if report.code == 1 {
-        return Err(fail("rows.excess", expected));
+        let name = if exact { "rows.excess" } else { "text.excess" };
+        return Err(fail(name, expected));
     }
     if report.code == 2 {
         return Err(fail("deflate.short", trailer));
@@ -72,7 +81,7 @@ pub fn expand(stream: &[u8], expected: usize) -> Result<Vec<u8>, Error> {
     if report.consumed != compressed.len() {
         return Err(fail("deflate.trailing", 2 + report.consumed));
     }
-    if report.produced != expected || report.bytes.len() != expected {
+    if (exact && report.produced != expected) || report.bytes.len() != report.produced {
         return Err(fail("rows.short", report.produced));
     }
     if checksum::adler(&report.bytes) != be32(stream, trailer) {

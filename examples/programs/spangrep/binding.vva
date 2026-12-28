@@ -1,0 +1,32 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::rules::{self, Plan};
+
+pub struct Invalid {
+    pub rule: usize,
+    pub reason: Fault,
+}
+
+pub fn parse(spec: &[u8]) -> Result<Plan, Invalid> {
+    let mut index = 0;
+    let mut input = crate::slices::cursor(spec);
+    match rules::indexed(&mut input, true, &mut index) {
+        Ok(plan) => match input.next_byte() {
+            Ok(None) => Ok(plan),
+            _ => Err(Invalid { rule: 0, reason: fault("trailing", spec.len()) }),
+        },
+        Err(reason) => Err(Invalid { rule: index, reason }),
+    }
+}
+
+pub struct Stale {
+    pub offset: usize,
+}
+
+pub fn compare(a: &[u8], b: &[u8]) -> Result<(), Stale> {
+    for i in 0..a.len().min(b.len()) {
+        if a[i] != b[i] { return Err(Stale { offset: i }); }
+    }
+    if a.len() != b.len() { return Err(Stale { offset: a.len().min(b.len()) }); }
+    Ok(())
+}

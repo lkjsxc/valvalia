@@ -42,7 +42,7 @@ pub fn key(job: &Local, dependencies: Vec<u8>) -> Key {
 // Adler-32 covers the key and value together. A flipped input byte must
 // not turn the old key into the next build's key. This damage check never
 // replaces the exact comparisons below.
-fn checksum(data: &[u8]) -> usize {
+pub fn checksum(data: &[u8]) -> usize {
     let mut a = 1usize;
     let mut b = 0usize;
     // At most 128 KiB, so even the unreduced second sum is below

@@ -1,0 +1,30 @@
+//! Reserve whole items. Compare with remaining room before adding.
+pub trait Measured {
+    type Unit;
+    fn measure(&self) -> Self::Unit;
+}
+
+pub struct Budget<T> {
+    limit: usize,
+    used: usize,
+    items: Vec<T>,
+}
+
+impl<T: Measured<Unit = usize>> Budget<T> {
+    pub fn new(limit: usize) -> Budget<T> {
+        Budget { limit, used: 0, items: Vec::new() }
+    }
+
+    pub fn reserve(&mut self, item: T) -> bool {
+        let amount = item.measure();
+        if amount > self.limit - self.used {
+            return false;
+        }
+        self.items.push(item);
+        self.used += amount;
+        true
+    }
+
+    pub fn used(&self) -> usize { self.used }
+    pub fn items(&self) -> &[T] { &self.items }
+}

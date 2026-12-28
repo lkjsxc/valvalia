@@ -1,0 +1,123 @@
+// Exchange regular files. Presence is explicit even for zero lines.
+// Every section refers to the same immutable base.
+use crate::edit::{self, Edit};
+use crate::error::{Fault, at};
+use crate::objects::{Entry, find};
+use crate::revision::Table;
+use crate::unified;
+
+fn allowed(name: &str) -> Result<(), Fault> {
+    for part in name.split('/') {
+        if part.eq_ignore_ascii_case(".git") { return Err(at("path", 0)); }
+    }
+    Ok(())
+}
+
+fn presence(out: &mut Vec<u8>, row: &Entry, create: bool) -> Result<(), Fault> {
+    let name = row.name.as_str();
+    allowed(name)?;
+    let bytes = row.data.as_slice();
+    unified::text(bytes)?;
+    let mode = if create { "new" } else { "deleted" };
+    out.extend_from_slice(format!("diff --git a/{name} b/{name}\n{mode} file mode 100644\n").as_bytes());
+    if !bytes.is_empty() {
+        let lines = unified::split(bytes);
+        let n = lines.len();
+        let header = if create {
+            format!("--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{n} @@\n")
+        } else {
+            format!("--- a/{name}\n+++ /dev/null\n@@ -1,{n} +0,0 @@\n")
+        };
+        out.extend_from_slice(header.as_bytes());
+        let tag = if create { b'+' } else { b'-' };
+        unified::emit(out, tag, &lines);
+    }
+    Ok(())
+}
+
+pub fn render(old: &[Entry], new: &[Entry]) -> Result<Vec<u8>, Fault> {
+    let left = Table { files: old };
+    let right = Table { files: new };
+    let mut bytes = Vec::new();
+    for row in old {
+        match find(&right, &row.name) {
+            Some(other) => {
+                if row.data.as_slice() != other.data.as_slice() {
+                    allowed(&row.name)?;
+                    bytes.extend_from_slice(&unified::render(old, new, &row.name)?);
+                }
+            }
+            None => presence(&mut bytes, row, false)?,
+        }
+    }
+    for row in new {
+        if find(&left, &row.name).is_none() { presence(&mut bytes, row, true)?; }
+    }
+    if bytes.len() + 112 > 200000 { return Err(at("action-size", bytes.len())); }
+    Ok(bytes)
+}
+
+fn section(files: &[Entry], data: &[u8]) -> Result<Edit, Fault> {
+    let mut pos = 0usize;
+    let name = unified::header(data, &mut pos)?;
+    allowed(&name)?;
+    let add = b"new file mode 100644\n";
+    let del = b"deleted file mode 100644\n";
+    let create = data[pos..].starts_with(add);
+    if !create && !data[pos..].starts_with(del) {
+        let mut rows = unified::parse(files, data)?;
+        return Ok(rows.pop().unwrap());
+    }
+    pos += if create { add.len() } else { del.len() };
+    unified::metadata(data, &mut pos, false)?;
+    let table = Table { files };
+    let before = match find(&table, &name) {
+        Some(row) => {
+            if create { return Err(at("exists", 0)); }
+            unified::text(row.data.as_slice())?;
+            row.data.as_slice().to_vec()
+        }
+        None => {
+            if !create { return Err(at("missing-path", 0)); }
+            Vec::new()
+        }
+    };
+    let mut after = Vec::new();
+    if pos < data.len() {
+        let prefix = if create {
+            format!("--- /dev/null\n+++ b/{name}\n")
+        } else {
+            format!("--- a/{name}\n+++ /dev/null\n")
+        };
+        if !data[pos..].starts_with(prefix.as_bytes()) { return Err(at("metadata", pos)); }
+        pos += prefix.len();
+        after = unified::transform(&before, data, pos)?;
+    } else if !before.is_empty() {
+        return Err(at("context", pos));
+    }
+    if !create && !after.is_empty() { return Err(at("context", pos)); }
+    let kind = if create { edit::CREATE } else { edit::REMOVE };
+    Ok(Edit { kind, path: name, dest: String::new(), offset: 0, before, after })
+}
+
+pub fn parse(files: &[Entry], data: &[u8]) -> Result<Vec<Edit>, Fault> {
+    unified::text(data)?;
+    let mut edits = Vec::new();
+    let mut paths = Vec::new();
+    let mut start = 0usize;
+    while start < data.len() {
+        if edits.len() == 64 { return Err(at("sections", start)); }
+        let mut end = start + 1;
+        while end < data.len() {
+            if data[end - 1] == b'\n' && data[end..].starts_with(b"diff --git ") { break; }
+            end += 1;
+        }
+        let row = section(files, &data[start..end])?;
+        if paths.contains(&row.path) { return Err(at("duplicate-path", start)); }
+        paths.push(row.path.clone());
+        edits.push(row);
+        start = end;
+    }
+    if edits.is_empty() { return Err(at("empty", 0)); }
+    Ok(edits)
+}

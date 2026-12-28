@@ -1,0 +1,71 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+mod depfile;
+mod dependency;
+
+mod planning;
+use dependency::Reader;
+use planning::Failure;
+
+fn inputs(src: &mut ReadDirectory, loaded: &mut source::Snapshot, path: &str,
+          target: &str, first: &str) -> Result<Vec<String>, Failure> {
+    let data = source::read_file(src, path)?;
+    let rule = match depfile::Make.parse(&data) {
+        Ok(rule) => rule,
+        Err(e) => return Err(Failure::from((path.to_string(), e))),
+    };
+    if rule.target != target || rule.inputs[0] != first {
+        return Err(Failure::Input { path: path.to_string(), reason: "rule", offset: 0 });
+    }
+    for name in &rule.inputs { loaded.capture(src, name.as_str())?; }
+    loaded.add_rule(path, data);
+    Ok(rule.inputs)
+}
+
+fn rebuild(src: &mut ReadDirectory, work: &mut Directory, pair: bool) -> Result<String, Failure> {
+    let mut loaded = source::snapshot();
+    let mut graph = if pair {
+        manifest::parse("build *\nunit object join - root.c\nother second join - other.c\nlink bundle join - @unit @other\n")?
+    } else {
+        manifest::parse("build *\nunit object join - root.c\nstamp stamp copy - root.c\nlink bundle copy - @unit\n")?
+    };
+    graph.targets[0].inputs = inputs(src, &mut loaded, "out.d", "object", "root.c")?;
+    if pair {
+        graph.targets[1].inputs = inputs(src, &mut loaded, "other.d", "second", "other.c")?;
+    }
+    let mut engine = local::Direct;
+    Ok(build::run_plan(src, work, graph, &mut engine, loaded)?)
+}
+
+pub fn pair(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
+    let result = rebuild(&mut src, &mut work, true);
+    report(&mut out, result);
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
+    let result = rebuild(&mut src, &mut work, false);
+    report(&mut out, result);
+}
+
+fn report(out: &mut Stdout, result: Result<String, Failure>) {
+    match result {
+        Ok(log) => build::report(out, Ok(log)),
+        Err(Failure::Build(e)) => build::report(out, Err(e)),
+        Err(Failure::Input { path, reason, offset }) => {
+            out.write(format!("input {} {} {}\n", reason, offset, path).as_bytes());
+        }
+    }
+}

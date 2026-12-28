@@ -7,6 +7,7 @@ use crate::dispatch::Pending;
 struct Session {
     child: Worker,
     deadline: usize,
+    sent: usize,
     completed: usize,
     lost: bool,
     buffer: [u8; frame::CAPACITY],
@@ -24,7 +25,7 @@ fn now(clock: &mut Clock) -> Result<usize, Fault> {
 
 fn start(image: &mut Image, deadline: usize) -> Result<Session, Fault> {
     let child = image.spawn(deadline).map_err(|_| fault("spawn", 0))?;
-    Ok(Session { child, deadline, completed: 0, lost: false, buffer: [0u8; frame::CAPACITY] })
+    Ok(Session { child, deadline, sent: 0, completed: 0, lost: false, buffer: [0u8; frame::CAPACITY] })
 }
 
 pub fn attach(image: &mut Image, mut clock: Clock) -> Result<Remote, Fault> {
@@ -69,13 +70,32 @@ impl Session {
     fn submit(&mut self, clock: &mut Clock, job: &Local, attempt: u8) -> Result<Pending, Fault> {
         let pending = dispatch::request(job, self.completed + 1, attempt);
         self.send(clock, pending.sequence, &pending.message)?;
+        self.sent += 1;
         Ok(pending)
     }
 
     fn collect(&mut self, clock: &mut Clock, job: &Local,
                pending: &Pending) -> Result<Vec<u8>, Fault> {
         let n = self.receive(clock, pending.sequence)?;
-        let bytes = dispatch::accept(job, pending, &self.buffer[..n])?;
+        let first = frame::decode(&self.buffer[..n], pending.sequence)?;
+        // A bounded preview never commits work. Only one complete result
+        // can advance the sequence, and it must repeat the exact prefix.
+        let bytes = if first.tag == frame::PREFIX {
+            let (identity, prefix) = frame::unpack(first.payload)
+                .ok_or(fault("prefix", pending.sequence))?;
+            if identity != pending.identity.as_slice() || prefix.is_empty() || prefix.len() > 256 {
+                return Err(fault("prefix", pending.sequence));
+            }
+            let saved = prefix.to_vec();
+            let size = self.receive(clock, pending.sequence)?;
+            let result = dispatch::accept(job, pending, &self.buffer[..size])?;
+            if saved.len() >= result.len() || !result.starts_with(&saved) {
+                return Err(fault("prefix", pending.sequence));
+            }
+            result
+        } else {
+            dispatch::accept(job, pending, &self.buffer[..n])?
+        };
         self.completed = pending.sequence;
         Ok(bytes)
     }
@@ -134,6 +154,10 @@ impl Session {
 }
 
 impl Remote {
+    pub fn counts(&self) -> (usize, usize) {
+        (self.first.sent + self.second.sent, self.first.completed + self.second.completed)
+    }
+
     pub fn abort(&mut self) {
         self.first.abort();
         self.second.abort();
@@ -144,7 +168,7 @@ impl Executor for Remote {
     fn run(&mut self, job: &Local) -> Result<Vec<u8>, Fault> {
         if self.first.lost { return self.second.single(&mut self.clock, job, 1); }
         match self.first.single(&mut self.clock, job, 1) {
-            Err(problem) if lost(&problem) && !self.second.lost => {
+            Err(problem) if lost(&problem) && !self.second.lost && (job.retry)(1) => {
                 self.first.abort();
                 self.second.single(&mut self.clock, job, 2)
             }
@@ -179,12 +203,12 @@ impl Executor for Remote {
                 }
                 Ok((x, y))
             }
-            (Err(problem), Ok(y)) if lost(&problem) => {
+            (Err(problem), Ok(y)) if lost(&problem) && (first.retry)(1) => {
                 verify::check(second, &y)?;
                 self.first.abort();
                 Ok((self.second.single(&mut self.clock, first, 2)?, y))
             }
-            (Ok(x), Err(problem)) if lost(&problem) => {
+            (Ok(x), Err(problem)) if lost(&problem) && (second.retry)(1) => {
                 verify::check(first, &x)?;
                 self.second.abort();
                 Ok((x, self.first.single(&mut self.clock, second, 2)?))

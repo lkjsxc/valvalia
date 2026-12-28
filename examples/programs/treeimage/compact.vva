@@ -1,0 +1,87 @@
+// The selected roots first keep their old physical numbers. Only after
+// their complete ownership table is known can we number the destination.
+use crate::blocks::{self, Store};
+use crate::error::{error, Error};
+use crate::inodes::{Catalog, HOLE, POOL};
+use crate::{layout, ownership, snapshots, validation};
+
+pub fn retained(catalog: &Catalog, labels: &[&str]) -> Result<Catalog, Error> {
+    if catalog.generation == 4294967295usize {
+        return Err(error("generation", 8));
+    }
+    let mut roots = vec![catalog.roots[0].clone()];
+    for &label in labels {
+        for root in &roots {
+            if root.label == label {
+                return Err(error("duplicate-root", roots.len()));
+            }
+        }
+        roots.push(snapshots::select(catalog, label)?.clone());
+    }
+    roots[0].generation += 1;
+    Ok(Catalog {
+        generation: catalog.generation + 1,
+        version: catalog.version.max(2),
+        next_id: catalog.next_id,
+        roots,
+        bits: catalog.bits.clone(),
+    })
+}
+
+// Each arm reads one disjoint physical interval and returns its occupied
+// slot numbers in order. The serial join assigns dense numbers globally.
+fn occupied(counts: &[usize], offset: usize) -> Vec<usize> {
+    let mut result = Vec::new();
+    for i in 0..counts.len() {
+        if counts[i] > 0 {
+            result.push(offset + i);
+        }
+    }
+    result
+}
+
+pub fn encode(catalog: &Catalog, source: &Store, args: &[&str]) -> Result<Vec<u8>, Error> {
+    if args.is_empty() {
+        return Err(error("syntax", 0));
+    }
+    let capacity = crate::export::number(args[0])?;
+    let limit = if catalog.version == 3 { POOL } else { crate::inodes::WIDE };
+    if capacity == 0 || capacity > limit || capacity % 8 != 0 {
+        return Err(error("capacity", capacity));
+    }
+    let mut result = retained(catalog, &args[1..])?;
+    let used = ownership::collect(&result)?;
+    let split = used.counts.len() / 2;
+    let (left, right) = par {
+        occupied(&used.counts[..split], 0),
+        occupied(&used.counts[split..], split)
+    };
+    if left.len() + right.len() > capacity {
+        return Err(error("space", capacity));
+    }
+    let mut slots = vec![HOLE; catalog.slots()];
+    let mut store = blocks::open(&[]);
+    let mut next = 0usize;
+    for old in left.into_iter().chain(right.into_iter()) {
+        store.stage.replacements[next] = source.block(old as u16).to_vec();
+        slots[old] = next as u16;
+        next += 1;
+    }
+    for root in &mut result.roots {
+        for file in &mut root.files {
+            for slot in &mut file.map {
+                if *slot != HOLE {
+                    let new = slots[*slot as usize];
+                    if new == HOLE {
+                        return Err(error("relocation", *slot as usize));
+                    }
+                    *slot = new;
+                }
+            }
+        }
+    }
+    result.bits = vec![0u8; capacity / 8];
+    result.bits = ownership::collect(&result)?.bitmap();
+    validation::check(&result, &store)?;
+    layout::encode(&result, &store)
+}

@@ -2,8 +2,10 @@
 use crate::error::{Error, error};
 
 pub const BLOCK: usize = 256;
-pub const POOL: usize = 128;
-pub const HOLE: u8 = 255;
+pub const WIDE: usize = 320;
+pub const POOL: usize = 384;
+pub const PER_MAP: usize = BLOCK / 2;
+pub const HOLE: u16 = 65535;
 pub const LIMIT: usize = BLOCK * POOL;
 pub const FILES: usize = 32;
 pub const ENTRIES: usize = 96;
@@ -14,7 +16,7 @@ pub struct Inode {
     pub id: usize,
     pub length: usize,
     pub links: usize,
-    pub map: Vec<u8>,
+    pub map: Vec<u16>,
     pub offset: usize,
 }
 
@@ -37,6 +39,7 @@ pub struct Root {
 }
 
 pub struct Catalog {
+    pub version: usize,
     pub generation: usize,
     pub next_id: usize,
     pub roots: Vec<Root>,
@@ -50,7 +53,22 @@ pub fn empty() -> Catalog {
         entries: Vec::new(),
         files: Vec::new(),
     };
-    Catalog { generation: 1, next_id: 1, roots: vec![live], bits: vec![0u8; 16] }
+    Catalog { version: 1, generation: 1, next_id: 1, roots: vec![live], bits: vec![0u8; 16] }
+}
+
+pub fn limit(version: usize) -> usize {
+    if version == 1 { 32768 } else if version == 2 { WIDE * BLOCK } else { LIMIT }
+}
+
+impl Catalog {
+    pub fn slots(&self) -> usize {
+        self.bits.len() * 8
+    }
+
+    pub fn widen(&mut self) {
+        self.version = 2;
+        self.bits.resize(WIDE / 8, 0u8);
+    }
 }
 
 pub fn blocks(length: usize) -> usize {

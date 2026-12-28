@@ -15,10 +15,14 @@ mod command;
 mod receipt;
 mod packet;
 mod keyspace;
+mod groups;
+mod revision;
 mod database;
 mod journal;
 mod peer;
 mod subscription;
+mod selection;
+mod watcher;
 mod quota;
 mod rotation;
 
@@ -76,5 +80,18 @@ pub fn main(store: Directory, mut out: Stdout) {
         db.visit(Command::Once(pending), &mut seen);
     }
     db.table.get(b"n", &mut seen);
+    let mut a = b"*2\r\n$4\r\nINCR\r\n$1\r\na\r\n".to_vec();
+    let mut b = b"*3\r\n$3\r\nSET\r\n$1\r\nb\r\n$1\r\nx\r\n".to_vec();
+    for i in 0..a.len() {
+        assert!(groups::join(&a[..i], &b).is_none());
+    }
+    for i in 0..b.len() {
+        assert!(groups::join(&a, &b[..i]).is_none());
+    }
+    let joined = groups::join(&a, &b).unwrap();
+    a.fill(0);
+    b.fill(0);
+    assert!(joined[0].key.as_slice() == b"a");
+    assert!(joined[1].key.as_slice() == b"b" && joined[1].value.as_slice() == b"x");
     out.write(&seen);
 }

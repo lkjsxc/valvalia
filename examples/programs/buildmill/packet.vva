@@ -8,20 +8,20 @@ struct Options<'a> {
     separator: &'a [u8],
 }
 
-struct Part<'a> {
-    bytes: &'a [u8],
-}
-
 pub struct Packet<'a> {
     options: Options<'a>,
-    parts: Vec<Part<'a>>,
+    fields: &'a [u8],
 }
 
 impl<'a> Inputs<'a> for Packet<'a> {
     fn kind(&self) -> u8 { self.options.kind }
     fn separator(&self) -> &'a [u8] { self.options.separator }
-    fn count(&self) -> usize { self.parts.len() }
-    fn part(&self, i: usize) -> &'a [u8] { self.parts[i].bytes }
+    fn next_part(&self, offset: &mut usize) -> Option<&'a [u8]> {
+        let mut cursor = Cursor { offset: *offset };
+        let field = cursor.field(self.fields)?;
+        *offset = cursor.offset;
+        Some(field)
+    }
 }
 
 fn options<'a>(cursor: &mut Cursor, payload: &'a [u8]) -> Option<Options<'a>> {
@@ -42,14 +42,13 @@ pub fn decode(payload: &[u8]) -> Option<Packet<'_>> {
     if (options.kind == 1 || options.kind == 4) && count != 1 {
         return None;
     }
-    let mut parts = Vec::new();
+    let fields = &payload[cursor.offset..];
     let mut total = 0usize;
     for _ in 0..count {
         let bytes = cursor.field(payload)?;
         total += bytes.len();
         if total > LIMIT { return None; }
-        parts.push(Part { bytes });
     }
     if cursor.offset != payload.len() { return None; }
-    Some(Packet { options, parts })
+    Some(Packet { options, fields })
 }

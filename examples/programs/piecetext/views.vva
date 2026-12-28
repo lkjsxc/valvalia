@@ -37,3 +37,11 @@ pub fn flatten(rows: &[Vec<&[u8]>]) -> Vec<u8> {
     }
     bytes
 }
+
+use crate::runs::LineSource;
+
+// Only the input owns returned bytes. Hunk and index loans end here.
+pub fn project<'a, T: LineSource>(input: &'a T, start: usize, end: usize) -> Vec<&'a [u8]> {
+    let runs = input.runs(start, end);
+    runs.iter().map(|run| input.bytes(*run)).collect()
+}

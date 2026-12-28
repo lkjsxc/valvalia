@@ -1,0 +1,17 @@
+mod permit;
+mod pending;
+mod replies;
+use pending::Pending;
+
+fn reply(ticket: Pending, live: usize) -> Option<usize> {
+    if live == 2 { return ticket.settle(live); }
+    ticket.settle(live)
+}
+
+pub fn main() {
+    for live in 1usize..3 {
+        let ticket = permit::Dispatch::issue(1, 0, 1).unwrap();
+        let answer = reply(Pending::sent(ticket), live);
+        assert_eq!(answer, if live == 1 { Some(0usize) } else { None });
+    }
+}

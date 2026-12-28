@@ -4,6 +4,7 @@ use super::{queue, segment, sinks::Records};
 
 pub struct Recovery {
     pub epoch: usize,
+    pub ticket: usize,
     pub prior: usize,
     pub high: [usize; 8],
     ack: Vec<usize>,
@@ -11,7 +12,7 @@ pub struct Recovery {
 }
 
 pub fn initial() -> Recovery {
-    Recovery { epoch: 0, prior: 0, high: [0; 8], ack: Vec::new(), abandoned: Vec::new() }
+    Recovery { epoch: 0, ticket: 0, prior: 0, high: [0; 8], ack: Vec::new(), abandoned: Vec::new() }
 }
 
 impl Recovery {
@@ -48,6 +49,7 @@ impl Recovery {
     pub fn save(&self, deferred: &queue::Deferred, outputs: &[queue::Output],
                 w: &mut segment::Writer) {
         w.number(self.epoch);
+        w.number(self.ticket);
         for i in 0..8 { w.number(self.high[i]); }
         let last = deferred.serial;
         w.number(last);
@@ -64,6 +66,7 @@ impl Recovery {
 
     pub fn load(&mut self, r: &mut segment::Reader) -> Option<()> {
         self.epoch = r.number()?;
+        self.ticket = r.number()?;
         for i in 0..8 { self.high[i] = r.limited((usize::MAX - 8) / 8)?; }
         self.prior = r.number()?;
         for i in 0..self.prior.min(64) {

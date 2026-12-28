@@ -1,0 +1,73 @@
+use crate::fields::{bad, arity, number, Problem};
+use crate::model::{Mission, Orders};
+use crate::round::Round;
+use crate::{moves, playback, records, tracks};
+
+pub struct Policy {
+    rank: Box<dyn Fn(usize, usize) -> usize>,
+}
+
+fn choice(weights: Vec<usize>, floor: usize) -> Box<dyn Fn(usize, usize) -> usize> {
+    Box::new(move |order, charge| if charge >= floor { weights[order] } else { 12 })
+}
+
+pub struct Partners {
+    policies: [Option<Policy>; 2],
+}
+
+pub fn manual() -> Partners {
+    Partners { policies: [None, None] }
+}
+
+pub fn set(p: &mut Partners, game: &Round, seat: usize, row: &[&str]) -> Result<String, Problem> {
+    let floor = if row.len() == 5 && row[3] != "-" {
+        number(row, 4, crate::power::CAP)?
+    } else {
+        arity(row, 4)?;
+        0
+    };
+    if number(row, 1, 257)? != game.attempt || number(row, 2, 1)? != seat {
+        return Err(bad("delegate", 1, "identity"));
+    }
+    if row[3] == "-" {
+        p.policies[seat] = None;
+        return Ok(String::from("manual"));
+    }
+    if row[3].len() != 12 {
+        return Err(bad("delegate", 3, "length"));
+    }
+    let mut weights = Vec::new();
+    for byte in row[3].as_bytes() {
+        let weight = if *byte == b'x' { 12 } else { tracks::order("delegate", 3, *byte)? };
+        weights.push(weight);
+    }
+    p.policies[seat] = Some(Policy { rank: choice(weights, floor) });
+    Ok(String::from("armed"))
+}
+
+// Only supply a missing action. Resolve each complete pair before considering
+// its rank so that a failed partner action can never win on preference alone.
+pub fn choose(p: &Partners, game: &mut Round, m: &Mission) -> Option<String> {
+    let (seat, present) = match (game.slots[0], game.slots[1]) {
+        (Some(a), None) => (1, a),
+        (None, Some(b)) => (0, b),
+        _ => return None,
+    };
+    let policy = p.policies[seat].as_ref()?;
+    let mut best = 12;
+    let mut choice: Option<Orders> = None;
+    for i in 0..12 {
+        let pair = if seat == 0 { Orders { a: i, b: present } } else { Orders { a: present, b: i } };
+        let turn = moves::resolve(m, &game.log.state, pair);
+        let charge = if seat == 0 { turn.next.a.charge } else { turn.next.b.charge };
+        let rank = (policy.rank)(i, charge);
+        if turn.accepted == 3 && rank < best {
+            choice = Some(pair);
+            best = rank;
+        }
+    }
+    let pair = choice?;
+    let mask = playback::commit(m, &mut game.log, pair);
+    game.slots = [None, None];
+    Some(format!("T {} {} {} {}", pair.a, pair.b, mask, records::state(&game.log.state)))
+}

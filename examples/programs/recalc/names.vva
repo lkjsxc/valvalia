@@ -32,7 +32,7 @@ pub fn valid(word: &str) -> bool {
     !word.is_empty() && word.len() <= 16 && word.as_bytes().iter().all(|c| c.is_ascii_uppercase())
 }
 
-const GLOBAL: usize = 8;
+pub const GLOBAL: usize = 8;
 pub const LIMIT: usize = 32;
 
 fn scope(labels: &[String], text: &str) -> Result<usize, String> {

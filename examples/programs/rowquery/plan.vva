@@ -34,7 +34,14 @@ impl Reduction {
     }
 }
 
+use crate::value::Cell;
+
+pub fn partition(slot: usize) -> Box<dyn Fn(&[&Cell], &[&Cell]) -> bool> {
+    Box::new(move |left, right| crate::value::compare(left[slot], right[slot]) == 0)
+}
+
 pub struct Plan {
+    pub same: Box<dyn Fn(&[&Cell], &[&Cell]) -> bool>,
     pub distinct: bool,
     pub slots: Vec<usize>,
     pub params: Vec<crate::parameter::Parameter>,
@@ -45,6 +52,9 @@ pub struct Plan {
     pub names: Vec<String>,
     pub layout: crate::project::Layout,
     pub filter: Vec<Instruction>,
+    pub preceding: Option<usize>,
+    pub top: usize,
+    pub window: Vec<SortKey>,
     pub keys: Vec<SortKey>,
     pub offset: usize,
     pub limit: usize,

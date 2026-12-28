@@ -15,6 +15,9 @@ mod session;
 mod script;
 mod syntax;
 mod membership;
+mod transcript;
+mod extent;
+mod window;
 mod selection;
 mod subscription;
 mod queue;
@@ -29,12 +32,16 @@ mod scheduler;
 mod sinks;
 mod segment;
 mod export;
+mod cast;
+mod preview;
+mod predicate;
+mod delivery;
 mod cursors;
 mod recovery;
 mod journal;
 mod driver;
 
 pub fn main(root: Directory, control: File, ready: Readiness,
-            clock: Clock, store: Directory, reply: File, observer: File) {
+            clock: Clock, store: Directory, reply: File, observer: File, threads: Threads) {
     driver::run(root, control, ready, clock, Some(store), sinks::pair(reply, observer));
 }

@@ -1,4 +1,4 @@
-use crate::chunks::{Store, DOCUMENT, POOL};
+use crate::chunks::{Store, POOL};
 use crate::errors::{Fault, syntax};
 use crate::index::{Index, Builder};
 use crate::literal;
@@ -35,7 +35,7 @@ pub fn validate(old: &Index, store: &Store, edits: &[Edit]) -> Result<(), Fault>
     let mut kept = old.total.bytes;
     let mut added = 0;
     let mut previous = 0;
-    let mut last_start = DOCUMENT + 1;
+    let mut last_start = store.limit + 1;
     for edit in edits {
         positions::boundary(old, store, edit.start)?;
         positions::boundary(old, store, edit.end)?;
@@ -50,7 +50,7 @@ pub fn validate(old: &Index, store: &Store, edits: &[Edit]) -> Result<(), Fault>
         kept -= edit.end - edit.start;
         added += edit.data.len();
     }
-    if kept + added > DOCUMENT {
+    if kept + added > store.limit {
         return Err(Fault { reason: "size", at: kept + added });
     }
     if store.retained + added > POOL {

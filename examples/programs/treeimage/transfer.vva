@@ -1,0 +1,124 @@
+// A partial transfer is just a checked prefix, never a visible image.
+// The receiver holds the same stable lock as other private updates.
+use crate::error::{error, Error, io};
+use crate::{delta, import, layout, update};
+
+const CURSOR: &str = "transfer.pos";
+const NEXT: &str = "transfer.next";
+
+fn remove(dest: &mut Directory, name: &str) -> Result<(), Error> {
+    match dest.open_regular(name) {
+        Ok(file) => {
+            drop(file);
+            io(dest.remove(name), "remove")
+        }
+        Err(2) => Ok(()),
+        Err(code) => Err(error("transfer", code as usize)),
+    }
+}
+
+fn previous(dest: &mut Directory, stream: &[u8]) -> Result<usize, Error> {
+    let mut file = match dest.open_regular(CURSOR) {
+        Ok(file) => file,
+        Err(2) => return Ok(0),
+        Err(code) => return Err(error("transfer", code as usize)),
+    };
+    let mut at = 0usize;
+    let mut part = [0u8; 4096];
+    loop {
+        let n = io(file.read(&mut part), "transfer-read")?;
+        if n == 0 {
+            return Ok(at);
+        }
+        if n > stream.len() - at || part[..n] != stream[at..at+n] {
+            return Err(error("transfer-prefix", at));
+        }
+        at += n;
+    }
+}
+
+fn advance(dest: &mut Directory, stream: &[u8], budget: usize) -> Result<usize, Error> {
+    if budget == 0 || budget > delta::MAX {
+        return Err(error("transfer-limit", budget));
+    }
+    let start = previous(dest, stream)?;
+    let end = stream.len().min(start + budget);
+    remove(dest, NEXT)?;
+    let mut output = io(dest.create_private(NEXT), "transfer-create")?;
+    io(output.write_all(&stream[..end]), "transfer-write")?;
+    io(output.sync(), "transfer-sync")?;
+    drop(output);
+    io(dest.rename(NEXT, CURSOR), "transfer-rename")?;
+    io(dest.sync(), "uncertain")?;
+    Ok(end)
+}
+
+fn finish(dest: &mut Directory) -> Result<(), Error> {
+    remove(dest, CURSOR)?;
+    remove(dest, NEXT)?;
+    io(dest.sync(), "uncertain")
+}
+
+pub fn fetch(source: &mut ReadDirectory, dest: &mut Directory,
+             word: &str) -> Result<Vec<u8>, Error> {
+    let lock = update::acquire(dest)?;
+    if word == "reset" {
+        finish(dest)?;
+        return Ok(b"reset\n".to_vec());
+    }
+    let budget = crate::export::number(word)?;
+    let base = update::load(dest, layout::IMAGE)?;
+    let image = update::verify(&base)?;
+    let mut file = io(source.open("runs"), "runs")?;
+    let stream = import::read_file(&mut file, delta::MAX)?;
+    // Validate the entire immutable source before retaining any prefix.
+    let target = delta::apply(&base, &image, &stream)?;
+    let end = advance(dest, &stream, budget)?;
+    if end < stream.len() {
+        return Ok(format!("partial {end} {}\n", stream.len()).into_bytes());
+    }
+    if previous(dest, &stream)? != stream.len() {
+        return Err(error("transfer-length", end));
+    }
+    let reply = update::install(dest, image.catalog.generation + 1, &target)?;
+    finish(dest)?;
+    drop(lock);
+    Ok(reply)
+}
+
+// Store the full parent as an exact revision witness before the first
+// output page. A changed parent or selection must restart explicitly.
+pub fn shrink(dest: &mut Directory, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let pages = crate::export::number(args[0])?;
+    let slots = crate::export::number(args[1])?;
+    let lock = update::acquire(dest)?;
+    let bytes = update::load(dest, layout::IMAGE)?;
+    let image = update::verify(&bytes)?;
+    if slots >= image.catalog.slots() || pages == 0 || pages > crate::inodes::POOL {
+        return Err(error("shrink", slots));
+    }
+    let store = crate::blocks::open(&bytes[image.data..]);
+    let output = crate::compact::encode(&image.catalog, &store, &args[1..])?;
+    let proposal = update::verify(&output)?;
+    let mut stream = b"SHR1".to_vec();
+    stream.extend_from_slice(&bytes);
+    stream.extend_from_slice(&output);
+    let prefix = 4 + bytes.len() + proposal.data;
+    let start = previous(dest, &stream)?;
+    let block = crate::inodes::BLOCK;
+    if start > 0 && (start < prefix || (start - prefix) % block != 0) {
+        return Err(error("shrink-position", start));
+    }
+    let budget = if start == 0 { prefix } else { 0 };
+    let end = advance(dest, &stream, budget + pages * block)?;
+    if end < stream.len() {
+        return Ok(format!("partial {} {slots}\n", (end - prefix) / block).into_bytes());
+    }
+    if previous(dest, &stream)? != end {
+        return Err(error("transfer-length", end));
+    }
+    let result = update::install(dest, proposal.catalog.generation, &output)?;
+    finish(dest)?;
+    drop(lock);
+    Ok(result)
+}

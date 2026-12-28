@@ -1,0 +1,138 @@
+//! A rule observes the discrepancy class and numeric pair for one SKU.
+//! Only these inputs participate in the cache. Addresses may change freely.
+use crate::book::Book;
+use crate::csv;
+use crate::reconcile::{self, Comparison};
+
+struct Decision {
+    category: &'static str,
+    actual: Option<i64>,
+    declared: Option<i64>,
+    allowed: bool,
+}
+
+pub struct Rule {
+    sku: String,
+    command: String,
+    allow: Box<dyn Fn(&Comparison) -> Result<bool, String>>,
+    last: Option<Decision>,
+}
+
+pub fn distance(a: i64, b: i64) -> Option<i64> {
+    if a >= b { a.checked_sub(b) } else { b.checked_sub(a) }
+}
+
+fn install(rules: &mut Vec<Rule>, args: &[String]) -> Result<(), String> {
+    let mut classes = Vec::new();
+    for arg in &args[3..] {
+        if !matches!(arg.as_str(), "MISMATCH" | "MISSING" | "EXTRA") || classes.contains(arg) {
+            return Err(String::from("CATEGORY"));
+        }
+        classes.push(arg.clone());
+    }
+    let limit = args[2].parse::<i64>().map_err(|_| String::from("TOLERANCE"))?;
+    if limit < 0 { return Err(String::from("TOLERANCE")); }
+    let mut command = String::new();
+    for (i, field) in args.iter().enumerate() {
+        if i != 0 { command.push(','); }
+        csv::write(&mut command, field);
+    }
+    command.push('\n');
+    let rule = Rule {
+        sku: args[1].clone(), command, last: None,
+        allow: Box::new(move |row: &Comparison| {
+            if !classes.iter().any(|name| name.as_str() == row.category) { return Ok(false); }
+            if row.category != "MISMATCH" { return Ok(true); }
+            let (Some(a), Some(b)) = (row.actual, row.declared) else { return Ok(false) };
+            let diff = distance(a, b).ok_or(String::from("OVERFLOW"))?;
+            Ok(diff <= limit)
+        }),
+    };
+    if let Some(i) = rules.iter().position(|r| r.sku == args[1]) {
+        rules[i] = rule;
+    } else {
+        if rules.len() == 128 { return Err(String::from("RULE_LIMIT")); }
+        rules.push(rule);
+    }
+    Ok(())
+}
+
+fn test(rule: &mut Rule, row: &Comparison, calls: &mut usize) -> Result<bool, String> {
+    if let Some(prior) = &rule.last {
+        if row.category == prior.category && row.actual == prior.actual && row.declared == prior.declared {
+            return Ok(prior.allowed);
+        }
+    }
+    *calls += 1;
+    let allowed = (rule.allow)(row)?;
+    rule.last = Some(Decision {
+        category: row.category, actual: row.actual, declared: row.declared, allowed,
+    });
+    Ok(allowed)
+}
+
+pub fn run(book: &Book, rules: &mut Vec<Rule>, args: &[String]) -> Result<String, String> {
+    let mut data = String::new();
+    match args[0].as_str() {
+        "RULE" if args.len() >= 4 => {
+            install(rules, args)?;
+            data.push_str(&format!("RULES,{}\n", rules.len()));
+        }
+        "RULES" if args.len() == 1 => {
+            for rule in rules { data.push_str(&rule.command); }
+        }
+        "EXCEPTIONS" if args.len() == 3 => {
+            let rows = reconcile::compare(book, &args[1], &args[2])?;
+            let mut calls = 0usize;
+            let mut blocked = 0usize;
+            for row in &rows {
+                if row.category == "EQUAL" { continue; }
+                let allowed = match rules.iter().position(|r| r.sku == row.sku) {
+                    None => false,
+                    Some(i) => test(&mut rules[i], row, &mut calls)?,
+                };
+                if !allowed { blocked += 1; }
+                data.push_str(if allowed { "ALLOW," } else { "BLOCK," });
+                csv::write(&mut data, &row.sku);
+                data.push_str(&format!(",{}\n", row.category));
+            }
+            data.push_str(&format!("EXCEPTIONS,{},{}\n", blocked, calls));
+        }
+        _ => return Err(String::from("COMMAND")),
+    }
+    Ok(data)
+}
+
+pub struct PeriodRule {
+    period: String,
+    test: Box<dyn Fn(i64, i64) -> bool>,
+}
+
+fn tolerance(limit: i64) -> Box<dyn Fn(i64, i64) -> bool> {
+    Box::new(move |actual, declared| distance(actual, declared).is_some_and(|n| n <= limit))
+}
+
+pub fn audit(book: &Book, rules: &mut Vec<PeriodRule>, args: &[String]) -> Result<String, String> {
+    let index = rules.iter().position(|r| r.period == args[1]);
+    if args[0] == "TOLERANCE" {
+        let n = args[2].parse::<i64>().map_err(|_| String::from("TOLERANCE"))?;
+        if n < 0 { return Err(String::from("TOLERANCE")); }
+        let rule = PeriodRule { period: args[1].clone(), test: tolerance(n) };
+        if let Some(i) = index { rules[i] = rule; }
+        else if rules.len() < 12 { rules.push(rule); }
+        else { return Err(String::from("RULE_LIMIT")); }
+        return Ok(format!("PERIODS,{}\n", rules.len()));
+    }
+    let rule = &rules[index.ok_or(String::from("PERIOD"))?];
+    let rows = reconcile::compare(book, &args[2], &args[3])?;
+    let mut blocked = 0usize;
+    for row in &rows {
+        if row.category == "EQUAL" { continue; }
+        let allowed = match (row.actual, row.declared) {
+            (Some(a), Some(b)) => (rule.test)(a, b),
+            _ => false,
+        };
+        if !allowed { blocked += 1; }
+    }
+    Ok(format!("BLOCKED,{}\n", blocked))
+}

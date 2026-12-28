@@ -48,7 +48,10 @@ fn frame(src: &mut Stream, out: &mut Stdout, size: usize) -> Result<(), Fault> {
             None => return Err(fault("short", i)),
         }
     }
-    let mut parts = slices::split(&bytes, cut);
+    let mut parts = slices::Pieces {
+        pieces: [slices::cursor(&bytes[..cut]), slices::cursor(&bytes[cut..])],
+        index: 0,
+    };
     if let Err(err) = scan(&mut parts, out, request) {
         diagnostics::write(out, err);
     }

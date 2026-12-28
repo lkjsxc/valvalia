@@ -1,0 +1,85 @@
+//! Keep all root occurrences, even when two equal contributions share a
+//! formula input. Emit each reachable cell once in breadth-first order.
+use crate::address::name;
+use crate::book::Book;
+use crate::expression::Value;
+use crate::{csv, export, marks, reader, reconcile};
+
+pub fn explain(book: &Book, args: &[String], out: &mut String) -> Result<(), String> {
+    let rows = reconcile::compare(book, &args[1], &args[2])?;
+    let row = rows.iter().find(|item| item.sku == args[3]).ok_or(String::from("SKU"))?;
+    let mut seen = marks::empty();
+    let mut queue = Vec::new();
+    let mut data = String::new();
+    // The field after each key is a quantity. Append the declared sum last.
+    for first in row.sources.iter().chain(row.declaration.iter()) {
+        let id = *first + 1;
+        data.push_str(&format!("ROOT,{},{}\n", name(&book.labels, *first), name(&book.labels, id)));
+        if seen.add(id) { queue.push(id); }
+    }
+    let mut i = 0usize;
+    let mut edges = 0usize;
+    while i < queue.len() {
+        let id = queue[i];
+        i += 1;
+        let value: Value = reader::fetch(book, id);
+        data.push_str(&format!("SOURCE,{},{},", name(&book.labels, id), export::tag(value)));
+        csv::write(&mut data, &export::displayed(book, id, value));
+        data.push(',');
+        if let Some(cell) = book.cell(id) {
+            csv::write(&mut data, &cell.raw);
+            for dep in cell.deps.iter().copied() {
+                edges += 1;
+                if edges > 4096 { return Err(String::from("TRACE_SIZE")); }
+                data.push(',');
+                data.push_str(&name(&book.labels, dep));
+                if seen.add(dep) { queue.push(dep); }
+            }
+        }
+        data.push('\n');
+    }
+    out.push_str(&data);
+    out.push_str(&format!("SOURCES,{},{},{}\n", book.version, queue.len(), edges));
+    Ok(())
+}
+
+struct Contribution<'a> {
+    id: usize,
+    cell: Option<&'a crate::book::Cell>,
+}
+
+struct Explanation<'a> {
+    rest: std::slice::Iter<'a, Contribution<'a>>,
+}
+
+fn contributions<'a>(cells: &'a [Contribution<'a>]) -> std::slice::Iter<'a, Contribution<'a>> {
+    cells.iter()
+}
+
+fn page(record: &mut Explanation<'_>, labels: &[String], width: usize, out: &mut String) {
+    for _ in 0..width {
+        let Some(part) = record.rest.next() else { break };
+        out.push_str(&name(labels, part.id));
+        out.push(',');
+        if let Some(cell) = part.cell {
+            if let Value::Number(n) = cell.value { out.push_str(&n.to_string()); }
+        }
+        out.push('\n');
+    }
+}
+
+pub fn contributions_for(book: &Book, args: &[String]) -> Result<String, String> {
+    let rows = reconcile::compare(book, &args[1], &args[2])?;
+    let row = rows.iter().find(|r| r.sku == args[3]).ok_or(String::from("SKU"))?;
+    let mut cells = Vec::new();
+    for first in row.sources.iter().chain(row.declaration.iter()) {
+        let id = *first + 1;
+        cells.push(Contribution { id, cell: book.cell(id) });
+    }
+    let mut record = Explanation { rest: contributions(&cells) };
+    let mut data = String::new();
+    page(&mut record, &book.labels, row.sources.len(), &mut data);
+    data.push_str("DECLARATION\n");
+    page(&mut record, &book.labels, 1, &mut data);
+    Ok(data)
+}

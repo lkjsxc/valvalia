@@ -26,6 +26,14 @@ use crate::group::{self, Group};
 use crate::plan::Reduction;
 
 pub trait Sorter {
+    fn window(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<crate::window::Values, Error> {
+        crate::window::calculate(plan, rows, counts)
+    }
+
+    fn input<'a>(&mut self, plan: &Plan, tables: &'a [crate::table::Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
+        crate::join::execute(plan, tables, split, counts)
+    }
+
     fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
         group::summarize(r, rows, missing, split)
     }
@@ -54,6 +62,6 @@ pub fn range(rows: &Rows, keys: &[SortKey], start: usize, end: usize) -> Vec<usi
 impl Sorter for Memory {
     fn page(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<Vec<usize>, Error> {
         let ids = range(rows, &plan.keys, 0, rows.len());
-        Ok(ids.into_iter().skip(plan.offset).take(plan.limit).collect())
+        Ok(ids.into_iter().skip(plan.offset + counts.skip).take(plan.limit).collect())
     }
 }

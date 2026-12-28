@@ -14,7 +14,7 @@ from season_check import compare, trace
 START = "M 4 1 5 0 4 3 4 0002 1000"
 
 
-def converse(stack, compiler, ir, engine, root, timeout, season=False):
+def connect(stack, compiler, ir, engine, root, timeout):
     listeners, args = [], [compiler, "run", ir, "--engine", engine]
     for grant in ["clock", "ready", "out", f"links={root}", f"levels={root}"]:
         args.extend(["--grant", grant])
@@ -22,6 +22,7 @@ def converse(stack, compiler, ir, engine, root, timeout, season=False):
         path = str(root.resolve() / name)
         listener = stack.enter_context(socket.socket(socket.AF_UNIX))
         listener.settimeout(timeout)
+        Path(path).unlink(missing_ok=True)
         listener.bind(path)
         listener.listen(2)
         listeners.append(listener)
@@ -53,6 +54,11 @@ def converse(stack, compiler, ir, engine, root, timeout, season=False):
             data += chunk
         replies.append(data.decode().strip())
 
+    return proc, peers, accept, replies, transact
+
+
+def converse(stack, compiler, ir, engine, root, timeout, season=False):
+    proc, peers, accept, replies, transact = connect(stack, compiler, ir, engine, root, timeout)
     transact(0, "join 11")
     if season:
         for tick, action in enumerate([5, 2, 2, 6], 1):
@@ -156,3 +162,51 @@ def full_season(here, target, compiler, emit, engine, timeout, run):
         compare(run(root, commands), want + restored)
         assert (root / "campaign").read_text() == content
         print("peer submission and complete season", len(replies), "replies", len(want + restored), "records")
+
+
+def scripted(here, root, emit, body):
+    for file in here.glob("*.vva"):
+        shutil.copyfile(file, root / file.name)
+    path = root / "duo.vva"
+    text = path.read_text()
+    marker = "    clock.nanoseconds().unwrap()\n}"
+    assert text.count(marker) == 1
+    path.write_text(text.replace(marker, body + "\n}"))
+    return emit(root, "duo.vva")
+
+
+def races(here, target, compiler, emit, engine, timeout):
+    # Drive the clock sample only. Readiness, framing and reconnect are real.
+    with tempfile.TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        (root / "pack").write_text(f"relay1\n11 Drift 0 1 - {START}\n")
+        initial = Board(START)
+        state = initial.record()
+        for extra in range(3):
+            ir = scripted(here, root, emit, f"""
+    if frames == 4 {{ deadline - 1 + {extra} }} else if frames == 5 {{ deadline }}
+    else {{ deadline - 100 }}
+""")
+            with ExitStack() as stack:
+                proc, peers, accept, replies, send = connect(stack, compiler, ir, engine, root, timeout)
+                send(0, "join 11")
+                send(0, "rewind 1 0")
+                send(0, "order 2 0 1 2")
+                peers[1].sendall(b"order 2 1 1 ")
+                peers[1].close()
+                peers[1] = accept(1)
+                send(1, "")
+                expected = [f"1 0 - - {state} 1", f"rewound 2 0 - - {state} 1",
+                            "await 1", "connected"]
+                if extra:
+                    peers[1].sendall(b"order 2 1 1 0\n")
+                    assert peers[1].recv(512) == b""
+                else:
+                    send(1, "order 2 1 1 0")
+                    expected.append(trace(initial, [(2, 0)])[1][1])
+                    # Frame 5 at the new deadline expires too.
+                    peers[0].sendall(b"sync\n")
+                out, err = proc.communicate(timeout=timeout)
+                assert not proc.returncode and out == b"E peer 0 timeout\n", (out, err)
+                compare(replies, expected)
+        print("3 socket races after rewind and disconnect, -1 ns committed, 0/+1 cancelled")

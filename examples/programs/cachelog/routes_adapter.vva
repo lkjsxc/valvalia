@@ -1,0 +1,27 @@
+//! Appended to the pinned entry's module list in the private export.
+mod receipt_set;
+use receipt_set::{Cursor, ReceiptSet};
+struct Page { end: u64, body: Vec<u8> }
+impl Cursor for Page {
+    type Position = u64;
+    fn position(&self) -> u64 { self.end }
+    fn payload(&self) -> &[u8] { &self.body }
+}
+
+fn page(store: &generations::Store, start: usize, budget: usize) -> Page {
+    let query = format!("after={start}&budget={budget}");
+    let answer::Answer::Json(text) = history::respond(store, &query) else { panic!("page"); };
+    let (_, tail) = text.split_once("\"cursor\":").unwrap();
+    let end = tail.strip_suffix("}").unwrap().parse::<u64>().unwrap();
+    Page { end, body: text.as_bytes().to_vec() }
+}
+
+pub fn main(root: ReadDirectory, mut out: Stdout) {
+    let Ok(store) = generations::open(root) else { panic!("archive"); };
+    let mut pages = ReceiptSet::<Page>::empty();
+    assert!(pages.insert(page(&store, 1, 80)) == Some(true));
+    assert!(pages.insert(page(&store, 2, 1024)) == Some(true));
+    assert!(pages.insert(page(&store, 2, 1024)) == Some(false));
+    assert!(pages.insert(page(&store, 1, 1024)).is_none());
+    for item in pages.rows() { out.write(&item.body); }
+}

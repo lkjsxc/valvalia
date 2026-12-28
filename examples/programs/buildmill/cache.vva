@@ -14,7 +14,7 @@ pub fn read(dir: &mut Directory, leaf: &str, limit: usize) -> Option<Vec<u8>> {
     }
 }
 
-pub fn lookup(work: &mut Directory, current: u8, spec: &Target,
+pub fn lookup(work: &mut Directory, current: usize, spec: &Target,
               key: &Key) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
     if current == 0 { return Err("cold"); }
     let mut cache = work.open_directory(format!("cache{}", current).as_str())
@@ -30,19 +30,21 @@ pub fn lookup(work: &mut Directory, current: u8, spec: &Target,
 
 // All selected files were checked individually. A larger set means that
 // the new goal or manifest removed an output, even when every job hit.
-pub fn exact_set(work: &mut Directory, current: u8, count: usize) -> bool {
+pub fn exact_set(work: &mut Directory, current: usize, count: usize) -> bool {
     for prefix in ["files", "cache"] {
         let path = format!("{}{}", prefix, current);
         let Ok(mut dir) = work.open_directory(path.as_str()) else { return false; };
         let Ok(entries) = dir.list() else { return false; };
-        if entries.len() != count { return false; }
+        let history = prefix == "cache" && entries.iter().any(|raw| raw.as_slice() == b"@");
+        let expected = if history { count + 1 } else { count };
+        if entries.len() != expected { return false; }
     }
     true
 }
 
 // Detailed explanations are opt-in. Reopen just a mismatching record
 // under the writer lock, after the normal exact-key comparison.
-pub fn changed(work: &mut Directory, current: u8, spec: &Target,
+pub fn changed(work: &mut Directory, current: usize, spec: &Target,
                key: &Key, expanded: bool) -> Option<usize> {
     let path = format!("cache{}", current);
     let mut dir = work.open_directory(path.as_str()).ok()?;

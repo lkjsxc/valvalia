@@ -1,5 +1,6 @@
 //! CURRENT is replaced atomically. A generation number names one immutable
 //! directory for the lifetime of the archive, including across restarts.
+use crate::replay::Source;
 use crate::catalog::{self, Run};
 use crate::problem::{invalid, Problem};
 use crate::{feed, names, snapshot};
@@ -53,7 +54,17 @@ pub fn open(mut root: ReadDirectory) -> Result<Store, Problem> {
             view
         }
     };
-    let feed = feed::start(current.number, current.runs.len());
+    let mut feed = feed::start(current.number, &current.runs);
+    if current.number != 0usize {
+        if let Ok(bytes) = snapshot::read(&mut root, 0usize, "HISTORY", 256usize) {
+            if let Some(saved) = crate::replay::Journal::read(bytes, current.number, current.runs.len()) {
+                feed = saved;
+                if let Ok(data) = snapshot::read(&mut root, 0usize, "PROJECTS", 18000usize) {
+                    feed.restore_projects(data);
+                }
+            }
+        }
+    }
     Ok(Store { root, current, feed, previous: None, candidate: None })
 }
 
@@ -96,9 +107,44 @@ impl Store {
             return Err(invalid(0usize, "changed", "CURRENT"));
         }
         for view in views {
-            self.feed.publish(view.number, view.runs.len());
+            self.feed.publish(view.number, &view.runs);
             self.previous = Some(std::mem::replace(&mut self.current, view));
         }
         Ok(id)
+    }
+}
+
+impl Store {
+    pub fn review(&self) -> crate::answer::Answer {
+        let Some(before) = &self.previous else { return crate::answer::Answer::Error(404u16); };
+        let Some(views) = &self.candidate else { return crate::answer::Answer::Error(404u16); };
+        let staged = &views[views.len() - 1usize];
+        crate::answer::Answer::Json(crate::review::paired(before, &self.current, staged))
+    }
+}
+
+impl Store {
+    pub fn checkpoint(&mut self, next: usize) -> Result<String, Problem> {
+        if self.current.number == 0usize || next <= self.current.number {
+            return Err(invalid(0usize, "order", "CURRENT"));
+        }
+        let view = load(&mut self.root, next)?;
+        if selected(&mut self.root)? != self.current.number {
+            return Err(invalid(0usize, "changed", "CURRENT"));
+        }
+        self.feed.publish(next, &view.runs);
+        let mut history = String::new();
+        for event in self.feed.events() {
+            history.push_str(&format!("{} {}\n", event.id, event.count));
+        }
+        Ok(history)
+    }
+}
+
+pub struct Expired {}
+
+impl Store {
+    pub fn require(&self, id: usize) -> Result<&View, Expired> {
+        self.get(id).ok_or(Expired {})
     }
 }

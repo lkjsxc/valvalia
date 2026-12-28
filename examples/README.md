@@ -54,6 +54,17 @@ eight gzip files, upstream coverage inputs and damaged data.
 target/valvalia test examples/puff --jobs 1
 ```
 
+## BLAKE3 reference
+
+[BLAKE3](blake3/README.md) hashes standard input using the unchanged Rust
+reference. The full check compares both engines with the published vectors
+for all three modes, including extended output.
+
+```sh
+printf abc | target/valvalia run examples/blake3
+target/valvalia test examples/blake3 --jobs 1
+```
+
 ## Reviewed surface
 
 [`surface.vva`](surface.vva) prints the operations of a sealed `Ticket`, and its test

@@ -4,6 +4,8 @@ use crate::resp;
 use crate::storage::Storage;
 
 pub struct Feed {
+    filter: Option<crate::watcher::Watcher>,
+    keys_only: bool,
     cursor: u64,
     left: usize,
 }
@@ -13,11 +15,23 @@ fn decimal(bytes: &[u8]) -> Option<u64> {
 }
 
 pub fn parse(parts: &[&[u8]], store: &Storage) -> Option<Feed> {
-    if parts.len() != 3 { return None; }
-    let cursor = decimal(parts[1])?;
-    let left = decimal(parts[2])?;
+    let filtered = parts[0] == b"WATCH";
+    let keys_only = parts[0] == b"TOUCHES";
+    let start = if parts[0] == b"RESUME" || filtered || keys_only {
+        if parts.len() < 4 || (!filtered && parts.len() != 4) || store.stream == 0 || parts[1] != &store.stream.to_be_bytes()[..] {
+            return None;
+        }
+        2usize
+    } else {
+        if parts.len() != 3 { return None; }
+        1usize
+    };
+    if store.uncertain { return None; }
+    let cursor = decimal(parts[start])?;
+    let left = decimal(parts[start + 1])?;
     if left == 0 || left > 16 || cursor > store.last { return None; }
-    Some(Feed { cursor, left: left as usize })
+    let filter = if filtered { Some(crate::watcher::prefixes(store.stream, &parts[4..])?) } else { None };
+    Some(Feed { filter, keys_only, cursor, left: left as usize })
 }
 
 impl Feed {
@@ -28,14 +42,36 @@ impl Feed {
             out.extend_from_slice(format!("-ERR gap {}\r\n", store.base).as_bytes());
             return true;
         }
-        if self.cursor == store.last { return false; }
-        // Recovery checked every physical ID. A pre-checkpoint overlap
-        // contributes to records.len() but never to the logical distance.
-        let remaining = (store.last - self.cursor) as usize;
-        let record = &store.records[store.records.len() - remaining];
-        resp::bulk(out, &record.bytes);
-        self.cursor = record.id;
-        self.left -= 1;
-        self.left == 0
+        // At most 256 physical records. Skip unmatched records even when
+        // a whole rotation contains no traffic of interest.
+        while self.cursor < store.last {
+            let remaining = (store.last - self.cursor) as usize;
+            let record = &store.records[store.records.len() - remaining];
+            self.cursor = record.id;
+            if let Some(filter) = &self.filter {
+                match filter.includes(store.stream, record) {
+                    Some(false) => continue,
+                    Some(true) => {}
+                    None => {
+                        out.extend_from_slice(b"-ERR journal\r\n");
+                        return true;
+                    }
+                }
+            }
+            if self.keys_only {
+                match crate::selection::touches(record) {
+                    Some(bytes) => resp::bulk(out, &bytes),
+                    None => {
+                        out.extend_from_slice(b"-ERR journal\r\n");
+                        return true;
+                    }
+                }
+            } else {
+                resp::bulk(out, &record.bytes);
+            }
+            self.left -= 1;
+            return self.left == 0;
+        }
+        false
     }
 }

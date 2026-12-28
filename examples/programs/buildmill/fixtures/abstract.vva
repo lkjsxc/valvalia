@@ -1,0 +1,6 @@
+trait Job { fn value(&self) -> usize; }
+struct Item;
+impl Job for Item { fn value(&self) -> usize { 42 } }
+#[authority()]
+fn evaluate<T: Job>(job: &T) -> usize { job.value() }
+pub fn main() { assert_eq!(evaluate(&Item), 42); }

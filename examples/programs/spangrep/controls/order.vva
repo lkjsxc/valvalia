@@ -1,0 +1,45 @@
+mod collector;
+mod winners;
+mod ordered;
+
+use ordered::{Located, ordered};
+use winners::Range;
+
+// Rule ID breaks search ties. Once approved it is opaque edit data.
+impl Located for Range {
+    type Key = (usize, usize);
+    fn location(&self) -> Self::Key { (self.start, self.end) }
+    fn bounds(&self, key: Self::Key) -> (usize, usize) { key }
+}
+
+struct Insert { at: usize, id: usize }
+
+impl Located for Insert {
+    type Key = usize;
+    fn location(&self) -> usize { self.at }
+    fn bounds(&self, key: usize) -> (usize, usize) { (key, key) }
+}
+
+fn span(id: usize, start: usize, end: usize) -> Range { Range { id, start, end } }
+
+pub fn main(mut out: Stdout) {
+    let long = span(3, 2, 5);
+    let first = span(9, 2, 2);
+    let second = span(1, 2, 2);
+    assert!(winners::precedes(long, first));
+    assert!(winners::precedes(second, first));
+    let edits = vec![long, first, span(7, 5, 5), second, span(6, 0, 2)];
+    let sorted = ordered(edits).unwrap();
+    for edit in sorted.items {
+        out.write(format!("R:{}:{}:{}\n", edit.id, edit.start, edit.end).as_bytes());
+    }
+    let inserts = vec![Insert { at: 3, id: 5 }, Insert { at: 1, id: 9 }, Insert { at: 1, id: 3 }];
+    for edit in ordered(inserts).unwrap().items {
+        out.write(format!("I:{}:{}:{}\n", edit.id, edit.at, edit.at).as_bytes());
+    }
+    let conflict = vec![span(6, 4, 6), long, span(8, 3, 3), first];
+    match ordered(conflict) {
+        Ok(_) => unreachable!(),
+        Err(at) => out.write(format!("E:{}\n", at).as_bytes()),
+    }
+}

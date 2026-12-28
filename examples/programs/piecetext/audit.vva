@@ -1,7 +1,7 @@
 // A consistency walk reads the raw fragments again. It does not use
 // Summary::join, cached offsets or the editor's positioning algorithm.
 use crate::breaks::{self, Summary};
-use crate::chunks::{Store, DOCUMENT, POOL};
+use crate::chunks::{Store, POOL};
 use crate::errors::Fault;
 use crate::history::History;
 use crate::index::{Index, WIDTH};
@@ -83,7 +83,7 @@ pub fn index(index: &Index, store: &Store) -> Result<(), Fault> {
             return Err(fault("block", count));
         }
     }
-    if actual.bytes > DOCUMENT || !equal(actual, index.total) {
+    if actual.bytes > store.limit || !equal(actual, index.total) {
         return Err(fault("total", count));
     }
     if count != index.count { return Err(fault("pieces", count)); }
@@ -97,7 +97,7 @@ fn storage(store: &Store) -> Result<(), Fault> {
     let mut pool = 0;
     let mut packed = 0;
     for (i, bytes) in store.data.iter().enumerate() {
-        if bytes.len() > DOCUMENT || !utf8::valid(bytes) {
+        if bytes.len() > store.limit || !utf8::valid(bytes) {
             return Err(fault("chunk", i));
         }
         if i >= store.originals {

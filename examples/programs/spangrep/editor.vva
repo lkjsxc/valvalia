@@ -1,0 +1,24 @@
+// A newly opened Piece Text document starts at revision 0. One batch
+// creates child 1 regardless of how many changes the plan contains.
+use crate::diagnostics::{Fault, fault};
+use crate::pairs::Packet;
+
+pub fn commands(packets: &mut [Packet]) -> Result<(), Fault> {
+    let mut total = 0;
+    for packet in packets {
+        let commands: &[u8] = if packet.changes.is_empty() {
+            &b"export\n"[..]
+        } else {
+            &b"export\nundo\nexport\nredo 1\nexport\n"[..]
+        };
+        if packet.script.len() + commands.len() > 1048576 {
+            return Err(fault("script", 1048576));
+        }
+        packet.script.extend_from_slice(commands);
+        total += packet.script.len();
+        if total > 2097152 {
+            return Err(fault("bundle", 2097152));
+        }
+    }
+    Ok(())
+}

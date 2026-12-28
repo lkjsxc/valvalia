@@ -15,6 +15,9 @@ mod scan;
 mod join;
 mod order;
 mod group;
+mod frame;
+mod window;
+mod aggregate;
 mod output;
 mod project;
 mod execute;
@@ -23,6 +26,7 @@ mod prepare;
 mod explain;
 
 mod session;
+mod cursor;
 mod cache;
 
 pub fn main(tables: ReadDirectory, input: Stdin, out: Stdout, threads: Threads) {

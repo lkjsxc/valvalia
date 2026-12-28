@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 42
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 42
 ```
 
 ## Records and cells
@@ -205,7 +205,7 @@ names rebuilds the book, so VISITS lists every occupied cell.
 
 ## Durable sessions
 
-Use a private, single-writer Directory. `CHECKPOINT,v` overwrites `session`
+Use a private Directory shared only by cooperating writers. `CHECKPOINT,v` overwrites `session`
 with the current state. `RESUME,v` replaces the live book only when the
 stored revision is v and every record replays. A session starts with
 `SESSION,1,revision,bytes,checksum` and LF. The body contains a base SAVE
@@ -216,8 +216,7 @@ until a reset. A new process recreates arena identities, edges and values.
 Publication removes abandoned `session.next`, exclusively creates that
 private file, writes and syncs it, renames over `session`, then syncs
 the directory. A SYNC error means rename succeeded and durability is
-uncertain. The tests inject returns on both sides of rename. Power loss
-and competing writers are outside these checks.
+uncertain. The tests inject returns on both sides of rename. The competing-writer checks below use separate processes.
 
 ## Inventory audit
 
@@ -314,4 +313,306 @@ then the new declaration becomes revision seven in memory.
 ```sh
 printf 'RESUME,6\nBATCH,6,4\nPLAN!D1,bolt\nPLAN!E1,5\nPLAN!D2,nut\nPLAN!E2,5\nRECONCILE,A1:C5,PLAN!D1:E2\n' |
   "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=1
+```
+
+## Delivery trace
+
+Run [trail.txt](fixtures/trail.txt) with the grants above.
+`TRAIL,A1:C3,PLAN!A1:B2` validates both tables like RECONCILE. Each
+comparison includes even equal groups, followed by DELIVERY records in
+source order and a DECLARED record where present. Each gives the key and
+quantity addresses and the typed quantity. For lookups executed directly
+in these quantities, SEARCH gives the numeric needle followed by the same
+ordered candidates as MATCHES or FAILED for a bad key column. The last
+record gives the workbook revision and group count.
+
+## Typed ranges
+
+`NAMEDSUM,PLAN,QTY` resolves QTY in PLAN on each read. A missing name or
+broken range returns NAME. The [subtotal reader](subtotal.vva) accepts
+a sparse range or one dense numeric column imported with
+`PREVIEW,2,,3` (1–512 fields in A1 order). Both return SUM, numeric
+count and checked i64 total. A blank total means there were no numbers.
+A text or error cell and the first overflowing addition give the address.
+PREVIEW leaves the book unchanged.
+
+`SOURCES,A1:C3,PLAN!A1:B2,A` traces the quantity fields and declaration
+for SKU A. ROOT lists each key and quantity address. SOURCE gives the
+address, type, displayed value, original spelling and direct dependencies
+for every reachable cell, including blanks. Rows follow breadth-first
+order, quantities before the declaration and equal-depth ties in discovery
+order. Repeated references share one row. SOURCES ends with revision,
+cell count and edge count. Over 4,096 edges returns TRACE_SIZE without
+a partial graph. Lookup dependencies include all potential candidates.
+
+## Exception rules
+
+`RULE,A,3,MISMATCH,MISSING` replaces SKU A's [rule](exceptions.vva).
+Up to 128 rules live in the command stream across workbook changes.
+RULES writes replayable commands, separate from checkpoints. List one or
+more distinct classes among MISMATCH, MISSING and EXTRA. For a numeric
+mismatch the absolute difference must fit i64 and be at most the
+nonnegative tolerance. Blanks against numbers always block. Other listed
+classes are allowed irrespective of the amount.
+
+`EXCEPTIONS,A1:C3,PLAN!A1:B2` emits ALLOW or BLOCK for each difference
+and ends with the blocked count and number of rule calls. Unlisted SKUs
+block. Each rule caches its last successful class and pair of totals.
+Replacing a rule drops just its own cached answer. An overflow returns
+only ERR,OVERFLOW. Earlier successful calls may still warm the cache.
+
+`PAIRED,A1:C5` computes SUBTOTAL in two host-free arms. Assign new
+keys alternately and send all rows of each key to the same arm, retaining
+delivery order. Merge by key. For both paths validate key, amount and
+note before each addition. Report the first bad row, including an earlier
+overflow in either arm. Threads widths 1 and 2 authorize the tested
+schedules. No overlap measurement or worker messages are required.
+
+## Ledger files
+
+`LEDGER,deliveries.csv` opens a regular file by basename under root.
+The [reader](ledger.vva) accepts up to 65,536 UTF-8 bytes and 160
+headerless rows of SKU, nullable signed i64 quantity and optional note.
+Use LF or CRLF, optional final terminator, doubled quotes and whole-field
+quoting for embedded commas, quotes and newlines. Empty notes and amounts
+are blank. SKUs are always text. In the one-line workbook projection
+double each backslash and encode CR and LF as literal `\r` and `\n`.
+The 1,024-byte field bound includes the leading text marker and escapes.
+The 320-cell workbook limit and the 128-row audit and grouping limits
+still apply. On success each OFFSET gives the one-based row and half-open
+byte range including its terminator, followed by OK,0. A malformed record
+returns its byte position or record start without publishing any rows,
+offsets or history changes.
+
+## Reviewed corrections
+
+`REVIEW,A1:C3,PLAN!A1:B2,E1:F2` freezes the comparison at the current
+revision and lists differences. The last range is a two-column receipt
+area the same size as the declarations, on another sheet. Neither
+destination may overlap the deliveries. A new successful review replaces
+the previous one. A reset or resume clears it. Even an edit followed by
+undo makes it stale.
+
+`ACCEPT,v,A,B` replaces the two declared sums with the frozen actual
+amounts, saving each SKU and previous declaration in the corresponding
+receipt row. Choose 1–42 distinct MISMATCH keys. Missing or extra rows
+need explicit edits. Occupied receipts or writes to formula inputs refuse
+publication. One validated BATCH supplies history, checkpoint replay and
+undo for all accepted rows. Reviews themselves stay in memory.
+
+## Competing writers
+
+Keep a stable session.lock in the private root. Every writer takes a
+nonblocking exclusive file lock across comparison, staging, rename
+and sync. BUSY leaves the file untouched. CHECKPOINT requires exact
+session bytes from the last RESUME or successful save. A fresh import
+can only create a new session. STALE leaves the live workbook intact.
+
+For a stale save, `RETRY,v` checks both journals against the exact saved
+base under the same lock. Only nonempty SET suffixes qualify. A changed
+base, structural operations or a BATCH require manual reconciliation
+(DIVERGED). The conflict key is the destination cell after address
+resolution. For each overlap CONFLICT gives the address, then local and
+saved type, displayed value and raw spelling. No edits are saved on
+conflict. Disjoint destinations reapply as one batch on the latest
+book, so formulas can see new inputs. Reopen after a SYNC error before
+attempting further publication.
+
+## Recovery boundary
+
+`RECOVER` reads the published session, validates its embedded revision,
+replays the journal and checks the resulting graph before replacing the
+current book. Even a complete session.next is uncommitted. A subsequent
+locked save removes that orphan. A missing or invalid published file
+leaves the live book alone.
+
+The checker interrupts real processes after private creation, write,
+file sync, rename and directory sync. Fresh processes verify both edge
+directions, names, totals and history. A separate model assumes a durable
+prior session and a local filesystem with atomic old-or-new rename after
+a crash, file sync preserving content and directory sync preserving the
+rename. Before rename the old session wins. After rename but before a
+successful directory sync either version may survive. Afterwards the new
+one must survive. These are modeled losses of unsynced writes and names.
+No physical power failure is tested.
+
+## Closed periods
+
+Run [periods.txt](fixtures/periods.txt) in a fresh state directory with the
+usual input, out, root and threads grants. Each
+`CLOSE,jan,A1:C4,PLAN!A1:B3` publishes Inventory, Declared and Differences
+together for the pinned Row Query peer. Differences carries the
+text SKU, nullable i64 actual and declared totals, and text reason.
+All three files use the audit encoding and per-table bounds. A closed
+name cannot be reused. The checker compares both left joins and the
+discrepancy scan with SQLite for all three snapshots after a late delivery.
+
+## Reversals
+
+Use `REVERSALS,A1:E5` on up to 128 deliveries. Append a unique nonempty
+text ID and an optional prior ID to each SKU, quantity and note. Positive
+deliveries leave the last field blank. A reversal must be negative and
+reference an earlier positive delivery of the same SKU. Partial reversals
+can continue until the remaining balance reaches zero. An invalid row
+or intermediate subtotal overflow rejects the entire query. The result
+gives SUBTOTAL rows followed by BALANCE for each original ID, its
+quantity address and remaining amount in input order.
+
+## Monthly changes
+
+Run [months.txt](fixtures/months.txt) with the usual grants. Capture
+reconciled months in increasing YYYYMM order with
+`MONTH,202601,A1:C2,PLAN!A1:B2`. Keep the last 12 successful captures in
+this input stream across edits and reloads. Each label identifies one
+snapshot, even when workbook revisions repeat. Checkpoints omit the feed.
+
+`FEED,202601` emits each subsequent STEP with old and new month and
+revision, including steps without changes. For each changed SKU in key
+order ITEM contains its prior and next category, actual and declared
+totals. ABSENT means neither range contained that key. MISSING and EXTRA
+distinguish a blank sum from an absent row. FEED ends with the current
+cursor and the number of ITEM rows. Unknown or expired cursors return
+ERR,CURSOR. A refused capture never evicts a month.
+
+## Comparing a file directly
+
+`COMPAREFILE,deliveries.csv,PLAN!A1:B2` compares a complete ledger
+under the root grant with up to 128 live declarations. The file has
+its own 320-cell budget and may use all 160 rows. An empty file has
+no actual groups. The result uses RECONCILE records. Delivery errors
+name file positions starting at A1. Declaration errors name workbook
+addresses. The operation preserves workbook cells, revision, history
+and checkpoint state. The original SUBTOTAL and RECONCILE limits hold.
+
+To compare a quoted file without importing over the declarations, run
+these commands after the setup above.
+
+```sh
+printf '"bolt",2,"bin, 1"\nnut,5,\nbolt,3,\n' > "$state/deliveries.csv"
+printf 'IMPORT,2\nbolt,5\nnut,4\nCOMPAREFILE,deliveries.csv,A1:B2\n' |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=1
+```
+
+The nut count differs by one. The two bolt deliveries match the five
+declared units.
+
+## Focused checks
+
+Replace `--through 42` with `--stage 29` to exercise selection alone.
+Use exactly one option. Each focused run adds first:03 (arithmetic),
+first:11 (53 columns) and first:04 (unfinished sum), numbered from one.
+The full run includes every earlier case and control once. Counts include
+one ID per multi-step control. Record counts include only comparisons
+that return a line count. Checkpoint 29 verifies the sample against the
+original generator and proves that omission of first:04 fails accounting.
+
+## Restart a monthly comparison
+
+Use `ARCHIVE` in place of CLOSE to include a private **whole workbook**
+snapshot named source, including cells outside the selected ranges.
+Keep this directory private and stable. CLOSE still writes only the four
+public files. After restarting, enter
+`RESTORE,202601,jan,1,202602,feb,2,202603,mar,3` and `FEED,202601`.
+Each triple specifies an increasing month, archive and expected revision.
+Recalc rebuilds all three workbooks, regenerates and compares every public
+file, then replaces the feed together. Missing or inconsistent files fail
+without changing the feed. Workbook checksums catch accidental damage.
+They provide no authentication. The reader allows 4 MiB plus 128 bytes per file.
+
+## Carry a balance
+
+Run [the carry demo](fixtures/carry.txt) with the grants above in a fresh
+private directory. `CARRY,jan,1` requires the same live revision and
+canonical workbook as the validated archive. A late edit makes the old
+carry stale. Close again under a new name. Success starts a new workbook
+at revision zero with sorted STOCK keys in A and exact inventory totals
+in B, including blanks. Declaration-only keys contribute no inventory.
+The previous archive remains byte-for-byte unchanged. Duplicate archive
+names still fail. A forced-text key must fit the 1024-byte cell limit.
+
+`VARIANCE,B1:B2,7` returns the absolute distance of a numeric sum
+from 7. Blanks contribute zero. At most 512 cells are accepted.
+An unrepresentable magnitude or intermediate sum fails with OVERFLOW.
+
+## Grouped movements
+
+`MOVEMENTS,A1:C2,A3:C5` partitions up to 128 inventory rows by
+first key appearance, keeping every signed quantity in page order.
+`MOVEMENTS` alone returns zero groups. Run `--stage 33` on either engine
+to export Row Query at `394a50339cc6136dc472e6f3316dfa807c227b21` with
+LICENSE and NOTICE, copy [Groups](groups.vva) unchanged and run the
+[second entry](peer/movements.vva) with input and out. The adapter
+expects the test subset of simple keys and non-null quantities.
+
+`TOLERANCE,jan,3` installs or replaces one of twelve stream-local rules.
+`ASSESS,jan,A1:C3,PLAN!A1:B2` counts blocked differences. Numeric
+differences up to and including the period tolerance pass. Missing,
+unrepresentable or unmatched blank values block.
+
+`CONTRIBUTIONS,A1:C3,PLAN!A1:B1,A` reads delivery quantities,
+then resumes the same borrowed iterator for the declaration.
+Each page shows the cell address and its current numeric value or blank.
+The borrow ends before the next edit.
+
+`BALANCES,deliveries.csv,PLAN!B4:B5` compares an entire imported
+quantity column with a live numeric range. It reports the revision
+and both sums. A ledger error includes the one-based STOCK record
+(zero before parsing), a formula error the failing address.
+Neither operation edits the workbook.
+
+## Running subtotals
+
+`RUNNING,C1,A1:A2,B1:B2` freezes numeric inputs for two independent
+running totals with common opening cell C1. Blanks contribute zero.
+Each rectangle admits 512 entries. Validate both inputs before summing.
+On overflow report the first dependency in argument then row-major order.
+Width one serializes the arms. Width two allows a native worker.
+Checkpoint 37 samples the child task directory on Linux while it processes
+bounded batches after a readiness reply. It requires a second task.
+
+A [sealed balance](carry.vva) binds the archive name and dependency
+revision to the checked comparison. The exporter can consume it only
+through its methods. Changing a formula input requires a new archive,
+even when the selected range itself was untouched.
+
+The reconciliation [count contract](counts.vva) requires at most
+one match per row and checks the remaining count against the entry
+values. Checkpoint 39 also exercises zero rows, a static 4-of-3
+refusal and the return trap for counting a single match twice.
+
+`ALLOCATE,v,-5,A1:C1` writes -2, -2, -1 as one undoable edit.
+It replaces up to 128 cells in row-major order. Division truncates
+toward zero and the first cells receive one signed remainder unit each.
+
+## Restart at selection
+
+Use a private single-writer directory with stable archives. After ARCHIVE,
+`PREPARE,jan,1` writes and syncs a complete opening and its source identity
+in .pending. `SELECT,jan,1` checks that candidate against the current
+workbook and archive, renames it to .opening and syncs the directory.
+Neither command changes the live book. `OPENING` revalidates every byte
+against that archive, reports its identity and replaces the live book
+at revision zero. It ignores pending data. Repeated recovery loads the
+same corrected balances without applying a delta twice.
+
+Checkpoint 41 kills the waiting process after each acknowledged command.
+After PREPARE the prior selection survives. After SELECT the new one
+survives. It also injects a mixed image. Assume atomic same-directory
+rename and working file and directory sync. A sync error after rename
+leaves uncertain durability. The separate session model at checkpoint 24
+drops unsynced bytes and names. Neither test simulates physical power loss.
+
+Inspect a selection with `ORIGIN,jan,1` without replacing a working
+book or its undo history. A callback receives each opening balance,
+including blanks. Each CSV row names the archive, source revision,
+destination quantity cell, key and signed total. A different name or
+revision returns ERR,STALE. Missing selection returns ERR,EMPTY.
+
+To reproduce a stale carry and the fresh close, use the setup above
+and a new private directory. Expect one ERR,STALE after the correction,
+then A with 2 units and B with a blank quantity.
+
+```sh
+carry=$(mktemp -d target/recalc-carry.XXXXXXXX)
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$carry" --grant threads=1 < "$p/fixtures/carry.txt"
 ```

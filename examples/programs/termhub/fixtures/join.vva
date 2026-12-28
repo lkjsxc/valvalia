@@ -1,0 +1,35 @@
+mod receipt_set;
+mod page;
+use receipt_set::{Cursor, ReceiptSet};
+
+struct Mark { offset: u64 }
+impl Cursor for Mark {
+    type Position = u64;
+    fn position(&self) -> u64 { self.offset }
+    fn payload(&self) -> &[u8] { b"!" }
+}
+
+fn dump<T: Cursor<Position = u64>>(set: &ReceiptSet<T>, out: &mut Stdout) {
+    for row in set.rows() {
+        out.write(&row.position().to_le_bytes());
+        out.write(row.payload());
+    }
+}
+
+pub fn main(mut out: Stdout) {
+    let data = b"aa\0bcd";
+    let mut x = page::Export::new(4, 6);
+    assert_eq!(x.record(4, 6, 0, &data[..3]), Some(true));
+    assert_eq!(x.record(4, 6, 3, &data[3..]), Some(true));
+    dump(&x.pages, &mut out);
+    assert_eq!(x.record(4, 6, 0, &data[..3]), Some(false));
+    assert!(x.record(4, 6, 0, b"ab\0").is_none());
+    assert!(x.record(5, 6, 2, b"x").is_none());
+    assert!(x.record(4, 7, 1, b"x").is_none());
+    assert!(x.record(4, 6, 6, b"x").is_none());
+    dump(&x.pages, &mut out);
+    let mut marks = ReceiptSet::<Mark>::empty();
+    assert_eq!(marks.insert(Mark { offset: 3 }), Some(true));
+    assert_eq!(marks.insert(Mark { offset: 3 }), Some(false));
+    dump(&marks, &mut out);
+}

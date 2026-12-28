@@ -1,0 +1,24 @@
+//! The caller may release its request before the next commit arrives.
+pub fn subscription(stream: u64, prefixes: Vec<Vec<u8>>) -> Box<dyn Fn(u64, &[u8]) -> bool> {
+    Box::new(move |source: u64, key: &[u8]| {
+        if source != stream || key.is_empty() { return false; }
+        for prefix in &prefixes {
+            if key.starts_with(prefix) { return true; }
+        }
+        false
+    })
+}
+
+pub struct Watcher {
+    pub matches: Box<dyn Fn(u64, &[u8]) -> bool>,
+}
+
+pub fn prefixes(stream: u64, parts: &[&[u8]]) -> Option<Watcher> {
+    if parts.is_empty() || parts.len() > 4 { return None; }
+    let mut selected = Vec::new();
+    for &prefix in parts {
+        if prefix.is_empty() || prefix.len() > 64 { return None; }
+        selected.push(prefix.to_vec());
+    }
+    Some(Watcher { matches: subscription(stream, selected) })
+}

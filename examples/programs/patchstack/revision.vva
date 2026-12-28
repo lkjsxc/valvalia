@@ -61,3 +61,19 @@ pub fn init(files: Vec<Entry>) -> History {
     let main = Branch { name: "main".to_string(), tip: 0 };
     History { revisions: vec![root], actions: Vec::new(), branches: vec![main] }
 }
+
+impl crate::objects::ChangeSource for Pending {
+    type Edit = Edit;
+
+    fn changes(&self, base: &[Entry]) -> Result<Vec<Edit>, crate::error::Fault> {
+        crate::groups::difference(base, &self.files)
+    }
+}
+
+impl<'a> crate::objects::ChangeSource for Table<'a> {
+    type Edit = Edit;
+
+    fn changes(&self, base: &[Entry]) -> Result<Vec<Edit>, crate::error::Fault> {
+        crate::groups::difference(base, self.files)
+    }
+}

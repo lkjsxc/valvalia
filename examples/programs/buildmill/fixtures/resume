@@ -1,0 +1,5 @@
+resume top
+top final join 2c @right @left
+left l copy - @base
+right r copy - @base
+base b copy - seed

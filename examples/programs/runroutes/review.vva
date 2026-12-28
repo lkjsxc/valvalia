@@ -1,0 +1,47 @@
+//! Rebuild each comparison independently, without trusting a cache or a
+//! cached metadata difference. Only the caller selects the two endpoints.
+use crate::generations::View;
+use crate::comparison::{self, Change};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn index<'a>(view: &'a View) -> BTreeMap<String, &'a [u8]> {
+    let mut files = BTreeMap::<String, &[u8]>::new();
+    for run in &view.runs {
+        for file in &run.files {
+            files.insert(format!("{}/{}", run.id, file.name), file.bytes.as_slice());
+        }
+    }
+    files
+}
+
+fn changes(before: &View, after: &View) -> String {
+    let a = index(before);
+    let b = index(after);
+    let mut paths = BTreeSet::<String>::new();
+    for name in a.keys().chain(b.keys()) {
+        paths.insert(name.clone());
+    }
+    let mut text = format!("{{\"from\":{},\"to\":{},\"changes\":[", before.number, after.number);
+    let mut comma = "";
+    for path in paths {
+        let (change, first) = match (a.get(&path), b.get(&path)) {
+            (Some(left), Some(right)) => match comparison::classify(left, right) {
+                Change::Modified(i) => ("modified", i.to_string()),
+                _ => continue,
+            },
+            (None, Some(_)) => ("added", "null".to_string()),
+            (Some(_), None) => ("removed", "null".to_string()),
+            _ => continue,
+        };
+        text.push_str(&format!("{comma}{{\"path\":\"{path}\",\"change\":\"{change}\",\"first\":{first}}}"));
+        comma = ",";
+    }
+    text.push_str("]}");
+    text
+}
+
+#[authority()]
+pub fn paired(before: &View, current: &View, staged: &View) -> String {
+    let (previous, candidate) = par { changes(before, current), changes(current, staged) };
+    format!("[{previous},{candidate}]")
+}

@@ -1,0 +1,33 @@
+//! A decoded packet owns its mutations. A paused reader only borrows them.
+use crate::receipt::{Request, Mutation, Receipt};
+use std::slice::Iter;
+
+pub fn values(packet: &Request) -> Iter<'_, Mutation> {
+    packet.changes.iter()
+}
+
+pub struct Reader<'a> {
+    pending: Iter<'a, Mutation>,
+    receipt: &'a Receipt,
+    left: usize,
+}
+
+pub fn begin(packet: &Request) -> Reader<'_> {
+    Reader { pending: values(packet), receipt: &packet.ticket, left: packet.changes.len() }
+}
+
+impl<'a> Reader<'a> {
+    // Return one owned invalidation. Empty values still consume a step.
+    pub fn advance(&mut self) -> Option<Vec<u8>> {
+        let field = self.pending.next()?;
+        let mut bytes = Vec::new();
+        crate::resp::bulk(&mut bytes, &field.key);
+        crate::resp::bulk(&mut bytes, &field.value);
+        self.left -= 1;
+        Some(bytes)
+    }
+
+    pub fn complete(&self) -> Option<Vec<u8>> {
+        if self.left == 0 { Some(self.receipt.encode()) } else { None }
+    }
+}

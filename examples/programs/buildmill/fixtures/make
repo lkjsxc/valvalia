@@ -1,0 +1,6 @@
+build pack
+pack final join - @x @y @x | @stamp
+x a copy - left
+y b copy - right
+stamp version copy - tool
+unused never copy - missing

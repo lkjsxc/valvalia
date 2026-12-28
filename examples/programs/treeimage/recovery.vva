@@ -36,3 +36,14 @@ pub fn repair(dest: &mut Directory, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     publish::write(dest, &output)?;
     Ok(format!("repaired {count}\n").into_bytes())
 }
+
+// The transport is independent of directory layout. Never import lock
+// state or a partial scrub cursor from the sending filesystem.
+pub fn offline(dest: &mut Directory, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let report = scan::inspect(bytes)?;
+    report.plan.clean()?;
+    let image = crate::update::verify(bytes)?;
+    publish::write(dest, bytes)?;
+    crate::error::io(dest.sync(), "uncertain")?;
+    Ok(format!("ok {}\n", image.catalog.generation).into_bytes())
+}

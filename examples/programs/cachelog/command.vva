@@ -11,14 +11,19 @@ pub struct Change<'a> {
 }
 
 pub enum Command<'a> {
+    Version(&'a [u8]),
     Get(&'a [u8]),
     Many(Vec<&'a [u8]>),
+    Observe(Vec<&'a [u8]>),
+    Receipt(&'a [u8], &'a [u8]),
     Once(crate::receipt::Request),
     Write(Change<'a>),
     Stop,
     Checkpoint,
     Import,
     Status,
+    Generation,
+    Fenced(u64, crate::receipt::Request),
     Sync,
     Changes(u64),
     Pull(u64, u64),
@@ -41,15 +46,45 @@ fn validate<'a>(parts: &[&'a [u8]], wire: &[u8]) -> Command<'a> {
             "CHECKPOINT" => Command::Checkpoint,
             "IMPORT" => Command::Import,
             "SYNC" => Command::Sync,
+            "GENERATION" => Command::Generation,
             "STATUS" => Command::Status,
             _ => Command::Invalid,
         };
+    }
+    if name == "FENCE" && parts.len() == 3 {
+        let n = match std::str::from_utf8(parts[1]).ok().and_then(|s| s.parse::<u64>().ok()) {
+            Some(n) => n,
+            None => return Command::Invalid,
+        };
+        let source = crate::journal::Slice { data: parts[2] };
+        let batch = crate::resp::decode(&source);
+        if batch.requests.len() == 1 && batch.used == parts[2].len() {
+            if let Some(request) = crate::receipt::parse(&batch.requests[0], parts[2]) {
+                return Command::Fenced(n, request);
+            }
+        }
+        return Command::Invalid;
     }
     if name == "ONCE" {
         return match crate::receipt::parse(parts, wire) {
             Some(request) => Command::Once(request),
             None => Command::Invalid,
         };
+    }
+    if name == "RECEIPT" {
+        if parts.len() != 3 || parts[1].len() != 8 || parts[2].is_empty() || parts[2].len() > 32 {
+            return Command::Invalid;
+        }
+        return Command::Receipt(parts[1], parts[2]);
+    }
+    if name == "OBSERVE" {
+        if parts.len() > 8 { return Command::Invalid; }
+        let mut keys = Vec::new();
+        for &key in &parts[1..] {
+            if !valid_key(key) { return Command::Invalid; }
+            keys.push(key);
+        }
+        return Command::Observe(keys);
     }
     if name == "MGET" {
         let mut keys = Vec::new();
@@ -84,6 +119,7 @@ fn validate<'a>(parts: &[&'a [u8]], wire: &[u8]) -> Command<'a> {
         return Command::Write(Change { kind: Kind::Set, key, value: parts[2] });
     }
     if parts.len() != 2 { return Command::Invalid; }
+    if name == "VERSION" { return Command::Version(key); }
     if name == "GET" { return Command::Get(key); }
     let kind = match name.as_str() {
         "DEL" => Kind::Delete,

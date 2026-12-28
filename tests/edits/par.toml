@@ -1,0 +1,80 @@
+[[task]]
+name = "digits"
+request = "Add digits(n: i64) -> i64 using par to compute tens and ones together. Return the reversed two-digit number."
+base = '''
+fn tens(n: i64) -> i64 { n / 10 }
+fn ones(n: i64) -> i64 { n % 10 }
+@
+'''
+old = "tens(45)"
+was = 4
+probe = "digits(70) + digits(24)"
+want = 49
+reference = "fn digits(n: i64) -> i64 { let (a, b) = par { tens(n), ones(n) }; b * 10 + a }"
+fault = ["b * 10 + a", "a * 10 + b", "R0005"]
+form = ["par{"]
+
+[[task]]
+name = "overlap"
+request = "Add edges(a: &[i64]) -> i64 for slices of length at least three. In par sum the first two and last two elements via pair, then multiply the sums."
+base = '''
+fn pair(a: &[i64]) -> i64 { a[0] + a[1] }
+@
+'''
+old = "pair(&[3, 2])"
+was = 5
+probe = "edges(&[2, 3, 4]) + edges(&[1, 1, 3, 2])"
+want = 45
+reference = "fn edges(a: &[i64]) -> i64 { let (l, r) = par { pair(&a[..2]), pair(&a[a.len() - 2..]) }; l * r }"
+fault = ["l * r", "l + r", "R0005"]
+form = ["par{"]
+
+[[task]]
+name = "halves"
+request = "Add adjust(a: &mut [i64]) for four elements. Use split_at_mut and par to bump the first half by 1 and the second by 3."
+base = '''
+fn bump(a: &mut [i64], n: i64) { a[0] += n; a[1] += n; }
+@
+'''
+old = "let mut a = [0, 1]; bump(&mut a, 1); a[1]"
+was = 2
+probe = "let mut a = [1, 2, 3, 4]; adjust(&mut a); a[0] * 1000 + a[1] * 100 + a[2] * 10 + a[3]"
+want = 2367
+reference = "fn adjust(a: &mut [i64]) { let (l, r) = a.split_at_mut(2); let _ = par { bump(l, 1), bump(r, 3) }; }"
+fault = ["bump(r, 3)", "bump(l, 3)", "E_BORROW"]
+form = ["par{"]
+library = true
+
+[[task]]
+name = "nested"
+request = "Add four(a: i64, b: i64, c: i64, d: i64) -> i64 with two levels of par calls. Use sq to sum the four squares, two per arm."
+base = '''
+fn sq(n: i64) -> i64 { n * n }
+@
+'''
+old = "sq(-3)"
+was = 9
+probe = "four(1, -2, 3, 5)"
+want = 39
+reference = '''
+fn two(a: i64, b: i64) -> i64 { let (x, y) = par { sq(a), sq(b) }; x + y }
+fn four(a: i64, b: i64, c: i64, d: i64) -> i64 { let (x, y) = par { two(a, b), two(c, d) }; x + y }
+'''
+fault = ["two(c, d)", "two(c, c)", "R0005"]
+form = ["par{"]
+
+[[task]]
+name = "ordered"
+request = "Add code(n: i64) -> i64 starting a mutable counter at n. Use two calls to step as arguments to two parallel id calls, then return ten times the left result plus the right result."
+base = '''
+fn step(x: &mut i64) -> i64 { *x += 1; *x }
+fn id(x: i64) -> i64 { x }
+@
+'''
+old = "let mut x = 0; step(&mut x)"
+was = 1
+probe = "code(2) + code(6)"
+want = 112
+reference = "fn code(n: i64) -> i64 { let mut x = n; let (a, b) = par { id(step(&mut x)), id(step(&mut x)) }; 10 * a + b }"
+fault = ["10 * a + b", "10 * b + a", "R0005"]
+form = ["par{"]

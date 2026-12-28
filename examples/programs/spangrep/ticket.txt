@@ -1,0 +1,16 @@
+ticket
+1
+43
+1
+*.log
+0
+1
+2
+2
+pair
+a(.)
+<\1>
+second
+ab
+Y
+0

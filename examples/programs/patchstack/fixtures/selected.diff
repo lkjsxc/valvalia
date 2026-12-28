@@ -1,0 +1,15 @@
+diff --git a/a b/a
+--- a/a
++++ b/a
+@@ -1,1 +1,1 @@
+-old
++new
+\ No newline at end of file
+diff --git a/gone b/gone
+deleted file mode 100644
+diff --git a/d/n b/d/n
+new file mode 100644
+--- /dev/null
++++ b/d/n
+@@ -0,0 +1,1 @@
++text

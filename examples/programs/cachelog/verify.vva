@@ -1,0 +1,46 @@
+//! Canonical snapshot filter, serial or paired.
+mod binary;
+mod checkpoint;
+mod command;
+mod failure;
+mod files;
+mod identity;
+mod journal;
+mod keyspace;
+mod groups;
+mod revision;
+mod manifest;
+mod packet;
+mod quota;
+mod receipt;
+mod resp;
+mod rotation;
+mod sequence;
+mod source;
+mod storage;
+
+mod image_input;
+
+use failure::{Failure, invalid};
+
+fn canonical(args: &[Vec<u8>], input: &mut Stdin, threads: Threads) -> Result<Vec<u8>, Failure> {
+    if args.len() != 2 || (args[0].as_slice() != b"pair" && args[0].as_slice() != b"serial") {
+        return Err(invalid("args", 0));
+    }
+    let paired = args[0].as_slice() == b"pair";
+    let stream = std::str::from_utf8(&args[1]).ok().and_then(|s| s.parse::<u64>().ok())
+        .ok_or(invalid("stream", 0))?;
+    let bytes = image_input::read(input)?;
+    let image = threads.run(|| checkpoint::verify(&bytes, stream, paired))?;
+    Ok(checkpoint::encode(&image.table, stream, image.id))
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, threads: Threads, mut out: Stdout, mut status: ExitStatus) {
+    match canonical(&args.args(), &mut input, threads) {
+        Ok(bytes) => out.write(&bytes),
+        Err(error) => {
+            failure::report(&mut out, error);
+            status.set_status(1);
+        }
+    }
+}

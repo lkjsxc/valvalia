@@ -1,0 +1,14 @@
+fn pages<'a>(data: &'a [u8], plan: &[Vec<usize>]) -> Vec<Vec<&'a [u8]>> {
+    let mut rows: Vec<Vec<&'a [u8]>> = Vec::new();
+    for row in plan {
+        let parts: Vec<&'a [u8]> = row.iter().map(|i| &data[*i..*i+2]).collect();
+        rows.push(parts);
+    }
+    rows
+}
+pub fn main(mut out: Stdout) {
+    let data = b"aa\0bcd".to_vec();
+    let rows = { let plan = vec![vec![2usize, 4], vec![], vec![0usize]]; pages(&data, &plan) };
+    assert!(rows[1].is_empty());
+    for row in rows { for part in row { out.write(part); } }
+}

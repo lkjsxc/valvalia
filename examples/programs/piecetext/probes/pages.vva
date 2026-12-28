@@ -1,0 +1,30 @@
+use crate::selection::{Candidate, Bounds};
+use crate::proposals::Range;
+
+pub fn pending<'a, T: Candidate<Span = Range>>(rows: &'a [T]) -> core::slice::Iter<'a, T> {
+    rows.iter()
+}
+
+struct Limit { end: usize }
+pub struct Failure { pub offset: usize }
+
+impl From<Limit> for Failure {
+    fn from(error: Limit) -> Failure { Failure { offset: error.end } }
+}
+
+fn checked<T: Candidate>(row: &T, bound: usize) -> Result<usize, Limit> {
+    let span: &T::Span = row.span();
+    if span.end() > bound { return Err(Limit { end: span.end() }); }
+    Ok(span.begin())
+}
+
+pub fn read<'a, T: Candidate>(
+    cursor: &mut core::slice::Iter<'a, T>, count: usize, bound: usize,
+) -> Result<Vec<usize>, Failure> {
+    let mut batch = Vec::new();
+    for _ in 0..count {
+        let Some(row) = cursor.next() else { break; };
+        batch.push(checked(row, bound)?);
+    }
+    Ok(batch)
+}

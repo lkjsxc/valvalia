@@ -47,7 +47,7 @@ def atomic(suite):
         at(reader, 2)
         for conn in (reader, c):
             conn.ask(multi({b"a": b"9"}, keys), b"MGET", *keys)
-    suite.passed("one receipt for four operations, transactional counter failure, replay and replication")
+    suite.passed("11.atomic", "one receipt for four operations, transactional counter failure, replay and replication")
 
     # Exact wire bounds include the inner and outer RESP headers.
     root = replicated(suite)
@@ -81,4 +81,4 @@ def atomic(suite):
         c.ask(result, *limit)
         c.ask(b"*1\r\n:1\r\n", *group(1, (b"DEL", b"k")))
         status(c, 0, 2)
-    suite.passed("4096-byte inner array, 4352-byte receipt, 32-byte client and first rejections")
+    suite.passed("11.limits", "4096-byte inner array, 4352-byte receipt, 32-byte client and first rejections")

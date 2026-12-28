@@ -117,3 +117,17 @@ pub fn hold(root: &mut ReadDirectory, filter: &Filter) -> Result<Snapshot, Fault
     }
     Ok(tree)
 }
+
+pub fn same(a: &Snapshot, b: &Snapshot) -> bool {
+    if a.files.len() != b.files.len() {
+        return false;
+    }
+    for i in 0..a.files.len() {
+        let x = &a.files[i];
+        let y = &b.files[i];
+        if x.name[..] != y.name[..] || x.bytes[..] != y.bytes[..] {
+            return false;
+        }
+    }
+    true
+}

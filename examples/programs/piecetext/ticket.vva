@@ -1,0 +1,55 @@
+// Save logical coordinates and both sides. Piece and arena addresses
+// can change on every collection and every reopen.
+use crate::errors::Fault;
+use crate::generation::{checksum, field};
+use crate::hunks::Review;
+use crate::protocol::number;
+use crate::workspace::Document;
+use crate::{files, stage};
+
+fn invalid(at: usize) -> Fault { Fault { reason: "ticket", at } }
+
+fn encode(doc: &Document, head: usize, marks: &[usize], review: &Review) -> Result<Vec<u8>, Fault> {
+    let mut data = b"PTR1".to_vec();
+    for word in [doc.id, doc.version, doc.history.current, head, marks.len()] {
+        if word > 2147483647 { return Err(invalid(word)); }
+        data.extend_from_slice(&(word as u32).to_le_bytes());
+    }
+    for mark in marks { data.extend_from_slice(&(*mark as u32).to_le_bytes()); }
+    for part in [doc.name.as_bytes(), review.old.bytes.as_slice(), review.new.bytes.as_slice()] {
+        data.extend_from_slice(&(part.len() as u32).to_le_bytes());
+        data.extend_from_slice(part);
+    }
+    let sum = checksum(&data);
+    data.extend_from_slice(&sum.to_le_bytes());
+    Ok(data)
+}
+
+pub fn pause(doc: &Document, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    let head = number(w, 3)?;
+    let review = stage::between(doc, doc.history.current, head)?;
+    let mut marks = Vec::new();
+    for i in 5..w.len() { marks.push(number(w, i)?); }
+    stage::plan(&review, &marks)?;
+    let data = encode(doc, head, &marks, &review)?;
+    files::publish(dest, w[4], &data)?;
+    Ok(marks.len().to_string())
+}
+
+pub fn resume(doc: &mut Document, dest: &mut Directory, name: &str) -> Result<String, Fault> {
+    let data = files::read_saved(dest, name)?;
+    let n = data.len();
+    if n < 40 || !data.starts_with(b"PTR1") || field(&data, n - 4) != checksum(&data[..n - 4]) as usize {
+        return Err(invalid(0));
+    }
+    if field(&data, 4) != doc.id || field(&data, 8) != doc.version { return Err(invalid(4)); }
+    let head = field(&data, 16);
+    let review = stage::between(doc, field(&data, 12), head)?;
+    let count = field(&data, 20);
+    if count > review.changes.len() || 40 + count * 4 > n { return Err(invalid(20)); }
+    let mut marks = Vec::new();
+    for i in 0..count { marks.push(field(&data, 24 + 4 * i)); }
+    let edits = stage::plan(&review, &marks)?;
+    if data != encode(doc, head, &marks, &review)? { return Err(invalid(24)); }
+    stage::apply(doc, edits)
+}

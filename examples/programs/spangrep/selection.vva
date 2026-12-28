@@ -1,0 +1,39 @@
+#[requires(begin <= end)]
+#[ensures(result == end - begin)]
+pub fn width(begin: usize, end: usize) -> usize {
+    end - begin
+}
+
+// Input is already in priority order within increasing start offsets.
+// An insertion consumes its start slot, but permits the following byte.
+pub trait Bounds {
+    fn begin(&self) -> usize;
+    fn end(&self) -> usize;
+}
+
+pub trait Candidate {
+    type Span: Bounds;
+    fn span(&self) -> &Self::Span;
+}
+
+pub struct Selection<T> {
+    pub winners: Vec<T>,
+    pub skipped: Vec<T>,
+}
+
+pub fn select<T: Candidate>(ordered: Vec<T>) -> Selection<T> {
+    let mut winners = Vec::new();
+    let mut skipped = Vec::new();
+    let mut cursor = 0;
+    for item in ordered {
+        let start = item.span().begin();
+        let end = item.span().end();
+        if start < cursor || end < start {
+            skipped.push(item);
+        } else {
+            cursor = if width(start, end) == 0 { start+1 } else { end };
+            winners.push(item);
+        }
+    }
+    Selection { winners, skipped }
+}

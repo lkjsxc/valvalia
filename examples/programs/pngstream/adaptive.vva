@@ -1,0 +1,70 @@
+//! Limit cross-row dependencies. Up pays one eighth of the previous
+//! unfiltered row's weight. Start each selection with None or Sub.
+use crate::raw::Layout;
+
+fn scoring(prior: usize) -> Box<dyn Fn(usize, usize) -> usize> {
+    Box::new(move |kind, cost| if kind == 2 { cost + prior / 8 } else { cost })
+}
+
+struct Policy {
+    cost: Box<dyn Fn(usize, usize) -> usize>,
+}
+
+impl Policy {
+    fn choose(&self, costs: &[usize; 3], first: bool) -> usize {
+        let mut best = 0usize;
+        for i in 1..3 {
+            if !(first && i == 2) && (self.cost)(i, costs[i]) < (self.cost)(best, costs[best]) {
+                best = i;
+            }
+        }
+        best
+    }
+}
+
+fn residual(data: &[u8], layout: Layout, at: usize, kind: usize) -> u8 {
+    let prediction = if kind == 1 && at % layout.row >= layout.stride {
+        data[at-layout.stride]
+    } else if kind == 2 && at >= layout.row {
+        data[at-layout.row]
+    } else { 0 };
+    data[at].wrapping_sub(prediction)
+}
+
+fn measure(data: &[u8], layout: Layout, start: usize, costs: &mut [[usize; 3]]) {
+    for i in 0..costs.len() {
+        let at = (i + start) * layout.row;
+        for kind in 0..3 {
+            let mut sum = 0usize;
+            for x in at..at+layout.row {
+                sum += (residual(data, layout, x, kind) as i8 as i32).abs() as usize;
+            }
+            costs[i][kind] = sum;
+        }
+    }
+}
+
+pub fn rows(layout: Layout, data: &[u8], boundary: usize) -> Vec<u8> {
+    let mut costs = vec![[0usize; 3]; layout.height];
+    let split = layout.height / 2;
+    let (top, bottom) = costs.split_at_mut(split);
+    let _ = par {
+        measure(data, layout, 0, top),
+        measure(data, layout, split, bottom)
+    };
+    let mut result = Vec::with_capacity(layout.filtered);
+    for start in [0usize, boundary] {
+        let end = if start == 0 { boundary } else { layout.height };
+        let mut policy = Policy { cost: scoring(0) };
+        for y in start..end {
+            let kind = policy.choose(&costs[y], y == start);
+            result.push(kind as u8);
+            let at = y * layout.row;
+            for x in at..at+layout.row {
+                result.push(residual(data, layout, x, kind));
+            }
+            policy.cost = scoring(costs[y][0]);
+        }
+    }
+    result
+}

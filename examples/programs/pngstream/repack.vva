@@ -6,9 +6,12 @@ use crate::raw::Frame;
 /// boundaries. An indexed input has already been expanded to straight RGBA.
 #[authority()]
 fn choose(frame: &Frame) -> Vec<u8> {
+    ranked(frame, costs::signed())
+}
+
+fn ranked(frame: &Frame, rule: costs::Rule) -> Vec<u8> {
     let mut scratch = candidates::workspace(frame.layout);
     let groups = candidates::parallel(frame.layout, &frame.pixels, &mut scratch);
-    let rule = costs::signed();
     rule.select(frame.layout, &groups)
 }
 
@@ -35,6 +38,28 @@ pub fn compress(input: &[u8], stats: bool) -> Result<Vec<u8>, Error> {
 
 pub fn compressed_frame(frame: &Frame) -> Result<Vec<u8>, Error> {
     let filtered = choose(frame);
+    let result = crate::fixed::compress(&filtered);
+    let plan = encode::sized(result.stream.len(), 32768)?;
+    Ok(encode::container(frame.layout, &result.stream, plan))
+}
+
+/// A second policy makes outliers more expensive. The row filter byte
+/// identifies the selected predictor, so readers need no policy setting.
+pub fn squared(input: &[u8]) -> Result<Vec<u8>, Error> {
+    let frame = decode::read(input, 0, false)?.frame;
+    let filtered = ranked(&frame, costs::table(true));
+    let plan = encode::plan(frame.layout, 32768)?;
+    Ok(encode::file(frame.layout, &filtered, plan))
+}
+
+pub fn bands(input: &[u8], split: usize) -> Result<Vec<u8>, Error> {
+    let frame = decode::read(input, 0, false)?.frame;
+    if split > frame.layout.height {
+        return Err(crate::error::fail("bands.split", split));
+    }
+    let mut scratch = candidates::workspace(frame.layout);
+    let groups = candidates::bands(frame.layout, &frame.pixels, &mut scratch, split);
+    let filtered = costs::signed().select(frame.layout, &groups);
     let result = crate::fixed::compress(&filtered);
     let plan = encode::sized(result.stream.len(), 32768)?;
     Ok(encode::container(frame.layout, &result.stream, plan))

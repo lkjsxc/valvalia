@@ -1,0 +1,28 @@
+mod selected;
+use selected::Selected;
+
+fn size(data: &[u8], end: usize) -> Option<usize> {
+    let item = match Selected::choose(data, end) { Ok(v) => v, Err(_) => return None };
+    Some(item.read().len())
+}
+
+fn pick(end: usize) -> Result<&'static [u8], usize> {
+    match Selected::choose("α😀".as_bytes(), end) {
+        Ok(value) => Ok(value.read()),
+        Err(index) => Err(index),
+    }
+}
+
+pub fn main() {
+    let data = "α😀".as_bytes();
+    let callable = |n: usize| pick(n);
+    let Ok(row) = callable(6) else { panic!("selection"); };
+    assert!(row == data);
+    let Ok(empty) = callable(0) else { panic!("empty"); };
+    assert!(empty.is_empty());
+    let Err(index) = callable(7) else { panic!("past end"); };
+    assert_eq!(index, 7usize);
+    assert!(size(data, 0) == Some(0usize));
+    assert!(size(data, 6) == Some(6usize));
+    assert!(size(data, 7).is_none());
+}

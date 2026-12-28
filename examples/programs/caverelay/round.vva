@@ -7,13 +7,15 @@ use crate::{objectives, records, tracks};
 pub struct Round {
     pub log: Log,
     pub attempt: usize,
-    slots: [Option<usize>; 2],
+    pub origin: usize,
+    pub slots: [Option<usize>; 2],
 }
 
 pub fn start(m: &Mission) -> Result<Round, Problem> {
     Ok(Round {
         log: playback::replay(m, &[], "join", 1)?,
         attempt: 1,
+        origin: 0,
         slots: [None, None],
     })
 }
@@ -40,7 +42,11 @@ pub fn receive(m: &Mission, round: &mut Round, seat: usize, row: &[&str]) -> Res
         if seat != 0 || attempt != round.attempt || tick > round.log.state.tick {
             return Err(bad("rewind", 1, "stale"));
         }
+        if attempt == 257 {
+            return Err(bad("rewind", 1, "limit"));
+        }
         round.log = playback::replay(m, &round.log.pairs[..tick], "rewind", 2)?;
+        round.origin = tick;
         round.attempt += 1;
         round.slots = [None, None];
         return Ok(format!("rewound {}", status(round)));
@@ -50,6 +56,18 @@ pub fn receive(m: &Mission, round: &mut Round, seat: usize, row: &[&str]) -> Res
     let robot = number(row, 2, 1)?;
     let tick = number(row, 3, 40)?;
     let order = number(row, 4, 11)?;
+    if row[0] == "receipt" {
+        if attempt != round.attempt || robot != seat || tick <= round.origin || tick > round.log.state.tick {
+            return Err(bad("receipt", 1, "stale"));
+        }
+        let pair = round.log.pairs[tick - 1];
+        if (if seat == 0 { pair.a } else { pair.b }) != order {
+            return Err(bad("receipt", 4, "conflict"));
+        }
+        let mut prefix = playback::replay(m, &round.log.pairs[..tick - 1], "receipt", 3)?;
+        let mask = playback::commit(m, &mut prefix, pair);
+        return Ok(format!("T {} {} {} {}", pair.a, pair.b, mask, records::state(&prefix.state)));
+    }
     if row[0] != "order" || robot != seat {
         return Err(bad("order", 2, "seat"));
     }

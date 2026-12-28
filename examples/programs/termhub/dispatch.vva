@@ -135,11 +135,28 @@ impl Hub {
 
     pub fn command(&mut self, c: &Command, out: &mut Records) -> Option<()> {
         let n = c.args.len();
-        if c.verb == "range" {
+        if c.verb == "cast" {
+            return super::cast::export(c.args[0].parse::<usize>().ok()?,
+                c.args[1].parse::<usize>().ok()?, c.data, out);
+        }
+        if c.verb == "memberspace" {
+            out.write(format!("memberspace {}\n", self.book.space()).as_bytes());
+            return Some(());
+        }
+        if c.verb == "member" || c.verb == "bytes" {
+            return super::transcript::read(&self.book, &self.logs, c, out);
+        }
+        if c.verb == "frames" {
+            let i = self.book.slot(c.args[0])?;
+            return super::export::frames(c.args[0], &self.logs[i], c.args[1].parse::<usize>().ok()?,
+                c.args[2].parse::<usize>().ok()?, out);
+        }
+        if c.verb == "range" || c.verb == "chunk" {
             let i = self.book.slot(c.args[0])?;
             let first = c.args[1].parse::<usize>().ok()?;
             let end = c.args[2].parse::<usize>().ok()?;
-            return super::export::range(c.args[0], &self.logs[i], first, end, out);
+            let budget = if n == 4 { c.args[3].parse::<usize>().ok()? } else { super::export::MAX };
+            return super::export::range(c.args[0], &self.logs[i], first, end, budget, out);
         }
         if c.verb == "follow" {
             let i = self.book.slot(c.args[1])?;
@@ -148,7 +165,34 @@ impl Hub {
             if after > self.logs[i].count { return None; }
             return self.readers.add(c.args[0], self.book.key(i), after, minimum);
         }
+        if c.verb == "confirm" {
+            return self.readers.confirm(c.args[0], c.args[1].parse::<usize>().ok()?,
+                c.args[2].parse::<usize>().ok()?, &self.book, &self.logs);
+        }
+        if c.verb == "freeze" {
+            return self.readers.freeze(c.args[0], c.args[1].parse::<usize>().ok()?,
+                &self.book, &self.logs, out);
+        }
+        if c.verb == "resume" {
+            return self.readers.resume(c.args[0], c.args[1].parse::<usize>().ok()?,
+                c.args[2].parse::<usize>().ok()?, &self.book, &self.logs, out);
+        }
+        if c.verb == "hold" || c.verb == "finish" {
+            return self.readers.pin(c.args[0], c.verb == "finish", &self.book, &self.logs, out);
+        }
+        if c.verb == "ackbytes" || c.verb == "atbyte" {
+            return self.readers.bytes(c.args[0], c.verb == "ackbytes", c.data, &self.book, &self.logs, out);
+        }
+        if c.verb == "position" { return self.readers.position(c.args[0], out); }
         if c.verb == "unfollow" { return self.readers.remove(c.args[0]); }
+        if c.verb == "filter" {
+            return self.readers.filter(c.args[0], c.args[1].parse::<u32>().ok()?,
+                std::str::from_utf8(c.data).ok()?);
+        }
+        if c.verb == "preview" {
+            return self.readers.preview(c.args[0], c.args[1].parse::<usize>().ok()?,
+                &self.book, &self.logs, out);
+        }
         if c.verb == "pull" {
             return self.readers.next(c.args[0], &self.book, &self.logs, out);
         }
@@ -166,8 +210,11 @@ impl Hub {
             out.write(format!("registered {} {}\n", c.args[0], i).as_bytes());
             return Some(());
         }
-        if c.verb == "retire" {
+        if c.verb == "retire" || c.verb == "retireif" {
             let i = self.book.slot(c.args[0])?;
+            if c.verb == "retireif" {
+                self.book.resolve(self.book.key(i), c.args[1].parse::<usize>().ok()?).ok()?;
+            }
             if self.links[i].active || self.links[i].live { return None; }
             self.deferred.retire(&self.book, i, &mut self.outputs[i], out);
             self.readers.retire(self.book.key(i));
@@ -227,13 +274,22 @@ impl Hub {
                 return Some(());
             }
         }
-        if c.verb == "mill" {
+        if c.verb == "mill" || c.verb == "buildonce" {
             // A terminal command is a request for the fixed binary join,
             // never a path, executable or caller-selected shell string.
             let key = self.book.current?;
             if self.book.session(key).slot != 0 { return None; }
             let manifest = b"build all\nall joined join 00ff left right\n";
-            return self.deferred.accept(&self.book, &self.links, packet::CONTENT, manifest, out);
+            let mut ticket = self.recovery.ticket;
+            if c.verb == "buildonce" {
+                ticket = c.args[0].parse::<usize>().ok()?;
+                if ticket <= self.recovery.ticket { return None; }
+            }
+            self.deferred.accept(&self.book, &self.links, packet::CONTENT, manifest, out)?;
+            // A stored invocation seals this reservation before any later
+            // flush. Losing a deferred packet cannot authorize resubmission.
+            self.recovery.ticket = ticket;
+            return Some(());
         }
         if c.verb == "send" && n == 0 {
             return self.deferred.accept(&self.book, &self.links, packet::CONTENT, c.data, out);

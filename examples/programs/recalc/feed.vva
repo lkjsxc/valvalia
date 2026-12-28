@@ -1,0 +1,84 @@
+//! Values belong to the month that captured them. Never resolve a saved
+//! address against the current workbook after a structural edit.
+use crate::book::Book;
+use crate::reconcile::{self, Comparison};
+use crate::csv;
+
+pub struct Month {
+    label: usize,
+    version: usize,
+    rows: Vec<Comparison>,
+}
+
+pub fn capture(book: &Book, months: &mut Vec<Month>, args: &[String]) -> Result<(), String> {
+    let label = args[1].parse::<usize>().map_err(|_| String::from("MONTH"))?;
+    if label < 100001 || label > 999912 || label % 100 == 0 || label % 100 > 12
+        || args[1] != label.to_string() {
+        return Err(String::from("MONTH"));
+    }
+    if let Some(previous) = months.last() {
+        if label <= previous.label { return Err(String::from("ORDER")); }
+    }
+    let rows = reconcile::compare(book, &args[2], &args[3])?;
+    if months.len() == 12 { months.remove(0); }
+    months.push(Month { label, version: book.version, rows });
+    Ok(())
+}
+
+fn fields(data: &mut String, row: &Comparison) {
+    data.push(',');
+    data.push_str(row.category);
+    data.push(',');
+    if let Some(n) = row.actual { data.push_str(&n.to_string()); }
+    data.push(',');
+    if let Some(n) = row.declared { data.push_str(&n.to_string()); }
+}
+
+fn change(data: &mut String, sku: &str) {
+    data.push_str("ITEM,");
+    csv::write(data, sku);
+}
+
+fn transition(data: &mut String, before: &Month, after: &Month) -> usize {
+    data.push_str(&format!("STEP,{},{},{},{}\n", before.label, before.version, after.label, after.version));
+    let mut count = 0usize;
+    let mut i = 0usize;
+    let mut j = 0usize;
+    let left = &before.rows;
+    let right = &after.rows;
+    while i < left.len() || j < right.len() {
+        if j == right.len() || (i < left.len() && left[i].sku < right[j].sku) {
+            change(data, &left[i].sku);
+            fields(data, &left[i]);
+            data.push_str(",ABSENT,,");
+            i += 1;
+        } else if i == left.len() || right[j].sku < left[i].sku {
+            change(data, &right[j].sku);
+            data.push_str(",ABSENT,,");
+            fields(data, &right[j]);
+            j += 1;
+        } else {
+            let a = &left[i];
+            let b = &right[j];
+            i += 1;
+            j += 1;
+            if a.category == b.category && a.actual == b.actual && a.declared == b.declared { continue; }
+            change(data, &a.sku);
+            fields(data, a);
+            fields(data, b);
+        }
+        data.push('\n');
+        count += 1;
+    }
+    count
+}
+
+pub fn since(months: &[Month], label: &str, out: &mut String) -> Result<(), String> {
+    let first = months.iter().position(|m| m.label.to_string() == label).ok_or(String::from("CURSOR"))?;
+    let mut count = 0usize;
+    for i in first+1..months.len() {
+        count += transition(out, &months[i-1], &months[i]);
+    }
+    out.push_str(&format!("FEED,{},{}\n", months[months.len()-1].label, count));
+    Ok(())
+}

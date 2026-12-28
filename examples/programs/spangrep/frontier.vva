@@ -1,0 +1,79 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::graph::Machine;
+use crate::journal::ImageData;
+use crate::stride::{self, Event, Runner};
+use crate::wire::number;
+
+fn restore(m: &Machine, bytes: &[u8], length: usize) -> Result<Runner, Fault> {
+    let mut runner = stride::begin(m);
+    if bytes.is_empty() {
+        return Ok(runner);
+    }
+    let mut src = crate::slices::cursor(bytes);
+    let start = number(&mut src)?;
+    let pos = number(&mut src)?;
+    let best = number(&mut src)?;
+    let count = number(&mut src)?;
+    if start > pos || pos >= length || best > pos || (best != 0 && best <= start)
+        || count == 0 || count > m.facts.states {
+        return Err(fault("frontier", pos));
+    }
+    let mut active = Vec::new();
+    for _ in 0..count {
+        let id = number(&mut src)?;
+        if id >= m.facts.states {
+            return Err(fault("state", id));
+        }
+        active.push(id);
+    }
+    if src.next_byte()?.is_some() {
+        return Err(fault("frontier", pos));
+    }
+    runner.resume(start, pos, best, active);
+    Ok(runner)
+}
+
+pub fn page(
+    held: &crate::snapshot::Snapshot, m: &Machine, image: &mut ImageData, mut left: usize,
+) -> Result<Vec<u8>, Fault> {
+    let mut answer = Vec::new();
+    let p = &mut image.position;
+    while p.file < held.files.len() {
+        let text = &held.files[p.file].bytes;
+        if p.offset == text.len() {
+            p.file += 1;
+            p.offset = 0;
+            continue;
+        }
+        let mut end = p.offset;
+        while end < text.len() && text[end] != 10 {
+            if text[end] > 127 { return Err(fault("ascii", end)); }
+            end += 1;
+        }
+        let window = crate::windows::Flat { bytes: &text[p.offset..end] };
+        let mut runner = restore(m, &image.frontier, end - p.offset)?;
+        image.frontier.clear();
+        loop {
+            let before = left;
+            let event = runner.advance(m, &window, &mut left);
+            p.work += before - left;
+            match event {
+                Event::Pause => {
+                    image.frontier = runner.freeze();
+                    return Ok(answer);
+                }
+                Event::Done => break,
+                Event::Hit(a, b) => {
+                    answer.extend_from_slice(format!("M:{}:{}:{}\n", p.file, p.offset+a, p.offset+b).as_bytes());
+                    for g in crate::history::ranges(m, &window, a, b) {
+                        answer.extend_from_slice(format!("G:{}:{}:{}\n", g.id, p.offset+g.start, p.offset+g.end).as_bytes());
+                    }
+                    if answer.len() > 1048576 { return Err(fault("reply", 1048576)); }
+                }
+            }
+        }
+        p.offset = (end+1).min(text.len());
+    }
+    Ok(answer)
+}

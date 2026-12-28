@@ -1,0 +1,34 @@
+//! A pair of independent GET plans against one immutable manifest.
+use crate::{catalog, ranges};
+use crate::generations::View;
+use ranges::Selection;
+
+fn reply(view: &View, run: &str, file: &str, value: &str) -> Vec<u8> {
+    let Some(row) = catalog::find(&view.runs, run) else { return ranges::error("404 Not Found"); };
+    let Some(object) = row.file(file) else { return ranges::error("404 Not Found"); };
+    let bytes = &object.bytes;
+    let size = bytes.len();
+    let mut fields = format!("X-Generation: {}\r\n", view.number);
+    match ranges::interval(value, size) {
+        Some(Selection::Part(start, end)) => {
+            fields.push_str(&format!("Content-Range: bytes {start}-{}/{size}\r\n", end-1usize));
+            ranges::message("206 Partial Content", &fields, &bytes[start..end], false)
+        }
+        Some(Selection::Unsatisfied) => {
+            fields.push_str(&format!("Content-Range: bytes */{size}\r\n"));
+            ranges::message("416 Range Not Satisfiable", &fields, b"", false)
+        }
+        None => ranges::error("400 Bad Request"),
+    }
+}
+
+fn fill(view: &View, parts: &[String], index: usize, slot: &mut [Vec<u8>]) {
+    slot[0usize] = reply(view, &parts[0usize], &parts[1usize], &parts[index]);
+}
+
+pub fn pair(view: &View, parts: &[String]) -> [Vec<u8>; 2] {
+    let mut replies = [Vec::<u8>::new(), Vec::<u8>::new()];
+    let (left, right) = replies.split_at_mut(1usize);
+    par { fill(view, parts, 2usize, left), fill(view, parts, 3usize, right) };
+    replies
+}

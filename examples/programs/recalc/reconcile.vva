@@ -10,7 +10,7 @@ use crate::reader::fetch;
 
 struct Group {
     sku: String,
-    rows: usize,
+    sources: Vec<usize>,
     quantities: usize,
     notes: usize,
     sum: i64,
@@ -19,6 +19,7 @@ struct Group {
 struct Declared {
     sku: String,
     total: Option<i64>,
+    first: usize,
 }
 
 fn cell_error(book: &Book, id: usize) -> String {
@@ -52,13 +53,12 @@ fn note(book: &Book, id: usize) -> Result<bool, String> {
 }
 
 impl Group {
-    fn append(&mut self, qty: Option<i64>, has_note: bool, id: usize, book: &Book) -> Result<(), String> {
-        self.rows += 1;
+    fn append(&mut self, qty: Option<i64>, has_note: bool, id: usize) -> Result<(), usize> {
+        self.sources.push(id - 1);
         if has_note { self.notes += 1; }
         if let Some(n) = qty {
             self.quantities += 1;
-            self.sum = self.sum.checked_add(n).ok_or(
-                format!("OVERFLOW,{}", address::name(&book.labels, id)))?;
+            self.sum = self.sum.checked_add(n).ok_or(id)?;
         }
         Ok(())
     }
@@ -74,23 +74,71 @@ fn rectangle(book: &Book, text: &str, width: usize) -> Result<Rect, String> {
     Ok(rect)
 }
 
-fn grouped(book: &Book, text: &str) -> Result<Vec<Group>, String> {
-    let area = rectangle(book, text, 3)?;
+struct Delivery {
+    sku: String,
+    qty: Option<i64>,
+    has_note: bool,
+    id: usize,
+}
+
+fn delivery(book: &Book, first: usize) -> Result<Delivery, String> {
+    let sku = key(book, first)?;
+    let qty = number(book, first + 1)?;
+    let has_note = note(book, first + 2)?;
+    Ok(Delivery { sku, qty, has_note, id: first + 1 })
+}
+
+#[authority()]
+fn summarize(rows: Vec<Delivery>) -> Result<Vec<Group>, usize> {
     let mut groups: Vec<Group> = Vec::new();
-    for row in 0..area.height {
-        let first = area.member(row * area.width);
-        let sku = key(book, first)?;
-        let qty = number(book, first + 1)?;
-        let has_note = note(book, first + 2)?;
+    for input in rows {
+        let sku = input.sku;
         let i = match groups.iter().position(|g| g.sku == sku) {
             Some(index) => index,
             None => {
-                groups.push(Group { sku, rows: 0, quantities: 0, notes: 0, sum: 0 });
+                groups.push(Group { sku, sources: Vec::new(), quantities: 0, notes: 0, sum: 0 });
                 groups.len() - 1
             }
         };
-        groups[i].append(qty, has_note, first + 1, book)?;
+        groups[i].append(input.qty, input.has_note, input.id)?;
     }
+    Ok(groups)
+}
+
+fn grouped(book: &Book, area: Rect, paired: bool) -> Result<Vec<Group>, String> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut invalid = None;
+    for row in 0..area.height {
+        let item = match delivery(book, area.member(row * area.width)) {
+            Ok(item) => item,
+            Err(reason) => { invalid = Some(reason); break; }
+        };
+        if !paired { left.push(item); continue; }
+        // Alternate new keys. Never regroup partial sums within a key.
+        let rank = match keys.iter().position(|key| *key == item.sku) {
+            Some(rank) => rank,
+            None => { keys.push(item.sku.clone()); keys.len() - 1 }
+        };
+        if rank % 2 == 0 { left.push(item); } else { right.push(item); }
+    }
+    let mut groups = if paired {
+        let (a, b) = par { summarize(left), summarize(right) };
+        match (a, b) {
+            (Ok(mut first), Ok(second)) => {
+                for group in second { first.push(group); }
+                Ok(first)
+            }
+            (Err(x), Err(y)) => Err(x.min(y)),
+            (Err(x), _) => Err(x),
+            (_, Err(y)) => Err(y),
+        }
+    } else {
+        summarize(left)
+    }.map_err(|id| format!("OVERFLOW,{}", address::name(&book.labels, id)))?;
+    // A checked addition in the valid prefix precedes any later bad row.
+    if let Some(reason) = invalid { return Err(reason); }
     groups.sort_by(|a, b| a.sku.cmp(&b.sku));
     Ok(groups)
 }
@@ -105,7 +153,7 @@ fn declarations(book: &Book, text: &str) -> Result<Vec<Declared>, String> {
             return Err(format!("DUP,{}", address::name(&book.labels, first)));
         }
         let total = number(book, first + 1)?;
-        result.push(Declared { sku, total });
+        result.push(Declared { sku, total, first });
     }
     result.sort_by(|a, b| a.sku.cmp(&b.sku));
     Ok(result)
@@ -116,18 +164,18 @@ fn amount(out: &mut String, n: Option<i64>) {
     if let Some(value) = n { out.push_str(&value.to_string()); }
 }
 
-pub fn totals(book: &Book, text: &str, out: &mut String) -> Result<(), String> {
-    let groups = grouped(book, text)?;
+pub fn totals(book: &Book, text: &str, paired: bool, out: &mut String) -> Result<(), String> {
+    let groups = grouped(book, rectangle(book, text, 3)?, paired)?;
     for group in &groups {
         out.push_str("SUBTOTAL,");
         csv::write(out, &group.sku);
         amount(out, group.total());
-        out.push_str(&format!(",{},{},{}\n", group.rows, group.quantities, group.notes));
+        out.push_str(&format!(",{},{},{}\n", group.sources.len(), group.quantities, group.notes));
     }
     Ok(())
 }
 
-fn mismatch(out: &mut String, reason: &str, sku: &str, actual: Option<i64>, declared: Option<i64>) {
+pub fn mismatch(out: &mut String, reason: &str, sku: &str, actual: Option<i64>, declared: Option<i64>) {
     out.push_str(reason);
     out.push(',');
     csv::write(out, sku);
@@ -136,35 +184,137 @@ fn mismatch(out: &mut String, reason: &str, sku: &str, actual: Option<i64>, decl
     out.push('\n');
 }
 
-/// Walk both sorted lists. Missing differs from an explicit blank subtotal.
-pub fn check(book: &Book, source: &str, totals: &str, out: &mut String) -> Result<(), String> {
-    let groups = grouped(book, source)?;
-    let values = declarations(book, totals)?;
-    let mut found = 0usize;
-    let mut errors = 0usize;
+/// Preserve the presence of a row separately from its nullable sum.
+pub struct Comparison {
+    pub sku: String,
+    pub category: &'static str,
+    pub actual: Option<i64>,
+    pub declared: Option<i64>,
+    pub sources: Vec<usize>,
+    pub declaration: Option<usize>,
+}
+
+pub fn compare(book: &Book, source: &str, totals: &str) -> Result<Vec<Comparison>, String> {
+    let groups = grouped(book, rectangle(book, source, 3)?, false)?;
+    Ok(merge(&groups, &declarations(book, totals)?))
+}
+
+fn merge(groups: &[Group], values: &[Declared]) -> Vec<Comparison> {
+    let mut result = Vec::new();
     let mut i = 0usize;
     let mut j = 0usize;
     while i < groups.len() || j < values.len() {
         if j == values.len() || (i < groups.len() && groups[i].sku < values[j].sku) {
-            mismatch(out, "MISSING", &groups[i].sku, groups[i].total(), None);
+            let group = &groups[i];
+            result.push(Comparison {
+                sku: group.sku.clone(), category: "MISSING", actual: group.total(), declared: None,
+                sources: group.sources.clone(), declaration: None,
+            });
             i += 1;
-            errors += 1;
         } else if i == groups.len() || values[j].sku < groups[i].sku {
-            mismatch(out, "EXTRA", &values[j].sku, None, values[j].total);
+            let value = &values[j];
+            result.push(Comparison {
+                sku: value.sku.clone(), category: "EXTRA", actual: None, declared: value.total,
+                sources: Vec::new(), declaration: Some(value.first),
+            });
             j += 1;
-            errors += 1;
         } else {
-            let actual = groups[i].total();
-            if actual == values[j].total {
-                found += 1;
-            } else {
-                mismatch(out, "MISMATCH", &groups[i].sku, actual, values[j].total);
-                errors += 1;
-            }
+            let group = &groups[i];
+            let actual = group.total();
+            let declared = values[j].total;
+            let category = if actual == declared { "EQUAL" } else { "MISMATCH" };
+            result.push(Comparison {
+                sku: group.sku.clone(), category, actual, declared,
+                sources: group.sources.clone(), declaration: Some(values[j].first),
+            });
             i += 1;
             j += 1;
         }
     }
-    out.push_str(&format!("RECONCILE,{},{}\n", found, errors));
+    result
+}
+
+/// The ledger has already checked its own row and cell bounds. Only
+/// display values here, since the two address spaces are independent.
+pub fn external(book: &Book, file: &crate::ledger::Ledger, totals: &str, out: &mut String) -> Result<(), String> {
+    let area = Rect { first: 0, width: 3, height: file.rows };
+    let groups = grouped(&file.book, area, false)?;
+    report(&merge(&groups, &declarations(book, totals)?), out);
     Ok(())
+}
+
+pub fn check(book: &Book, source: &str, totals: &str, out: &mut String) -> Result<(), String> {
+    report(&compare(book, source, totals)?, out);
+    Ok(())
+}
+
+fn report(rows: &[Comparison], out: &mut String) {
+    let mut reconciled = 0usize;
+    for row in rows {
+        if row.category != "EQUAL" {
+            mismatch(out, row.category, &row.sku, row.actual, row.declared);
+        } else {
+            reconciled += 1;
+        }
+    }
+    let errors = crate::counts::unmatched(rows.len(), reconciled);
+    out.push_str(&format!("RECONCILE,{},{}\n", reconciled, errors));
+}
+
+fn detail(book: &Book, first: usize, role: &str, out: &mut String) {
+    let id = first + 1;
+    let value: Value = fetch(book, id);
+    out.push_str(&format!("{},{},{},{},", role, address::name(&book.labels, first),
+        address::name(&book.labels, id), export::tag(value)));
+    csv::write(out, &export::displayed(book, id, value));
+    out.push('\n');
+    let Some(cell) = book.cell(id) else { return };
+    let expr = crate::expression::lookup(&book.store, cell.root);
+    if !expr.code.iter().any(|op| matches!(op, crate::expression::Op::Lookup(_, _))) { return; }
+    let mut searches = Vec::new();
+    crate::evaluate::walk(book, expr, &book.functions, &mut Vec::new(), Some(&mut searches));
+    for (key, rect) in searches {
+        out.push_str(&format!("SEARCH,{}\n", key));
+        // IFERROR can recover from an invalid index.
+        if let Err(error) = crate::index::matches_for(book, key, rect, out) {
+            out.push_str(&format!("FAILED,{}\n", error));
+        }
+    }
+}
+
+pub fn trail(book: &Book, source: &str, totals: &str, out: &mut String) -> Result<(), String> {
+    let rows = compare(book, source, totals)?;
+    for row in &rows {
+        mismatch(out, row.category, &row.sku, row.actual, row.declared);
+        for first in &row.sources { detail(book, *first, "DELIVERY", out); }
+        if let Some(first) = row.declaration { detail(book, first, "DECLARED", out); }
+    }
+    out.push_str(&format!("TRAIL,{},{}\n", book.version, rows.len()));
+    Ok(())
+}
+
+impl crate::groups::Grouped for Delivery {
+    type Key = String;
+    fn key(&self) -> String { self.sku.clone() }
+}
+
+pub fn movements(book: &Book, pages: &[String]) -> Result<String, String> {
+    let mut groups: crate::groups::Groups<Delivery> = crate::groups::Groups { rows: Vec::new() };
+    let mut count = 0usize;
+    for page in pages {
+        let rect = rectangle(book, page, 3)?;
+        count += rect.height;
+        if count > 128 { return Err(String::from("SHAPE")); }
+        for y in 0..rect.height {
+            groups.push(delivery(book, rect.member(y * 3))?);
+        }
+    }
+    let mut data = String::new();
+    for rows in &groups.rows {
+        csv::write(&mut data, &rows[0].sku);
+        for row in rows { amount(&mut data, row.qty); }
+        data.push('\n');
+    }
+    data.push_str(&format!("GROUPS,{}\n", groups.rows.len()));
+    Ok(data)
 }

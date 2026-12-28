@@ -8,7 +8,7 @@ pub struct Dataset {
     pub rows: String,
 }
 
-fn identifier(text: &str) -> bool {
+pub fn identifier(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 &&
         text.as_bytes()[0].is_ascii_alphabetic() &&
         text.as_bytes().iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
@@ -77,20 +77,28 @@ fn write(root: &mut Directory, path: &str, data: &str) -> Result<(), i64> {
     file.sync()
 }
 
-fn stage(root: &mut Directory, data: &Dataset) -> Result<(), i64> {
+fn stage(root: &mut Directory, files: &[(String, String)]) -> Result<(), i64> {
     let mut dir = root.open_directory(".audit")?;
-    write(&mut dir, "Inventory.csv", &data.rows)?;
-    write(&mut dir, "schema", &data.schema)?;
+    for file in files { write(&mut dir, &file.0, &file.1)?; }
     dir.sync()
 }
 
 pub fn publish(root: &mut Directory, book: &Book, args: &[String]) -> Result<(), String> {
     let data = encode(book, args)?;
+    let files = vec![
+        (String::from("Inventory.csv"), data.rows),
+        (String::from("schema"), data.schema),
+    ];
+    publish_files(root, &args[1], &files)
+}
+
+pub fn publish_files(root: &mut Directory, name: &str, files: &[(String, String)]) -> Result<(), String> {
     root.create_directory(".audit").map_err(|_| String::from("STAGE"))?;
-    let result = stage(root, &data).and_then(|_| root.rename_new(".audit", args[1].as_str()));
+    let result = stage(root, files).and_then(|_| root.rename_new(".audit", name));
     if let Err(reason) = result {
-        let _ = root.remove(".audit/schema");
-        let _ = root.remove(".audit/Inventory.csv");
+        for file in files {
+            let _ = root.remove(&format!(".audit/{}", file.0));
+        }
         let _ = root.remove_directory(".audit");
         return Err(format!("PUBLISH,{}", reason));
     }

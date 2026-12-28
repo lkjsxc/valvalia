@@ -1,0 +1,9 @@
+pub sealed struct Selected<'a> { pub bytes: &'a [u8] }
+impl<'a> Selected<'a> {
+    pub fn choose(bytes: &'a [u8], end: usize) -> Result<Self, usize> {
+        if end > bytes.len() { return Err(end); }
+        Ok(Self { bytes: &bytes[..end] })
+    }
+
+    pub fn read(&self) -> &'a [u8] { self.bytes }
+}

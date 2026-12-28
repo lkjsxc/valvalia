@@ -1,0 +1,108 @@
+use crate::errors::Fault;
+use crate::hunks::{self, Text};
+use crate::positions;
+use crate::protocol::hex;
+use crate::views::{self, Reader, Span};
+use crate::workspace::Document;
+
+// A flat row needs only two offsets. A fragmented row uses chunk spans.
+// Descriptors are disposable as soon as their views have been collected.
+pub trait LineSource {
+    type Run: Copy;
+    fn runs(&self, start: usize, end: usize) -> Vec<Self::Run>;
+    fn bytes(&self, run: Self::Run) -> &[u8];
+}
+
+impl LineSource for Text {
+    type Run = (usize, usize);
+    fn runs(&self, start: usize, end: usize) -> Vec<(usize, usize)> { vec![(start, end)] }
+    fn bytes(&self, run: (usize, usize)) -> &[u8] { &self.bytes[run.0..run.1] }
+}
+
+impl LineSource for Document {
+    type Run = Span;
+    fn runs(&self, start: usize, end: usize) -> Vec<Span> {
+        self.history.text().spans(start, end)
+    }
+    fn bytes(&self, run: Span) -> &[u8] { self.store.lend(run) }
+}
+
+fn side<'a>(doc: &'a Document, text: &Text, start: usize, end: usize) -> Result<Vec<&'a [u8]>, Fault> {
+    let index = doc.history.text();
+    let a = text.offsets[start];
+    let b = text.offsets[end];
+    for point in [a, b] {
+        let (line, column) = positions::locate(index, &doc.store, point)?;
+        assert_eq!(positions::offset(index, &doc.store, line, column)?, point);
+    }
+    Ok(views::project(doc, a, b))
+}
+
+fn record(result: &mut String, parts: &[&[u8]], flat: &[&[u8]]) {
+    let mut at = 0;
+    result.push('x');
+    for part in parts {
+        let end = at + part.len();
+        assert!(*part == &flat[0][at..end]);
+        hex(result, *part);
+        at = end;
+    }
+    assert_eq!(at, flat[0].len());
+}
+
+// Copy only replacement payloads into the scratch document. Report each
+// before/after slice from the original borrowed rows after the transaction.
+pub fn clip(dest: &mut Document, a: &Document, b: &Document) -> Result<String, Fault> {
+    let review = hunks::compare(hunks::current(a), hunks::current(b))?;
+    if review.changes.is_empty() { return Ok(String::from("-")); }
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for h in &review.changes {
+        left.push(side(a, &review.old, h.a, h.b)?);
+        right.push(side(b, &review.new, h.x, h.y)?);
+    }
+    let data = views::flatten(&right);
+    let end = dest.size();
+    dest.paste(0, end, data)?;
+    let mut result = String::new();
+    for i in 0..left.len() {
+        if i != 0 { result.push('|'); }
+        let h = review.changes[i];
+        record(&mut result, &left[i], &[review.old.slice(h.a, h.b)]);
+        result.push(' ');
+        record(&mut result, &right[i], &[review.new.slice(h.x, h.y)]);
+    }
+    Ok(result)
+}
+
+// Keep the borrow on the frozen run descriptors while the reviewer pauses.
+struct Cursor<'a> {
+    pending: core::slice::Iter<'a, Span>,
+    seen: usize,
+    bytes: usize,
+    units: usize,
+}
+
+fn remaining<'a>(runs: &'a [Span]) -> core::slice::Iter<'a, Span> { runs.iter() }
+
+impl<'a> Cursor<'a> {
+    fn advance(&mut self, doc: &Document, limit: usize) {
+        while self.seen < limit {
+            let Some(run) = self.pending.next() else { break; };
+            let data = doc.bytes(*run);
+            self.bytes += data.len();
+            for b in data { self.units += crate::utf8::units(*b); }
+            self.seen += 1;
+        }
+    }
+}
+
+pub fn inspect(doc: &Document, pause: usize) -> Result<String, Fault> {
+    let runs = doc.runs(0, doc.size());
+    if pause > runs.len() { return Err(Fault { reason: "run", at: pause }); }
+    let mut state = Cursor { pending: remaining(&runs), seen: 0, bytes: 0, units: 0 };
+    state.advance(doc, pause);
+    let first = format!("{} {}", state.bytes, state.units);
+    state.advance(doc, runs.len());
+    Ok(format!("{first} {} {}", state.bytes, state.units))
+}

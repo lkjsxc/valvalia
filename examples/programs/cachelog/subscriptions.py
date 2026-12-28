@@ -35,7 +35,7 @@ def subscriptions(suite):
             recent.expect(bulk(frame(18, 1, b"key", b"\x00\xff")))
             same(recent.reader.read(1), b"")
         writer.get(b"n", b"17")
-    suite.passed("live 16-frame subscription, no duplicate on retry, gap and bounded resume")
+    suite.passed("12.live", "live 16-frame subscription, no duplicate on retry, gap and bounded resume")
 
     # Force the gap during a live wait, independent of packet boundaries.
     # IMPORT publishes checkpoint one without ever adding a tail frame.
@@ -53,4 +53,4 @@ def subscriptions(suite):
             writer.ask(b":8\r\n", b"INCR", b"k")
             resumed.expect(bulk(frame(2, 3, b"k")))
             same(resumed.reader.read(1), b"")
-    suite.passed("live gap across checkpoint import, resume at first available ID")
+    suite.passed("12.gap", "live gap across checkpoint import, resume at first available ID")

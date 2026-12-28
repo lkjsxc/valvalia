@@ -1,0 +1,121 @@
+// At most one hit can win at a given start. A later start can still
+// matter if the earlier hit loses to an overlapping winner.
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::rules::Plan;
+use crate::stride::{self, Event, Runner};
+use crate::winners::{self, Range};
+use crate::wire::{self, number};
+
+fn slots(n: usize) -> Vec<Range> {
+    vec![Range { id: 0, start: 0, end: 0 }; n+1]
+}
+
+fn advance(
+    plan: &Plan, text: &[u8], i: usize, runner: &mut Runner,
+    left: &mut usize, pending: &mut [Range],
+) -> bool {
+    let view = crate::windows::Flat { bytes: text };
+    loop {
+        match runner.next_match(&plan.rules[i].machine, &view, left, true) {
+            Event::Hit(start, end) => {
+                let hit = Range { id: i+1, start, end };
+                if pending[start].id == 0 || winners::precedes(hit, pending[start]) {
+                    pending[start] = hit;
+                }
+            }
+            Event::Pause => return false,
+            Event::Done => return true,
+        }
+    }
+}
+
+pub fn save(plan: &Plan, text: &[u8], token: &[u8], cut: usize) -> Result<Vec<u8>, Fault> {
+    if cut > 1000000 { return Err(fault("cut", cut)); }
+    let mut state = b"SG7\n".to_vec();
+    wire::append(&mut state, token);
+    let mut pending = slots(text.len());
+    let mut budget = 1000000;
+    for i in 0..plan.rules.len() {
+        let mut runner = stride::begin(&plan.rules[i].machine);
+        let allowance = cut.min(budget);
+        let mut left = allowance;
+        if advance(plan, text, i, &mut runner, &mut left, &mut pending) {
+            state.extend_from_slice(b"0\n");
+        } else {
+            wire::append(&mut state, &runner.freeze_union());
+        }
+        budget -= allowance-left;
+    }
+    state.extend_from_slice(format!("{}\n", budget).as_bytes());
+    for hit in pending {
+        if hit.id != 0 {
+            state.extend_from_slice(format!("{}\n{}\n{}\n", hit.id, hit.start, hit.end).as_bytes());
+        }
+    }
+    state.extend_from_slice(b"0\n");
+    if state.len() > 1048576 { return Err(fault("checkpoint", state.len())); }
+    let mut reply = b"K:".to_vec();
+    wire::append(&mut reply, &state);
+    Ok(reply)
+}
+
+fn thaw(m: &crate::graph::Machine, bytes: &[u8], length: usize) -> Result<Runner, Fault> {
+    let mut src = crate::slices::cursor(bytes);
+    let start = number(&mut src)?;
+    let pos = number(&mut src)?;
+    let code = number(&mut src)?;
+    let count = number(&mut src)?;
+    if start > pos || pos >= length || code > pos+1 || (code != 0 && code <= start)
+        || count == 0 || count > m.facts.states {
+        return Err(fault("frontier", pos));
+    }
+    let mut active = Vec::new();
+    for _ in 0..count {
+        let id = number(&mut src)?;
+        if id >= m.facts.states { return Err(fault("state", id)); }
+        active.push(id);
+    }
+    if src.next_byte()?.is_some() { return Err(fault("frontier", pos)); }
+    let mut runner = stride::begin(m);
+    runner.resume_union(start, pos, code, active);
+    Ok(runner)
+}
+
+pub fn restore(plan: &Plan, text: &[u8], token: &[u8], saved: &[u8]) -> Result<Vec<Range>, Fault> {
+    let mut prefix = b"SG7\n".to_vec();
+    wire::append(&mut prefix, token);
+    let n = prefix.len().min(saved.len());
+    if let Err(e) = crate::binding::compare(&prefix, &saved[..n]) {
+        return Err(fault("stale", e.offset));
+    }
+    let mut src = crate::slices::cursor(&saved[n..]);
+    let mut states = Vec::new();
+    for _ in &plan.rules { states.push(wire::blob(&mut src, 16384)?); }
+    let mut left = number(&mut src)?;
+    if left > 1000000 { return Err(fault("work", left)); }
+    let mut pending = slots(text.len());
+    loop {
+        let id = number(&mut src)?;
+        if id == 0 { break; }
+        let start = number(&mut src)?;
+        let end = number(&mut src)?;
+        if id > states.len() || start > end || end > text.len() || pending[start].id != 0 {
+            return Err(fault("pending", start));
+        }
+        pending[start] = Range { id, start, end };
+    }
+    if src.next_byte()?.is_some() { return Err(fault("trailing", saved.len())); }
+    for i in 0..states.len() {
+        if states[i].is_empty() { continue; }
+        let mut runner = thaw(&plan.rules[i].machine, &states[i], text.len())?;
+        if !advance(plan, text, i, &mut runner, &mut left, &mut pending) {
+            return Err(fault("work", i+1));
+        }
+    }
+    let mut ordered = Vec::new();
+    for row in pending {
+        if row.id != 0 { ordered.push(row); }
+    }
+    Ok(ordered)
+}

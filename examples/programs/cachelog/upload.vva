@@ -1,5 +1,6 @@
 //! Publish the manifest only after every output has been acknowledged.
 mod artifact;
+mod publication;
 mod binary;
 mod failure;
 mod source;
@@ -12,10 +13,17 @@ fn upload(
     args: &[Vec<u8>], root: &mut ReadDirectory, peer: &mut Connector,
     clock: &mut Clock, ready: &mut Readiness, threads: Threads,
 ) -> Result<Vec<u8>, Failure> {
-    if args.len() != 1 { return Err(invalid("arguments", 0)); }
+    if args.len() != 1 && args.len() != 2 { return Err(invalid("arguments", 0)); }
     let namespace = artifact::namespace(&args[0])?;
     let generation = artifact::load(root)?;
     let manifest = threads.run(|| artifact::manifest(&generation));
+    if args.len() == 2 {
+        let plan = publication::prepare(&namespace, &generation, &manifest, &args[1])?;
+        let mut link = upload_link::connect(peer, clock)?;
+        link.send(&plan.request, ready, clock)?;
+        link.expect(&plan.expected, ready, clock)?;
+        return Ok(manifest);
+    }
     let mut link = upload_link::connect(peer, clock)?;
     for file in &generation.outputs {
         let key = (namespace.key)(&file.name);

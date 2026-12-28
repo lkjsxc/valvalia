@@ -65,3 +65,13 @@ pub fn main(mut output: Stdout) {
         }
     }
 }
+
+pub fn smoke(mut output: Stdout) {
+    let mut table = routes::empty::<usize>();
+    for index in 0usize..4usize {
+        register(&mut table, index);
+    }
+    for path in ["runs/r7", "runs/r8/artifacts/café", "runs//artifacts/name"] {
+        probe(&table, path, &mut output);
+    }
+}

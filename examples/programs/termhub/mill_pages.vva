@@ -1,0 +1,41 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+mod window;
+
+struct Events { lines: Vec<String> }
+impl window::Source for Events {
+    type Record = String;
+    fn get(&self, index: usize) -> Option<String> {
+        self.lines.get(index).cloned()
+    }
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
+    let mut engine = local::Direct;
+    let text = "build *\na a copy - input\nb b copy - @a\nc c copy - @b\n";
+    let trace = build::execute(&mut src, &mut work, text, &mut engine).ok().unwrap();
+    let source = Events { lines: trace.lines().map(|s| s.to_string()).collect() };
+    for width in [1usize, 3] {
+        let mut next = 0;
+        loop {
+            let page = window::page(&source, next, width);
+            out.write(format!("{} {} {}\n", width, next, page.rows.len()).as_bytes());
+            if page.rows.is_empty() { break; }
+            next = page.next;
+            for line in page.rows { out.write(format!("{}\n", line).as_bytes()); }
+        }
+    }
+}

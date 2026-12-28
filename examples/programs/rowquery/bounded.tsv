@@ -1,0 +1,1 @@
+demo	scan	select project,seconds,count(*) over w as n,sum(seconds) over w as elapsed from runs window w as (partition by project order by seconds,status rows between 1 preceding and current row) order by project,seconds

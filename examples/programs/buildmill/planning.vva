@@ -1,0 +1,24 @@
+use crate::error::{Fault, Syntax};
+use crate::source::ReadFailure;
+
+pub enum Failure {
+    Input { path: String, reason: &'static str, offset: usize },
+    Build(Fault),
+}
+
+impl From<(String, Syntax)> for Failure {
+    fn from(problem: (String, Syntax)) -> Failure {
+        let (path, e) = problem;
+        Failure::Input { path, reason: e.field, offset: e.line }
+    }
+}
+
+impl From<ReadFailure> for Failure {
+    fn from(e: ReadFailure) -> Failure {
+        Failure::Input { path: e.path, reason: e.reason, offset: e.offset }
+    }
+}
+
+impl From<Fault> for Failure {
+    fn from(e: Fault) -> Failure { Failure::Build(e) }
+}

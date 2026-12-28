@@ -1,0 +1,47 @@
+// Staged after the search modules and helpers in place of the stdin entry.
+struct RecordResult {
+    base: usize,
+    end: usize,
+    hits: Vec<Range>,
+}
+
+#[authority()]
+fn fill_records(text: &[u8], rules: &[rules::Rule], rows: &mut [RecordResult]) {
+    let mut left = 1000000;
+    for row in rows {
+        let all = scan_bytes(rules, &text[row.base..row.end], &mut left).unwrap();
+        row.hits = selection::select(all).winners;
+    }
+}
+
+fn scan_records(text: &[u8], rules: &[rules::Rule], rows: &mut [RecordResult], mid: usize) {
+    let (a, b) = rows.split_at_mut(mid);
+    let _pair = par {
+        fill_records(text, rules, a),
+        fill_records(text, rules, b)
+    };
+}
+
+pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut src = stream::open(input);
+    let plan = rules::read(&mut src, true).unwrap();
+    let rules = &plan.rules;
+    let mid = number(&mut src).unwrap();
+    let text = wire::blob(&mut src, 65536).unwrap();
+    let mut rows = Vec::new();
+    let mut base = 0;
+    for i in 0..text.len() {
+        if text[i] == 10 {
+            rows.push(RecordResult { base, end: i, hits: Vec::new() });
+            base = i+1;
+        }
+    }
+    assert!(base == text.len() && mid <= rows.len());
+    threads.run(|| scan_records(&text, rules, &mut rows, mid));
+    // Disjoint consecutive records already give the absolute merge order.
+    for row in rows {
+        for hit in row.hits {
+            out.write(format!("{}:{}:{}\n", hit.id, row.base+hit.start, row.base+hit.end).as_bytes());
+        }
+    }
+}

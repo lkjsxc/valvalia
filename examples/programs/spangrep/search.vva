@@ -1,0 +1,160 @@
+// Search one held ASCII record. Store winning identities with their spans.
+// The output cursor is an ordinal in forward or reverse order.
+mod analysis;
+mod cache;
+mod classes;
+mod collector;
+mod cursor;
+mod diagnostics;
+mod expand;
+mod grammar;
+mod graph;
+mod history;
+mod groups;
+mod lines;
+mod linker;
+mod named;
+mod paths;
+mod rank;
+mod proposal;
+mod pending;
+mod picks;
+mod script;
+mod binding;
+mod slices;
+mod scan;
+mod rules;
+mod selection;
+mod snapshot;
+mod states;
+mod stream;
+mod stride;
+mod syntax;
+mod windows;
+mod winners;
+mod wire;
+
+use diagnostics::{Fault, fault};
+use lines::Line;
+use rules::Plan;
+use stream::Stream;
+use stride::Event;
+use winners::Range;
+use wire::number;
+
+fn record(src: &mut Stream) -> Result<Line, Fault> {
+    let text = wire::blob(src, 16384)?;
+    for i in 0..text.len() {
+        if text[i] > 127 || text[i] == 10 { return Err(fault("record", i)); }
+    }
+    Ok(Line { text, number: 1, base: 0, terminated: false })
+}
+
+fn candidates(plan: &Plan, line: &Line) -> Result<Vec<Range>, Fault> {
+    let mut left = 1000000;
+    scan_bytes(&plan.rules, &line.text, &mut left)
+}
+
+fn scan_bytes(rules: &[rules::Rule], text: &[u8], left: &mut usize) -> Result<Vec<Range>, Fault> {
+    let mut lists = Vec::new();
+    let data = windows::Flat { bytes: text };
+    for i in 0..rules.len() {
+        let machine = &rules[i].machine;
+        let mut runner = stride::begin(machine);
+        let mut spans = Vec::new();
+        loop {
+            match runner.next_match(machine, &data, left, true) {
+                Event::Hit(start, end) => spans.push(Range { id: i+1, start, end }),
+                Event::Done => break,
+                Event::Pause => return Err(fault("work", i+1)),
+            }
+        }
+        lists.push(winners::Memory { spans });
+    }
+    Ok(winners::ordered(&lists, true))
+}
+
+impl selection::Bounds for Range {
+    fn begin(&self) -> usize { self.start }
+    fn end(&self) -> usize { self.end }
+}
+
+impl selection::Candidate for Range {
+    type Span = Range;
+    fn span(&self) -> &Range { self }
+}
+
+fn show(out: &mut Stdout, tag: &str, hits: &[Range]) {
+    for h in hits {
+        out.write(format!("{}:{}:{}:{}\n", tag, h.id, h.start, h.end).as_bytes());
+    }
+}
+
+fn render(plan: &Plan, line: &Line, hit: Range) -> Vec<u8> {
+    describe(plan, line, hit).0
+}
+
+fn describe(plan: &Plan, line: &Line, hit: Range) -> (Vec<u8>, Vec<u8>) {
+    let mut row = format!("M:{}:{}:{}\n", hit.id, hit.start, hit.end).as_bytes().to_vec();
+    let data = windows::Flat { bytes: &line.text };
+    let mut groups = history::ranges(&plan.rules[hit.id-1].machine, &data, hit.start, hit.end);
+    for g in &groups {
+        row.extend_from_slice(format!("G:{}:{}:{}:", g.id, g.start, g.end).as_bytes());
+        wire::append(&mut row, &line.text[g.start..g.end]);
+    }
+    groups.push(Range { id: 0, start: hit.start, end: hit.end });
+    let replacement = (plan.formats[hit.id-1].apply)(line, &groups);
+    row.extend_from_slice(b"R:");
+    wire::append(&mut row, &replacement);
+    (row, replacement)
+}
+
+fn run(src: &mut Stream, out: &mut Stdout, threads: &Threads) -> Result<(), Fault> {
+    let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"offer" || &mode[..] == b"verify" || &mode[..] == b"release"
+        || &mode[..] == b"multi" || &mode[..] == b"picked" || &mode[..] == b"pagepick"
+        || &mode[..] == b"repage" || &mode[..] == b"cut" || &mode[..] == b"resume"
+        || &mode[..] == b"pause" || &mode[..] == b"retry" {
+        proposal::request(src, out, &mode);
+        return Ok(());
+    }
+    let plan = rules::read(src, true)?;
+    if &mode[..] == b"groups" { return groups::run(src, out, &plan, threads); }
+    let line = record(src)?;
+    let all = candidates(&plan, &line)?;
+    if &mode[..] == b"rank" { return rank::run(&all, src, out); }
+    let selection = selection::select(all);
+    if &mode[..] == b"select" {
+        show(out, "W", &selection.winners);
+        show(out, "S", &selection.skipped);
+        return Ok(());
+    }
+    let hits = selection.winners;
+    if &mode[..] == b"scan" { return scan::run(&hits, src, out); }
+    if &mode[..] != b"pages" { return Err(fault("mode", 0)); }
+    pages(&plan, &line, &hits, src, out)
+}
+
+fn pages(plan: &Plan, line: &Line, hits: &[Range], src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
+    let requests = number(src)?;
+    if requests > 1024 { return Err(fault("requests", requests)); }
+    for _ in 0..requests {
+        let page = picks::page(src, hits.len())?;
+        let skip = page.skip;
+        let stop = page.stop;
+        for i in skip..stop {
+            let index = page.direction.reflect(i);
+            let hit = hits[index];
+            out.write(&render(plan, line, hit));
+        }
+        out.write(format!("P:{}:{}\n", stop, hits.len()).as_bytes());
+    }
+    Ok(())
+}
+
+pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut src = stream::open(input);
+    if let Err(e) = run(&mut src, &mut out, &threads) {
+        diagnostics::write(&mut out, e);
+    }
+}

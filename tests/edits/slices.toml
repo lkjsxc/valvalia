@@ -1,0 +1,139 @@
+[[task]]
+name = "runs"
+request = "Add runs(a: &[i64]) -> i64 counting maximal runs of equal adjacent numbers. An empty slice has no runs."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "runs(&[4, 4, 1, 4, 4, 2]) + runs(&[]) + runs(&[7])"
+want = 5
+reference = "fn runs(a: &[i64]) -> i64 { let mut r = 0; let mut i = 0usize; while i < a.len() { if i == 0 || a[i] != a[i - 1] { r += 1; } i += 1; } r }"
+fault = ["a[i] !=", "a[i] ==", "R0005"]
+
+[[task]]
+name = "first"
+request = "Add below(a: &[i64], limit: i64) -> i64 returning the first index strictly below the limit by value, or -1 if none."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "below(&[3, 2, 1, 0], 2) * 10 + below(&[4, 3], 3)"
+want = 19
+reference = "fn below(a: &[i64], limit: i64) -> i64 { let mut i = 0usize; while i < a.len() { if a[i] < limit { return i as i64; } i += 1; } -1 }"
+fault = ["< limit", "<= limit", "R0005"]
+
+[[task]]
+name = "reverse"
+request = "Add reverse(a: &mut [i64]) to reverse a slice in place, including empty and odd-sized slices."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "let mut a = [2, 5, 7]; reverse(&mut a); reverse(&mut []); a[0] * 100 + a[1] * 10 + a[2]"
+want = 752
+reference = "fn reverse(a: &mut [i64]) { let mut i = 0usize; while i < a.len() / 2 { let j = a.len() - 1 - i; let x = a[i]; a[i] = a[j]; a[j] = x; i += 1; } }"
+fault = ["a[j] = x", "a[j] = a[i]", "R0005"]
+
+[[task]]
+name = "dot"
+request = "Add dot(a: &[i64], b: &[i64]) -> i64 summing pairwise products up to the shorter length."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "dot(&[1, 2], &[3, -1, 5]) + dot(&[4, 5], &[3]) + dot(&[], &[])"
+want = 13
+reference = "fn dot(a: &[i64], b: &[i64]) -> i64 { let mut i = 0usize; let mut s = 0; while i < a.len() && i < b.len() { s += a[i] * b[i]; i += 1; } s }"
+fault = ["a[i] * b[i]", "a[i] + b[i]", "R0005"]
+
+[[task]]
+name = "prefix"
+request = "Add scan(a: &mut [i64]) replacing each element by the inclusive prefix sum."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "let mut a = [4, -2, 7]; scan(&mut a); a[0] * 100 + a[1] * 10 + a[2]"
+want = 429
+reference = "fn scan(a: &mut [i64]) { let mut i = 1usize; while i < a.len() { let p = a[i - 1]; a[i] += p; i += 1; } }"
+fault = ["a[i - 1]", "a[0]", "R0005"]
+
+[[task]]
+name = "peak"
+request = "Add peak(a: &[i64]) -> i64 counting strict interior local maxima. Exclude endpoints and plateaus."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "peak(&[2, 5, 2, 9, 9, 1, 2, 1]) + peak(&[])"
+want = 2
+reference = "fn peak(a: &[i64]) -> i64 { let mut i = 1usize; let mut n = 0; while i + 1 < a.len() { if a[i] > a[i - 1] && a[i] > a[i + 1] { n += 1; } i += 1; } n }"
+fault = ["> a[i + 1]", ">= a[i + 1]", "R0005"]
+
+[[task]]
+name = "rotate"
+request = "Add left(a: &mut [i64]) rotating left by one place. Do nothing for empty slices."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "let mut a = [1, 3, 2]; left(&mut a); left(&mut []); 100 * a[0] + 10 * a[1] + a[2]"
+want = 321
+reference = "fn left(a: &mut [i64]) { if a.len() == 0 { return; } let x = a[0]; let mut i = 1usize; while i < a.len() { a[i - 1] = a[i]; i += 1; } a[i - 1] = x; }"
+fault = ["= x;", "= a[0];", "R0005"]
+
+[[task]]
+name = "sorted"
+request = "Add sorted(a: &[i64]) -> bool testing nondecreasing order, with empty slices accepted."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "if sorted(&[]) && sorted(&[-1, -1, 2]) && !sorted(&[1, 4, 3]) { 1 } else { 0 }"
+want = 1
+reference = "fn sorted(a: &[i64]) -> bool { let mut i = 1usize; while i < a.len() { if a[i - 1] > a[i] { return false; } i += 1; } true }"
+fault = ["> a[i]", ">= a[i]", "R0005"]
+
+[[task]]
+name = "delta"
+request = "Add diff(a: &mut [i64]) replacing each element after the first with its difference from its original predecessor."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "let mut a = [4, 9, 12]; diff(&mut a); a[0] * 100 + a[1] * 10 + a[2]"
+want = 453
+reference = "fn diff(a: &mut [i64]) { let mut i = a.len(); while i > 1 { i -= 1; let prev = a[i - 1]; a[i] -= prev; } }"
+fault = ["a[i - 1]", "a[0]", "R0005"]
+
+[[task]]
+name = "window"
+request = "Add best(a: &[i64]) -> i64 computing the greatest sum of two adjacent elements. Return zero only as a fallback when there is no pair."
+base = '''
+fn length(a: &[i64]) -> i64 { a.len() as i64 }
+@
+'''
+old = "length(&[]) + length(&[3, 4])"
+was = 2
+probe = "best(&[-4, -2, -1]) + best(&[1, 6, 0]) + best(&[5])"
+want = 4
+reference = "fn best(a: &[i64]) -> i64 { if a.len() < 2 { return 0; } let mut m = a[0] + a[1]; let mut i = 2usize; while i < a.len() { let s = a[i - 1] + a[i]; if s > m { m = s; } i += 1; } m }"
+fault = ["let mut m = a[0] + a[1]", "let mut m = 0i64", "R0005"]

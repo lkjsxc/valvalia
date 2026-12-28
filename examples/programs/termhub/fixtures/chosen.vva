@@ -1,0 +1,21 @@
+mod piece;
+use piece::Piece;
+
+struct Selector<F> { pick: F }
+
+fn selected(data: &[u8], first: usize) -> Option<usize> {
+    let v = match Piece::select(data, first) { Ok(v) => v, Err(_) => return None };
+    Some(v.read().len())
+}
+
+pub fn main(mut out: Stdout) {
+    let data = b"aa\0bcd";
+    let selector = Selector { pick: |i: usize| piece::pick(data, i) };
+    let v = (selector.pick)(2).unwrap();
+    out.write(v);
+    assert!((selector.pick)(6).unwrap().is_empty());
+    assert!((selector.pick)(7).is_err());
+    assert_eq!(selected(data, 2), Some(4usize));
+    assert_eq!(selected(data, 6), Some(0usize));
+    assert!(selected(data, 7).is_none());
+}

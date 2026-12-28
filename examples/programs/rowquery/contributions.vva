@@ -1,0 +1,29 @@
+//! Feed numeric Recalc DUMP records in sheet order.
+mod address;
+mod csv;
+mod frame;
+use frame::{Frame, Ordered};
+
+struct Contribution { sheet: usize, value: i64 }
+
+impl Ordered for Contribution {
+    type Key = usize;
+    fn key(&self) -> usize { self.sheet }
+    fn belongs(&self, key: usize) -> bool { self.sheet == key }
+}
+
+pub fn main(mut out: Stdout) {
+    let labels = vec![String::from("STOCK"), String::from("PLAN")];
+    let mut tail: Frame<Contribution> = Frame { items: Vec::new() };
+    for line in include_str!("contributions.csv").lines() {
+        let Ok(fields) = csv::fields(line) else { return; };
+        let name = csv::decode(fields[0]);
+        let Some(cell) = address::reference(&labels, &name, 0) else { return; };
+        if fields[1] != "N" { return; }
+        let value = fields[2].parse::<i64>().unwrap();
+        tail.push(Contribution { sheet: address::sheet(cell.id), value }, 1);
+        let mut sum = 0i64;
+        for entry in &tail.items { sum = sum.checked_add(entry.value).unwrap(); }
+        out.write(format!("{}\n", sum).as_bytes());
+    }
+}

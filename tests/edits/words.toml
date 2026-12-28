@@ -1,0 +1,114 @@
+[[task]]
+name = "cache"
+request = "Annotate clear so that words of length through two over read and load must not notice it. List read first."
+base = '''
+use std::cell::Cell;
+struct State { live: Cell<bool>, source: bool, cache: Cell<bool> }
+fn read(s: &State) -> bool { s.live.get() }
+fn load(s: &State) { s.live.set(s.source); }
+@
+'''
+starter = "fn clear(s: &State) { s.cache.set(false); }"
+old = "let s = State { live: Cell::new(true), source: false, cache: Cell::new(true) }; if read(&s) { 1 } else { 0 }"
+was = 1
+probe = "let s = State { live: Cell::new(true), source: false, cache: Cell::new(true) }; clear(&s); load(&s); if !read(&s) && !s.cache.get() { 7 } else { 0 }"
+want = 7
+reference = '''
+#[unnoticed_by(words(2) of read, load)]
+fn clear(s: &State) { s.cache.set(false); }
+'''
+fault = ["s.live.set(s.source)", "s.live.set(s.cache.get())", "length 2: NOTICED by this client"]
+form = ["#[unnoticed_by(words(2)ofread,load)]"]
+library = true
+
+[[task]]
+name = "toggle"
+request = "Check hide against clients of up to three calls using open followed by toggle in the words list. Keep both operations unchanged."
+base = '''
+use std::cell::Cell;
+struct State { on: Cell<bool>, debug: Cell<bool> }
+fn open(s: &State) -> bool { s.on.get() }
+fn toggle(s: &State) { s.on.set(!s.on.get()); }
+@
+'''
+starter = "fn hide(s: &State) { s.debug.set(false); }"
+old = "let s = State { on: Cell::new(false), debug: Cell::new(true) }; toggle(&s); if open(&s) { 9 } else { 3 }"
+was = 9
+probe = "let s = State { on: Cell::new(true), debug: Cell::new(true) }; hide(&s); toggle(&s); toggle(&s); if open(&s) && !s.debug.get() { 4 } else { 2 }"
+want = 4
+reference = '''
+#[unnoticed_by(words(3) of open, toggle)]
+fn hide(s: &State) { s.debug.set(false); }
+'''
+fault = ["s.on.set(!s.on.get())", "s.on.set(!s.debug.get())", "length 2: NOTICED by this client"]
+form = ["#[unnoticed_by(words(3)ofopen,toggle)]"]
+library = true
+
+[[task]]
+name = "guard"
+request = "Check discard with words of up to two calls over value and write in that order. Restrict the move with when to states where s.ready is true."
+base = '''
+use std::cell::Cell;
+struct State { ready: bool, bit: Cell<bool>, old: Cell<bool> }
+fn value(s: &State) -> bool { s.bit.get() }
+fn write(s: &State, b: bool) { s.bit.set(b); }
+@
+'''
+starter = "fn discard(s: &State) { s.old.set(false); if !s.ready { s.bit.set(false); } }"
+old = "let s = State { ready: false, bit: Cell::new(true), old: Cell::new(true) }; discard(&s); if value(&s) { 1 } else { 0 }"
+was = 0
+probe = "let s = State { ready: true, bit: Cell::new(false), old: Cell::new(true) }; discard(&s); write(&s, true); if value(&s) && !s.old.get() { 8 } else { 0 }"
+want = 8
+reference = '''
+#[unnoticed_by(words(2) of value, write when s.ready)]
+fn discard(s: &State) { s.old.set(false); if !s.ready { s.bit.set(false); } }
+'''
+fault = ["s.bit.set(b)", "s.bit.set(b && s.old.get())", "length 2: NOTICED by this client"]
+form = ["#[unnoticed_by(words(2)ofvalue,writewhens.ready)]"]
+library = true
+
+[[task]]
+name = "mirror"
+request = "Give sync a words check up to length two over size then reset. A client must not observe the repair of the mirror."
+base = '''
+use std::cell::Cell;
+struct State { n: Cell<usize>, mirror: Cell<usize> }
+fn size(s: &State) -> usize { s.n.get() }
+fn reset(s: &State) { s.n.set(0); }
+@
+'''
+starter = "fn sync(s: &State) { s.mirror.set(s.n.get()); }"
+old = "let s = State { n: Cell::new(3), mirror: Cell::new(0) }; size(&s) as i64"
+was = 3
+probe = "let s = State { n: Cell::new(2), mirror: Cell::new(0) }; sync(&s); reset(&s); (size(&s) + s.mirror.get()) as i64"
+want = 2
+reference = '''
+#[unnoticed_by(words(2) of size, reset)]
+fn sync(s: &State) { s.mirror.set(s.n.get()); }
+'''
+fault = ["s.n.set(0)", "s.n.set(s.mirror.get())", "length 2: NOTICED by this client"]
+form = ["#[unnoticed_by(words(2)ofsize,reset)]"]
+library = true
+
+[[task]]
+name = "latch"
+request = "Check release with words of length through three using seen then tick in the list. Keep the live and pending bits as they are."
+base = '''
+use std::cell::Cell;
+struct State { live: Cell<bool>, pending: Cell<bool>, spare: Cell<bool> }
+fn seen(s: &State) -> bool { s.live.get() }
+fn tick(s: &State) { s.live.set(s.pending.get()); s.pending.set(false); }
+@
+'''
+starter = "fn release(s: &State) { s.spare.set(false); }"
+old = "let s = State { live: Cell::new(false), pending: Cell::new(true), spare: Cell::new(true) }; tick(&s); if seen(&s) { 6 } else { 0 }"
+was = 6
+probe = "let s = State { live: Cell::new(false), pending: Cell::new(true), spare: Cell::new(true) }; release(&s); tick(&s); tick(&s); if !seen(&s) && !s.spare.get() { 1 } else { 0 }"
+want = 1
+reference = '''
+#[unnoticed_by(words(3) of seen, tick)]
+fn release(s: &State) { s.spare.set(false); }
+'''
+fault = ["s.pending.set(false)", "s.pending.set(s.spare.get())", "length 3: NOTICED by this client"]
+form = ["#[unnoticed_by(words(3)ofseen,tick)]"]
+library = true

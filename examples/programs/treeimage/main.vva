@@ -1,3 +1,15 @@
+mod transfer;
+mod audit;
+mod retain;
+mod delta;
+mod compare;
+mod mend;
+mod scrub;
+mod change;
+mod revision;
+mod compact;
+mod update;
+mod archive;
 mod batch;
 mod claims;
 mod survey;
@@ -27,7 +39,7 @@ use crate::error::{Error, error, io};
 use crate::layout::{HEADER, MAX_METADATA, IMAGE};
 use crate::inodes::LIMIT;
 
-fn commands(input: &mut Stdin) -> Result<String, Error> {
+fn commands(input: &mut Stdin) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 4096];
     loop {
@@ -35,15 +47,15 @@ fn commands(input: &mut Stdin) -> Result<String, Error> {
         if n == 0 {
             break;
         }
-        if bytes.len() + n > 131072 {
+        let limit = if bytes.starts_with(b"offline\n") {
+            8 + HEADER + MAX_METADATA + LIMIT
+        } else { 131072 };
+        if bytes.len() + n > limit {
             return Err(error("input-size", bytes.len()));
         }
         bytes.extend_from_slice(&buffer[..n]);
     }
-    match String::from_utf8(bytes) {
-        Ok(s) => Ok(s),
-        Err(_) => Err(error("input-utf8", 0)),
-    }
+    Ok(bytes)
 }
 
 fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
@@ -51,14 +63,63 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words.is_empty() {
         return Err(error("syntax", 0));
     }
-    if words[0] == "pack" && words.len() == 1 {
+    if words[0] == "mend" && words.len() == 3 {
+        return update::mend(source, dest, export::number(words[1])?, export::number(words[2])?);
+    }
+    if words[0] == "scrub" && words.len() == 2 {
+        return scrub::run(dest, words[1]);
+    }
+    if words[0] == "history" && words.len() == 2 {
+        let count = export::number(words[1])?;
         let mut catalog = inodes::empty();
+        catalog.widen();
+        let mut store = blocks::open(&[]);
+        revision::history(source, &mut catalog, &mut store, count)?;
+        publish::save(dest, &catalog, &store)?;
+        return Ok(format!("ok {count}\n").into_bytes());
+    }
+    if words[0] == "shrink" && words.len() >= 3 {
+        return transfer::shrink(dest, &words[1..]);
+    }
+    if words[0] == "fetch" && words.len() == 2 {
+        return transfer::fetch(source, dest, words[1]);
+    }
+    if words[0] == "recover" && words.len() == 1 {
+        return update::recover(dest);
+    }
+    if words[0] == "guarded" {
+        return update::guarded(source, dest, text);
+    }
+    if words[0] == "update" {
+        return update::run(dest, text);
+    }
+    if words[0] == "untar" && words.len() == 1 {
+        let mut file = io(source.open("tree.tar"), "open-tar")?;
+        let bytes = import::read_file(&mut file, archive::MAX)?;
+        let mut catalog = inodes::empty();
+        catalog.widen();
+        let mut store = blocks::open(&[]);
+        archive::unpack(&bytes, &mut catalog, &mut store)?;
+        publish::save(dest, &catalog, &store)?;
+        return Ok(b"ok 1\n".to_vec());
+    }
+    if (words[0] == "pack" || words[0] == "pack2" || words[0] == "pack3") && words.len() == 1 {
+        let mut catalog = inodes::empty();
+        if words[0] == "pack2" {
+            catalog.widen();
+        } else if words[0] == "pack3" {
+            catalog.version = 3;
+            catalog.bits.resize(inodes::POOL / 8, 0u8);
+        }
         let mut store = blocks::open(&[]);
         import::pack(source, &mut catalog, &mut store)?;
         publish::save(dest, &catalog, &store)?;
         return Ok(b"ok 1\n".to_vec());
     }
     let mut file = io(source.open(IMAGE), "open-image")?;
+    if words[0] == "batch" {
+        return batch::read(&mut file, text);
+    }
     let bytes = import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
     if words[0] == "scan" {
         if words.len() == 1 {
@@ -77,10 +138,66 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if !image.intact {
         return Err(error("metadata", 24));
     }
+    if words[0] == "audit" && words.len() == 2 && (words[1] == "pair" || words[1] == "serial") {
+        return audit::run(&image.catalog, &bytes[image.data..], words[1] == "pair");
+    }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
-    if words[0] == "batch" {
-        return batch::read(&image.catalog, &store, text);
+    if words[0] == "compare" && words.len() == 6 {
+        return compare::ranges(&image.catalog, &store, &words[1..]);
+    }
+    if words[0] == "dense" && words.len() == 3 {
+        let mut file = io(source.open("reference"), "reference")?;
+        let bytes = import::read_file(&mut file, LIMIT)?;
+        return compare::dense(&image.catalog, &store, words[1], words[2], &bytes);
+    }
+    if words[0] == "delta" && words.len() == 1 {
+        let mut other = io(source.open("next.img"), "target")?;
+        let target = import::read_file(&mut other, delta::IMAGE_MAX)?;
+        return delta::send(&bytes, &image, &target);
+    }
+    if words[0] == "replay" && words.len() == 1 {
+        let mut file = io(source.open("runs"), "runs")?;
+        let stream = import::read_file(&mut file, delta::MAX)?;
+        let result = delta::apply(&bytes, &image, &stream)?;
+        publish::write(dest, &result)?;
+        return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
+    }
+    if words[0] == "relocate" && words.len() >= 2 {
+        let labels = retain::select(&image.catalog, words[1], &words[2..])?;
+        let names: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+        return retain::relocation(&image.catalog, &names);
+    }
+    if words[0] == "available" && words.len() == 2 {
+        return ownership::available(&image.catalog, export::number(words[1])?);
+    }
+    if words[0] == "changes" && words.len() == 3 {
+        return change::send(&image.catalog, &store, words[1], words[2]);
+    }
+    if words[0] == "apply" && words.len() == 2 {
+        let mut file = io(source.open("changes"), "open-changes")?;
+        let data = import::read_file(&mut file, change::MAX)?;
+        return change::receive(&image.catalog, &store, words[1], &data);
+    }
+    if words[0] == "tree" && words.len() == 2 {
+        return revision::tree(&image.catalog, &store, words[1]);
+    }
+    if words[0] == "compact" {
+        let bytes = compact::encode(&image.catalog, &store, &words[1..])?;
+        update::verify(&bytes)?;
+        publish::write(dest, &bytes)?;
+        return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
+    }
+    if words[0] == "tar" && words.len() == 2 {
+        return archive::pack(&image.catalog, &store, words[1]);
+    }
+    if words[0] == "upgrade" && words.len() == 1 {
+        if image.catalog.version != 1 {
+            return Err(error("version", 4));
+        }
+        image.catalog.widen();
+        publish::save(dest, &image.catalog, &store)?;
+        return Ok(format!("ok {}\n", image.catalog.generation).into_bytes());
     }
     if words[0] == "edit" {
         transaction::apply(&mut image.catalog, &mut store, text)?;
@@ -91,11 +208,17 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
 }
 
 fn run(source: &mut ReadDirectory, dest: &mut Directory, input: &mut Stdin) -> Result<Vec<u8>, Error> {
-    let text = commands(input)?;
-    execute(source, dest, &text)
+    let bytes = commands(input)?;
+    if bytes.starts_with(b"offline\n") {
+        return recovery::offline(dest, &bytes[8..]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => execute(source, dest, &text),
+        Err(_) => Err(error("input-utf8", 0)),
+    }
 }
 
-pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout) {
+pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout, workers: Threads) {
     match run(&mut source, &mut dest, &mut input) {
         Ok(bytes) => out.write(&bytes),
         Err(e) => out.write(format!("error {} {} {}\n", e.code, e.position, e.line).as_bytes()),

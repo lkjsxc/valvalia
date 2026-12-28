@@ -1,0 +1,126 @@
+//! Close all three tables with one directory publication. Row Query
+//! accepts at most 128 rows per relation, including the full outer diff.
+use crate::{audit, csv, reconcile};
+use crate::book::Book;
+
+fn amount(out: &mut String, n: Option<i64>) {
+    out.push(',');
+    match n {
+        Some(value) => out.push_str(&value.to_string()),
+        None => out.push_str("\\N"),
+    }
+}
+
+fn differences(rows: &[reconcile::Comparison]) -> Result<String, String> {
+    let mut count = 0usize;
+    let mut data = String::new();
+    for row in rows {
+        if row.category == "EQUAL" { continue; }
+        count += 1;
+        if row.sku.is_empty() || row.sku == "\\N" {
+            data.push('"');
+            data.push_str(&row.sku);
+            data.push('"');
+        } else {
+            csv::write(&mut data, &row.sku);
+        }
+        amount(&mut data, row.actual);
+        amount(&mut data, row.declared);
+        data.push(',');
+        data.push_str(row.category);
+        data.push('\n');
+        if count > 128 || data.len() > 65536 { return Err(String::from("DATA_SIZE")); }
+    }
+    Ok(data)
+}
+
+fn tables(book: &Book, args: &[String]) -> Result<Vec<(String, String)>, String> {
+    let comparison = reconcile::compare(book, &args[2], &args[3])?;
+    let inventory = audit::encode(book, &[
+        args[0].clone(), args[1].clone(), args[2].clone(),
+        String::from("sku:text"), String::from("qty:i64"), String::from("note:text"),
+    ])?;
+    let targets = audit::encode(book, &[
+        args[0].clone(), args[1].clone(), args[3].clone(),
+        String::from("sku:text"), String::from("qty:i64"),
+    ])?;
+    let mut schema = inventory.schema;
+    schema.push_str("Declared sku:text qty:i64\n");
+    schema.push_str("Differences sku:text actual:i64 declared:i64 reason:text\n");
+    let files = vec![
+        (String::from("Inventory.csv"), inventory.rows),
+        (String::from("Declared.csv"), targets.rows),
+        (String::from("Differences.csv"), differences(&comparison)?),
+        (String::from("schema"), schema),
+    ];
+    Ok(files)
+}
+
+pub fn close(root: &mut Directory, book: &Book, args: &[String]) -> Result<(), String> {
+    let mut files = tables(book, args)?;
+    if args[0] == "ARCHIVE" {
+        let mut image = format!("{},{},{},{}\n", args[1], book.version, args[2], args[3]);
+        crate::workbook::save(book, &mut image);
+        files.push((String::from("source"), image));
+    }
+    audit::publish_files(root, &args[1], &files)
+}
+
+fn invalid() -> String { String::from("ARCHIVE") }
+
+pub fn reopen(root: &mut Directory, name: &str, revision: &str) -> Result<(Book, Vec<String>), String> {
+    if !audit::identifier(name) { return Err(invalid()); }
+    let mut dir = root.open_directory(name).map_err(|_| invalid())?;
+    let source = crate::snapshot::read_file(&mut dir, "source")?.ok_or(invalid())?;
+    let mut lines = source.lines();
+    let mut args = csv::record(lines.next().ok_or(invalid())?).map_err(|_| invalid())?;
+    if args.len() != 4 || args[0] != name || args[1] != revision { return Err(invalid()); }
+    let version = revision.parse::<usize>().map_err(|_| invalid())?;
+    if version > 128 || version.to_string() != revision { return Err(invalid()); }
+    let header = csv::record(lines.next().ok_or(invalid())?).map_err(|_| invalid())?;
+    if header.len() != 4 || header[0] != "WORKBOOK" { return Err(invalid()); }
+    let body: Vec<&str> = lines.collect();
+    let mut book = crate::workbook::open(&header, &body)?;
+    book.version = version;
+    args[1] = name.to_string();
+    for (file, expected) in tables(&book, &args)? {
+        if crate::snapshot::read_file(&mut dir, &file)? != Some(expected) { return Err(invalid()); }
+    }
+    Ok((book, args))
+}
+
+pub fn restore(root: &mut Directory, args: &[String]) -> Result<Vec<crate::feed::Month>, String> {
+    let mut months = Vec::new();
+    for i in 0..3 {
+        let at = i * 3 + 1;
+        let (book, mut capture) = reopen(root, &args[at+1], &args[at+2])?;
+        capture[1] = args[at].clone();
+        crate::feed::capture(&book, &mut months, &capture)?;
+    }
+    Ok(months)
+}
+
+pub struct CloseError { pub detail: String }
+
+impl From<crate::ledger::ImportError> for CloseError {
+    fn from(error: crate::ledger::ImportError) -> CloseError {
+        CloseError { detail: format!("STOCK,{},{}", error.row, error.reason) }
+    }
+}
+
+impl From<crate::subtotal::FormulaError> for CloseError {
+    fn from(error: crate::subtotal::FormulaError) -> CloseError {
+        CloseError { detail: format!("FORMULA,{},{}", error.address, error.reason) }
+    }
+}
+
+pub fn compare_file(root: &mut Directory, book: &Book, args: &[String]) -> Result<String, CloseError> {
+    let file = crate::ledger::located(root, &args[1])?;
+    let range = crate::ranges::parse(&book.labels, &args[2])
+        .ok_or(CloseError { detail: String::from("RECT") })?;
+    let actual = crate::subtotal::checked(&file.book, crate::ranges::Rect {
+        first: 1, width: 1, height: file.rows,
+    })?;
+    let expected = crate::subtotal::checked(book, range)?;
+    Ok(format!("BALANCES,{},{},{}\n", book.version, actual, expected))
+}

@@ -1,0 +1,68 @@
+use crate::fields::{arity, bad, number, Problem};
+use crate::history::{self, History};
+use crate::pack::Pack;
+use crate::{scoring, storage};
+
+fn play(saved: &History, row: &[&str]) -> Result<String, Problem> {
+    if row.len() != 4 && row.len() != 6 && row.len() != 10 && row.len() != 18 {
+        return Err(bad("bracket", 0, "size"));
+    }
+    let seed = number(row, 1, 65535)?;
+    let count = row.len() - 2;
+    let mut live = Vec::new();
+    for i in 0..count {
+        let at = 2 + (seed + i) % count;
+        let id = number(row, at, 32)?;
+        history::find(saved, id)?;
+        if live.contains(&id) {
+            return Err(bad("bracket", 0, "duplicate"));
+        }
+        live.push(id);
+    }
+    let mut result = format!("bracket {} {}", seed, count);
+    let mut stage = 1;
+    while live.len() > 1 {
+        let mut winners = Vec::new();
+        for i in 0..live.len() / 2 {
+            let left = live[2 * i];
+            let right = live[2 * i + 1];
+            let a = scoring::measure(&history::find(saved, left)?.log.state);
+            let b = scoring::measure(&history::find(saved, right)?.log.state);
+            let lead = scoring::leader(a, b);
+            let winner = if lead == 0 { left.min(right) } else if lead == 1 { left } else { right };
+            winners.push(winner);
+            result.push_str(&format!("\nmatch {} {} {} {} {}", stage, left, right, lead, winner));
+        }
+        live = winners;
+        stage += 1;
+    }
+    result.push_str(&format!("\nchampion {}", live[0]));
+    Ok(result)
+}
+
+fn image(pack: &Pack, saved: &History, row: &[&str], result: &str) -> String {
+    let mut text = String::from("draw1");
+    for field in &row[1..] {
+        text.push_str(&format!(" {}", field));
+    }
+    text.push_str(&format!("\n{}\n{}", result, history::encode(pack, saved)));
+    text
+}
+
+pub fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    let saved = history::load(pack, store)?;
+    if row[0] == "bracket" {
+        let result = play(&saved, row)?;
+        storage::replace(store, "draw", &image(pack, &saved, row, &result))?;
+        return Ok(result);
+    }
+    arity(row, 1)?;
+    let text = storage::read(store, "draw", 36864)?;
+    let first = text.lines().next().unwrap_or("");
+    let request: Vec<&str> = first.split_whitespace().collect();
+    let result = play(&saved, &request)?;
+    if text != image(pack, &saved, &request, &result) {
+        return Err(bad("redraw", 0, "mismatch"));
+    }
+    Ok(result)
+}

@@ -19,6 +19,7 @@ TARGET.mkdir(parents=True, exist_ok=True)
 
 def emit(program):
     digest = hashlib.sha256(Path(COMPILER).read_bytes())
+    digest.update(os.fsencode(program.resolve() / "main.vva") + b"\0")
     for path in sorted(program.glob("*.vva")):
         digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     ir = TARGET / (digest.hexdigest() + ".vvair")
@@ -1087,9 +1088,11 @@ class Test:
         self.expect(b"choose review a theirs\n", progress(1))
         self.close()
         review = self.store / "review"
-        saved = request + b"a theirs\n"
+        def image(prefix):
+            return f"review 2 {len(prefix)}\n".encode() + prefix + report
+        saved = image(request + b"a theirs\n")
         assert review.read_bytes() == saved
-        review.write_bytes(request + b"b theirs\n")
+        review.write_bytes(image(request + b"b theirs\n"))
         self.expect(b"resume review\n", b"error decision 0\n")
         review.write_bytes(saved)
         (self.store / "review-next").write_bytes(b"partial")
@@ -1102,7 +1105,7 @@ class Test:
         self.expect(b"choose review b ours\n", progress(2))
         self.close()
         assert not (self.store / "review-next").exists()
-        assert review.read_bytes() == request + choices
+        assert review.read_bytes() == image(request + choices)
         self.expect(b"resume review\n", progress(2))
         self.expect(b"finish review\n", b"written 3\n")
         self.close()
@@ -1175,10 +1178,720 @@ class Test:
         self.rejected_bundle(b"stack 1 87\n", b"number")
 
 
+    def stage14(self):
+        import recovery
+        import time
+        old = b"\x01\x00"
+        model = Oracle(self, {"f": old})
+        model.fork("split", "side")
+        model.change("edit", "main", {"f": b"now"}, record("splice", "f", old, b"now"))
+        model.change("also", "side", {"f": b"copy"}, record("splice", "f", old, b"copy"))
+        self.expect(b"index\n", b"indexed 3\n")
+        path = self.store / "index"
+        saved = path.read_bytes()
+        refs = model.storage()["history"]
+        offsets = [refs.index(f"tree 1\nf {i}\n".encode()) for i in range(3)]
+        table = b"index 1 3\n" + b"".join(f"{i}\n".encode() for i in offsets)
+        hashes = b"".join(hashlib.sha256(x).digest() for x in (refs, old, b"now", b"copy"))
+        assert saved == table + hashlib.sha256(hashes + table).digest()
+        self.close()
+        for verb in ("export", "indexed"):
+            started = time.monotonic_ns()
+            actual = self.once(f"{verb} 2\n".encode())
+            elapsed = time.monotonic_ns() - started
+            assert actual == archive(model.trees[2]), actual
+            print(self.engine, "cold", verb, "revisions=3 elapsed_ns", elapsed, flush=True)
+            self.count += 1
+        for i, files in enumerate(model.trees):
+            self.expect(f"indexed {i}\n".encode(), archive(files))
+        self.expect(b"indexed 3\n", b"error index-revision 3\n")
+        path.write_bytes(saved[:-1] + bytes([saved[-1] ^ 1]))
+        self.expect(b"indexed 1\n", b"error stale-index 0\n")
+        self.expect(b"verify\n", model.summary())
+        path.write_bytes(saved)
+        historical = self.store / blob(0, old)
+        historical.write_bytes(b"\x00\xfb")  # Same rolling checksum.
+        self.expect(b"indexed 2\n", b"error stale-index 0\n")
+        self.close()
+        self.expect(b"export 2\n", b"error preimage 0\n")
+        historical.write_bytes(old)
+        self.expect(b"indexed 2\n", archive({"f": b"copy"}))
+        self.close()
+        original = self.ir
+        cuts = self.root / "cuts"
+        self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+        request = b"commit main 1 next\ncreate new 0\n"
+        recovery.interrupt(self, "durable", request)
+        self.ir = original
+        self.expect(b"indexed 1\n", b"error stale-index 0\n")
+        self.expect(request, b"written 3\n")
+        self.expect(b"export 3\n", archive({"f": b"now", "new": b""}))
+        self.expect(b"index\n", b"indexed 4\n")
+        self.expect(b"indexed 3\n", archive({"f": b"now", "new": b""}))
+
+
+    def stage15(self):
+        unchanged = b"audit 0 1 0 0 0\npatch 0\ninverse 0\n"
+        drop = record("remove", "k")
+        restore = record("create", "k")
+        missing = (b"audit 0 0 1 0 0\nmissing k 0\n"
+                   + f"patch {len(drop)}\n".encode() + drop
+                   + f"inverse {len(restore)}\n".encode() + restore)
+
+        def audit():
+            model = Oracle(self, {"k": b"", "other": b"original"})
+            (self.source / "other").write_bytes(b"dirty")
+            before = walk(self.store)
+            self.expect(b"audit main 0 k\n", unchanged)
+            (self.source / "k").unlink()
+            actual = self.run(b"audit main 0 k\n")
+            assert before == walk(self.store) and walk(self.source) == {"other": b"dirty"}
+            print(self.engine, "absent empty", actual, "oracle", actual == missing, flush=True)
+            if actual != missing:
+                raise AssertionError(actual)
+            self.count += 1
+            return model
+
+        model = audit()
+        model.change("take", "main", {"other": b"original"}, drop)
+        self.expect(b"inverse 1\n", restore)
+        before = walk(self.store)
+        self.expect(b"audit main 0 k\n", b"error stale 1\n")
+        self.expect(b"commit main 0 old\n" + drop, b"error stale 1\n")
+        self.expect(b"audit main 1 ../k\n", b"error path 0\n")
+        self.expect(b"audit main 1 k\n", b"audit 1 0 0 0 0\npatch 0\ninverse 0\n")
+        assert before == walk(self.store)
+        model.change("restore", "main", model.trees[0], restore)
+        model.reopened()
+        clone = self.root / "audit-mutant"
+        clone.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, clone)
+        target = clone / "audit.vva"
+        anchor = "None => Vec::new(),\n    };\n    review(id, &expected"
+        text = target.read_text()
+        assert text.count(anchor) == 1
+        target.write_text(text.replace(anchor, anchor.replace("Vec::new()",
+                          "vec![crate::objects::entry(name.to_string(), Vec::new())]")))
+        original = self.ir
+        self.ir = emit(clone)
+        try:
+            audit()
+        except AssertionError as mismatch:
+            assert mismatch.args == (unchanged,), mismatch
+            self.count += 1
+        else:
+            raise AssertionError("missing path mutation survived")
+        finally:
+            self.ir = original
+
+
+    def stage16(self):
+        old = {"a": b"a\nkeep\nb", "empty": b"", "stay": b"unchanged"}
+        new = {"a": b"x\nkeep\ny", "extra": b"\x00", "stay": b"unchanged"}
+        remote = Oracle(self, new)
+        data = remote.bundle()
+        model = Oracle(self, old)
+        (self.source / "a").write_bytes(new["a"])
+        (self.source / "empty").unlink()
+        (self.source / "extra").write_bytes(new["extra"])
+        before = walk(self.store)
+        picked = old | {"a": new["a"], "extra": new["extra"]}
+        patch = (record("splice", "a", b"a\n", b"x\n")
+                 + record("splice", "a", b"b", b"y", 7)
+                 + record("create", "extra", new=b"\x00"))
+        back = reverse_patch(old, picked, patch)
+        rest = record("remove", "empty")
+        result = (f"patch {len(patch)}\n".encode() + patch
+                  + f"inverse {len(back)}\n".encode() + back
+                  + f"remainder {len(rest)}\n".encode() + rest + archive(picked))
+        self.expect(b"stage 0 2 directory\nextra\na\n", result)
+        self.expect(b"stage 0 2 bundle 0\na\nextra\n" + data, result)
+        self.expect(b"stage 0 2 directory\na\na\n", b"error selection 1\n")
+        self.expect(b"stage 0 1 directory\nstay\n", b"error unchanged 0\n")
+        self.expect(b"stage 0 1 bundle 0\na\n" + data + b"!", f"error tail {len(data)}\n".encode())
+        assert walk(self.store) == before and walk(self.source) == new
+        model.change("chosen", "main", picked, patch)
+        self.expect(b"inverse 1\n", back)
+        self.expect(b"export 1\n", archive(picked))
+        model.change("rest", "main", new, rest)
+        model.reopened()
+        model = Oracle(self, {"k": b""})
+        (self.source / "k").unlink()
+        (self.source / "k").mkdir()
+        (self.source / "k/x").touch()
+        self.expect(b"stage 0 1 directory\nk/x\n", b"error collision 1\n")
+        assert walk(self.store) == model.storage()
+
+
+    def stage17(self):
+        from git_fixture import git
+        repo = self.root / "dag"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        empty = git(repo, "mktree").strip().decode()
+        parents = [(), (0,), (0,), (1, 2), (2, 1), (3,)]
+        commits = []
+        closure = []
+        for i, edges in enumerate(parents):
+            args = [arg for parent in edges for arg in ("-p", commits[parent])]
+            oid = git(repo, "-c", "user.name=fixture", "-c", "user.email=test@example.invalid",
+                      "commit-tree", empty, *args, "-m", str(i)).decode().strip()
+            commits.append(oid)
+            closure.append({i}.union(*(closure[p] for p in edges)))
+
+        model = Oracle(self, {})
+        model.fork("f", "side")
+        model.change("a", "main", {"a": b""}, record("create", "a"))
+        model.change("b", "side", {"b": b""}, record("create", "b"))
+        model.fork("pin", "saved")
+        both = {"a": b"", "b": b""}
+        model.derived("l", "main", b"merge main 1 l side 2\n", both, record("create", "b"), 2)
+        model.derived("r", "side", b"merge side 2 r saved 1\n", both, record("create", "a"), 1)
+        model.change("more", "main", both | {"c": b""}, record("create", "c"))
+        model.reopened()
+        for a in range(len(parents)):
+            for b in range(a + 1):
+                shared = closure[a] & closure[b]
+                best = sorted(x for x in shared if not any(x in closure[y] for y in shared - {x}))
+                answer = git(repo, "merge-base", "--all", commits[a], commits[b]).decode()
+                assert best == sorted(commits.index(oid) for oid in answer.splitlines())
+                result = f"bases {len(best)}\n" + "".join(f"{i}\n" for i in best)
+                self.expect(f"bases {a} {b}\n".encode(), result.encode())
+        before = walk(self.store)
+        self.expect(b"merge main 5 ambiguous side 4\n", b"error ambiguous 2\n")
+        self.expect(b"begin side 4 choose main 5\n", b"error ambiguous 2\n")
+        assert before == walk(self.store)
+
+
+    def stage18(self):
+        import recovery
+        self.pair(b"0", b"1", b"2")
+        header = b"resolve main 1 q side 2\n"
+        candidates = b"conflicts 0 1\nk\nfile 1\n1file 1\n2"
+        start = b"decisions 0 1\n" + header + candidates
+        done = b"decisions 1 1\n" + header + b"k theirs\n" + candidates
+        self.expect(b"begin main 1 q side 2\n", start)
+        self.close()
+        original = self.ir
+        cuts = self.root / "cuts"
+        self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+        recovery.interrupt(self, "local-cut", b"choose q k theirs\n")
+        self.ir = original
+        assert (self.store / "review-next").read_bytes().endswith(b"k theirs\n" + candidates)
+        self.expect(b"resume q\n", start)
+        self.expect(b"choose q k theirs\n", done)
+        self.close()
+        image = (self.store / "review").read_bytes()
+        self.pair(b"0", b"1", b"3")
+        (self.store / "review").write_bytes(image)
+        before = walk(self.store)
+        for command in (b"resume q", b"choose q k theirs", b"finish q"):
+            self.expect(command + b"\n", b"error candidates 0\n")
+        assert before == walk(self.store)
+        self.expect(b"discard q\n", b"discarded\n")
+        self.expect(b"begin main 1 q side 2\n", start[:-1] + b"3")
+        self.expect(b"choose q k theirs\n", done[:-1] + b"3")
+        self.close()
+        self.expect(b"commit main 1 move\ncreate new 0\n", b"written 3\n")
+        self.close()
+        before = walk(self.store)
+        self.expect(b"finish q\n", b"error stale 3\n")
+        assert walk(self.store) == before
+        self.expect(b"discard q\n", b"discarded\n")
+        self.expect(b"begin main 3 q side 2\n", (start[:-1] + b"3").replace(b"main 1", b"main 3"))
+        self.expect(b"finish q\n", b"error incomplete 0\n")
+
+
+    def stage19(self):
+        self.reset()
+        before = walk(self.store)
+
+        def compare(a, b):
+            expected = []
+            for path in sorted(set(a) | set(b)):
+                if path not in a:
+                    expected.append(record("create", path, new=b[path]))
+                elif path not in b:
+                    expected.append(record("remove", path, a[path]))
+                elif a[path] != b[path]:
+                    expected.append(record("splice", path, a[path], b[path]))
+            request = archive(a) + archive(b)
+            edits = b"".join(expected)
+            reverse_patch(a, b, edits)
+            self.expect(b"compare serial\n" + request, edits)
+            for width in (1, 2):
+                self.close()
+                self.width = width
+                self.expect(b"compare split\n" + request, edits)
+
+        old = {f"f{i:02}": b"same" for i in range(32)}
+        old["big"] = b"A" * (81921 - 32 * 4)
+        new = old | {"f21": b"\x00", "x": b"same", "z": b""}
+        del new["f02"]
+        compare(old, new)
+        compare({f"p{i}": b"" for i in range(64)}, {f"q{i}": b"" for i in range(64)})
+        self.expect(b"compare split\ntree 65\n", b"error number 8\n")
+        self.expect(b"compare split\ntree 1\nf 131073\n", b"error number 16\n")
+        self.expect(b"compare split\n" + archive({"f": b"k" * 131072}) + archive({}),
+                    record("remove", "f", b"k" * 131072))
+        self.expect(b"compare split\n" + archive({}) + archive({"a": b"", "a/b": b""}),
+                    b"error collision 1\n")
+        assert walk(self.store) == before
+
+
+    def stage20(self):
+        def digest(data):
+            return hashlib.sha256(data).digest()
+
+        model = Oracle(self, {"k": b""})
+        offer = b"offer 0\n" + digest(model.bundle())
+        self.expect(b"offer\n", offer)
+        payload = bytes(range(256)) * 4
+        model.change("one", "main", {"k": b"", "new": payload},
+                     record("create", "new", new=payload))
+        request, reply = model.actions["one"]
+        delta = (b"delta 1 0 1\n" + offer[-32:] + f"action {len(request)}\n".encode()
+                 + request + reply + digest(model.bundle()))
+        packets = []
+        n = len(delta)
+        for i in range(0, n, 512):
+            prefix = (f"part 1 {i} {n}\n".encode() + offer[-32:] + digest(delta)
+                      + delta[i:i + 512])
+            packets.append(prefix + digest(prefix))
+            self.expect(f"part {i}\n".encode() + offer, packets[-1])
+        a, b, c = packets
+        self.expect(b"part 1\n" + offer, b"error offset 1\n")
+        bad = b"offer 0\n" + bytes(32)
+        self.expect(b"part 0\n" + bad, b"error base 0\n")
+        Oracle(self, {"k": b"x"})
+        before = walk(self.store)
+        self.expect(b"append\n" + a, b"error base 0\n")
+        assert walk(self.store) == before
+
+        Oracle(self, {"k": b""})
+        initial = walk(self.store)
+        self.expect(b"append\n" + b, b"error offset 0\n")
+        self.expect(b"append\n" + a, f"offset 512 {n}\n".encode())
+        self.close()
+        saved = self.store / "parts"
+        prefix = saved.read_bytes()
+        saved.write_bytes(prefix[:-1] + bytes([prefix[-1] ^ 1]))
+        self.expect(b"offset\n", b"error part-sum 0\n")
+        saved.write_bytes(prefix)
+        self.expect(b"offset\n", f"offset 512 {n}\n".encode())
+        self.expect(b"append\n" + a, b"error offset 512\n")
+        self.expect(b"append\n" + c, b"error offset 512\n")
+        self.expect(b"append\n" + b[:-1] + bytes([b[-1] ^ 1]), b"error part-sum 0\n")
+        self.expect(b"install\n", b"error incomplete 512\n")
+        assert walk(self.store) == initial | {"parts": prefix}
+        self.expect(b"append\n" + b, f"offset 1024 {n}\n".encode())
+        self.close()
+        wrong = c[:-33] + bytes([c[-33] ^ 1])
+        self.expect(b"append\n" + wrong + digest(wrong), b"error part-target 0\n")
+        self.expect(b"append\n" + c, f"offset {n} {n}\n".encode())
+        self.close()
+        assert (self.store / "history").read_bytes() == initial["history"]
+        self.expect(b"install\n", model.summary())
+        self.expect(b"install\n", b"error base 1\n")
+        self.expect(b"clear-parts\n", b"cleared\n")
+        model.reopened()
+
+
+    def stage21(self):
+        import recovery
+        import threading
+
+        def token(branch, tree):
+            return hashlib.sha256(f"lease {branch} 0\n".encode() + archive(tree)).digest()
+
+        def race(names):
+            gate = threading.Barrier(2, timeout=15)
+            def writer(key):
+                gate.wait()
+                return self.once(requests[key])
+            with ThreadPoolExecutor(2) as workers:
+                replies = list(workers.map(writer, names))
+            for i, answer in enumerate(replies):
+                if answer == b"error busy 0\n":
+                    replies[i] = self.once(requests[names[i]])
+            self.count += 2
+            return replies
+
+        root = {"k": b"base"}
+        for scenario in ("same", "independent", "duplicate", "death"):
+            model = Oracle(self, root)
+            model.fork("branch", "side")
+            requests = {}
+            branches = {"a": "main", "b": "side" if scenario == "independent" else "main"}
+            patches = {name: record("create", name) for name in branches}
+            for key, branch in branches.items():
+                proof = token(branch, root)
+                self.expect(f"lease {branch}\n".encode(), b"lease 0\n" + proof)
+                requests[key] = f"guarded {branch} 0 {key}\n".encode() + proof + patches[key]
+            before = walk(self.store)
+            self.expect(b"guarded main 0 x\n" + token("main", {"k": b"Base"}) + patches["a"],
+                        b"error review-token 0\n")
+            self.expect(b"guarded main 0 x\n" + token("side", root) + patches["a"],
+                        b"error review-token 0\n")
+            assert before == walk(self.store)
+            self.close()
+            if scenario == "death":
+                cuts = self.root / "cuts"
+                original = self.ir
+                self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+                recovery.interrupt(self, "durable", requests["a"])
+                self.ir = original
+            keys = ["a", "a" if scenario == "duplicate" else "b"]
+            results = race(keys)
+            expected = (b"written 2\n" if scenario == "independent" else
+                        b"written 1\n" if scenario == "duplicate" else b"error stale 1\n")
+            assert sorted(results) == sorted([b"written 1\n", expected]), results
+            if scenario == "death":
+                assert results[0] == b"written 1\n"
+            for key, reply in sorted(zip(keys, results), key=lambda pair: pair[1]):
+                if reply.startswith(b"written") and key not in model.actions:
+                    model.derived(key, branches[key], requests[key], root | {key: b""}, patches[key])
+            model.reopened()
+            model.verify()
+
+
+    def stage22(self):
+        import recovery
+        import select
+        model = Oracle(self, {"a": b"A"})
+        model.fork("fork", "side")
+        model.change("first", "main", {"a": b"B"}, record("splice", "a", b"A", b"B"))
+        old = model.storage()
+        old_bundle, old_snapshots = model.bundle(), model.snapshots()
+        request = b"commit side 0 extra\ncreate q 1\nC"
+        self.close()
+        cmd = [COMPILER, "run", self.ir, "--engine", self.engine, "--entry", "pinned",
+               "--grant", f"store={self.store}", "--grant", "input", "--grant", "out"]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              start_new_session=True) as pin:
+            try:
+                pin.stdin.write(struct.pack("<I", 6) + b"pin 1\n")
+                pin.stdin.flush()
+                assert select.select([pin.stdout], [], [], 120)[0]
+                assert pin.stdout.readline() == b"pinned 1\n"
+                model.change("extra", "side", {"a": b"A", "q": b"C"}, record("create", "q", new=b"C"))
+                orphan = self.store / "blob-orphan"
+                orphan.write_bytes(b"abandoned")
+                self.expect(b"gc\n", b"objects 3 removed 1\n")
+                assert not orphan.exists()
+                out, _ = pin.communicate(timeout=60)
+                undo = record("splice", "a", b"B", b"A")
+                assert pin.returncode == 0 and out == (f"inverse {len(undo)}\n".encode()
+                                                      + undo + archive(model.trees[1]))
+                self.count += 2
+            finally:
+                if pin.poll() is None:
+                    os.killpg(pin.pid, signal.SIGKILL)
+                    pin.wait(timeout=10)
+        new = model.storage()
+        original = self.ir
+        cuts = self.root / "cuts"
+        probe = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+
+        def restore(image):
+            self.close()
+            self.reset()
+            for name, data in image.items():
+                (self.store / name).write_bytes(data)
+
+        def reopen(advanced):
+            self.ir = original
+            self.close()
+            self.expect(b"bundle\n", model.bundle() if advanced else old_bundle)
+            self.expect(b"snapshots\n", model.snapshots() if advanced else old_snapshots)
+            self.expect(b"inverse 1\n", undo)
+            if advanced:
+                self.expect(b"inverse 2\n", record("remove", "q", b"C"))
+
+        # Real deaths leave the current filesystem visible to a new reader.
+        for cut in ("blob-written", "blob-renamed", "renamed", "durable"):
+            restore(old)
+            self.ir = probe
+            recovery.interrupt(self, cut, request)
+            reopen(cut in ("renamed", "durable"))
+        abandoned = {"blob-orphan": b"abandoned"}
+        restore(new | abandoned)
+        self.ir = probe
+        recovery.interrupt(self, "gc-cut", b"gc\n")
+        reopen(True)
+        restore(new | abandoned | {"failure": b""})
+        self.ir = probe
+        assert self.once(b"gc\n") == b"error uncertain 5\n"
+        self.count += 1
+        reopen(True)
+
+        # Model loss separately. File sync preserves bytes, directory sync
+        # preserves names. A pending atomic rename can retain either root.
+        blob_name = (new.keys() - old.keys()).pop()
+        installed = old | {blob_name: new[blob_name]}
+        outcomes = [
+            old, old | {"object-next": b""}, old | {"object-next": b"C"},
+            installed, installed | {"next": b""},
+            installed | {"next": new["history"][:17]},
+            installed | {"next": new["history"]}, new, new | abandoned,
+        ]
+        for image in outcomes:
+            restore(image)
+            advanced = image["history"] == new["history"]
+            reopen(advanced)
+            self.expect(b"gc\n", f"objects {3 if advanced else 2} removed "
+                        f"{sum(k not in (new if advanced else old) and k != 'next' for k in image)}\n".encode())
+            reopen(advanced)
+
+    def stage23(self):
+        from git_fixture import git
+        source = {"a": b"before\n", "gone": b"x\nlast", "none": b"", "same": b"\0"}
+        target = {"a": b"after", "dir/add": b"diff --git a/a b/a\nline\n", "empty": b"", "same": b"\0"}
+        changes = {
+            "a": record("splice", "a", source["a"], target["a"]),
+            "gone": record("remove", "gone", source["gone"]),
+            "none": record("remove", "none"),
+            "dir/add": record("create", "dir/add", new=target["dir/add"]),
+            "empty": record("create", "empty"),
+        }
+        model = Oracle(self, source)
+        model.change("edit", "main", target, b"".join(changes.values()))
+        self.expect(b"patchset 1 1\n", b"")
+        diff = self.run(b"patchset 0 1\n")
+        assert diff.count(b"new file mode 100644\n") == diff.count(b"deleted file mode 100644\n") == 2
+        repo = self.root / "staged"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        for name, body in source.items():
+            (repo / name).write_bytes(body)
+        git(repo, "add", "-A")
+        tree = git(repo, "write-tree").strip().decode()
+
+        def apply(patch, expected):
+            git(repo, "apply", "--cached", "--check", "-", data=patch)
+            git(repo, "apply", "--cached", "-", data=patch)
+            actual = {}
+            for entry in git(repo, "ls-files", "--stage", "-z").split(b"\0")[:-1]:
+                mode, _, stage, path = entry.split()
+                assert (mode, stage) == (b"100644", b"0")
+                actual[path.decode()] = git(repo, "show", ":" + path.decode())
+            assert actual == expected, actual
+            self.count += 1
+
+        apply(diff, target)
+        def staged(*opts):
+            return git(repo, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv",
+                       *opts, tree)
+        incoming = staged()
+        assert incoming.count(b"\ndiff --git ") == 4
+        (repo / "same").write_bytes(b"\0\xff")
+        git(repo, "add", "same")
+        binary = staged("--binary")
+        assert b"GIT binary patch" in binary
+        git(repo, "restore", "--staged", "--source=" + tree, "same")
+        apply(self.run(b"patchset 1 0\n"), source)
+        assert git(repo, "write-tree").strip().decode() == tree
+        self.close()
+        model = Oracle(self, source)
+        base = walk(self.store)
+        header = b"apply-set main 0 accept\n"
+        for bad, code in [
+                (binary, b"metadata"),
+                (incoming.replace(b"100644", b"100755"), b"metadata"),
+                (incoming.replace(b"/dev/null", b"a/no"), b"metadata"),
+                (incoming.replace(b"-last\n", b"-lost\n"), b"context"),
+                (incoming + incoming, b"duplicate-path"),
+                (incoming + b"\0", b"binary")]:
+            assert bad != incoming
+            reply = self.run(header + bad)
+            assert reply.startswith(b"error " + code + b" "), (code, reply)
+            assert walk(self.store) == base
+            self.count += 1
+        edits = b"".join(changes[name] for name in sorted(changes))
+        model.derived("accept", "main", header + incoming, target, edits)
+        self.expect(b"export 1\n", archive(target))
+        self.expect(b"inverse 1\n", reverse_patch(source, target, edits))
+        self.expect(header + incoming, b"written 1\n")
+        model.reopened()
+        model.change("binary", "main", target | {"same": b"\0\xff"}, record("splice", "same", b"\0", b"\0\xff"))
+        self.expect(b"patchset 1 2\n", b"error binary 0\n")
+
+    def stage24(self):
+        import peer
+        program = peer.extract(self.root / "review-peer")
+        peer_ir = emit(program)
+        base = {"a": b"abc", "empty": b"", "d/b": b"\xff\0"}
+        files = base | {"a": b"aQc"}
+        model = Oracle(self, base)
+        model.fork("f", "review")
+        model.change("one", "review", files, record("splice", "a", b"b", b"Q", 1))
+        token = hashlib.sha256(b"lease review 1\n" + archive(files)).digest()
+        self.expect(b"lease review\n", b"lease 1\n" + token)
+        self.close()
+        before = walk(self.store)
+        dest = self.root / "reviewed"
+        dest.mkdir()
+        command = [COMPILER, "run", self.ir, "--entry", "materialize", "--engine", self.engine,
+                   "--grant", f"store={self.store}", "--grant", f"dest={dest}",
+                   "--grant", "input", "--grant", "out", "--grant", "threads=1"]
+        for request, expected in [
+                (b"reviewed review 0\n" + token, b"error stale 1\n"),
+                (b"reviewed review 1\n" + bytes(32), b"error review-token 1\n"),
+                (b"reviewed review 1\n" + token, b"tree 3\n")]:
+            assert not list(dest.iterdir())
+            actual = subprocess.run(command, input=request, timeout=120, check=True,
+                                    stdout=subprocess.PIPE).stdout
+            assert actual == expected, actual
+            self.count += 1
+        assert walk(dest / "tree") == files
+        comparison = peer.restore(self, COMPILER, peer_ir, dest / "tree", files)
+        assert walk(comparison) == files and walk(self.store) == before
+        self.source = comparison
+        self.expect(b"audit 1\n", b"audit 1 3 0 0 0\npatch 0\ninverse 0\n")
+        self.close()
+        (comparison / "a").write_bytes(b"aRc")
+        forward = record("splice", "a", b"aQc", b"aRc")
+        undo = record("splice", "a", b"aRc", b"aQc")
+        report = self.run(b"audit 1\n")
+        assert report == (b"audit 1 2 0 0 1\nchanged a 3 3 1\n" +
+                          f"patch {len(forward)}\n".encode() + forward +
+                          f"inverse {len(undo)}\n".encode() + undo), report
+        self.count += 1
+        assert walk(self.store) == before and walk(comparison) == files | {"a": b"aRc"}
+        # Extract the actual reported inverse. Apply it as a normal commit
+        # on top of the changed copy, without writing through its grant.
+        model.change("changed", "review", walk(comparison), forward)
+        model.change("restore", "review", files, report[-len(undo):])
+        model.reopened()
+        self.expect(b"export 3\n", archive(walk(dest / "tree")))
+        self.close()
+        self.source = self.root / "source"
+
+    def stage25(self):
+        import recovery
+        model = Oracle(self, {})
+        model.fork("branch", "work")
+        patches = [record("create", "a", new=b"A"), record("create", "b"),
+                   record("splice", "a", b"A", b"B")]
+        trees = [{"a": b"A"}, {"a": b"A", "b": b""}, {"a": b"B", "b": b""}]
+        for i, (tree, patch) in enumerate(zip(trees, patches)):
+            model.change(str(i), "main", tree, patch)
+        plan = b"series work 0 review 1 2 3\n"
+        first = b"step work 0 review-1 1\n" + plan
+        self.expect(plan, first)
+        before = walk(self.store)
+        self.expect(plan.replace(b"2 3", b"2 2"), b"error source 2\n")
+        self.expect(b"series work 0 x" + b" 1" * 17 + b"\n", b"error series 0\n")
+        self.expect(first.replace(b"-1 ", b"-2 "), b"error series-step 0\n")
+        assert walk(self.store) == before
+        self.close()
+        cuts = self.root / "cuts"
+        original = self.ir
+        self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+        recovery.interrupt(self, "durable", first)
+        self.ir = original
+        model.derived("review-1", "work", first, trees[0], patches[0], 1)
+        model.reopened()
+        self.expect(plan.replace(b"2 3", b"3 2"), b"error series-conflict 1\n")
+        model.change("later", "main", trees[2] | {"later": b""}, record("create", "later"))
+        second = b"step work 4 review-2 2\n" + plan
+        self.expect(plan, second)
+        model.derived("review-2", "work", second, trees[1], patches[1], 2)
+        self.close()
+        prefix = model.bundle()
+        third = b"step work 6 review-3 3\n" + plan
+        self.expect(plan, third)
+        model.change("drift", "work", trees[1] | {"c": b""}, record("create", "c"))
+        self.close()
+        before = walk(self.store)
+        self.expect(plan, b"error stale 7\n")
+        self.expect(third, b"error stale 7\n")
+        assert walk(self.store) == before
+        self.close()
+        self.reset()
+        self.expect(b"import\n" + prefix, b"verified 7 2 7\n")
+        self.expect(plan, third)
+        self.expect(third, b"written 7\n")
+        self.close()
+        self.expect(plan, b"complete 3 7\n")
+        self.expect(first, b"written 4\n")
+        self.expect(third, b"written 7\n")
+        self.expect(b"export 7\n", archive(trees[-1]))
+        self.expect(b"inverse 7\n", record("splice", "a", b"B", b"A"))
+
+    def stage26(self):
+        copy = b"abc\0"
+        old = {"a": copy, "b": copy, "c": copy, "empty": b"", "k": b"old"}
+        new = {"x": copy, "y": copy, "c": copy, "zero": b"", "k": b"new", "z": b"acb\0"}
+        model = Oracle(self, old)
+        model.fork("side", "copy")
+        replacements = (record("splice", "k", b"old", b"new") +
+                        record("create", "z", new=new["z"]))
+        def patch(x, y):
+            return (record("rename", "a", copy, dest=x) + record("rename", "b", copy, dest=y)
+                    + record("rename", "empty", dest="zero") + replacements)
+        model.change("move", "main", new, patch("x", "y"))
+        before = walk(self.store)
+        for x, y in (("x", "y"), ("y", "x")):
+            request = f"moves 0 1 3\na {x}\nb {y}\nempty zero\n".encode()
+            edits = patch(x, y)
+            back = reverse_patch(old, new, edits)
+            self.expect(request, f"patch {len(edits)}\n".encode() + edits +
+                        f"inverse {len(back)}\n".encode() + back + archive(old) + archive(new))
+        for bad, response in [(b"a z", b"content 0"), (b"c x", b"pair 0"), (b"a c", b"pair 0"),
+                              (b"a x\na y", b"pair 1"), (b"a x\nb x", b"pair 1")]:
+            n = 1 + bad.count(b"\n")
+            self.expect(f"moves 0 1 {n}\n".encode() + bad + b"\n", b"error " + response + b"\n")
+        assert walk(self.store) == before
+        model.change("chosen", "copy", new, edits)
+        model.change("restore", "copy", old, back)
+        model.reopened()
+        self.expect(b"export 2\n", archive(new))
+        self.expect(b"export 3\n", archive(old))
+
+    def stage27(self):
+        from git_fixture import git
+        base = {"a": b"old\n", "gone": b"", "raw": b"\0", "other": b"local"}
+        selected = {"a": b"new", "d/n": b"text\n", "raw": b"\0", "other": b"local"}
+        work = selected | {"raw": b"\0\x01", "other": b"remote"}
+        bundle = Oracle(self, work).bundle()
+        model = Oracle(self, base)
+        (self.source / "gone").unlink()
+        for name, body in work.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        before = walk(self.store)
+        diff = (HERE / "fixtures" / "selected.diff").read_bytes()
+        self.expect(b"stage-git 0 3 directory\nd/n\na\ngone\n", diff)
+        self.expect(b"stage-git 0 3 bundle 0\ngone\na\nd/n\n" + bundle, diff)
+        self.expect(b"stage-git 0 2 directory\na\nraw\n", b"error binary 0\n")
+        self.expect(b"stage-git 0 2 bundle 0\nraw\na\n" + bundle, b"error binary 0\n")
+        assert walk(self.store) == before and walk(self.source) == work
+        repo = self.root / "selection"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        for name, body in base.items():
+            (repo / name).write_bytes(body)
+        git(repo, "add", "-A")
+        git(repo, "apply", "--cached", "--check", "-", data=diff)
+        git(repo, "apply", "--cached", "-", data=diff)
+        names = git(repo, "ls-files", "-z").decode().split("\0")[:-1]
+        assert {p: git(repo, "show", ":" + p) for p in names} == selected
+        self.count += 1
+        edits = (record("splice", "a", b"old\n", b"new") + record("remove", "gone") +
+                 record("create", "d/n", new=b"text\n"))
+        model.derived("selected", "main", b"apply-set main 0 selected\n" + diff, selected, edits)
+        self.expect(b"export 1\n", archive(selected))
+        model.reopened()
+        assert walk(self.source) == work
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 28), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

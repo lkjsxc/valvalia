@@ -1,0 +1,24 @@
+fn find(widths: &[usize], mut byte: usize) -> usize {
+    for (i, width) in widths.iter().enumerate() {
+        if byte < *width { return i; }
+        byte -= *width;
+    }
+    panic!("missing byte")
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let widths = [8usize; 16];
+    for _ in 0..6 {
+        let mut sum = 0usize;
+        let start = clock.nanoseconds().unwrap();
+        for i in 0..160usize {
+            let offset = 8*(i%16) - i%2;
+            let prefix = find(&widths, offset);
+            let boundary = if i == 0 { 0 } else { find(&widths, offset) };
+            sum += prefix + boundary;
+        }
+        let elapsed = clock.nanoseconds().unwrap() - start;
+        assert_eq!(sum, 2240usize);
+        out.write(format!("{elapsed}\n").as_bytes());
+    }
+}

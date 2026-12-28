@@ -43,5 +43,6 @@ pub fn reopen(root: Directory) -> Result<Database, Failure> {
         io(store.log.truncate(store.end), "repair", store.end)?;
     }
     io(store.log.sync(), "recovery-sync", store.end)?;
+    store.generation = crate::generation::advance(&mut store.root)?;
     Ok(Database { table, store })
 }

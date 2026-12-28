@@ -1,0 +1,200 @@
+//! Parse just the conditional and range fields that the common HTTP
+//! parser does not retain. Framing and path checks run before this layer.
+use crate::names;
+
+pub struct Conditions<'a> {
+    multiple: bool,
+    validator: Option<&'a str>,
+    range: Option<&'a str>,
+    resume: Option<&'a str>,
+}
+
+fn single<'a>(fields: &[(&'a str, &'a str)], key: &str) -> Option<Option<&'a str>> {
+    let mut matches = fields.iter().filter(|row| row.0.eq_ignore_ascii_case(key));
+    let Some(first) = matches.next() else { return Some(None); };
+    if matches.next().is_some() || first.1.is_empty() { return None; }
+    Some(Some(first.1))
+}
+
+fn headers(text: &str) -> Option<Conditions<'_>> {
+    let mut fields = Vec::<(&str, &str)>::new();
+    let mut lines = text.lines();
+    if !lines.next()?.ends_with(" HTTP/1.1") { return None; }
+    for line in lines {
+        if line.is_empty() { break; }
+        let (key, raw) = line.split_once(':')?;
+        fields.push((key, raw.trim()));
+    }
+    Some(Conditions {
+        multiple: fields.iter().any(|row| row.0.eq_ignore_ascii_case("accept") && row.1 == "multipart/byteranges"),
+        validator: single(&fields, "if-none-match")?,
+        range: single(&fields, "range")?,
+        resume: single(&fields, "if-range")?,
+    })
+}
+
+fn header(status: &str, fields: &str, length: usize) -> Vec<u8> {
+    let mut text = format!("HTTP/1.1 {status}\r\nConnection: close\r\n{fields}");
+    if !status.starts_with("304 ") && !status.starts_with("204 ") {
+        text.push_str(&format!("Content-Length: {}\r\n", length));
+    }
+    text.push_str("\r\n");
+    text.as_bytes().to_vec()
+}
+
+pub fn message(status: &str, fields: &str, body: &[u8], head: bool) -> Vec<u8> {
+    let mut response = header(status, fields, body.len());
+    if !head { response.extend_from_slice(body); }
+    response
+}
+
+pub fn error(status: &str) -> Vec<u8> {
+    message(status, "", b"", false)
+}
+
+pub enum Selection {
+    Part(usize, usize),
+    Unsatisfied,
+}
+
+pub fn interval(text: &str, length: usize) -> Option<Selection> {
+    let (left, right) = text.strip_prefix("bytes=")?.split_once('-')?;
+    if left.is_empty() {
+        let suffix = names::number(right)?;
+        if suffix == 0usize || length == 0usize { return Some(Selection::Unsatisfied); }
+        return Some(Selection::Part(length.saturating_sub(suffix), length));
+    }
+    let start = names::number(left)?;
+    let end = if right.is_empty() {
+        length
+    } else {
+        let last = names::number(right)?;
+        if last < start { return None; }
+        last.saturating_add(1usize).min(length)
+    };
+    if start >= length { return Some(Selection::Unsatisfied); }
+    Some(Selection::Part(start, end))
+}
+
+fn members(text: &str, length: usize) -> Option<Vec<(usize, usize)>> {
+    let mut spans = Vec::<(usize, usize)>::new();
+    let mut total = 0usize;
+    for (i, part) in text.strip_prefix("bytes=")?.split(',').enumerate() {
+        if i >= 4usize { return None; }
+        if let Selection::Part(a, b) = interval(&format!("bytes={part}"), length)? {
+            total += b - a;
+            if total > 8192usize { return None; }
+            spans.push((a, b));
+        }
+    }
+    Some(spans)
+}
+
+fn multipart(range: &str, bytes: &[u8], mut fields: String) -> Vec<u8> {
+    let size = bytes.len();
+    let Some(spans) = members(range, size) else { return error("400 Bad Request"); };
+    if spans.is_empty() {
+        fields.push_str(&format!("Content-Type: application/octet-stream\r\nContent-Range: bytes */{size}\r\n"));
+        return message("416 Range Not Satisfiable", &fields, b"", false);
+    }
+    let mut body = Vec::<u8>::new();
+    for (a, b) in spans {
+        let data = &bytes[a..b];
+        if data.windows(10usize).any(|s| s == b"--rr-parts") { return error("400 Bad Request"); }
+        let last = b - 1usize;
+        body.extend_from_slice(format!("--rr-parts\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes {a}-{last}/{size}\r\n\r\n").as_bytes());
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--rr-parts--\r\n");
+    fields.push_str("Content-Type: multipart/byteranges; boundary=rr-parts\r\n");
+    message("206 Partial Content", &fields, &body, false)
+}
+
+fn policy(tag: String) -> Box<dyn Fn(&str) -> bool> {
+    Box::new(move |candidate| candidate == tag)
+}
+
+pub struct Transfer {
+    multiple: bool,
+    matches: Box<dyn Fn(&str) -> bool>,
+    candidate: Option<String>,
+    fields: String,
+    bytes: Vec<u8>,
+    range: String,
+}
+
+pub fn artifact(pending: &mut Option<Transfer>, conditions: &Conditions,
+    selected: crate::selected::Selected,
+    bytes: Vec<u8>, head: bool) -> Vec<u8> {
+    let tag = selected.tag();
+    let mut fields = format!("ETag: {tag}\r\nAccept-Ranges: bytes\r\n");
+    if let Some(value) = conditions.validator {
+        let weak = value.strip_prefix("W/").unwrap_or(value);
+        if value == "*" || weak == tag {
+            return message("304 Not Modified", &fields, b"", true);
+        }
+        if weak.len() < 2usize || !weak.starts_with('"') || !weak.ends_with('"')
+            || weak[1usize..weak.len()-1usize].contains('"') {
+            return error("400 Bad Request");
+        }
+    }
+    if !head {
+        if let Some(value) = conditions.range {
+            *pending = Some(Transfer {
+                multiple: conditions.multiple,
+                matches: policy(tag), candidate: conditions.resume.map(|s| s.to_string()),
+                fields, bytes, range: value.to_string(),
+            });
+            return Vec::new();
+        }
+    }
+    fields.push_str("Content-Type: application/octet-stream\r\n");
+    message("200 OK", &fields, &bytes, head)
+}
+
+impl Transfer {
+    pub fn finish(self, body: &mut Option<crate::sender::Sender>) -> Vec<u8> {
+        let mut fields = self.fields;
+        let bytes = self.bytes;
+        if let Some(resume) = self.candidate {
+            if !(self.matches)(&resume) {
+                fields.push_str("Content-Type: application/octet-stream\r\n");
+                return message("200 OK", &fields, &bytes, false);
+            }
+        }
+        if self.multiple && self.range.contains(',') { return multipart(&self.range, &bytes, fields); }
+        fields.push_str("Content-Type: application/octet-stream\r\n");
+        let length = bytes.len();
+        match interval(&self.range, length) {
+            None => error("400 Bad Request"),
+            Some(Selection::Unsatisfied) => {
+                fields.push_str(&format!("Content-Range: bytes */{length}\r\n"));
+                message("416 Range Not Satisfiable", &fields, b"", false)
+            }
+            Some(Selection::Part(start, end)) => {
+                fields.push_str(&format!("Content-Range: bytes {start}-{}/{length}\r\n", end - 1usize));
+                let header = header("206 Partial Content", &fields, crate::span::length(start, end));
+                *body = Some(crate::sender::Sender::new(bytes, start, end));
+                header
+            }
+        }
+    }
+}
+
+pub struct Syntax {}
+
+pub fn parse(text: &str, head: bool) -> Result<Conditions<'_>, Syntax> {
+    let fields = headers(text).ok_or(Syntax {})?;
+    // Ignore Range for HEAD. Conditional decisions retain their precedence.
+    if !head && fields.resume.is_none() && fields.validator.is_none() {
+        if let Some(value) = fields.range {
+            if fields.multiple && value.contains(',') {
+                members(value, 0usize).ok_or(Syntax {})?;
+            } else {
+                interval(value, 0usize).ok_or(Syntax {})?;
+            }
+        }
+    }
+    Ok(fields)
+}

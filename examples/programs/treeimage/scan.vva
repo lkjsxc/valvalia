@@ -2,14 +2,17 @@
 // component syntax and checksum with the normal loader.
 use crate::error::{Error, error};
 use crate::fields::Cursor;
-use crate::inodes::{FILES, POOL, BLOCK, LIMIT, valid};
-use crate::layout::{HEADER, VERSION, MAX_METADATA, checksum};
+use crate::inodes::{FILES, POOL, BLOCK, HOLE, valid};
+use crate::layout::{HEADER, metadata_limit, checksum};
 use crate::claims::{Claims, Mapping, empty};
 use crate::survey::{self, Directory};
 use crate::repair::Plan;
 use std::fmt::Write;
 
 struct Header {
+    version: usize,
+    slots: usize,
+    bitmap: usize,
     generation: usize,
     next_id: usize,
     roots: usize,
@@ -29,7 +32,9 @@ fn header(bytes: &[u8]) -> Result<Header, Error> {
     if c.word()? != u32::from_le_bytes(*b"TREE") as usize {
         return Err(error("magic", 0));
     }
-    if c.word()? != VERSION {
+    let version = c.word()?;
+    if version != 1 && version != 2 &&
+        (version != 3 || bytes.len() < HEADER + 4 || &bytes[HEADER..HEADER+4] != b"MAP3") {
         return Err(error("version", 4));
     }
     let generation = c.word()?;
@@ -37,7 +42,7 @@ fn header(bytes: &[u8]) -> Result<Header, Error> {
         return Err(error("generation", 8));
     }
     let length = c.word()?;
-    if length < 16 || length > MAX_METADATA || bytes.len() != HEADER + length + LIMIT {
+    if length < 16 || length > metadata_limit(version) || bytes.len() < HEADER + length {
         return Err(error("size", 12));
     }
     let base = HEADER + length;
@@ -51,13 +56,25 @@ fn header(bytes: &[u8]) -> Result<Header, Error> {
     }
     let metadata = c.word()?;
     let data = c.word()?;
+    if version == 3 {
+        c.word()?;
+    }
+    let max_slots = if version == 3 { POOL } else { crate::inodes::WIDE };
+    let slots = if version == 1 { 128 } else { c.word()? };
+    if slots == 0 || slots > max_slots || slots % 8 != 0 {
+        return Err(error("pool", HEADER));
+    }
+    let bitmap = c.at;
+    if base < bitmap + slots / 8 || bytes.len() - base != slots * BLOCK {
+        return Err(error("size", 12));
+    }
     if checksum(&bytes[base..]) as usize != data {
         return Err(error("payload", 28));
     }
     let mut prefix = bytes[..base].to_vec();
     prefix[24..28].fill(0);
     let intact = checksum(&prefix) as usize == metadata;
-    Ok(Header { generation, next_id, roots, base, metadata, intact })
+    Ok(Header { version, slots, bitmap, generation, next_id, roots, base, metadata, intact })
 }
 
 struct Walk<'a> {
@@ -82,7 +99,7 @@ impl<'a> Walk<'a> {
         let length = c.word()?;
         let links = c.word()?;
         let pages = c.word()?;
-        if length > LIMIT || pages > POOL ||
+        if length > crate::inodes::limit(self.head.version) || pages > POOL ||
             (pages == 0 && length != 0) ||
             (pages > 0 && (length <= (pages - 1) * BLOCK || length > pages * BLOCK)) {
             return Err(error("length", at + 4));
@@ -94,8 +111,27 @@ impl<'a> Walk<'a> {
         writeln!(self.log, "inode {at} {id} {length} {links} {} {}",
                  binding.total, binding.first).unwrap();
         let position = c.at;
-        let slots = c.vector(pages)?;
-        let map = Mapping { at: position, id, root, length, slots };
+        let width = self.head.version.min(2);
+        let used = pages * width;
+        let bytes = if self.head.version == 3 {
+            (used + BLOCK - 1) / BLOCK * BLOCK
+        } else { used };
+        let raw = c.vector(bytes)?;
+        for j in used..bytes {
+            if raw[j] != 255 {
+                return Err(error("map-padding", position + j - j % 2));
+            }
+        }
+        let mut slots = Vec::new();
+        for j in 0..pages {
+            let low = raw[j * width] as u16;
+            if width == 2 {
+                slots.push(low + 256 * raw[j * width + 1] as u16);
+            } else {
+                slots.push(if low == 255 { HOLE } else { low });
+            }
+        }
+        let map = Mapping { width, at: position, id, root, length, slots };
         self.claims.add_file(&map, self.bytes, self.head.base, &mut self.log)?;
         self.files += 1;
         Ok(())
@@ -138,17 +174,18 @@ impl<'a> Walk<'a> {
 #[authority()]
 pub fn inspect(bytes: &[u8]) -> Result<Survey, Error> {
     let head = header(bytes)?;
-    let mut c = Cursor { bytes: &bytes[..head.base], at: 48 };
+    let mut c = Cursor { bytes: &bytes[..head.base], at: head.bitmap + head.slots / 8 };
     let plan = Plan {
         corrections: Vec::new(),
         base: head.base,
         stored_sum: head.metadata,
         intact: head.intact,
     };
+    let claims = empty(head.slots);
     let mut walk = Walk {
         bytes,
         head,
-        claims: empty(),
+        claims,
         plan,
         labels: Vec::new(),
         log: String::new(),
@@ -161,7 +198,7 @@ pub fn inspect(bytes: &[u8]) -> Result<Survey, Error> {
     if c.at != walk.head.base {
         return Err(error("trailing", c.at));
     }
-    walk.claims.reconcile(bytes, c.at, &mut walk.plan, &mut walk.log)?;
+    walk.claims.reconcile(bytes, c.at, walk.head.bitmap, &mut walk.plan, &mut walk.log)?;
     let summary = format!("scan {} {} {} {} {} {}\n",
                           walk.head.generation, walk.head.roots, walk.edges, walk.files,
                           walk.claims.references, walk.claims.allocated);

@@ -2,6 +2,7 @@ use crate::fields::{bad, number, Problem};
 use crate::storage;
 
 pub struct Checkpoint {
+    pub wide: bool,
     pub at: usize,
     pub restore: bool,
     pub validated: bool,
@@ -11,7 +12,7 @@ pub struct Checkpoint {
 
 pub fn plain() -> Checkpoint {
     Checkpoint {
-        at: 4097, restore: false, validated: true,
+        wide: false, at: 8193, restore: false, validated: true,
         saved: String::new(), journal: String::new(),
     }
 }
@@ -19,13 +20,15 @@ pub fn plain() -> Checkpoint {
 pub fn setup(root: &mut Directory, row: &[&str], identity: String) -> Result<Checkpoint, Problem> {
     let mut point = plain();
     point.journal = identity;
-    if row[0] == "pause" {
-        point.at = number(row, 9, 4096)?;
+    point.wide = row[0] == "segment" || row[0] == "continue";
+    let limit = if point.wide { 8192 } else { 4096 };
+    if row[0] == "pause" || row[0] == "segment" {
+        point.at = number(row, 9, limit)?;
     } else {
-        point.saved = storage::read(root, "frontier", 1048576)?;
+        point.saved = storage::read(root, "frontier", if point.wide { 2097152 } else { 1048576 })?;
         let first = point.saved.lines().next().unwrap_or("");
         let fields = ["resume", first];
-        point.at = number(&fields, 1, 4096)?;
+        point.at = number(&fields, 1, limit)?;
         point.restore = true;
         point.validated = false;
     }

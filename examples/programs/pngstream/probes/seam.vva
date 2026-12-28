@@ -1,0 +1,45 @@
+// Each block independently scores None, Sub and Up on restored samples.
+const PITCH: usize = 5;
+fn filter(data: &[u8], start: usize, dest: &mut [u8]) {
+    for local in 0..dest.len() / (PITCH + 1) {
+        let y = start + local;
+        let mut best = usize::MAX;
+        let mut choice = 0usize;
+        let at = local * (PITCH + 1);
+        for kind in 0..3 {
+            let mut cost = 0usize;
+            for x in 0..PITCH {
+                let i = y * PITCH + x;
+                let guess = if kind == 1 && x != 0 { data[i-1] }
+                    else if kind == 2 && y != 0 { data[i-PITCH] } else { 0 };
+                cost += (data[i].wrapping_sub(guess) as i8 as i32).abs() as usize;
+            }
+            if cost < best { best = cost; choice = kind; }
+        }
+        dest[at] = choice as u8;
+        for x in 0..PITCH {
+            let i = y * PITCH + x;
+            let guess = if choice == 1 && x != 0 { data[i-1] }
+                else if choice == 2 && y != 0 { data[i-PITCH] } else { 0 };
+            dest[at+1+x] = data[i].wrapping_sub(guess);
+        }
+    }
+}
+
+fn bands(data: &[u8], cut: usize, dest: &mut [u8]) {
+    let (top, bottom) = dest.split_at_mut(cut * (PITCH + 1));
+    let _ = par { filter(data, 0, top), filter(data, cut, bottom) };
+}
+
+pub fn main(mut out: Stdout, threads: Threads, mut args: Arguments) {
+    let count = if args.args().is_empty() { 1usize } else { 1000usize };
+    let data = [1u8, 2, 3, 4, 5, 90, 2, 80, 3, 70, 91, 3, 81, 4, 71,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut rows = [0u8; 30];
+    for cut in [2usize, 0, 5, 4] {
+        threads.run(|| {
+            for _ in 0..count { bands(&data, cut, &mut rows); }
+        });
+        out.write(&rows);
+    }
+}

@@ -1,0 +1,5 @@
+#[requires(settled <= issued)]
+#[ensures(result == issued - settled)]
+pub fn outstanding(issued: usize, settled: usize) -> usize {
+    issued - settled
+}

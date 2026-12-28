@@ -55,16 +55,15 @@ fn generate<const STRIDE: usize>(current: &[u8], previous: &[u8], out: &mut [u8]
 }
 
 #[authority()]
-fn group<'a, const STRIDE: usize>(pixels: &[u8], row: usize, first: usize,
+fn group<'a, const STRIDE: usize>(pixels: &[u8], row: usize, prior: &[u8],
                                   out: &'a mut [u8]) -> Vec<Candidates<'a>> {
     let pitch = FILTERS * row;
     let count = out.len() / pitch;
-    for local in 0..count {
-        let y = first + local;
+    for y in 0..count {
         let start = y * row;
-        let previous = if y == 0 { &pixels[..0] } else { &pixels[start - row..start] };
+        let previous = if y == 0 { prior } else { &pixels[start - row..start] };
         let current = &pixels[start..start + row];
-        let begin = local * pitch;
+        let begin = y * pitch;
         generate::<STRIDE>(current, previous, &mut out[begin..begin + pitch]);
     }
     // Reborrow only after the last write. The returned views do not need
@@ -85,30 +84,42 @@ pub struct Groups<'a> {
 
 #[authority()]
 pub fn parallel<'a>(layout: Layout, pixels: &[u8], workspace: &'a mut [u8]) -> Groups<'a> {
-    let half = layout.height / 2;
+    bands(layout, pixels, workspace, layout.height / 2)
+}
+
+/// Each worker sees only its own rows plus an explicit row of context.
+/// A split at zero leaves a single serial traversal in the second arm.
+#[authority()]
+pub fn bands<'a>(layout: Layout, pixels: &[u8], workspace: &'a mut [u8],
+                 half: usize) -> Groups<'a> {
+    let cut = half * layout.row;
+    let upper = &pixels[..cut];
+    let lower = &pixels[cut..];
+    let empty = &pixels[..0];
+    let prior = if half == 0 { empty } else { &pixels[cut-layout.row..cut] };
     let (lo, hi) = workspace.split_at_mut(half * layout.row * FILTERS);
     if layout.stride == 3 {
         let (top, bottom) = par {
-            group::<3>(pixels, layout.row, 0, lo),
-            group::<3>(pixels, layout.row, half, hi)
+            group::<3>(upper, layout.row, empty, lo),
+            group::<3>(lower, layout.row, prior, hi)
         };
         Groups { top, bottom }
     } else if layout.stride == 6 {
         let (top, bottom) = par {
-            group::<6>(pixels, layout.row, 0, lo),
-            group::<6>(pixels, layout.row, half, hi)
+            group::<6>(upper, layout.row, empty, lo),
+            group::<6>(lower, layout.row, prior, hi)
         };
         Groups { top, bottom }
     } else if layout.stride == 8 {
         let (top, bottom) = par {
-            group::<8>(pixels, layout.row, 0, lo),
-            group::<8>(pixels, layout.row, half, hi)
+            group::<8>(upper, layout.row, empty, lo),
+            group::<8>(lower, layout.row, prior, hi)
         };
         Groups { top, bottom }
     } else {
         let (top, bottom) = par {
-            group::<4>(pixels, layout.row, 0, lo),
-            group::<4>(pixels, layout.row, half, hi)
+            group::<4>(upper, layout.row, empty, lo),
+            group::<4>(lower, layout.row, prior, hi)
         };
         Groups { top, bottom }
     }

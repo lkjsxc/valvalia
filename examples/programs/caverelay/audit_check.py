@@ -45,16 +45,7 @@ def typed(value):
 def audit(run, root, target, compiler, emit, engine):
     compare(run(root, ["export data1", "export data1", "export ../bad"]),
             ["export data1 7 9", "E disk 0 dataset", "E export 1 name"])
-    with tempfile.TemporaryDirectory(dir=target) as tmp:
-        archive = Path(tmp) / "peer.tar"
-        subprocess.run(["git", "archive", "-o", archive, PIN, PEER, "LICENSE", "NOTICE"],
-                       check=True, timeout=30)
-        subprocess.run(["tar", "-xf", archive, "-C", tmp], check=True, timeout=30)
-        ir = emit(Path(tmp) / PEER)
-        data = "".join(f"data1\t{mode}\t{query}\n" for mode, query in QUERIES)
-        result = compiler("run", ir, "--engine", engine, "--grant", f"tables={root}",
-                          "--grant", "input", "--grant", "out", "--grant", "threads=2",
-                          data=data).splitlines()
+    result = query_peer(root, target, compiler, emit, engine, "data1", QUERIES)
     with closing(sqlite3.connect(":memory:")) as db:
         dataset(db, root / "data1")
         count = 0
@@ -74,3 +65,17 @@ def audit(run, root, target, compiler, emit, engine):
     assert final.status == 1
     compare(run(root, [f"show {winner}"]), [f"attempt {winner} {key}", *rows])
     print("Row Query", PIN, count, "ordered rows, winner", winner, rows[-1])
+
+
+def query_peer(root, target, compiler, emit, engine, name, queries):
+    with tempfile.TemporaryDirectory(dir=target) as tmp:
+        archive = Path(tmp) / "peer.tar"
+        subprocess.run(["git", "archive", "-o", archive, PIN, PEER, "LICENSE", "NOTICE"],
+                       check=True, timeout=30)
+        subprocess.run(["tar", "-xf", archive, "-C", tmp], check=True, timeout=30)
+        ir = emit(Path(tmp) / PEER)
+        data = "".join(f"{name}\t{mode}\t{query}\n" for mode, query in queries)
+        result = compiler("run", ir, "--engine", engine, "--grant", f"tables={root}",
+                          "--grant", "input", "--grant", "out", "--grant", "threads=2",
+                          data=data).splitlines()
+    return result

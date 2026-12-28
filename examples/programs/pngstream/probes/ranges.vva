@@ -1,0 +1,28 @@
+struct Pass { starts: Vec<usize>, pitch: usize }
+
+fn select<'a>(data: &'a [u8], plan: &[Pass]) -> Vec<Vec<&'a [u8]>> {
+    let mut rows = Vec::new();
+    for pass in plan {
+        let group: Vec<&'a [u8]> = pass.starts.iter()
+            .map(|i| &data[*i..*i + pass.pitch]).collect();
+        rows.push(group);
+    }
+    rows
+}
+
+pub fn main() {
+    // Five two-bit indices occupy two bytes, including six padding bits.
+    let data = vec![0x1bu8, 0x7f, 0xe4, 0xbf, 0xff];
+    let rows = {
+        let plan = vec![Pass { starts: vec![0usize, 2], pitch: 2 },
+                        Pass { starts: Vec::new(), pitch: 1 },
+                        Pass { starts: vec![4usize], pitch: 1 }];
+        select(&data, &plan)
+    };
+    assert_eq!(rows.len(), 3usize);
+    assert_eq!(rows[0].len(), 2usize);
+    assert_eq!(rows[0][0], b"\x1b\x7f");
+    assert_eq!(rows[0][1], b"\xe4\xbf");
+    assert!(rows[1].is_empty());
+    assert_eq!(rows[2][0], b"\xff");
+}

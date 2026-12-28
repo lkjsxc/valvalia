@@ -1,15 +1,19 @@
 # Cache Log
 
 Run from the repository root with `VALVALIA_COMPILER` set to a built valvalia.
-The [checks](check.py) need Python 3, Git, tar and two commits in local history.
+The [checks](check.py) need Python 3, Git, tar and three commits in local history.
 They export Build Mill at
-`760d8633fa37e709013dcda71631b80b958cdd6f` and Cache Carry at
+`760d8633fa37e709013dcda71631b80b958cdd6f`, Cache Carry at
 `ef4307932d5a22375814a7a417f6896d7e43825e`,
-including both licenses, into a temporary directory under target.
+and Run Routes at `3b27145fa6e2cdf5f88cdc4d235726071d56b156`,
+including LICENSE and NOTICE, into temporary directories under target.
+The default subprocess timeout is 45 seconds. For a shared host set it
+to 120 as below. The native thread check uses Linux /proc.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 12
+export VALVALIA_CACHELOG_SECONDS=120
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 40
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 40
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -27,7 +31,7 @@ STOP is a test hook that sends OK and exits, closing all peers.
 Eight clients share a 64-key table. The [readiness loop](service.vva) uses
 30-second deadlines per receive and reply phase, 8192 queued bytes per peer,
 up to eight requests per borrowed batch and four digits per RESP length.
-Framing errors close a peer after an error. A complete invalid command
+Framing errors close a peer after an error. A complete invalid ordinary command
 returns an error and leaves later requests usable. Earlier accepted commands
 stand. The [decoder](resp.vva) and [visitor](command.vva) release all borrowed
 slices before [compaction](peer.vva). The implementation uses the readiness
@@ -72,7 +76,7 @@ after the original key and value slices have been released and overwritten.
   directory, then truncates and syncs `tail`. The snapshot starts with
   `43 4c 53 01`, big-endian u64 stream and last ID, then the Cache Carry
   count and records without CCM magic. Count can be zero. All values must
-  be present. FNV-1a-32 covers all preceding bytes. Limit 338,330 bytes.
+  be present. FNV-1a-32 covers all preceding bytes. Limit 343,003 bytes.
   [Recovery](recovery.vva) checks the physical sequence even under overlap,
   skips through the snapshot ID and finishes a pending rotation when the
   old log ends there. A mixed old prefix and newer suffix consume physical
@@ -89,8 +93,8 @@ after the original key and value slices have been released and overwritten.
 
 ## Pull replication
 
-For a complete disposable run including the pinned client, two writer
-lifetimes and two live follower lifetimes, use the [demo](demo.py).
+For a complete disposable run including the pinned client, three writer
+lifetimes, a lost fenced reply and three live follower lifetimes, use the [demo](demo.py).
 
 ```sh
 nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/demo.py native
@@ -145,7 +149,7 @@ replication compatibility.
 [Protocol](replication.vva) integers are big-endian. PULL1 is a RESP array
 of three bulk strings containing the command, u64 stream and u64 last ID.
 A cursor above the writer's last ID or the wrong stream returns an error.
-Success is one bulk string, at most 1,408,954 bytes, with these fields.
+Success is one bulk string, at most 1,413,627 bytes, with these fields.
 
 | Bytes | Field |
 | --- | --- |
@@ -164,7 +168,7 @@ ID refuse the batch. [Follower storage](replica.vva) retains up to the last
 the batch. The `replica` file stores `43 4c 46 01`, u32 snapshot size,
 u8 history count, the current snapshot including cursor, recent frames and
 a final FNV-1a-32. It uses the same sync and rename protocol as a checkpoint.
-The file is bounded by 482,631 bytes.
+The file is bounded by 487,304 bytes.
 
 The checks use independent RESP and journal parsers and compare exact snapshot,
 batch and replica bytes. They split replies, drop transfers and reject a bad
@@ -333,3 +337,368 @@ A future cursor or invalid count is refused. On any early EOF, including
 the 30-second idle deadline, reconnect using the last complete ID.
 [Tests](subscriptions.py) compare the full journal bytes across live
 writes, retries, automatic compaction and resumption.
+
+## Restore a build
+
+After CHECKPOINT, pass a complete snapshot on stdin to [restore](restore.vva).
+Use the expected decimal stream ID (0 for a local writer) and build name.
+
+```sh
+dest=$(mktemp -d target/restore.XXXXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/restore.vva \
+  --engine native --grant args --grant input --grant "root=$dest" --grant out --grant status \
+  -- 0 build1 < "$root/snapshot"
+```
+
+The [reader](bundle.vva) verifies sorted CLM names, sizes and checksums in
+one snapshot before staging any files. It restores only listed outputs.
+Use an exclusive private destination. The lock protects a disposable
+`.partial` directory there. Retry clears up to 16 leftover files after
+an interruption. A no-replace rename publishes the synced directory as
+`ready`. Success writes the CLM bytes. A refusal exits 1. If the final
+directory sync fails, inspect ready before retrying. Listing assumes a
+small trusted directory. [Checks](restore.py) interrupt after the first file.
+
+## Stream-bound resume
+
+`RESUME stream cursor count` uses the same finite connection as SUBSCRIBE
+with an extra eight-byte big-endian nonzero stream. Use uppercase names
+for SUBSCRIBE, RESUME, WATCH and TOUCHES. A mismatched stream,
+a frozen writer or a bad cursor or count gets a subscription error.
+Advance a local cursor only after consuming the entire frame. [Checks](resume.py)
+disconnect without reading the batch reply, compact, reopen and compare
+both replay paths with a separate map and subscriber positions. A scratch
+checkpoint that omits the only client increments both keys a second time.
+
+## Conditional groups
+
+`ONCE client sequence CAS mutation...` uses BATCH framing. Append the
+expected decimal u64 version as the last bulk of **each inner array**.
+All versions refer to the same pre-commit view, including repeated keys.
+A mismatch gives `-ERR version` and consumes no sequence. `VERSION key`
+returns a decimal bulk. Enroll an absent key at zero. Existing untracked
+values give `untracked` and must be removed before enrollment. Every
+successful mutation of an enrolled key increments its counter, including
+ordinary writes and deletes. A tombstone keeps the counter. Enrollment
+stops at 64 distinct keys, and exhausted counters refuse further writes.
+Each ONCE mode name (BATCH, CAS or JOIN) must be uppercase.
+
+CLS version 3 adds the [version table](revision.vva) between receipts and
+rows. A u8 count precedes entries in enrollment order, each with u8 key
+length, key and big-endian u64 counter. [Checks](compare.py) compare local
+and replicated application, a failed final condition and checkpoint bytes.
+
+## Two-buffer groups
+
+`ONCE client sequence JOIN first second` takes two nonempty RESP pipelines
+as bulks, together 2..4 mutations in BATCH order. [Preflight](groups.vva)
+chains borrowed fields, then retains validated mutations and the exact outer
+request for replay. It never concatenates the two inputs. Network reads
+still accumulate in a bounded contiguous queue. [Refill](refill.vva)
+checks every short prefix of two small buffers and overwrites both owners.
+[Socket tests](fragments.py) interleave single-byte writes. TCP may coalesce them.
+
+## Prefix subscriptions
+
+`WATCH stream cursor count prefix...` adds 1..4 raw prefixes of 1..64
+bytes to RESUME. A match on any key emits the **entire frame** once,
+including unrelated keys in the same transaction. This is a selector,
+never an access control. The [closure](selection.vva) owns each prefix.
+Each feed skips unmatched IDs independently, waiting for at most the
+usual idle deadline. Reconnect at the last received ID. A queued reply
+holds at most one 4,509-byte frame plus nine bytes of bulk framing.
+Kernel buffers are separate. [Tests](prefixes.py) defer reads across
+rotation and reconnect between frames.
+
+## Snapshot verification
+
+[Verify](verify.vva) checks the stream, checksum, metadata and rows, then
+writes a canonical snapshot. Use `serial` or `pair` followed by the
+expected decimal stream. Over 32 rows, the paired path finds the middle
+boundary, validates the two intervals independently and checks strict
+order across the seam. Both paths retain the 64-key cap. [Tests](paired.py)
+grant widths 1 and 2 and check identical bytes and duplicate refusals.
+These grants permit scheduling without proving concurrent execution.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/verify.vva \
+  --engine native --grant args --grant input --grant out --grant status --grant threads=2 \
+  -- pair 0 < "$root/snapshot" > "$dest/verified"
+```
+
+## Writer fencing
+
+After recovery under the stable advisory lock, each writer atomically
+publishes and syncs a [generation](generation.vva) file (nonzero big-endian
+u64 and FNV-1a-32). Exhaustion refuses startup. Never unlink lock or remove
+generation from a provisioned root. `GENERATION` returns a decimal bulk.
+Send `FENCE generation request` with one complete ONCE array in the last
+bulk (up to 4096 bytes). A stale generation fails before receipt lookup.
+After takeover obtain the new generation and rewrap the **same inner bytes**.
+Unwrapped requests remain unfenced. [Tests](fencing.py) kill the lock holder
+after a reply and compare two overlapping calls with both possible orders.
+This assumes cooperative local writers sharing one directory and inode.
+
+## Rotation persistence model
+
+[Batch cuts](persistence.py) stop a process either side of log sync,
+snapshot rename and directory sync. Separate synthetic restart images
+discard unsynced bytes or directory names. Assume prefix persistence of
+an append, atomic same-directory rename and atomic truncate. A successful
+sync persists file contents, and directory sync persists the switch.
+The old log remains complete until that switch is durable. An uncertain
+append may be absent, torn or complete. Reopen and retry the same ONCE
+bytes. The tests reopen each image twice. They neither power-cycle a
+host nor cover reordered sectors or a device that ignores sync.
+
+## Rejoin checks
+
+A replacement snapshot must preserve all previously seen receipt identities
+and tracked versions. Counters cannot regress. Equal receipt numbers require
+identical request and reply bytes. A [scripted link](rejoin.py) cuts real
+leader responses during a batch and at the last byte after compaction.
+Readers keep the previous pair until complete publication. A jump to a
+higher receipt number cannot prove ancestry of discarded intermediate
+records. Keep the one-writer, trusted-stream assumption.
+
+## RESP relay
+
+[Pipeline](pipeline.vva) reads 1..8 uppercase SET, GET, DEL or INCR
+arrays (8192 bytes total) on stdin, forwards them on one exact Connector
+and writes scalar replies verbatim. Use the default writer quotas.
+The exchange deadline is 15 seconds. A failure can follow committed
+operations, so never retry ordinary increments blindly.
+
+```sh
+printf '*2\r\n$3\r\nGET\r\n$1\r\nx\r\n' | \
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/pipeline.vva \
+    --engine native --grant input --grant out --grant status --grant clock --grant ready \
+    --grant "peer=127.0.0.1:$PORT"
+```
+
+[Peer checks](peers.py) use an independent Python byte model and socket.
+When redis-server is installed they also use an isolated Unix socket
+with TCP and persistence disabled. Compare canonical decimal inputs,
+binary values and UTF-8 keys containing NUL and CRLF. Each peer's
+overflow error has its own spelling.
+
+## Atomic build publication
+
+For small, fixed sets of 1..3 outputs use the same upload command with a
+second argument, the canonical decimal generation starting at 1. Use an
+unused namespace. Reserve `@build` as the client name. Each
+[publication](publication.vva) compares the previous generation on every
+file and the CLM entry in one CAS. The usual 4096-byte inner and 4352-byte
+total request bounds include all framing. On a lost acknowledgment retry
+the identical files, slot and sequence. Use MGET for one consistent read
+of the known keys and index. Never mix ordinary upload with this mode.
+[Checks](publication.py) run the pinned builder, fail one build, hold a
+writer just before sync while reading the follower, then reopen both.
+
+## Invalidate selected cache entries
+
+On a dedicated writer connection send `TOUCHES stream cursor count` with the
+same eight stream bytes, decimal exclusive cursor and 1–16 count as RESUME.
+After `+OK`, each RESP bulk contains an eight-byte big-endian commit ID then
+one to four keys, each prefixed by its one-byte length (268 payload bytes
+maximum). Keys appear once in first-touch order. A write of an equal value
+or a committed delete of an absent key still invalidates. Refused operations
+and receipt replays issue no new notice. There are no values in this feed.
+Advance the cursor only after the complete bulk. On a gap discard stale
+entries and use PULL1 to obtain a fresh image and cursor before resuming.
+
+## Compare replicated reads
+
+Use `OBSERVE key...` on a writer or follower with 1..7 UTF-8 keys. One
+RESP array gives the stream (eight bytes), decimal last ID, then decimal
+version and value for each key, all as bulks. A null version means a live
+untracked value. A never-enrolled absent key returns version 0. A missing
+value is null even if its version survives as a tombstone.
+
+[Replica tests](two_replicas.py) split different pulls to two followers
+across two writer rotations. They compare each old or new view with the
+observed commit ID and check both persisted files against the same model
+when the replacement snapshot and retained suffix coincide. Replicas
+at the same ID can otherwise retain different duplicate evidence.
+
+## Inspect a retry before sending
+
+`RECEIPT stream client` on either role takes exactly eight big-endian stream
+bytes (zero for a local root) and 1..32 raw client bytes. The two RESP
+bulks are the observed decimal cursor and the latest [receipt](receipt.vva)
+packet or null for an unknown client. The packet contains a big-endian
+u32 byte length and original ONCE array, then a big-endian u32 byte length
+and original reply. Compare the full request before accepting a replay.
+A stream mismatch or uncertain write returns an error.
+
+A follower can lag. Its null or older packet does not establish that the
+writer missed a request. Check with the writer or retry identical bytes
+under the current generation. This command exposes values to any peer,
+so use trusted clients. [Checks](lookup.py) also send a replacement with
+a newer receipt and a regressed key version, then verify that only a
+valid replacement becomes visible.
+
+## Focused checks
+
+Run either engine with one selector. Omitting it runs every checkpoint.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --stage 27
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 27
+```
+
+Each focused run includes three old assertions, once each. They check a
+filled length (2.length), refusal to drop a live hole (2.unsettled) and
+the empty-reply boundary and settlement (6.packet). Checkpoint 27 also
+verifies that omitting 6.packet fails accounting. The first 26 checkpoints
+now report 56 IDs because length and refusal used to share one result.
+Only stages using a peer export it. Every run uses a fresh scratch directory.
+
+## Resnapshot a local read cache
+
+Give [resnapshot.vva](resnapshot.vva) a separate private directory containing
+the eight stream bytes in `stream`. With a running writer and its port set,
+run from the repository root.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/resnapshot.vva \
+  --engine native --grant args --grant out --grant status --grant clock --grant ready \
+  --grant "root=$cache" --grant "peer=127.0.0.1:$port" -- 2
+```
+
+The first run, count 0 or a compaction gap fetches PULL1 from zero.
+Otherwise wait for 1..16 TOUCHES notices (15 seconds per exchange).
+Complete pages evict touched keys. A miss requires a writer read.
+The locked client replaces `cache` with the stream, cursor and remaining
+rows in one CLS1 file and writes those bytes to stdout. Short replies,
+bad IDs or wrong streams fail before replacement. Reopen on a sync error.
+Checkpoint 28 kills a test copy before and after rename and compares both
+resumptions against the next cut. This tests process death on a local
+filesystem with atomic rename, file sync and directory sync.
+
+Checkpoint 29 captures three rotated PULL1 replies, stalls readers at
+different cuts and checks every file before and after GET, OBSERVE and
+RECEIPT. Its changed guard accepts any positive version. Only the exact
+wrong GET (1 instead of 2) and the installed stale file count as detection.
+
+Checkpoint 30 sends empty, NUL, absent and increment fields through JOIN,
+then reopens both roles. The tested compiler still needs the lifetime on
+Visitor, an owned follower outcome and associated error, and an explicit
+empty slice in groups. Both forms of static error in the associated
+result were refused.
+
+## Reconcile batches
+
+[reconcile.vva](reconcile.vva) accepts concatenated validated journal
+frames from one trusted stream on stdin. Grant input, out and status.
+The total input must fit MAX_SNAPSHOT and at most 256 unique consecutive
+positions. It writes each original frame once in order, or fails on a
+gap, changed bytes or malformed frame before emitting any frames.
+
+Use `--stage 31` with the check command above. [shared.py](shared.py)
+exports Run Routes at `3b27145fa6e2cdf5f88cdc4d235726071d56b156` with
+LICENSE and NOTICE. A [second entry](routes_adapter.vva) calls its HTTP
+history handler on an archive with one evicted view and one live view.
+Both entries use identical [ReceiptSet](receipt_set.vva) bytes.
+Pin stream, filter and paging policy for each set. Different page starts
+can end at the same cursor with different bytes, which this set rejects.
+
+WATCH stores a [returned closure](watcher.vva) over the original stream
+and owned prefixes. A later stream with identical IDs cannot match the old
+predicate. Empty keys remain invalid. Checkpoint 32 exercises both stored
+predicates and real subscriptions including deletion.
+
+## Inspect a complete packet
+
+Pipe one stored packet to [drain.vva](drain.vva) with input, out and
+status grants. Each step through the [borrowed iterator](reader.vva)
+emits three RESP bulks, the key, the operand (empty for DEL or INCR),
+and null until the last step returns the full ticket. Inspect the ticket
+for opcodes. This is a structural decoder. It does not establish durability
+or replay the operations. Trailing data or truncation fails before output.
+
+## Check a proposed replacement
+
+[candidate.vva](candidate.vva) requires a read-only follower root with
+stable stream and identity files, input, out and status. Send one RESP bulk holding
+a CLS image (whole wire input bounded by MAX_SNAPSHOT). It prints the
+durable and proposed IDs or the old ID and a refusal. Truncation, malformed
+RESP, incompatible stream, bad checksum and regression remain distinct.
+It never installs the candidate. Recheck against the latest cut before
+switching. Checkpoint 34 compares all root bytes on each path.
+
+## Compare follower histories
+
+[audit.vva](audit.vva) reads one fixed directory containing stream and
+three CLF files named reference, left and right. Grant root, threads=1
+or threads=2, out and status. Supply stable copies from the same stream,
+with neither follower ahead. Each output in left then right order has
+four big-endian u64s (overlap count, first byte divergence or zero,
+cursor and pending commits), then the CLS3 version section. Zero overlap
+proves no agreement. At most 32 recent records per file are compared.
+Checkpoint 35 observes Linux task IDs in its own native child and checks
+that overlapping writes are refused. Scheduling depends on host capacity.
+
+## Confirm a stored receipt
+
+[confirm.vva](confirm.vva) takes a stopped follower Directory (root),
+input, out and status. Supply a RESP bulk containing an observed packet.
+Its client ID selects a stored receipt. The [sealed result](durable.vva)
+can be issued only by the member that locks, validates and syncs the file
+and directory. Output is the eight-byte cursor then the exact stored packet,
+possibly older than the observation. Absence, contention and corruption
+fail. Use a trusted root with a stable lock and stream, local Linux sync
+semantics and cooperating writers. Checksums detect accidents. They do
+not authenticate a hostile file. Use RECEIPT for live readers.
+
+[Backlog](backlog.vva) uses usize positions on the supported 64-bit
+host. Checkpoint 37 rejects a direct 5-of-4 call, traps a counted replay
+on the result clause, and checks zero and one pending. An ahead file
+gets a normal input error before either arm starts.
+
+## Retain batches for a lagging follower
+
+Before opening a replicated writer, optionally set `pin` to one follower's
+last applied ID as eight big-endian bytes. PULL1 can then replay the last
+32 rotated frames after that ID plus the live suffix. A missing predecessor,
+restart, or combined count or size over the existing transfer limits falls
+back to the checkpoint plus suffix. The extra window is process-local,
+bounded by 32 times MAX_FRAME and available to all matching readers.
+It never blocks rotation. TOUCHES and WATCH still use the checkpoint
+boundary. Checkpoint 38 tests the oldest serviceable cursor and one before it.
+
+## Promote a stopped follower
+
+First fence the old writer externally, stop polling and confirm the exact
+stream, last committed cursor and highest former writer generation.
+A local lock cannot stop a writer on another root. With those decimal
+values and a private follower directory, run
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/promote.vva \
+  --engine native --grant args --grant out --grant status --grant "root=$follower" \
+  -- "$stream" "$cursor" "$generation"
+```
+
+Use a nonempty validated replica, an empty tail and an existing lock.
+A successful promotion publishes intent, the generation floor and the
+checkpoint before switching identity. Only that last rename selects
+the writer. Restart the exact command after an interruption, keeping the
+root offline. A different intent fails. An identical retry after switching
+leaves subsequent writes alone. Start main.vva on the promoted directory.
+Its next generation advances past the supplied floor. Use FENCE on retries.
+This is a one-way local operation. The old replica becomes inert.
+
+[Checkpoint 39](promotion.py) kills the tool at each side of the role
+rename. The separate name-loss model permits any synced prefix of the four
+replacements. Until the role changes the saved replica governs, afterwards
+the writer snapshot and tail govern. This assumes atomic rename and effective
+file and directory syncs on one local filesystem. No power loss was induced.
+
+## Avoid stale evidence after promotion
+
+The offline preview and locked confirmation both require an intact follower
+identity for the selected stream. [Checkpoint 40](authority.py) leaves the
+former replica file in place and changes only the identity. Read-only
+preview requires an operator-stable role during inspection. Stop it before
+promoting. A promoted root must serve fresh receipts through its writer.

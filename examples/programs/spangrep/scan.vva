@@ -1,0 +1,51 @@
+use crate::diagnostics::{Fault, fault};
+use crate::winners::Range;
+use crate::wire::number;
+use crate::stream::Stream;
+
+struct Matches<'a> {
+    hits: &'a [Range],
+    reverse: bool,
+    used: usize,
+}
+
+fn matches<'a>(hits: &'a [Range], reverse: bool) -> Matches<'a> {
+    Matches { hits, reverse, used: 0 }
+}
+
+impl<'a> Iterator for Matches<'a> {
+    type Item = Range;
+
+    fn next(&mut self) -> Option<Range> {
+        if self.used == self.hits.len() { return None; }
+        let i = if self.reverse { self.hits.len()-1-self.used } else { self.used };
+        self.used += 1;
+        Some(self.hits[i])
+    }
+}
+
+struct Scan<'a> {
+    forward: Matches<'a>,
+    backward: Matches<'a>,
+}
+
+impl<'a> Scan<'a> {
+    fn step(&mut self, direction: usize) -> Option<Range> {
+        if direction == 0 { self.forward.next() } else { self.backward.next() }
+    }
+}
+
+pub fn run(hits: &[Range], src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
+    let mut state = Scan { forward: matches(hits, false), backward: matches(hits, true) };
+    let steps = number(src)?;
+    if steps > 32774 { return Err(fault("steps", steps)); }
+    for _ in 0..steps {
+        let direction = number(src)?;
+        if direction > 1 { return Err(fault("direction", direction)); }
+        match state.step(direction) {
+            Some(h) => out.write(format!("M:{}:{}:{}\n", h.id, h.start, h.end).as_bytes()),
+            None => out.write(b"D\n"),
+        }
+    }
+    Ok(())
+}

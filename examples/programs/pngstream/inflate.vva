@@ -206,7 +206,7 @@ impl<'a, I: Input> Reader<'a, I> {
     }
 }
 
-pub fn read<I: Input>(input: &mut I, out: &mut Output) -> Result<(), Error> {
+fn decode<I: Input>(input: &mut I, out: &mut Output) -> Result<(), Error> {
     let mut source = Reader { input, at: 0, bits: 0, available: 0 };
     let cmf = source.byte()?;
     let flags = source.byte()?;
@@ -230,4 +230,20 @@ pub fn read<I: Input>(input: &mut I, out: &mut Output) -> Result<(), Error> {
         return Err(fail("zlib.trailing", source.at));
     }
     Ok(())
+}
+
+pub struct Failure {
+    pub cause: Error,
+    pub offset: usize,
+}
+
+pub fn read(input: &mut crate::wire::Cursor, out: &mut Output) -> Result<(), Failure> {
+    match decode(input, out) {
+        Ok(()) => Ok(()),
+        Err(cause) => {
+            // The CRC reader already knows the first bad field byte.
+            let offset = if cause.operation == "chunk.crc" { cause.position } else { input.offset() };
+            Err(Failure { cause, offset })
+        }
+    }
 }

@@ -7,6 +7,10 @@ pub fn basename(name: &str) -> bool {
 }
 
 pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<Vec<u8>>, &'static str> {
+    load_bounded(source, name, DOCUMENT)
+}
+
+pub fn load_bounded(source: &mut ReadDirectory, name: &str, limit: usize) -> Result<Vec<Vec<u8>>, &'static str> {
     if !basename(name) { return Err("name"); }
     let mut file = match source.open(name) {
         Ok(file) => file,
@@ -22,7 +26,7 @@ pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<Vec<u8>>, &'st
             Err(_) => return Err("read"),
         };
         total += n;
-        if total > DOCUMENT { return Err("size"); }
+        if total > limit { return Err("size"); }
         used += n;
         if n == 0 {
             if !utf8::valid(&buf[..used]) { return Err("utf8"); }
@@ -63,7 +67,9 @@ use crate::index::Index;
 // The private staging namespace belongs to a single writer. Interrupted
 // files stay invisible under every public name. Never replace a target.
 pub fn publish(dest: &mut Directory, name: &str, bytes: &[u8]) -> Result<String, Fault> {
-    if !basename(name) || name == ".piece-pending" { return Err(Fault { reason: "name", at: 1 }); }
+    if !basename(name) || name == ".piece-pending" || crate::generation::reserved(name) {
+        return Err(Fault { reason: "name", at: 1 });
+    }
     let pending = String::from(".piece-pending");
     let mut file = match dest.create_private(&pending) {
         Ok(file) => file,
@@ -99,7 +105,7 @@ pub fn save(
     publish(dest, words[1], &crate::views::flatten(&rows))
 }
 
-pub fn reopen(dest: &mut Directory, name: &str) -> Result<crate::workspace::Space, Fault> {
+pub fn read_saved(dest: &mut Directory, name: &str) -> Result<Vec<u8>, Fault> {
     if !basename(name) || name == ".piece-pending" { return Err(Fault { reason: "name", at: 1 }); }
     let mut file = match dest.open_regular(name) {
         Ok(file) => file,
@@ -118,5 +124,9 @@ pub fn reopen(dest: &mut Directory, name: &str) -> Result<crate::workspace::Spac
         }
         data.extend_from_slice(&buffer[..n]);
     }
-    crate::archive::decode(&data)
+    Ok(data)
+}
+
+pub fn reopen(dest: &mut Directory, name: &str) -> Result<crate::workspace::Space, Fault> {
+    crate::archive::decode(&read_saved(dest, name)?)
 }

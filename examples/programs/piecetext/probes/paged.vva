@@ -1,0 +1,22 @@
+mod ordered;
+mod selection;
+mod proposals;
+mod pages;
+
+pub fn main() {
+    let rows = proposals::resolve();
+    let mut cursor = pages::pending(&rows.winners);
+    let Ok(empty) = pages::read(&mut cursor, 0, 7) else { panic!("zero"); };
+    assert!(empty.is_empty());
+    let Ok(first) = pages::read(&mut cursor, 2, 7) else { panic!("first"); };
+    assert!(first == vec![0usize, 2]);
+    let Ok(tail) = pages::read(&mut cursor, 8, 7) else { panic!("tail"); };
+    assert!(tail == vec![3usize, 5, 7]);
+    let Ok(done) = pages::read(&mut cursor, 1, 7) else { panic!("done"); };
+    assert!(done.is_empty());
+    let mut late = pages::pending(&rows.winners);
+    assert!(pages::read(&mut late, 2, 5).is_ok());
+    let Err(error) = pages::read(&mut late, 3, 5) else { panic!("past end"); };
+    assert_eq!(error.offset, 7usize);
+    assert_eq!(late.next().unwrap().id, 8usize);
+}

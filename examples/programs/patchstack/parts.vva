@@ -1,0 +1,148 @@
+// Stop-and-wait exchange. One prefix is retained locally. Re-read and
+// check that prefix on each request, including after a process restart.
+use crate::error::{Fault, at};
+use crate::revision::History;
+use crate::{exchange, local, lock, publication, transfer, wire};
+
+const WIDTH: usize = 512;
+const LIMIT: usize = 1048576;
+
+struct Prefix {
+    total: usize,
+    base: Vec<u8>,
+    target: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+fn envelope(offset: usize, total: usize, base: &[u8], target: &[u8], bytes: &[u8]) -> Vec<u8> {
+    let mut data = format!("part 1 {offset} {total}\n").into_bytes();
+    data.extend_from_slice(base);
+    data.extend_from_slice(target);
+    data.extend_from_slice(bytes);
+    let digest = std::sha256::digest(&data);
+    data.extend_from_slice(&digest);
+    data
+}
+
+fn send(history: &History, offset: usize, offer: &[u8]) -> Result<Vec<u8>, Fault> {
+    let mut pos = 0usize;
+    let head = wire::fields(offer, &mut pos)?;
+    if head.len() != 2 || head[0] != "offer" { return Err(at("offer", 0)); }
+    let count = wire::number(&head[1], 86, 0)?;
+    let delta = transfer::send(history, count)?;
+    let mut start = 0usize;
+    let _header = wire::fields(&delta, &mut start)?;
+    let base = wire::take(&delta, &mut start, 32)?;
+    if base != &offer[pos..] { return Err(at("base", count)); }
+    if delta.len() > LIMIT { return Err(at("parts-size", delta.len())); }
+    if offset >= delta.len() || offset % WIDTH != 0 { return Err(at("offset", offset)); }
+    let end = delta.len().min(offset + WIDTH);
+    let target = std::sha256::digest(&delta);
+    Ok(envelope(offset, delta.len(), base, &target, &delta[offset..end]))
+}
+
+fn parse(history: &History, data: &[u8], saved: bool) -> Result<(usize, Prefix), Fault> {
+    if data.len() < 32 { return Err(at("part", 0)); }
+    let end = data.len() - 32;
+    let frame = &data[..end];
+    if std::sha256::digest(frame).as_slice() != &data[end..] { return Err(at("part-sum", 0)); }
+    let mut pos = 0usize;
+    let head = wire::fields(frame, &mut pos)?;
+    if head.len() != 4 || head[0] != "part" || head[1] != "1" { return Err(at("part", 0)); }
+    let offset = wire::number(&head[2], LIMIT, 0)?;
+    let total = wire::number(&head[3], LIMIT, 0)?;
+    let base = wire::take(frame, &mut pos, 32)?;
+    let target = wire::take(frame, &mut pos, 32)?;
+    if transfer::identity(history).as_slice() != base {
+        return Err(at("base", history.actions.len()));
+    }
+    let size = frame.len() - pos;
+    if offset >= total || offset % WIDTH != 0 || size == 0 || size > total - offset {
+        return Err(at("part-size", size));
+    }
+    if saved {
+        if offset != 0 || (size != total && size % WIDTH != 0) { return Err(at("prefix", size)); }
+    } else if size != WIDTH.min(total - offset) { return Err(at("part-size", size)); }
+    Ok((offset, Prefix { total, base: base.to_vec(), target: target.to_vec(), bytes: frame[pos..].to_vec() }))
+}
+
+fn load(store: &mut Directory, history: &History) -> Result<Option<Prefix>, Fault> {
+    match local::read(store, "parts", LIMIT + 256) {
+        Ok(data) => {
+            let (_, prefix) = parse(history, &data, true)?;
+            Ok(Some(prefix))
+        }
+        Err(e) => {
+            if e.operation == "io" && e.position == 2 { return Ok(None); }
+            Err(e)
+        }
+    }
+}
+
+fn progress(prefix: &Prefix) -> Vec<u8> {
+    format!("offset {} {}\n", prefix.bytes.len(), prefix.total).into_bytes()
+}
+
+fn append(store: &mut Directory, history: &History, body: &[u8]) -> Result<Vec<u8>, Fault> {
+    if body.len() > WIDTH + 256 { return Err(at("part-size", body.len())); }
+    let (offset, part) = parse(history, body, false)?;
+    let prefix = match load(store, history)? {
+        None => {
+            if offset != 0 { return Err(at("offset", 0)); }
+            part
+        }
+        Some(mut prior) => {
+            if prior.bytes.len() != offset { return Err(at("offset", prior.bytes.len())); }
+            if prior.target != part.target || prior.total != part.total {
+                return Err(at("transfer", offset));
+            }
+            prior.bytes.extend_from_slice(&part.bytes);
+            prior
+        }
+    };
+    if prefix.bytes.len() == prefix.total
+        && std::sha256::digest(&prefix.bytes).as_slice() != prefix.target.as_slice() {
+        return Err(at("part-target", 0));
+    }
+    let saved = envelope(0, prefix.total, &prefix.base, &prefix.target, &prefix.bytes);
+    local::replace(store, "parts", &saved)?;
+    Ok(progress(&prefix))
+}
+
+pub fn command(name: &str) -> bool {
+    name == "offer" || name == "part" || name == "append" || name == "offset"
+        || name == "install" || name == "clear-parts"
+}
+
+pub fn run(guard: &lock::Held, store: &mut Directory, history: &mut History,
+    words: &[String], body: &[u8]) -> Result<Vec<u8>, Fault> {
+    if words.len() == 2 && words[0] == "part" {
+        return send(history, wire::number(&words[1], LIMIT, 0)?, body);
+    }
+    if words.len() != 1 { return Err(at("command", 0)); }
+    if words[0] == "append" { return append(store, history, body); }
+    if !body.is_empty() { return Err(at("tail", 0)); }
+    if words[0] == "offer" {
+        let mut out = format!("offer {}\n", history.actions.len()).into_bytes();
+        out.extend_from_slice(&transfer::identity(history));
+        return Ok(out);
+    }
+    if words[0] == "clear-parts" {
+        store.remove("parts")?;
+        if let Err(e) = store.sync() { return Err(at("uncertain", e as usize)); }
+        return Ok(b"cleared\n".to_vec());
+    }
+    if words[0] != "offset" && words[0] != "install" { return Err(at("command", 0)); }
+    let prefix = match load(store, history)? {
+        None => return Err(at("no-parts", 0)),
+        Some(value) => value,
+    };
+    if words[0] == "offset" { return Ok(progress(&prefix)); }
+    if prefix.bytes.len() != prefix.total { return Err(at("incomplete", prefix.bytes.len())); }
+    if std::sha256::digest(&prefix.bytes).as_slice() != prefix.target.as_slice() {
+        return Err(at("part-target", 0));
+    }
+    transfer::receive(history, &prefix.bytes)?;
+    publication::finish(guard, store, history, false)?;
+    Ok(exchange::summary(history))
+}

@@ -1,6 +1,19 @@
 //! One input stream holds a sequence of framed requests.
+mod carry;
+mod groups;
+mod workers;
+mod counts;
+mod selection;
 mod address;
 mod reconcile;
+mod reversals;
+mod period;
+mod feed;
+mod review;
+mod ledger;
+mod exceptions;
+mod provenance;
+mod subtotal;
 mod difference;
 mod report;
 mod index;
@@ -88,6 +101,7 @@ fn command(book: &mut Book, args: &[String], out: &mut String) {
         "RENAME" | "UNNAME" if args.len() == 4 => names::edit(book, args),
         "NAME" if args.len() == 5 => names::edit(book, args),
         "COPY" if args.len() == 4 => copying::copy(book, args),
+        "ALLOCATE" if args.len() == 4 => transactions::allocate(book, args),
         "SET" if args.len() == 4 => transactions::set(book, args),
         "UNDO" if args.len() == 2 => history::undo(book, &args[1]),
         "REDO" if args.len() == 2 => history::redo(book, &args[1]),
@@ -112,8 +126,28 @@ fn query(book: &Book, args: &[String], out: &mut String) {
             }
         }
         "CHANGES" if args.len() == 2 => difference::report(book, &args[1], out),
-        "SUBTOTAL" if args.len() == 2 => {
-            if let Err(reason) = reconcile::totals(book, &args[1], out) {
+        "PREVIEW" | "NAMEDSUM" if op == "PREVIEW" || args.len() == 3 => {
+            if let Err(reason) = subtotal::run(book, args, out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
+        "SUBTOTAL" | "PAIRED" if args.len() == 2 => {
+            if let Err(reason) = reconcile::totals(book, &args[1], op == "PAIRED", out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
+        "SOURCES" if args.len() == 4 => {
+            if let Err(reason) = provenance::explain(book, args, out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
+        "REVERSALS" if args.len() == 2 => {
+            if let Err(reason) = reversals::validate(book, &args[1], out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
+        "TRAIL" if args.len() == 3 => {
+            if let Err(reason) = reconcile::trail(book, &args[1], &args[2], out) {
                 out.push_str(&format!("ERR,{}\n", reason));
             }
         }
@@ -184,7 +218,10 @@ fn dispatch(book: &mut Book, journal: &mut snapshot::Journal, lines: &mut stream
     Ok(())
 }
 
-fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
+fn session(threads: Threads, root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
+    let mut periods = Vec::new();
+    let mut months = Vec::new();
+    let mut rules = Vec::new();
     let mut lines = stream::start();
     let mut book = book::new();
     let mut journal = snapshot::start(&book);
@@ -196,19 +233,144 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
         };
         let mut out = String::new();
         match args[0].as_str() {
+            "RESTORE" if args.len() == 10 => {
+                let result = match period::restore(root, &args) {
+                    Ok(next) => { months = next; Ok(()) }
+                    Err(reason) => Err(reason),
+                };
+                response(&mut out, book.version, result);
+            }
+            "CARRY" if args.len() == 3 => {
+                match carry::open(root, &book, &args[1], &args[2]) {
+                    Ok(next) => {
+                        book = next;
+                        journal = snapshot::start(&book);
+                        response(&mut out, 0, Ok(()));
+                    }
+                    Err(reason) => response(&mut out, book.version, Err(reason)),
+                }
+            }
+            "VARIANCE" if args.len() == 3 => {
+                out = match subtotal::variance(&book, &args) {
+                    Ok(n) => format!("VARIANCE,{}\n", n),
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "MOVEMENTS" => {
+                out = match reconcile::movements(&book, &args[1..]) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "TOLERANCE" | "ASSESS" if args.len() == (if args[0] == "ASSESS" { 4 } else { 3 }) => {
+                out = match exceptions::audit(&book, &mut periods, &args) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "CONTRIBUTIONS" if args.len() == 4 => {
+                out = match provenance::contributions_for(&book, &args) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "BALANCES" if args.len() == 3 => {
+                out = match period::compare_file(root, &book, &args) {
+                    Ok(data) => data,
+                    Err(error) => format!("ERR,{}\n", error.detail),
+                };
+            }
+            "RUNNING" if args.len() == 4 => {
+                out = match threads.run(|| workers::paired(&book, &args)) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "PREPARE" | "SELECT" if args.len() == 3 => {
+                response(&mut out, book.version, selection::update(root, &book, &args));
+            }
+            "OPENING" if args.len() == 1 => {
+                match selection::restore(root) {
+                    Ok((next, header)) => {
+                        book = next;
+                        journal = snapshot::start(&book);
+                        out = format!("{}\nOK,0\n", header);
+                    }
+                    Err(reason) => response(&mut out, book.version, Err(reason)),
+                }
+            }
+            "ORIGIN" if args.len() == 3 => {
+                out = match selection::origin(root, &args[1], &args[2]) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "RULE" | "RULES" | "EXCEPTIONS" => {
+                out = match exceptions::run(&book, &mut rules, &args) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "COMPAREFILE" if args.len() == 3 => {
+                let result = ledger::load(root, &args[1])
+                    .and_then(|file| reconcile::external(&book, &file, &args[2], &mut out));
+                if let Err(reason) = result { out.push_str(&format!("ERR,{}\n", reason)); }
+            }
+            "LEDGER" if args.len() == 2 => {
+                match ledger::load(root, &args[1]) {
+                    Ok(file) => {
+                        book = file.book;
+                        journal = snapshot::start(&book);
+                        out = file.offsets;
+                        out.push_str("OK,0\n");
+                    }
+                    Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+                }
+            }
+            "REVIEW" if args.len() == 4 => {
+                out = match review::freeze(&book, &args, &mut journal) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "ACCEPT" if args.len() >= 3 => {
+                let result = review::accept(&mut book, &args, &mut journal);
+                response(&mut out, book.version, result);
+            }
+            "MONTH" if args.len() == 4 => {
+                response(&mut out, book.version, feed::capture(&book, &mut months, &args));
+            }
+            "FEED" if args.len() == 2 => {
+                if let Err(reason) = feed::since(&months, &args[1], &mut out) {
+                    out.push_str(&format!("ERR,{}\n", reason));
+                }
+            }
+            "ARCHIVE" | "CLOSE" if args.len() == 4 => {
+                response(&mut out, book.version, period::close(root, &book, &args));
+            }
             "AUDIT" if args.len() >= 4 => {
                 response(&mut out, book.version, audit::publish(root, &book, &args));
             }
             "CHECKPOINT" if args.len() == 2 => {
                 let result = if args[1] == book.version.to_string() {
-                    snapshot::publish(root, &journal, book.version)
+                    snapshot::publish(root, &mut journal, book.version)
                 } else { Err(format!("VERSION,{}", book.version)) };
                 response(&mut out, book.version, result);
             }
-            "RESUME" if args.len() == 2 => {
-                let result = match args[1].parse::<usize>() {
-                    Ok(expected) => snapshot::reopen(root, expected),
-                    Err(_) => Err(String::from("STALE")),
+            "RETRY" if args.len() == 2 => {
+                out = match snapshot::retry(root, &mut book, &mut journal, &args[1]) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "RECOVER" | "RESUME" if args.len() == (if args[0] == "RECOVER" { 1 } else { 2 }) => {
+                let result = if args.len() == 1 {
+                    snapshot::recover(root)
+                } else {
+                    match args[1].parse::<usize>() {
+                        Ok(expected) => snapshot::reopen(root, expected),
+                        Err(_) => Err(String::from("STALE")),
+                    }
                 };
                 match result {
                     Ok((next, log)) => {
@@ -227,7 +389,7 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
 }
 
 pub fn main(threads: Threads, mut root: Directory, mut input: Stdin, mut out: Stdout) {
-    if let Err(reason) = session(&mut root, &mut input, &mut out) {
+    if let Err(reason) = session(threads, &mut root, &mut input, &mut out) {
         out.write(format!("ERR,{}\n", reason).as_bytes());
     }
 }

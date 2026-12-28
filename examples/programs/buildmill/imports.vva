@@ -1,0 +1,22 @@
+mod error;
+mod dependency;
+mod depfile;
+
+fn normalized(input: &mut Stdin) -> Result<String, error::Fault> {
+    let data = dependency::load(input, dependency::LIMIT)?;
+    let rule = dependency::decode(&depfile::Make, &data)?;
+    let mut line = rule.target;
+    for path in rule.inputs {
+        line.push_str("\t");
+        line.push_str(path.as_str());
+    }
+    line.push_str("\n");
+    Ok(line)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match normalized(&mut input) {
+        Ok(line) => { out.write(line.as_bytes()); }
+        Err(err) => { out.write(format!("error {} {}\n", err.op, err.at).as_bytes()); }
+    }
+}

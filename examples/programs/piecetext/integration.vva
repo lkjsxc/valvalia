@@ -1,7 +1,7 @@
 // Operations with many line and column pairs share one temporary map.
 // Only byte offsets and owned data cross a history boundary.
 use crate::anchors::{self, Selection};
-use crate::chunks::{Store, DOCUMENT};
+use crate::chunks::Store;
 use crate::coordinates::{self, Map};
 use crate::edits::Edit;
 use crate::errors::{syntax, Fault};
@@ -50,13 +50,14 @@ pub fn mark(
 // overlap rule, so there is no ordering dependency on selection names.
 pub fn type_at(
     current: &[Selection],
+    limit: usize,
     words: &[&str],
 ) -> Result<Vec<Edit>, Fault> {
     if words.len() != 2 { return Err(syntax(0)); }
     if current.is_empty() { return Err(Fault { reason: "missing", at: 0 }); }
     let data = literal::decode(words, 1)?;
     let added = data.len() * current.len();
-    if added > DOCUMENT { return Err(Fault { reason: "expansion", at: added }); }
+    if added > limit { return Err(Fault { reason: "expansion", at: added }); }
     let mut changes = Vec::new();
     for mark in current {
         let a = mark.base.offset;

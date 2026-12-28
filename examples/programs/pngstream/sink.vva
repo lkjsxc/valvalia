@@ -1,0 +1,170 @@
+//! Reconstruct bytes before pairing high and low halves. A row callback
+//! borrows both predictor rows and the target until the last channel lands.
+use crate::passes::Pass;
+use crate::region::Rect;
+
+pub trait Sink {
+    type Sample;
+    fn load(&self, source: &[u8], offset: usize) -> Self::Sample;
+    fn store(&self, dest: &mut [u8], offset: usize, sample: Self::Sample);
+    fn size(&self) -> usize;
+}
+
+pub struct Bytes {}
+pub struct Words {}
+
+impl Sink for Bytes {
+    type Sample = u8;
+
+    fn load(&self, source: &[u8], offset: usize) -> u8 {
+        source[offset]
+    }
+    fn store(&self, dest: &mut [u8], offset: usize, sample: u8) {
+        dest[offset] = sample;
+    }
+    fn size(&self) -> usize { 1 }
+}
+
+impl Sink for Words {
+    type Sample = u16;
+
+    fn load(&self, source: &[u8], offset: usize) -> u16 {
+        u16::from_be_bytes([source[offset], source[offset + 1]])
+    }
+    fn store(&self, dest: &mut [u8], offset: usize, sample: u16) {
+        dest[offset..offset+2].copy_from_slice(&sample.to_be_bytes());
+    }
+    fn size(&self) -> usize { 2 }
+}
+
+pub struct Rows<'a> {
+    pub previous: &'a [u8],
+    pub current: &'a mut [u8],
+}
+
+struct Packed<'a> {
+    row: &'a [u8],
+    bit: usize,
+    end: usize,
+    depth: usize,
+    scale: u8,
+}
+
+fn samples<'a>(row: &'a [u8], layout: crate::raw::Layout, i: usize, preserve: bool) -> Packed<'a> {
+    let bit = i * layout.depth;
+    let scale = if preserve { 1 } else { 255 / ((1u8 << layout.depth) - 1) };
+    Packed { row, bit, scale, end: layout.width * layout.depth, depth: layout.depth }
+}
+
+impl<'a> Iterator for Packed<'a> {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8> {
+        if self.bit >= self.end { return None; }
+        let mask = (1u8 << self.depth) - 1;
+        let shift = 8 - self.depth - self.bit % 8;
+        let sample = (self.row[self.bit / 8] >> shift) & mask;
+        self.bit += self.depth;
+        Some(sample * self.scale)
+    }
+}
+
+struct CropReader<'a> {
+    levels: Packed<'a>,
+}
+
+impl<'a> CropReader<'a> {
+    fn write(&mut self, dest: &mut [u8], x: usize, dx: usize, count: usize) {
+        for i in 0..count {
+            dest[x + i * dx] = self.levels.next().unwrap();
+        }
+    }
+}
+
+fn gray(pass: Pass, row: &[u8], preserve: bool, area: &Rect, dest: &mut [u8]) {
+    let delta = area.x.saturating_sub(pass.x);
+    let first = (delta + pass.dx - 1) / pass.dx;
+    let x = pass.x + first * pass.dx - area.x;
+    if first >= pass.layout.width || x >= area.width { return; }
+    let count = (1 + (area.width - 1 - x) / pass.dx).min(pass.layout.width - first);
+    let mut reader = CropReader { levels: samples(row, pass.layout, first, preserve) };
+    // A one-sample head can end inside a packed byte. Resume at the next bit.
+    reader.write(dest, x, pass.dx, 1);
+    reader.write(dest, x + pass.dx, pass.dx, count - 1);
+}
+
+pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
+                        width: usize, preserve: bool, area: &Rect, pixels: &mut [u8]) {
+    let layout = pass.layout;
+    let y = pass.y + pass.dy * line;
+    if y < area.y || y >= area.y + area.height {
+        return;
+    }
+    let start = (y - area.y) * area.width;
+    let right = crate::bounds::end(area.x, area.width, width);
+    if layout.depth < 8 {
+        gray(pass, current, preserve, area, &mut pixels[start..start+(right - area.x)]);
+        return;
+    }
+    let size = sink.size();
+    for i in 0..layout.width {
+        let x = pass.x + i * pass.dx;
+        if x >= area.x && x < right {
+            let dest = (start + x - area.x) * layout.stride;
+            for channel in 0..layout.stride / size {
+                let offset = channel * size;
+                let sample = sink.load(current, i * layout.stride + offset);
+                sink.store(pixels, dest + offset, sample);
+            }
+        }
+    }
+}
+
+/// Every source index must exist, including pixels outside the output.
+pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8; 4]],
+               indices: bool, area: &Rect, pixels: &mut [u8]) -> Result<(), crate::error::Error> {
+    let y = pass.y + pass.dy * line;
+    let depth = pass.layout.depth;
+    let right = crate::bounds::end(area.x, area.width, width);
+    let mask = 255u8 >> (8 - depth);
+    for (i, index) in (0..pass.layout.width).map(|i| {
+        let bit = i * depth;
+        ((row[bit/8] >> (8 - depth - bit%8)) & mask) as usize
+    }).enumerate() {
+        let x = pass.x + i * pass.dx;
+        if index >= palette.len() {
+            return Err(crate::error::fail("palette.index", y * width + x));
+        }
+        if y >= area.y && y < area.y + area.height && x >= area.x && x < right {
+            let at = (y - area.y) * area.width + x - area.x;
+            if indices {
+                pixels[at] = index as u8;
+            } else {
+                pixels[at*4..at*4+4].copy_from_slice(&palette[index]);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// tRNS compares complete, unscaled source tuples, including every low byte.
+pub fn keyed(pass: Pass, line: usize, row: &[u8], key: &[u8], area: &Rect, dest: &mut [u8]) {
+    let layout = pass.layout;
+    let y = pass.y + line * pass.dy;
+    if y < area.y || y >= area.y + area.height { return; }
+    let stride = layout.stride + layout.depth.max(8) / 8;
+    for i in 0..layout.width {
+        let x = pass.x + i * pass.dx;
+        if x < area.x || x >= area.x + area.width { continue; }
+        let at = ((y - area.y) * area.width + x - area.x) * stride;
+        let transparent = if layout.depth < 8 {
+            let level = samples(row, layout, i, true).next().unwrap();
+            dest[at] = level * (255 / ((1u8 << layout.depth) - 1));
+            level == key[0]
+        } else {
+            let src = &row[i * layout.stride..(i + 1) * layout.stride];
+            dest[at..at + layout.stride].copy_from_slice(src);
+            src == key
+        };
+        dest[at + layout.stride..at + stride].fill(if transparent { 0 } else { 255 });
+    }
+}

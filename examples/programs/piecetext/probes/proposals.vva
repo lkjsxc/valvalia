@@ -1,0 +1,35 @@
+use crate::selection::{Candidate, Bounds, Selection, select};
+use crate::ordered::Located;
+
+#[derive(Clone, Copy)]
+pub struct Range { pub a: usize, pub b: usize }
+impl Bounds for Range {
+    fn begin(&self) -> usize { self.a }
+    fn end(&self) -> usize { self.b }
+}
+
+#[derive(Clone, Copy)]
+pub struct Proposal { pub id: usize, pub range: Range }
+impl Candidate for Proposal {
+    type Span = Range;
+    fn span(&self) -> &Range { &self.range }
+}
+
+impl Located for Proposal {
+    type Key = usize;
+    fn location(&self) -> usize { self.range.a }
+    fn bounds(&self, start: usize) -> (usize, usize) { (start, self.range.b) }
+}
+
+pub fn cases() -> Vec<Proposal> {
+    let mut items = Vec::new();
+    for (id, a, b) in [(7usize, 5usize, 7usize), (1, 0, 2), (2, 0, 0),
+                       (3, 1, 4), (4, 2, 2), (5, 2, 4), (6, 3, 5),
+                       (8, 7, 7), (9, 7, 7), (10, 9, 8)] {
+        items.push(Proposal { id, range: Range { a, b } });
+    }
+    items.sort_by_key(|p| p.range.a);
+    items
+}
+
+pub fn resolve() -> Selection<Proposal> { select(cases()) }

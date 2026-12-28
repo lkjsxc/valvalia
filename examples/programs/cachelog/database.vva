@@ -25,9 +25,36 @@ impl<'a> Visitor<'a> for Database {
                 out.extend_from_slice(b"+OK\r\n");
                 return true;
             }
+            Command::Version(key) => match self.table.version(key) {
+                Some(n) => crate::resp::bulk(out, n.to_string().as_bytes()),
+                None => out.extend_from_slice(b"-ERR untracked\r\n"),
+            },
             Command::Get(key) => {
                 self.table.get(key, out);
                 return false;
+            }
+            Command::Receipt(stream, client) => {
+                if stream != &self.store.stream.to_be_bytes()[..] {
+                    out.extend_from_slice(b"-ERR stream\r\n");
+                } else if self.store.uncertain {
+                    out.extend_from_slice(b"-ERR uncertain\r\n");
+                } else {
+                    out.extend_from_slice(b"*2\r\n");
+                    crate::resp::bulk(out, self.store.last.to_string().as_bytes());
+                    self.table.book.inspect(client, out);
+                }
+            }
+            Command::Observe(keys) => {
+                out.extend_from_slice(format!("*{}\r\n", 2 + 2 * keys.len()).as_bytes());
+                crate::resp::bulk(out, &self.store.stream.to_be_bytes());
+                crate::resp::bulk(out, self.store.last.to_string().as_bytes());
+                for key in keys {
+                    match self.table.version(key) {
+                        Some(n) => crate::resp::bulk(out, n.to_string().as_bytes()),
+                        None => out.extend_from_slice(b"$-1\r\n"),
+                    }
+                    self.table.get(key, out);
+                }
             }
             Command::Many(keys) => {
                 out.extend_from_slice(format!("*{}\r\n", keys.len()).as_bytes());
@@ -47,6 +74,16 @@ impl<'a> Visitor<'a> for Database {
             Command::Checkpoint => reply(checkpoint::save(&mut self.store, &self.table), out),
             Command::Import => reply(checkpoint::bootstrap(&mut self.store, &mut self.table), out),
             Command::Changes(n) => inspect::changes(&self.store, n, out),
+            Command::Generation => {
+                crate::resp::bulk(out, self.store.generation.to_string().as_bytes());
+            }
+            Command::Fenced(generation, request) => {
+                if generation == self.store.generation {
+                    self.once(request, out);
+                } else {
+                    out.extend_from_slice(b"-ERR generation\r\n");
+                }
+            }
             Command::Once(request) => self.once(request, out),
             Command::Write(change) => match self.table.prepare(&change) {
                 Ok(plan) => {
@@ -84,9 +121,9 @@ impl Database {
             Ok(Some(saved)) => { out.extend_from_slice(&saved); return; }
             Ok(None) => {}
         }
-        let candidate = match self.table.stage(&request) {
+        let candidate = match crate::revision::check(&request, &self.table) {
             Ok(table) => table,
-            Err(reason) => { out.extend_from_slice(reason); return; }
+            Err(reason) => { out.extend_from_slice(&reason); return; }
         };
         for ticket in &candidate.book.entries {
             if ticket.client == request.ticket.client {

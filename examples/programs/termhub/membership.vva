@@ -10,6 +10,7 @@ pub type Key = Handle<SessionKind>;
 
 pub struct Session {
     pub name: String,
+    pub identity: usize,
     pub slot: usize,
 }
 
@@ -28,6 +29,7 @@ impl Select<Key> for Group {
 }
 
 pub struct Book {
+    high: usize,
     sessions: Arena<Session, SessionKind>,
     keys: Vec<Option<Key>>,
     groups: Vec<Group>,
@@ -40,10 +42,10 @@ pub fn book() -> Book {
     let mut keys = Vec::new();
     for slot in 0..4 {
         let name = script::socket(slot).to_string();
-        keys.push(Some(sessions.insert(Session { name, slot })));
+        keys.push(Some(sessions.insert(Session { name, slot, identity: slot + 1 })));
     }
     for _ in 4..8 { keys.push(None); }
-    Book { sessions, keys, groups: Vec::new(), current: None, previous: None }
+    Book { high: 4, sessions, keys, groups: Vec::new(), current: None, previous: None }
 }
 
 pub fn valid(label: &str) -> bool {
@@ -55,6 +57,8 @@ pub fn valid(label: &str) -> bool {
 }
 
 impl Book {
+    pub fn space(&self) -> usize { super::extent::remaining(usize::MAX, self.high) }
+
     pub fn key(&self, i: usize) -> Key { self.keys[i].unwrap() }
 
     pub fn name(&self, i: usize) -> &str {
@@ -75,10 +79,17 @@ impl Book {
     pub fn present(&self, key: Key) -> bool { self.sessions.contains(&key) }
 
     pub fn register(&mut self, name: &str, socket: &str) -> Option<usize> {
+        let identity = self.high.checked_add(1)?;
+        let slot = self.install(name, socket, identity)?;
+        self.high = identity;
+        Some(slot)
+    }
+
+    fn install(&mut self, name: &str, socket: &str, identity: usize) -> Option<usize> {
         if !valid(name) || self.slot(name).is_some() { return None; }
         for slot in 0..self.keys.len() {
             if self.keys[slot].is_none() && script::socket(slot) == socket {
-                let key = self.sessions.insert(Session { name: name.to_string(), slot });
+                let key = self.sessions.insert(Session { name: name.to_string(), slot, identity });
                 self.keys[slot] = Some(key);
                 return Some(slot);
             }
@@ -173,8 +184,12 @@ impl Book {
     pub fn at(&self, slot: usize) -> Option<Key> { self.keys[slot] }
 
     pub fn save(&self, w: &mut super::segment::Writer) {
+        w.number(self.high);
         for i in 0..8 {
-            if self.keys[i].is_some() { w.string(self.name(i)); }
+            if let Some(key) = self.keys[i] {
+                w.string(self.name(i));
+                w.number(self.session(key).identity);
+            }
             else { w.string(""); }
         }
         w.number(self.groups.len());
@@ -186,12 +201,19 @@ impl Book {
     }
 
     pub fn load(&mut self, r: &mut super::segment::Reader) -> Option<()> {
+        self.high = r.number()?;
+        let mut seen = Vec::new();
         self.keys.clear();
         self.sessions = Arena::new();
         for _ in 0..8 { self.keys.push(None); }
         for i in 0..8 {
             let name = r.string(24)?;
-            if !name.is_empty() { self.register(&name, script::socket(i))?; }
+            if !name.is_empty() {
+                let identity = r.limited(self.high)?;
+                if identity == 0 || seen.contains(&identity) { return None; }
+                seen.push(identity);
+                self.install(&name, script::socket(i), identity)?;
+            }
         }
         let n = r.limited(16)?;
         for _ in 0..n {
@@ -207,5 +229,15 @@ impl Book {
             self.groups.push(Group { label, members });
         }
         Some(())
+    }
+}
+
+pub struct Expired;
+
+impl Book {
+    pub fn resolve(&self, key: Key, identity: usize) -> Result<usize, Expired> {
+        let member = self.lookup(key).ok_or(Expired)?;
+        if member.identity != identity { return Err(Expired); }
+        Ok(member.slot)
     }
 }

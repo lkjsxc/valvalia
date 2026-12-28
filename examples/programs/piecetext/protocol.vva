@@ -82,6 +82,7 @@ pub fn query(index: &Index, store: &Store, words: &[&str]) -> Result<String, Fau
         "starts" if n == 1 => Ok(list(&crate::coordinates::build(index, store).starts())),
         "select" if n >= 3 && n % 2 == 1 => selected(index, store, words),
         "export" if n == 1 => selected(index, store, words),
+        "scanned" if n == 1 => Ok(index.scanned.to_string()),
         "rescored" if n == 1 => Ok(index.rescored.to_string()),
         "stats" if n == 1 => {
             let sum = index.total;
@@ -122,7 +123,7 @@ pub fn execute(history: &mut History, store: &mut Store, words: &[&str]) -> Resu
             } else if words[0] == "batch16" {
                 crate::integration::batch(history.text(), store, words)?
             } else if words[0] == "type" {
-                crate::integration::type_at(&history.node().marks, words)?
+                crate::integration::type_at(&history.node().marks, store.limit, words)?
             } else {
                 crate::edits::parse(words)?
             };
