@@ -114,6 +114,7 @@ fn main() {
                 lines(&f); // stage 3
                 transforms(&f); // stage 4
                 areas(&f); // stage 5
+                trace(&f); // stage 6
             }
             Err((c, i)) => println!("error {c} {i}"),
         }
@@ -278,5 +279,57 @@ fn areas(f: &Face) {
         std::io::stdout()
             .write_all(&bitmap(f, i, 8, 0, *a as usize, 6))
             .unwrap()
+    }
+}
+fn actual(f: &Face, id: usize, size: i32, phase: i32) -> (usize, usize, Vec<u8>) {
+    let (mut w, mut h) = (0, 0);
+    for ((x, y), _) in flatten(f.shapes[id].1) {
+        w = w.max((rounded((x * size) as i64, 8) + phase + 63) as usize / 64);
+        h = h.max((rounded((y * size) as i64, 8) + 63) as usize / 64);
+    }
+    (w, h, bitmap(f, id, size, phase, w, h))
+}
+fn trace(f: &Face) {
+    let mut lru: Vec<((usize, i32, i32), usize)> = vec![];
+    let mut saved = vec![];
+    for (clock, k) in [
+        (1, 8, 0),
+        (2, 9, 0),
+        (1, 8, 0),
+        (1, 8, 17),
+        (1, 9, 17),
+        (1, 8, 17),
+        (3, 11, 31),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let gen = if let Some(i) = lru.iter().position(|(key, _)| *key == k) {
+            println!("H");
+            lru.remove(i).1
+        } else {
+            if lru.len() == 2 {
+                let ((a, b, c), _) = lru.remove(0);
+                println!("E {a} {b} {c}")
+            } else {
+                println!("M")
+            }
+            clock
+        };
+        lru.push((k, gen));
+        saved.push(gen);
+        for g in &saved {
+            print!(
+                "{}",
+                if lru.iter().any(|(_, n)| n == g) {
+                    "+"
+                } else {
+                    "-"
+                }
+            )
+        }
+        std::io::stdout()
+            .write_all(&actual(f, k.0, k.1, k.2).2)
+            .unwrap();
     }
 }

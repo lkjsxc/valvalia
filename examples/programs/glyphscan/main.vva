@@ -1,3 +1,4 @@
+mod cache;
 mod fraction;
 mod scan;
 mod bitmap;
@@ -22,6 +23,7 @@ pub fn main(mut out: Stdout, mut input: Stdin) {
                 probes::lines(&face, &mut out); // stage 3
                 probes::transforms(&face, &mut out); // stage 4
                 probes::areas(&face, &mut out); // stage 5
+                probes::trace(&face, &mut out); // stage 6
             }
             Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
         }

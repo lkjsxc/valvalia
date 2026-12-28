@@ -68,3 +68,26 @@ pub fn areas(face: &crate::font::Font<'_>, out: &mut Stdout) {
         out.write(&image.pixels);
     }
 }
+
+pub fn trace(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    use crate::cache::{Action, Cache, Key};
+    let mut cache = Cache::new(face, 2).unwrap();
+    let mut saved = Vec::new();
+    for (id, size, phase) in [(1usize,8,0), (2,9,0), (1,8,0), (1,8,17),
+                              (1,9,17), (1,8,17), (3,11,31)] {
+        let entry = cache.fill(Key { id, size, phase }).unwrap();
+        match entry.action {
+            Action::Hit => { out.write(b"H\n"); }
+            Action::Miss => { out.write(b"M\n"); }
+            Action::Evict(k) => {
+                out.write(format!("E {} {} {}\n", k.id, k.size, k.phase).as_bytes());
+            }
+        }
+        saved.push(entry.handle);
+        for &h in &saved {
+            if cache.get(h).is_some() { out.write(b"+"); } else { out.write(b"-"); }
+        }
+        let image = cache.get(entry.handle).unwrap();
+        out.write(&image.pixels);
+    }
+}

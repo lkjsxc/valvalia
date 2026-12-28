@@ -1,0 +1,146 @@
+// A cache belongs to a single immutable face. The line stores keys.
+// A handle can be kept across insertions, a bitmap reference cannot.
+use crate::affine::{project, transform};
+use crate::bitmap::{mask, Bitmap};
+use crate::errors::{fault, Fault};
+use crate::fixed::{Dot, Factor};
+use crate::font::{Font, Glyph};
+use crate::outline::{flatten, Segment};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Key {
+    pub id: usize,
+    pub size: i32,
+    pub phase: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Handle {
+    pub slot: usize,
+    pub generation: u64,
+}
+
+pub enum Action {
+    Hit,
+    Miss,
+    Evict(Key),
+}
+
+pub struct Lookup {
+    pub handle: Handle,
+    pub action: Action,
+}
+
+struct Slot {
+    key: Key,
+    generation: u64,
+    used: u64,
+    image: Bitmap,
+}
+
+pub struct Cache<'a> {
+    face: &'a Font<'a>,
+    entries: Vec<Slot>,
+    capacity: usize,
+    clock: u64,
+}
+
+pub fn bounds(lines: &[Segment]) -> Result<(usize, usize), Fault> {
+    let mut x = 0;
+    let mut y = 0;
+    for line in lines {
+        x = x.max(line.a.x).max(line.b.x);
+        y = y.max(line.a.y).max(line.b.y);
+    }
+    if x > 256 * 64 || y > 256 * 64 {
+        return Err(fault(12, 0));
+    }
+    Ok((((x + 63) / 64) as usize, ((y + 63) / 64) as usize))
+}
+
+pub fn raster(glyph: &Glyph<'_>, size: i32, phase: i32) -> Result<Bitmap, Fault> {
+    if size < 1 || size > 63 || phase < 0 || phase >= 64 {
+        return Err(fault(14, 0));
+    }
+    let scale = Factor(size * 8192);
+    let matrix = match transform(scale, Factor(0), Dot(phase), Dot(0)) {
+        Some(m) => m,
+        None => return Err(fault(14, 0)),
+    };
+    let base = flatten(glyph);
+    let lines = match project(&matrix, &base) {
+        Some(value) => value,
+        None => return Err(fault(14, 0)),
+    };
+    let (w, h) = bounds(&lines)?;
+    mask(&lines, w, h)
+}
+
+impl<'a> Cache<'a> {
+    pub fn new(face: &'a Font<'a>, capacity: usize) -> Result<Cache<'a>, Fault> {
+        if capacity == 0 || capacity > 256 {
+            return Err(fault(15, capacity));
+        }
+        Ok(Cache {
+            face,
+            entries: Vec::with_capacity(capacity),
+            capacity,
+            clock: 0,
+        })
+    }
+
+    pub fn get(&self, handle: Handle) -> Option<&Bitmap> {
+        if handle.slot >= self.entries.len() { return None; }
+        let slot = &self.entries[handle.slot];
+        if slot.generation != handle.generation { return None; }
+        Some(&slot.image)
+    }
+
+    // Never roll the clock back or reuse a generation. A failed raster
+    // cannot eject a resident entry.
+    pub fn fill(&mut self, key: Key) -> Result<Lookup, Fault> {
+        if key.id >= self.face.glyphs.len() { return Err(fault(16, key.id)); }
+        let now = match self.clock.checked_add(1) {
+            Some(n) => n,
+            None => return Err(fault(17, 0)),
+        };
+        let mut oldest = 0usize;
+        for i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.clock = now;
+                self.entries[i].used = now;
+                return Ok(Lookup {
+                    handle: Handle { slot: i, generation: self.entries[i].generation },
+                    action: Action::Hit,
+                });
+            }
+            if self.entries[i].used < self.entries[oldest].used { oldest = i; }
+        }
+        let image = raster(&self.face.glyphs[key.id], key.size, key.phase)?;
+        let entry = Slot { key, generation: now, used: now, image };
+        self.clock = now;
+        if self.entries.len() < self.capacity {
+            let slot = self.entries.len();
+            self.entries.push(entry);
+            Ok(Lookup {
+                handle: Handle { slot, generation: now },
+                action: Action::Miss,
+            })
+        } else {
+            let old = self.entries[oldest].key;
+            self.entries[oldest] = entry;
+            Ok(Lookup {
+                handle: Handle { slot: oldest, generation: now },
+                action: Action::Evict(old),
+            })
+        }
+    }
+
+    pub fn draw(&mut self, key: Key) -> Result<&Bitmap, Fault> {
+        let lookup = self.fill(key)?;
+        match self.get(lookup.handle) {
+            Some(image) => Ok(image),
+            None => Err(fault(18, lookup.handle.slot)),
+        }
+    }
+}
