@@ -80,6 +80,7 @@ struct Sim {
 struct Node {
     queued: Vec<u8>,
     received: Vec<u8>,
+    early: std::collections::BTreeMap<usize,Vec<u8>>,
     base: usize,
     cursor: usize,
     mean: usize,
@@ -126,6 +127,8 @@ impl Sim {
                 match *cmd {
                     "send"=>node.queued.extend(rest[0].as_bytes()),
                     "open"=>node.active=true,
+                    "duplicate"=>{node.rules.insert(rest[0].parse().unwrap(),(1,rest[1].parse().unwrap()));}
+                    "delay"=>{node.rules.insert(rest[0].parse().unwrap(),(rest[1].parse().unwrap(),0));}
                     "drop"=>{node.rules.insert(rest[0].parse().unwrap(),(0,0));}
                     _=>panic!("{line}"),
                 }
@@ -175,9 +178,23 @@ impl Sim {
                         node.base=ack;
                     }
                     if p.kind==1 {
-                        if p.seq==node.received.len()+1 {
-                            println!("deliver {now} {side} {} {}",ISN[1-i].wrapping_add(p.seq as u32),hex(&p.data));
-                            node.received.extend(&p.data);
+                        let wire=|n:usize| ISN[1-i].wrapping_add(n as u32+1);
+                        let offset=p.seq-1;
+                        if offset<node.received.len() || node.early.contains_key(&offset) {
+                            println!("ignore {now} {side} {}",wire(offset));
+                        } else {
+                            node.early.insert(offset,p.data.clone());
+                            while let Some(bytes)=node.early.remove(&node.received.len()) {
+                                println!("deliver {now} {side} {} {}",wire(node.received.len()),hex(&bytes));
+                                node.received.extend(bytes);
+                            }
+                            if !node.early.is_empty() {
+                                print!("held {now} {side} {}",wire(node.received.len()));
+                                for (pos,payload) in &node.early {
+                                    print!(" {}+{}",wire(*pos),payload.len());
+                                }
+                                println!();
+                            }
                         }
                         node.send(now,i,ACK,&mut output);
                     }

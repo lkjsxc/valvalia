@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 6
-python3 -B examples/programs/segmentwalk/check.py native --through 6
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 7
+python3 -B examples/programs/segmentwalk/check.py native --through 7
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -57,3 +57,9 @@ error into deviation at 1/4 and sample into mean at 1/8, rounding down.
 Clamp mean plus four deviations to 3..64. Each retry line gives sequence
 and doubled interval capped at 64. Fixture 06 covers a wheel revolution
 and loss of an ACK.
+
+`delay A 3 5` sets a five-tick delay for packet three. `duplicate A 3 5`
+keeps its one-tick delivery and also delivers a copy five ticks after
+sending. Delays are 1..100000. A held line lists next expected and
+each buffered start+length. An ignore line gives a stale, overlapping
+or out-of-window start. Retransmissions preserve original segmentation.

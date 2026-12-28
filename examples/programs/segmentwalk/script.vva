@@ -98,6 +98,16 @@ impl WorldPair {
                 if !side.peer.sender.enqueue(words[2].as_bytes()) { return Err(Error::Limit); }
             }
             "open" if words.len() == 2 => side.peer.active = true,
+            "delay" | "duplicate" if words.len() == 4 => {
+                let delta = number(words[3])?;
+                if delta == 0 || delta > 100000 { return Err(Error::Limit); }
+                let route = if cmd == "delay" {
+                    Route { delay: delta, duplicate: 0 }
+                } else {
+                    Route { delay: 1, duplicate: delta }
+                };
+                side.link.rules.push(Rule { ordinal: number(words[2])?, route });
+            }
             "drop" if words.len() == 3 => {
                 side.link.rules.push(Rule {
                     ordinal: number(words[2])?,
