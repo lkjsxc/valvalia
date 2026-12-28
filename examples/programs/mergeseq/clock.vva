@@ -38,19 +38,19 @@ impl Vector {
     }
 }
 
-fn triple(words: &[&str], start: usize) -> Vector {
+fn triple(words: &[&str], start: usize) -> Option<Vector> {
     let mut v = zero();
     for i in 0..3 {
-        v.seen[i] = words[start + i].parse::<usize>().unwrap();
+        v.seen[i] = words[start + i].parse::<usize>().ok()?;
     }
-    v
+    Some(v)
 }
 
-pub fn compare(words: &[&str]) -> String {
-    let mut a = triple(words, 1);
-    let b = triple(words, 4);
+pub fn compare(words: &[&str]) -> Option<String> {
+    let mut a = triple(words, 1)?;
+    let b = triple(words, 4)?;
     let order = a.relation(&b);
     let covers = a.dominates(&b);
     a.merge(&b);
-    format!("{} {} {} {} {}\n", order, covers, a.seen[0], a.seen[1], a.seen[2])
+    Some(format!("{} {} {} {} {}\n", order, covers, a.seen[0], a.seen[1], a.seen[2]))
 }

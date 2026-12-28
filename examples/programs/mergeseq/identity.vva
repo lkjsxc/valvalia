@@ -47,24 +47,33 @@ pub fn describe(id: &Id) -> String {
     text
 }
 
-fn neighbor<'a>(ids: &'a [Id], word: &str) -> &'a [usize] {
-    let n = word.parse::<usize>().unwrap();
-    &ids[n].path
-}
-
-pub fn allocate(ids: &mut Vec<Id>, words: &[&str]) -> String {
-    let dot = Dot {
-        site: words[1].parse::<usize>().unwrap(),
-        tick: words[2].parse::<usize>().unwrap(),
-    };
-    let id = between(neighbor(ids, words[3]), neighbor(ids, words[4]), dot);
+pub fn allocate(ids: &mut Vec<Id>, words: &[&str]) -> Option<String> {
+    let site = words[1].parse::<usize>().ok()?;
+    let tick = words[2].parse::<usize>().ok()?;
+    let left = words[3].parse::<usize>().ok()?;
+    let right = words[4].parse::<usize>().ok()?;
+    if site >= crate::clock::WIDTH || tick == 0 || tick > 1000000 {
+        return None;
+    }
+    if left >= ids.len() || right >= ids.len() {
+        return None;
+    }
+    if left != 0 && right != 0 && ids[left] >= ids[right] {
+        return None;
+    }
+    let id = between(&ids[left].path, &ids[right].path, Dot { site, tick });
     let mut rank = 0;
     for i in 1..ids.len() {
+        let path = &ids[i].path;
+        let n = path.len();
+        if path[n - 2] == site + 1 && path[n - 1] == tick {
+            return None;
+        }
         if ids[i] < id {
             rank += 1;
         }
     }
     let row = format!("{} {}\n", describe(&id), rank);
     ids.push(id);
-    row
+    Some(row)
 }

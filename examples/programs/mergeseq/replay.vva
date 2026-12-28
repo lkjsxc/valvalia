@@ -1,6 +1,6 @@
 use std::rc::Rc;
 use crate::snapshot::{State, Catalog, LoadError, blank, catalog};
-use crate::edit::{EditError, Operation, Replica, prepare, render};
+use crate::edit::{EditError, Replica, prepare, render};
 use crate::clock::WIDTH;
 
 pub enum Error {
@@ -27,7 +27,7 @@ fn number(s: &str) -> Result<usize, Error> {
 
 pub struct Replay {
     docs: Vec<Rc<State>>,
-    log: Vec<Operation>,
+    journal: crate::delta::Journal,
     saved: Catalog,
     link: crate::network::Link,
     delayed: Vec<(usize, usize)>,
@@ -40,7 +40,7 @@ pub fn start() -> Replay {
     }
     Replay {
         docs,
-        log: Vec::new(),
+        journal: crate::delta::new(),
         saved: catalog(),
         link: crate::network::open(),
         delayed: Vec::new(),
@@ -49,16 +49,39 @@ pub fn start() -> Replay {
 
 impl Replay {
     fn deliver(&mut self, site: usize, n: usize) {
-        let op = self.log[n].clone();
+        let op = self.journal.operations[n].clone();
         Rc::make_mut(&mut self.docs[site]).receive(n, op);
     }
 
     fn send(&mut self, site: usize, n: usize) {
-        if self.link.allows(self.log[n].stamp.site, site) {
+        if self.link.allows(self.journal.operations[n].stamp.site, site) {
             self.deliver(site, n);
         } else {
             self.delayed.push((site, n));
         }
+    }
+
+    fn pull(&mut self, to: usize, from: usize, apply: bool) -> Result<String, Error> {
+        if from >= WIDTH {
+            return Err(Error::Syntax);
+        }
+        let target = &self.docs[to];
+        let source = self.docs[from].doc.clock();
+        let plan = crate::delta::plan(
+            &self.journal, &source, &target.doc.clock(), to, &target.queue, &self.delayed,
+        );
+        let row = plan.describe();
+        if apply {
+            let connected = self.link.allows(from, to);
+            for n in plan.numbers {
+                if connected {
+                    self.deliver(to, n);
+                } else {
+                    self.delayed.push((to, n));
+                }
+            }
+        }
+        Ok(row)
     }
 
     pub fn step(&mut self, w: &[&str]) -> Result<String, Error> {
@@ -66,22 +89,29 @@ impl Replay {
             *self = start();
             return Ok(String::new());
         }
+        if w.len() == 1 && w[0] == "all" {
+            let mut rows = String::new();
+            for site in 0..WIDTH {
+                rows.push_str(&format!("{} {}\n", site, render(&self.docs[site].doc)));
+            }
+            return Ok(rows);
+        }
         if w.len() == 1 && w[0] == "search" {
-            if self.log.is_empty() || self.log.len() > 6 {
+            if self.journal.operations.is_empty() || self.journal.operations.len() > 6 {
                 return Err(Error::Syntax);
             }
-            return Ok(crate::search::enumerate(&self.log));
+            return Ok(crate::search::enumerate(&self.journal.operations));
         }
         if w.len() == 1 && w[0] == "orders" {
-            if self.log.len() != 6 {
+            if self.journal.operations.len() != 6 {
                 return Err(Error::Syntax);
             }
-            for op in &self.log {
+            for op in &self.journal.operations {
                 if op.stamp.tick != 1 || !crate::clock::zero().dominates(&op.needs) {
                     return Err(Error::Syntax);
                 }
             }
-            return Ok(crate::orders::independent(&self.log));
+            return Ok(crate::orders::independent(&self.journal.operations));
         }
         if w.len() == 1 && w[0] == "heal" {
             self.link = crate::network::open();
@@ -101,8 +131,22 @@ impl Replay {
         if site >= WIDTH {
             return Err(Error::Syntax);
         }
+        if w[0] == "audit" && w.len() == 2 {
+            return Ok(crate::audit::report(site, &self.docs[site], &self.journal));
+        }
+        if (w[0] == "delta" || w[0] == "pull") && w.len() == 3 {
+            return self.pull(site, number(w[2])?, w[0] == "pull");
+        }
+        if w[0] == "why" && w.len() == 3 {
+            let n = number(w[2])?;
+            if n >= self.journal.operations.len() {
+                return Err(Error::Syntax);
+            }
+            let state = &self.docs[site];
+            return Ok(self.journal.explain(n, &state.doc.clock(), &state.queue));
+        }
         if w[0] == "sync" && w.len() == 2 {
-            for n in 0..self.log.len() {
+            for n in 0..self.journal.operations.len() {
                 self.send(site, n);
             }
             return Ok(String::new());
@@ -115,7 +159,7 @@ impl Replay {
             return Ok(crate::compact::run(&mut self.docs, site, w[0] == "compact"));
         }
         if w[0] == "save" && w.len() == 2 {
-            return Ok(self.saved.save(site, &self.docs[site], self.log.len()));
+            return Ok(self.saved.save(site, &self.docs[site], self.journal.operations.len()));
         }
         if (w[0] == "load" || w[0] == "join") && w.len() == 3 {
             let slot = number(w[2])?;
@@ -130,7 +174,7 @@ impl Replay {
         }
         if w[0] == "send" && w.len() == 3 {
             let n = number(w[2])?;
-            if n >= self.log.len() {
+            if n >= self.journal.operations.len() {
                 return Err(Error::Syntax);
             }
             self.send(site, n);
@@ -147,7 +191,8 @@ impl Replay {
             return Ok(String::new());
         }
         let value = if w[0] == "ins" && w.len() == 4 {
-            let mut chars = w[3].chars();
+            let scalar = if w[3] == "space" { " " } else { w[3] };
+            let mut chars = scalar.chars();
             let c = chars.next().ok_or(Error::Syntax)?;
             if chars.next().is_some() {
                 return Err(Error::Syntax);
@@ -160,9 +205,9 @@ impl Replay {
         };
         let at = number(w[2])?;
         let op = prepare(&self.docs[site].doc, site, at, value)?;
-        let row = format!("op {} {}\n", self.log.len(), op.describe());
+        let row = format!("op {} {}\n", self.journal.operations.len(), op.describe());
         Rc::make_mut(&mut self.docs[site]).doc.integrate(op.clone());
-        self.log.push(op);
+        self.journal.append(op);
         Ok(row)
     }
 }

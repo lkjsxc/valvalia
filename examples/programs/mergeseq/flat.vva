@@ -15,6 +15,10 @@ pub fn empty() -> Flat {
 }
 
 impl Flat {
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
     pub fn counts(&self, floor: &Vector) -> crate::compact::Counts {
         let mut report = crate::compact::counts();
         for entry in &self.entries {

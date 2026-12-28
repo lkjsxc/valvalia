@@ -113,6 +113,55 @@ fn permutations(order: &mut [usize], at: usize, visit: &mut impl FnMut(&[usize])
     }
 }
 
+fn draw(seed:&mut usize)->usize {
+    *seed=(*seed*48271)%2147483647;
+    *seed
+}
+
+fn speed(rounds:usize,mut seed:usize) {
+    let mut docs=vec![Doc::default();4];
+    let mut digest=0usize;
+    let mut sent=0;
+    let start=std::time::Instant::now();
+    for _ in 0..rounds {
+        for insert in [true,false] {
+            let batch:Vec<_>=docs.iter_mut().enumerate().map(|(i,d)|{
+                if insert {
+                    let c=(b'a'+(draw(&mut seed)%26) as u8) as char;
+                    d.edit(i,0,Some(c)).unwrap()
+                } else {d.edit(i,i,None).unwrap()}
+            }).collect();
+            for (i,d) in docs.iter_mut().enumerate(){
+                let mut order=[0,1,2,3];
+                for k in (1..4).rev() {order.swap(k,draw(&mut seed)%(k+1));}
+                for src in order {
+                    if src!=i {
+                        d.send(src,&batch);
+                        sent+=1;
+                    }
+                }
+            }
+            if insert {
+                let text=docs[0].render();
+                for d in &docs {assert_eq!(text,d.render());}
+                for b in text.bytes(){digest=(digest*131+b as usize)%1000000007;}
+            }else{
+                let frontier=docs[0].clock;
+                for d in &mut docs {
+                    assert_eq!(frontier,d.clock);
+                    assert!(d.rows.values().all(|row|row.1.is_some()));
+                    d.rows.clear();
+                    d.journal.clear();
+                }
+            }
+        }
+    }
+    let ns=start.elapsed().as_nanos();
+    println!("edits {} sends {sent} digest {digest} seed {seed}",rounds*8);
+    for (i,doc) in docs.iter().enumerate(){println!("{i} tick {} {}",doc.clock[i],doc.render());}
+    println!("ns total {ns}");
+}
+
 fn main() {
     let mut saved:Vec<(usize,usize,Doc)>=vec![];
     let mut cut = None;
@@ -146,6 +195,42 @@ fn main() {
                 if w[0]=="join" && (docs[i].clock!=[0;8] || !docs[i].pending.is_empty()) {println!("error occupied")}
                 else if docs[i].clock[i]!=d.clock[i] {println!("error reuse")}
                 else {docs[i]=d.clone();println!("loaded {i} {k}")}
+            }
+            "delta" | "pull" => {
+                let i:usize=w[1].parse().unwrap();
+                let j:usize=w[2].parse().unwrap();
+                let mut numbers=vec![];
+                let (mut buffered,mut transit)=(0,0);
+                for (n,op) in ops.iter().enumerate() {
+                    if docs[i].clock[op.site] >= op.tick || docs[j].clock[op.site]<op.tick {continue}
+                    if docs[i].pending.contains(&n) {buffered+=1}
+                    else if delayed.contains(&(i,n)){transit+=1}
+                    else {numbers.push(n)}
+                }
+                print!("delta");
+                for n in numbers {
+                    print!(" {n}");
+                    if w[0]=="pull" {
+                        if (Some(i)==cut)!=(Some(j)==cut){delayed.push((i,n))}
+                        else {docs[i].send(n,&ops)}
+                    }
+                }
+                println!(" buffered {buffered} transit {transit}");
+            }
+            "why" => {
+                let d=&docs[w[1].parse::<usize>().unwrap()];
+                let op=&ops[w[2].parse::<usize>().unwrap()];
+                print!("{}:{}",op.site,op.tick);
+                if d.clock[op.site]>=op.tick {println!(" seen");continue}
+                if d.clock.iter().zip(op.needs).all(|(&a,b)|a>=b){println!(" ready");continue}
+                print!(" needs");
+                for site in 0..8 {
+                    for tick in d.clock[site]+1..=op.needs[site] {
+                        let buffered=d.pending.iter().any(|&k|ops[k].site==site&&ops[k].tick==tick);
+                        print!(" {site}:{tick}{}",if buffered {"*"}else{""});
+                    }
+                }
+                println!();
             }
             "sync" => {
                 let s:usize=w[1].parse().unwrap();
@@ -191,6 +276,7 @@ fn main() {
                 for n in &d.pending {print!(" {n}");}
                 println!();
             }
+            "speed" => speed(w[1].parse().unwrap(),w[2].parse().unwrap()),
             "search" => {
                 let mut digest=0usize;
                 let mut count=0;
@@ -218,11 +304,16 @@ fn main() {
                 assert!(d.render().starts_with(&format!("[{text}] ")));
                 println!("agree {} {}",d.render(),d.render());
             }
+            "all" => for (i,d) in docs.iter().enumerate(){println!("{i} {}",d.render());},
+            "audit" => {
+                let i:usize=w[1].parse().unwrap();
+                println!("audit {i} ok {}",docs[i].journal_text().chars().count());
+            }
             "show" => println!("{} {}",w[1],docs[w[1].parse::<usize>().unwrap()].render()),
             "ins" | "del" => {
                 let site:usize = w[1].parse().unwrap();
                 let at = w[2].parse().unwrap();
-                let c = w.get(3).and_then(|s|s.chars().next());
+                let c = w.get(3).and_then(|s|if *s=="space" {Some(' ')}else{s.chars().next()});
                 if let Some(op) = docs[site].edit(site, at, c) {
                     let kind = c.map(|c|format!("+{c}")).unwrap_or("-".into());
                     let key = op.key.iter().map(usize::to_string).collect::<Vec<_>>().join(".");

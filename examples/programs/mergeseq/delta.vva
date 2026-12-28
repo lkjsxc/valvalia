@@ -1,0 +1,174 @@
+// Index the journal by writer. At each writer, tick n is stored at n-1.
+// A delta between replicas can then skip entire common prefixes without
+// walking either the text or the already shared part of the journal.
+use crate::clock::{WIDTH, Vector};
+use crate::edit::Operation;
+use crate::identity::Dot;
+use crate::inbox::Inbox;
+
+#[derive(Clone, Copy)]
+struct Range {
+    next: usize,
+    limit: usize,
+}
+
+impl Range {
+    fn remaining(&self) -> usize {
+        self.limit - self.next
+    }
+}
+
+pub struct Journal {
+    by_writer: Vec<Vec<usize>>,
+    pub operations: Vec<Operation>,
+}
+
+pub fn new() -> Journal {
+    Journal {
+        by_writer: vec![Vec::new(); WIDTH],
+        operations: Vec::new(),
+    }
+}
+
+impl Journal {
+    pub fn append(&mut self, op: Operation) {
+        let stamp = op.stamp;
+        let number = self.operations.len();
+        let stream = &mut self.by_writer[stamp.site];
+        assert!(stream.len() + 1 == stamp.tick);
+        stream.push(number);
+        self.operations.push(op);
+    }
+
+    pub fn resolve(&self, dot: Dot) -> Option<usize> {
+        if dot.site >= WIDTH || dot.tick == 0 {
+            return None;
+        }
+        self.by_writer[dot.site].get(dot.tick - 1).copied()
+    }
+
+    // A writer can be ahead on one site and behind on another. Only
+    // include those intervals where the sender can advance the receiver.
+    pub fn difference(&self, source: &Vector, destination: &Vector) -> Delta<'_> {
+        let mut ranges = Vec::new();
+        for site in 0..WIDTH {
+            let next = destination.seen[site];
+            let end = source.seen[site];
+            let limit = if end > next { end } else { next };
+            ranges.push(Range { next, limit });
+        }
+        Delta { journal: self, ranges }
+    }
+
+    // Transitive dependencies are already represented in needs. A row per
+    // writer lets diagnostics borrow operations directly from the journal.
+    fn missing<'a>(&'a self, stamp: Dot, local: &Vector) -> Vec<Vec<&'a Operation>> {
+        let mut rows = Vec::new();
+        if let Some(n) = self.resolve(stamp) {
+            let needs = self.operations[n].needs;
+            for writer in 0..WIDTH {
+                let mut row = Vec::new();
+                for tick in local.seen[writer]..needs.seen[writer] {
+                    let index = self.by_writer[writer][tick];
+                    row.push(&self.operations[index]);
+                }
+                if !row.is_empty() {
+                    rows.push(row);
+                }
+            }
+        }
+        rows
+    }
+
+    pub fn explain(&self, index: usize, clock: &Vector, inbox: &Inbox) -> String {
+        let op = &self.operations[index];
+        let mut text = format!("{}:{}", op.stamp.site, op.stamp.tick);
+        if clock.seen[op.stamp.site] >= op.stamp.tick {
+            text.push_str(" seen\n");
+            return text;
+        }
+        let missing = self.missing(op.stamp, clock);
+        if missing.is_empty() {
+            text.push_str(" ready\n");
+            return text;
+        }
+        text.push_str(" needs");
+        for dep in missing.iter().flatten() {
+            let tag = if inbox.contains(dep.stamp) { "*" } else { "" };
+            text.push_str(&format!(" {}:{}{}", dep.stamp.site, dep.stamp.tick, tag));
+        }
+        text.push('\n');
+        text
+    }
+}
+
+pub struct Delta<'a> {
+    journal: &'a Journal,
+    ranges: Vec<Range>,
+}
+
+impl<'a> Iterator for Delta<'a> {
+    type Item = usize;
+
+    // The immutable journal is in causal order. Merging its eight sorted
+    // subsequences avoids sending late edits before their dependencies.
+    fn next(&mut self) -> Option<usize> {
+        let mut winner = WIDTH;
+        let mut first = self.journal.operations.len();
+        for writer in 0..WIDTH {
+            let range = self.ranges[writer];
+            if range.remaining() == 0 {
+                continue;
+            }
+            let index = self.journal.by_writer[writer][range.next];
+            if index < first {
+                first = index;
+                winner = writer;
+            }
+        }
+        if winner == WIDTH {
+            return None;
+        }
+        self.ranges[winner].next += 1;
+        Some(first)
+    }
+}
+
+pub struct Plan {
+    pub numbers: Vec<usize>,
+    buffered: usize,
+    transit: usize,
+}
+
+impl Plan {
+    pub fn describe(&self) -> String {
+        let mut row = "delta".to_string();
+        for n in &self.numbers {
+            row.push_str(&format!(" {}", n));
+        }
+        row.push_str(&format!(" buffered {} transit {}\n", self.buffered, self.transit));
+        row
+    }
+}
+
+pub fn plan(
+    journal: &Journal, source: &Vector, target: &Vector,
+    site: usize, inbox: &Inbox, delayed: &[(usize, usize)],
+) -> Plan {
+    let mut result = Plan {
+        numbers: Vec::new(),
+        buffered: 0,
+        transit: 0,
+    };
+    for n in journal.difference(source, target) {
+        let stamp = journal.operations[n].stamp;
+        if inbox.contains(stamp) {
+            result.buffered += 1;
+        } else if delayed.iter().any(|m| m.0 == site && m.1 == n) {
+            result.transit += 1;
+        } else {
+            result.numbers.push(n);
+        }
+    }
+    result
+}

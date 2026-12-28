@@ -8,20 +8,28 @@ mod orders;
 mod inbox;
 mod network;
 mod edit;
+mod delta;
+mod audit;
 mod replay;
 mod clock;
 mod identity;
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let log = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    let bytes = input.read_to_end().unwrap();
+    let Ok(log) = String::from_utf8(bytes) else {
+        out.write(b"error utf8\n");
+        return;
+    };
     let mut state = replay::start();
     let mut ids = vec![identity::Id { path: Vec::new() }];
     for line in log.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.len() == 5 && words[0] == "id" {
-            out.write(identity::allocate(&mut ids, &words).as_bytes());
+            let row = identity::allocate(&mut ids, &words);
+            out.write(row.unwrap_or("error id\n".to_string()).as_bytes());
         } else if words.len() == 7 && words[0] == "clock" {
-            out.write(clock::compare(&words).as_bytes());
+            let row = clock::compare(&words);
+            out.write(row.unwrap_or("error clock\n".to_string()).as_bytes());
         } else if !words.is_empty() {
             out.write(replay::dispatch(&mut state, &words).as_bytes());
         }

@@ -44,6 +44,21 @@ impl<'a> Iterator for Cursor<'a> {
 }
 
 impl Arena {
+    pub fn ordered(&self) -> Option<Vec<&Entry>> {
+        let mut result = Vec::new();
+        let mut next = self.head;
+        while let Some(i) = next {
+            // A repeated link cannot lead back out of the cycle.
+            if result.len() >= self.nodes.len() {
+                return None;
+            }
+            let node = self.nodes.get(i)?;
+            result.push(&node.entry);
+            next = node.next;
+        }
+        if result.len() == self.nodes.len() { Some(result) } else { None }
+    }
+
     pub fn cursor(&self) -> Cursor<'_> {
         Cursor { doc: self, next: self.head }
     }

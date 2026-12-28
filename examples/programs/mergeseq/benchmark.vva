@@ -1,0 +1,44 @@
+// This entry alone needs to read the monotonic clock.
+mod arena;
+mod flat;
+mod paired;
+mod snapshot;
+mod compact;
+mod inbox;
+mod edit;
+mod clock;
+mod identity;
+mod speed;
+
+fn request(line: &str) -> Option<(usize, usize)> {
+    let mut fields = line.split_whitespace();
+    if fields.next()? != "speed" {
+        return None;
+    }
+    let rounds = fields.next()?.parse::<usize>().ok()?;
+    let seed = fields.next()?.parse::<usize>().ok()?;
+    if rounds == 0 || rounds > 12500 || seed == 0 || seed >= 2147483647 {
+        return None;
+    }
+    if fields.next().is_some() {
+        return None;
+    }
+    Some((rounds, seed))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut timer: Clock) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(log) = String::from_utf8(bytes) else {
+        out.write(b"error utf8\n");
+        return;
+    };
+    for line in log.lines() {
+        match request(line) {
+            Some((rounds, seed)) => {
+                let row = speed::run(&mut timer, rounds, seed);
+                out.write(row.as_bytes());
+            }
+            None => { out.write(b"error speed\n"); }
+        }
+    }
+}
