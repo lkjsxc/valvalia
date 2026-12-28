@@ -1,3 +1,4 @@
+mod paint;
 mod layout;
 mod run;
 mod cache;
@@ -28,6 +29,7 @@ pub fn main(mut out: Stdout, mut input: Stdin) {
                 probes::trace(&face, &mut out); // stage 6
                 probes::pens(&face, &mut out); // stage 7
                 probes::breaks(&face, &mut out); // stage 8
+                probes::composite(&face, &mut out); // stage 9
             }
             Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
         }

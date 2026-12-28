@@ -117,6 +117,7 @@ fn main() {
                 trace(&f); // stage 6
                 pens(&f); // stage 7
                 breaks(&f); // stage 8
+                composite(&f); // stage 9
             }
             Err((c, i)) => println!("error {c} {i}"),
         }
@@ -457,4 +458,35 @@ fn breaks(f: &Face) {
             println!()
         }
     }
+}
+fn stamp(
+    dst: &mut [u8],
+    stride: usize,
+    src: &(usize, usize, Vec<u8>),
+    x: i32,
+    y: i32,
+    grey: i32,
+    opacity: i32,
+) {
+    for (i, p) in src.2.iter().enumerate() {
+        let sx = x + (i % src.0) as i32;
+        let sy = y + (i / src.0) as i32;
+        if sx >= 0 && sy >= 0 && sx < stride as i32 && sy < (dst.len() / stride) as i32 {
+            let v = &mut dst[sy as usize * stride + sx as usize];
+            let change = rounded(
+                (grey - *v as i32) as i64 * opacity as i64 * (*p as i64),
+                65025,
+            );
+            *v = (*v as i32 + change) as u8;
+        }
+    }
+}
+fn composite(f: &Face) {
+    let mut dst = vec![213; 63];
+    let src = actual(f, 2, 9, 25);
+    for (x, y) in [(-3, -4), (5, -3), (-2, 3), (6, 4), (1, 0), (-20, 0)] {
+        stamp(&mut dst, 9, &src, x, y, 17, 183);
+    }
+    stamp(&mut dst, 9, &src, 0, 1, 255, 71);
+    std::io::stdout().write_all(&dst).unwrap()
 }

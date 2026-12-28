@@ -121,3 +121,15 @@ pub fn breaks(face: &crate::font::Font<'_>, out: &mut Stdout) {
         }
     }
 }
+
+pub fn composite(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    use crate::paint::{band, Ink};
+    let mut image = vec![213u8; 63];
+    let shape = crate::cache::raster(&face.glyphs[2], 9, 25).unwrap();
+    let mut target = band(&mut image, 9, 0).unwrap();
+    for (x, y) in [(-3,-4), (5,-3), (-2,3), (6,4), (1,0), (-20,0)] {
+        target.stamp(&shape, x, y, Ink { value: 17, opacity: 183 });
+    }
+    target.stamp(&shape, 0, 1, Ink { value: 255, opacity: 71 });
+    out.write(&image);
+}
