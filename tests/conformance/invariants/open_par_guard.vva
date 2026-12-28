@@ -1,0 +1,17 @@
+// expect: value 42
+use std::marker::Invariant;
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    fn new() -> Self { Self { value: 0usize } }
+    fn read(p: &Percent) -> usize { p.value }
+    fn set_and_sum(&mut self, n: usize) -> usize {
+        self.value = n;
+        let (a, b) = par { Percent::read(&*self), Percent::read(&*self) };
+        a + b
+    }
+}
+pub fn probe() -> usize {
+    let mut p = Percent::new();
+    p.set_and_sum(21usize)
+}

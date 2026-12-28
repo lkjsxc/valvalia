@@ -1,0 +1,37 @@
+valvalia-ir 1
+# expect: reject E_BORROW 30
+# Reading v[i] reads i while p holds an exclusive loan of it.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Vec<u8>" vec 5
+type "&mut Vec<u8>" ref mut 7
+type "&mut usize" ref mut 4
+fn "probe" 0 4
+local "v" 7 mut
+local "m" 8 let
+local "b" 5 let
+local "u" 0 let
+local "i" 4 mut
+local "p" 9 let
+local "x" 5 let
+local "one" 4 let
+@1 intrinsic 0 "vec_new"
+@1 borrow 1 mut 0
+@1 int 2 7
+@1 intrinsic 3 "vec_push" 1 2
+@1 drop 3
+@2 int 4 0
+@2 borrow 5 mut 4
+@3 read 6 copy 0 index 4
+@4 int 7 1
+@4 assign 7 5 deref
+@5 drop 5
+@5 drop 6
+@5 drop 0
+@5 return 4
+endfn
