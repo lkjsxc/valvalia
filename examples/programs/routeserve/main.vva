@@ -1,7 +1,12 @@
+mod headers;
 mod line;
 
 fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
     let request = line::parse(input)?;
+    if stage >= 2 {
+        let fields = headers::parse(input, request.end)?;
+        return Ok(headers::normalized(&fields));
+    }
     Ok(format!("{} {} {}", request.end, request.method, request.target).into_bytes())
 }
 

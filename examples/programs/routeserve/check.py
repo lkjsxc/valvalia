@@ -30,6 +30,30 @@ def fixtures(through):
     ]:
         case(1, raw, answer, splits=range(len(raw) + 1))
 
+    if through < 2:
+        return
+    host = b"Host:x\r\n"
+    for extra, expected in [
+        (b"X-Foo: \ta \t\r\n", b"x-foo:a\n"),
+        (b"X:a\r\n"*7, b"x:a\n"*7),
+        (b"X:a\r\n"*8, b"431"),
+        (b"X:"+b"a"*126+b"\r\n", b"x:"+b"a"*126+b"\n"),
+        (b"X:"+b"a"*127+b"\r\n", b"431"),
+        (b"hOST:y\r\n", b"400"),
+        (b"bad :value\r\n", b"400"),
+    ]:
+        case(2, good+host+extra+b"\r\n", expected if expected.isdigit() else b"host:x\n"+expected)
+    for n in (112, 113):
+        fields = [b"X:"+b"z"*126]*3 + [b"Y:"+b"z"*(n-4)]
+        raw = good+host+b"\r\n".join(fields)+b"\r\n\r\n"
+        assert len(raw)-len(good) == n+400
+        case(2, raw, b"host:x\n"+b"\n".join(fields).lower()+b"\n" if n == 112 else b"431")
+    for invalid in (b"", b"Host: \r\n", b"HOST:a b\r\n"):
+        case(2, good+invalid+b"\r\n", b"400")
+    for n in (256, 257):
+        target = b"/"+b"x"*(n-14)
+        case(2, b"GET "+target+b" HTTP/1.1\r\n"+host+b"\r\n", b"host:x\n" if n==256 else b"414")
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=45).stdout
@@ -53,7 +77,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=1)
+    parser.add_argument("--through", type=int, default=2)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)
