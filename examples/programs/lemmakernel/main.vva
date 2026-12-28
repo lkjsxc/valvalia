@@ -1,3 +1,4 @@
+mod script;
 mod tactic;
 mod derived;
 mod rule;
@@ -11,7 +12,23 @@ mod term;
 fn run(input: &str) -> String {
     let mut out = String::new();
     let mut k = kernel::Kernel::new();
-    for line in input.lines() {
+    let mut current: Option<script::Script> = None;
+    for raw in input.lines() {
+        let line = raw.trim();
+        if let Some(proof) = &mut current {
+            if line == "end" {
+                out.push_str(&proof.finish());
+                current = None;
+            } else {
+                out.push_str(&proof.line(line));
+            }
+            continue;
+        }
+        if line.starts_with("proof ") {
+            current = Some(script::Script::new());
+            continue;
+        }
+        if line.is_empty() || line.starts_with("//") { continue; }
         let answer = match line {
             "terms" => term::sample(),
             "subst" => logic::sample(),
@@ -24,6 +41,7 @@ fn run(input: &str) -> String {
         };
         out.push_str(&answer);
     }
+    if current.is_some() { out.push_str("error missing end\n"); }
     out
 }
 

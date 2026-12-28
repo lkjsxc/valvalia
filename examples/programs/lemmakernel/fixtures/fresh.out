@@ -1,0 +1,2 @@
+p P(x) |- P(x)
+step 2 bad alli: x free in assumptions

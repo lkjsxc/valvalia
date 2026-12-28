@@ -1,0 +1,4 @@
+proof unsound
+p assume : P(x)
+bad alli p : x
+end

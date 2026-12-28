@@ -1,0 +1,81 @@
+use crate::kernel::{fail, Failure, Kernel};
+use std::collections::HashMap;
+
+// Names belong to a single proof. A failed step terminates the proof so
+// no later reference can accidentally resolve to an intermediate slot.
+pub struct Script {
+    pub kernel: Kernel,
+    slots: HashMap<String, usize>,
+    number: usize,
+    failed: bool,
+}
+
+pub struct Instruction<'a> {
+    pub label: &'a str,
+    pub rule: &'a str,
+    pub references: Vec<&'a str>,
+    pub arg: &'a str,
+}
+
+pub fn read(line: &str) -> Instruction<'_> {
+    let (head, body) = line.split_once(':').unwrap_or((line, ""));
+    let mut fields = head.split_whitespace();
+    Instruction {
+        label: fields.next().unwrap_or(""),
+        rule: fields.next().unwrap_or(""),
+        references: fields.collect(),
+        arg: body.trim(),
+    }
+}
+
+impl Script {
+    pub fn new() -> Script {
+        Script {
+            kernel: Kernel::new(),
+            slots: HashMap::new(),
+            number: 0,
+            failed: false,
+        }
+    }
+
+    fn execute(&mut self, op: &Instruction) -> Result<usize, Failure> {
+        if op.rule.is_empty() { return fail("missing rule"); }
+        if self.slots.contains_key(op.label) { return fail("duplicate name"); }
+        let mut refs = Vec::new();
+        for name in &op.references {
+            if let Some(slot) = self.slots.get(*name) {
+                refs.push(*slot);
+            } else {
+                return fail(&format!("unknown premise {name}"));
+            }
+        }
+        if op.rule == "auto" || op.rule == "then" {
+            if !refs.is_empty() { return fail("unexpected premises"); }
+            let (id, _) = crate::tactic::prove(&mut self.kernel, op.arg, op.rule == "then")?;
+            return Ok(id);
+        }
+        crate::derived::apply(&mut self.kernel, op.rule, refs, op.arg)
+    }
+
+    pub fn line(&mut self, line: &str) -> String {
+        if self.failed || line.is_empty() || line.starts_with("//") {
+            return String::new();
+        }
+        self.number += 1;
+        let op = read(line);
+        match self.execute(&op) {
+            Ok(id) => {
+                self.slots.insert(op.label.to_string(), id);
+                format!("{} {}\n", op.label, self.kernel.get(id).text())
+            }
+            Err(e) => {
+                self.failed = true;
+                format!("step {} {} {}: {}\n", self.number, op.label, op.rule, e.reason)
+            }
+        }
+    }
+
+    pub fn finish(&self) -> String {
+        if self.number == 0 { "error empty proof\n".to_string() } else { String::new() }
+    }
+}

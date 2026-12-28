@@ -58,6 +58,26 @@ def guards(work, through):
     print(f"{len(cases)} refusal pairs complete on valvalia and Rust")
 
 
+def freshness(command, work):
+    data = (HERE / "fixtures/fresh.in").read_bytes()
+    expected = (HERE / "fixtures/fresh.out").read_bytes()
+    if run(command, data) != expected:
+        raise AssertionError("correct kernel failed freshness oracle")
+    source = work / "kernel.vva"
+    text = source.read_text()
+    condition = "if !fresh(&ctx, &x.name) {"
+    if text.count(condition) != 1:
+        raise AssertionError("universal introduction guard changed")
+    source.write_text(text.replace(condition, "if false {"))
+    mutant = command.copy()
+    mutant[2] = work / "main.vva"
+    actual = run(mutant, data)
+    wrong = b"p P(x) |- P(x)\nbad P(x) |- forall z0. P(z0)\n"
+    if actual == expected or actual != wrong:
+        raise AssertionError(("unexpected mutant behavior", actual))
+    print("freshness oracle passed, mutant failed exactly", actual.decode().splitlines()[1])
+
+
 def check(engine, through, work):
     model = rust_model(work)
     command = [V, "run", HERE / "main.vva", "--no-store", "--engine", engine,
@@ -75,16 +95,20 @@ def check(engine, through, work):
     for executable in [[model], command]:
         actual = run(executable, inputs)
         if actual != expected:
-            raise AssertionError((executable, expected, actual))
+            import difflib
+            raise AssertionError("".join(difflib.unified_diff(
+                expected.decode().splitlines(True), actual.decode().splitlines(True))))
     if through >= 5:
         guards(work, through)
+    if through >= 8:
+        freshness(command, work)
     print(f"{engine} through {through} complete, {through} stages")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:

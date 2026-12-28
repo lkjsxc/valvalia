@@ -5,3 +5,4 @@ step RULE INDEX... : ARG applies a primitive to zero-based prior successes. See 
 The harness compiles tests/*.bad and tests/*.good in the actual crate root with both compilers.
 Derived commands mt, double, stable (!!!A to !A), sym and trans expand into primitive steps. reset clears the proof environment.
 auto FORMULA repeats intro or split before closing leaves. then FORMULA uses intro then split once. Both display pending goals before reconstruction.
+proof NAME opens a script. Write LABEL RULE PREMISES... : ARG on each line, then end. See fixtures/08.in. // starts a whole-line comment.
