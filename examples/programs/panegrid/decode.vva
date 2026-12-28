@@ -1,0 +1,105 @@
+// Incremental UTF-8 decoder. Errors point at the lead byte, even when
+// the invalid continuation arrives in another chunk.
+pub struct Decoder {
+    offset: usize,
+    start: usize,
+    value: usize,
+    needed: usize,
+    low: u8,
+    high: u8,
+}
+
+pub fn fresh() -> Decoder {
+    Decoder { offset: 0, start: 0, value: 0, needed: 0, low: 128, high: 191 }
+}
+
+pub struct Invalid {
+    pub at: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event {
+    Cr,
+    Lf,
+    Tab,
+    Glyph(usize),
+}
+
+pub fn event(c: usize) -> Event {
+    match c {
+        9 => Event::Tab,
+        10 => Event::Lf,
+        13 => Event::Cr,
+        _ => Event::Glyph(c),
+    }
+}
+
+fn lead(d: &mut Decoder, b: u8) -> Result<(), Invalid> {
+    d.start = d.offset;
+    d.low = 128;
+    d.high = 191;
+    if b >= 194 && b <= 223 {
+        d.needed = 1;
+        d.value = (b & 31) as usize;
+    } else if b >= 224 && b <= 239 {
+        d.needed = 2;
+        d.value = (b & 15) as usize;
+        if b == 224 {
+            d.low = 160;
+        }
+        if b == 237 {
+            d.high = 159;
+        }
+    } else if b >= 240 && b <= 244 {
+        d.needed = 3;
+        d.value = (b & 7) as usize;
+        if b == 240 {
+            d.low = 144;
+        }
+        if b == 244 {
+            d.high = 143;
+        }
+    } else {
+        return Err(Invalid { at: d.start });
+    }
+    Ok(())
+}
+
+fn continuation(d: &mut Decoder, b: u8) -> Result<(), Invalid> {
+    if b < d.low || b > d.high {
+        return Err(Invalid { at: d.start });
+    }
+    d.value = (d.value << 6) | ((b & 63) as usize);
+    d.needed -= 1;
+    d.low = 128;
+    d.high = 191;
+    Ok(())
+}
+
+pub fn feed(d: &mut Decoder, bytes: &[u8], events: &mut Vec<Event>) -> Result<(), Invalid> {
+    for &b in bytes {
+        if d.needed > 0 {
+            continuation(d, b)?;
+            if d.needed == 0 {
+                events.push(event(d.value));
+            }
+        } else if b < 128 {
+            events.push(event(b as usize));
+        } else {
+            lead(d, b)?;
+        }
+        d.offset += 1;
+    }
+    Ok(())
+}
+
+pub fn finish(d: &Decoder) -> Result<(), Invalid> {
+    if d.needed > 0 {
+        return Err(Invalid { at: d.start });
+    }
+    Ok(())
+}
+
+pub fn pending(d: &Decoder) -> bool {
+    d.needed != 0
+}

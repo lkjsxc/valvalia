@@ -1,0 +1,18 @@
+// A blank opaque pane repeats the same owner word across much of a
+// frame. Reuse the decimal spelling across runs and adjacent rows.
+pub struct Decimal {
+    last: u64,
+    text: String,
+}
+
+pub fn fresh() -> Decimal {
+    Decimal { last: 0, text: String::from(" 0") }
+}
+
+pub fn append(cache: &mut Decimal, word: u64, out: &mut String) {
+    if cache.last != word {
+        cache.last = word;
+        cache.text = format!(" {}", word);
+    }
+    out.push_str(&cache.text);
+}

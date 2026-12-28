@@ -1,0 +1,38 @@
+use crate::decode::{self, Event, Invalid};
+
+pub struct Fault {
+    pub offset: usize,
+}
+
+impl From<Invalid> for Fault {
+    fn from(e: Invalid) -> Fault {
+        Fault { offset: e.at }
+    }
+}
+
+pub fn split(bytes: &[u8], cut: usize, events: &mut Vec<Event>) -> Result<(), Fault> {
+    let mut d = decode::fresh();
+    decode::feed(&mut d, &bytes[..cut], events)?;
+    decode::feed(&mut d, &bytes[cut..], events)?;
+    decode::finish(&d)?;
+    Ok(())
+}
+
+pub fn trace(a: &[usize], out: &mut String) {
+    let bytes: Vec<u8> = a[2..].iter().map(|n| *n as u8).collect();
+    let mut events = Vec::new();
+    let result = split(&bytes, a[1], &mut events);
+    out.push_str("D");
+    for e in events {
+        match e {
+            Event::Cr => out.push_str(" CR"),
+            Event::Lf => out.push_str(" LF"),
+            Event::Tab => out.push_str(" TAB"),
+            Event::Glyph(n) => out.push_str(&format!(" {}", n)),
+        }
+    }
+    if let Err(fault) = result {
+        out.push_str(&format!(" !{}", fault.offset));
+    }
+    out.push('\n');
+}

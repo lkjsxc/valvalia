@@ -1,0 +1,231 @@
+// A trace consumer has no access to the original panes, clip masks or
+// damage. Each completed frame expands to an independent full cell dump.
+use crate::frame::{self, Frame};
+use crate::source::Problem;
+use crate::wire::{self, Fields};
+
+#[derive(Clone, Copy)]
+struct Range {
+    row: usize,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Order {
+    Unknown,
+    Increasing,
+    Decreasing,
+}
+
+struct Player {
+    cells: Frame,
+    open: bool,
+    previous: Option<Range>,
+    order: Order,
+    completed: usize,
+}
+
+fn player(width: usize, height: usize) -> Player {
+    Player {
+        cells: frame::blank(width, height),
+        open: false,
+        previous: None,
+        order: Order::Unknown,
+        completed: 0,
+    }
+}
+
+fn begin(p: &mut Player, f: &Fields) -> Result<(), Problem> {
+    if p.open {
+        return Err(wire::problem(f, "nested frame"));
+    }
+    wire::end(f)?;
+    p.open = true;
+    p.order = Order::Unknown;
+    p.previous = None;
+    Ok(())
+}
+
+// Ranges in one row are separated by at least one unchanged cell.
+// Different rows have independent endpoints.
+fn direction(a: Range, b: Range, f: &Fields) -> Result<Order, Problem> {
+    if a.row < b.row {
+        return Ok(Order::Increasing);
+    }
+    if a.row > b.row {
+        return Ok(Order::Decreasing);
+    }
+    if a.end < b.start {
+        return Ok(Order::Increasing);
+    }
+    if b.end < a.start {
+        return Ok(Order::Decreasing);
+    }
+    Err(wire::problem(f, "overlapping or adjacent runs"))
+}
+
+fn order(p: &mut Player, next: Range, f: &Fields) -> Result<(), Problem> {
+    if let Some(last) = p.previous {
+        let observed = direction(last, next, f)?;
+        match (p.order, observed) {
+            (Order::Increasing, Order::Decreasing) |
+            (Order::Decreasing, Order::Increasing) => {
+                return Err(wire::problem(f, "run order changed"));
+            }
+            _ => p.order = observed,
+        }
+    }
+    p.previous = Some(next);
+    Ok(())
+}
+
+fn apply(p: &mut Player, f: &mut Fields) -> Result<(), Problem> {
+    if !p.open {
+        return Err(wire::problem(f, "run outside frame"));
+    }
+    let row = wire::bounded(f, 0, p.cells.height - 1)?;
+    let start = wire::bounded(f, 0, p.cells.width - 1)?;
+    let end = wire::bounded(f, start + 1, p.cells.width)?;
+    order(p, Range { row, start, end }, f)?;
+    let base = row * p.cells.width;
+    for x in start..end {
+        let error = wire::problem(f, "run contains unchanged cell");
+        let next = wire::word(f)?;
+        if next == p.cells.cells[base + x] {
+            return Err(error);
+        }
+        p.cells.cells[base + x] = next;
+    }
+    wire::end(f)
+}
+
+fn close(p: &mut Player, f: &Fields, out: &mut String) -> Result<(), Problem> {
+    if !p.open {
+        return Err(wire::problem(f, "missing frame start"));
+    }
+    wire::end(f)?;
+    check_cells(&p.cells, f)?;
+    frame::dump(&p.cells, out);
+    p.open = false;
+    p.completed += 1;
+    Ok(())
+}
+
+fn compare(p: &Player, f: &mut Fields) -> Result<(), Problem> {
+    if p.open {
+        return Err(wire::problem(f, "dump inside frame"));
+    }
+    for &expected in &p.cells.cells {
+        let error = wire::problem(f, "dump disagrees with replay");
+        if wire::word(f)? != expected {
+            return Err(error);
+        }
+    }
+    wire::end(f)
+}
+
+fn check_cells(grid: &Frame, f: &Fields) -> Result<(), Problem> {
+    // Pair validity is a frame invariant. Different runs may install
+    // different halves. Never reject a partial frame on this basis.
+    for y in 0..grid.height {
+        let start = y * grid.width;
+        let row = &grid.cells[start..start + grid.width];
+        for x in 0..grid.width {
+            if !crate::edges::complete(row, x) {
+                return Err(wire::problem(f, "orphan wide cell"));
+            }
+            if !crate::word::valid(row[x]) {
+                return Err(wire::problem(f, "invalid cell encoding"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn finish(p: &Player, f: &Fields) -> Result<(), Problem> {
+    if p.open {
+        return Err(wire::problem(f, "truncated frame"));
+    }
+    if p.completed == 0 {
+        return Err(wire::problem(f, "empty trace"));
+    }
+    Ok(())
+}
+
+fn side_record(p: &Player, op: &str, f: &mut Fields) -> Result<(), Problem> {
+    if p.open {
+        return Err(wire::problem(f, "metadata inside frame"));
+    }
+    match op {
+        "K" => {
+            // Pane-local coordinates need not fit the viewport.
+            wire::bounded(f, p.completed + 1, p.completed + 1)?;
+            wire::bounded(f, 1, 255)?;
+            wire::bounded(f, 0, 79)?;
+            wire::bounded(f, 0, 23)?;
+        }
+        "E" => {
+            wire::bounded(f, 1, 255)?;
+            wire::word(f)?;
+        }
+        "W" => {
+            // A failed transmission is diagnostic only. Its prefix
+            // must never be applied to the previous accepted frame.
+            wire::word(f)?;
+            let status = wire::token(f)?;
+            let mut count = 0usize;
+            while !wire::empty(f) {
+                wire::bounded(f, 0, 255)?;
+                count += 1;
+            }
+            if status != "ok" && status != format!("!{}", count) {
+                return Err(wire::problem(f, "wrong failed offset"));
+            }
+        }
+        _ => return Err(wire::problem(f, "unknown trace record")),
+    }
+    wire::end(f)
+}
+
+pub fn expand(text: &str) -> Result<String, Problem> {
+    let mut started = false;
+    let mut p = player(1, 1);
+    let mut out = String::new();
+    let mut number = 0usize;
+    for line in text.lines() {
+        number += 1;
+        let mut f = wire::fields(line, number);
+        if wire::empty(&f) {
+            continue;
+        }
+        let op = wire::token(&mut f)?;
+        if op == "10" {
+            if started {
+                finish(&p, &f)?;
+            }
+            let width = wire::bounded(&mut f, 1, 80)?;
+            let height = wire::bounded(&mut f, 1, 24)?;
+            wire::end(&f)?;
+            p = player(width, height);
+            started = true;
+            continue;
+        }
+        if !started {
+            return Err(wire::problem(&f, "expected trace dimensions"));
+        }
+        match op {
+            "F" => begin(&mut p, &f)?,
+            "R" => apply(&mut p, &mut f)?,
+            "." => close(&mut p, &f, &mut out)?,
+            "G" => compare(&p, &mut f)?,
+            _ => side_record(&p, op, &mut f)?,
+        }
+        if out.len() > 16777216 {
+            return Err(wire::problem(&f, "expanded trace too large"));
+        }
+    }
+    let eof = wire::fields("", number + 1);
+    finish(&p, &eof)?;
+    Ok(out)
+}

@@ -1,0 +1,30 @@
+// All rectangles use the same biased coordinate system. This keeps a
+// partially off-screen pane representable without a signed-to-size cast.
+#[derive(Clone, Copy)]
+pub struct Rect {
+    pub x: usize,
+    pub y: usize,
+    pub end_x: usize,
+    pub end_y: usize,
+}
+
+pub fn rect(x: usize, y: usize, width: usize, height: usize) -> Rect {
+    Rect { x, y, end_x: x + width, end_y: y + height }
+}
+
+pub fn viewport(width: usize, height: usize) -> Rect {
+    rect(80, 24, width, height)
+}
+
+pub fn intersect(a: Rect, b: Rect) -> Rect {
+    Rect {
+        x: a.x.max(b.x),
+        y: a.y.max(b.y),
+        end_x: a.end_x.min(b.end_x),
+        end_y: a.end_y.min(b.end_y),
+    }
+}
+
+pub fn contains(r: Rect, x: usize, y: usize) -> bool {
+    x >= r.x && x < r.end_x && y >= r.y && y < r.end_y
+}

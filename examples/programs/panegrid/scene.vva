@@ -1,0 +1,72 @@
+use crate::dirty;
+use crate::{geometry, frame};
+use crate::glyph;
+use crate::pane::{self, Pane};
+
+pub fn replay(log: &[Vec<usize>], out: &mut String) {
+    let rules = glyph::table();
+    let mut grid = frame::blank(1, 1);
+    let mut clip = geometry::viewport(1, 1);
+    let mut old = frame::blank(1, 1);
+    let mut damage = dirty::empty(1, 1);
+    let mut panes: Vec<Pane> = Vec::new();
+    for a in log {
+        match a[0] {
+            10 => {
+                panes.clear();
+                old = frame::blank(a[1], a[2]);
+                damage = dirty::empty(a[1], a[2]);
+                grid = frame::blank(a[1], a[2]);
+                clip = geometry::viewport(a[1], a[2]);
+            }
+            18 => {
+                dirty::mark(&mut damage, clip);
+                clip = geometry::rect(a[1], a[2], a[3], a[4]);
+                dirty::mark(&mut damage, clip);
+            }
+            24 => {
+                frame::redraw(&mut grid, &panes, clip, &damage);
+                crate::transaction::attempt(&mut damage, &grid, &mut old, a[1], a[2], out);
+            }
+            23 => {
+                frame::redraw(&mut grid, &panes, clip, &damage);
+                let it = crate::runs::scan(&damage, &grid, &old);
+                let mut packet = crate::transport::packet(a[1], a[2]);
+                let result = crate::transport::transfer(it, &mut packet);
+                crate::transport::report(&packet, result, out);
+            }
+            22 => {
+                frame::redraw(&mut grid, &panes, clip, &damage);
+                let it = crate::runs::scan(&damage, &grid, &old);
+                crate::trace::dispatch(it, a[1] != 0, &mut old, out);
+                dirty::clear(&mut damage);
+            }
+            21 => {
+                frame::redraw(&mut grid, &panes, clip, &damage);
+                dirty::trace(&damage, &grid, &mut old, out);
+                dirty::clear(&mut damage);
+            }
+            19 => {
+                frame::compose(&mut grid, &panes, clip);
+                frame::dump(&grid, out);
+            }
+            11 => {
+                let p = pane::create(a);
+                dirty::mark(&mut damage, frame::bounds(&p));
+                panes.push(p);
+            }
+            28 => crate::stack::reorder(&mut panes, &mut damage, a[1], a[2]),
+            32 => crate::stack::close(&mut panes, &mut damage, a[1]),
+            12..=17 | 20 | 25..=27 | 29 | 31 => {
+                for p in &mut panes {
+                    if p.id == a[1] {
+                        dirty::before(&mut damage, p, a);
+                        pane::edit(p, a, &rules, out);
+                        dirty::after(&mut damage, p, a[0]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

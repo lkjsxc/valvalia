@@ -1,0 +1,48 @@
+// A window is anchored relative to the live screen, independent of the
+// outer clip. It moves with the pane. A history offset is measured from
+// the top of the live screen into the retained rows, newest first.
+use crate::geometry::{self, Rect};
+use crate::history;
+use crate::pane::Pane;
+use crate::row::Row;
+
+#[derive(Clone, Copy)]
+pub struct Window {
+    local: Rect,
+    pub back: usize,
+}
+
+pub fn full() -> Window {
+    Window { local: geometry::rect(0, 0, 80, 24), back: 0 }
+}
+
+pub fn crop(p: &mut Pane, x: usize, y: usize, width: usize, height: usize) {
+    p.window.local = geometry::rect(x, y, width, height);
+}
+
+pub fn scroll_to(p: &mut Pane, count: usize) {
+    p.window.back = count.min(history::len(&p.history));
+}
+
+pub fn bounds(p: &Pane) -> Rect {
+    let local = p.window.local;
+    let visible = geometry::intersect(
+        geometry::rect(0, 0, p.screen.width, p.screen.rows.len()),
+        local,
+    );
+    Rect {
+        x: p.left + visible.x,
+        y: p.top + visible.y,
+        end_x: p.left + visible.end_x,
+        end_y: p.top + visible.end_y,
+    }
+}
+
+pub fn line(p: &Pane, y: usize) -> &Row<80> {
+    let back = p.window.back;
+    if y < back {
+        history::from_end(&p.history, back - y)
+    } else {
+        &p.screen.rows[y - back]
+    }
+}

@@ -1,0 +1,223 @@
+// Retain only the information needed to check later commands. This
+// validator allocates no cell or history storage.
+pub struct State {
+    active: bool,
+    count: usize,
+    height: [usize; 256],
+    streaming: [bool; 256],
+    unfinished: usize,
+}
+
+pub fn start() -> State {
+    State { active: false, count: 0, height: [0usize; 256], streaming: [false; 256], unfinished: 0 }
+}
+
+pub struct Issue {
+    pub index: usize,
+    pub reason: &'static str,
+}
+
+pub fn invalid(index: usize, reason: &'static str) -> Issue {
+    Issue { index, reason }
+}
+
+fn arity(a: &[usize], length: usize) -> Result<(), Issue> {
+    if a.len() < length {
+        return Err(invalid(a.len(), "missing field"));
+    }
+    if a.len() > length {
+        return Err(invalid(length, "extra field"));
+    }
+    Ok(())
+}
+
+fn range(a: &[usize], index: usize, low: usize, high: usize) -> Result<(), Issue> {
+    if a[index] < low || a[index] > high {
+        return Err(invalid(index, "out of range"));
+    }
+    Ok(())
+}
+
+fn bytes(a: &[usize], start: usize) -> Result<(), Issue> {
+    if a.len() < start {
+        return Err(invalid(a.len(), "missing field"));
+    }
+    for i in start..a.len() {
+        range(a, i, 0, 255)?;
+    }
+    Ok(())
+}
+
+fn dimensions(a: &[usize], index: usize) -> Result<(), Issue> {
+    range(a, index, 1, 80)?;
+    range(a, index + 1, 1, 24)
+}
+
+fn origin(a: &[usize], index: usize) -> Result<(), Issue> {
+    range(a, index, 0, 160)?;
+    range(a, index + 1, 0, 48)
+}
+
+fn row_command(a: &[usize]) -> Result<(), Issue> {
+    match a[0] {
+        1 => arity(a, 3),
+        2 => {
+            arity(a, 3)?;
+            range(a, 1, 1, 1114111)?;
+            if a[1] >= 55296 && a[1] <= 57343 {
+                return Err(invalid(1, "surrogate"));
+            }
+            range(a, 2, 0, 255)
+        }
+        3 => arity(a, 2),
+        4 => {
+            bytes(a, 2)?;
+            range(a, 1, 0, a.len() - 2)
+        }
+        _ => Err(invalid(0, "unknown command")),
+    }
+}
+
+fn open(s: &mut State, a: &[usize]) -> Result<(), Issue> {
+    arity(a, 7)?;
+    range(a, 1, 1, 255)?;
+    origin(a, 2)?;
+    dimensions(a, 4)?;
+    range(a, 6, 0, 256)?;
+    if s.height[a[1]] != 0 {
+        return Err(invalid(1, "duplicate pane"));
+    }
+    if s.count == 32 {
+        return Err(invalid(1, "too many panes"));
+    }
+    s.count += 1;
+    s.height[a[1]] = a[5];
+    Ok(())
+}
+
+fn edit(s: &mut State, a: &[usize]) -> Result<(), Issue> {
+    if a.len() < 2 {
+        return Err(invalid(1, "missing pane"));
+    }
+    range(a, 1, 1, 255)?;
+    let height = s.height[a[1]];
+    if height == 0 {
+        return Err(invalid(1, "unknown pane"));
+    }
+    match a[0] {
+        12 => arity(a, 4),
+        26 => {
+            bytes(a, 3)?;
+            if !s.streaming[a[1]] {
+                s.streaming[a[1]] = true;
+                s.unfinished += 1;
+            }
+            range(a, 2, 0, 255)
+        }
+        27 => {
+            arity(a, 2)?;
+            if !s.streaming[a[1]] {
+                return Err(invalid(1, "stream not started"));
+            }
+            s.streaming[a[1]] = false;
+            s.unfinished -= 1;
+            Ok(())
+        }
+        13 => {
+            bytes(a, 3)?;
+            range(a, 2, 0, 255)
+        }
+        14 => {
+            arity(a, 5)?;
+            range(a, 2, 0, height - 1)?;
+            range(a, 3, a[2] + 1, height)?;
+            range(a, 4, 0, 256)
+        }
+        15 => arity(a, 2),
+        16 => {
+            arity(a, 3)?;
+            range(a, 2, 0, 1)
+        }
+        17 => {
+            arity(a, 4)?;
+            origin(a, 2)
+        }
+        20 => {
+            arity(a, 4)?;
+            dimensions(a, 2)?;
+            s.height[a[1]] = a[3];
+            Ok(())
+        }
+        25 => arity(a, 3),
+        28 => {
+            arity(a, 3)?;
+            range(a, 2, 0, s.count - 1)
+        }
+        29 => arity(a, 3),
+        31 => {
+            arity(a, 6)?;
+            range(a, 2, 0, 80)?;
+            range(a, 3, 0, 24)?;
+            range(a, 4, 0, 80)?;
+            range(a, 5, 0, 24)
+        }
+        32 => {
+            arity(a, 2)?;
+            if s.streaming[a[1]] {
+                return Err(invalid(1, "close during byte stream"));
+            }
+            s.height[a[1]] = 0;
+            s.count -= 1;
+            Ok(())
+        }
+        _ => Err(invalid(0, "unknown command")),
+    }
+}
+
+pub fn check(s: &mut State, a: &[usize], paired: bool) -> Result<(), Issue> {
+    let op = a[0];
+    if op <= 4 {
+        return row_command(a);
+    }
+    if op == 10 {
+        finish(s)?;
+        arity(a, 3)?;
+        dimensions(a, 1)?;
+        *s = start();
+        s.active = true;
+        return Ok(());
+    }
+    if !s.active {
+        return Err(invalid(0, "expected viewport"));
+    }
+    if paired && op == 30 {
+        return arity(a, 2);
+    }
+    match op {
+        11 => open(s, a),
+        12..=17 | 20 | 25..=29 | 31 | 32 => edit(s, a),
+        18 => {
+            arity(a, 5)?;
+            origin(a, 1)?;
+            range(a, 3, 0, 160)?;
+            range(a, 4, 0, 48)
+        }
+        19 | 21 => arity(a, 1),
+        22 => {
+            arity(a, 2)?;
+            range(a, 1, 0, 1)
+        }
+        23 | 24 => {
+            arity(a, 3)?;
+            range(a, 1, 1, 7)
+        }
+        _ => Err(invalid(0, "unknown command")),
+    }
+}
+
+pub fn finish(s: &State) -> Result<(), Issue> {
+    if s.unfinished != 0 {
+        return Err(invalid(0, "unterminated byte stream"));
+    }
+    Ok(())
+}

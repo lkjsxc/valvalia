@@ -1,0 +1,98 @@
+// A quoted final field may contain spaces, raw UTF-8 and byte escapes.
+// The surrounding command is still UTF-8 even when a payload is not.
+use crate::source::Problem;
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    index: usize,
+    line: usize,
+    field: usize,
+}
+
+fn error(c: &Cursor, reason: &'static str) -> Problem {
+    Problem { line: c.line, field: c.field, reason }
+}
+
+fn take(c: &mut Cursor) -> Result<u8, Problem> {
+    if c.index == c.bytes.len() {
+        return Err(error(c, "unterminated literal"));
+    }
+    let b = c.bytes[c.index];
+    c.index += 1;
+    Ok(b)
+}
+
+fn hex(c: &mut Cursor) -> Result<u8, Problem> {
+    let b = take(c)?;
+    match b {
+        48..=57 => Ok(b - 48),
+        65..=70 => Ok(b - 55),
+        97..=102 => Ok(b - 87),
+        _ => Err(error(c, "expected hex digit")),
+    }
+}
+
+fn escape(c: &mut Cursor) -> Result<u8, Problem> {
+    match take(c)? {
+        34 => Ok(34),
+        92 => Ok(92),
+        110 => Ok(10),
+        114 => Ok(13),
+        116 => Ok(9),
+        120 => {
+            let high = hex(c)?;
+            let low = hex(c)?;
+            Ok(high * 16 + low)
+        }
+        _ => Err(error(c, "unknown escape")),
+    }
+}
+
+fn end(c: &mut Cursor) -> Result<(), Problem> {
+    while c.index < c.bytes.len() {
+        let b = take(c)?;
+        if b != 32 && b != 9 && b != 13 {
+            return Err(error(c, "trailing literal data"));
+        }
+    }
+    Ok(())
+}
+
+fn allowed(a: &[usize]) -> bool {
+    if a.is_empty() {
+        return false;
+    }
+    match a[0] {
+        4 => a.len() == 2,
+        13 | 26 => a.len() == 3,
+        _ => false,
+    }
+}
+
+pub fn append(
+    suffix: &str,
+    line: usize,
+    fields: &mut Vec<usize>,
+    limit: usize,
+) -> Result<(), Problem> {
+    let mut c = Cursor {
+        bytes: suffix.as_bytes(),
+        index: 0,
+        line,
+        field: fields.len() + 1,
+    };
+    if !allowed(fields) {
+        return Err(error(&c, "unexpected literal"));
+    }
+    loop {
+        let b = take(&mut c)?;
+        if b == 34 {
+            return end(&mut c);
+        }
+        if fields.len() >= limit {
+            return Err(error(&c, "record too long"));
+        }
+        let value = if b == 92 { escape(&mut c)? } else { b };
+        fields.push(value as usize);
+    }
+}

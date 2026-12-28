@@ -1,0 +1,39 @@
+use crate::glyph;
+use crate::history;
+use crate::pane::Pane;
+use crate::row::{self, Row};
+
+// Preserve the top left. The invariant on backing storage is that all
+// slots beyond the logical width are blank, including in history.
+pub fn truncate<const N: usize>(line: &mut Row<N>, width: usize, old: usize) {
+    if width >= old {
+        return;
+    }
+    line.used = line.used.min(width);
+    if glyph::wide(line.cells[width - 1]) {
+        line.cells[width - 1] = 0;
+    }
+    for x in width..old {
+        line.cells[x] = 0;
+    }
+}
+
+pub fn resize(p: &mut Pane, width: usize, height: usize) {
+    let s = &mut p.screen;
+    if width != s.width {
+        for line in &mut s.rows {
+            truncate(line, width, s.width);
+        }
+        history::resize(&mut p.history, width, s.width);
+        s.width = width;
+    }
+    while s.rows.len() > height {
+        s.rows.pop();
+    }
+    while s.rows.len() < height {
+        s.rows.push(row::empty::<80>());
+    }
+    let x = s.x;
+    let y = s.y;
+    row::position(s, x, y);
+}

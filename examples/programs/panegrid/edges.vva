@@ -1,0 +1,35 @@
+// Occlusion and clipping may expose only one half of a double-width
+// glyph. Preserve the owner of that cell and display an empty cell.
+// Never mutate the pane itself. Revealing the pair restores its mark.
+use crate::glyph;
+
+fn owner(word: u64) -> u64 {
+    word & (255u64 << 56)
+}
+
+pub fn complete(line: &[u64], x: usize) -> bool {
+    let word = line[x];
+    if glyph::wide(word) {
+        if x + 1 >= line.len() {
+            return false;
+        }
+        let next = line[x + 1];
+        return glyph::tail(next) && owner(word) == owner(next);
+    }
+    if glyph::tail(word) {
+        if x == 0 {
+            return false;
+        }
+        let previous = line[x - 1];
+        return glyph::wide(previous) && owner(word) == owner(previous);
+    }
+    true
+}
+
+pub fn repair(line: &mut [u64], begin: usize, end: usize) {
+    for i in begin..end {
+        if !complete(line, i) {
+            line[i] = owner(line[i]);
+        }
+    }
+}

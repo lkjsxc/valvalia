@@ -1,0 +1,72 @@
+use crate::collect;
+use crate::frame;
+use crate::geometry;
+use crate::glyph;
+use crate::pane::{self, Pane};
+use crate::schedule::{self, Work};
+use crate::worker::{self, Shared, Update};
+
+// Bound live images to two windows even on a long input. Increasing the
+// window trades working memory for fewer joins. 16 images per worker
+// cost at most 16 * 24 * 80 cell words per lane plus metadata.
+const WINDOW: usize = 16;
+
+fn submit(
+    low: &mut Pane,
+    high: &mut Pane,
+    lower: &[Work],
+    upper: &[Work],
+    shared: &Shared,
+    first: usize,
+) -> (Vec<Update>, Vec<Update>) {
+    if first == low.id {
+        par {
+            worker::process(low, lower, shared),
+            worker::process(high, upper, shared)
+        }
+    } else {
+        let (right, left) = par {
+            worker::process(high, upper, shared),
+            worker::process(low, lower, shared)
+        };
+        (left, right)
+    }
+}
+
+pub fn replay(log: &[Vec<usize>], out: &mut String) {
+    let width = log[0][1];
+    let height = log[0][2];
+    let mut lower = pane::create(&log[1]);
+    let mut upper = pane::create(&log[2]);
+    let clip = geometry::viewport(width, height);
+    let plan = schedule::split(&log[3..], lower.id, upper.id, clip);
+    let shared = Shared { width, height, rules: glyph::table() };
+    let mut collector = collect::start(width, height, clip);
+    let mut begin = 0usize;
+    while begin < plan.barriers.len() {
+        let end = (begin + WINDOW).min(plan.barriers.len());
+        let (low, high) = submit(
+            &mut lower,
+            &mut upper,
+            &plan.lower[begin..end],
+            &plan.upper[begin..end],
+            &shared,
+            plan.first,
+        );
+        let mut a = low.into_iter();
+        let mut b = high.into_iter();
+        for barrier in &plan.barriers[begin..end] {
+            collect::present(
+                &mut collector,
+                barrier,
+                a.next().unwrap(),
+                b.next().unwrap(),
+                out,
+            );
+        }
+        begin = end;
+    }
+    if plan.dump {
+        frame::dump(&collector.current, out);
+    }
+}
