@@ -1298,15 +1298,6 @@ length, so an exclusive loan of the vector
 [may leave that method](../tests/conformance/invariants/vector_any_length_loan.vvair).
 Without the write it [may not](../tests/conformance/invariants/forged_vector_loan_returned.vvair).
 
-Two holes are known, so a predicate is not yet guaranteed against hand-written
-IR. The checker admits a module that reads a local as an index while that local
-is exclusively lent; a write through the loan then renames the owner that a
-later guard proves. The interpreter stops there with `M_CONFLICTING_ACCESS`,
-native does not, and the source twin is refused with `E_BORROW`. The checker
-also lets a guard in one call of a `par` close the owner for the other call,
-which native runs beside it on two threads. Both apply to every predicate, not
-only to a vector length.
-
 An owner is *open* from the first exclusive use of a part that its predicate
 reads: a write, a move, a drop, or an exclusive `borrow`, `slice-borrow` or
 `view-range`. A part that the predicate never reads can be lent and changed

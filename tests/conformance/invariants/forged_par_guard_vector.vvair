@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_CONTRACT
+# expect: reject E_CONTRACT 116
 # The right call may see the shortened vector before the left call checks its length.
 type "()" unit
 type "bool" bool
