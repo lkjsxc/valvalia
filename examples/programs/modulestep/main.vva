@@ -1,0 +1,35 @@
+mod reader;
+use reader::{Reader, Error, Reason, fail};
+
+fn request(tag: u8, bytes: &[u8]) -> Result<String, Error> {
+    let mut r = Reader::new(bytes, 0);
+    if tag < 4 {
+        let width = if tag < 2 { 32u32 } else { 64u32 };
+        let signed = tag & 1 != 0;
+        let value = r.leb(width, signed)?;
+        let at = r.at();
+        if signed {
+            return Ok(format!("{} {at}", value as i64));
+        }
+        return Ok(format!("{value} {at}"));
+    }
+    Err(fail(Reason::Request, 0))
+}
+
+fn frame(r: &mut Reader) -> Result<String, Error> {
+    let tag = r.byte()?;
+    let size = r.size()?;
+    let bytes = r.take(size)?;
+    request(tag, bytes)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let mut r = Reader::new(&bytes, 0);
+    while r.left() > 0 {
+        match frame(&mut r) {
+            Ok(line) => out.write(format!("{line}\n").as_bytes()),
+            Err(e) => out.write(format!("! {:?} {}\n", e.reason, e.at).as_bytes()),
+        }
+    }
+}
