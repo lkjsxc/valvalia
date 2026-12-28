@@ -38,6 +38,22 @@ printf 'valvalia-proof 1\n%s\nsum 3 8 1 9 1 10 1\n' "$digest" >"$work/transitive
 "$compiler" proof "$ir" --entry transitive --no-store --proof "$work/transitive"
 "$compiler" proof obligations.vva --source-dir "$root" --library-dir "$PWD/library" \
     --entry transitive --no-store --proof "$work/transitive"
+# Check the proof binding independently of the IR writer.
+fields=tests/conformance/ir/spec_field_twin.vvair
+for entry in width make; do
+    actual=$("$compiler" proof-digest "$fields" --entry "$entry" --no-store)
+    case $entry in
+        width) binding='slot length 7:&Window
+slot unsigned 5:usize
+hypothesis param_field:0:0 param_field:0:1 binary:<=:0:1
+goal result param_field:0:1 binary:<=:0:1' ;;
+        make) binding='slot unsigned 5:usize
+slot length 6:Window
+goal result_field:0 result_field:1 binary:<=:0:1' ;;
+    esac
+    want=$(printf 'valvalia-proof 1\n%s\n' "$binding" | sha256sum)
+    [[ $actual == "${want%% *}" ]]
+done
 completed=$((completed+1))
 refuse() {
     local reason=$1 status=0
