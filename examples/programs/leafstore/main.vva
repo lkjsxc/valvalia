@@ -1,3 +1,6 @@
+mod storage;
+mod batch;
+mod wal;
 mod cursor;
 mod disk;
 mod cache;
@@ -9,9 +12,7 @@ mod wire;
 use tree::Tree;
 use wire::{decode, hex};
 
-fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Result<(), i64> {
-    let w: Vec<&str> = line.split_whitespace().collect();
-    if w.is_empty() { return Ok(()); }
+fn query(t: &mut Tree, w: &[&str], out: &mut Vec<u8>) -> Result<(), i64> {
     if w.len() == 1 && w[0] == "image" {
         let bytes = image::pack(t)?;
         hex(out, &bytes);
@@ -29,12 +30,7 @@ fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Result<(), i64> {
     }
     if w.len() < 2 { return Err(22); }
     let k = decode(w[1], 23).ok_or(22i64)?;
-    if w[0] == "put" && w.len() == 3 {
-        let v = decode(w[2], 24).ok_or(22i64)?;
-        t.put(&k, &v)?;
-    } else if w[0] == "delete" && w.len() == 2 {
-        t.delete(&k)?;
-    } else if w[0] == "get" && w.len() == 2 {
+    if w[0] == "get" && w.len() == 2 {
         match t.get(&k)? {
             Some(v) => hex(out, v),
             None => out.push(63),
@@ -57,16 +53,40 @@ fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Result<(), i64> {
     Ok(())
 }
 
-fn execute(t: &mut Tree, input: &mut Stdin) -> Result<Vec<u8>, i64> {
-    let text = String::from_utf8(input.read_to_end()?).map_err(|_| 22i64)?;
+struct Journal<'a> {
+    work: &'a mut Directory,
+    file: File,
+}
+
+fn execute(t: &mut Tree, text: &str, mut journal: Option<Journal<'_>>) -> Result<Vec<u8>, i64> {
     let mut reply = Vec::new();
     let mut checking = false;
     for line in text.lines() {
         if line == "audit" { checking = true; continue; }
-        command(t, line, &mut reply)?;
-        if checking { audit::check(t)?; }
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.is_empty() { continue; }
+        let changes = if w[0] == "batch" && w.len() == 2 {
+            let j = journal.as_mut().ok_or(22i64)?;
+            batch::read(j.work, w[1])?
+        } else if w[0] == "put" || w[0] == "delete" {
+            vec![batch::parse(&w)?]
+        } else {
+            query(t, &w, &mut reply)?;
+            if checking { audit::check(t)?; }
+            continue;
+        };
+        if let Some(j) = journal.as_mut() {
+            let serial = t.serial.checked_add(1).ok_or(75i64)?;
+            wal::commit(&mut j.file, serial, &changes)?;
+            t.serial = serial;
+        }
+        batch::apply(t, &changes, checking)?;
     }
     Ok(reply)
+}
+
+fn commands(input: &mut Stdin) -> Result<String, i64> {
+    String::from_utf8(input.read_to_end()?).map_err(|_| 22i64)
 }
 
 fn respond(out: &mut Stdout, result: Result<Vec<u8>, i64>) {
@@ -77,9 +97,11 @@ fn respond(out: &mut Stdout, result: Result<Vec<u8>, i64>) {
 }
 
 fn session(work: &mut Directory, input: &mut Stdin, width: usize) -> Result<Vec<u8>, i64> {
+    let text = commands(input)?;
     let guard = disk::lock(work)?;
     let mut t = disk::open(work, width)?;
-    let reply = execute(&mut t, input)?;
+    let file = wal::open(work, &mut t, text.starts_with("audit\n"))?;
+    let reply = execute(&mut t, &text, Some(Journal { work, file }))?;
     disk::publish(work, &mut t)?;
     drop(guard);
     Ok(reply)
@@ -87,7 +109,11 @@ fn session(work: &mut Directory, input: &mut Stdin, width: usize) -> Result<Vec<
 
 pub fn memory(mut input: Stdin, mut out: Stdout) {
     let mut t = tree::new();
-    respond(&mut out, execute(&mut t, &mut input));
+    let result = match commands(&mut input) {
+        Ok(text) => execute(&mut t, &text, None),
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
 }
 
 pub fn small(mut work: Directory, mut input: Stdin, mut out: Stdout) {

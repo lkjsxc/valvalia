@@ -223,10 +223,106 @@ def disk_runs(engine, program, root, through):
     return matched
 
 
+def checksum(data):
+    value = 2166136261
+    for byte in data:
+        value = ((value ^ byte) * 16777619) & 0xffffffff
+    return struct.pack("<I", value)
+
+
+def record(serial, kind, k, v):
+    body = struct.pack("<IIBBBx", 16 + len(k) + len(v), serial, kind, len(k), len(v)) + k + v
+    return body + checksum(body)
+
+
+def transaction(serial, changes):
+    parts = [record(serial, 2 if value is None else 1, key, value or b"")
+             for key, value in changes]
+    marker = record(serial, 3, struct.pack("<I", len(parts)), checksum(b"".join(parts)))
+    return [*parts, marker]
+
+
+def expect_error(*commands, errno):
+    model = Model()
+    model.commands = list(commands)
+    model.expected = [f"error {errno}"]
+    return model
+
+
+def log_runs(engine, program, root):
+    work = root / "logging"
+    work.mkdir()
+    wal = work / "wal"
+    tree = work / "tree"
+    seed = Model()
+    seed.commands.append("audit")
+    seed.put(b"a", b"old")
+    seed.scan()
+    matched = run(engine, program, seed, "main", work)
+    baseline = tree.read_bytes()
+    first = b"".join(transaction(1, [(b"a", b"old")]))
+    if wal.read_bytes() != first:
+        raise AssertionError("standalone log bytes")
+
+    # Parse failures must leave the entire file unapplied, including its
+    # well-formed prefix. The next session must discard the scratch file.
+    (work / "bad").write_text("put 62 03\ndelete 61\nput 63 gg\n")
+    failed = expect_error("audit", "batch bad", errno=22)
+    matched += run(engine, program, failed, "main", work)
+    if wal.read_bytes() != first or tree.read_bytes() != baseline:
+        raise AssertionError("invalid batch changed committed storage")
+
+    changes = [(b"b", b"\x03"), (b"a", None), (b"c", b""),
+               (b"b", b"\x05"), (b"missing", None)]
+    second = transaction(2, changes)
+    updates = Model()
+    updates.rows = seed.rows.copy()
+    for key, value in changes:
+        if value is None:
+            updates.delete(key)
+        else:
+            updates.put(key, value)
+    (work / "mixed").write_text("\n".join(updates.commands) + "\n")
+    updates.commands = ["audit", "batch mixed"]
+    updates.scan()
+    matched += run(engine, program, updates, "small", work)
+    committed = first + b"".join(second)
+    if wal.read_bytes() != committed or struct.unpack_from("<I", tree.read_bytes(), 16)[0] != 2:
+        raise AssertionError("mixed transaction bytes")
+
+    # Reopen an old tree with an independent log. Stop before the marker,
+    # inside it and after it. Only the last state contains any batch change.
+    for tail, complete in ((b"".join(second[:-1]), False),
+                           (b"".join(second)[:-1], False),
+                           (b"".join(second), True)):
+        tree.write_bytes(baseline)
+        wal.write_bytes(first + tail)
+        reopened = Model()
+        reopened.rows = (updates if complete else seed).rows.copy()
+        reopened.commands.append("audit")
+        reopened.scan()
+        matched += run(engine, program, reopened, "main", work)
+        if wal.read_bytes() != (committed if complete else first):
+            raise AssertionError("tail truncation")
+
+    # A bad checksum and a reordered group of individually sound records
+    # are both faults. Neither may publish a partial image.
+    damaged = bytearray(committed)
+    damaged[len(first) + 12] ^= 1
+    reordered = first + second[1] + second[0] + b"".join(second[2:])
+    for bad in (damaged, reordered):
+        tree.write_bytes(baseline)
+        wal.write_bytes(bad)
+        matched += run(engine, program, expect_error("scan - *", errno=74), "main", work)
+        if tree.read_bytes() != baseline or wal.read_bytes() != bad:
+            raise AssertionError("corrupt journal changed durable files")
+    return matched
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 6))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 7))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -241,6 +337,8 @@ def main():
             n += run(args.engine, program, split_image())
         if args.through >= 4:
             n += disk_runs(args.engine, program, root, args.through)
+        if args.through >= 6:
+            n += log_runs(args.engine, program, root)
         n += run(args.engine, program, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s")

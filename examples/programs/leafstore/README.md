@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 5
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 6
 done
 ```
 
@@ -55,7 +55,7 @@ before use. Both commands need enough memory for a complete copy.
 
 Page numbers are zero-based, each 512 bytes. All multi-byte integers use
 little-endian order. The first page begins with ASCII `LEAF0001`, then the
-root number and total page count as two u32 values. A node stores a one-byte
+root number, total page count and last applied transaction as three u32 values. A node stores a one-byte
 tag (1 leaf, 2 interior), a one-byte entry count and a u32 next-leaf number
 at offset 4. Zero ends the chain. Empty retired pages contain zeros.
 
@@ -86,8 +86,9 @@ absent. The holder discards any previous working image first. The working
 file allows indexed writes, including eviction of dirty frames. Closing a
 successful session flushes the frames, writes page zero, syncs the file,
 renames it to `tree` and syncs the directory before returning output.
-A failure before rename leaves the old data file in place. After rename,
-a failed directory sync leaves durability uncertain. An error prints
+A failure before rename leaves the old data file in place. The journal
+can already contain committed changes. After rename, a failed directory
+sync leaves publication of the new tree uncertain. An error prints
 `error NUMBER` and ends the session. Only cooperating users of this lock
 in a trusted directory are supported.
 
@@ -127,3 +128,47 @@ frames. The extra buffer can grow to 512 bytes per leaf in the largest
 selection, even with a small limit. The next disk range reuses that space.
 For `scan` on disk, the caller finishes one leaf before requesting another.
 That path requires no extra leaf buffer. Both commands buffer text output.
+
+## Transactions and write-ahead log
+
+Each disk `put` or `delete` commits separately. Use `batch NAME` to commit
+multiple changes together. NAME must be a single regular filename under
+the work grant, separate from `tree`, `tree.next`, `lock` and `wal`. The
+file must contain at least one change. Blank lines are ignored. Validation
+of the entire file precedes logging. A later failure in another command
+does not roll back any previous commit.
+
+```sh
+mkdir -p target/leaf-batch
+printf 'put 01 61\nput 02 62\ndelete 01\n' > target/leaf-batch/changes
+printf 'batch changes\nscan - *\n' |
+  "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine native --grant work=target/leaf-batch --grant input --grant out
+```
+
+On a fresh directory the scan prints `02 62` followed by the dot line.
+The memory entry does not open files or assign transaction numbers.
+
+A record in `wal` contains two little-endian u32 fields (total record
+length and transaction number), four bytes (tag, key length, value length,
+zero), key and value bytes, then a little-endian FNV-1a 32-bit checksum
+of all preceding bytes in that record. The offset basis is 2166136261 and
+the multiplier is 16777619. Tag 1 puts a value. Tag 2 deletes a key with
+zero value length. Tag 3 commits the group. Its two four-byte payloads are
+the change count and the FNV-1a checksum of the concatenated change records
+including their checksums. Transactions start at one. The maximum number
+of transactions and the maximum changes per batch are each 4,294,967,295.
+
+The writer syncs the journal directory entry before use, appends all
+changes, syncs the log, appends the marker and syncs again. Only then does
+it apply changes to the working tree. A failed marker write or sync can
+leave a complete marker, so reopen to discover the outcome. The stop model
+allows any prefix of the last append and assumes earlier synced bytes
+survive. It assumes a local filesystem honoring sync and atomic rename.
+
+On open the store validates records and group checksums, applies complete
+groups newer than the tree header in serial order, and truncates an
+incomplete tail to the last commit boundary before appending. A checksum
+mismatch in a complete record stops recovery with error 74. These checks
+detect accidental damage and do not authenticate files. Log bytes and
+the current batch are read into memory. The current implementation retains
+all committed log records.

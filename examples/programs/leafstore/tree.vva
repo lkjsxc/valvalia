@@ -4,13 +4,14 @@ use crate::cache::{self, Cache};
 pub struct Tree {
     pub cache: Cache,
     pub root: usize,
+    pub serial: u32,
 }
 
 pub fn new() -> Tree {
     let mut pages = Vec::new();
     pages.push(blank(false));
     pages.push(blank(true));
-    Tree { cache: cache::memory(pages), root: 1 }
+    Tree { cache: cache::memory(pages), root: 1, serial: 0 }
 }
 
 impl Tree {
