@@ -21,7 +21,7 @@ pub fn new(text: &str, cached: bool) -> Session {
         text,
         tree: Tree { nodes: Vec::new() },
         depth: 0,
-        memo: crate::memo::new(cached),
+        memo: crate::memo::new(cached, text.len()),
         remaining: 100_000,
         stopped: false,
     }

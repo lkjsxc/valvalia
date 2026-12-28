@@ -1,0 +1,136 @@
+// Instructions for the named grammar. Compile each literal run once.
+// Quantified atoms and lookahead remain separate instructions to keep the
+// cursor and rollback points explicit.
+use crate::engine::error;
+use crate::peg::Failure;
+
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Once,
+    Optional,
+    Many,
+    Some,
+    Positive,
+    Negative,
+}
+
+pub enum Atom {
+    Call(u8),
+    Text(String),
+}
+
+pub struct Step {
+    pub mode: Mode,
+    pub atom: Atom,
+}
+
+pub fn capital(b: u8) -> bool {
+    b >= b'A' && b <= b'Z'
+}
+
+fn suffix(byte: u8) -> bool {
+    byte == b'?' || byte == b'*' || byte == b'+'
+}
+
+fn special(byte: u8) -> bool {
+    byte == b'&' || byte == b'!' || suffix(byte)
+}
+
+fn postfix(byte: u8) -> Mode {
+    match byte {
+        b'?' => Mode::Optional,
+        b'*' => Mode::Many,
+        _ => Mode::Some,
+    }
+}
+
+fn literal_end(bytes: &[u8], start: usize) -> usize {
+    let mut end = start + 1;
+    while end < bytes.len() {
+        if capital(bytes[end]) || special(bytes[end]) {
+            break;
+        }
+        if end + 1 < bytes.len() && suffix(bytes[end + 1]) {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+fn sequence(arm: &str) -> Result<Vec<Step>, String> {
+    let bytes = arm.as_bytes();
+    let mut result = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let mut mode = Mode::Once;
+        let predicate = bytes[at] == b'&' || bytes[at] == b'!';
+        if predicate {
+            mode = if bytes[at] == b'&' { Mode::Positive } else { Mode::Negative };
+            at += 1;
+        }
+        if at == bytes.len() || special(bytes[at]) {
+            return Err(String::from("syntax"));
+        }
+        let first = bytes[at];
+        let mut end = at + 1;
+        let quantified = end < bytes.len() && suffix(bytes[end]);
+        let atom = if capital(first) {
+            Atom::Call(first)
+        } else {
+            if !predicate && !quantified {
+                end = literal_end(bytes, at);
+            }
+            Atom::Text(arm[at..end].to_string())
+        };
+        if quantified {
+            if predicate { return Err(String::from("syntax")); }
+            mode = postfix(bytes[end]);
+            end += 1;
+        }
+        result.push(Step { mode, atom });
+        at = end;
+    }
+    Ok(result)
+}
+
+pub fn split_body(body: &str) -> Result<Vec<Vec<Step>>, String> {
+    let mut choices = Vec::new();
+    for arm in body.split('|') {
+        choices.push(sequence(arm)?);
+    }
+    Ok(choices)
+}
+
+impl Step {
+    pub fn skips(&self) -> bool {
+        match self.mode {
+            Mode::Optional | Mode::Many | Mode::Positive | Mode::Negative => true,
+            _ => false,
+        }
+    }
+
+    pub fn target(&self) -> Option<u8> {
+        match &self.atom {
+            Atom::Call(name) => Some(*name),
+            Atom::Text(_) => None,
+        }
+    }
+}
+
+// The success path compares the whole literal. Walk individual bytes
+// only on failure so a partial prefix points at the first missing byte.
+pub fn literal(source: &str, start: usize, word: &str) -> Result<usize, Failure> {
+    let tail = &source[start..];
+    if tail.starts_with(word) {
+        return Ok(start + word.len());
+    }
+    let bytes = tail.as_bytes();
+    let expected = word.as_bytes();
+    let mut offset = 0usize;
+    while offset < bytes.len() && bytes[offset] == expected[offset] {
+        offset += 1;
+    }
+    let token = &word[offset..offset + 1];
+    Err(error(start + offset, token))
+}

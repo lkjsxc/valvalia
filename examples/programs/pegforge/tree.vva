@@ -24,7 +24,11 @@ impl Tree {
 
     fn write(&self, id: usize, output: &mut String) {
         let node = &self.nodes[id];
-        output.push_str(&format!("{}@{}:{}", node.tag, node.start, node.end));
+        output.push_str(&node.tag);
+        output.push('@');
+        offset(output, node.start);
+        output.push(':');
+        offset(output, node.end);
         if !node.children.is_empty() {
             output.push('(');
             for (i, child) in node.children.iter().enumerate() {
@@ -40,4 +44,12 @@ impl Tree {
         self.write(id, &mut output);
         output
     }
+}
+
+// Write offsets directly into the caller's tree buffer.
+fn offset(output: &mut String, value: usize) {
+    if value >= 10 {
+        offset(output, value / 10);
+    }
+    output.push((b'0' + (value % 10) as u8) as char);
 }

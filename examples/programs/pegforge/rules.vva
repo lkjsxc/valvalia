@@ -2,26 +2,15 @@
 // characters in an alternative consume themselves.
 use crate::engine::{self, Grammar, Session};
 use crate::peg::Failure;
+use crate::pattern::{capital, literal, split_body, Step, Atom, Mode};
 
 struct Rule {
     name: u8,
-    choices: Vec<Vec<u8>>,
+    choices: Vec<Vec<Step>>,
 }
 
 pub struct Rules {
     entries: Vec<Rule>,
-}
-
-fn capital(b: u8) -> bool {
-    b >= b'A' && b <= b'Z'
-}
-
-fn split_body(body: &str) -> Vec<Vec<u8>> {
-    let mut choices = Vec::new();
-    for arm in body.split('|') {
-        choices.push(arm.as_bytes().to_vec());
-    }
-    choices
 }
 
 pub fn compile(source: &str) -> Result<Rules, String> {
@@ -32,7 +21,7 @@ pub fn compile(source: &str) -> Result<Rules, String> {
             return Err(String::from("syntax"));
         }
         for byte in bytes {
-            if *byte >= 128 {
+            if *byte >= 127 || *byte < 32 {
                 return Err(String::from("syntax"));
             }
         }
@@ -40,7 +29,7 @@ pub fn compile(source: &str) -> Result<Rules, String> {
         if grammar.find(name).is_some() {
             return Err(format!("duplicate {}", name as char));
         }
-        grammar.entries.push(Rule { name, choices: split_body(&line[2..]) });
+        grammar.entries.push(Rule { name, choices: split_body(&line[2..])? });
     }
     grammar.validate()?;
     Ok(grammar)
@@ -67,7 +56,8 @@ impl Rules {
                 for arm in &rule.choices {
                     let mut possible = true;
                     for symbol in arm {
-                        if !capital(*symbol) || !empty[self.find(*symbol).unwrap()] {
+                        if symbol.skips() { continue; }
+                        if !self.can_skip(symbol, &empty) {
                             possible = false;
                             break;
                         }
@@ -80,6 +70,13 @@ impl Rules {
                 }
             }
             if !changed { return empty; }
+        }
+    }
+
+    fn can_skip(&self, step: &Step, empty: &[bool]) -> bool {
+        match step.target() {
+            Some(name) => empty[self.find(name).unwrap()],
+            None => false,
         }
     }
 
@@ -105,10 +102,13 @@ impl Rules {
         stack.push(id);
         for arm in &self.entries[id].choices {
             for symbol in arm {
-                if !capital(*symbol) { break; }
-                let next = self.find(*symbol).unwrap();
-                self.visit(next, nullable, stack, done)?;
-                if !nullable[next] { break; }
+                if let Some(name) = symbol.target() {
+                    let next = self.find(name).unwrap();
+                    self.visit(next, nullable, stack, done)?;
+                }
+                if !symbol.skips() && !self.can_skip(symbol, nullable) {
+                    break;
+                }
             }
         }
         stack.pop();
@@ -120,8 +120,10 @@ impl Rules {
         for rule in &self.entries {
             for arm in &rule.choices {
                 for symbol in arm {
-                    if capital(*symbol) && self.find(*symbol).is_none() {
-                        return Err(format!("unknown {}", *symbol as char));
+                    if let Some(name) = symbol.target() {
+                        if self.find(name).is_none() {
+                            return Err(format!("unknown {}", name as char));
+                        }
                     }
                 }
             }
@@ -135,20 +137,66 @@ impl Rules {
         Ok(())
     }
 
-    fn sequence(&self, state: &mut Session, rule: &Rule, arm: &[u8], start: usize) -> Result<usize, Failure> {
+    fn atom(&self, state: &mut Session, atom: &Atom, at: usize) -> Result<(usize, Option<usize>), Failure> {
+        match atom {
+            Atom::Call(name) => {
+                let id = self.find(*name).unwrap();
+                let child = state.call(self, id, at)?;
+                Ok((state.tree.end(child), Some(child)))
+            }
+            Atom::Text(word) => {
+                let end = literal(state.text, at, word)?;
+                Ok((end, None))
+            }
+        }
+    }
+
+    fn predicate(&self, state: &mut Session, step: &Step, start: usize) -> Result<usize, Failure> {
+        let succeeds = self.atom(state, &step.atom, start).is_ok();
+        let positive = matches!(step.mode, Mode::Positive);
+        if succeeds == positive {
+            Ok(start)
+        } else if positive {
+            Err(engine::error(start, "lookahead"))
+        } else {
+            Err(engine::error(start, "exclusion"))
+        }
+    }
+
+    fn execute(&self, state: &mut Session, step: &Step, start: usize, children: &mut Vec<usize>) -> Result<usize, Failure> {
+        if matches!(step.mode, Mode::Positive | Mode::Negative) {
+            return self.predicate(state, step, start);
+        }
+        let mut at = start;
+        loop {
+            match self.atom(state, &step.atom, at) {
+                Ok((end, child)) => {
+                    if let Some(id) = child {
+                        children.push(id);
+                    }
+                    if matches!(step.mode, Mode::Once | Mode::Optional) {
+                        return Ok(end);
+                    }
+                    if at == end {
+                        return Err(engine::error(at, "progress"));
+                    }
+                    at = end;
+                }
+                Err(failure) => {
+                    if matches!(step.mode, Mode::Optional | Mode::Many) || at != start {
+                        return Ok(at);
+                    }
+                    return Err(failure);
+                }
+            }
+        }
+    }
+
+    fn sequence(&self, state: &mut Session, rule: &Rule, arm: &[Step], start: usize) -> Result<usize, Failure> {
         let mut children = Vec::new();
         let mut at = start;
-        for symbol in arm {
-            if capital(*symbol) {
-                let child = state.call(self, self.find(*symbol).unwrap(), at)?;
-                at = state.tree.end(child);
-                children.push(child);
-            } else {
-                if at == state.text.len() || state.text.as_bytes()[at] != *symbol {
-                    return Err(engine::error(at, &format!("{}", *symbol as char)));
-                }
-                at += 1;
-            }
+        for step in arm {
+            at = self.execute(state, step, at, &mut children)?;
         }
         Ok(state.tree.add(format!("{}", rule.name as char), start, at, children))
     }

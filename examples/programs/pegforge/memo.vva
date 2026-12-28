@@ -1,25 +1,30 @@
-// Caches never outlive the input or its node arena. Successful entries
-// share immutable nodes. Failed entries carry a full diagnostic.
+// An offset indexes the first slot in a chain of rules tried there. Slot
+// numbers start at one, leaving zero for an empty chain. Each distinct
+// (offset, rule) can occur at most once after left recursion is rejected.
 use crate::peg::Failure;
-use std::collections::HashMap;
 
-#[derive(Clone)]
-enum Entry {
-    Hit(usize),
-    Miss(Failure),
+struct Slot {
+    rule: usize,
+    previous: usize,
+    value: Result<usize, Failure>,
 }
 
 pub struct Memo {
-    enabled: bool,
-    rows: HashMap<(usize, usize), Entry>,
+    heads: Vec<usize>,
+    slots: Vec<Slot>,
     success: usize,
     failure: usize,
 }
 
-pub fn new(enabled: bool) -> Memo {
+pub fn new(enabled: bool, bytes: usize) -> Memo {
+    let heads = if enabled {
+        vec![0usize; bytes + 1]
+    } else {
+        Vec::new()
+    };
     Memo {
-        enabled,
-        rows: HashMap::new(),
+        heads,
+        slots: Vec::new(),
         success: 0,
         failure: 0,
     }
@@ -27,33 +32,41 @@ pub fn new(enabled: bool) -> Memo {
 
 impl Memo {
     pub fn find(&mut self, rule: usize, start: usize) -> Option<Result<usize, Failure>> {
-        if !self.enabled {
+        if self.heads.is_empty() {
             return None;
         }
-        match self.rows.get(&(rule, start)) {
-            Some(Entry::Hit(id)) => {
-                self.success += 1;
-                Some(Ok(*id))
+        let mut next = self.heads[start];
+        while next != 0 {
+            let slot = &self.slots[next - 1];
+            if slot.rule == rule {
+                match &slot.value {
+                    Ok(id) => {
+                        self.success += 1;
+                        return Some(Ok(*id));
+                    }
+                    Err(e) => {
+                        self.failure += 1;
+                        return Some(Err(e.clone()));
+                    }
+                }
             }
-            Some(Entry::Miss(e)) => {
-                self.failure += 1;
-                Some(Err(e.clone()))
-            }
-            None => None,
+            next = slot.previous;
         }
+        None
     }
 
     pub fn record(&mut self, rule: usize, start: usize, result: &Result<usize, Failure>) {
-        if self.enabled {
-            let entry = match result {
-                Ok(id) => Entry::Hit(*id),
-                Err(e) => Entry::Miss(e.clone()),
-            };
-            self.rows.insert((rule, start), entry);
-        }
+        if self.heads.is_empty() { return; }
+        let previous = self.heads[start];
+        let value = match result {
+            Ok(id) => Ok(*id),
+            Err(e) => Err(e.clone()),
+        };
+        self.slots.push(Slot { rule, previous, value });
+        self.heads[start] = self.slots.len();
     }
 
     pub fn stats(&self) -> String {
-        format!("entries {} hits {} misses {}", self.rows.len(), self.success, self.failure)
+        format!("entries {} hits {} misses {}", self.slots.len(), self.success, self.failure)
     }
 }
