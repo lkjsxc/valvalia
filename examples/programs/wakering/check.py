@@ -61,13 +61,15 @@ def expected(stage):
         answer += (HERE / "join.txt").read_bytes()
     if stage >= 6:
         answer += (HERE / "race.txt").read_bytes()
+    if stage >= 7:
+        answer += (HERE / "retry.txt").read_bytes()
     return answer
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     if args.mutant and args.through != 6:

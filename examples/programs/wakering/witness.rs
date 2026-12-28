@@ -1,3 +1,4 @@
+mod retry;
 mod race;
 mod select;
 mod join;
@@ -17,4 +18,5 @@ fn main() {
     if stage >= 4 { print!("{}", channel::demo()); }
     if stage >= 5 { print!("{}", join::demo()); }
     if stage >= 6 { print!("{}", race::demo()); }
+    if stage >= 7 { print!("{}", retry::demo()); }
 }

@@ -1,3 +1,4 @@
+mod retry;
 mod race;
 mod select;
 mod join;
@@ -17,4 +18,5 @@ pub fn main(mut args: Arguments, mut out: Stdout) {
     if stage >= 4 { out.write(channel::demo().as_bytes()); }
     if stage >= 5 { out.write(join::demo().as_bytes()); }
     if stage >= 6 { out.write(race::demo().as_bytes()); }
+    if stage >= 7 { out.write(retry::demo().as_bytes()); }
 }
