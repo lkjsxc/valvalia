@@ -1,3 +1,4 @@
+mod reference;
 // Independent byte-stream witness, built with rustc, no dependencies.
 use std::io::{Read, Write};
 type Bytes = Vec<u8>;
@@ -131,6 +132,7 @@ fn main() {
     let mut s = vec![];
     std::io::stdin().read_to_end(&mut s).unwrap();
     let mut stream = &s[..];
+    let mut db = reference::Database::default();
     let mut clients: [Client; 10] = Default::default();
     let mut out = vec![];
     while !stream.is_empty() {
@@ -147,7 +149,13 @@ fn main() {
                     bulk(&mut out, &c.buf[c.cursor..i]);
                 })
             } else {
-                request(&c.buf, &mut i).map(|a| array(&mut out, &a))
+                request(&c.buf, &mut i).map(|a| {
+                    if id == 9 {
+                        array(&mut out, &a)
+                    } else {
+                        db.run(id, a, &mut out)
+                    }
+                })
             };
             match result {
                 Ok(()) => c.cursor = i,

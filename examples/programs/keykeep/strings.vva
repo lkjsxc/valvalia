@@ -1,0 +1,57 @@
+use crate::errors::Problem;
+use crate::number;
+use crate::reply;
+use crate::store::{Entry, Value};
+
+pub fn text(entry: &Entry) -> Result<Option<&[u8]>, Problem> {
+    match &entry.value {
+        Value::Vacant => Ok(None),
+        Value::Text(bytes) => Ok(Some(&bytes[..])),
+        _ => Err(Problem::Type),
+    }
+}
+
+pub fn run(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
+    let op = args[0];
+    if op == b"SET" {
+        entry.value = Value::Text(args[2].to_vec());
+        entry.changed();
+        out.extend_from_slice(b"+OK\r\n");
+        return Ok(());
+    }
+    if op == b"GET" {
+        match text(entry)? {
+            Some(value) => reply::bulk(out, value),
+            None => reply::nil(out),
+        }
+        return Ok(());
+    }
+    if op == b"APPEND" {
+        if entry.vacant() {
+            entry.value = Value::Text(Vec::new());
+        }
+        match &mut entry.value {
+            Value::Text(bytes) => {
+                bytes.extend_from_slice(args[2]);
+                reply::integer(out, bytes.len() as i64);
+            }
+            _ => return Err(Problem::Type),
+        }
+        entry.changed();
+        return Ok(());
+    }
+    let amount = if args.len() == 3 { number::parse(args[2])? } else { 1i64 };
+    let old = match text(entry)? {
+        Some(value) => number::parse(value)?,
+        None => 0i64,
+    };
+    let next = if op == b"DECR" || op == b"DECRBY" {
+        old.checked_sub(amount)
+    } else {
+        old.checked_add(amount)
+    }.ok_or(Problem::Overflow)?;
+    entry.value = Value::Text(next.to_string().as_bytes().to_vec());
+    entry.changed();
+    reply::integer(out, next);
+    Ok(())
+}

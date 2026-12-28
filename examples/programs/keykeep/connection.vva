@@ -13,10 +13,10 @@ impl Connection {
         Self { read: Vec::new(), write: Vec::new(), base: 0, failed: false }
     }
 
-    pub fn feed(&mut self, data: &[u8], events: bool) {
+    pub fn feed(&mut self, data: &[u8], id: usize, db: &mut crate::store::Store) {
         if !self.failed {
             self.read.extend_from_slice(data);
-            self.consume(events);
+            self.consume(id, db);
         }
         if data.is_empty() {
             if !self.failed && !self.read.is_empty() {
@@ -28,18 +28,22 @@ impl Connection {
         }
     }
 
-    fn consume(&mut self, events: bool) {
+    fn consume(&mut self, id: usize, db: &mut crate::store::Store) {
         let mut at = 0usize;
         while at < self.read.len() {
             let bytes = &self.read[at..];
-            let result = if events {
+            let result = if id == 0 {
                 wire::scan(bytes)
             } else {
                 match wire::request(bytes) {
                     Ok(frame) => {
-                        reply::array(&mut self.write, frame.args.len());
-                        for arg in frame.args {
-                            reply::bulk(&mut self.write, arg);
+                        if id == 9 {
+                            reply::array(&mut self.write, frame.args.len());
+                            for arg in frame.args {
+                                reply::bulk(&mut self.write, arg);
+                            }
+                        } else {
+                            db.execute(&frame.args, &mut self.write);
                         }
                         Ok(frame.end)
                     }
@@ -48,7 +52,7 @@ impl Connection {
             };
             match result {
                 Ok(n) => {
-                    if events {
+                    if id == 0 {
                         reply::integer(&mut self.write, (self.base + at) as i64);
                         reply::bulk(&mut self.write, &bytes[..n]);
                     }

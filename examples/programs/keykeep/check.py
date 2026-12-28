@@ -26,7 +26,7 @@ def compare(name, want, got):
 
 def check(options, work):
     model = work / 'model'
-    run(['rustc', '--edition=2021', HERE / 'model.rs', '-o', model])
+    run(['rustc', '-Awarnings', '--edition=2021', HERE / 'model.rs', '-o', model])
     cases = list(fixtures.cases(options.through))
     script = b''.join(data for _, data in cases)
     expected = work / 'expected'
@@ -44,7 +44,7 @@ def check(options, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 2), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='target') as directory:

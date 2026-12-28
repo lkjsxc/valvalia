@@ -1,0 +1,26 @@
+use crate::number::BadNumber;
+
+pub enum Problem {
+    Integer,
+    Overflow,
+    Type,
+    Arity,
+    Unknown,
+}
+
+impl From<BadNumber> for Problem {
+    fn from(_: BadNumber) -> Self {
+        Self::Integer
+    }
+}
+
+pub fn render(out: &mut Vec<u8>, problem: Problem) {
+    let text: &[u8] = match problem {
+        Problem::Integer => b"-ERR invalid integer\r\n",
+        Problem::Overflow => b"-ERR integer overflow\r\n",
+        Problem::Type => b"-WRONGTYPE incompatible value\r\n",
+        Problem::Arity => b"-ERR wrong number of arguments\r\n",
+        Problem::Unknown => b"-ERR unknown command\r\n",
+    };
+    out.extend_from_slice(text);
+}

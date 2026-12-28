@@ -36,3 +36,14 @@ def splits():
 
 def cases(through):
     yield 'splits', b''.join(splits())
+    if through >= 2:
+        lo, hi = -(2 ** 63), 2 ** 63 - 1
+        yield 'strings', commands(
+            ('GET', 'no'), ('APPEND', 's', b'\xff\0'), ('APPEND', 's', b'\r\n'),
+            ('GET', 's'), ('INCR', 's'), ('SET', 's', b''), ('GET', 's'),
+            ('INCR', 'n'), ('DECR', 'n'), ('INCRBY', 'n', hi), ('INCR', 'n'),
+            ('GET', 'n'), ('SET', 'n', lo), ('DECR', 'n'), ('GET', 'n'),
+            ('DECRBY', 'n', lo), ('INCRBY', 'n', hi+1), ('INCRBY', 'n', lo-1),
+            ('INCRBY', 'n', '-'), ('INCRBY', 'n', '+1'), ('GET', 'n'))
+        yield 'interleave', (packet(1, b'SET two ') + packet(2, b'GET two\r\n')
+                             + packet(1, b'ok\r\n') + packet(2, b'GET two\r\n'))

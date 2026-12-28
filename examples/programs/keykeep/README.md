@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 1
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 1
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 2
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 2
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -34,3 +34,9 @@ elements per array. Requests allow 1 to 1,024 arguments. Incoming bulk strings
 are limited to 1 MiB each. Integers are signed 64-bit decimal without a plus.
 The script and the reply to each packet must fit in memory. An incomplete
 frame is retained and reparsed on the next packet.
+
+Channels 1 through 8 share a store. Commands are uppercase. SET key bytes
+replaces the value. GET key returns a bulk string or null. APPEND key bytes
+returns the new byte count. INCR and DECR take a key, INCRBY and DECRBY
+also take an amount. Missing counters start at zero. Failed parsing and
+overflow leave the old bytes intact.

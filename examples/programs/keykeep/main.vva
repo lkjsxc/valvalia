@@ -1,3 +1,6 @@
+mod errors;
+mod store;
+mod strings;
 mod number;
 mod wire;
 mod reply;
@@ -5,6 +8,7 @@ mod connection;
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let script = input.read_to_end().unwrap();
+    let mut db = store::Store::new();
     let mut clients = Vec::new();
     for _ in 0..10usize {
         clients.push(connection::Connection::new());
@@ -20,7 +24,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         i += 5;
         assert!(n <= script.len() - i);
         let client = &mut clients[id];
-        client.feed(&script[i..i + n], id == 0);
+        client.feed(&script[i..i + n], id, &mut db);
         if !client.write.is_empty() {
             out.write(&client.write);
             client.write.clear();
