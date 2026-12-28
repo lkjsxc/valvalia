@@ -1657,6 +1657,10 @@ method arguments and stores through mutable borrows. Every possible source
 of the selected component must lead to image data, a checked static input
 or a proved result. The checker follows the actual input loans independently.
 The analysis considers all writers of a collection even after a removal.
+A [static field of an iterator error](../tests/conformance/static_fields/iterator_error.vva)
+can leave the loop through `?` even when an associated type hides the field.
+A [borrowed sibling](../tests/conformance/static_fields/reject_iterator_error.vva)
+still needs its own lifetime proof.
 [Assignment through a mutable owner](../tests/conformance/static_fields/assignment_through_owner.vva)
 checks the incoming reference. A separate mutable borrow of the slot
 is still unsupported.
