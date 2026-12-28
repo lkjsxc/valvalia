@@ -142,6 +142,22 @@ def predict(log):
         elif cmd == 'queue':
             d = docs[int(args[0])]
             yield d.queue()
+        elif cmd == 'search':
+            digest = count = 0
+            views = set()
+            for order in itertools.permutations(range(len(ops))):
+                count += 1
+                for site in range(8):
+                    d = Doc()
+                    for j in range(len(ops)):
+                        index = order[(j + site) % len(ops)]
+                        d.send(index, ops[index])
+                    assert not d.pending
+                    views.add(d.render())
+                    for b in d.render().encode():
+                        digest = (digest * 131 + b) % 1000000007
+            view, = views
+            yield f'orders {count} replicas 8 digest {digest} {view}'
         elif cmd == 'orders':
             for order in itertools.permutations(ops):
                 replica = Doc()

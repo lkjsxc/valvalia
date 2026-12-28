@@ -41,8 +41,16 @@ impl Pair {
         if self.linked.clock().relation(&self.sorted.clock()) != "equal" {
             return false;
         }
-        let left = self.linked.visible();
-        let right = self.sorted.visible();
+        Self::same(&self.linked, &self.sorted)
+    }
+
+    pub fn same_visible(&self, other: &Pair) -> bool {
+        Self::same(&self.linked, &other.linked)
+    }
+
+    fn same<A: Replica<Entry>, B: Replica<Entry>>(a: &A, b: &B) -> bool {
+        let left = a.visible();
+        let right = b.visible();
         if left.len() != right.len() {
             return false;
         }

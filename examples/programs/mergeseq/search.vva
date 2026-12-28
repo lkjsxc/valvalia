@@ -1,0 +1,94 @@
+use crate::clock::{WIDTH, Vector, zero};
+use crate::edit::{Operation, Replica, render};
+use crate::paired::{Pair, empty};
+use crate::orders::advance;
+
+struct Trial {
+    doc: Pair,
+    queue: crate::inbox::Inbox,
+}
+
+fn new() -> Trial {
+    Trial { doc: empty(), queue: crate::inbox::new() }
+}
+
+impl Trial {
+    fn receive(&mut self, index: usize, log: &[Operation]) {
+        self.queue.receive(&mut self.doc, index, log[index].clone());
+    }
+
+    fn complete(&self, expected: &Pair, tip: &Vector) -> bool {
+        self.queue.idle() && self.doc.clock().relation(tip) == "equal"
+            && self.doc.agrees() && self.doc.same_visible(expected)
+    }
+}
+
+// Reconstruct what each writer had to know before it could issue its
+// last edit. The journal is a topological order, so filtering by this
+// vector gives a realizable starting state. Other receipts are optional.
+fn prefix(site: usize, log: &[Operation]) -> Vector {
+    let mut frontier = zero();
+    for item in log {
+        if item.stamp.site == site {
+            frontier = item.needs;
+            frontier.seen[site] = item.stamp.tick;
+        }
+    }
+    frontier
+}
+
+fn seed(site: usize, log: &[Operation]) -> Trial {
+    let mut trial = new();
+    let known = prefix(site, log);
+    for i in 0..log.len() {
+        let stamp = log[i].stamp;
+        if known.seen[stamp.site] >= stamp.tick {
+            trial.receive(i, log);
+        }
+    }
+    trial
+}
+
+fn explain(order: &[usize], site: usize, trial: &Trial) -> String {
+    let mut line = format!("diverged {} order", site);
+    for index in order {
+        line.push_str(&format!(" {}", index));
+    }
+    line.push_str(&format!(" {} {}", render(&trial.doc), trial.queue.describe()));
+    line
+}
+
+pub fn enumerate(log: &[Operation]) -> String {
+    let mut order = Vec::new();
+    let mut expected = empty();
+    for i in 0..log.len() {
+        order.push(i);
+        expected.integrate(log[i].clone());
+    }
+    let tip = expected.clock();
+    let mut count = 0;
+    let mut digest: usize = 0;
+    loop {
+        // Every site sees every permutation. Rotate the order by site so
+        // that peers can receive different first and last operations.
+        for site in 0..WIDTH {
+            let mut trial = seed(site, log);
+            for turn in 0..order.len() {
+                let index = order[(turn + site) % order.len()];
+                trial.receive(index, log);
+            }
+            if !trial.complete(&expected, &tip) {
+                return explain(&order, site, &trial);
+            }
+            let view = render(&trial.doc);
+            for byte in view.as_bytes() {
+                digest = (digest * 131 + *byte as usize) % 1000000007;
+            }
+        }
+        count += 1;
+        if !advance(&mut order) {
+            break;
+        }
+    }
+    format!("orders {} replicas {} digest {} {}\n", count, WIDTH, digest, render(&expected))
+}

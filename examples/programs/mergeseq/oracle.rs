@@ -191,6 +191,22 @@ fn main() {
                 for n in &d.pending {print!(" {n}");}
                 println!();
             }
+            "search" => {
+                let mut digest=0usize;
+                let mut count=0;
+                let mut answer=Doc::default();
+                for op in &ops {answer.apply(op);}
+                permutations(&mut (0..ops.len()).collect::<Vec<_>>(),0,&mut |order|{
+                    count+=1;
+                    for site in 0..8 {
+                        let mut d=Doc::default();
+                        for &i in order.iter().cycle().skip(site).take(order.len()) {d.send(i,&ops);}
+                        assert_eq!(d.render(),answer.render());
+                        for b in d.render().bytes() {digest=(digest*131+b as usize)%1000000007;}
+                    }
+                });
+                println!("orders {count} replicas 8 digest {digest} {}",answer.render());
+            }
             "orders" => permutations(&mut [0,1,2,3,4,5],0,&mut |order|{
                 let mut doc = Doc::default();
                 for &i in order {doc.apply(&ops[i]);}

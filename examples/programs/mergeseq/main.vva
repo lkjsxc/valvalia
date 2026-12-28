@@ -3,6 +3,7 @@ mod flat;
 mod paired;
 mod snapshot;
 mod compact;
+mod search;
 mod orders;
 mod inbox;
 mod network;

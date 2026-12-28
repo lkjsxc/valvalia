@@ -66,6 +66,12 @@ impl Replay {
             *self = start();
             return Ok(String::new());
         }
+        if w.len() == 1 && w[0] == "search" {
+            if self.log.is_empty() || self.log.len() > 6 {
+                return Err(Error::Syntax);
+            }
+            return Ok(crate::search::enumerate(&self.log));
+        }
         if w.len() == 1 && w[0] == "orders" {
             if self.log.len() != 6 {
                 return Err(Error::Syntax);
