@@ -6,6 +6,7 @@ import struct
 import subprocess
 import tempfile
 import sockets
+import ownership
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -215,7 +216,7 @@ def timings(engine, oracle):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=11)
+    parser.add_argument("--through", type=int, default=12)
     parser.add_argument("--timings-only", action="store_true")
     args = parser.parse_args()
     schedules = fixtures(args.through)
@@ -234,6 +235,8 @@ def main():
         verify(args.engine, run(cmd, data), CASES)
         if schedules:
             sockets.exercise(COMPILER, HERE, args.engine, schedules)
+        if args.through >= 12:
+            ownership.check(COMPILER, ROOT, tmp)
         print(f"{args.engine} through {args.through} PASS {len(CASES)} replay cases with Rust")
 
 
