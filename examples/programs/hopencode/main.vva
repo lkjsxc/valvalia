@@ -1,3 +1,4 @@
+mod pack;
 mod types;
 mod operand;
 
@@ -5,6 +6,7 @@ fn request(line: &str) -> Result<String, types::Error> {
     let (mode, input) = line.split_once(' ').unwrap_or((line, ""));
     match mode {
         "operand" => operand::tree(input),
+        "address" => pack::probe(input),
         _ => Err(types::fault(1, "command")),
     }
 }

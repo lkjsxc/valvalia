@@ -37,6 +37,28 @@ def operands():
         case("operand " + text, expected)
 
 
+def addresses():
+    bases = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
+    # Handwritten ModRM/SIB suffixes for mod=00, reg=0 and no index.
+    plain = ["00", "01", "02", "03", "0424", "4500", "06", "07"]
+    for i, base in enumerate(bases):
+        prefix = "48" if i < 8 else "49"
+        low = i % 8
+        case(f"address [{base}]", prefix + plain[low])
+        for d in [-129, -128, -1, 1, 127, 128]:
+            size = 1 if -128 <= d <= 127 else 4
+            mod = 64 if size == 1 else 128
+            data = bytes([mod + low]) + (b"\x24" if low == 4 else b"")
+            case(f"address [{base}{d:+}]", prefix + (data + d.to_bytes(size, "little", signed=True)).hex())
+    for expr, expected in {
+        "[rip+18]": "480512000000", "[r12+r13*4]": "4b04ac",
+        "[rbp+rcx*2]": "48444d00", "[r13+r12*8-1]": "4b44e5ff",
+        "[r8*2]": "4a044500000000", "[8]": "48042508000000",
+        "[rsp+rdx]": "480414", "[rcx+r12*4+128]": "4a84a180000000",
+    }.items():
+        case("address " + expr, expected)
+
+
 def rust_model(tmp):
     source = (HERE / "main.vva").read_text().split("pub fn main(")[0]
     for path in HERE.glob("*.vva"):
@@ -49,7 +71,7 @@ fn main() {
 }
 """)
     exe = tmp / "model"
-    subprocess.run(["rustc", "--edition=2021", "-Adead_code", "-O", tmp / "main.rs",
+    subprocess.run(["rustc", "--edition=2021", "-Adead_code", tmp / "main.rs",
                     "-o", exe], check=True, timeout=40)
     return [exe]
 
@@ -71,9 +93,10 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), default=1)
+    parser.add_argument("--through", type=int, choices=range(1, 3), default=2)
     args = parser.parse_args()
     operands()
+    if args.through >= 2: addresses()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:
