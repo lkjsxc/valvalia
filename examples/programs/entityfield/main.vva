@@ -1,14 +1,52 @@
+mod store;
+mod components;
+use store::Store;
+use components::{Position, Velocity};
 mod ids;
 use ids::Pool;
 
 struct Field {
     pool: Pool,
+    pos: Store<Position>,
+    vel: Store<Velocity>,
 }
 
 impl Field {
     fn new() -> Field {
         Field {
             pool: Pool::new(),
+            pos: Store::empty(),
+            vel: Store::empty(),
+        }
+    }
+
+    fn clear(&mut self, id: usize) {
+        self.pos.remove(id);
+        self.vel.remove(id);
+    }
+
+    fn inspect(&self, id: usize, log: &mut String) {
+        if let Some(p) = self.pos.get(id) {
+            log.push_str(&format!("p {id} {} {}\n", p.x, p.y));
+        } else {
+            log.push_str(&format!("p {id} -\n"));
+        }
+        if let Some(v) = self.vel.get(id) {
+            log.push_str(&format!("v {id} {} {}\n", v.dx, v.dy));
+        } else {
+            log.push_str(&format!("v {id} -\n"));
+        }
+    }
+
+    fn audit(&self, log: &mut String) {
+        for i in 0..self.pool.live.len() {
+            self.inspect(self.pool.current(i), log);
+        }
+        for (row, &key) in self.pos.keys.iter().enumerate() {
+            log.push_str(&format!("P {row} {key}\n"));
+        }
+        for (row, &key) in self.vel.keys.iter().enumerate() {
+            log.push_str(&format!("V {row} {key}\n"));
         }
     }
 
@@ -23,6 +61,7 @@ impl Field {
             "del" => {
                 let id = a[0] as usize;
                 let ok = self.pool.release(id);
+                if ok { self.clear(id); }
                 log.push_str(&format!("del {id} {ok}\n"));
             }
             "has" => {
@@ -30,6 +69,21 @@ impl Field {
                 let ok = self.pool.contains(id);
                 log.push_str(&format!("has {id} {ok}\n"));
             }
+            "p" | "v" | "unpos" | "unvel" => {
+                let id = a[0] as usize;
+                if !self.pool.contains(id) {
+                    log.push_str(&format!("stale {id}\n"));
+                    return;
+                }
+                match op {
+                    "p" => self.pos.put(id, Position { x: a[1], y: a[2] }),
+                    "v" => self.vel.put(id, Velocity { dx: a[1], dy: a[2] }),
+                    "unpos" => { self.pos.remove(id); }
+                    _ => { self.vel.remove(id); }
+                }
+            }
+            "inspect" => self.inspect(a[0] as usize, log),
+            "audit" => self.audit(log),
             _ => log.push_str("unknown\n"),
         }
     }

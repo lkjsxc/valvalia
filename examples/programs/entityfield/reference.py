@@ -6,6 +6,8 @@ class Field:
         self.next = 0
         self.free = []
         self.live = {}
+        self.rows = {"p": [], "v": []}
+        self.current = {}
 
     def allocate(self):
         if self.free:
@@ -15,15 +17,30 @@ class Field:
             self.next += 1
         else:
             return None
+        self.current[key % 256] = key
         self.live[key] = {}
         return key
 
     def release(self, key):
-        if self.live.pop(key, None) is None:
+        if key not in self.live:
             return False
+        for tag in self.rows:
+            self.erase(tag, key)
+        del self.live[key]
         if key < 512:
+            self.current[key % 256] += 256
             self.free.append(key + 256)
         return True
+
+    def erase(self, tag, key):
+        if self.live[key].pop(tag, None) is not None:
+            slots = self.rows[tag]
+            slots[slots.index(key)] = slots[-1]
+            slots.pop()
+
+    def inspect(self, key, emit):
+        for tag in self.rows:
+            emit(tag, key, *self.live.get(key, {}).get(tag, ["-"]))
 
     def execute(self, op, a, emit):
         if op == "new":
@@ -33,6 +50,25 @@ class Field:
             emit(op, a[0], str(a[0] in self.live).lower())
         elif op == "del":
             emit(op, a[0], str(self.release(a[0])).lower())
+        elif op in ("p", "v", "unpos", "unvel"):
+            key = a[0]
+            tag = "v" if "v" in op else "p"
+            if key not in self.live:
+                emit("stale", key)
+            elif op.startswith("un"):
+                self.erase(tag, key)
+            else:
+                if tag not in self.live[key]:
+                    self.rows[tag].append(key)
+                self.live[key][tag] = a[1:]
+        elif op == "inspect":
+            self.inspect(a[0], emit)
+        elif op == "audit":
+            for key in self.current.values():
+                self.inspect(key, emit)
+            for tag, rows in self.rows.items():
+                for index, key in enumerate(rows):
+                    emit(tag.upper(), index, key)
         else:
             raise ValueError(op)
 

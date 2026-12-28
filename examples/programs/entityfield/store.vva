@@ -1,0 +1,58 @@
+use crate::ids::{CAPACITY, slot};
+
+// The missing sentinel cannot be a dense row.
+pub struct Store<T> {
+    sparse: Vec<usize>,
+    pub keys: Vec<usize>,
+    pub data: Vec<T>,
+}
+
+impl<T> Store<T> {
+    pub fn empty() -> Store<T> {
+        Store {
+            sparse: vec![CAPACITY; CAPACITY],
+            keys: Vec::new(),
+            data: Vec::new(),
+        }
+    }
+
+    pub fn row(&self, id: usize) -> Option<usize> {
+        let index = self.sparse[slot(id)];
+        if index < self.keys.len() && self.keys[index] == id {
+            return Some(index);
+        }
+        None
+    }
+
+    pub fn get(&self, id: usize) -> Option<&T> {
+        let index = self.row(id)?;
+        Some(&self.data[index])
+    }
+
+    pub fn get_mut(&mut self, id: usize) -> Option<&mut T> {
+        let index = self.row(id)?;
+        Some(&mut self.data[index])
+    }
+
+    pub fn put(&mut self, id: usize, value: T) {
+        if let Some(index) = self.row(id) {
+            self.data[index] = value;
+        } else {
+            self.sparse[slot(id)] = self.keys.len();
+            self.keys.push(id);
+            self.data.push(value);
+        }
+    }
+
+    pub fn remove(&mut self, id: usize) -> Option<T> {
+        let index = self.row(id)?;
+        self.sparse[slot(id)] = CAPACITY;
+        self.keys.swap_remove(index);
+        let old = self.data.swap_remove(index);
+        if index < self.keys.len() {
+            let moved = self.keys[index];
+            self.sparse[slot(moved)] = index;
+        }
+        Some(old)
+    }
+}

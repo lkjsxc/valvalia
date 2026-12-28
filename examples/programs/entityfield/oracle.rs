@@ -6,6 +6,8 @@ struct Field {
     generations: Vec<i32>,
     alive: BTreeMap<i32, i32>,
     free: Vec<i32>,
+    rows: [Vec<i32>; 2],
+    values: [BTreeMap<i32, (i32, i32)>; 2],
 }
 
 impl Field {
@@ -25,12 +27,29 @@ impl Field {
 
     fn release(&mut self, id: i32) -> bool {
         let Some(i) = self.alive.remove(&id) else { return false };
+        for col in 0..2 { self.erase(col, id); }
         let generation = &mut self.generations[i as usize];
         if *generation < 2 {
             *generation += 1;
             self.free.push(i);
         }
         true
+    }
+
+    fn erase(&mut self, col: usize, id: i32) {
+        if self.values[col].remove(&id).is_some() {
+            let row = self.rows[col].iter().position(|&x| x == id).unwrap();
+            self.rows[col].swap_remove(row);
+        }
+    }
+
+    fn inspect(&self, id: i32) {
+        for (col, tag) in ["p", "v"].iter().enumerate() {
+            match self.values[col].get(&id) {
+                Some((x, y)) => println!("{tag} {id} {x} {y}"),
+                None => println!("{tag} {id} -"),
+            }
+        }
     }
 
     fn execute(&mut self, op: &str, a: &[i32]) {
@@ -41,6 +60,28 @@ impl Field {
             },
             "has" => println!("has {} {}", a[0], self.alive.contains_key(&a[0])),
             "del" => println!("del {} {}", a[0], self.release(a[0])),
+            "p" | "v" | "unpos" | "unvel" => {
+                let id = a[0];
+                let col = usize::from(op.contains('v'));
+                if !self.alive.contains_key(&id) {
+                    println!("stale {id}");
+                } else if op.starts_with("un") {
+                    self.erase(col, id);
+                } else if self.values[col].insert(id, (a[1], a[2])).is_none() {
+                    self.rows[col].push(id);
+                }
+            }
+            "inspect" => self.inspect(a[0]),
+            "audit" => {
+                for (i, g) in self.generations.iter().enumerate() {
+                    self.inspect(256 * g + i as i32);
+                }
+                for (col, tag) in ["P", "V"].iter().enumerate() {
+                    for (i, key) in self.rows[col].iter().enumerate() {
+                        println!("{tag} {i} {key}");
+                    }
+                }
+            }
             _ => panic!("{op}"),
         }
     }

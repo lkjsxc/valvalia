@@ -36,6 +36,23 @@ def check(args, temp):
     command = [os.environ["VALVALIA_COMPILER"], "run", HERE / "main.vva",
                "--engine", args.engine, "--grant", "input", "--grant", "out"]
     compare(args.engine, expected, run(command, text))
+    if args.through >= 2:
+        # Re-run one fixture with just the reverse lookup repair omitted.
+        for source in HERE.glob("*.vva"):
+            code = source.read_text()
+            if source.name == "store.vva":
+                repair = "self.sparse[slot(moved)] = index;"
+                assert code.count(repair) == 1
+                code = code.replace(repair, "")
+            (temp / source.name).write_text(code)
+        command[2] = temp / "main.vva"
+        case = (HERE / "fixtures/02.repair").read_text()
+        good = simulate(case)
+        bad = run(command, case)
+        if "v 2 5 6\n" not in good or bad == good:
+            raise SystemExit("missing mutation witness")
+        compare("missing sparse repair", good.replace("v 2 5 6\n", "v 2 -\n"), bad)
+        print(f"{args.engine} mutant failed as expected, v 2 5 6 became v 2 -")
     print(f"PASS {args.engine} through {args.through}, {len(files)} cases, "
           f"{len(expected.splitlines())} records agree with Python and Rust")
 
