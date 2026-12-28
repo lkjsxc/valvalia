@@ -1,0 +1,21 @@
+// expect: value 43
+// witness: {}
+enum State<'a> { Start(&'a str, String), Echo(&'a str, String) }
+
+fn step(state: &mut State) -> usize {
+    match state {
+        State::Start(label, text) => {
+            let value = std::mem::take(text);
+            *state = State::Echo(*label, value);
+            0
+        }
+        State::Echo(label, text) => label.len() + text.len(),
+    }
+}
+
+pub fn probe() -> usize {
+    let name = String::from("abc");
+    let mut start = State::Start(name.as_str(), String::from("x"));
+    let mut echo = State::Echo("y", String::from("zz"));
+    step(&mut start) + 10 * step(&mut start) + step(&mut echo)
+}

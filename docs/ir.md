@@ -1068,6 +1068,15 @@ callee may change the referent only to a part of itself, or under a checked
 store contract. The name continues to mean the entry referent and a read
 includes every declared source.
 
+When a store can copy a shared reference between variants of an enum behind
+a mutable parameter, reading the copied referent can coexist with a mutable
+loan of a field of the other variant. The referent lies outside the entire
+parameter storage. Both paths to the fields must traverse only structs and
+enums, and the loan must name exact storage. The payloads themselves can
+reuse bytes, so this rule never separates reads of their slots or writes.
+[Read](../tests/conformance/loan_ancestry/variant_view_read.vva) and
+[slot conflict](../tests/conformance/loan_ancestry/variant_view_slot.vvair).
+
 A shared view may replace a stored one without a contract when each of its
 sources is static, or is the entry referent or an owned part of it, and it has no
 parents. The caller goes on naming the lent referent and reads the views stored
