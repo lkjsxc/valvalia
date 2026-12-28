@@ -1,0 +1,631 @@
+//! `Box<dyn Trait>` in a signature, a field or an alias means `dyn Trait + 'static`.
+//! In a body the lifetime of the object is inferred, so an object made from a `T`
+//! without that bound may stay there, but may not reach a place declared so.
+use super::{Builder, Compiler, Instance, PendingFunction, a, err, ir};
+use crate::ast::walk::type_children;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A local of a function; `RESULT` is what the function returns, and a number from
+/// `CAPTURE` on is a capture of a closure. What a closure returns belongs to the
+/// `RESULT` of its body, never to the local that holds the closure.
+type Node = (usize, usize);
+const RESULT: usize = usize::MAX;
+const CAPTURE: usize = 1usize << 40;
+
+/// What the written form of a type says about an object in it.
+#[derive(Default)]
+struct Written {
+    fixed: bool,
+    // The type parameters whose arguments hold the object, and those of which
+    // an associated type does, as in `I::Item`.
+    parameters: BTreeSet<String>,
+    members: BTreeSet<String>,
+}
+impl Written {
+    fn names_none(&self) -> bool { self.parameters.is_empty() && self.members.is_empty() }
+}
+
+/// What the signature of a callee says about one call.
+struct Passed {
+    function: usize,
+    substitutions: BTreeMap<String, usize>,
+    // The arguments with a type that names the parameter.
+    arguments: BTreeMap<String, Vec<usize>>,
+    // The parameters that a bound equates with a member of the first, `I: Iterator<Item = T>`.
+    equated: Vec<(String, Written)>,
+    // The callable parameters with the forms of their arguments and result.
+    callables: Vec<(String, Vec<Written>, Written)>,
+}
+
+#[derive(Default)]
+struct Graph {
+    // The nodes whose objects reach the key.
+    sources: BTreeMap<Node, BTreeSet<Node>>,
+    fixed: BTreeSet<Node>,
+}
+
+impl Graph {
+    fn link(&mut self, from: Node, to: Node) {
+        if !self.sources.contains_key(&to) { self.sources.insert(to, BTreeSet::new()); }
+        self.sources.get_mut(&to).unwrap().insert(from);
+    }
+    fn demanded(&self) -> BTreeSet<Node> {
+        let mut found: BTreeSet<Node> = BTreeSet::new();
+        let mut pending: Vec<Node> = Vec::new();
+        for node in &self.fixed { pending.push(*node); }
+        while let Some(node) = pending.pop() {
+            if !found.insert(node) { continue; }
+            if let Some(sources) = self.sources.get(&node) { for source in sources { pending.push(*source); } }
+        }
+        found
+    }
+}
+
+/// A walk for one object type, `interface`.
+struct Trace<'t, 'a> {
+    compiler: &'t mut Compiler<'a>,
+    interface: usize,
+    instances: BTreeMap<usize, Instance>,
+    holds: BTreeMap<usize, bool>,
+    shares: BTreeMap<usize, bool>,
+    // The bodies of closures.
+    closures: BTreeSet<usize>,
+    graph: Graph,
+}
+
+impl Compiler<'_> {
+    /// Refuse each owned object of an abstract type without `'static` that reaches a
+    /// place whose type asks for it. The bodies are those of the definition program.
+    pub(super) fn object_lifetimes(&mut self) -> Vec<a::Diagnostic> {
+        let mut problems = Vec::new();
+        let mut short: BTreeMap<usize, Vec<(Node, usize, a::Span)>> = BTreeMap::new();
+        let required = super::type_outlives::region(0usize, "'static");
+        for (index, function) in self.functions.iter().enumerate() {
+            for instruction in &function.body {
+                let ir::Op::DynBind { dst, witness, .. } = &instruction.op else { continue; };
+                let witness = &self.dyns.witnesses[*witness];
+                // A shared value holds no view, and Rc<dyn Trait> asks for no bound.
+                if !witness.owned || !matches!(self.types[function.locals[*dst].ty].kind, ir::TypeKind::Box { .. }) { continue; }
+                let span = a::Span { file: instruction.file.unwrap_or(function.file), line: instruction.line,
+                    column: instruction.column, ..a::Span::default() };
+                if self.type_dependencies_outlive(witness.payload, &required, span).is_ok() { continue; }
+                if !short.contains_key(&witness.interface) { short.insert(witness.interface, Vec::new()); }
+                short.get_mut(&witness.interface).unwrap().push(((index, *dst), witness.payload, span));
+            }
+        }
+        for (interface, objects) in short {
+            let mut instances = BTreeMap::new();
+            for (index, pending) in &self.pending_functions {
+                if let PendingFunction::Source(instance) = pending { instances.insert(*index, instance.clone()); }
+            }
+            let mut closures = BTreeSet::new();
+            for ty in 0usize..self.types.len() {
+                if let Some(body) = self.closures.body(ty) { closures.insert(body); }
+            }
+            let count = self.functions.len();
+            let demanded = {
+                let mut trace = Trace { compiler: &mut *self, interface, instances, holds: BTreeMap::new(), shares: BTreeMap::new(),
+                    closures, graph: Graph::default() };
+                for index in 0usize..count { trace.body(index); }
+                trace.graph.demanded()
+            };
+            for (node, payload, span) in objects {
+                if !demanded.contains(&node) { continue; }
+                problems.push(err(span, "E_BORROW", &format!(
+                    "{} is not declared 'static, which an object that leaves this function or enters a field must be; help: add the bound 'static to the type parameter",
+                    self.display_type(payload))));
+            }
+        }
+        problems
+    }
+}
+
+/// Each bound with the name of the type parameter that has it.
+fn written_bounds(source: &a::Program, generics: &[a::GenericParam], predicates: &[a::WherePredicate], found: &mut Vec<(String, a::TypeId)>) {
+    for parameter in generics {
+        if parameter.lifetime || parameter.constant { continue; }
+        for bound in &parameter.bounds { found.push((parameter.name.clone(), *bound)); }
+    }
+    for predicate in predicates {
+        let a::Type::Path(path) = &source.types[predicate.target].kind else { continue; };
+        for bound in &predicate.bounds { found.push((path.name.clone(), *bound)); }
+    }
+}
+
+impl Trace<'_, '_> {
+    /// Whether a value of the type owns such an object, or lends the owner of one.
+    fn holds(&mut self, ty: usize) -> bool {
+        if let Some(known) = self.holds.get(&ty) { return *known; }
+        let found = self.reach(ty, false);
+        self.holds.insert(ty, found);
+        found
+    }
+    /// Whether an object can be stored through a copy or a loan of such a value.
+    fn shares(&mut self, ty: usize) -> bool {
+        if let Some(known) = self.shares.get(&ty) { return *known; }
+        let found = self.reach(ty, true);
+        self.shares.insert(ty, found);
+        found
+    }
+    fn reach(&self, first: usize, shared: bool) -> bool {
+        let types = &self.compiler.types;
+        let mut pending = vec![(first, false)];
+        let mut seen: BTreeSet<(usize, bool)> = BTreeSet::new();
+        while let Some((ty, through)) = pending.pop() {
+            if !seen.insert((ty, through)) { continue; }
+            match &types[ty].kind {
+                ir::TypeKind::Box { inner } if *inner == self.interface => {
+                    if through || !shared { return true; }
+                }
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push((field.ty, through)); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push((field.ty, through)); } }
+                }
+                ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner }
+                | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } => pending.push((*inner, through)),
+                ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } => pending.push((*inner, true)),
+                ir::TypeKind::Ref { inner, mutable } => pending.push((*inner, through || *mutable)),
+                ir::TypeKind::Guard { reference, .. } => pending.push((*reference, true)),
+                _ => {}
+            }
+            // A callable gives the objects that its calls return.
+            if !shared {
+                if let Some(signature) = self.compiler.callable_signature(ty) { pending.push((signature.result, through)); }
+            }
+        }
+        false
+    }
+
+    /// How a type written in the source names the object. Behind a reference,
+    /// `&dyn Trait` has the lifetime of the reference and says nothing here.
+    fn written(&mut self, syntax: a::TypeId, implementation: Option<usize>, substitutions: &BTreeMap<String, usize>) -> Written {
+        let source = self.compiler.source;
+        let mut result = Written::default();
+        // An alias has its own parameters, so only the objects that it writes count in it.
+        let mut pending = vec![(syntax, false, false)];
+        let mut seen: BTreeSet<(usize, bool, bool)> = BTreeSet::new();
+        while let Some((ty, lent, alias)) = pending.pop() {
+            if !seen.insert((ty, lent, alias)) { continue; }
+            match &source.types[ty].kind {
+                a::Type::Dyn(_) | a::Type::Function { .. } => {
+                    if lent { continue; }
+                    if let Ok(found) = self.compiler.resolve(ty, substitutions) {
+                        if found == self.interface { result.fixed = true; }
+                    }
+                }
+                a::Type::Ref { inner, .. } => pending.push((*inner, true, alias)),
+                a::Type::Path(path) => {
+                    if let Some(id) = path.declaration {
+                        if let a::Item::Alias(index) = source.declarations[id].item { pending.push((source.aliases[index].ty, lent, true)); }
+                        for argument in &path.args { pending.push((*argument, false, alias)); }
+                        continue;
+                    }
+                    let name = match path.name.find("::") { Some(end) => path.name[..end].to_string(), None => path.name.clone() };
+                    if let Some(owner) = implementation {
+                        let around = &source.impls[owner];
+                        if path.name == "Self" { pending.push((around.target, lent, alias)); continue; }
+                        if name == "Self" {
+                            for member in &around.associated {
+                                if path.name.ends_with(&format!("::{}", member.name)) {
+                                    if let Some(value) = member.value { pending.push((value, lent, alias)); }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    for child in type_children(source, ty) { pending.push((child, false, alias)); }
+                    if alias { continue; }
+                    if let Some(actual) = substitutions.get(&name).copied() {
+                        if !self.holds(actual) { continue; }
+                        if path.name == name { result.parameters.insert(name); } else { result.members.insert(name); }
+                    }
+                }
+                _ => { for child in type_children(source, ty) { pending.push((child, false, alias)); } }
+            }
+        }
+        result
+    }
+
+    fn implementation(&self, function: usize) -> Option<usize> {
+        match self.compiler.source.function_owner(a::FunctionId { index: function }) {
+            a::FunctionOwner::Implementation(owner) => Some(owner.index),
+            _ => None,
+        }
+    }
+
+    /// The written form of the field that a step of a place enters.
+    fn field(&mut self, ty: usize, step: &ir::Projection) -> Written {
+        let source = self.compiler.source;
+        let Some(declaration) = self.compiler.nominal_declaration(ty) else { return Written::default(); };
+        let (syntax, generics) = match (source.declarations[declaration].item, step) {
+            (a::Item::Struct(index), ir::Projection::Field(at)) => {
+                let record = &source.structs[index];
+                (record.fields.get(*at).map(|field: &a::Field| field.ty), &record.generics)
+            }
+            (a::Item::Enum(index), ir::Projection::VariantField(tag, at)) => {
+                let item = &source.enums[index];
+                (item.variants.get(*tag).and_then(|variant| variant.fields.get(*at)).map(|field: &a::Field| field.ty), &item.generics)
+            }
+            _ => return Written::default(),
+        };
+        let Some(syntax) = syntax else { return Written::default(); };
+        let mut substitutions = BTreeMap::new();
+        let arguments = self.compiler.applications.get(&ty).unwrap().1.clone();
+        let mut at = 0usize;
+        for parameter in generics {
+            if parameter.lifetime { continue; }
+            if at == arguments.len() { break; }
+            substitutions.insert(parameter.name.clone(), arguments[at]);
+            at += 1usize;
+        }
+        self.written(syntax, None, &substitutions)
+    }
+
+    /// Whether a place lies in a field whose declaration fixes the object.
+    fn declared(&mut self, function: usize, place: &ir::Place) -> bool {
+        let mut ty = self.compiler.functions[function].locals[place.local].ty;
+        for step in &place.projections {
+            if matches!(step, ir::Projection::Field(_) | ir::Projection::VariantField(..)) && self.field(ty, step).fixed { return true; }
+            let Some(next) = crate::check::projected_type(&self.compiler.types, ty, &[step.clone()]) else { return false; };
+            ty = next;
+        }
+        false
+    }
+
+    fn local(&self, node: Node) -> usize {
+        let function = &self.compiler.functions[node.0];
+        if node.1 == RESULT { return function.result; }
+        if node.1 < CAPTURE { return function.locals[node.1].ty; }
+        let environment = self.pointee(function.locals[0].ty);
+        match &self.compiler.types[environment].kind {
+            ir::TypeKind::Struct { fields, .. } => fields[node.1 - CAPTURE].ty,
+            _ => environment,
+        }
+    }
+
+    fn pointee(&self, mut ty: usize) -> usize {
+        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[ty].kind { ty = inner; }
+        ty
+    }
+
+    /// What a place lies in. Each capture of a closure stands for itself.
+    fn owner(&self, function: usize, place: &ir::Place) -> Node {
+        if place.local == 0 && self.closures.contains(&function) {
+            for step in &place.projections {
+                match step {
+                    ir::Projection::Deref => {}
+                    ir::Projection::Field(at) => return (function, CAPTURE + *at),
+                    _ => break,
+                }
+            }
+        }
+        (function, place.local)
+    }
+
+    /// An exclusive loan and its owner hold the same objects.
+    fn flow(&mut self, from: Node, to: Node) {
+        let (given, taken) = (self.local(from), self.local(to));
+        if !self.holds(given) || !self.holds(taken) { return; }
+        self.graph.link(from, to);
+        if self.shares(given) || self.shares(taken) { self.graph.link(to, from); }
+    }
+
+    fn read(&mut self, function: usize, place: &ir::Place, dst: usize) {
+        if !self.declared(function, place) { let owner = self.owner(function, place); self.flow(owner, (function, dst)); return; }
+        let ty = self.local((function, dst));
+        if self.shares(ty) { self.graph.fixed.insert((function, dst)); }
+    }
+
+    fn body(&mut self, index: usize) {
+        let function = self.compiler.functions[index].clone();
+        if function.body.is_empty() { return; }
+        let mut any = self.holds(function.result);
+        for local in &function.locals { any = any || self.holds(local.ty); }
+        if !any { return; }
+        let authored = self.instances.get(&index).cloned();
+        let mut fixed_result = false;
+        if let Some(instance) = &authored {
+            let source = &self.compiler.source.functions[instance.source];
+            let around = self.implementation(instance.source);
+            for (at, parameter) in source.params.iter().enumerate() {
+                if self.written(parameter.ty, around, &instance.substitutions).fixed { self.graph.fixed.insert((index, at)); }
+            }
+            fixed_result = self.written(source.result, around, &instance.substitutions).fixed;
+        }
+        let aliases = match self.compiler.scoped_bodies.get(&index) { Some(body) => body.aliases.clone(), None => Vec::new() };
+        for (local, syntax) in aliases {
+            let none = BTreeMap::new();
+            let substitutions = match &authored { Some(instance) => &instance.substitutions, None => &none };
+            if self.aliased(syntax, substitutions) { self.graph.fixed.insert((index, local)); }
+        }
+        for instruction in &function.body {
+            match &instruction.op {
+                ir::Op::Read { dst, place, .. } | ir::Op::Borrow { dst, place, .. } | ir::Op::SliceBorrow { dst, place, .. }
+                | ir::Op::ViewRange { dst, place, .. } => self.read(index, place, *dst),
+                ir::Op::Assign { place, src } => {
+                    if self.declared(index, place) { self.graph.fixed.insert((index, *src)); }
+                    else { let owner = self.owner(index, place); self.flow((index, *src), owner); }
+                }
+                ir::Op::Array { dst, elements } => { for element in elements { self.flow((index, *element), (index, *dst)); } }
+                ir::Op::Struct { dst, fields } => {
+                    for (at, field) in fields.iter().enumerate() { self.construct(index, *dst, ir::Projection::Field(at), *field); }
+                }
+                ir::Op::Variant { dst, variant, fields } => {
+                    for (at, field) in fields.iter().enumerate() { self.construct(index, *dst, ir::Projection::VariantField(*variant, at), *field); }
+                }
+                ir::Op::Bind { dst, environment, .. } => self.flow((index, *environment), (index, *dst)),
+                ir::Op::DynBind { dst, source, .. } => self.flow((index, *source), (index, *dst)),
+                ir::Op::Call { dst, function: called, args } => self.call(index, *dst, *called, args),
+                ir::Op::DynCall { dst, callee, args, .. } => {
+                    let closure = {
+                        let ty = function.locals[*callee].ty;
+                        let object = match self.compiler.types[ty].kind { ir::TypeKind::Ref { inner, .. } => inner, _ => ty };
+                        self.compiler.object_signature(object).is_some()
+                    };
+                    if closure { self.exchange(index, *dst, args); }
+                    else { for argument in args { self.graph.fixed.insert((index, *argument)); } }
+                }
+                ir::Op::Invoke { dst, args, .. } | ir::Op::Intrinsic { dst, args, .. } => self.exchange(index, *dst, args),
+                ir::Op::Return { src } => {
+                    if fixed_result { self.graph.fixed.insert((index, *src)); }
+                    else { self.flow((index, *src), (index, RESULT)); }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `type Owned = Box<dyn Trait>` fixes the object also in the type of a local.
+    fn aliased(&mut self, syntax: a::TypeId, substitutions: &BTreeMap<String, usize>) -> bool {
+        let source = self.compiler.source;
+        let mut pending = vec![syntax];
+        while let Some(ty) = pending.pop() {
+            if let a::Type::Path(path) = &source.types[ty].kind {
+                if let Some(id) = path.declaration {
+                    if let a::Item::Alias(index) = source.declarations[id].item {
+                        if self.written(source.aliases[index].ty, None, substitutions).fixed { return true; }
+                    }
+                }
+            }
+            for child in type_children(source, ty) { pending.push(child); }
+        }
+        false
+    }
+
+    fn construct(&mut self, function: usize, dst: usize, step: ir::Projection, field: usize) {
+        let ty = self.local((function, dst));
+        if let Some(body) = self.compiler.closures.body(ty) {
+            if let ir::Projection::Field(at) = step { self.flow((function, field), (body, CAPTURE + at)); }
+            return;
+        }
+        if self.field(ty, &step).fixed { self.graph.fixed.insert((function, field)); }
+        else { self.flow((function, field), (function, dst)); }
+    }
+
+    /// An operation without a signature: what goes in may come out or stay in an argument.
+    fn exchange(&mut self, function: usize, dst: usize, args: &[usize]) {
+        for from in args {
+            self.flow((function, *from), (function, dst));
+            for to in args { if from != to { self.store(function, *from, *to); } }
+        }
+    }
+
+    fn store(&mut self, function: usize, from: usize, to: usize) {
+        let ty = self.local((function, to));
+        if self.shares(ty) { self.flow((function, from), (function, to)); }
+    }
+
+    fn call(&mut self, function: usize, dst: usize, called: usize, args: &[usize]) {
+        let returned = self.local((function, dst));
+        let mut held = self.holds(returned);
+        for argument in args {
+            let given = self.local((function, *argument));
+            held = held || self.holds(given);
+        }
+        if !held { return; }
+        if !self.instances.contains_key(&called) {
+            self.call_unwritten(function, dst, called, args);
+            return;
+        }
+        let instance = self.instances.get(&called).unwrap().clone();
+        let source = self.compiler.source;
+        let declared = &source.functions[instance.source];
+        let around = self.implementation(instance.source);
+        let bounds = crate::generics::type_outlives::declared(source, instance.source);
+        let mut passed = Passed { function, substitutions: instance.substitutions.clone(), arguments: BTreeMap::new(),
+            equated: Vec::new(), callables: Vec::new() };
+        let mut parameters: Vec<Written> = Vec::new();
+        for (at, parameter) in declared.params.iter().enumerate() {
+            let written = self.written(parameter.ty, around, &instance.substitutions);
+            if written.fixed || bounds.iter().any(|(name, long, _)| long == "'static" && written.parameters.contains(name)) {
+                self.graph.fixed.insert((function, args[at]));
+            }
+            for name in &written.parameters {
+                if !passed.arguments.contains_key(name) { passed.arguments.insert(name.clone(), Vec::new()); }
+                passed.arguments.get_mut(name).unwrap().push(args[at]);
+            }
+            parameters.push(written);
+        }
+        self.bounds(instance.source, around, &mut passed);
+        self.enter(&passed);
+        for (at, written) in parameters.iter().enumerate() {
+            let taken = self.local((function, args[at]));
+            if !self.shares(taken) { continue; }
+            for from in self.sources(written, &passed) {
+                if from != (function, args[at]) { self.flow(from, (function, args[at])); }
+            }
+        }
+        let result = self.written(declared.result, around, &instance.substitutions);
+        if result.fixed {
+            if self.shares(returned) { self.graph.fixed.insert((function, dst)); }
+            return;
+        }
+        let mut sources = self.sources(&result, &passed);
+        // `collect::<Vec<_>>()` names its result by a parameter of its own.
+        if sources.is_empty() && (!result.names_none() || source.impl_traits.contains_key(&declared.result)) {
+            for argument in args {
+                let ty = self.local((function, *argument));
+                self.yielded(ty, &[(function, *argument)], &mut sources);
+            }
+        }
+        for from in sources { self.flow(from, (function, dst)); }
+    }
+
+    /// A call of a callable that a bound assumes, of a closure or of a forwarder.
+    fn call_unwritten(&mut self, function: usize, dst: usize, called: usize, args: &[usize]) {
+        // A bound writes the arguments of the callable that it assumes.
+        if self.compiler.closures.assumed_functions.values().any(|known: &usize| *known == called) {
+            for argument in args { self.graph.fixed.insert((function, *argument)); }
+            return;
+        }
+        if self.compiler.functions[called].body.is_empty() { self.exchange(function, dst, args); return; }
+        // The types of a closure are inferred with the body around it.
+        let first = if self.closures.contains(&called) { 1usize } else { 0usize };
+        for at in first..args.len() { self.flow((function, args[at]), (called, at)); }
+        self.flow((called, RESULT), (function, dst));
+    }
+
+    /// The bounds of a callee and of the implementation around it that say where
+    /// an object goes.
+    fn bounds(&mut self, called: usize, around: Option<usize>, passed: &mut Passed) {
+        let source = self.compiler.source;
+        let mut pending: Vec<(String, a::TypeId)> = Vec::new();
+        let declared = &source.functions[called];
+        written_bounds(source, &declared.generics, &declared.predicates, &mut pending);
+        if let Some(owner) = around {
+            written_bounds(source, &source.impls[owner].generics, &source.impls[owner].predicates, &mut pending);
+        }
+        for (name, bound) in pending {
+            if !passed.substitutions.contains_key(&name) { continue; }
+            let a::Type::Path(path) = &source.types[bound].kind else { continue; };
+            if self.compiler.is_callable_bound(bound) {
+                if path.args.len() != 2 { continue; }
+                let a::Type::Tuple(inputs) = &source.types[path.args[0]].kind else { continue; };
+                let mut taken = Vec::new();
+                for input in inputs { taken.push(self.written(*input, around, &passed.substitutions)); }
+                let given = self.written(path.args[1], around, &passed.substitutions);
+                passed.callables.push((name, taken, given));
+                continue;
+            }
+            for binding in &path.bindings {
+                let written = self.written(binding.value, around, &passed.substitutions);
+                passed.equated.push((name.clone(), written));
+            }
+        }
+    }
+
+    /// Where the objects come from that the callee knows by these names.
+    fn sources(&mut self, written: &Written, passed: &Passed) -> BTreeSet<Node> {
+        let mut found = BTreeSet::new();
+        for name in &written.parameters {
+            if let Some(arguments) = passed.arguments.get(name) {
+                for argument in arguments { found.insert((passed.function, *argument)); }
+            }
+            for (owner, value) in &passed.equated {
+                if value.parameters.contains(name) { self.members(owner, passed, &mut found); }
+            }
+            for (callable, _, given) in &passed.callables {
+                if !given.parameters.contains(name) { continue; }
+                let ty = *passed.substitutions.get(callable).unwrap();
+                if let Some(body) = self.called(ty) { found.insert((body, RESULT)); }
+            }
+        }
+        for name in &written.members { self.members(name, passed, &mut found); }
+        found
+    }
+
+    fn members(&mut self, name: &String, passed: &Passed, found: &mut BTreeSet<Node>) {
+        let Some(ty) = passed.substitutions.get(name).copied() else { return; };
+        let mut held: Vec<Node> = Vec::new();
+        if let Some(arguments) = passed.arguments.get(name) {
+            for argument in arguments { held.push((passed.function, *argument)); }
+        }
+        self.yielded(ty, &held, found);
+    }
+
+    /// What a closure or function item runs.
+    fn called(&self, ty: usize) -> Option<usize> { self.compiler.closures.called_function(self.pointee(ty)) }
+
+    /// What the items of a value are: `Map<I, F>` gives what `F` returns, an adapter
+    /// without such a callable what it holds, `held`.
+    fn yielded(&mut self, first: usize, held: &[Node], found: &mut BTreeSet<Node>) {
+        let mut pending = vec![first];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) || !self.holds(ty) { continue; }
+            if let Some(body) = self.called(ty) { found.insert((body, RESULT)); continue; }
+            match self.compiler.types[ty].kind {
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. }
+                | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Rc { inner } => { pending.push(inner); continue; }
+                ir::TypeKind::Box { inner } if inner != self.interface => { pending.push(inner); continue; }
+                _ => {}
+            }
+            let arguments = match self.compiler.applications.get(&ty) { Some(application) => application.1.clone(), None => Vec::new() };
+            let mut callables = Vec::new();
+            let mut others = Vec::new();
+            for argument in arguments {
+                if !self.holds(argument) { continue; }
+                if self.called(argument).is_some() { callables.push(argument); } else { others.push(argument); }
+            }
+            if callables.is_empty() && others.is_empty() { for node in held { found.insert(*node); } }
+            else if callables.is_empty() { pending.extend_from_slice(&others); }
+            else { pending.extend_from_slice(&callables); }
+        }
+    }
+
+    /// What a callee gives to the callables that it takes, and asks of them.
+    fn enter(&mut self, passed: &Passed) {
+        for (owner, value) in &passed.equated {
+            if !value.fixed { continue; }
+            let mut found = BTreeSet::new();
+            self.members(owner, passed, &mut found);
+            for node in found { self.graph.fixed.insert(node); }
+        }
+        for (name, taken, given) in &passed.callables {
+            let ty = *passed.substitutions.get(name).unwrap();
+            let body = self.called(ty);
+            if given.fixed { if let Some(body) = body { self.graph.fixed.insert((body, RESULT)); } }
+            for (at, written) in taken.iter().enumerate() {
+                let sources = self.sources(written, passed);
+                match body {
+                    Some(body) => {
+                        let function = &self.compiler.functions[body];
+                        let first = function.params - taken.len();
+                        if written.fixed && self.closures.contains(&body) {
+                            let ty = self.local((body, first + at));
+                            if self.shares(ty) { self.graph.fixed.insert((body, first + at)); }
+                        }
+                        for from in sources { self.flow(from, (body, first + at)); }
+                    }
+                    // A bound writes the arguments of the callable that it assumes.
+                    None => {
+                        let callable = self.pointee(ty);
+                        if self.compiler.closures.assumptions.contains_key(&callable) {
+                            for from in sources { self.graph.fixed.insert(from); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Keep the written type of a local in a definition where it names an alias.
+    pub(super) fn note_alias(&mut self, pattern: a::PatternId, syntax: a::TypeId) {
+        if self.compiler.contracts.is_none() { return; }
+        let source = self.compiler.source;
+        let a::Pattern::Bind { name, .. } = &source.patterns[pattern].kind else { return; };
+        let Some(local) = self.bindings.get(name) else { return; };
+        let mut pending = vec![syntax];
+        while let Some(ty) = pending.pop() {
+            if let a::Type::Path(path) = &source.types[ty].kind {
+                if path.declaration.is_some_and(|id: usize| matches!(source.declarations[id].item, a::Item::Alias(_))) {
+                    self.scoped_body.aliases.push((local, syntax));
+                    return;
+                }
+            }
+            for child in type_children(source, ty) { pending.push(child); }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 struct Doc { text: String, at: usize }
 struct Keys { on: Vec<(u8, Box<dyn Fn(&mut Doc)>)> }
 impl Keys {
-    fn bind(&mut self, key: u8, act: impl Fn(&mut Doc)) { self.on.push((key, Box::new(act))); }
+    fn bind(&mut self, key: u8, act: impl Fn(&mut Doc) + 'static) { self.on.push((key, Box::new(act))); }
     fn press(&self, doc: &mut Doc, key: u8) -> bool {
         for (k, act) in self.on.iter() { if *k == key { act(doc); return true; } }
         false

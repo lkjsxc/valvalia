@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+// An object that a closure takes from an iterator goes where the closure puts it.
+trait Named { fn name(&self) -> i64; }
+pub fn moved<T: Named>(value: T) -> Vec<Box<dyn Named>> {
+    let short: Vec<Box<dyn Named>> = vec![Box::new(value)];
+    let mut out: Vec<Box<dyn Named>> = Vec::new();
+    short.into_iter().for_each(|object| out.push(object));
+    out
+}

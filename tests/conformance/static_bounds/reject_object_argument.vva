@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+trait Named { fn name(&self) -> i64; }
+struct Sq(i64);
+impl Named for Sq { fn name(&self) -> i64 { self.0 } }
+fn take(object: Box<dyn Named>) -> i64 { object.name() }
+pub fn give<T: Named>(value: T) -> i64 { take(Box::new(value)) }

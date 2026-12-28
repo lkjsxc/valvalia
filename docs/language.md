@@ -140,8 +140,17 @@ lowering: [ordinary IR arithmetic and shifts](ir.md#operations) remain checked.
 
 An enum without fields casts to an integer type, `Level::Low as i32`. The number is the
 declared one, with `repr` as its type or isize, then converted like any other integer
-([case](../tests/conformance/enum_casts/written_numbers.vva)). An enum with a field or with
-a Drop implementation has no such cast ([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
+([case](../tests/conformance/enum_casts/written_numbers.vva)). A discriminant may cast a
+[sibling variant](../tests/conformance/enum_casts/sibling.vva), including through a
+[named constant](../tests/conformance/enum_casts/constant.vva).
+valvalia also accepts `const X: S = S::B;` with
+`enum S { A = 3, B, C = X as isize + 10 }`. Here `C` is 14. Rust 1.101 reports
+a layout cycle (E0391) for this enum-valued constant.
+When a cast or derived comparison needs the numbers, a
+[cycle in their values](../tests/conformance/enum_casts/reject_cycle.vva) gives
+`E_CONST_EVAL`. An unused enum can leave a cycle undiagnosed.
+An enum with a field or with a Drop implementation has no such cast
+([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
 
 Numeric casts between wide and existing integers preserve the source sign when
 widening and keep the low destination bits when narrowing. `bool` and `char`
@@ -3226,6 +3235,17 @@ which Rust accepts.
 An implementation of it is for a type
 [without references or lifetimes](../tests/conformance/static_bounds/reject_trait_view.vva), whose
 [parameters are 'static](../tests/conformance/static_bounds/reject_trait_parameter.vva).
+
+`Box<dyn Trait>` in a signature, a field or an alias means `dyn Trait + 'static`, so an object made from a `T` needs
+`T: 'static` where it reaches one: as a [result](../tests/conformance/static_bounds/reject_object_result.vva), an
+[argument](../tests/conformance/static_bounds/reject_object_argument.vva), a
+[field](../tests/conformance/static_bounds/reject_object_field.vva) or an element
+[pushed to a parameter](../tests/conformance/static_bounds/reject_object_push.vva). The same holds for a
+[boxed closure](../tests/conformance/static_bounds/reject_object_closure.vva) that owns a `T`,
+for an object that a closure [takes from an iterator](../tests/conformance/static_bounds/reject_object_consumed.vva) and
+for the items that [extend a vector](../tests/conformance/static_bounds/reject_object_extended.vva). An object that stays in the
+function [needs no bound](../tests/conformance/static_bounds/objects.vva), nor does one that a closure
+[only reads or consumes](../tests/conformance/static_bounds/objects_closures.vva). `Rc<dyn Trait>` [asks for none](#shared-ownership).
 
 This subset does not admit type-outlives bounds on alias headers,
 [associated types](../tests/conformance/fail/type_outlives_static_boundary.vva), associated family parameters or

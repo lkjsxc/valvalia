@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+trait Named { fn name(&self) -> i64; }
+struct Sq(i64);
+impl Named for Sq { fn name(&self) -> i64 { self.0 } }
+type Owned = Box<dyn Named>;
+pub fn read<T: Named>(value: T) -> i64 { let object: Owned = Box::new(value); object.name() }

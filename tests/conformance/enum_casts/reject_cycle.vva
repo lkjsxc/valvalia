@@ -1,0 +1,5 @@
+// expect: reject E_CONST_EVAL
+// witness: {"rustAccept":false,"rustCode":"E0391"}
+enum Slot { A = Slot::B as isize, B = Slot::A as isize }
+
+pub fn probe() -> usize { Slot::A as usize }

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+trait Named { fn name(&self) -> i64; }
+struct Sq(i64);
+impl Named for Sq { fn name(&self) -> i64 { self.0 } }
+pub fn later<T: Named>(value: T) -> Box<dyn Fn() -> i64> { Box::new(move || value.name()) }
