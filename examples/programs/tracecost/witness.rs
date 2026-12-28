@@ -53,8 +53,9 @@ enum Event {
 }
 
 fn request(text: &str) -> Answer<String> {
-    if let Some(rest) = text.strip_prefix("track\n") { return schedule::replay(rest, true); }
-    if let Some(rest) = text.strip_prefix("replay\n") { return schedule::replay(rest, false); }
+    if let Some((mode @ ("track" | "replay" | "private" | "shared"), rest)) = text.split_once('\n') {
+        return schedule::replay(rest, mode);
+    }
     if let Some(rest) = text.strip_prefix("diff\n") { return changes(rest); }
     let mut lines = text.lines();
     let mode = lines.next().unwrap_or_default();

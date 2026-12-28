@@ -1,3 +1,4 @@
+mod cost;
 mod claims;
 mod replay;
 mod store;
@@ -18,7 +19,9 @@ use trace::Problem;
 fn request(text: &str) -> Result<String, Problem> {
     let (mode, body) = text.split_once('\n').unwrap_or((text, ""));
     if mode == "diff" { return change::compare(body); }
-    if mode == "replay" || mode == "track" { return replay::run(body, mode == "track"); }
+    if mode == "replay" || mode == "track" || mode == "shared" || mode == "private" {
+        return replay::run(body, mode);
+    }
     let run = trace::read(body)?;
     if mode.starts_with("select ") { return select::report(mode, &run); }
     match mode {

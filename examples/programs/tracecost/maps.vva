@@ -97,3 +97,13 @@ pub fn audit(run: &Run) -> String {
     }
     out
 }
+
+impl Table {
+    pub fn name_bytes(&self) -> usize {
+        let mut bytes = 0;
+        for range in &self.ranges {
+            bytes += range.name.len();
+        }
+        bytes
+    }
+}

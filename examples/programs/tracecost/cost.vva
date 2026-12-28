@@ -1,0 +1,36 @@
+// Count logical range-name payloads only. Drafts are common to both policies.
+pub struct Costs {
+    retained: usize,
+    peak: usize,
+    copied: usize,
+    released: usize,
+}
+
+impl Costs {
+    pub fn new() -> Self {
+        Self { retained: 0, peak: 0, copied: 0, released: 0 }
+    }
+
+    pub fn add_published(&mut self, bytes: usize) {
+        self.retained += bytes;
+        self.peak = self.peak.max(self.retained);
+    }
+
+    pub fn add_copy(&mut self, bytes: usize) {
+        self.copied += bytes;
+        self.add_published(bytes);
+    }
+
+    pub fn discard(&mut self, bytes: usize) {
+        self.retained -= bytes;
+    }
+
+    pub fn released(&mut self) {
+        self.released += 1;
+    }
+
+    pub fn report(&self) -> String {
+        assert_eq!(self.retained, 0);
+        format!("cost {} {} {}\n", self.copied, self.peak, self.released)
+    }
+}

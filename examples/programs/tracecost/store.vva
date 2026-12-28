@@ -1,73 +1,115 @@
+use crate::cost::Costs;
 use crate::maps::{Table, empty};
 use crate::trace::{Publication, Problem};
 use crate::worker::Release;
 
-// Slot identity is never reused. Empty slots carry no symbol payload.
+// Slot identity is never reused. An idle retired slot has no symbol payload.
 struct Slot {
-    table: Option<Table>,
+    published: Option<Table>,
+    copies: [Option<Table>; 2],
     readers: [usize; 2],
+    bytes: usize,
+    live: bool,
 }
 
 impl Slot {
     fn new(table: Table) -> Self {
-        Self { table: Some(table), readers: [0, 0] }
+        let bytes = table.name_bytes();
+        Self {
+            published: Some(table),
+            copies: [None, None],
+            readers: [0, 0],
+            bytes,
+            live: true,
+        }
     }
 
     fn idle(&self) -> bool {
         self.readers[0] == 0 && self.readers[1] == 0
+    }
+
+    fn retain(&mut self, worker: usize, private: bool, costs: &mut Costs) {
+        if private && self.copies[worker].is_none() {
+            let copy = self.published.as_ref().unwrap().clone();
+            self.copies[worker] = Some(copy);
+            costs.add_copy(self.bytes);
+        }
+        self.readers[worker] += 1;
+    }
+
+    // In private mode the publisher never needs to retain the retired
+    // original. A reader holds its copy through its last pending batch.
+    fn reclaim(&mut self, private: bool, costs: &mut Costs) {
+        if (private || self.idle()) && self.published.is_some() {
+            self.published = None;
+            costs.discard(self.bytes);
+        }
+        for worker in 0..2 {
+            if self.readers[worker] == 0 && self.copies[worker].is_some() {
+                self.copies[worker] = None;
+                costs.discard(self.bytes);
+            }
+        }
+        if self.idle() {
+            assert!(self.live);
+            self.live = false;
+            costs.released();
+        }
     }
 }
 
 pub struct Store {
     versions: Vec<Slot>,
     current: usize,
-    closed: bool,
+    private: bool,
+    pub costs: Costs,
 }
 
 impl Store {
-    pub fn new() -> Store {
+    pub fn new(private: bool) -> Store {
         let mut versions = Vec::new();
         versions.push(Slot::new(empty()));
-        Store { versions, current: 0, closed: false }
+        Store { versions, current: 0, private, costs: Costs::new() }
     }
 
     pub fn publish(&mut self, edit: &Publication) -> Result<(), Problem> {
         let old = self.current;
-        let next = self.versions[old].table.as_ref().unwrap().publish(edit)?;
+        let next = self.versions[old].published.as_ref().unwrap().publish(edit)?;
         self.current = next.id;
-        self.versions.push(Slot::new(next));
-        self.reclaim(old);
+        let slot = Slot::new(next);
+        self.versions[old].reclaim(self.private, &mut self.costs);
+        self.costs.add_published(slot.bytes);
+        self.versions.push(slot);
         Ok(())
     }
 
     pub fn retain(&mut self, key: &Release) {
         assert_eq!(self.current, key.version);
-        self.versions[key.version].readers[key.worker] += 1;
+        self.versions[key.version].retain(key.worker, self.private, &mut self.costs);
     }
 
     pub fn release(&mut self, key: &Release) {
-        let count = &mut self.versions[key.version].readers[key.worker];
-        assert!(*count > 0);
-        *count -= 1;
-        self.reclaim(key.version);
-    }
-
-    fn reclaim(&mut self, version: usize) {
-        if (self.closed || version != self.current) && self.versions[version].idle() {
-            let retired = self.versions[version].table.take().unwrap();
-            assert_eq!(retired.id, version);
-            drop(retired);
+        let slot = &mut self.versions[key.version];
+        assert!(slot.readers[key.worker] > 0);
+        slot.readers[key.worker] -= 1;
+        if key.version != self.current {
+            slot.reclaim(self.private, &mut self.costs);
         }
     }
 
-    pub fn borrow(&self, version: usize) -> &Table {
-        self.versions[version].table.as_ref().unwrap()
+    pub fn borrow(&self, version: usize, worker: usize) -> &Table {
+        let slot = &self.versions[version];
+        if self.private {
+            slot.copies[worker].as_ref().unwrap()
+        } else {
+            slot.published.as_ref().unwrap()
+        }
     }
 
     pub fn describe(&self, log: &mut String) {
         log.push_str("live");
         for (i, slot) in self.versions.iter().enumerate() {
-            if slot.table.is_some() {
+            if slot.live {
                 log.push_str(&format!(" {i}"));
             }
         }
@@ -75,10 +117,9 @@ impl Store {
     }
 
     pub fn close(&mut self) {
-        self.closed = true;
-        self.reclaim(self.current);
+        self.versions[self.current].reclaim(self.private, &mut self.costs);
         for slot in &self.versions {
-            assert!(slot.table.is_none());
+            assert!(!slot.live);
         }
     }
 }

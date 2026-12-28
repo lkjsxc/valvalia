@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 9
-python3 -B "$T/check.py" native --through 9
+python3 -B "$T/check.py" interpreter --through 10
+python3 -B "$T/check.py" native --through 10
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -85,3 +85,19 @@ cancel, after the automatic flush, and after closing the final map. The owner
 keeps one linear claim per batch until a completion or cancellation notice
 matches it. Publication retires the previous table. Its payload is freed when
 retired and unclaimed. Empty ID slots stay until the request ends.
+
+## Payload accounting
+
+`shared` and `private` add `cost COPIED PEAK RELEASED` to the tracking
+report. The shared policy stores a single table per live version. The private
+policy makes a full copy on a reader's first batch of a version. It caches
+that copy until the version retires and that reader has no pending batch.
+The publisher always holds the current original. The private policy drops
+the old original at publication.
+
+COPIED counts the bytes in range names copied for readers, once per range,
+including duplicates. PEAK is the maximum such payload held across originals
+and copies at command boundaries. RELEASED counts logical versions including
+empty version zero and the last version at shutdown. These figures exclude
+drafts during edits, allocation overhead, spare capacity, slot metadata, trace
+data and resolved records. They do not estimate process memory.

@@ -15,6 +15,17 @@ OPTIONS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 
 
+def stalled():
+    rows = ["run stalled", "thread 1 main", "map + 0 1 root + 1 2 v00",
+            "enqueue 0 1", "sample 1 7 2 0 1"]
+    for i in range(1, 33):
+        rows.extend(["enqueue 1 1", "sample 1 2 2 0 1", "drain 0 1",
+                     "enqueue 1 1", "sample 1 1 1 1", "drain 0 1",
+                     f"map - 1 + 1 2 v{i:02}"])
+    rows.extend(["enqueue 1 1", "sample 1 3 1 1", "drain 0 1", "drain 1 0"])
+    return "\n".join(rows)
+
+
 def cases(stage):
     yield (FIX / "read.trace").read_text(), (FIX / "read.out").read_text()
     if stage >= 2:
@@ -58,6 +69,13 @@ def cases(stage):
                         data + "cancel 4\n", data.replace("cancel 2", "cancel 1"),
                         "track\nrun nothing\n", "track\nrun bad\ncancel 0\n"]:
             yield request, oracle.replay(request)
+    if stage >= 10:
+        for mode in ("shared", "private"):
+            for name in ("delayed", "cancel", "wrong", "stalled"):
+                body = stalled() if name == "stalled" else (
+                    FIX / f"{name}.trace").read_text().split("\n", 1)[1]
+                data = mode + "\n" + body
+                yield data, oracle.replay(data)
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -112,13 +130,17 @@ def run(engine, stage, tmp):
                 windows[header] = Counter({p: int(n) for p, n in
                                            (line.split() for line in reply.splitlines())})
         assert windows["select * 0 3"] + windows["select * 3 8"] == windows["select * 0 8"]
+    if stage >= 10:
+        for (case, _), reply in zip(fixtures, result.decode().split("%%\n")):
+            if "\nrun stalled\n" in case:
+                print(case.splitlines()[0], next(x for x in reply.splitlines() if x.startswith("cost ")))
     print(f"complete through {stage} | {engine} and Rust | {len(fixtures)}/{len(fixtures)} requests")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

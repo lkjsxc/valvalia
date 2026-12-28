@@ -111,7 +111,12 @@ def replay(data):
     records = immediate(data)
     queues = [[], []]
     log = []
-    track = data.splitlines()[0] == "track"
+    mode = data.splitlines()[0]
+    track = mode != "replay"
+    sizes = [0]
+    seen = set()
+    ranges = []
+    peak = 0
     cancelled = set()
     version = 0
     batch = 0
@@ -124,16 +129,28 @@ def replay(data):
             del queues[worker][:n]
 
     def live():
+        nonlocal peak
         if track:
             ids = {version} | {v for queue in queues for _, v, _ in queue}
+            if mode == "private":
+                held = {(v, w) for w, q in enumerate(queues) for _, v, _ in q}
+                held.update(pair for pair in seen if pair[0] == version)
+                size = sizes[version] + sum(sizes[v] for v, _ in held)
+            else:
+                size = sum(sizes[v] for v in ids)
+            peak = max(peak, size)
             log.append("live" + "".join(f" {v}" for v in sorted(ids)) + "\n")
 
     for line, row in enumerate(data.splitlines()[1:], 1):
         verb, *words = row.split()
         if verb == "map":
             version += 1
+            ranges, error = publish(ranges, words)
+            assert not error
+            sizes.append(sum(len(name) for _, _, name in ranges))
         if verb == "enqueue":
             worker, size = map(int, words)
+            seen.add((version, worker))
             queues[worker].append((batch, version, range(sequence, sequence + size)))
             batch += 1
             sequence += size
@@ -158,6 +175,9 @@ def replay(data):
     live()
     if track:
         log.append("live\n")
+    if mode in ("private", "shared"):
+        copied = sum(sizes[v] for v, _ in seen) if mode == "private" else 0
+        log.append(f"cost {copied} {peak} {len(sizes)}\n")
     assert sequence == len(records)
     records = [r for r in records if r[0] not in cancelled]
     return "".join(log) + frames(records) + hot(records)

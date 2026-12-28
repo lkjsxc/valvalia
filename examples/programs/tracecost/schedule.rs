@@ -19,6 +19,11 @@ struct State {
     records: Vec<Record>,
     log: String,
     track: bool,
+    private: bool,
+    measure: bool,
+    copies: [Option<Arc<Symbols>>; 2],
+    copied: usize,
+    peak: usize,
 }
 
 fn resolve(batch: Batch) -> (usize, usize, Vec<Record>) {
@@ -33,11 +38,26 @@ fn resolve(batch: Batch) -> (usize, usize, Vec<Record>) {
 impl State {
     fn observe(&mut self) {
         if !self.track { return; }
+        let mut unique = std::collections::HashMap::new();
+        for table in std::iter::once(&self.table).chain(self.copies.iter().flatten())
+            .chain(self.readers.iter().flatten().map(|b| &b.symbols)) {
+            unique.entry(Arc::as_ptr(table)).or_insert_with(|| payload(table));
+        }
+        self.peak = self.peak.max(unique.values().sum());
         let mut ids = std::collections::BTreeSet::from([self.version]);
         ids.extend(self.readers.iter().flatten().map(|batch| batch.version));
         self.log.push_str("live");
         for id in ids { write!(self.log, " {id}").unwrap(); }
         self.log.push('\n');
+    }
+
+    fn snapshot(&mut self, worker: usize) -> Arc<Symbols> {
+        if !self.private { return self.table.clone(); }
+        let copy = self.copies[worker].get_or_insert_with(|| {
+            self.copied += payload(&self.table);
+            Arc::new((*self.table).clone())
+        });
+        Arc::clone(copy)
     }
 
     fn drain(&mut self, limits: [usize; 2]) {
@@ -61,6 +81,9 @@ impl State {
         self.drain([usize::MAX; 2]);
         self.observe();
         if self.track { self.log.push_str("live\n"); }
+        if self.measure {
+            writeln!(self.log, "cost {} {} {}", self.copied, self.peak, self.version + 1).unwrap();
+        }
         self.records.sort_by_key(|row| row.0);
         let mut heat = Heat::default();
         for (seq, version, tid, weight, names) in self.records {
@@ -71,8 +94,17 @@ impl State {
     }
 }
 
-pub fn replay(body: &str, track: bool) -> Answer<String> {
-    let mut state = State { track, ..State::default() };
+fn payload(table: &Symbols) -> usize {
+    table.values().map(|(_, name)| name.len()).sum()
+}
+
+pub fn replay(body: &str, mode: &str) -> Answer<String> {
+    let mut state = State {
+        track: mode != "replay",
+        private: mode == "private",
+        measure: matches!(mode, "shared" | "private"),
+        ..State::default()
+    };
     let mut seq = 0;
     let mut batch_id = 0;
     let mut lines = body.lines().enumerate();
@@ -91,6 +123,7 @@ pub fn replay(body: &str, track: bool) -> Answer<String> {
                     edits.push((lo, load));
                 }
                 let next = change(&state.table, edits).map_err(|e| format!("error {} 1 {e}\n", i+1))?;
+                state.copies = [None, None];
                 state.table = Arc::new(next);
                 state.version += 1;
             }
@@ -105,8 +138,9 @@ pub fn replay(body: &str, track: bool) -> Answer<String> {
                     samples.push((seq, words[0], words[1], words[3..].to_owned()));
                     seq += 1;
                 }
+                let symbols = state.snapshot(worker);
                 state.readers[worker].push_back(Batch {
-                    id: batch_id, version: state.version, symbols: state.table.clone(), samples,
+                    id: batch_id, version: state.version, symbols, samples,
                 });
                 batch_id += 1;
             }

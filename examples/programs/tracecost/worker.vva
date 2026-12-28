@@ -30,7 +30,7 @@ impl Reader {
     }
 
     fn consume(&mut self, batch: Batch, store: &Store) {
-        let table = store.borrow(batch.version);
+        let table = store.borrow(batch.version, self.id);
         let mut records = Vec::with_capacity(batch.samples.len());
         for sample in &batch.samples {
             records.push(resolve(table, sample));

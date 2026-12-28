@@ -12,19 +12,21 @@ struct Replay {
     records: Vec<Record>,
     log: String,
     track: bool,
+    measure: bool,
 }
 
 impl Replay {
-    fn new(track: bool) -> Self {
+    fn new(mode: &str) -> Self {
         let mut readers = Vec::new();
         readers.push(Reader::new(0));
         readers.push(Reader::new(1));
         Self {
-            store: Store::new(),
+            store: Store::new(mode == "private"),
             readers,
             records: Vec::new(),
             log: String::new(),
-            track,
+            track: mode != "replay",
+            measure: mode == "shared" || mode == "private",
         }
     }
 
@@ -67,6 +69,7 @@ impl Replay {
     fn finish(mut self) -> String {
         self.store.close();
         self.observe();
+        if self.measure { self.log.push_str(&self.store.costs.report()); }
         self.records.sort_by_key(|r| r.seq);
         self.log.push_str(&describe(&self.records));
         self.log.push_str(&summarize(&self.records));
@@ -83,9 +86,9 @@ fn complete(mut pending: Vec<Claim>, replay: &mut Replay, limits: Limits) -> Vec
     pending
 }
 
-pub fn run(body: &str, track: bool) -> Result<String, Problem> {
+pub fn run(body: &str, mode: &str) -> Result<String, Problem> {
     let commands = decode(body)?;
-    let mut replay = Replay::new(track);
+    let mut replay = Replay::new(mode);
     let mut pending: Vec<Claim> = Vec::new();
     for command in commands {
         match command {
