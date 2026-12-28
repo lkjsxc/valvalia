@@ -63,7 +63,7 @@ fn reference(w:&[&str])->String {
                 }
                 values.extend(v.to_le_bytes());
             }
-            format!("{} {pos}",hex(&values))
+            format!("{} {pos} {}",hex(&values),hex(&d[(pos+7)/8..]))
         }
         _=>panic!()
     }

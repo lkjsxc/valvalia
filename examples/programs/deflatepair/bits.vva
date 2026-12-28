@@ -75,3 +75,19 @@ pub fn fields<'a, F: Width + Field<u8, Item = usize>>(data: &'a [u8])
     })?;
     Ok((w, &data[end..]))
 }
+
+// The suffix starts at the next byte, skipping any final padding bits.
+pub fn read_fields<'a, F: Width>(data: &'a [u8], widths: &[u8])
+    -> Result<(Vec<u8>, usize, &'a [u8]), crate::error::Error>
+{
+    let mut r = Reader { data, pos: 0 };
+    let values = widths.iter().try_fold(Vec::new(), |mut values, &width| {
+        if width as usize > <F as Width>::MAX {
+            return Err(crate::error::fail("width", r.pos));
+        }
+        let value = r.take(width as usize)?;
+        values.extend_from_slice(&(value as u16).to_le_bytes());
+        Ok(values)
+    })?;
+    Ok((values, r.pos, &data[(r.pos + 7) / 8..]))
+}

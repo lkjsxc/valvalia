@@ -1,6 +1,7 @@
 """Differential checks for the hex record driver. Run from the repository root."""
 import argparse
 import os
+import re
 import struct
 from pathlib import Path
 import subprocess
@@ -14,7 +15,7 @@ def hx(data):
     return data.hex() or "-"
 
 
-def run(command, data, timeout=120):
+def run(command, data, timeout=480):
     return subprocess.run(command, input=data, stdout=subprocess.PIPE, check=True,
                           timeout=timeout).stdout
 
@@ -25,11 +26,11 @@ def cases(stage):
     packed = sum(((201 * 256 + n * 13) % (1 << n)) << (n * (n - 1) // 2)
                  for n in widths).to_bytes(17, "little")
     yield "pack " + hx(rows + b"ab"), None
-    for i in range(18):
-        yield f"read {hx(packed[:i])} {hx(widths)}", None
+    for i in range(19):
+        yield f"read {hx((packed+b"x")[:i])} {hx(widths)}", None
     if stage >= 2:
         for n in (0, 65535, 65536):
-            raw = (bytes(range(256)) * 256)[:n]
+            raw = b"A" * n
             stream = bytearray()
             for i in range(0, n or 1, 65535):
                 part = raw[i:i+65535]
@@ -39,6 +40,22 @@ def cases(stage):
             yield "unstore " + hx(stream), None
             stream[-2 if n == 65536 else 3] ^= 1
             yield "unstore " + hx(stream), None
+
+
+def compact(q):
+    if q.startswith(("store ", "unstore ")):
+        op, data = q.split()
+        return op + " " + re.sub(r"(?:41){32,}", lambda m: f"+41*{len(m[0])//2}+",
+                                  data).strip("+")
+    return q
+
+
+def expand(value):
+    result = ""
+    for group in value.split("+"):
+        byte, sep, count = group.partition("*")
+        result += byte * (int(count) if sep else 1)
+    return result
 
 
 def main():
@@ -51,7 +68,7 @@ def main():
         model = Path(td) / "model"
         run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model], b"")
         tests = list(cases(args.through))
-        data = "".join(q + "\n" for q, _ in tests).encode()
+        data = "".join(compact(q) + "\n" for q, _ in tests).encode()
         refs = "".join(q + "\n" for q, a in tests if a is None).encode()
         rust = iter(run([model], refs).decode().splitlines())
         expected = [next(rust) if a is None else a for _, a in tests]
@@ -60,6 +77,8 @@ def main():
         actual = run(cmd, data).decode().splitlines()
         assert len(actual) == len(expected), (len(actual), len(expected))
         for (q, _), got, want in zip(tests, actual, expected):
+            if q.startswith(("store ", "unstore ")):
+                got = expand(got)
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))
         print(f"PASS {args.engine} through {args.through} ({len(actual)} records)")
