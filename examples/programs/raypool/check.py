@@ -24,7 +24,7 @@ def compare(got, want):
     for n, (a, b) in enumerate(zip(rows, expected), 1):
         if a == b:
             continue
-        if b.split()[0] in {"owned", "borrow"}:
+        if b.split()[0] in {"owned", "borrow", "ray"}:
             left, right = a.split(), b.split()
             if len(left) == len(right) and left[0] == right[0] and all(
                 math.isfinite(float(x)) and math.isclose(
@@ -37,7 +37,10 @@ def compare(got, want):
 
 
 def cases(stage):
-    return "vectors\n"
+    data = "vectors\n"
+    if stage >= 2:
+        data += (HERE / "fixtures/camera.txt").read_text() + "a" * 513 + "\n"
+    return data
 
 
 def check(engine, stage, tmp):
@@ -46,9 +49,13 @@ def check(engine, stage, tmp):
     data = cases(stage)
     want = run([oracle], data)
     cmd = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
-           "--grant", "out"]
+           "--grant", "input", "--grant", "out"]
     got = run(cmd, data)
     compare(got, want)
+    if stage >= 2:
+        rays = [list(map(float, r.split()[1:])) for r in got.splitlines() if r.startswith("ray ")]
+        assert all(abs(math.hypot(*d) - 1) < 1e-9 for d in rays)
+        assert math.dist(rays[0], [-2/math.sqrt(17), 2/math.sqrt(17), 3/math.sqrt(17)]) < 1e-9
     print(f"PASS {engine} through {stage} ({len(want.splitlines())} rows)")
 
 

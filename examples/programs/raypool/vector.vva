@@ -66,3 +66,11 @@ impl V {
         self * (1.0 / size)
     }
 }
+
+impl V {
+    pub fn cross(self, rhs: V) -> V {
+        v(self.y * rhs.z - self.z * rhs.y,
+          self.z * rhs.x - self.x * rhs.z,
+          self.x * rhs.y - self.y * rhs.x)
+    }
+}

@@ -18,6 +18,57 @@ fn vectors(out: &mut Stdout) {
     }
 }
 
-pub fn main(mut out: Stdout) {
-    vectors(&mut out);
+mod camera;
+mod error;
+mod fields;
+use crate::error::{Fault, Report};
+
+fn execute(line: &str, cam: &mut camera::Camera, out: &mut Stdout) -> Result<(), Report> {
+    let mut f = fields::fields(line);
+    let command = f.take()?;
+    match command {
+        "vectors" => {
+            f.end()?;
+            vectors(out);
+        }
+        "camera" => *cam = camera::read(&mut f)?,
+        "ray" => {
+            let (x, y) = cam.pixel(&mut f)?;
+            f.end()?;
+            let d = cam.ray(x, y, 0.5, 0.5).dir;
+            out.write(format!("ray {} {} {}\n", d.x, d.y, d.z).as_bytes());
+        }
+        _ => return Err(Report::from(Fault::Command)),
+    }
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut cam = camera::default_camera();
+    let mut chunk = [0u8; 512];
+    let mut line = Vec::new();
+    let mut number = 0usize;
+    loop {
+        let n = input.read(&mut chunk).unwrap();
+        if n == 0 && line.is_empty() { break; }
+        if n == 0 { chunk[0] = 10; }
+        let size = if n == 0 { 1 } else { n };
+        for &byte in &chunk[..size] {
+            if byte != 10 {
+                if line.len() <= 512 { line.push(byte); }
+                continue;
+            }
+            number += 1;
+            if line.len() > 512 {
+                out.write(format!("error {} length\n", number).as_bytes());
+            } else if let Ok(text) = std::str::from_utf8(&line) {
+                if let Err(e) = execute(text, &mut cam, &mut out) {
+                    out.write(format!("error {} {}\n", number, e.label()).as_bytes());
+                }
+            } else {
+                out.write(format!("error {} utf8\n", number).as_bytes());
+            }
+            line.clear();
+        }
+    }
 }
