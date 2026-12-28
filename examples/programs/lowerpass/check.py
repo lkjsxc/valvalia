@@ -59,7 +59,7 @@ def compare(name, expected, actual):
 
 def check(engine, stage, tmp):
     oracle = str(tmp / "oracle")
-    run(["rustc", "--edition=2021", "-O", str(HERE / "oracle.rs"), "-o", oracle])
+    run(["rustc", "--edition=2021", str(HERE / "oracle.rs"), "-o", oracle])
     specimens = list(cases())
     data = f"{stage}\n" + "%".join(s for _, s in specimens)
     expected = run([oracle], data)
@@ -76,7 +76,7 @@ def check(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:
         check(args.engine, args.through, Path(path))

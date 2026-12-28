@@ -1,0 +1,105 @@
+//! Both directions are ordered. Equal branch targets form a single edge.
+use crate::model::*;
+
+pub struct Graph {
+    pub next: Vec<Vec<BlockId>>,
+    pub pred: Vec<Vec<BlockId>>,
+    pub order: Vec<BlockId>,
+}
+
+impl Graph {
+    pub fn successors<'a>(&'a self, id: BlockId) -> impl Iterator<Item = BlockId> + 'a {
+        self.next[id.0].iter().copied()
+    }
+}
+
+pub fn targets(exit: Exit) -> Vec<BlockId> {
+    let mut out = Vec::new();
+    match exit {
+        Exit::Return(_, _) => {}
+        Exit::Go(x) => out.push(x),
+        Exit::Branch(_, a, b) => {
+            out.push(a);
+            if a != b { out.push(b); }
+        }
+    }
+    out
+}
+
+fn visit(f: &Function, id: BlockId, seen: &mut [bool], post: &mut Vec<BlockId>) {
+    if seen[id.0] { return; }
+    seen[id.0] = true;
+    for child in targets(f.blocks[id.0].exit) {
+        visit(f, child, seen, post);
+    }
+    post.push(id);
+}
+
+fn redirect(exit: Exit, names: &[BlockId]) -> Exit {
+    match exit {
+        Exit::Go(x) => Exit::Go(names[x.0]),
+        Exit::Branch(v, a, b) => Exit::Branch(v, names[a.0], names[b.0]),
+        Exit::Return(x, y) => Exit::Return(x, y),
+    }
+}
+
+pub fn build(f: &mut Function) -> Graph {
+    let count = f.blocks.len();
+    let mut seen = vec![false; count];
+    let mut post = Vec::new();
+    visit(f, BlockId(0), &mut seen, &mut post);
+    let mut names = Vec::new();
+    let mut kept = 0;
+    for live in &seen {
+        names.push(BlockId(kept));
+        if *live { kept += 1; }
+    }
+    if kept != count {
+        let mut blocks = Vec::new();
+        let mut i = count;
+        while let Some(mut block) = f.blocks.pop() {
+            i -= 1;
+            if seen[i] {
+                block.exit = redirect(block.exit, &names);
+                blocks.push(block);
+            }
+        }
+        blocks.reverse();
+        f.blocks = blocks;
+    }
+    let mut order = Vec::new();
+    while let Some(id) = post.pop() {
+        order.push(names[id.0]);
+    }
+    let mut next = Vec::new();
+    let mut pred: Vec<Vec<BlockId>> = Vec::new();
+    for block in &f.blocks {
+        next.push(targets(block.exit));
+        pred.push(Vec::new());
+    }
+    for i in 0..kept {
+        for target in &next[i] {
+            pred[target.0].push(BlockId(i));
+        }
+    }
+    Graph { next, pred, order }
+}
+
+pub fn list(text: &mut String, ids: &[BlockId]) {
+    for id in ids {
+        text.push_str(&format!(" {}", id.0));
+    }
+}
+
+pub fn show(graph: &Graph, text: &mut String) {
+    text.push_str("rpo");
+    list(text, &graph.order);
+    text.push('\n');
+    for i in 0..graph.next.len() {
+        text.push_str(&format!("node {} to", i));
+        list(text, &graph.next[i]);
+        text.push_str(" from");
+        list(text, &graph.pred[i]);
+        text.push('\n');
+    }
+}

@@ -1,3 +1,4 @@
+mod graph;
 mod execute;
 mod model;
 mod error;
@@ -7,6 +8,9 @@ mod display;
 fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     display::write(f, text);
     if stage >= 2 { text.push_str(&format!("source {}\n", execute::run(f).show())); }
+    if stage < 3 { return; }
+    let cfg = graph::build(f);
+    graph::show(&cfg, text);
 }
 
 fn batch(source: &str, stage: usize) -> String {

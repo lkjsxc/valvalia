@@ -127,6 +127,9 @@ fn reference(s: &str, stage: usize) -> String {
                 print_source(&f, &mut out);
                 if stage >= 2 {
                     writeln!(out, "source {}", run(&f)).unwrap();
+                    if stage >= 3 {
+                        graph(&f, &mut out);
+                    }
                 }
             }
         }
@@ -177,4 +180,62 @@ fn run(f: &Program) -> String {
         }
     }
     "fuel".into()
+}
+
+struct Graph {
+    succ: Vec<Vec<usize>>,
+    pred: Vec<Vec<usize>>,
+    order: Vec<usize>,
+}
+
+fn fmt_ids(ids: &[usize]) -> String {
+    ids.iter().map(|n| format!(" {n}")).collect()
+}
+
+fn graph(f: &Program, out: &mut String) -> Graph {
+    let edges: Vec<Vec<usize>> = f
+        .blocks
+        .iter()
+        .map(|b| {
+            let w = b.last().unwrap();
+            let v = |i: usize| w[i].parse().unwrap();
+            match w[0].as_str() {
+                "go" => vec![v(1)],
+                "br" if w[2] == w[3] => vec![v(2)],
+                "br" => vec![v(2), v(3)],
+                _ => vec![],
+            }
+        })
+        .collect();
+    let mut stack = vec![(0, false)];
+    let mut marked = std::collections::BTreeSet::new();
+    let mut order = vec![];
+    while let Some((id, done)) = stack.pop() {
+        if done {
+            order.push(id);
+        } else if marked.insert(id) {
+            stack.push((id, true));
+            stack.extend(edges[id].iter().rev().map(|&t| (t, false)));
+        }
+    }
+    let rank = |id: &usize| marked.iter().position(|x| x == id).unwrap();
+    let succ: Vec<Vec<_>> = marked
+        .iter()
+        .map(|&i| edges[i].iter().map(rank).collect())
+        .collect();
+    let pred: Vec<Vec<_>> = (0..succ.len())
+        .map(|i| (0..succ.len()).filter(|&p| succ[p].contains(&i)).collect())
+        .collect();
+    let order: Vec<_> = order.iter().rev().map(rank).collect();
+    writeln!(out, "rpo{}", fmt_ids(&order)).unwrap();
+    for i in 0..succ.len() {
+        writeln!(
+            out,
+            "node {i} to{} from{}",
+            fmt_ids(&succ[i]),
+            fmt_ids(&pred[i])
+        )
+        .unwrap();
+    }
+    Graph { succ, pred, order }
 }
