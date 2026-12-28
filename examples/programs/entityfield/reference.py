@@ -56,6 +56,14 @@ class Field:
             if old != row["v"]:
                 emit("wall", key, row.get("m", 1))
 
+    def contacts(self):
+        from itertools import combinations
+        for i, j in combinations(sorted(k for k, row in self.live.items() if "p" in row), 2):
+            x, y = self.live[i]["p"]
+            u, v = self.live[j]["p"]
+            if (u - x) ** 2 + (v - y) ** 2 <= 16:
+                yield i, j
+
     def execute(self, op, a, emit):
         if op == "new":
             key = self.allocate()
@@ -106,6 +114,10 @@ class Field:
                     break
             else:
                 emit("cycle")
+        elif op == "pairs":
+            for pair in self.contacts():
+                emit("pair", *pair)
+            emit("end")
         else:
             raise ValueError(op)
 

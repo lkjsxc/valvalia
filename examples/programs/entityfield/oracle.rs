@@ -78,6 +78,16 @@ impl Field {
         }
     }
 
+    fn contacts(&self) -> Vec<(i32, i32)> {
+        let mut result = Vec::new();
+        for (&a, &(x, y)) in &self.values[0] {
+            for (&b, &(u, v)) in self.values[0].range(a+1..) {
+                if (x-u).pow(2) + (y-v).pow(2) <= 16 { result.push((a, b)); }
+            }
+        }
+        result
+    }
+
     fn execute(&mut self, op: &str, a: &[i32]) {
         match op {
             "new" => match self.allocate() {
@@ -139,6 +149,10 @@ impl Field {
                 }
                 if order.len() < 5 { println!("cycle"); }
                 else { for name in order { println!("run {name}"); } }
+            }
+            "pairs" => {
+                for (a, b) in self.contacts() { println!("pair {a} {b}"); }
+                println!("end");
             }
             _ => panic!("{op}"),
         }

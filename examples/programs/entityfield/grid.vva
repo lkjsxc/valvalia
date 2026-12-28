@@ -1,0 +1,88 @@
+use std::collections::HashMap;
+use crate::components::Position;
+use crate::store::Store;
+
+const WIDTH: i32 = 5;
+const RADIUS: i32 = 4;
+
+// Integer division truncates toward zero. Translate each negative cell
+// so that -1 and -5 are together, separate from 0.
+fn cell(x: i32) -> i32 {
+    if x < 0 {
+        return (x + 1) / WIDTH - 1;
+    }
+    x / WIDTH
+}
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub first: usize,
+    pub second: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Point<'a> {
+    key: usize,
+    at: &'a Position,
+}
+
+struct Grid<'a> {
+    buckets: HashMap<(i32, i32), Vec<Point<'a>>>,
+}
+
+fn build<'a>(positions: &'a Store<Position>) -> Grid<'a> {
+    let mut buckets: HashMap<(i32, i32), Vec<Point<'a>>> = HashMap::new();
+    for (&key, at) in positions.keys.iter().zip(positions.data.iter()) {
+        let coord = (cell(at.x), cell(at.y));
+        let bucket = buckets.entry(coord).or_insert(Vec::new());
+        bucket.push(Point { key, at });
+    }
+    Grid { buckets }
+}
+
+fn near(a: &Position, b: &Position) -> bool {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    dx * dx + dy * dy <= RADIUS * RADIUS
+}
+
+impl<'a> Grid<'a> {
+    // Only the lower handle can generate this pair. Each other handle
+    // belongs to one bucket and the nine coordinates never repeat.
+    fn scan(&self, first: usize, at: &Position, result: &mut Vec<Pair>) {
+        let x = cell(at.x);
+        let y = cell(at.y);
+        for u in x - 1..x + 2 {
+            for v in y - 1..y + 2 {
+                if let Some(bucket) = self.buckets.get(&(u, v)) {
+                    for point in bucket.iter().filter(|p| p.key > first) {
+                        if near(at, point.at) {
+                            result.push(Pair { first, second: point.key });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn pairs(&self, keys: &[usize], points: &[Position]) -> Vec<Pair> {
+        let mut found = Vec::new();
+        for (&first, at) in keys.iter().zip(points.iter()) {
+            self.scan(first, at, &mut found);
+        }
+        found.sort_by_key(|pair| (pair.first, pair.second));
+        found
+    }
+}
+
+pub fn contacts(positions: &Store<Position>) -> Vec<Pair> {
+    let grid = build(positions);
+    grid.pairs(&positions.keys, &positions.data)
+}
+
+pub fn report(pairs: &[Pair], log: &mut String) {
+    for pair in pairs {
+        log.push_str(&format!("pair {} {}\n", pair.first, pair.second));
+    }
+    log.push_str("end\n");
+}

@@ -5,6 +5,7 @@ use components::{Position, Velocity};
 mod query;
 mod motion;
 mod systems;
+mod grid;
 mod ids;
 use ids::Pool;
 
@@ -108,6 +109,10 @@ impl Field {
             }
             "plan" => systems::schedule(a, log),
             "join" => query::report(&self.pos, &self.vel, &self.mass, log),
+            "pairs" => {
+                let pairs = grid::contacts(&self.pos);
+                grid::report(&pairs, log);
+            }
             _ => log.push_str("unknown\n"),
         }
     }
