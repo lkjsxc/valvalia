@@ -33,6 +33,7 @@ fn main() {
     for line in script.lines() {
         match line {
             "header" => header(),
+            "ring" => ring(),
             "sequence" => sequence(),
             _ => panic!("{line}"),
         }
@@ -46,5 +47,17 @@ fn sequence() {
             let d = b.wrapping_sub(x);
             println!("{x} + {n} = {b} {d} {} {}", (d as i32)>0, (x.wrapping_sub(b) as i32)>0);
         }
+    }
+}
+
+fn ring() {
+    let mut queue = String::new();
+    let mut start = 0;
+    for remove in [0, 3, 2, 7, 1, 4, 6] {
+        queue.drain(..remove);
+        start += remove;
+        let n = (7-queue.len()).min(6);
+        queue.push_str(&"ABCDEF"[..n]);
+        println!("{remove} {n} {} {queue}", queue.len().min(7-start%7));
     }
 }

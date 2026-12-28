@@ -1,3 +1,4 @@
+mod ring;
 mod seq;
 mod wire;
 mod samples;
@@ -9,6 +10,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
     for line in script.lines() {
         match line {
             "header" => samples::header(&mut log),
+            "ring" => samples::ring(&mut log),
             "sequence" => samples::sequence(&mut log),
             _ => log.push_str("error\n"),
         }

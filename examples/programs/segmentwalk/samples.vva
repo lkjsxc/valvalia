@@ -33,3 +33,16 @@ pub fn sequence(log: &mut String) {
         }
     }
 }
+
+pub fn ring(log: &mut String) {
+    let mut queue = crate::ring::Ring::new(7);
+    for remove in [0usize, 3, 2, 7, 1, 4, 6] {
+        queue.consume(remove);
+        let n = queue.write(b"ABCDEF");
+        let parts = queue.peek(0, queue.len());
+        let slices = vec![parts.first, parts.second];
+        let bytes: Vec<u8> = slices.iter().flat_map(|s| s.iter().copied()).collect();
+        log.push_str(&format!("{} {} {} {}\n",
+            remove, n, parts.first.len(), std::str::from_utf8(&bytes).unwrap()));
+    }
+}

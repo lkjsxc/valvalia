@@ -1,0 +1,64 @@
+// The buffer owns all queued bytes until cumulatively acknowledged.
+// A send may span the end of storage. Neither loan can survive consume.
+pub struct Ring {
+    storage: Vec<u8>,
+    head: usize,
+    used: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Parts<'a> {
+    pub first: &'a [u8],
+    pub second: &'a [u8],
+}
+
+impl Ring {
+    pub fn new(capacity: usize) -> Ring {
+        assert!(capacity > 0);
+        Ring {
+            storage: vec![0u8; capacity],
+            head: 0,
+            used: 0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.used
+    }
+
+    pub fn space(&self) -> usize {
+        self.storage.len() - self.used
+    }
+
+    fn position(&self, offset: usize) -> usize {
+        (self.head + offset) % self.storage.len()
+    }
+
+    // Partial writes are explicit so a producer can retry the suffix.
+    pub fn write(&mut self, source: &[u8]) -> usize {
+        let count = source.len().min(self.space());
+        let tail = self.position(self.used);
+        let lead = count.min(self.storage.len() - tail);
+        let (low, high) = self.storage.split_at_mut(tail);
+        high[..lead].copy_from_slice(&source[..lead]);
+        low[..count - lead].copy_from_slice(&source[lead..count]);
+        self.used += count;
+        count
+    }
+
+    pub fn peek(&self, offset: usize, len: usize) -> Parts<'_> {
+        assert!(offset <= self.used && len <= self.used - offset);
+        let pos = self.position(offset);
+        let lead = len.min(self.storage.len() - pos);
+        Parts {
+            first: &self.storage[pos..pos + lead],
+            second: &self.storage[..len - lead],
+        }
+    }
+
+    pub fn consume(&mut self, count: usize) {
+        assert!(count <= self.used);
+        self.head = self.position(count);
+        self.used -= count;
+    }
+}
