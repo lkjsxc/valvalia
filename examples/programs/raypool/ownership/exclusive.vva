@@ -1,0 +1,11 @@
+struct Tile { color: usize }
+fn write(a: &mut Tile, b: &mut Tile) {
+    a.color = 1;
+    b.color = 2;
+}
+fn main() {
+    let mut first = Tile { color: 0 };
+    let mut second = Tile { color: 0 };
+    // good: write(&mut first, &mut second);
+    // bad: write(&mut first, &mut first);
+}

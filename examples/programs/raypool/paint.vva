@@ -1,0 +1,86 @@
+use crate::vector::{V, v};
+use crate::error::Fault;
+use crate::fields::Fields;
+
+#[derive(Clone, Copy)]
+pub struct Material {
+    pub pigment: V,
+    pub mirror: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Lamp {
+    pub position: V,
+    pub power: V,
+}
+
+pub struct Palette {
+    pub materials: [Material; 64],
+    pub lamps: Vec<Lamp>,
+    pub sky: V,
+}
+
+pub fn black() -> V {
+    v(0.0, 0.0, 0.0)
+}
+
+pub fn palette() -> Palette {
+    let white = Material { pigment: v(1.0, 1.0, 1.0), mirror: 0.0 };
+    Palette {
+        materials: [white; 64],
+        lamps: Vec::new(),
+        sky: black(),
+    }
+}
+
+fn channel(f: &mut Fields) -> Result<f64, Fault> {
+    let value = f.number()?;
+    if value < 0.0 || value > 1.0 { return Err(Fault::Range); }
+    Ok(value)
+}
+
+fn color(f: &mut Fields) -> Result<V, Fault> {
+    let r = channel(f)?;
+    let g = channel(f)?;
+    let b = channel(f)?;
+    Ok(v(r, g, b))
+}
+
+impl Palette {
+    pub fn material(&mut self, f: &mut Fields) -> Result<(), Fault> {
+        let index = f.index(63)?;
+        let pigment = color(f)?;
+        let mirror = channel(f)?;
+        f.end()?;
+        self.materials[index] = Material { pigment, mirror };
+        Ok(())
+    }
+
+    pub fn lamp(&mut self, f: &mut Fields) -> Result<(), Fault> {
+        if self.lamps.len() == 8 { return Err(Fault::Capacity); }
+        let position = f.point()?;
+        let power = color(f)?;
+        f.end()?;
+        self.lamps.push(Lamp { position, power });
+        Ok(())
+    }
+
+    pub fn background(&mut self, f: &mut Fields) -> Result<(), Fault> {
+        let sky = color(f)?;
+        f.end()?;
+        self.sky = sky;
+        Ok(())
+    }
+}
+
+pub fn tint(a: V, b: V) -> V {
+    v(a.x * b.x, a.y * b.y, a.z * b.z)
+}
+
+fn quantize(x: f64) -> usize {
+    (255.0 * x.max(0.0).min(1.0) + 0.5) as usize
+}
+
+pub fn rgb(color: V) -> [usize; 3] {
+    [quantize(color.x), quantize(color.y), quantize(color.z)]
+}

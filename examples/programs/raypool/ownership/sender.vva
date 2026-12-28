@@ -1,0 +1,8 @@
+struct Sender { slots: Vec<usize> }
+fn worker(sender: Sender) { assert_eq!(sender.slots.len(), 1); }
+fn main() {
+    let sender = Sender { slots: vec![1usize] };
+    // good: assert_eq!(sender.slots.len(), 1);
+    worker(sender);
+    // bad: assert_eq!(sender.slots.len(), 1);
+}

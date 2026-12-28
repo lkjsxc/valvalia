@@ -1,0 +1,76 @@
+use crate::algebra::Metric;
+use std::ops::{Add, Mul, Sub};
+
+#[derive(Clone, Copy)]
+pub struct V {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+pub fn v(x: f64, y: f64, z: f64) -> V {
+    V { x, y, z }
+}
+
+impl Add for V {
+    type Output = V;
+    fn add(self, rhs: V) -> V {
+        v(self.x + rhs.x, self.y + rhs.y, self.z + rhs.z)
+    }
+}
+
+impl<'a, 'b> Add<&'b V> for &'a V {
+    type Output = V;
+    fn add(self, rhs: &'b V) -> V {
+        *self + *rhs
+    }
+}
+
+impl Sub for V {
+    type Output = V;
+    fn sub(self, rhs: V) -> V {
+        v(self.x - rhs.x, self.y - rhs.y, self.z - rhs.z)
+    }
+}
+
+impl Mul<f64> for V {
+    type Output = V;
+    fn mul(self, scale: f64) -> V {
+        v(self.x * scale, self.y * scale, self.z * scale)
+    }
+}
+
+impl<'a> Mul<f64> for &'a V {
+    type Output = V;
+    fn mul(self, scale: f64) -> V {
+        *self * scale
+    }
+}
+
+impl Metric<V> for V {
+    type Scalar = f64;
+    fn dot(self, rhs: V) -> f64 {
+        self.x * rhs.x + self.y * rhs.y + self.z * rhs.z
+    }
+}
+
+
+impl V {
+    pub fn length(self) -> f64 {
+        self.dot(self).sqrt()
+    }
+
+    pub fn unit(self) -> V {
+        let size = self.length();
+        if size == 0.0 { return self; }
+        self * (1.0 / size)
+    }
+}
+
+impl V {
+    pub fn cross(self, rhs: V) -> V {
+        v(self.y * rhs.z - self.z * rhs.y,
+          self.z * rhs.x - self.x * rhs.z,
+          self.x * rhs.y - self.y * rhs.x)
+    }
+}

@@ -1,0 +1,7 @@
+reset
+camera 5 3 0 0 0 0 0 1 0 1 0 0.5
+sphere 2 0 0 0 4 1.4
+sky 0.1 0.3 0.5
+light 2 2 0 1 1 1
+queue 2 2 0 1 7 11 take offer 0 offer 1 offer 2 take offer 5 close offer 3 take take take
+queue 1 2 0 1 9 2 offer 1 offer 2

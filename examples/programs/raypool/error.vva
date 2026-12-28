@@ -1,0 +1,36 @@
+#[derive(Clone, Copy)]
+pub enum Fault {
+    Count,
+    Number,
+    Range,
+    Pose,
+    Command,
+    Capacity,
+    Duplicate,
+    Missing,
+}
+
+pub struct Report {
+    pub fault: Fault,
+}
+
+impl From<Fault> for Report {
+    fn from(fault: Fault) -> Report {
+        Report { fault }
+    }
+}
+
+impl Report {
+    pub fn label(&self) -> &'static str {
+        match self.fault {
+            Fault::Count => "count",
+            Fault::Number => "number",
+            Fault::Range => "range",
+            Fault::Pose => "pose",
+            Fault::Command => "command",
+            Fault::Capacity => "capacity",
+            Fault::Duplicate => "duplicate",
+            Fault::Missing => "missing",
+        }
+    }
+}

@@ -1,0 +1,6 @@
+fn main() {
+    let number = 7;
+    let job: Box<dyn FnOnce() -> i32> = Box::new(move || number);
+    assert_eq!(job(), 7);
+    // bad: assert_eq!(job(), 7);
+}

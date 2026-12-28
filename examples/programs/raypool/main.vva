@@ -1,0 +1,144 @@
+mod worker;
+mod batch;
+mod pool;
+mod sampling;
+mod dispatch;
+mod queue;
+mod tile;
+mod grid;
+mod frame;
+mod trace;
+mod paint;
+mod lighting;
+mod bounds;
+mod tree;
+mod scan;
+mod vector;
+mod algebra;
+use crate::vector::{v, V};
+use crate::algebra::Metric;
+
+fn write_vec(out: &mut Stdout, name: &str, sum: V, prod: V, dot: f64, unit: V) {
+    out.write(format!("{} {} {} {} {} {} {} {} {} {} {}\n",
+        name, sum.x, sum.y, sum.z, prod.x, prod.y, prod.z, dot, unit.x, unit.y, unit.z).as_bytes());
+}
+
+fn vectors(out: &mut Stdout) {
+    let rhs = v(2.0, -3.0, 5.0);
+    for a in [v(1.0, 0.0, 0.0), v(0.0, 0.0, 0.0), v(-2.0, 3.0, -4.0)] {
+        write_vec(out, "owned", a + rhs, a * -1.5, a.dot(rhs), a.unit());
+        let p = &a;
+        let q = &rhs;
+        write_vec(out, "borrow", p + q, p * -1.5, (*p).dot(*q), p.unit());
+    }
+}
+
+mod scene;
+mod sphere;
+mod triangle;
+mod camera;
+mod error;
+mod fields;
+use crate::error::{Fault, Report};
+
+fn execute(line: &str, clock: &mut Clock, world: &mut scene::Scene, cam: &mut camera::Camera, out: &mut Stdout) -> Result<(), Report> {
+    let mut f = fields::fields(line);
+    let command = f.take()?;
+    match command {
+        "vectors" => {
+            f.end()?;
+            vectors(out);
+        }
+        "camera" => *cam = camera::read(&mut f)?,
+        "ray" => {
+            let (x, y) = cam.pixel(&mut f)?;
+            f.end()?;
+            let d = cam.ray(x, y, 0.5, 0.5).dir;
+            out.write(format!("ray {} {} {}\n", d.x, d.y, d.z).as_bytes());
+        }
+        "reset" => {
+            f.end()?;
+            *world = scene::empty();
+        }
+        "sphere" | "triangle" => world.add(&mut f, command == "sphere")?,
+        "hit" => {
+            let ray = scene::read_ray(&mut f)?;
+            match world.closest(ray) {
+                Some(h) => out.write(format!("hit {} {}\n", h.id, h.distance).as_bytes()),
+                None => out.write(b"miss\n"),
+            };
+        }
+        "scan" => {
+            let count = f.index(4096)?;
+            let seed = f.index(2147483646)?;
+            f.end()?;
+            scan::survey(world, count, seed, out);
+        }
+        "material" => world.paint.material(&mut f)?,
+        "light" => world.paint.lamp(&mut f)?,
+        "sky" => world.paint.background(&mut f)?,
+        "diffuse" => lighting::diffuse(world, scene::read_ray(&mut f)?, out),
+        "trace" => {
+            let depth = f.index(4)?;
+            let ray = scene::read_ray(&mut f)?;
+            trace::write(trace::trace(world, ray, depth), out);
+        }
+        "sample" => {
+            let (x, y) = cam.pixel(&mut f)?;
+            let settings = sampling::read(&mut f)?;
+            f.end()?;
+            sampling::report(world, cam, x, y, settings, out);
+        }
+        "pool" => {
+            let batch = batch::read(*cam, &mut f)?;
+            pool::render(world, &batch, out);
+        }
+        "render" => {
+            let plan = grid::plan(cam, &mut f)?;
+            let frame = frame::sequential(world, cam, plan);
+            frame.write(out);
+        }
+        "queue" => dispatch::script(world, cam, &mut f, out)?,
+        "bench" => {
+            let plan = grid::plan(cam, &mut f)?;
+            let start = clock.nanoseconds().unwrap();
+            let frame = frame::sequential(world, cam, plan);
+            let elapsed = clock.nanoseconds().unwrap() - start;
+            out.write(format!("elapsed {}\n", elapsed).as_bytes());
+            frame.write(out);
+        }
+        _ => return Err(Report::from(Fault::Command)),
+    }
+    Ok(())
+}
+
+pub fn main(threads: Threads, mut clock: Clock, mut input: Stdin, mut out: Stdout) {
+    let mut world = scene::empty();
+    let mut cam = camera::default_camera();
+    let mut chunk = [0u8; 512];
+    let mut line = Vec::new();
+    let mut number = 0usize;
+    loop {
+        let n = input.read(&mut chunk).unwrap();
+        if n == 0 && line.is_empty() { break; }
+        if n == 0 { chunk[0] = 10; }
+        let size = if n == 0 { 1 } else { n };
+        for &byte in &chunk[..size] {
+            if byte != 10 {
+                if line.len() <= 512 { line.push(byte); }
+                continue;
+            }
+            number += 1;
+            if line.len() > 512 {
+                out.write(format!("error {} length\n", number).as_bytes());
+            } else if let Ok(text) = std::str::from_utf8(&line) {
+                if let Err(e) = execute(text, &mut clock, &mut world, &mut cam, &mut out) {
+                    out.write(format!("error {} {}\n", number, e.label()).as_bytes());
+                }
+            } else {
+                out.write(format!("error {} utf8\n", number).as_bytes());
+            }
+            line.clear();
+        }
+    }
+}

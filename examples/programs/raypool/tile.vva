@@ -1,0 +1,27 @@
+// A tile owns a compact row-major buffer until the frame consumes it.
+use crate::camera::Camera;
+use crate::grid::Rect;
+use crate::sampling::{Settings, sample};
+use crate::scene::Scene;
+
+pub struct Tile {
+    pub rect: Rect,
+    pub colors: Vec<[usize; 3]>,
+}
+
+pub fn blank(rect: Rect) -> Tile {
+    Tile {
+        rect,
+        colors: Vec::with_capacity(rect.area()),
+    }
+}
+
+pub fn fill(world: &Scene, camera: &Camera, settings: Settings, tile: &mut Tile) {
+    let rect = tile.rect;
+    for y in rect.y0..rect.y1 {
+        for x in rect.x0..rect.x1 {
+            let result = sample(world, camera, x, y, settings);
+            tile.colors.push(result);
+        }
+    }
+}

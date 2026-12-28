@@ -1,0 +1,99 @@
+// A script runs to completion against one immutable scene. The job captures
+// its camera and sample pattern. Its two borrows start only after removal.
+use crate::camera::Camera;
+use crate::error::Fault;
+use crate::fields::Fields;
+use crate::grid::{grid, Rect};
+use crate::queue::{Admission, Queue, bounded};
+use crate::sampling::{read, Settings};
+use crate::scene::Scene;
+use crate::tile::{blank, fill, Tile};
+
+struct Job {
+    rect: Rect,
+    run: Box<dyn FnOnce(&Scene, &mut Tile)>,
+}
+
+fn capture(camera: Camera, settings: Settings, rect: Rect) -> Job {
+    Job {
+        rect,
+        run: Box::new(move |world, tile| {
+            fill(world, &camera, settings, tile);
+        }),
+    }
+}
+
+fn take(queue: &mut Queue<Job>, world: &Scene, out: &mut Stdout) {
+    if let Some(job) = queue.take() {
+        let mut result = blank(job.rect);
+        (job.run)(world, &mut result);
+        let mut sum = [0usize; 3];
+        for pixel in &result.colors {
+            for i in 0..3 {
+                sum[i] += pixel[i];
+            }
+        }
+        out.write(format!("done {} {} {} {} {}\n",
+            result.rect.job, result.colors.len(), sum[0], sum[1], sum[2]).as_bytes());
+    } else if queue.drained() {
+        out.write(b"drained\n");
+    } else {
+        out.write(b"empty\n");
+    }
+}
+
+enum Action {
+    Offer(usize),
+    Take,
+    Close,
+}
+
+fn actions(f: &mut Fields, jobs: usize) -> Result<Vec<Action>, Fault> {
+    let n = f.index(64)?;
+    let mut actions = Vec::new();
+    for _ in 0..n {
+        let action = match f.take()? {
+            "offer" => Action::Offer(f.index(jobs - 1)?),
+            "take" => Action::Take,
+            "close" => Action::Close,
+            _ => return Err(Fault::Command),
+        };
+        actions.push(action);
+    }
+    f.end()?;
+    Ok(actions)
+}
+
+pub fn script(world: &Scene, camera: &Camera, f: &mut Fields, out: &mut Stdout) -> Result<(), Fault> {
+    let capacity = f.index(32)?;
+    let side = f.index(128)?;
+    if capacity == 0 || side == 0 { return Err(Fault::Range); }
+    let settings = read(f)?;
+    let layout = grid(camera.width, camera.height, side);
+    let steps = actions(f, layout.jobs())?;
+    let mut queue: Queue<Job> = bounded(capacity);
+    for action in steps {
+        match action {
+            Action::Offer(id) => {
+                let job = capture(*camera, settings, layout.rectangle(id));
+                let status = match queue.offer(job) {
+                    Admission::Accepted => "accepted",
+                    Admission::Full => "full",
+                    Admission::Closed => "closed",
+                };
+                out.write(format!("{} {}\n", status, id).as_bytes());
+            }
+            Action::Take => take(&mut queue, world, out),
+            Action::Close => {
+                queue.close();
+                out.write(format!("close {}\n", queue.pending()).as_bytes());
+            }
+        }
+    }
+    queue.close();
+    while !queue.drained() {
+        take(&mut queue, world, out);
+    }
+    out.write(format!("counts {} {}\n", queue.accepted(), queue.removed()).as_bytes());
+    Ok(())
+}
