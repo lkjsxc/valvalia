@@ -1,3 +1,4 @@
+mod live;
 mod lower;
 mod common;
 mod dead;
@@ -31,6 +32,9 @@ fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     if stage < 8 { return; }
     lower::leave(f, &cfg);
     display::dump(f, "lower", text);
+    if stage < 9 { return; }
+    let ranges = live::Analyze {}.run(f);
+    live::show(&ranges, text);
 }
 
 fn batch(source: &str, stage: usize) -> String {

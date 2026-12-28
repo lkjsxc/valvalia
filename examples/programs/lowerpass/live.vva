@@ -1,0 +1,127 @@
+//! Conservative, closed intervals in emission order. A destination
+//! overlaps the operands read by its instruction, even at their last use.
+use crate::bits::{self, Bits};
+use crate::graph;
+use crate::model::*;
+use crate::passes::Pass;
+
+struct Summary {
+    read: Bits,
+    written: Bits,
+    incoming: Bits,
+    outgoing: Bits,
+    targets: Vec<BlockId>,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Interval {
+    pub value: Value,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub struct Analyze {}
+
+fn extend(ranges: &mut [Interval], v: Value, point: usize) {
+    // Zero is read from the machine's immediate zero, never allocated.
+    if v.0 == 0 { return; }
+    let interval = &mut ranges[v.0];
+    if point < interval.start { interval.start = point; }
+    if point > interval.end { interval.end = point; }
+}
+
+fn operand(row: &mut Summary, ranges: &mut [Interval], v: Value, point: usize) {
+    if v.0 != 0 && !row.written.has(v.0) {
+        row.read.insert(v.0);
+    }
+    extend(ranges, v, point);
+}
+
+fn summarize(b: &Block, start: usize, ranges: &mut [Interval]) -> Summary {
+    let size = ranges.len();
+    let end = start + b.code.len();
+    let mut row = Summary {
+        read: bits::empty(size),
+        written: bits::empty(size),
+        incoming: bits::empty(size),
+        outgoing: bits::empty(size),
+        targets: graph::targets(b.exit),
+        start,
+        end,
+    };
+    for (j, i) in b.code.iter().enumerate() {
+        let at = start + j;
+        if i.op.arity() >= 1 { operand(&mut row, ranges, i.x, at); }
+        if i.op.arity() == 2 { operand(&mut row, ranges, i.y, at); }
+        extend(ranges, i.dst, at);
+        row.written.insert(i.dst.0);
+    }
+    match b.exit {
+        Exit::Return(x, y) => {
+            operand(&mut row, ranges, x, end);
+            operand(&mut row, ranges, y, end);
+        }
+        Exit::Branch(x, _, _) => operand(&mut row, ranges, x, end),
+        Exit::Go(_) => {}
+    }
+    row
+}
+
+fn solve(rows: &mut [Summary], size: usize) {
+    loop {
+        let mut changed = false;
+        let mut i = rows.len();
+        while i != 0 {
+            i -= 1;
+            let row = &rows[i];
+            let mut outgoing = bits::empty(size);
+            for next in &row.targets {
+                outgoing = &outgoing | &rows[next.0].incoming;
+            }
+            let through = &outgoing - &row.written;
+            let incoming = &row.read | &through;
+            if !incoming.same(&row.incoming) {
+                rows[i].incoming = incoming;
+                changed = true;
+            }
+            rows[i].outgoing = outgoing;
+        }
+        if !changed { break; }
+    }
+}
+
+impl Pass<Function> for Analyze {
+    type Analysis = Vec<Interval>;
+    fn run(&self, f: &Function) -> Vec<Interval> {
+        let mut ranges = Vec::new();
+        for i in 0..f.size {
+            ranges.push(Interval { value: Value(i), start: usize::MAX, end: 0 });
+        }
+        let mut rows = Vec::new();
+        let mut point = 0;
+        for b in &f.blocks {
+            let row = summarize(b, point, &mut ranges);
+            point = row.end + 1;
+            rows.push(row);
+        }
+        solve(&mut rows, f.size);
+        for row in &rows {
+            for v in 1..f.size {
+                if row.incoming.has(v) { extend(&mut ranges, Value(v), row.start); }
+                if row.outgoing.has(v) { extend(&mut ranges, Value(v), row.end); }
+            }
+        }
+        ranges.retain(|r| r.start != usize::MAX);
+        ranges
+    }
+}
+
+pub fn show(intervals: &[Interval], text: &mut String) {
+    text.push_str("ranges\n");
+    for r in intervals {
+        text.push_str(&format!("live {} {} {}\n", r.value.0, r.start, r.end));
+    }
+    text.push_str("stop\n");
+}

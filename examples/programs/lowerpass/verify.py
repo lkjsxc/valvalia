@@ -83,3 +83,13 @@ def counts(oracle, run, actual, labels):
         expected = expected[::3]
     observed = [d[1] for d in dumps if d[0] in labels]
     assert observed == expected, (observed, expected)
+
+
+RANGES = re.compile(r"^ranges\n(?:live \d+ \d+ \d+\n)*stop\n", re.M)
+
+
+def intervals(oracle, run, actual, compare):
+    inputs = "".join(d[4] + "%" for d in DUMP.finditer(actual) if d[1] == "lower")
+    expected = run([oracle, "intervals"], inputs)
+    compare("intervals", expected, "".join(RANGES.findall(actual)))
+    return RANGES.sub("", actual)

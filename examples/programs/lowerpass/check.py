@@ -1,5 +1,5 @@
 """Cumulative differential checks. Run at the repository root."""
-from verify import inspect, counts
+from verify import inspect, counts, intervals
 import argparse
 import difflib
 import os
@@ -95,6 +95,8 @@ def check(engine, stage, tmp, mutate):
     if mutate:
         return mutation(command, oracle, tmp, engine)
     actual = run(command, data)
+    if stage >= 9:
+        actual = intervals(oracle, run, actual, compare)
     for result in [actual, expected]:
         assert result.count("%\n") == len(specimens) and result.endswith("%\n")
     for (name, _), want, got in zip(specimens, expected.split("%\n"), actual.split("%\n")):
@@ -107,7 +109,7 @@ def check(engine, stage, tmp, mutate):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:

@@ -195,3 +195,68 @@ fn dead(f: &mut Body) {
     }
     f.defs.retain(|id, _| live.contains(id));
 }
+
+// Recompute liveness at each instruction with ordered sets, without block
+// gen/kill summaries. Record each definition even when no later use exists.
+pub fn intervals(text: &str) {
+    use std::collections::BTreeSet;
+    for program in text.split_terminator('%') {
+        let f = parse(program);
+        let mut blocks: Vec<Vec<(usize, Vec<usize>)>> = vec![];
+        for row in program.lines() {
+            let mut fields = row.split_ascii_whitespace();
+            let op = fields.next().unwrap();
+            match op {
+                "fn" | "end" => continue,
+                "block" => blocks.push(vec![]),
+                "go" | "br" | "ret" => {
+                    let args = f.exits[blocks.len() - 1].clone();
+                    blocks.last_mut().unwrap().push((0, args));
+                }
+                _ => {
+                    let dst = fields.next().unwrap().parse().unwrap();
+                    let args = if matches!(op, "lit" | "in") {
+                        vec![]
+                    } else {
+                        fields.map(|x| x.parse().unwrap()).collect()
+                    };
+                    blocks.last_mut().unwrap().push((dst, args));
+                }
+            }
+        }
+        let mut entry = vec![BTreeSet::new(); blocks.len()];
+        let mut ranges = BTreeMap::new();
+        loop {
+            let old = entry.clone();
+            let mut point = 0;
+            for (b, body) in blocks.iter().enumerate() {
+                let mut live: BTreeSet<usize> = f.edges[b]
+                    .iter()
+                    .flat_map(|&t| old[t].iter().copied())
+                    .collect();
+                for (j, (def, args)) in body.iter().enumerate().rev() {
+                    let pos = point + j;
+                    live.insert(*def);
+                    live.extend(args);
+                    live.remove(&0);
+                    for &v in &live {
+                        let pair = ranges.entry(v).or_insert((pos, pos));
+                        pair.0 = pair.0.min(pos);
+                        pair.1 = pair.1.max(pos);
+                    }
+                    live.remove(def);
+                }
+                entry[b] = live;
+                point += body.len();
+            }
+            if old == entry {
+                break;
+            }
+        }
+        println!("ranges");
+        for (v, (lo, hi)) in ranges {
+            println!("live {v} {lo} {hi}");
+        }
+        println!("stop");
+    }
+}
