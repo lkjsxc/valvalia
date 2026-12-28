@@ -54,6 +54,30 @@ impl Field {
         }
     }
 
+    fn advance(&mut self) {
+        fn bounce(mut x: i32, mut v: i32) -> (i32, i32) {
+            x += v;
+            while !(-100..=100).contains(&x) {
+                x = if x > 100 { 200 - x } else { -200 - x };
+                v = -v;
+            }
+            if x == 100 { v = -v.abs(); }
+            if x == -100 { v = v.abs(); }
+            (x, v)
+        }
+        let [pos, vel] = &mut self.values;
+        for (key, (x, y)) in pos {
+            if let Some((vx, vy)) = vel.get_mut(key) {
+                let old = (*vx, *vy);
+                (*x, *vx) = bounce(*x, *vx);
+                (*y, *vy) = bounce(*y, *vy);
+                if old != (*vx, *vy) {
+                    println!("wall {key} {}", self.mass.get(key).unwrap_or(&1));
+                }
+            }
+        }
+    }
+
     fn execute(&mut self, op: &str, a: &[i32]) {
         match op {
             "new" => match self.allocate() {
@@ -96,6 +120,10 @@ impl Field {
                     }
                 }
                 println!("end");
+            }
+            "move" => {
+                self.advance();
+                self.execute("join", &[]);
             }
             _ => panic!("{op}"),
         }

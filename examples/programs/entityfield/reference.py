@@ -42,6 +42,20 @@ class Field:
         for tag in self.rows:
             emit(tag, key, *self.live.get(key, {}).get(tag, ["-"]))
 
+    def advance(self, emit):
+        for key, row in sorted(self.live.items()):
+            if "p" not in row or "v" not in row:
+                continue
+            old = row["v"].copy()
+            for i, velocity in enumerate(old):
+                # Tile the line with alternating orientations.
+                tile, offset = divmod(row["p"][i] + velocity + 100, 200)
+                sign = 1 if tile % 2 == 0 else -1
+                row["p"][i] = (offset - 100) * sign
+                row["v"][i] = sign * (velocity if offset else abs(velocity))
+            if old != row["v"]:
+                emit("wall", key, row.get("m", 1))
+
     def execute(self, op, a, emit):
         if op == "new":
             key = self.allocate()
@@ -79,6 +93,9 @@ class Field:
                 if "p" in row and "v" in row:
                     emit("row", key, *row["p"], *row["v"], row.get("m", "-"))
             emit("end")
+        elif op == "move":
+            self.advance(emit)
+            self.execute("join", [], emit)
         else:
             raise ValueError(op)
 

@@ -3,6 +3,7 @@ mod components;
 use store::Store;
 use components::{Position, Velocity};
 mod query;
+mod motion;
 mod ids;
 use ids::Pool;
 
@@ -95,6 +96,14 @@ impl Field {
                 } else {
                     log.push_str(&format!("stale {id}\n"));
                 }
+            }
+            "move" => {
+                let mut impacts = Vec::new();
+                motion::advance(self, &mut impacts);
+                for impact in impacts {
+                    log.push_str(&format!("wall {} {}\n", impact.id, impact.mass));
+                }
+                query::report(&self.pos, &self.vel, &self.mass, log);
             }
             "join" => query::report(&self.pos, &self.vel, &self.mass, log),
             _ => log.push_str("unknown\n"),
