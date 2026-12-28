@@ -1,0 +1,8 @@
+// expect: reject E_MOVE 6
+use std::task;
+fn main() {
+    // Each producer would have to receive the other's answer before sending.
+    let replies: Vec<usize>;
+    let requests: Vec<usize> = task::phase(vec![1usize], |n, tx| tx.send(replies[0] + n));
+    replies = task::phase(requests, |request, tx| tx.send(request + 1));
+}

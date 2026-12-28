@@ -4,7 +4,9 @@
 
 - [Scoped tasks](language.md#scoped-tasks) run two closures under the paired-call
   rule. The worker's result must be joined once. Both closures can read the
-  same state and its owner can commit both changes. [Cases](../tests/conformance/task/)
+  same state and its owner can commit both changes.
+  [Ordered phases](language.md#ordered-message-batches) transfer owned messages
+  to the next batch. [Cases](../tests/conformance/task/)
   · [Rust twins](../tools/task-witness.sh)
 
 - [Tuple comparisons](../tests/conformance/tuple_comparison/) check every

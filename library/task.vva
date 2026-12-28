@@ -43,3 +43,32 @@ pub fn update<S, T, U, F: FnOnce(&S) -> T, G: FnOnce(&S) -> U, C: FnOnce(&mut S,
     };
     commit(state, task.join(), here);
 }
+
+/// Only the current producer can write here. Readers get the complete
+/// batch from phase after all producers have finished.
+pub sealed struct Sender<T> { messages: Vec<T> }
+
+impl<T> Sender<T> {
+    fn new() -> Self { Self { messages: Vec::new() } }
+    pub fn send(&mut self, message: T) { self.messages.push(message); }
+    fn finish(self) -> Vec<T> { self.messages }
+}
+
+/// Give each task one owned input and its own sender. Return all messages
+/// in input order, preserving the order of sends within each task.
+pub fn phase<I, T, F: Fn(I, &mut Sender<T>)>(inputs: Vec<I>, produce: F) -> Vec<T> {
+    let mut slots = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        slots.push((Some(input), Sender::<T>::new()));
+    }
+    crate::slice::par_for_each(&mut slots, |_, slot| {
+        let input = slot.0.take().unwrap();
+        produce(input, &mut slot.1);
+    });
+    let mut messages = Vec::new();
+    for (_, sender) in slots {
+        let mut batch = sender.finish();
+        messages.append(&mut batch);
+    }
+    messages
+}

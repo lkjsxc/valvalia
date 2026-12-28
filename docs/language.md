@@ -4928,6 +4928,42 @@ The programmer chooses how to combine the results.
 [Appending two proposals](../tests/conformance/task/update.vva) preserves argument order
 at every width. [Rust comparison](../tools/task-witness.sh)
 
+### Ordered message batches
+
+`std::task::phase(inputs, produce)` consumes a `Vec<I>`. For each input
+it calls `produce(input, tx)` once with a private `&mut Sender<T>`.
+The callback implements `Fn(I, &mut Sender<T>)` and may send zero or
+more messages. A send moves its argument into the producer's own buffer.
+[Reading a moved vector](../tests/conformance/task/after_send.vva)
+or [reading the buffer](../tests/conformance/task/early_receive.vva)
+inside the callback is a compile-time error.
+
+```rust
+fn main(threads: Threads) -> usize {
+    let log = vec![7usize];
+    let pair: Vec<usize> = std::task::phase(vec![0usize, 1], |_, tx| tx.send(log[0]));
+    pair[0] * 10 + pair[1]
+}
+```
+
+The returned `Vec<T>` contains the messages in input order, then in
+send order for each input. Empty input gives an empty vector. A trap
+publishes no batch. All producers join before the caller gets the vector,
+so a receiver never waits on a peer. A [cycle](../tests/conformance/task/cycle.vva)
+would need a result before it was initialized. To [reply to requests](../tests/conformance/task/request_reply.vva),
+pass the returned vector to another phase. Include an identifier in the
+message if the receiver needs to know who sent it.
+
+The [implementation](../library/task.vva) gives each producer a disjoint
+slot with `par_for_each`. The [paired call](#paired-calls) rules apply
+even to a single input. Storage grows with input slots and buffered
+messages. Parallel work can read a shared log, but a
+[boxed tactic](../tests/conformance/task/boxed_tactic.vva) still requires
+erased dispatch. Run it after the phase or use a concrete closure.
+[Pipeline](../tests/conformance/task/pipeline.vva) ·
+[Fan-out and collection](../tests/conformance/task/fanout.vva) ·
+[Empty and uneven batches](../tests/conformance/task/filtered.vva)
+
 ## Suspended functions
 
 A function that takes its operations as `ops: &mut C`, with one trait bound on
