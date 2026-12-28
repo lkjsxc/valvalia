@@ -1094,10 +1094,14 @@ of a parameter, a `&[T]` among them: the referent of an exclusive reference, a
 guard's payload and a cell stay inside it. The root names where a referent came from
 and separates nothing else. Two stored references overlap exactly where their
 paths did before, and guards of one cell reached through both exclude each
-other by the borrow word. [A Lean model](../formal/referent-cut/README.md)
-proves from the three facts that an access this test admits touches no cell a
-live exclusive loan covers, or an ended one whose footprint is retained,
-unless the accessing reference descends from that loan. It also assumes that
+other by the borrow word.
+
+The [Lean model](../formal/referent-cut/README.md) transcribes an earlier
+conflict test. It does not cover the rule for shared references copied
+between enum variants. From the three facts it proves that an access
+admitted by the modeled test touches no cell covered by a live exclusive
+loan or by the retained footprint of an ended exclusive loan, unless the
+accessing reference descends from that loan. It also assumes that
 exclusive storage is a tree, which prefix overlap already relied on. That a
 proven link names a loan the reference descends from is proved for the loans
 borrows record, the ends of holders leave and joins and accepted backedges
