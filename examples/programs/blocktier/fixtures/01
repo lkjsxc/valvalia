@@ -1,0 +1,7 @@
+blocks
+read 1 0
+write 2 255
+write 0 17
+read 2 0
+write 2 50
+write 1 1
