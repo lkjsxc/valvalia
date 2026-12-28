@@ -1,3 +1,6 @@
+import itertools
+
+
 def between(left, right, site, tick):
     prefix = []
     while True:
@@ -58,6 +61,14 @@ def predict(log):
         cmd, *args = line.split()
         if cmd == 'reset':
             docs, ops = [Doc() for _ in range(8)], []
+        elif cmd == 'send':
+            docs[int(args[0])].apply(ops[int(args[1])])
+        elif cmd == 'orders':
+            for order in itertools.permutations(ops):
+                replica = Doc()
+                for op in order:
+                    replica.apply(op)
+                yield replica.render()
         elif cmd == 'show':
             yield f'{args[0]} {docs[int(args[0])].render()}'
         elif cmd in ('ins', 'del'):

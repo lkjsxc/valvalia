@@ -77,6 +77,15 @@ impl Doc {
     }
 }
 
+fn permutations(order: &mut [usize], at: usize, visit: &mut impl FnMut(&[usize])) {
+    if at == order.len() {visit(order);}
+    for i in at..order.len() {
+        order.swap(i,at);
+        permutations(order,at+1,visit);
+        order.swap(i,at);
+    }
+}
+
 fn main() {
     let mut docs = vec![Doc::default();8];
     let mut ops: Vec<Op> = vec![];
@@ -86,6 +95,12 @@ fn main() {
         let w: Vec<_> = line.split_whitespace().collect();
         match w[0] {
             "reset" => { docs = vec![Doc::default();8]; ops.clear(); }
+            "send" => docs[w[1].parse::<usize>().unwrap()].apply(&ops[w[2].parse::<usize>().unwrap()]),
+            "orders" => permutations(&mut [0,1,2,3,4,5],0,&mut |order|{
+                let mut doc = Doc::default();
+                for &i in order {doc.apply(&ops[i]);}
+                println!("{}",doc.render());
+            }),
             "show" => println!("{} {}",w[1],docs[w[1].parse::<usize>().unwrap()].render()),
             "ins" | "del" => {
                 let site:usize = w[1].parse().unwrap();

@@ -28,7 +28,7 @@ def run(cmd, log):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['native', 'interpreter'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 4))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 5))
     args = parser.parse_args()
     log = expected = ''
     for n in range(1, args.through + 1):
