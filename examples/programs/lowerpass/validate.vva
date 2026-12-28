@@ -1,0 +1,170 @@
+//! Invariants checked before executing new code in the dump driver.
+//! The speed driver times just the pipeline. It has no dump validation.
+use crate::model::*;
+use crate::bits;
+use crate::graph::Graph;
+use crate::dominators::Dominance;
+use crate::allocate::{Allocation, Place, WIDTH};
+use crate::live::Interval;
+
+#[derive(Clone, Copy)]
+struct Position {
+    block: BlockId,
+    offset: usize,
+}
+
+// Offset zero denotes simultaneous phi definitions. Ordinary instructions
+// occupy one-based offsets. Edge reads occur at the predecessor's exit.
+fn define(defs: &mut [Option<Position>], v: Value, at: Position) {
+    assert!(v.0 != 0);
+    assert!(v.0 < defs.len());
+    assert!(defs[v.0].is_none());
+    defs[v.0] = Some(at);
+}
+
+fn collect(f: &Function) -> Vec<Option<Position>> {
+    let mut defs = vec![None; f.size];
+    for (b, block) in f.blocks.iter().enumerate() {
+        let id = BlockId(b);
+        for phi in &block.phis {
+            define(&mut defs, phi.dst, Position { block: id, offset: 0 });
+        }
+        for (j, i) in block.code.iter().enumerate() {
+            define(&mut defs, i.dst, Position { block: id, offset: j + 1 });
+        }
+    }
+    defs
+}
+
+fn available(defs: &[Option<Position>], dom: &Dominance, v: Value, at: Position) {
+    if v.0 == 0 { return; }
+    let Some(def) = defs[v.0] else { panic!("undefined SSA value") };
+    if def.block == at.block {
+        assert!(def.offset < at.offset);
+    } else {
+        assert!(dom.sets[at.block.0].has(def.block.0));
+    }
+}
+
+fn check_exit(
+    defs: &[Option<Position>],
+    dom: &Dominance,
+    exit: Exit,
+    at: Position,
+) {
+    match exit {
+        Exit::Go(_) => {}
+        Exit::Branch(v, _, _) => available(defs, dom, v, at),
+        Exit::Return(x, y) => {
+            available(defs, dom, x, at);
+            available(defs, dom, y, at);
+        }
+    }
+}
+
+pub fn ssa(f: &Function, graph: &Graph, dom: &Dominance) {
+    let defs = collect(f);
+    assert!(graph.order.len() == f.blocks.len());
+    for (b, block) in f.blocks.iter().enumerate() {
+        let id = BlockId(b);
+        for phi in &block.phis {
+            let mut seen = bits::empty(f.blocks.len());
+            assert!(phi.inputs.len() == graph.pred[b].len());
+            for e in &phi.inputs {
+                assert!(seen.insert(e.pred.0));
+                let tail = Position {
+                    block: e.pred,
+                    offset: f.blocks[e.pred.0].code.len() + 1,
+                };
+                available(&defs, dom, e.value, tail);
+            }
+            for p in &graph.pred[b] {
+                assert!(seen.has(p.0));
+            }
+        }
+        for (j, i) in block.code.iter().enumerate() {
+            let at = Position { block: id, offset: j + 1 };
+            if i.op.arity() >= 1 {
+                available(&defs, dom, i.x, at);
+            } else {
+                assert!(i.x.0 == 0);
+            }
+            if i.op.arity() == 2 {
+                available(&defs, dom, i.y, at);
+            } else {
+                assert!(i.y.0 == 0);
+            }
+        }
+        let tail = Position { block: id, offset: block.code.len() + 1 };
+        check_exit(&defs, dom, block.exit, tail);
+    }
+}
+
+// Validate in instruction order, independently of linear scan's active
+// list and eviction decisions. Keep the most recent occupant of each place.
+struct Physical {
+    occupant: Vec<Value>,
+    last: Vec<usize>,
+    begin: Vec<usize>,
+}
+
+impl Physical {
+    fn mention(&mut self, alloc: &Allocation, v: Value, point: usize) {
+        if v.0 == 0 { return; }
+        assert!(self.begin[v.0] <= point);
+        assert!(point <= self.last[v.0]);
+        let index = match alloc.get(v) {
+            Place::Zero => panic!("missing nonzero value"),
+            Place::Register(r) => {
+                assert!(r < WIDTH);
+                r
+            }
+            Place::Spill(s) => {
+                assert!(s < alloc.slots);
+                WIDTH + s
+            }
+        };
+        let prev = self.occupant[index];
+        if prev != v {
+            assert!(prev.0 == 0 || self.last[prev.0] < self.begin[v.0]);
+            self.occupant[index] = v;
+        }
+    }
+
+    fn branch(&mut self, alloc: &Allocation, exit: Exit, point: usize) {
+        match exit {
+            Exit::Go(_) => {}
+            Exit::Branch(v, _, _) => self.mention(alloc, v, point),
+            Exit::Return(x, y) => {
+                self.mention(alloc, x, point);
+                self.mention(alloc, y, point);
+            }
+        }
+    }
+}
+
+pub fn locations(f: &Function, alloc: &Allocation, ranges: &[Interval]) {
+    let mut state = Physical {
+        occupant: vec![Value(0); WIDTH + alloc.slots],
+        last: vec![0usize; f.size],
+        begin: vec![usize::MAX; f.size],
+    };
+    for r in ranges {
+        assert!(r.value.0 > 0 && r.start <= r.end);
+        assert!(state.begin[r.value.0] == usize::MAX);
+        state.begin[r.value.0] = r.start;
+        state.last[r.value.0] = r.end;
+    }
+    let mut point = 0;
+    for block in &f.blocks {
+        assert!(block.phis.is_empty());
+        for i in &block.code {
+            state.mention(alloc, i.dst, point);
+            state.mention(alloc, i.x, point);
+            state.mention(alloc, i.y, point);
+            point += 1;
+        }
+        state.branch(alloc, block.exit, point);
+        point += 1;
+    }
+}

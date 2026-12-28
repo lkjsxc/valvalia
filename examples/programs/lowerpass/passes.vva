@@ -1,0 +1,131 @@
+pub trait Pass<T> {
+    type Analysis;
+    fn run(&self, input: &T) -> Self::Analysis;
+}
+
+use crate::model::*;
+use crate::uses;
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Keep,
+    Delete,
+    Constant(i32),
+    Alias(Value),
+}
+
+pub struct Plan {
+    pub name: String,
+    pub actions: Vec<Action>,
+}
+
+pub fn plan(f: &Function, name: &str) -> Plan {
+    Plan { name: String::from(name), actions: vec![Action::Keep; f.size] }
+}
+
+impl Plan {
+    pub fn resolve(&self, value: Value) -> Value {
+        match self.actions[value.0] {
+            Action::Alias(other) => other,
+            _ => value,
+        }
+    }
+
+    fn retained(&self, dst: Value) -> bool {
+        match self.actions[dst.0] {
+            Action::Keep | Action::Constant(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn apply(&self, f: &mut Function) {
+        if self.actions.iter().all(|a| matches!(a, Action::Keep)) { return; }
+        // Every alias already names a retained definition. Rewrite all
+        // operands before compacting either instruction or phi indices.
+        if self.actions.iter().any(|a| matches!(a, Action::Alias(_))) {
+            let sites = uses::index(f);
+            for v in 0..f.size {
+                if let Action::Alias(to) = self.actions[v] {
+                    for site in sites.of(Value(v)) {
+                        uses::replace(f, site, to);
+                    }
+                }
+            }
+        }
+        for b in &mut f.blocks {
+            for i in &mut b.code {
+                if let Action::Constant(n) = self.actions[i.dst.0] {
+                    i.op = Op::Literal;
+                    i.imm = n;
+                    i.x = Value(0);
+                    i.y = Value(0);
+                }
+            }
+            b.code.retain(|i| self.retained(i.dst));
+            b.phis.retain(|p| self.retained(p.dst));
+        }
+    }
+}
+
+pub fn pipeline(dom: &crate::dominators::Dominance, stage: usize) -> Vec<Box<dyn Rewrite>> {
+    let mut pipeline: Vec<Box<dyn Rewrite>> = Vec::new();
+    pipeline.push(Box::new(crate::fold::Fold {}));
+    if stage >= 7 {
+        pipeline.push(Box::new(crate::common::Common { dominates: dom.sets.clone() }));
+        pipeline.push(Box::new(crate::dead::Dead {}));
+    }
+    pipeline
+}
+
+pub fn optimize(f: &mut Function, dom: &crate::dominators::Dominance, stage: usize, text: &mut String) {
+    let pipeline = pipeline(dom, stage);
+    for pass in &pipeline {
+        let edits = pass.analyze(f);
+        edits.apply(f);
+        crate::display::dump(f, &edits.name, text);
+    }
+}
+
+pub trait Rewrite {
+    fn analyze(&self, f: &Function) -> Plan;
+}
+
+impl<T: Pass<Function, Analysis = Plan>> Rewrite for T {
+    fn analyze(&self, f: &Function) -> Plan {
+        self.run(f)
+    }
+}
+
+// The thread boundary requires a closed call graph. Both routes reuse
+// the same analyses and apply their edits in the same order.
+pub trait Driver {
+    fn run_passes(&self, f: &mut Function, dom: &crate::dominators::Dominance,
+                  stage: usize, text: &mut String);
+}
+
+pub struct Sequential {}
+pub struct Worker {}
+
+impl Driver for Sequential {
+    fn run_passes(&self, f: &mut Function, dom: &crate::dominators::Dominance,
+                  stage: usize, text: &mut String) {
+        optimize(f, dom, stage, text);
+    }
+}
+
+fn transform<T: Pass<Function, Analysis = Plan>>(pass: T, f: &mut Function, text: &mut String) {
+    let edits = pass.run(f);
+    edits.apply(f);
+    crate::display::dump(f, &edits.name, text);
+}
+
+impl Driver for Worker {
+    fn run_passes(&self, f: &mut Function, dom: &crate::dominators::Dominance,
+                  stage: usize, text: &mut String) {
+        transform(crate::fold::Fold {}, f, text);
+        if stage >= 7 {
+            transform(crate::common::Common { dominates: dom.sets.clone() }, f, text);
+            transform(crate::dead::Dead {}, f, text);
+        }
+    }
+}

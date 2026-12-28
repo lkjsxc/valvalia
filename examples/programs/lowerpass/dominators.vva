@@ -1,0 +1,94 @@
+use crate::bits::{self, Bits};
+use crate::graph::{self, Graph};
+use crate::model::BlockId;
+use crate::passes::Pass;
+
+pub struct Dominance {
+    pub sets: Vec<Bits>,
+    pub parent: Vec<BlockId>,
+    pub children: Vec<Vec<BlockId>>,
+    pub frontier: Vec<Vec<BlockId>>,
+}
+
+pub struct Compute {}
+
+fn solve(g: &Graph) -> Vec<Bits> {
+    let n = g.order.len();
+    let mut sets = Vec::new();
+    let mut entry = bits::empty(n);
+    entry.insert(0);
+    sets.push(entry);
+    for i in 1..n { sets.push(bits::full(n)); }
+    loop {
+        let mut changed = false;
+        for b in &g.order {
+            if b.0 == 0 { continue; }
+            let parents = &g.pred[b.0];
+            let mut common = sets[parents[0].0].clone();
+            for i in 1..parents.len() {
+                common = &common & &sets[parents[i].0];
+            }
+            common.insert(b.0);
+            if !sets[b.0].same(&common) {
+                sets[b.0] = common;
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    sets
+}
+
+// Strict dominators form a chain. Its deepest member has the largest set.
+fn tree(sets: &[Bits]) -> Vec<BlockId> {
+    let mut depth = Vec::new();
+    for set in sets { depth.push(set.count()); }
+    let mut parent = Vec::new();
+    for b in 0..sets.len() {
+        let mut nearest = 0;
+        for d in 1..sets.len() {
+            if b != d && sets[b].has(d) && depth[d] > depth[nearest] {
+                nearest = d;
+            }
+        }
+        parent.push(BlockId(nearest));
+    }
+    parent
+}
+
+impl Pass<Graph> for Compute {
+    type Analysis = Dominance;
+    fn run(&self, g: &Graph) -> Dominance {
+        let sets = solve(g);
+        let parent = tree(&sets);
+        let mut children: Vec<Vec<BlockId>> = Vec::new();
+        let mut frontier: Vec<Vec<BlockId>> = Vec::new();
+        for i in 0..parent.len() {
+            children.push(Vec::new());
+            frontier.push(Vec::new());
+        }
+        for b in 1..parent.len() {
+            children[parent[b].0].push(BlockId(b));
+            if g.pred[b].len() < 2 { continue; }
+            // Walk each incoming path up to the first strict dominator.
+            for p in &g.pred[b] {
+                let mut at = *p;
+                while at != parent[b] {
+                    let list = &mut frontier[at.0];
+                    if list.last() == Some(&BlockId(b)) { break; }
+                    list.push(BlockId(b));
+                    at = parent[at.0];
+                }
+            }
+        }
+        Dominance { sets, parent, children, frontier }
+    }
+}
+
+pub fn show(dom: &Dominance, text: &mut String) {
+    for b in 0..dom.parent.len() {
+        text.push_str(&format!("dom {} {} df", b, dom.parent[b].0));
+        graph::list(text, &dom.frontier[b]);
+        text.push('\n');
+    }
+}

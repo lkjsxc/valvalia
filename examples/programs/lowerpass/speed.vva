@@ -1,0 +1,79 @@
+mod allocate;
+mod emit;
+mod machine;
+mod live;
+mod lower;
+mod common;
+mod dead;
+mod uses;
+mod fold;
+mod ssa;
+mod bits;
+mod passes;
+mod dominators;
+use passes::Pass;
+mod graph;
+mod execute;
+mod model;
+mod error;
+mod reader;
+mod display;
+
+// Measure transformations without the intermediate printers or interpreters.
+// The stopwatch includes parsing, register assignment and machine execution.
+fn read(input: &mut Stdin) -> String {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buffer).unwrap();
+        if n == 0 { break; }
+        assert!(bytes.len() + n <= 4194304);
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
+fn stamp(clock: &mut Clock, times: &mut Vec<usize>) {
+    times.push(clock.nanoseconds().unwrap());
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let source = read(&mut input);
+    let mut times = Vec::new();
+    stamp(&mut clock, &mut times);
+    let Ok(mut fs) = reader::parse(&source) else { panic!("benchmark input") };
+    assert!(fs.len() == 1);
+    let f = &mut fs[0];
+    stamp(&mut clock, &mut times);
+    let graph = graph::build(f);
+    stamp(&mut clock, &mut times);
+    let dom = dominators::Compute {}.run(&graph);
+    stamp(&mut clock, &mut times);
+    ssa::convert(f, &graph, &dom);
+    stamp(&mut clock, &mut times);
+    let pipeline = passes::pipeline(&dom, 10);
+    for pass in &pipeline {
+        let edits = pass.analyze(f);
+        edits.apply(f);
+        stamp(&mut clock, &mut times);
+    }
+    lower::leave(f, &graph);
+    stamp(&mut clock, &mut times);
+    let ranges = live::Analyze {}.run(f);
+    stamp(&mut clock, &mut times);
+    let alloc = allocate::scan(f.size, &ranges);
+    stamp(&mut clock, &mut times);
+    let code = emit::compile(f, &alloc);
+    stamp(&mut clock, &mut times);
+    let result = machine::run(&code, f.first, f.second);
+    stamp(&mut clock, &mut times);
+    let names = [
+        "read", "graph", "dom", "ssa", "fold", "common", "dead", "lower",
+        "live", "assign", "emit", "run",
+    ];
+    for i in 0..names.len() {
+        out.write(format!("{} {}\n", names[i], times[i + 1] - times[i]).as_bytes());
+    }
+    out.write(format!("total {}\n", times[names.len()] - times[0]).as_bytes());
+    out.write(format!("output {}\n", result.show()).as_bytes());
+}

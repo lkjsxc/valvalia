@@ -1,0 +1,46 @@
+use crate::model::*;
+
+pub fn instruction(i: Inst) -> String {
+    let name = i.op.name();
+    match i.op.arity() {
+        0 => format!("{} {} {}\n", name, i.dst.0, i.imm),
+        1 => format!("{} {} {}\n", name, i.dst.0, i.x.0),
+        _ => format!("{} {} {} {}\n", name, i.dst.0, i.x.0, i.y.0),
+    }
+}
+
+pub fn terminator(exit: Exit) -> String {
+    match exit {
+        Exit::Go(a) => format!("go {}\n", a.0),
+        Exit::Branch(x, a, b) => format!("br {} {} {}\n", x.0, a.0, b.0),
+        Exit::Return(x, y) => format!("ret {} {}\n", x.0, y.0),
+    }
+}
+
+pub fn write(f: &Function, text: &mut String) {
+    text.push_str(&format!("fn {} {}\n", f.first, f.second));
+    for (n, block) in f.blocks.iter().enumerate() {
+        text.push_str(&format!("block {}\n", n));
+        for phi in &block.phis {
+            text.push_str(&format!("phi {}", phi.dst.0));
+            for e in &phi.inputs {
+                text.push_str(&format!(" {} {}", e.pred.0, e.value.0));
+            }
+            text.push('\n');
+        }
+        for i in &block.code {
+            text.push_str(&instruction(*i));
+        }
+        text.push_str(&terminator(block.exit));
+    }
+    text.push_str("end\n");
+}
+
+pub fn dump(f: &Function, name: &str, text: &mut String) {
+    let mut count = 0;
+    for b in &f.blocks { count += b.phis.len() + b.code.len(); }
+    text.push_str(&format!("begin {} {} {}\n", name, count, f.size));
+    write(f, text);
+    let outcome = crate::execute::run(f);
+    text.push_str(&format!("result {} {}\n", name, outcome.show()));
+}

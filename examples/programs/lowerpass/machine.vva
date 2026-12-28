@@ -1,0 +1,117 @@
+//! Four i32 registers, one condition flag and a frame of i32 slots.
+//! Only load and store access the frame. Branches name basic blocks.
+use crate::model::{Op, BlockId};
+use crate::execute::{self, Outcome};
+use crate::allocate::WIDTH;
+
+#[derive(Clone, Copy)]
+pub enum Word {
+    Load(usize, usize),
+    Store(usize, usize),
+    Input(usize, i32),
+    Literal(usize, i32),
+    Move(usize, usize),
+    Binary(Op, usize, usize, usize),
+    Test(usize),
+    Jump(BlockId),
+    Choose(BlockId, BlockId),
+    Return(usize, usize),
+}
+
+pub struct Machine {
+    pub slots: usize,
+    pub blocks: Vec<Vec<Word>>,
+    pub original: usize,
+}
+
+struct State {
+    regs: [i32; WIDTH],
+    stack: Vec<i32>,
+    flag: bool,
+    first: i32,
+    second: i32,
+}
+
+enum Transfer {
+    Next(BlockId),
+    Stop(Outcome),
+}
+
+impl State {
+    fn step(&mut self, code: &[Word]) -> Transfer {
+        for word in code {
+            match *word {
+                Word::Load(r, s) => self.regs[r] = self.stack[s],
+                Word::Store(s, r) => self.stack[s] = self.regs[r],
+                Word::Literal(r, n) => self.regs[r] = n,
+                Word::Input(r, i) => {
+                    self.regs[r] = if i == 0 { self.first } else { self.second };
+                }
+                Word::Move(d, x) => self.regs[d] = self.regs[x],
+                Word::Binary(op, d, x, y) => {
+                    let result = execute::binary(op, self.regs[x], self.regs[y]);
+                    let Some(n) = result else {
+                        return Transfer::Stop(Outcome::ZeroDivisor);
+                    };
+                    self.regs[d] = n;
+                }
+                Word::Test(r) => self.flag = self.regs[r] != 0,
+                Word::Jump(to) => return Transfer::Next(to),
+                Word::Choose(a, b) => {
+                    return Transfer::Next(if self.flag { a } else { b });
+                }
+                Word::Return(x, y) => {
+                    return Transfer::Stop(Outcome::Pair(self.regs[x], self.regs[y]));
+                }
+            }
+        }
+        panic!("missing machine exit")
+    }
+}
+
+pub fn run(m: &Machine, first: i32, second: i32) -> Outcome {
+    let mut state = State {
+        regs: [0i32; WIDTH],
+        stack: vec![0i32; m.slots],
+        flag: false,
+        first,
+        second,
+    };
+    let mut pc = BlockId(0);
+    let mut fuel = 10000;
+    loop {
+        if pc.0 < m.original {
+            if fuel == 0 { return Outcome::Fuel; }
+            fuel -= 1;
+        }
+        match state.step(&m.blocks[pc.0]) {
+            Transfer::Next(target) => pc = target,
+            Transfer::Stop(result) => return result,
+        }
+    }
+}
+
+fn render(word: Word) -> String {
+    match word {
+        Word::Load(r, s) => format!("load r{} s{}\n", r, s),
+        Word::Store(s, r) => format!("store s{} r{}\n", s, r),
+        Word::Input(r, i) => format!("in r{} {}\n", r, i),
+        Word::Literal(r, n) => format!("lit r{} {}\n", r, n),
+        Word::Move(d, x) => format!("mov r{} r{}\n", d, x),
+        Word::Binary(op, d, x, y) => format!("{} r{} r{} r{}\n", op.name(), d, x, y),
+        Word::Test(x) => format!("test r{}\n", x),
+        Word::Jump(to) => format!("go {}\n", to.0),
+        Word::Choose(a, b) => format!("choose {} {}\n", a.0, b.0),
+        Word::Return(x, y) => format!("ret r{} r{}\n", x, y),
+    }
+}
+
+pub fn show(m: &Machine, text: &mut String) {
+    text.push_str(&format!("machine {} {}\n", m.slots, m.original));
+    for (i, block) in m.blocks.iter().enumerate() {
+        text.push_str(&format!("label {}\n", i));
+        for word in block {
+            text.push_str(&render(*word));
+        }
+    }
+}

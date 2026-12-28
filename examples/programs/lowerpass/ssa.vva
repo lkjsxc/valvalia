@@ -1,0 +1,87 @@
+//! Iterated dominance frontiers for each source variable, followed by
+//! renaming down the dominator tree. Name zero denotes initial zero.
+use crate::model::*;
+use crate::bits;
+use crate::dominators::Dominance;
+use crate::graph::Graph;
+
+fn place(f: &mut Function, dom: &Dominance) {
+    let n = f.blocks.len();
+    let mut defs: Vec<Vec<BlockId>> = Vec::new();
+    for v in 0..32 { defs.push(Vec::new()); }
+    for b in 0..n {
+        let mut seen = bits::empty(32);
+        for i in &f.blocks[b].code {
+            if seen.insert(i.dst.0) {
+                defs[i.dst.0].push(BlockId(b));
+            }
+        }
+    }
+    for v in 0..32 {
+        let mut placed = bits::empty(n);
+        let work = &mut defs[v];
+        while let Some(b) = work.pop() {
+            for join in &dom.frontier[b.0] {
+                if placed.insert(join.0) {
+                    let phi = Phi {
+                        variable: Value(v),
+                        dst: Value(0),
+                        inputs: Vec::new(),
+                    };
+                    f.blocks[join.0].phis.push(phi);
+                    work.push(*join);
+                }
+            }
+        }
+    }
+}
+
+fn rename_exit(exit: Exit, env: &[Value]) -> Exit {
+    match exit {
+        Exit::Go(to) => Exit::Go(to),
+        Exit::Branch(v, a, b) => Exit::Branch(env[v.0], a, b),
+        Exit::Return(a, b) => Exit::Return(env[a.0], env[b.0]),
+    }
+}
+
+fn rename(
+    f: &mut Function,
+    g: &Graph,
+    dom: &Dominance,
+    id: BlockId,
+    inherited: &[Value],
+) {
+    let mut env = inherited.to_vec();
+    let block = &mut f.blocks[id.0];
+    for phi in &mut block.phis {
+        phi.dst = Value(f.size);
+        env[phi.variable.0] = phi.dst;
+        f.size += 1;
+    }
+    for i in &mut block.code {
+        if i.op.arity() >= 1 { i.x = env[i.x.0]; }
+        if i.op.arity() == 2 { i.y = env[i.y.0]; }
+        let original = i.dst;
+        i.dst = Value(f.size);
+        env[original.0] = i.dst;
+        f.size += 1;
+    }
+    block.exit = rename_exit(block.exit, &env);
+    // Record edge values even for a successor not yet visited, or an
+    // ancestor whose body has already been renamed.
+    for to in g.successors(id) {
+        for phi in &mut f.blocks[to.0].phis {
+            phi.inputs.push(Incoming { pred: id, value: env[phi.variable.0] });
+        }
+    }
+    for child in &dom.children[id.0] {
+        rename(f, g, dom, *child, &env);
+    }
+}
+
+pub fn convert(f: &mut Function, g: &Graph, dom: &Dominance) {
+    if dom.frontier.iter().any(|df| !df.is_empty()) { place(f, dom); }
+    f.size = 1;
+    let initial = vec![Value(0); 32];
+    rename(f, g, dom, BlockId(0), &initial);
+}

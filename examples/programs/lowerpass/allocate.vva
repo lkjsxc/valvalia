@@ -1,0 +1,84 @@
+//! Whole-interval linear scan. Reassigning an active value to a spill
+//! slot changes its location for the whole function, before code emission.
+use crate::live::Interval;
+use crate::model::Value;
+
+pub const WIDTH: usize = 4;
+
+#[derive(Clone, Copy)]
+pub enum Place {
+    Zero,
+    Register(usize),
+    Spill(usize),
+}
+
+pub struct Allocation {
+    pub locations: Vec<Place>,
+    pub slots: usize,
+}
+
+impl Allocation {
+    pub fn get(&self, value: Value) -> Place {
+        self.locations[value.0]
+    }
+
+    fn spill(&mut self, v: Value) {
+        self.locations[v.0] = Place::Spill(self.slots);
+        self.slots += 1;
+    }
+}
+
+fn select(active: &[Option<Interval>], incoming: Interval) -> Option<usize> {
+    let mut last = incoming.end;
+    let mut evict = None;
+    for reg in 0..WIDTH {
+        let Some(old) = active[reg] else { return Some(reg) };
+        if old.end < incoming.start { return Some(reg); }
+        if old.end > last {
+            last = old.end;
+            evict = Some(reg);
+        }
+    }
+    evict
+}
+
+pub fn scan(size: usize, ranges: &[Interval]) -> Allocation {
+    let mut order = ranges.to_vec();
+    // SSA numbering often already follows instruction order.
+    for j in 1..order.len() {
+        if order[j].start < order[j - 1].start {
+            order.sort_by_key(|r| r.start);
+            break;
+        }
+    }
+    let mut active: Vec<Option<Interval>> = vec![None; WIDTH];
+    let mut alloc = Allocation {
+        locations: vec![Place::Zero; size],
+        slots: 0,
+    };
+    for incoming in order {
+        if let Some(reg) = select(&active, incoming) {
+            if let Some(old) = active[reg] {
+                if old.end >= incoming.start {
+                    alloc.spill(old.value);
+                }
+            }
+            active[reg] = Some(incoming);
+            alloc.locations[incoming.value.0] = Place::Register(reg);
+        } else {
+            alloc.spill(incoming.value);
+        }
+    }
+    alloc
+}
+
+pub fn show(alloc: &Allocation, text: &mut String) {
+    text.push_str(&format!("allocation {}\n", alloc.slots));
+    for (v, place) in alloc.locations.iter().enumerate() {
+        match place {
+            Place::Zero => {}
+            Place::Register(r) => text.push_str(&format!("assign {} r{}\n", v, r)),
+            Place::Spill(s) => text.push_str(&format!("assign {} s{}\n", v, s)),
+        }
+    }
+}

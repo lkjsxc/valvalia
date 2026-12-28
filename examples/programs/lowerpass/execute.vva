@@ -1,0 +1,78 @@
+//! Semantics shared by the source and lowered machines.
+//! Block fuel counts original blocks so edge splitting cannot change it.
+use crate::model::*;
+
+pub enum Outcome {
+    Pair(i32, i32),
+    ZeroDivisor,
+    Fuel,
+}
+
+impl Outcome {
+    pub fn show(&self) -> String {
+        match self {
+            Outcome::Pair(x, y) => format!("{} {}", x, y),
+            Outcome::ZeroDivisor => String::from("division-by-zero"),
+            Outcome::Fuel => String::from("fuel"),
+        }
+    }
+}
+
+pub fn binary(op: Op, x: i32, y: i32) -> Option<i32> {
+    match op {
+        Op::Add => Some(x.wrapping_add(y)),
+        Op::Sub => Some(x.wrapping_sub(y)),
+        Op::Mul => Some(x.wrapping_mul(y)),
+        Op::Div => {
+            if y == 0 { return None; }
+            if x == -2147483648 && y == -1 { return Some(x); }
+            Some(x / y)
+        }
+        Op::Less => Some(if x < y { 1 } else { 0 }),
+        Op::Equal => Some(if x == y { 1 } else { 0 }),
+        _ => None,
+    }
+}
+
+pub fn eval(f: &Function, i: Inst, values: &[i32]) -> Option<i32> {
+    match i.op {
+        Op::Input => Some(if i.imm == 0 { f.first } else { f.second }),
+        Op::Literal => Some(i.imm),
+        Op::Copy => Some(values[i.x.0]),
+        _ => binary(i.op, values[i.x.0], values[i.y.0]),
+    }
+}
+
+pub fn run(f: &Function) -> Outcome {
+    let mut values = vec![0i32; f.size];
+    let mut pc = BlockId(0);
+    let mut previous = BlockId(0);
+    let mut incoming: Vec<i32> = Vec::new();
+    let mut fuel = 10000;
+    loop {
+        if pc.0 < f.original {
+            if fuel == 0 { return Outcome::Fuel; }
+            fuel -= 1;
+        }
+        let block = &f.blocks[pc.0];
+        incoming.clear();
+        for phi in &block.phis {
+            for edge in &phi.inputs {
+                if edge.pred == previous { incoming.push(values[edge.value.0]); }
+            }
+        }
+        for j in 0..block.phis.len() {
+            values[block.phis[j].dst.0] = incoming[j];
+        }
+        previous = pc;
+        for i in &block.code {
+            let Some(n) = eval(f, *i, &values) else { return Outcome::ZeroDivisor };
+            values[i.dst.0] = n;
+        }
+        pc = match block.exit {
+            Exit::Go(a) => a,
+            Exit::Branch(x, a, b) => if values[x.0] != 0 { a } else { b },
+            Exit::Return(x, y) => return Outcome::Pair(values[x.0], values[y.0]),
+        };
+    }
+}

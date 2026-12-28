@@ -1,0 +1,90 @@
+mod parallel;
+mod validate;
+mod allocate;
+mod emit;
+mod machine;
+mod live;
+mod lower;
+mod common;
+mod dead;
+mod uses;
+mod fold;
+mod ssa;
+mod bits;
+mod passes;
+mod dominators;
+use passes::Pass;
+mod graph;
+mod execute;
+mod model;
+mod error;
+mod reader;
+mod display;
+
+fn process<D: passes::Driver>(driver: &D, f: &mut model::Function, stage: usize, text: &mut String) {
+    display::write(f, text);
+    if stage >= 2 { text.push_str(&format!("source {}\n", execute::run(f).show())); }
+    if stage < 3 { return; }
+    let cfg = graph::build(f);
+    graph::show(&cfg, text);
+    if stage < 4 { return; }
+    let dom = dominators::Compute {}.run(&cfg);
+    dominators::show(&dom, text);
+    if stage < 5 { return; }
+    ssa::convert(f, &cfg, &dom);
+    validate::ssa(f, &cfg, &dom);
+    display::dump(f, "ssa", text);
+    if stage >= 6 { driver.run_passes(f, &dom, stage, text); }
+    if stage >= 6 { validate::ssa(f, &cfg, &dom); }
+    if stage < 8 { return; }
+    lower::leave(f, &cfg);
+    display::dump(f, "lower", text);
+    if stage < 9 { return; }
+    let ranges = live::Analyze {}.run(f);
+    live::show(&ranges, text);
+    if stage < 10 { return; }
+    let alloc = allocate::scan(f.size, &ranges);
+    validate::locations(f, &alloc, &ranges);
+    allocate::show(&alloc, text);
+    let code = emit::compile(f, &alloc);
+    machine::show(&code, text);
+    let outcome = machine::run(&code, f.first, f.second);
+    text.push_str(&format!("output {}\n", outcome.show()));
+}
+
+fn batch(source: &str, stage: usize, reverse: bool) -> String {
+    let mut text = String::new();
+    match reader::parse(source) {
+        Err(e) => text.push_str(&format!("error {} {} {}\n", e.line, e.field, e.kind)),
+        Ok(mut functions) => {
+            if stage == 13 { return parallel::optimize(&mut functions, reverse); }
+            for f in &mut functions {
+                process(&passes::Sequential {}, f, stage, &mut text);
+            }
+        }
+    }
+    text
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut buffer) else { return };
+        if n == 0 { break; }
+        if bytes.len() + n > 4194304 {
+            out.write(b"error input limit\n");
+            return;
+        }
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+    let Ok(source) = String::from_utf8(bytes) else { return };
+    let Some((header, body)) = source.split_once('\n') else { return };
+    let reverse = header == "13 reverse";
+    let stage = if reverse { 13 } else { header.parse::<usize>().unwrap_or(0) };
+    for program in body.split('%') {
+        let text = batch(program, stage, reverse);
+        out.write(text.as_bytes());
+        out.write(b"%\n");
+    }
+}

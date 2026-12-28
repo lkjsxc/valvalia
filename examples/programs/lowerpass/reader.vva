@@ -1,0 +1,189 @@
+use crate::error::{BadInteger, Error, fail};
+use crate::model::*;
+
+struct Row<'a> {
+    line: usize,
+    words: Vec<&'a str>,
+}
+
+// Keep only the current row of borrowed fields. Retaining every row until
+// the end of the parse makes the interpreter revisit a growing view tree.
+struct Cursor<'a> {
+    lines: std::str::Lines<'a>,
+    line: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn next_row(&mut self) -> Option<Row<'a>> {
+        while let Some(line) = self.lines.next() {
+            self.line += 1;
+            let words: Vec<&str> = line.split_ascii_whitespace().collect();
+            if !words.is_empty() {
+                return Some(Row { line: self.line, words });
+            }
+        }
+        None
+    }
+}
+
+impl<'a> Row<'a> {
+    fn expect(&self, name: &str, width: usize) -> Result<(), Error> {
+        if self.words[0] != name {
+            return Err(fail(self.line, 1, name));
+        }
+        if self.words.len() != width {
+            return Err(fail(self.line, 1, "arity"));
+        }
+        Ok(())
+    }
+
+    fn number(&self, at: usize) -> Result<i32, BadInteger> {
+        match self.words[at].parse::<i32>() {
+            Ok(n) => Ok(n),
+            Err(_) => Err(BadInteger { line: self.line, field: at + 1 }),
+        }
+    }
+
+    fn value(&self, at: usize) -> Result<Value, Error> {
+        let n = self.number(at)?;
+        if n < 0 || n >= 32 {
+            return Err(fail(self.line, at + 1, "value"));
+        }
+        Ok(Value(n as usize))
+    }
+
+    fn target(&self, at: usize) -> Result<BlockId, Error> {
+        let n = self.number(at)?;
+        if n <= 0 || n >= 512 {
+            return Err(fail(self.line, at + 1, "target"));
+        }
+        Ok(BlockId(n as usize))
+    }
+
+    fn instruction(&self) -> Result<Inst, Error> {
+        let name = self.words[0];
+        let op = match name {
+            "in" => Op::Input,
+            "lit" => Op::Literal,
+            "mov" => Op::Copy,
+            "add" => Op::Add,
+            "sub" => Op::Sub,
+            "mul" => Op::Mul,
+            "div" => Op::Div,
+            "lt" => Op::Less,
+            "eq" => Op::Equal,
+            _ => return Err(fail(self.line, 1, "opcode")),
+        };
+        self.expect(name, if op.arity() == 2 { 4 } else { 3 })?;
+        let dst = self.value(1)?;
+        let mut x = Value(0);
+        let mut y = Value(0);
+        let mut imm = 0;
+        if op.arity() == 0 {
+            imm = self.number(2)?;
+            if op == Op::Input && imm != 0 && imm != 1 {
+                return Err(fail(self.line, 3, "input"));
+            }
+        } else {
+            x = self.value(2)?;
+            if op.arity() == 2 {
+                y = self.value(3)?;
+            }
+        }
+        Ok(Inst { op, dst, x, y, imm })
+    }
+}
+
+fn read_block(head: &Row<'_>, input: &mut Cursor<'_>, id: usize) -> Result<Block, Error> {
+    head.expect("block", 2)?;
+    if head.number(1)? != id as i32 || id >= 512 {
+        return Err(fail(head.line, 2, "label"));
+    }
+    let mut code = Vec::new();
+    // Reuse the decoded instruction on repeated identical source lines.
+    // Block exits never enter this cache.
+    let mut previous = "";
+    let mut decoded: Option<Inst> = None;
+    while let Some(line) = input.lines.next() {
+        input.line += 1;
+        if line == previous {
+            if let Some(i) = decoded {
+                code.push(i);
+                continue;
+            }
+        }
+        let words: Vec<&str> = line.split_ascii_whitespace().collect();
+        if words.is_empty() { continue; }
+        let row = Row { line: input.line, words };
+        let exit = match row.words[0] {
+            "go" => {
+                row.expect("go", 2)?;
+                Exit::Go(row.target(1)?)
+            }
+            "br" => {
+                row.expect("br", 4)?;
+                Exit::Branch(row.value(1)?, row.target(2)?, row.target(3)?)
+            }
+            "ret" => {
+                row.expect("ret", 3)?;
+                Exit::Return(row.value(1)?, row.value(2)?)
+            }
+            "block" | "end" => return Err(fail(row.line, 1, "exit")),
+            _ => {
+                let i = row.instruction()?;
+                decoded = Some(i);
+                previous = line;
+                code.push(i);
+                continue;
+            }
+        };
+        return Ok(Block { phis: Vec::new(), code, exit });
+    }
+    Err(fail(head.line, 1, "exit"))
+}
+
+fn check_edges(exit: Exit, count: usize, line: usize) -> Result<(), Error> {
+    match exit {
+        Exit::Go(a) => {
+            if a.0 >= count { return Err(fail(line, 2, "target")); }
+        }
+        Exit::Branch(_, a, b) => {
+            if a.0 >= count { return Err(fail(line, 3, "target")); }
+            if b.0 >= count { return Err(fail(line, 4, "target")); }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn parse(text: &str) -> Result<Vec<Function>, Error> {
+    let mut input = Cursor { lines: text.lines(), line: 0 };
+    let mut result = Vec::new();
+    while let Some(header) = input.next_row() {
+        header.expect("fn", 3)?;
+        let first = header.number(1)?;
+        let second = header.number(2)?;
+        let mut blocks = Vec::new();
+        let mut ends = Vec::new();
+        loop {
+            let Some(head) = input.next_row() else {
+                if blocks.is_empty() { return Err(fail(header.line, 1, "empty")); }
+                return Err(fail(header.line, 1, "end"));
+            };
+            if head.words[0] == "end" {
+                if blocks.is_empty() { return Err(fail(header.line, 1, "empty")); }
+                head.expect("end", 1)?;
+                break;
+            }
+            let block = read_block(&head, &mut input, blocks.len())?;
+            blocks.push(block);
+            ends.push(input.line);
+        }
+        for i in 0..blocks.len() {
+            check_edges(blocks[i].exit, blocks.len(), ends[i])?;
+        }
+        result.push(Function { first, second, original: blocks.len(), blocks, size: 32 });
+    }
+    if result.is_empty() { return Err(fail(1, 1, "fn")); }
+    Ok(result)
+}

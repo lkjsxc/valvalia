@@ -1,0 +1,69 @@
+//! Trace from observable roots. Dead cycles of phi nodes need no special case.
+use crate::model::*;
+use crate::bits;
+use crate::passes::{self, Action, Pass, Plan};
+
+pub struct Dead {}
+
+fn root(exit: Exit, pending: &mut Vec<Value>) {
+    match exit {
+        Exit::Go(_) => {}
+        Exit::Branch(v, _, _) => pending.push(v),
+        Exit::Return(x, y) => {
+            pending.push(x);
+            pending.push(y);
+        }
+    }
+}
+
+impl Pass<Function> for Dead {
+    type Analysis = Plan;
+    fn run(&self, f: &Function) -> Plan {
+        let mut edits = passes::plan(f, "dead");
+        if f.blocks.len() == 1 {
+            // Entry cannot be a branch target. There are no phi nodes
+            // or backedges, so a single reverse sweep reaches all roots.
+            let b = &f.blocks[0];
+            let mut live = vec![false; f.size];
+            if let Exit::Return(x, y) = b.exit {
+                live[x.0] = true;
+                live[y.0] = true;
+            }
+            for i in b.code.iter().rev() {
+                if live[i.dst.0] || i.op == Op::Div {
+                    live[i.x.0] = true;
+                    live[i.y.0] = true;
+                } else {
+                    edits.actions[i.dst.0] = Action::Delete;
+                }
+            }
+            return edits;
+        }
+        let mut deps: Vec<Vec<Value>> = Vec::new();
+        let mut pending = Vec::new();
+        for v in 0..f.size { deps.push(Vec::new()); }
+        for b in &f.blocks {
+            root(b.exit, &mut pending);
+            for phi in &b.phis {
+                for edge in &phi.inputs {
+                    deps[phi.dst.0].push(edge.value);
+                }
+            }
+            for i in &b.code {
+                if i.op == Op::Div { pending.push(i.dst); }
+                if i.op.arity() > 0 { deps[i.dst.0].push(i.x); }
+                if i.op.arity() > 1 { deps[i.dst.0].push(i.y); }
+            }
+        }
+        let mut live = bits::empty(f.size);
+        while let Some(v) = pending.pop() {
+            if live.insert(v.0) {
+                for dep in &deps[v.0] { pending.push(*dep); }
+            }
+        }
+        for v in 1..f.size {
+            if !live.has(v) { edits.actions[v] = Action::Delete; }
+        }
+        edits
+    }
+}

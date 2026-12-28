@@ -1,0 +1,13 @@
+struct Graph { targets: Vec<usize> }
+struct Analysis<'a> { entry: &'a usize }
+fn rewrite(mut g: Graph) -> Graph {
+    g.targets[0] = 2;
+    g
+}
+fn analyze(g: &Graph) -> Analysis<'_> { Analysis { entry: &g.targets[0] } }
+fn main() {
+    let g = Graph { targets: vec![1usize] };
+    let result = analyze(&g);
+    let changed = rewrite(g);
+    assert!(*result.entry == changed.targets[0]);
+}

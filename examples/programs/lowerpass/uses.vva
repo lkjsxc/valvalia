@@ -1,0 +1,82 @@
+//! A use identifies one operand slot, including the source of a phi edge.
+use crate::model::*;
+
+#[derive(Clone, Copy)]
+pub enum Slot {
+    Left(usize),
+    Right(usize),
+    Edge(usize, usize),
+    First,
+    Second,
+}
+
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub block: BlockId,
+    pub slot: Slot,
+}
+
+pub struct Uses {
+    sites: Vec<Vec<Site>>,
+}
+
+impl Uses {
+    pub fn of<'a>(&'a self, v: Value) -> impl Iterator<Item = Site> + 'a {
+        self.sites[v.0].iter().copied()
+    }
+
+    fn add(&mut self, v: Value, block: BlockId, slot: Slot) {
+        self.sites[v.0].push(Site { block, slot });
+    }
+
+    fn scan(&mut self, id: BlockId, b: &Block) {
+        for (j, phi) in b.phis.iter().enumerate() {
+            for (k, edge) in phi.inputs.iter().enumerate() {
+                self.add(edge.value, id, Slot::Edge(j, k));
+            }
+        }
+        for (j, i) in b.code.iter().enumerate() {
+            if i.op.arity() > 0 { self.add(i.x, id, Slot::Left(j)); }
+            if i.op.arity() > 1 { self.add(i.y, id, Slot::Right(j)); }
+        }
+        match b.exit {
+            Exit::Go(_) => {}
+            Exit::Return(a, b) => {
+                self.add(a, id, Slot::First);
+                self.add(b, id, Slot::Second);
+            }
+            Exit::Branch(a, _, _) => self.add(a, id, Slot::First),
+        }
+    }
+}
+
+pub fn index(f: &Function) -> Uses {
+    let mut sites = Vec::new();
+    for v in 0..f.size { sites.push(Vec::new()); }
+    let mut result = Uses { sites };
+    for (i, b) in f.blocks.iter().enumerate() {
+        result.scan(BlockId(i), b);
+    }
+    result
+}
+
+pub fn replace(f: &mut Function, site: Site, value: Value) {
+    let b = &mut f.blocks[site.block.0];
+    match site.slot {
+        Slot::Left(i) => b.code[i].x = value,
+        Slot::Right(i) => b.code[i].y = value,
+        Slot::Edge(i, j) => b.phis[i].inputs[j].value = value,
+        Slot::First => {
+            b.exit = match b.exit {
+                Exit::Branch(_, a, c) => Exit::Branch(value, a, c),
+                Exit::Return(_, y) => Exit::Return(value, y),
+                Exit::Go(a) => Exit::Go(a),
+            };
+        }
+        Slot::Second => {
+            if let Exit::Return(x, _) = b.exit {
+                b.exit = Exit::Return(x, value);
+            }
+        }
+    }
+}

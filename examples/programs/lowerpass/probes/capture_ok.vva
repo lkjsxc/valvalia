@@ -1,0 +1,6 @@
+fn main() {
+    let table = vec![11i32, 23];
+    let rule = |v: usize| table[v];
+    assert!(rule(1) == 23);
+    drop(table);
+}
