@@ -1,0 +1,15 @@
+// Long division by a grouped Machin coefficient, repeated 100000 times.
+pub fn main(mut out: Stdout, mut clock: Clock) {
+    let d = 625u128 * 3095 * 3097;
+    let mut c = 1u128;
+    let mut checksum = 0u128;
+    let start = clock.nanoseconds().unwrap();
+    for _ in 0..100000 {
+        let wide = c * 1_000_000_000_000_000_000 + 123456789;
+        let digit = wide / d;
+        c = wide % d;
+        checksum += digit;
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{elapsed} {checksum} {c}\n").as_bytes());
+}

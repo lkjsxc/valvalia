@@ -1,0 +1,30 @@
+mod limbs;
+mod product;
+mod division;
+mod text;
+mod series;
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let data = input.read_to_end().unwrap();
+    let words = std::str::from_utf8(&data).unwrap();
+    let mut it = words.split_whitespace();
+    let a = text::parse(it.next().unwrap()).ok().unwrap();
+    let b = text::parse(it.next().unwrap()).ok().unwrap();
+    let c = text::parse(it.next().unwrap()).ok().unwrap();
+
+    let start = clock.nanoseconds().unwrap();
+    let ab = product::multiply(&a, &b);
+    let mul = clock.nanoseconds().unwrap() - start;
+
+    let start = clock.nanoseconds().unwrap();
+    let (q, r) = division::div_rem(&a, &c);
+    let div = clock.nanoseconds().unwrap() - start;
+
+    let start = clock.nanoseconds().unwrap();
+    let digits = series::pi(2000);
+    let pi = clock.nanoseconds().unwrap() - start;
+
+    out.write(format!("{mul} {div} {pi}\n").as_bytes());
+    out.write(format!("{}\n{}\n{}\n{digits}\n",
+                      text::decimal(&ab), text::decimal(&q), text::decimal(&r)).as_bytes());
+}

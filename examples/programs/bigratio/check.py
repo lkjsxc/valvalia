@@ -174,12 +174,15 @@ def batch(engine, stage):
             if i >= len(actual) or line != actual[i]:
                 raise ValueError((i+1, tests[i][0][:90], line[:120], actual[i:i+1][0][:120] if i < len(actual) else None))
         raise ValueError("extra output")
+    if stage >= 11:
+        from speed import measure
+        measure(engine)
     print(f"{engine} through {stage} complete {len(tests)}/{len(tests)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), default=10)
+    parser.add_argument("--through", type=int, choices=range(1, 12), default=11)
     args = parser.parse_args()
     batch(args.engine, args.through)

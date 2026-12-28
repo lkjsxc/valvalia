@@ -5,8 +5,8 @@ From the repository root with a valvalia compiler in `VALVALIA_COMPILER`
 ```sh
 printf 'x = 13/7\ndouble(x)\ndecimal 30 x\n' |
   "$VALVALIA_COMPILER" run examples/programs/bigratio/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 11
 ```
 
 Input is a batch of UTF-8 lines on stdin. Each nonblank line produces one
@@ -100,3 +100,24 @@ The error margin alone does not certify a decimal boundary. For 2000
 places the checker compares every digit with stored references, regenerated
 in memory using Decimal.exp and Chudnovsky with 55 extra digits. Run
 `python3 -B examples/programs/bigratio/constants.py` to rewrite both files.
+
+## Matched timings
+
+From stage 11 the checker also runs `speed.vva` with a monotonic `clock`
+grant. To time just those cases run the following one at a time.
+
+```sh
+for engine in rust interpreter native; do
+  nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/speed.py "$engine"
+done
+```
+
+The Rust model imports the same five source modules via path attributes.
+Set `RUSTC` if rustc is outside PATH and ~/.cargo/bin. Each sample times one
+4000 by 4000 decimal digit multiplication, one 4000 by 2000 digit division
+and pi to 2000 places in that order. Numbers are seeded and parsed before
+timing. Pi includes its decimal formatting. Compare multiple runs on an idle
+host before drawing performance conclusions. Python checks all three outputs.
+`wide.vva` isolates the paired u128 division and remainder for a grouped
+series step with `--grant clock --grant out`. Replace `wide % d` with
+`wide - digit * d` to measure quotient reuse.
