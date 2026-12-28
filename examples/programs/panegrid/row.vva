@@ -1,3 +1,4 @@
+use crate::glyph;
 // Zero is blank. The low 21 bits hold a Unicode scalar.
 #[derive(Clone, Copy)]
 pub struct Row<const N: usize> {
@@ -13,6 +14,7 @@ pub struct Screen<const N: usize> {
     pub width: usize,
     pub x: usize,
     pub y: usize,
+    pub after_edge: bool,
 }
 
 pub fn screen<const N: usize>(width: usize, height: usize) -> Screen<N> {
@@ -20,10 +22,11 @@ pub fn screen<const N: usize>(width: usize, height: usize) -> Screen<N> {
     for _ in 0..height {
         rows.push(empty::<N>());
     }
-    Screen { rows, width, x: 0, y: 0 }
+    Screen { rows, width, x: 0, y: 0, after_edge: false }
 }
 
 pub fn position<const N: usize>(s: &mut Screen<N>, x: usize, y: usize) {
+    s.after_edge = false;
     s.x = x.min(s.width - 1);
     s.y = y.min(s.rows.len() - 1);
 }
@@ -31,13 +34,20 @@ pub fn position<const N: usize>(s: &mut Screen<N>, x: usize, y: usize) {
 pub fn erase<const N: usize>(s: &mut Screen<N>, count: usize) {
     let end = (s.x + count).min(s.width);
     for x in s.x..end {
-        s.rows[s.y].cells[x] = 0;
+        glyph::clear(&mut s.rows[s.y].cells, x);
     }
 }
 
-pub fn put<const N: usize>(s: &mut Screen<N>, scalar: usize, style: usize) {
-    s.rows[s.y].cells[s.x] = scalar as u64 | ((style as u64) << 48);
-    if s.x + 1 < s.width {
-        s.x += 1;
+pub fn put<const N: usize>(s: &mut Screen<N>, scalar: usize, style: usize, width: usize) {
+    if width == 0 {
+        let after = if s.after_edge { s.width } else { s.x };
+        glyph::combine(&mut s.rows[s.y].cells, after, scalar);
+        return;
     }
+    if s.x + width > s.width {
+        return;
+    }
+    glyph::replace(&mut s.rows[s.y].cells, s.x, scalar, style, width);
+    s.after_edge = s.x + width == s.width;
+    s.x = (s.x + width).min(s.width - 1);
 }
