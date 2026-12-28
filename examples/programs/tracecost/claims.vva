@@ -1,5 +1,6 @@
 // The owner alone issues claims. Readers return ordinary, owned notices.
 use crate::worker::Release;
+use std::collections::BTreeMap;
 
 pub linear struct Claim {
     key: Release,
@@ -10,8 +11,8 @@ impl Claim {
         Claim { key }
     }
 
-    fn matches(&self, receipt: &Release) -> bool {
-        self.key.batch == receipt.batch
+    fn id(&self) -> usize {
+        self.key.batch
     }
 
     fn complete(self, receipt: &Release) {
@@ -31,7 +32,7 @@ pub fn settle(claims: Vec<Claim>, receipt: &Release) -> Vec<Claim> {
     let mut remaining = Vec::new();
     let mut found = false;
     for claim in claims {
-        if claim.matches(receipt) {
+        if claim.id() == receipt.batch {
             assert!(!found);
             claim.complete(receipt);
             found = true;
@@ -40,6 +41,28 @@ pub fn settle(claims: Vec<Claim>, receipt: &Release) -> Vec<Claim> {
         }
     }
     assert!(found);
+    remaining
+}
+
+// A flush can complete every batch at once. Take the pending vector by
+// value only once, even when the two readers delivered interleaved IDs.
+pub fn settle_round(claims: Vec<Claim>, notices: &[Release]) -> Vec<Claim> {
+    if notices.is_empty() { return claims; }
+    if notices.len() == 1 { return settle(claims, &notices[0]); }
+    let mut received = BTreeMap::new();
+    for (i, notice) in notices.iter().enumerate() {
+        assert!(received.insert(notice.batch, i).is_none());
+    }
+    let mut remaining = Vec::new();
+    for claim in claims {
+        let id = claim.id();
+        if let Some(index) = received.remove(&id) {
+            claim.complete(&notices[index]);
+        } else {
+            remaining.push(claim);
+        }
+    }
+    assert!(received.is_empty());
     remaining
 }
 

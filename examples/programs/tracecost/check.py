@@ -76,6 +76,18 @@ def cases(stage):
                     FIX / f"{name}.trace").read_text().split("\n", 1)[1]
                 data = mode + "\n" + body
                 yield data, oracle.replay(data)
+    if stage >= 11:
+        from speed import workload
+        case = (FIX / "prefix.trace").read_text()
+        yield case, oracle.replay(case)
+        for policy in ("shared", "private"):
+            case = policy + "\n" + workload(2, 2, 10)
+            yield case, oracle.replay(case)
+        for word in ("0000000000000000000000004294967295", "4294967296x"):
+            case = f"read\nrun n\nthread 1 t\nsample\t1  1\t1 {word}"
+            expected = ("run n\nthread 1 t\nsample 0 1 1 4294967295\n"
+                        if word.startswith("0") else "error 3 5 number\n")
+            yield case, expected
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -140,7 +152,7 @@ def run(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

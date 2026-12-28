@@ -6,7 +6,7 @@ use crate::store::Store;
 use crate::trace::Problem;
 use crate::worker::{Reader, Release};
 
-struct Replay {
+pub struct Replay {
     store: Store,
     readers: Vec<Reader>,
     records: Vec<Record>,
@@ -66,11 +66,13 @@ impl Replay {
         }
     }
 
-    fn finish(mut self) -> String {
+    pub fn finish(mut self) -> String {
         self.store.close();
         self.observe();
         if self.measure { self.log.push_str(&self.store.costs.report()); }
-        self.records.sort_by_key(|r| r.seq);
+        if !self.records.iter().map(|r| r.seq).is_sorted() {
+            self.records.sort_by_key(|r| r.seq);
+        }
         self.log.push_str(&describe(&self.records));
         self.log.push_str(&summarize(&self.records));
         self.log
@@ -79,15 +81,18 @@ impl Replay {
 
 fn complete(mut pending: Vec<Claim>, replay: &mut Replay, limits: Limits) -> Vec<Claim> {
     let receipts = replay.round(limits);
+    pending = claims::settle_round(pending, &receipts);
     for key in receipts {
-        pending = claims::settle(pending, &key);
         replay.store.release(&key);
     }
     pending
 }
 
 pub fn run(body: &str, mode: &str) -> Result<String, Problem> {
-    let commands = decode(body)?;
+    Ok(execute(decode(body)?, mode)?.finish())
+}
+
+pub fn execute(commands: Vec<Command>, mode: &str) -> Result<Replay, Problem> {
     let mut replay = Replay::new(mode);
     let mut pending: Vec<Claim> = Vec::new();
     for command in commands {
@@ -127,5 +132,5 @@ pub fn run(body: &str, mode: &str) -> Result<String, Problem> {
     pending = complete(pending, &mut replay, flush);
     claims::finish(pending);
     replay.observe();
-    Ok(replay.finish())
+    Ok(replay)
 }

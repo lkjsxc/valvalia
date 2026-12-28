@@ -38,8 +38,30 @@ pub struct Record {
 }
 
 pub fn resolve(table: &Table, sample: &Sample) -> Record {
-    let mut names = Vec::with_capacity(sample.stack.len() / 4);
-    for frame in frames(table, &sample.stack) {
+    resolve_tail(table, sample, Vec::with_capacity(sample.stack.len() / 4))
+}
+
+// Reuse only the common prefix of adjacent samples from one batch.
+// A byte match across publications conveys no information about names.
+pub fn adjacent(table: &Table, sample: &Sample, previous: &Sample, last: &Record) -> Record {
+    let depth = sample.stack.len() / 4;
+    let mut names = Vec::with_capacity(depth);
+    if table.id == last.version && last.seq == previous.seq {
+        let bytes = sample.stack.len().min(previous.stack.len());
+        let mut i = 0;
+        while i < bytes && sample.stack[i] == previous.stack[i] {
+            i += 1;
+        }
+        for j in 0..i / 4 {
+            names.push(last.names[j].clone());
+        }
+    }
+    resolve_tail(table, sample, names)
+}
+
+fn resolve_tail(table: &Table, sample: &Sample, mut names: Vec<String>) -> Record {
+    let offset = 4 * names.len();
+    for frame in frames(table, &sample.stack[offset..]) {
         let name = match frame.name {
             Some(s) => s.to_string(),
             None => format!("@{}", frame.pc),

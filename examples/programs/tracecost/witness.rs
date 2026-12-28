@@ -129,7 +129,11 @@ fn main() {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
     for part in input.split("\n%%\n") {
-        print!("{}%%\n", request(part).unwrap_or_else(|e| e));
+        let start = std::time::Instant::now();
+        let reply = request(part).unwrap_or_else(|e| e);
+        let elapsed = start.elapsed();
+        if std::env::var_os("TRACE_TIMING").is_some() { eprintln!("{}", elapsed.as_nanos()); }
+        print!("{reply}%%\n");
     }
 }
 

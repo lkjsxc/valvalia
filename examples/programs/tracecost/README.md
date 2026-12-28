@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 10
-python3 -B "$T/check.py" native --through 10
+python3 -B "$T/check.py" interpreter --through 11
+python3 -B "$T/check.py" native --through 11
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -101,3 +101,26 @@ and copies at command boundaries. RELEASED counts logical versions including
 empty version zero and the last version at shutdown. These figures exclude
 drafts during edits, allocation overhead, spare capacity, slot metadata, trace
 data and resolved records. They do not estimate process memory.
+
+## Speed comparison
+
+The short check includes a two-publication sample of the speed workload.
+The full comparison uses 32 publications, 256 nonoverlapping ranges and
+two 64-sample batches per publication. The 4,096 stacks have depth eight.
+They share seven frames within each version and vary at the leaf. Each
+strategy checks the complete output against Python and a Rust witness
+using scoped threads and `Arc`. Time is a single observation per strategy.
+Use an idle host and repeat for stable comparisons.
+
+~~~sh
+python3 -B "$T/speed.py" native
+python3 -B "$T/speed.py" interpreter
+~~~
+
+`timed.vva` adds a monotonic `clock` grant. It measures parsing the schedule,
+executing it through the final drain, and closing the map and constructing
+the report. It excludes compilation and I/O. Rust times the request in
+memory including the report, with optimization enabled. This comparison
+includes the cost of creating scoped threads in Rust. The timed valvalia
+schedule executes serially. The interpreter may need a long run. The
+driver sets a one-hour timeout per strategy.

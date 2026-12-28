@@ -10,14 +10,14 @@ pub fn fault(line: usize, field: usize, reason: &str) -> Fault {
 }
 
 pub struct Fields<'a> {
-    words: Vec<&'a str>,
+    text: &'a str,
+    cursor: usize,
     pub line: usize,
     pub pos: usize,
 }
 
 pub fn scan<'a>(line: usize, text: &'a str) -> Fields<'a> {
-    let words: Vec<&str> = text.split_ascii_whitespace().collect();
-    Fields { words, line, pos: 0 }
+    Fields { text, line, cursor: 0, pos: 0 }
 }
 
 impl<'a> Fields<'a> {
@@ -25,8 +25,17 @@ impl<'a> Fields<'a> {
         fault(self.line, self.pos, reason)
     }
 
+    fn start(&self) -> usize {
+        let mut i = self.cursor;
+        let bytes = self.text.as_bytes();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        i
+    }
+
     pub fn more(&self) -> bool {
-        self.pos < self.words.len()
+        self.start() < self.text.len()
     }
 
     pub fn end(&self) -> Result<(), Fault> {
@@ -38,21 +47,42 @@ impl<'a> Fields<'a> {
 
     pub fn take(&mut self) -> Result<&'a str, Fault> {
         self.pos += 1;
-        if self.pos > self.words.len() {
-            return Err(self.fail("missing"));
+        let start = self.start();
+        let bytes = self.text.as_bytes();
+        if start == bytes.len() { return Err(self.fail("missing")); }
+        let mut end = start + 1;
+        while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
+            end += 1;
         }
-        Ok(self.words[self.pos - 1])
+        self.cursor = end;
+        // ASCII separators and the ends of the string are UTF-8 boundaries.
+        Ok(&self.text[start..end])
     }
 
+    // Numeric fields dominate a trace. Consume the digits directly instead
+    // of building a vector of words and parsing each borrowed string again.
     pub fn number(&mut self) -> Result<u32, Fault> {
-        let word = self.take()?;
-        if !word.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(self.fail("number"));
+        self.pos += 1;
+        let mut i = self.start();
+        let bytes = self.text.as_bytes();
+        if i == bytes.len() { return Err(self.fail("missing")); }
+        let mut value = 0u64;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b < b'0' || b > b'9' {
+                if b.is_ascii_whitespace() { break; }
+                return Err(self.fail("number"));
+            }
+            // Continue checking syntax on overflow. No multiplication
+            // starts above u32::MAX, even on an arbitrarily long word.
+            if value <= 4294967295 {
+                value = value * 10 + (b - b'0') as u64;
+            }
+            i += 1;
         }
-        match word.parse::<u32>() {
-            Ok(n) => Ok(n),
-            Err(_) => Err(self.fail("overflow")),
-        }
+        if value > 4294967295 { return Err(self.fail("overflow")); }
+        self.cursor = i;
+        Ok(value as u32)
     }
 
     pub fn name(&mut self) -> Result<String, Fault> {

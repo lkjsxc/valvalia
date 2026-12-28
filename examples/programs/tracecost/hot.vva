@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use crate::frames::Record;
-use crate::fold;
+
 
 #[derive(Default)]
 struct Function {
@@ -14,7 +14,18 @@ struct Edge {
     weight: u64,
 }
 
+// While consecutive samples share a prefix, defer its inclusive and
+// edge charges. Every open frame covers [start, samples) in input order.
+struct Open<'a> {
+    name: &'a str,
+    start: usize,
+    base_weight: u64,
+    first: bool,
+}
+
 struct Profile<'a> {
+    stack: Vec<Open<'a>>,
+    active: BTreeSet<&'a str>,
     functions: BTreeMap<&'a str, Function>,
     edges: BTreeMap<(&'a str, &'a str), Edge>,
     samples: usize,
@@ -24,6 +35,8 @@ struct Profile<'a> {
 impl<'a> Profile<'a> {
     fn new() -> Self {
         Self {
+            stack: Vec::new(),
+            active: BTreeSet::new(),
             functions: BTreeMap::new(),
             edges: BTreeMap::new(),
             samples: 0,
@@ -31,21 +44,43 @@ impl<'a> Profile<'a> {
         }
     }
 
-    fn charge(mut self, path: &[&'a str], weight: u64) -> Self {
-        let mut seen = BTreeSet::new();
-        for (i, &name) in path.iter().enumerate() {
-            if seen.insert(name) {
-                self.functions.entry(name).or_default().inclusive += weight;
+    fn close_to(mut self, depth: usize) -> Self {
+        while self.stack.len() > depth {
+            let open = self.stack.pop().unwrap();
+            let weight = self.weight - open.base_weight;
+            if open.first {
+                self.active.remove(open.name);
+                self.functions.entry(open.name).or_default().inclusive += weight;
             }
-            if i + 1 == path.len() {
-                self.functions.entry(name).or_default().own += weight;
-            }
-            if i > 0 {
-                let edge = self.edges.entry((path[i - 1], name)).or_default();
-                edge.calls += 1;
+            if let Some(caller) = self.stack.last() {
+                let edge = self.edges.entry((caller.name, open.name)).or_default();
+                edge.calls += self.samples - open.start;
                 edge.weight += weight;
             }
         }
+        self
+    }
+
+    fn charge(mut self, row: &'a Record) -> Self {
+        let mut keep = 0;
+        while keep < self.stack.len() && keep < row.names.len() {
+            if self.stack[keep].name != row.names[keep].as_str() { break; }
+            keep += 1;
+        }
+        self = self.close_to(keep);
+        for i in keep..row.names.len() {
+            let name = row.names[i].as_str();
+            let first = self.active.insert(name);
+            self.stack.push(Open {
+                name,
+                start: self.samples,
+                base_weight: self.weight,
+                first,
+            });
+        }
+        let weight = row.weight as u64;
+        let leaf = row.names.last().unwrap().as_str();
+        self.functions.entry(leaf).or_default().own += weight;
         self.samples += 1;
         self.weight += weight;
         self
@@ -66,10 +101,9 @@ impl<'a> Profile<'a> {
 }
 
 pub fn summarize(rows: &[Record]) -> String {
-    let paths = fold::paths(rows);
     let mut profile = Profile::new();
-    for (i, path) in paths.iter().enumerate() {
-        profile = profile.charge(path, rows[i].weight as u64);
+    for row in rows {
+        profile = profile.charge(row);
     }
-    profile.report()
+    profile.close_to(0).report()
 }
