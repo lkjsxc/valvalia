@@ -1,0 +1,71 @@
+use crate::leaf;
+use crate::summary;
+
+pub fn decode(raw: &str) -> String {
+    let mut result = String::new();
+    let mut escape = false;
+    for c in raw.chars() {
+        if escape {
+            match c {
+                'n' => result.push('\n'),
+                'r' => result.push('\r'),
+                '\\' => result.push('\\'),
+                _ => panic!("bad escape"),
+            }
+            escape = false;
+        } else if c == '\\' {
+            escape = true;
+        } else {
+            result.push(c);
+        }
+    }
+    assert!(!escape);
+    result
+}
+
+pub fn escaped(text: &str) -> String {
+    let mut result = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\\' => result.push_str("\\\\"),
+            _ => result.push(c),
+        }
+    }
+    result
+}
+
+pub fn show(text: &str, size: leaf::Size) -> String {
+    format!("ok {} {} {} |{}\n", size.bytes, size.scalars, size.lines, escaped(text))
+}
+
+pub fn run(log: &str) -> String {
+    let mut output = String::new();
+    for line in log.lines() {
+        let text = decode(line.strip_prefix("set ").unwrap());
+        let parts = leaf::pack(&text);
+        let mut size = leaf::empty();
+        let mut flat = String::new();
+        let mut i = 0usize;
+        while i < parts.len() {
+            let part = &parts[i];
+            assert!(part.len() <= leaf::CAP && !part.is_empty());
+            flat.push_str(part);
+            if i + 1 < parts.len() {
+                let other = &parts[i + 1];
+                assert!(other.len() <= leaf::CAP && !other.is_empty());
+                flat.push_str(other);
+                let both = summary::pair::<String, leaf::TextMeasure>(part, other);
+                size = leaf::append(size, both);
+                i += 2;
+            } else {
+                size = leaf::append(size, leaf::scan(part));
+                i += 1;
+            }
+        }
+        assert!(size == leaf::scan(&flat));
+        output.push_str(&show(&flat, size));
+    }
+    output
+}

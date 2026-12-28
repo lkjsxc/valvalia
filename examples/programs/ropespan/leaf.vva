@@ -1,0 +1,67 @@
+use crate::summary::Measure;
+
+pub const CAP: usize = 64;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Size {
+    pub bytes: usize,
+    pub scalars: usize,
+    pub lines: usize,
+    pub tail: usize,
+}
+
+pub fn empty() -> Size {
+    Size { bytes: 0, scalars: 0, lines: 0, tail: 0 }
+}
+
+pub fn scan(text: &str) -> Size {
+    let mut size = empty();
+    size.bytes = text.len();
+    for c in text.chars() {
+        size.scalars += 1;
+        if c == '\n' {
+            size.lines += 1;
+            size.tail = 0;
+        } else {
+            size.tail += 1;
+        }
+    }
+    size
+}
+
+pub fn append(a: Size, b: Size) -> Size {
+    Size {
+        bytes: a.bytes + b.bytes,
+        scalars: a.scalars + b.scalars,
+        lines: a.lines + b.lines,
+        tail: if b.lines == 0 { a.tail + b.tail } else { b.tail },
+    }
+}
+
+pub struct TextMeasure {}
+
+impl Measure<String> for TextMeasure {
+    type Value = Size;
+
+    fn of(item: &String) -> Size {
+        scan(item.as_str())
+    }
+
+    fn combine(left: Size, right: Size) -> Size {
+        append(left, right)
+    }
+}
+
+pub fn pack(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    while start < text.len() {
+        let mut end = start + (text.len() - start).min(CAP);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        parts.push(text[start..end].to_string());
+        start = end;
+    }
+    parts
+}

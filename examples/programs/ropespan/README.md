@@ -1,0 +1,14 @@
+# Rope Span
+
+Run from the repository root with a prebuilt valvalia in `VALVALIA_COMPILER`.
+
+```sh
+printf '%s\n' 'set leaf🌱\n' | "$VALVALIA_COMPILER" run examples/programs/ropespan/main.vva --engine native --grant input --grant out
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 1
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 1
+```
+
+The driver needs Python 3 and rustc. One UTF-8 command per LF-terminated line.
+`set TEXT` packs greedy leaves of at most 64 bytes. Escape LF, CR and backslash
+as `\n`, `\r` and `\\`. Each reply gives `ok BYTES SCALARS LFS |TEXT` after
+checking the summary. The log and output must fit in memory.

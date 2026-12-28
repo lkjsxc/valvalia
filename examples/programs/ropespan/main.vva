@@ -1,0 +1,9 @@
+mod summary;
+mod leaf;
+mod replay;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let log = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    let response = replay::run(&log);
+    out.write(response.as_bytes());
+}
