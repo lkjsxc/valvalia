@@ -14,6 +14,7 @@ fn number(b: &[u8]) -> Result<i64, &'static str> {
 
 enum Value {
     Text(Bytes),
+    Sorted(HashMap<Bytes, i64>),
     Hash(Args, HashMap<Bytes, Bytes>),
     List(std::collections::VecDeque<Bytes>),
 }
@@ -47,6 +48,10 @@ impl Database {
     fn apply(&mut self, _id: usize, a: &Args, out: &mut Bytes) -> Answer {
         let op = a[0].as_slice();
         let arity = match op {
+            b"ZADD" if a.len() >= 4 && a.len() % 2 == 0 => a.len(),
+            b"ZADD" => return Err(ARITY),
+            b"ZRANGE" | b"ZRANGEBYSCORE" => 4,
+            b"ZRANK" | b"ZSCORE" => 3,
             b"HSET" | b"HINCRBY" => 4,
             b"HGET" | b"HDEL" => 3,
             b"HGETALL" => 2,
@@ -229,6 +234,53 @@ impl Database {
                 self.expiry.remove(k);
             } else {
                 self.values.insert(k.clone(), Value::Hash(names, fields));
+            }
+            return Ok(());
+        }
+        if op[0] == b'Z' {
+            let mut scores = match self.values.get(k) {
+                Some(Value::Sorted(map)) => map.clone(),
+                None => HashMap::new(),
+                _ => return Err(WRONG),
+            };
+            if op == b"ZADD" {
+                let old = scores.len();
+                for pair in a[2..].chunks_exact(2) {
+                    scores.insert(pair[1].clone(), number(&pair[0])?);
+                }
+                write!(out, ":{}\r\n", scores.len() - old).unwrap();
+                self.values.insert(k.clone(), Value::Sorted(scores));
+                return Ok(());
+            }
+            let mut items: Vec<_> = scores.iter().map(|(k, v)| (*v, k)).collect();
+            items.sort();
+            if matches!(op, b"ZRANK" | b"ZSCORE") {
+                if let Some(score) = scores.get(&a[2]) {
+                    let result = if op == b"ZSCORE" {
+                        *score
+                    } else {
+                        items.iter().position(|(_, k)| *k == &a[2]).unwrap() as i64
+                    };
+                    write!(out, ":{result}\r\n").unwrap();
+                } else {
+                    out.extend(b"$-1\r\n")
+                }
+            } else {
+                let by_rank = op == b"ZRANGE";
+                let bounds = if by_rank {
+                    indices(a, items.len())?
+                } else {
+                    number(&a[2])?..=number(&a[3])?
+                };
+                let selected = items
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, (score, k))| {
+                        let x = if by_rank { i as i64 } else { score };
+                        bounds.contains(&x).then(|| k.clone())
+                    })
+                    .collect();
+                array(out, &selected);
             }
             return Ok(());
         }

@@ -1,3 +1,5 @@
+mod ordered;
+mod sorted;
 mod hashes;
 mod lists;
 mod ranks;

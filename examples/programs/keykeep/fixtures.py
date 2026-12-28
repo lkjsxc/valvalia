@@ -75,3 +75,25 @@ def cases(through):
             ('HGET', 'h', 'z'), ('HGETALL', 'h'), ('HGET', 'h', 'absent'),
             ('HDEL', 'h', 'a'), ('HDEL', 'h', 'z'), ('GET', 'h'),
             ('HINCRBY', 'h', 'z', 'bad'), ('GET', 'h'), ('HGETALL', 'n'))
+    if through >= 6:
+        yield 'ties', ties()
+        rows = []
+        for first in range(0, 5000, 250):
+            pairs = []
+            for i in range(first, first+250):
+                pairs.extend([i//5 - 500, f'm{i:04}'])
+            rows.append(('ZADD', 'z', *pairs))
+        yield 'scores', commands(
+            *rows, ('ZRANK', 'z', 'm0100'), ('ZRANK', 'z', 'm4999'),
+            ('ZADD', 'z', -501, 'm4999', 499, 'm0001'),
+            ('ZRANGE', 'z', 0, -1), ('ZRANGE', 'z', -5, -1),
+            ('ZRANK', 'z', 'm0001'), ('ZRANK', 'z', 'missing'),
+            ('ZRANGEBYSCORE', 'z', -2, 4), ('ZRANGEBYSCORE', 'z', 4, -1),
+            ('ZSCORE', 'z', 'm4999'), ('ZSCORE', 'z', 'missing'),
+            ('ZADD', 'z', 7, 'm0000', 'bad', 'x'), ('ZSCORE', 'z', 'm0000'),
+            ('ZADD', 'binary', 2, b'\xff', 2, b'a\x00', 2, b'a', 2, b''),
+            ('ZRANGEBYSCORE', 'binary', 2, 2))
+
+
+def ties():
+    return commands(('ZADD', 't', 1, 'b'), ('ZADD', 't', 1, 'a'), ('ZRANGE', 't', 0, -1))

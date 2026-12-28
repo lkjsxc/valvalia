@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 6
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -57,3 +57,10 @@ HSET key field value returns 1 for a new field, 0 for replacement.
 HGET and HDEL take a key and field. HINCRBY key field amount uses checked
 counter arithmetic. HGETALL key lists alternating names and values in
 insertion order. Deleting and recreating a field puts it last.
+
+ZADD key score member [score member ...] validates all pairs before updating
+and counts new members. ZRANK and ZSCORE take a key and member. ZRANGE uses
+inclusive ranks and ZRANGEBYSCORE takes inclusive signed integer bounds.
+The index orders handles by score then unsigned member bytes. Moving a
+handle costs linear time. Add `--mutation` to either check to verify the
+insertion-order counterexample in a temporary source copy.
