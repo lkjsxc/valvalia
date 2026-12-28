@@ -1,4 +1,6 @@
 use crate::link::{Link, Port};
+use crate::send::Sender;
+use crate::receive::Receiver;
 use crate::ring::Parts;
 use crate::seq::Seq;
 use crate::state::State;
@@ -7,6 +9,8 @@ use crate::wire::{self, Fields, Fault, SYN, SYN_ACK};
 pub struct Peer {
     local: Seq,
     remote: Seq,
+    pub sender: Sender,
+    pub receiver: Receiver,
     pub state: State,
     pub active: bool,
 }
@@ -16,6 +20,8 @@ impl Peer {
         Peer {
             local: Seq(local),
             remote: Seq(remote),
+            sender: Sender::new(Seq(local) + 1, 65535, 4),
+            receiver: Receiver::new(Seq(remote) + 1),
             state: State::Listen,
             active: false,
         }
@@ -25,8 +31,8 @@ impl Peer {
         if kind == 0 { return Ok(()); }
         let fields = Fields {
             kind,
-            seq: if kind == SYN || kind == SYN_ACK { self.local.0 } else { (self.local + 1).0 },
-            ack: if kind == SYN { 0 } else { (self.remote + 1).0 },
+            seq: if kind == SYN || kind == SYN_ACK { self.local.0 } else { self.sender.next().0 },
+            ack: if kind == SYN { 0 } else { self.receiver.next.0 },
             window: 16,
         };
         port.transmit(fields, Parts { first: b"", second: b"" })
@@ -52,10 +58,21 @@ impl Peer {
             let before = old.name();
             let action = old.accept(port.now, h, self.local, self.remote);
             self.update(port, before, action)?;
+            if self.state.name() == "open" && h.kind != SYN && h.kind != SYN_ACK {
+                self.sender.acknowledge(Seq(h.ack));
+                if h.kind == wire::DATA {
+                    self.receiver.insert(Seq(h.seq), packet.payload, port.now, port.side, port.log);
+                    self.control(port, wire::ACK)?;
+                }
+            }
         }
         let old = std::mem::replace(&mut self.state, State::Listen);
         let before = old.name();
         let action = old.alarm(port.now, self.active);
-        self.update(port, before, action)
+        self.update(port, before, action)?;
+        if self.state.name() == "open" {
+            self.sender.flush(port, self.receiver.next, 16)?;
+        }
+        Ok(())
     }
 }

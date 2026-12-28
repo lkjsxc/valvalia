@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import delivery
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -31,7 +32,7 @@ def inspect(output):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     compiler = os.environ["VALVALIA_COMPILER"]
     inputs = sorted(FIX.glob("*.sw"))
@@ -49,6 +50,7 @@ def main():
                 "--grant", "input", "--grant", "out"])]:
             actual = subprocess.check_output(cmd, text=True, input=script, timeout=45)
             inspect(actual)
+            delivery.verify(script, actual)
             compare(name, expected, actual)
             print(f"{name} through {args.through} PASS {len(actual.splitlines())} lines")
 

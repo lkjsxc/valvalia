@@ -1,0 +1,30 @@
+use crate::seq::Seq;
+
+pub struct Receiver {
+    pub next: Seq,
+    pub bytes: Vec<u8>,
+}
+
+impl Receiver {
+    pub fn new(first: Seq) -> Receiver {
+        Receiver { next: first, bytes: Vec::new() }
+    }
+
+    pub fn insert(&mut self, start: Seq, data: &[u8], now: usize, side: &str, log: &mut String) {
+        if start == self.next {
+            log.push_str(&format!("deliver {} {} {} {}\n", now, side, start.0, hex(data)));
+            self.bytes.extend_from_slice(data);
+            self.next = self.next + data.len();
+        }
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    let digits = b"0123456789abcdef";
+    let mut result = String::new();
+    for b in bytes {
+        result.push(digits[(*b >> 4) as usize] as char);
+        result.push(digits[(*b & 15) as usize] as char);
+    }
+    result
+}

@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 4
-python3 -B examples/programs/segmentwalk/check.py native --through 4
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 5
+python3 -B examples/programs/segmentwalk/check.py native --through 5
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -39,3 +39,10 @@ kind (1 data, 2 SYN, 3 SYN-ACK, 4 ACK, 5 probe, 6 FIN), sequence, ACK,
 window, payload size, delay (zero for loss) and extra copy delay (zero
 for none). An rx reports the same packet fields without ordinal or delays.
 State lines give the new phase. Use fixtures/04.sw for three opens.
+
+`send A word` enqueues the UTF-8 bytes of one non-whitespace token.
+The transmit ring holds 65535 bytes per direction. The default maximum
+segment size is four bytes. Pending data waits for open. A deliver line
+gives the first sequence and bytes in hex. Nonempty runs also print both
+received streams in hex after end. Acknowledgments name the next byte,
+including SYN's one sequence number. Fixture 05 wraps in both data and ACK.

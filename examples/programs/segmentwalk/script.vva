@@ -76,6 +76,11 @@ impl WorldPair {
         let cmd = words[0];
         if cmd == "end" && words.len() == 1 {
             log.push_str(&format!("end {} {} {}\n", self.now, self.a.peer.state.name(), self.b.peer.state.name()));
+            if !self.a.peer.receiver.bytes.is_empty() || !self.b.peer.receiver.bytes.is_empty() {
+                log.push_str(&format!("bytes A={} B={}\n",
+                    crate::receive::hex(&self.a.peer.receiver.bytes),
+                    crate::receive::hex(&self.b.peer.receiver.bytes)));
+            }
             *self = WorldPair::new();
             return Ok(());
         }
@@ -89,6 +94,9 @@ impl WorldPair {
             _ => return Err(Error::Syntax),
         };
         match cmd {
+            "send" if words.len() == 3 => {
+                if !side.peer.sender.enqueue(words[2].as_bytes()) { return Err(Error::Limit); }
+            }
             "open" if words.len() == 2 => side.peer.active = true,
             "drop" if words.len() == 3 => {
                 side.link.rules.push(Rule {

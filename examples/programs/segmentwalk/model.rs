@@ -78,6 +78,11 @@ struct Sim {
 
 #[derive(Default)]
 struct Node {
+    queued: Vec<u8>,
+    received: Vec<u8>,
+    base: usize,
+    cursor: usize,
+    inflight: Vec<(usize,usize,usize)>,
     active: bool,
     phase: usize,
     retry: usize,
@@ -109,11 +114,15 @@ impl Sim {
             ["tick", n] => for _ in 0..n.parse().unwrap() { self.step(); },
             ["end"] => {
                 println!("end {} {} {}",self.time,self.pair[0].name(),self.pair[1].name());
+                if self.pair.iter().any(|n| !n.received.is_empty()) {
+                    println!("bytes A={} B={}",hex(&self.pair[0].received),hex(&self.pair[1].received));
+                }
                 *self=Sim::default();
             }
             [cmd,side,rest @ ..] => {
                 let node=&mut self.pair[usize::from(*side=="B")];
                 match *cmd {
+                    "send"=>node.queued.extend(rest[0].as_bytes()),
                     "open"=>node.active=true,
                     "drop"=>{node.rules.insert(rest[0].parse().unwrap(),(0,0));}
                     _=>panic!("{line}"),
@@ -145,10 +154,33 @@ impl Sim {
                 } else if node.phase==2 && p.ack==1 {
                     node.set(now,i,3);
                 }
+                if node.phase==3 && p.kind!=SYN && p.kind!=SYN_ACK {
+                    let ack=p.ack-1;
+                    if ack>node.base && ack<=node.cursor {
+                        node.inflight.retain(|&(_,end,_)| end>ack);
+                        node.base=ack;
+                    }
+                    if p.kind==1 {
+                        if p.seq==node.received.len()+1 {
+                            println!("deliver {now} {side} {} {}",ISN[1-i].wrapping_add(p.seq as u32),hex(&p.data));
+                            node.received.extend(&p.data);
+                        }
+                        node.send(now,i,ACK,&mut output);
+                    }
+                }
             }
             if node.active && node.phase==0 { node.set(now,i,1); }
             if (1..=2).contains(&node.phase) && now>=node.retry {
                 node.send(now,i,if node.phase==1 { SYN } else { SYN_ACK },&mut output);
+            }
+            if node.phase==3 {
+                while node.cursor<node.queued.len().min(node.base+16) {
+                    let start=node.cursor;
+                    let end=(start+4).min(node.queued.len()).min(node.base+16);
+                    node.inflight.push((start,end,now));
+                    node.data(now,i,start,end,&mut output);
+                    node.cursor=end;
+                }
             }
             for (at,p) in output {
                 self.events.entry(at).or_default().push((1-i,p));
@@ -172,7 +204,11 @@ impl Node {
     }
     fn send(&mut self,now:usize,i:usize,kind:u8,output:&mut Output){
         if kind==SYN || kind==SYN_ACK { self.retry=now+4; }
-        let p=Packet { kind, seq:usize::from(kind==ACK),ack:1,win:16,data:Vec::new() };
+        let p=Packet { kind, seq:if kind==ACK { self.cursor+1 } else { 0 },ack:self.received.len()+1,win:16,data:Vec::new() };
+        self.post(now,i,p,output);
+    }
+    fn data(&mut self,now:usize,i:usize,start:usize,end:usize,output:&mut Output){
+        let p=Packet {kind:1,seq:start+1,ack:self.received.len()+1,win:16,data:self.queued[start..end].to_vec()};
         self.post(now,i,p,output);
     }
     fn post(&mut self,now:usize,i:usize,p:Packet,output:&mut Output){
@@ -183,3 +219,5 @@ impl Node {
         if delay>0 { output.push((now+delay,p)); }
     }
 }
+
+fn hex(bytes:&[u8])->String { bytes.iter().map(|b|format!("{b:02x}")).collect() }
