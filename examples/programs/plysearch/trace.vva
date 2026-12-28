@@ -2,7 +2,7 @@
 // still unwind the moves already made before reporting the failure.
 use crate::board::*;
 use crate::fen;
-use crate::generate;
+use crate::legal;
 use crate::play::{make, undo};
 
 fn walk(b: &mut Board, rest: &[Move], text: &mut String) -> bool {
@@ -10,7 +10,7 @@ fn walk(b: &mut Board, rest: &[Move], text: &mut String) -> bool {
         return true;
     }
     let m = rest[0];
-    let found = generate::candidates(b).iter().any(|c| {
+    let found = legal::moves(b).iter().any(|c| {
         c.from == m.from && c.to == m.to && c.promotion == m.promotion
     });
     if !found {

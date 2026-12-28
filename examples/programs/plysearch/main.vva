@@ -1,3 +1,4 @@
+mod legal;
 mod play;
 mod trace;
 mod generate;
@@ -40,6 +41,7 @@ fn command(board: &mut Board, line: &str) -> Result<String, Error> {
         }
         "attacks" if arg == "w" => Ok(geometry::attacks(board, WHITE)),
         "attacks" if arg == "b" => Ok(geometry::attacks(board, BLACK)),
+        "legal" if arg.is_empty() => Ok(generate::list(legal::moves(board))),
         "candidates" if arg.is_empty() => Ok(generate::list(generate::candidates(board))),
         _ => Err(Error { at: 0, reason: "command" }),
     }

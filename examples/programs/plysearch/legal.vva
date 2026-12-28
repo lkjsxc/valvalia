@@ -1,0 +1,69 @@
+use crate::board::*;
+use crate::geometry::attacked;
+use crate::generate::{candidates, order};
+use crate::play::{make, undo};
+
+pub fn in_check(b: &Board, side: i32) -> bool {
+    let king = if side == WHITE { b.white } else { b.black };
+    attacked(b, king, -side)
+}
+
+// The end square is tested on the resulting board along with every
+// other move. For the transit square the rook has not moved yet.
+fn castles(b: &mut Board, out: &mut Vec<Move>) {
+    let side = b.side;
+    let from = if side == WHITE { 25 } else { 95 };
+    let rights = if side == WHITE { b.rights } else { b.rights >> 2 };
+    if rights & 3 == 0 || b.cells[from] != KING * side || in_check(b, side) {
+        return;
+    }
+    for short in [true, false] {
+        let flag = if short { 1 } else { 2 };
+        let rook = if short { from + 3 } else { from - 4 };
+        let cross = if short { from + 1 } else { from - 1 };
+        let to = if short { from + 2 } else { from - 2 };
+        if rights & flag == 0 || b.cells[rook] != ROOK * side
+            || b.cells[cross] != 0 || b.cells[to] != 0
+            || (!short && b.cells[from - 3] != 0) {
+            continue;
+        }
+        let step = Move { from, to: cross, promotion: 0 };
+        if safe(b, step) {
+            out.push(Move { from, to, promotion: 0 });
+        }
+    }
+}
+
+pub fn safe(b: &mut Board, m: Move) -> bool {
+    let side = b.side;
+    let token = make(b, m);
+    let legal = !in_check(b, side);
+    undo(b, token);
+    legal
+}
+
+pub fn options(b: &mut Board) -> Vec<Move> {
+    let mut moves = candidates(b);
+    castles(b, &mut moves);
+    moves
+}
+
+pub fn moves(b: &mut Board) -> Vec<Move> {
+    let mut result = Vec::new();
+    for m in options(b) {
+        if safe(b, m) {
+            result.push(m);
+        }
+    }
+    order(&mut result);
+    result
+}
+
+pub fn has_move(b: &mut Board) -> bool {
+    for m in options(b) {
+        if safe(b, m) {
+            return true;
+        }
+    }
+    false
+}

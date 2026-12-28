@@ -5,11 +5,21 @@ fn push(moves: &mut Vec<Move>, from: usize, to: usize) {
     moves.push(Move { from, to, promotion: 0 });
 }
 
+fn advance(moves: &mut Vec<Move>, from: usize, to: usize) {
+    if rank(to) == 0 || rank(to) == 7 {
+        for promotion in [BISHOP, KNIGHT, QUEEN, ROOK] {
+            moves.push(Move { from, to, promotion });
+        }
+    } else {
+        push(moves, from, to);
+    }
+}
+
 fn pawn(b: &Board, from: usize, moves: &mut Vec<Move>) {
     let step = b.side * 10;
     let one = shift(from, step);
     if b.cells[one] == 0 {
-        push(moves, from, one);
+        advance(moves, from, one);
         let home = if b.side == WHITE { 1 } else { 6 };
         if rank(from) == home && b.cells[shift(one, step)] == 0 {
             push(moves, from, shift(one, step));
@@ -17,8 +27,10 @@ fn pawn(b: &Board, from: usize, moves: &mut Vec<Move>) {
     }
     for to in [one - 1, one + 1] {
         let p = b.cells[to];
-        if p != WALL && p * b.side < 0 && p != -b.side * KING {
-            push(moves, from, to);
+        let capture = p != WALL && p * b.side < 0 && p != -b.side * KING;
+        let passing = to == b.target && p == 0 && b.cells[shift(to, -step)] == -b.side * PAWN;
+        if capture || passing {
+            advance(moves, from, to);
         }
     }
 }

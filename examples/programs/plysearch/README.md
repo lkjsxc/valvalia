@@ -31,3 +31,6 @@ entry point and compares both tools against the written transcript.
   An invalid suffix prints `invalid` after unwinding. The linear record
   must be consumed on every normal path. Rust uses the same struct
   without the linear modifier.
+* `legal` includes both castles and rejects self-check, including exposed
+  rays after en passant. Candidates include promotions and en passant, and
+  leave castling to the legality pass. Trace accepts legal moves only.

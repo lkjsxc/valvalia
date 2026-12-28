@@ -72,6 +72,17 @@ def fixtures(stage):
                 expected += "< " + b.fen() + "\n"
         data += "trace e8e7 h8h7\n"
         expected += f"{fen}\n> {states[1].fen()}\n< {fen}\ninvalid\n"
+    if stage >= 4:
+        for file in ("geometry", "special"):
+            for fen in (root / file).read_text().splitlines():
+                b = Position.parse(fen)
+                moves = b.legal()
+                data += f"position {fen}\nlegal\n"
+                expected += fen + "\n" + " ".join(moves) + "\n"
+                for m in moves:
+                    if len(m) > 4 or m[2:] == b.target or m in b.castles():
+                        data += f"trace {m}\n"
+                        expected += f"{fen}\n> {b.child(m).fen()}\n< {fen}\n"
     return data, expected
 
 
@@ -87,7 +98,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 4), default=3)
+    parser.add_argument("--through", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

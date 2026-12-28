@@ -74,6 +74,9 @@ class Position:
             if other:
                 if other.lower() != "k" and other.isupper() != self.white:
                     yield dst
+            elif piece.lower() == "p" and name(dst) == self.target:
+                if self.cells.get((dst[0], src[1])) == ("p" if self.white else "P"):
+                    yield dst
             elif piece.lower() != "p":
                 yield dst
 
@@ -81,7 +84,11 @@ class Position:
         for src, piece in self.cells.items():
             if piece.isupper() == self.white:
                 for dst in self.targets(src, piece):
-                    yield name(src) + name(dst)
+                    if piece.lower() == "p" and dst[1] in (0, 7):
+                        for suffix in "bnqr":
+                            yield name(src) + name(dst) + suffix
+                    else:
+                        yield name(src) + name(dst)
 
     def fen(self):
         ranks = []
@@ -122,3 +129,28 @@ class Position:
             p = move[4].upper() if self.white else move[4]
         a[dst] = p
         return Position(a, not self.white, rights, ep, half, self.full + int(not self.white))
+
+    def checked(self, white):
+        king = "K" if white else "k"
+        pos = next(sq for sq, piece in self.cells.items() if piece == king)
+        return any(pos in self.controlled(src) for src, p in self.cells.items()
+                   if p.isupper() != white)
+
+    def castles(self):
+        y = 0 if self.white else 7
+        if self.cells.get((4, y)) != ("K" if self.white else "k") or self.checked(self.white):
+            return
+        for flag, end, corner, crossing in [("Q", 2, 0, 3), ("K", 6, 7, 5)]:
+            if (flag if self.white else flag.lower()) not in self.rights:
+                continue
+            if self.cells.get((corner, y)) != ("R" if self.white else "r"):
+                continue
+            if any((x, y) in self.cells for x in range(min(4, corner) + 1, max(4, corner))):
+                continue
+            src = name((4, y))
+            if not self.child(src + name((crossing, y))).checked(self.white):
+                yield src + name((end, y))
+
+    def legal(self):
+        moves = list(self.candidates()) + list(self.castles())
+        return sorted(m for m in moves if not self.child(m).checked(self.white))
