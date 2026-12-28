@@ -322,7 +322,7 @@ impl Compiler<'_> {
         for leaf in &known { if leaf.store.is_some() { leaves.push(leaf.clone()); } }
         let mut inferred = match inferred {
             Some(known) => known,
-            None => Inferred { fallback: Vec::new(), named, declared: false },
+            None => Inferred { fallback: Vec::new(), named, regions: Vec::new(), declared: false },
         };
         for leaf in tied { keep_tied(&mut inferred.named, leaf); }
         (Some(ir::ReturnSource::Leaves(leaves)), Some(inferred))

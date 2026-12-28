@@ -144,7 +144,9 @@ impl Compiler<'_> {
             }
             ir::Op::Call { dst, function: called, args } => {
                 if *dst != local && !args.contains(&local) { return Some(()); }
-                self.contract_back(function, &self.functions[*called].return_source, *dst, args, local, path, next)?;
+                let signed = self.signed_contract(*called);
+                let contract = if signed.is_some() { &signed } else { &self.functions[*called].return_source };
+                self.contract_back(function, contract, *dst, args, local, path, next)?;
                 // What the signature ties has the region whatever the body returns.
                 if *dst == local {
                     if let Some(named) = self.return_named.get(called) { self.leaves_back(function, named, *dst, args, local, path, next)?; }
@@ -178,6 +180,25 @@ impl Compiler<'_> {
             _ => {}
         }
         Some(())
+    }
+
+    /// The contract of a call whose signature admits fewer inputs than the contract
+    /// names. Until its body is read, `and_then` names each view that its closure
+    /// captured, and the signature only those that the closure returns.
+    fn signed_contract(&self, called: usize) -> Option<ir::ReturnSource> {
+        let regions = self.return_regions.get(&called)?;
+        let Some(ir::ReturnSource::Leaves(leaves)) = &self.functions[called].return_source else { return None; };
+        let mut signed = leaves.clone();
+        for at in 0usize..signed.len() {
+            if signed[at].store.is_some() { continue; }
+            for region in regions {
+                if region.projections == signed[at].projections {
+                    signed[at].origin = region.origin.clone();
+                    break;
+                }
+            }
+        }
+        Some(ir::ReturnSource::Leaves(signed))
     }
 
     /// A borrow of a place. `single` views one value as a slice.

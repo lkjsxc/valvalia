@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// The inner closure returns what it borrows, so the outer result holds it.
+struct Item { size: usize }
+fn part(all: &Vec<Item>, at: usize) -> Option<&Item> { all.get(at) }
+pub fn probe() -> usize {
+    let all = vec![Item { size: 1 }];
+    let mut key = 7usize;
+    let found = None.or_else(|| part(&all, 0).and_then(|s| if s.size == 1 { Some(&key) } else { None }));
+    key += 1;
+    *found.unwrap() + key
+}

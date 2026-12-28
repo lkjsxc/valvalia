@@ -159,9 +159,10 @@ enum PendingFunction {
 }
 /// What a body's inferred result contract keeps from its signature: a wider
 /// bound for a body that the first one refuses, and the inputs it cannot drop.
-/// A `declared` result stays as it is, and only stores have a wider bound.
+/// A `declared` result stays as it is, and only stores have a wider bound. `regions`
+/// has the leaves for which the signature admits fewer inputs than the contract.
 #[derive(Clone, Default)]
-struct Inferred { fallback: Vec<ir::ReturnLeaf>, named: Vec<ir::ReturnLeaf>, declared: bool }
+struct Inferred { fallback: Vec<ir::ReturnLeaf>, named: Vec<ir::ReturnLeaf>, regions: Vec<ir::ReturnLeaf>, declared: bool }
 
 struct Compiler<'a> {
     source: &'a a::Program,
@@ -218,6 +219,9 @@ struct Compiler<'a> {
     return_named: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
     /// Shared arguments kept by the result's lifetime even though they cannot supply it.
     shared_ties: BTreeMap<usize, Vec<usize>>,
+    /// All inputs that can share a region with a leaf of an inferred result, where the
+    /// signature settles it. The contract names more of them until its body is read.
+    return_regions: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
     associated_queries: associated_types::Queries,
     diagnostic_functions: Option<&'a BTreeSet<usize>>,
 }
@@ -1097,6 +1101,7 @@ impl<'a> Compiler<'a> {
             return_fallbacks: BTreeMap::new(),
             return_named: BTreeMap::new(),
             shared_ties: BTreeMap::new(),
+            return_regions: BTreeMap::new(),
             associated_queries: associated_types::Queries::default(),
             diagnostic_functions: None,
         };
@@ -1491,15 +1496,16 @@ impl Compiler<'_> {
         let (previous, infer) = self.with_member_views(source_index, source, locals, result, previous, infer);
         let (contract, wider) = self.store_contract(source_index, source, locals, result, previous, substitutions);
         if wider.is_empty() { return Ok((contract, infer)); }
-        let mut inferred = infer.unwrap_or(Inferred { fallback: Vec::new(), named: Vec::new(), declared: true });
+        let mut inferred = infer.unwrap_or(Inferred { fallback: Vec::new(), named: Vec::new(), regions: Vec::new(), declared: true });
         inferred.fallback.extend_from_slice(&wider);
         Ok((contract, Some(inferred)))
     }
     fn infer_returns(&mut self, id: usize, inferred: Option<Inferred>) {
-        let Some(Inferred { fallback, named, declared }) = inferred else { return; };
+        let Some(Inferred { fallback, named, regions, declared }) = inferred else { return; };
         if !declared { self.return_inference.insert(id); }
         if !fallback.is_empty() { self.return_fallbacks.insert(id, fallback); }
         if !named.is_empty() { self.return_named.insert(id, named); }
+        if !regions.is_empty() { self.return_regions.insert(id, regions); }
     }
     fn result_contract(
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
