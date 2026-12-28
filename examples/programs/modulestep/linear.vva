@@ -1,0 +1,93 @@
+use crate::memory::{Bounds, Memory};
+use crate::module::Module;
+use crate::reader::Error;
+
+const PAGE: usize = 65536;
+
+pub struct Linear {
+    bytes: Vec<u8>,
+    max: usize,
+    pages: usize,
+}
+
+impl Linear {
+    pub fn new(m: &Module) -> Result<Self, Error> {
+        let mut memory = Linear {
+            bytes: Vec::new(),
+            max: 0,
+            pages: 0,
+        };
+        if let Some(spec) = &m.memory {
+            memory.max = spec.max;
+            memory.grow(spec.min);
+        }
+        for data in &m.data {
+            let start = memory.check(data.offset as u64, data.bytes.len(), data.at)?;
+            memory.materialize(start + data.bytes.len());
+            for i in 0..data.bytes.len() {
+                memory.bytes[start + i] = data.bytes[i];
+            }
+        }
+        Ok(memory)
+    }
+
+    pub fn pages(&self) -> usize {
+        self.pages
+    }
+
+    // An unmaterialized suffix reads as zero. Expose a contiguous borrowed
+    // view only after populating the requested range.
+    fn materialize(&mut self, end: usize) {
+        if end > self.bytes.len() {
+            self.bytes.resize(end, 0);
+        }
+    }
+
+    pub fn view(&mut self, address: u64, n: usize, at: usize) -> Result<&[u8], Bounds> {
+        let start = self.check(address, n, at)?;
+        self.materialize(start + n);
+        Ok(&self.bytes[start..start + n])
+    }
+
+    pub fn grow(&mut self, count: usize) -> u64 {
+        let old = self.pages();
+        if count > self.max - old {
+            return u32::MAX as u64;
+        }
+        self.pages += count;
+        old as u64
+    }
+
+    fn check(&self, address: u64, width: usize, at: usize) -> Result<usize, Bounds> {
+        let size = (self.pages * PAGE) as u64;
+        if address > size || width as u64 > size - address {
+            return Err(Bounds { at });
+        }
+        Ok(address as usize)
+    }
+}
+
+impl Memory<u64> for Linear {
+    type Fault = Bounds;
+
+    fn read(&self, address: u64, width: usize, at: usize) -> Result<u64, Bounds> {
+        let start = self.check(address, width, at)?;
+        let mut bits = 0u64;
+        for i in 0..width {
+            if start + i >= self.bytes.len() {
+                break;
+            }
+            bits |= (self.bytes[start + i] as u64) << (i * 8);
+        }
+        Ok(bits)
+    }
+
+    fn write(&mut self, address: u64, width: usize, bits: u64, at: usize) -> Result<(), Bounds> {
+        let start = self.check(address, width, at)?;
+        self.materialize(start + width);
+        for i in 0..width {
+            self.bytes[start + i] = (bits >> (i * 8)) as u8;
+        }
+        Ok(())
+    }
+}

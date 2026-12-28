@@ -1,0 +1,167 @@
+// A prepared module borrows its source. A session owns only mutable state
+// and the bound callbacks. Many sessions can use a single prepared module.
+use crate::execute::invoke;
+use crate::host::{Dispatch, Imports};
+use crate::instance::Instance;
+use crate::instructions::{compile, Op};
+use crate::module::{decode, name, ty, Module, Ty};
+use crate::reader::{fail, Error, Reader, Reason};
+
+pub struct Prepared<'a> {
+    pub module: Module<'a>,
+    pub program: Vec<Vec<Op>>,
+}
+
+pub fn prepare<'a>(bytes: &'a [u8]) -> Result<Prepared<'a>, Error> {
+    let module = decode(bytes)?;
+    let mut program = compile(&module)?;
+    crate::validate::check(&module, &program)?;
+    crate::fast::prepare(&mut program);
+    Ok(Prepared { module, program })
+}
+
+pub fn lookup(m: &Module, key: &str, at: usize) -> Result<usize, Error> {
+    for export in &m.exports {
+        if export.name == key {
+            return Ok(export.function);
+        }
+    }
+    Err(fail(Reason::Export, at))
+}
+
+struct Call {
+    function: usize,
+    args: Vec<u64>,
+    at: usize,
+}
+
+fn argument(r: &mut Reader, expected: Ty) -> Result<u64, Error> {
+    let at = r.at();
+    let actual = ty(r)?;
+    if expected != actual {
+        return Err(fail(Reason::Type, at));
+    }
+    let width = match actual {
+        Ty::I32 | Ty::F32 => 4usize,
+        _ => 8usize,
+    };
+    let bytes = r.take(width)?;
+    let mut bits = 0u64;
+    for i in 0..width {
+        bits |= (bytes[i] as u64) << (8 * i);
+    }
+    Ok(bits)
+}
+
+fn read_calls(m: &Module, r: &mut Reader) -> Result<Vec<Call>, Error> {
+    let count = r.bounded(64)?;
+    let mut calls = Vec::new();
+    for _ in 0..count {
+        let at = r.at();
+        let key = name(r)?;
+        let function = lookup(m, &key, at)?;
+        let signature = &m.types[m.functions[function]];
+        let argc = r.at();
+        if r.size()? != signature.args.len() {
+            return Err(fail(Reason::Signature, argc));
+        }
+        let mut args = Vec::new();
+        for expected in &signature.args {
+            args.push(argument(r, *expected)?);
+        }
+        calls.push(Call { function, args, at });
+    }
+    r.done()?;
+    Ok(calls)
+}
+
+struct Session {
+    vm: Instance,
+    host: Imports,
+}
+
+impl Session {
+    fn new(m: &Module) -> Result<Self, Error> {
+        let host = Imports::link(m)?;
+        let vm = Instance::new(m)?;
+        Ok(Self { vm, host })
+    }
+
+    fn apply(&mut self, prepared: &Prepared, call: Call) -> Result<u64, Error> {
+        let m = &prepared.module;
+        let f = call.function;
+        if f < m.imports.len() {
+            return self
+                .host
+                .dispatch(&mut self.vm.memory, f, &call.args, call.at);
+        }
+        invoke(
+            &mut self.host,
+            &mut self.vm,
+            m,
+            &prepared.program,
+            f,
+            call.args,
+            1,
+        )
+    }
+
+    fn report(&mut self, m: &Module, mut line: String) -> Result<String, Error> {
+        if m.memory.is_some() {
+            let pages = self.vm.memory.pages();
+            let end = if pages == 0 { 0 } else { 16 };
+            let bytes = self.vm.memory.view(0, end, 0)?;
+            line.push_str(&format!(" mem{pages} {:?}", bytes));
+        }
+        if !m.imports.is_empty() {
+            line.push_str(&format!(
+                " host {} {}",
+                self.host.state.reads, self.host.state.bytes
+            ));
+        }
+        Ok(line)
+    }
+}
+
+pub fn run(bytes: &[u8], only_validate: bool) -> Result<String, Error> {
+    let prepared = prepare(bytes)?;
+    if only_validate {
+        return Ok(String::from("valid"));
+    }
+    let m = &prepared.module;
+    let f = lookup(m, "run", 0)?;
+    let mut session = Session::new(m)?;
+    if !m.types[m.functions[f]].args.is_empty() {
+        return Err(fail(Reason::Type, 0));
+    }
+    let call = Call {
+        function: f,
+        args: Vec::new(),
+        at: 0,
+    };
+    let result = session.apply(&prepared, call)?;
+    session.report(m, format!("= {result}"))
+}
+
+// Decode the complete call list before the first mutation. Module offsets
+// stay relative to the module, request offsets refer to the outer payload.
+pub fn series(payload: &[u8]) -> Result<String, Error> {
+    let mut r = Reader::new(payload, 0);
+    let n = r.size()?;
+    let bytes = r.take(n)?;
+    let prepared = prepare(bytes)?;
+    let m = &prepared.module;
+    let calls = read_calls(m, &mut r)?;
+    let mut session = Session::new(m)?;
+    let mut line = String::from("=");
+    for call in calls {
+        let f = call.function;
+        let result = session.apply(&prepared, call)?;
+        if m.types[m.functions[f]].result == Ty::Void {
+            line.push_str(" void");
+        } else {
+            line.push_str(&format!(" {result}"));
+        }
+    }
+    session.report(m, line)
+}

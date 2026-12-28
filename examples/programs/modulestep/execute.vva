@@ -1,0 +1,234 @@
+use crate::instance::Instance;
+use crate::instructions::Op;
+use crate::integer;
+use crate::module::{Module, Ty};
+use crate::reader::{fail, Error, Reason};
+
+fn pop(stack: &mut Vec<u64>, at: usize) -> Result<u64, Error> {
+    match stack.pop() {
+        Some(x) => Ok(x),
+        None => Err(fail(Reason::Stack, at)),
+    }
+}
+
+struct Label {
+    height: usize,
+    head: usize,
+    end: usize,
+    repeat: bool,
+    result: Ty,
+}
+
+// Keep just the optional label value above the entry height.
+fn restore(stack: &mut Vec<u64>, height: usize, result: Ty, at: usize) -> Result<(), Error> {
+    let saved = if result == Ty::Void {
+        0
+    } else {
+        pop(stack, at)?
+    };
+    if height > stack.len() {
+        return Err(fail(Reason::Stack, at));
+    }
+    stack.truncate(height);
+    if result != Ty::Void {
+        stack.push(saved);
+    }
+    Ok(())
+}
+
+fn jump(
+    labels: &mut Vec<Label>,
+    stack: &mut Vec<u64>,
+    depth: usize,
+    at: usize,
+) -> Result<usize, Error> {
+    if depth >= labels.len() {
+        return Err(fail(Reason::Label, at));
+    }
+    let i = labels.len() - depth - 1;
+    let frame = &labels[i];
+    let pc = if frame.repeat { frame.head } else { frame.end };
+    let result = if frame.repeat { Ty::Void } else { frame.result };
+    restore(stack, frame.height, result, at)?;
+    labels.truncate(i + 1);
+    Ok(pc)
+}
+
+pub fn invoke<H: crate::host::Dispatch>(
+    host: &mut H,
+    vm: &mut Instance,
+    m: &Module,
+    program: &[Vec<Op>],
+    f: usize,
+    mut locals: Vec<u64>,
+    depth: usize,
+) -> Result<u64, Error> {
+    let signature = &m.types[m.functions[f]];
+    if locals.len() != signature.args.len() || f < m.imports.len() {
+        return Err(fail(Reason::Type, 0));
+    }
+    let index = f - m.imports.len();
+    let body = &m.bodies[index];
+    for _ in &body.locals {
+        locals.push(0);
+    }
+    let ops = &program[index];
+    let mut stack = Vec::new();
+    let mut pc = 0usize;
+    let mut labels = Vec::new();
+    labels.push(Label {
+        height: 0,
+        head: 0,
+        end: ops.len() - 1,
+        repeat: false,
+        result: signature.result,
+    });
+    while pc < ops.len() {
+        let op = &ops[pc];
+        if op.tag == 32 {
+            let skip = crate::fast::apply(vm, ops, pc, &mut locals, &mut stack)?;
+            if skip > 0 {
+                pc += skip;
+                continue;
+            }
+        }
+        let at = op.at;
+        if vm.fuel == 0 {
+            return Err(fail(Reason::Fuel, at));
+        }
+        vm.fuel -= 1;
+        let arg = op.arg as usize;
+        pc += 1;
+        match op.tag {
+            0 => return Err(fail(Reason::Unreachable, at)),
+            1 => {}
+            2..=4 => {
+                let skip = op.tag == 4 && pop(&mut stack, at)? == 0;
+                labels.push(Label {
+                    height: stack.len(),
+                    head: pc,
+                    end: op.end,
+                    repeat: op.tag == 3,
+                    result: op.result,
+                });
+                if skip {
+                    pc = if op.alternate != 0 {
+                        op.alternate + 1
+                    } else {
+                        op.end
+                    };
+                }
+            }
+            5 => pc = labels[labels.len() - 1].end,
+            11 => {
+                let label = labels.pop().unwrap();
+                restore(&mut stack, label.height, label.result, at)?;
+                if !labels.is_empty() {
+                    continue;
+                }
+                if signature.result == Ty::Void {
+                    return Ok(0);
+                }
+                return pop(&mut stack, at);
+            }
+            12..=15 => {
+                if op.tag == 13 && pop(&mut stack, at)? == 0 {
+                    continue;
+                }
+                let mut depth = arg;
+                if op.tag == 14 {
+                    let selector = pop(&mut stack, at)? as usize;
+                    if selector < op.labels.len() {
+                        depth = op.labels[selector];
+                    }
+                }
+                if op.tag == 15 {
+                    depth = labels.len() - 1;
+                }
+                pc = jump(&mut labels, &mut stack, depth, at)?;
+            }
+            16 | 17 => {
+                let callee = if op.tag == 16 {
+                    arg
+                } else {
+                    let slot = pop(&mut stack, at)? as usize;
+                    vm.lookup(m, slot, arg, at)?
+                };
+                if depth >= 32 {
+                    return Err(fail(Reason::Depth, at));
+                }
+                let target = &m.types[m.functions[callee]];
+                let mut args = Vec::new();
+                let base = stack.len() - target.args.len();
+                for i in base..stack.len() {
+                    args.push(stack[i]);
+                }
+                stack.truncate(base);
+                let value = if callee < m.imports.len() {
+                    host.dispatch(&mut vm.memory, callee, &args, at)?
+                } else {
+                    invoke(host, vm, m, program, callee, args, depth + 1)?
+                };
+                if target.result != Ty::Void {
+                    stack.push(value);
+                }
+            }
+            35 => stack.push(vm.globals[arg]),
+            36 => vm.globals[arg] = pop(&mut stack, at)?,
+            27 => {
+                let condition = pop(&mut stack, at)?;
+                let right = pop(&mut stack, at)?;
+                let left = pop(&mut stack, at)?;
+                stack.push(if condition == 0 { right } else { left });
+            }
+            26 => {
+                pop(&mut stack, at)?;
+            }
+            32..=34 => {
+                if arg >= locals.len() {
+                    return Err(fail(Reason::Index, at));
+                }
+                if op.tag != 32 {
+                    locals[arg] = pop(&mut stack, at)?;
+                }
+                if op.tag != 33 {
+                    stack.push(locals[arg]);
+                }
+            }
+            40..=53 => {
+                let base = pop(&mut stack, at)?;
+                stack.push(crate::memory::load(&vm.memory, op, base)?);
+            }
+            54..=62 => {
+                let value = pop(&mut stack, at)?;
+                let base = pop(&mut stack, at)?;
+                crate::memory::store(&mut vm.memory, op, base, value)?;
+            }
+            63 => stack.push(vm.memory.pages() as u64),
+            64 => {
+                let count = pop(&mut stack, at)?;
+                stack.push(vm.memory.grow(count as usize));
+            }
+            65..=68 => stack.push(op.arg),
+            91..=102 | 139..=166 | 168..=171 | 174..=191 => {
+                let b = if crate::floats::binary(op.tag) {
+                    pop(&mut stack, at)?
+                } else {
+                    0
+                };
+                let a = pop(&mut stack, at)?;
+                stack.push(crate::floats::eval(op.tag, a, b, at)?);
+            }
+            _ => {
+                let b = if integer::unary(op.tag) {
+                    0
+                } else {
+                    pop(&mut stack, at)?
+                };
+                let a = pop(&mut stack, at)?;
+                stack.push(integer::eval(op.tag, a, b, at)?);
+            }
+        }
+    }
+    Err(fail(Reason::End, body.start + body.code.len()))
+}

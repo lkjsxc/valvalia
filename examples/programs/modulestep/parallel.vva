@@ -1,0 +1,60 @@
+mod session;
+mod fast;
+mod host;
+mod floats;
+mod instance;
+mod memory;
+mod linear;
+mod validate;
+mod instructions;
+mod integer;
+mod execute;
+mod module;
+mod sections;
+mod reader;
+use module::Module;
+use instructions::Op;
+use instance::Instance;
+use reader::{Reason, Error, fail};
+use host::Dispatch;
+use linear::Linear;
+
+struct Closed {}
+
+impl Dispatch for Closed {
+    fn dispatch(&mut self, mem: &mut Linear, f: usize, args: &[u64], at: usize) -> Result<u64, Error> {
+        Err(fail(Reason::Import, at))
+    }
+}
+
+fn one(m: &Module, program: &[Vec<Op>], f: usize) -> Result<u64, Error> {
+    let mut vm = Instance::new(m)?;
+    let mut host = Closed {};
+    execute::invoke(&mut host, &mut vm, m, program, f, Vec::new(), 1)
+}
+
+fn compare(bytes: &[u8]) -> Result<String, Error> {
+    let prepared = session::prepare(bytes)?;
+    let m = &prepared.module;
+    let program = &prepared.program;
+    if !m.imports.is_empty() { return Err(fail(Reason::Import, m.imports[0].at)); }
+    let a = session::lookup(m, "left", 0)?;
+    let b = session::lookup(m, "right", 0)?;
+    let serial_a = one(m, program, a)?;
+    let serial_b = one(m, program, b)?;
+    let (ab, ba) = par { one(m, program, a), one(m, program, b) };
+    let (bb, aa) = par { one(m, program, b), one(m, program, a) };
+    let first = ab?;
+    let second = ba?;
+    let reverse_first = bb?;
+    let reverse_second = aa?;
+    Ok(format!("{serial_a} {serial_b} {first} {second} {reverse_first} {reverse_second}"))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    match threads.run(|| compare(&bytes)) {
+        Ok(line) => out.write(format!("{line}\n").as_bytes()),
+        Err(e) => out.write(format!("! {:?} {}\n", e.reason, e.at).as_bytes()),
+    }
+}
