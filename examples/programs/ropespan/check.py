@@ -1,7 +1,7 @@
-import random
 """Generate logs and compare each reply with independent Python and Rust answers."""
 import argparse
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,7 +36,6 @@ class Cases:
         self.marks = {}
         self.add("set " + esc(s), show(s))
 
-
     def edit(self, a, b, val, op="replace"):
         raw = self.text.encode()
         error = ""
@@ -68,7 +67,6 @@ class Cases:
         prefix = self.listing() + " " if annotated else ""
         self.add(command, error + prefix + show(self.text))
 
-
     def listing(self):
         rows = sorted((a, key, b) for key, (a, b) in self.marks.items())
         end = max((b for a, key, b in rows), default=0)
@@ -85,7 +83,6 @@ class Cases:
         old = self.marks.pop(key, None)
         self.add(f"unmark {key}", ("" if old else "invalid ") + self.listing())
 
-
     def query(self, x, y=None, band=None):
         keys = []
         for key, (a, b) in self.marks.items():
@@ -97,7 +94,6 @@ class Cases:
         if band:
             command = f"band {band[0]} {band[1]} {x} {y}"
         self.add(command, "hits" + "".join(f" {key}" for key in sorted(keys)))
-
 
     def version(self, op, key):
         command = f"{op} {key}"
@@ -326,30 +322,61 @@ def speed(engine, witness):
           f"complete {len(c.answers)} replies, edit/query/save ns {values}", flush=True)
 
 
+def ownership(engine, tmp):
+    expected = {
+        "alias": ("6:31: E_BORROW child", "E0499"),
+        "edit": ("5:18: E_BORROW leaf", "E0502"),
+        "escape": ("6:10: E_BORROW text", "E0505"),
+        "local": ("7:1: E_BORROW local", "E0515"),
+        "moved": ("6:13: E_MOVE old.root", "E0382"),
+    }
+    folder = HERE / "fixtures/ownership"
+    for case, (reason, rust) in expected.items():
+        bad = folder / f"{case}.vva"
+        twin = folder / f"{case}_ok.vva"
+        rustc = [RUSTC, "--edition=2021", "-Awarnings", "-o", Path(tmp)/"twin"]
+        for cmd, want in [([COMPILER, "check", bad], f"{bad.name}:{reason}"),
+                          (rustc + [bad], f"error[{rust}]")]:
+            verdict = subprocess.run(cmd, cwd=ROOT, timeout=30, capture_output=True)
+            log = (verdict.stdout + verdict.stderr).decode()
+            if verdict.returncode != 1 or want not in log:
+                raise AssertionError((case, want, verdict.returncode, log))
+        run(rustc + [twin])
+        assert run([Path(tmp)/"twin"]) == b""
+        assert run([COMPILER, "run", twin, "--engine", engine]) == b""
+    print(f"{engine} ownership complete {len(expected)} refusals and twins")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 12))
-    p.add_argument("--suite", choices=["all", "replay", "timing"], default="all")
+    p.add_argument("--through", required=True, type=int, choices=range(1, 13))
+    p.add_argument("--suite", choices=["all", "replay", "timing", "ownership"], default="all")
     args = p.parse_args()
     if args.suite == "timing" and args.through < 11:
         p.error("timing begins at stage 11")
+    if args.suite == "ownership" and args.through < 12:
+        p.error("ownership begins at stage 12")
     c = fixtures(args.through)
+    count = 0
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as tmp:
-        witness = Path(tmp) / "oracle"
-        run([RUSTC, "--edition=2021", HERE / "fixtures/oracle.rs", "-o", witness])
-        if args.suite in ("all", "replay"):
-            verify(c, args.engine, witness)
-        if args.through >= 8 and args.suite in ("all", "replay"):
-            touching(tmp, witness, args.engine)
-        if args.through >= 11 and args.suite in ("all", "timing"):
-            speed(args.engine, witness)
-    count = len(c.commands) if args.suite != "timing" else 0
-    if args.through >= 11 and args.suite != "replay":
-        count += len(workload().commands)
-    print(f"{args.engine} through {args.through} complete {args.suite} {count}/{count} replies")
+        if args.suite in ("all", "replay", "timing"):
+            witness = Path(tmp) / "oracle"
+            run([RUSTC, "--edition=2021", HERE / "fixtures/oracle.rs", "-o", witness])
+            if args.suite in ("all", "replay"):
+                verify(c, args.engine, witness)
+                count += len(c.commands)
+                if args.through >= 8:
+                    touching(tmp, witness, args.engine)
+            if args.through >= 11 and args.suite in ("all", "timing"):
+                speed(args.engine, witness)
+                count += len(workload().commands)
+        if args.through >= 12 and args.suite in ("all", "ownership"):
+            ownership(args.engine, tmp)
+            count += 10
+    print(f"{args.engine} through {args.through} complete {args.suite} {count}/{count} checks")
 
 
 if __name__ == "__main__":

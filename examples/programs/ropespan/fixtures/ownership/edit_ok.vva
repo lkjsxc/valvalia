@@ -1,0 +1,8 @@
+use std::rc::Rc;
+fn main() {
+    let mut leaf = Rc::new(String::from("leaf"));
+    let other = leaf.clone();
+    let view = other.as_str();
+    Rc::make_mut(&mut leaf).push('!');
+    assert!(view.len() == 4);
+}

@@ -1,0 +1,8 @@
+use std::rc::Rc;
+struct Snapshot { root: Rc<String> }
+fn main() {
+    let old = Snapshot { root: Rc::new(String::from("abc")) };
+    let current = Snapshot { root: old.root.clone() };
+    assert!(old.root.len() == 3);
+    drop(current);
+}

@@ -11,8 +11,8 @@ standard output. The checker also uses Python 3 and rustc (edition 2021).
 ```sh
 printf '%s\n' 'set leaf🌱\n' 'mark 9 4 8' 'save 1' 'insert 0 new ' 'view 1' |
   nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/ropespan/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 12
 ```
 
 ## Log
@@ -76,3 +76,8 @@ rendering and the invariant walks fall outside those intervals.
 Use `--suite replay` to isolate the cumulative log and comparator checks or
 `--suite timing` for only the timing workload. By default all applicable
 checks run sequentially.
+
+Stage 12 (`--suite ownership`) checks five paired sources in
+`fixtures/ownership` with rustc and valvalia. Each negative case pins the
+diagnostic code and valvalia location. Each passing twin must run on the
+selected engine and with Rust.
