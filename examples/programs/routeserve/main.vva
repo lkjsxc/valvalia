@@ -1,0 +1,49 @@
+mod line;
+
+fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
+    let request = line::parse(input)?;
+    Ok(format!("{} {} {}", request.end, request.method, request.target).into_bytes())
+}
+
+fn replay(stage: u8, raw: &[u8], split: usize, option: u8) -> Vec<u8> {
+    let mut input = Vec::new();
+    let mut offset = 0;
+    loop {
+        let next = if split == 65535 {
+            (offset + 1).min(raw.len())
+        } else if offset == 0 && split > 0 {
+            split.min(raw.len())
+        } else {
+            raw.len()
+        };
+        input.extend_from_slice(&raw[offset..next]);
+        offset = next;
+        match inspect(stage, &input, option) {
+            Ok(bytes) => return bytes,
+            Err(0) if offset < raw.len() => {}
+            Err(0) => return b"400".to_vec(),
+            Err(status) => return status.to_string().into_bytes(),
+        }
+    }
+}
+
+fn word(input: &[u8], offset: usize) -> usize {
+    input[offset] as usize * 256 + input[offset + 1] as usize
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let mut pos = 0;
+    while pos + 6 <= bytes.len() {
+        let size = word(&bytes, pos + 4);
+        let start = pos + 6;
+        if size > 8192 || start + size > bytes.len() {
+            return;
+        }
+        let reply = replay(bytes[pos], &bytes[start..start + size], word(&bytes, pos + 2), bytes[pos + 1]);
+        let prefix = [(reply.len() / 256) as u8, reply.len() as u8];
+        out.write(&prefix);
+        out.write(&reply);
+        pos = start + size;
+    }
+}

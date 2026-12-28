@@ -1,0 +1,52 @@
+// A zero status asks the caller for another fragment.
+pub struct Line<'a> {
+    pub method: &'a str,
+    pub target: &'a str,
+    pub end: usize,
+}
+
+pub fn token(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c)
+}
+
+pub fn boundary(input: &[u8], start: usize, max: usize, overflow: u16) -> Result<usize, u16> {
+    let mut i = start;
+    while i < input.len() {
+        if input[i] == 13 {
+            if i + 1 == input.len() {
+                return Err(0);
+            }
+            if input[i + 1] != 10 {
+                return Err(400);
+            }
+            return Ok(i + 2);
+        }
+        if input[i] == 10 {
+            return Err(400);
+        }
+        if i - start == max {
+            return Err(overflow);
+        }
+        i += 1;
+    }
+    Err(0)
+}
+
+pub fn parse(input: &[u8]) -> Result<Line<'_>, u16> {
+    let end = boundary(input, 0, 256, 414)?;
+    let raw = std::str::from_utf8(&input[..end - 2]).map_err(|_| 400u16)?;
+    let mut parts = raw.split(' ');
+    let method = parts.next().ok_or(400u16)?;
+    let target = parts.next().ok_or(400u16)?;
+    let version = parts.next().ok_or(400u16)?;
+    if method.is_empty() || !method.bytes().all(token) || parts.next().is_some() {
+        return Err(400);
+    }
+    if !target.starts_with('/') || target.bytes().any(|c| c <= 32 || c >= 127 || c == 35) {
+        return Err(400);
+    }
+    if version != "HTTP/1.1" {
+        return Err(505);
+    }
+    Ok(Line { method, target, end })
+}
