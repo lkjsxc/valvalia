@@ -64,3 +64,22 @@ entry and payload size. Read exactly file size binary bytes, then a newline
 and the dot terminator. LF and version byte 1 precede u32 entry, payload
 size and export count, then sorted pairs of name and u32 address and the
 payload. All addresses are relative to payload byte zero.
+
+Request 10 executes the reloaded payload with a 1,024-value signed i32
+stack, 256 return addresses and a 100,000 instruction limit.
+
+| Byte | Effect |
+| --- | --- |
+| 0 | Halt at top level |
+| 1 | Push the next byte |
+| 2, 3, 4 | Pop right then left, push sum, difference or product |
+| 5 | Call using the displacement at the operand address |
+| 6 | Return |
+| 7 | Pop and print |
+| 8 | Load the byte at the following u16 absolute address |
+| 9 | Pop and branch on zero using a signed displacement as for call |
+| 10 | Duplicate the top value |
+
+The mutation check copies the sources under target and changes the relative
+base to the section start. For the first call the operand is at 3, the
+function at 8 and the invalid sentinel at 11. Only an error at 11 counts.

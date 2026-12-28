@@ -15,8 +15,8 @@ pub trait Reloc<T> {
 }
 
 fn apply<R: Reloc<i64, Error = Overflow>>(rule: R, value: i64, bytes: &mut [u8],
-                                          place: usize) -> Result<(), Overflow> {
-    let bits = rule.encode(value, place as i64)?;
+                                          place: usize, origin: usize) -> Result<(), Overflow> {
+    let bits = rule.encode(value, origin as i64)?;
     rule.write(bits, bytes, place);
     Ok(())
 }
@@ -40,9 +40,9 @@ pub fn patch(objects: &[Object], marks: &crate::live::Marks, table: &Table, imag
             let place = image.bases[file][r.section] + r.at;
             let value = address as i64 + r.add;
             let result = match r.kind {
-                0 => apply(Absolute {}, value, &mut image.bytes, place),
-                1 => apply(Relative {}, value, &mut image.bytes, place),
-                _ => apply(Split {}, value, &mut image.bytes, place),
+                0 => apply(Absolute {}, value, &mut image.bytes, place, place),
+                1 => apply(Relative {}, value, &mut image.bytes, place, place),
+                _ => apply(Split {}, value, &mut image.bytes, place, place),
             };
             if result.is_err() {
                 out.push_str(&format!("overflow {} {} {} {}\n", name.name, file, r.section, r.at));

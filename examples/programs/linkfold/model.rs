@@ -95,6 +95,34 @@ fn read(data: &[u8]) -> R<Obj> {
     }
     Ok(o)
 }
+fn execute(code:&[u8],mut ip:usize)->R<String>{
+    let mut values:Vec<i32>=vec![];
+    let mut calls=vec![];
+    let mut out=String::new();
+    loop {
+        let op=code[ip];ip+=1;
+        match op{
+            0=>return Ok(out),
+            1=>{values.push(i32::from(code[ip]));ip+=1;}
+            2..=4=>{
+                let b=values.pop().unwrap();
+                let a=values.last_mut().unwrap();
+                *a=match op{2=>*a+b,3=>*a-b,_=>*a*b};
+            }
+            5|9=>{
+                let d=i16::from_le_bytes([code[ip],code[ip+1]]);
+                if op==5{calls.push(ip+2)}
+                if op==5 || values.pop()==Some(0){ip=ip.checked_add_signed(d as isize).unwrap()}
+                else{ip+=2}
+            }
+            6=>ip=calls.pop().unwrap(),
+            7=>writeln!(out,"print {}",values.pop().unwrap()).unwrap(),
+            8=>{let a=u16::from_le_bytes([code[ip],code[ip+1]]);ip+=2;values.push(code[a as usize] as i32);}
+            10=>values.push(*values.last().unwrap()),
+            _=>return Err(("bad-instruction",ip-1))
+        }
+    }
+}
 fn solve(data: &[u8], binary: &mut Vec<u8>) -> R<String> {
     let mut out = String::new();
     if data[0] == 1 {
@@ -245,7 +273,13 @@ fn solve(data: &[u8], binary: &mut Vec<u8>) -> R<String> {
                 for _ in 0..scan.num(4)?{
                     writeln!(out,"export {} {}",scan.name()?,scan.num(4)?).unwrap();
                 }
-                assert_eq!(scan.get(len)?,image);
+                let payload=scan.get(len)?;
+                assert_eq!(payload,image);
+                if data[0]==10{
+                    let result=execute(payload,start);
+                    binary.clear();
+                    return result;
+                }
                 writeln!(out,"image {} {start} {len}",binary.len()).unwrap();
                 return Ok(out)
             }

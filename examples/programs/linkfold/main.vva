@@ -1,3 +1,4 @@
+mod vm;
 mod image;
 mod pool;
 mod live;
@@ -54,6 +55,7 @@ fn request(data: &[u8], out: &mut String, binary: &mut Vec<u8>) -> Result<(), ob
             if mode >= 9 {
                 let data = image::encode(&objects, &marks, &table, &image)?;
                 let loaded = image::read(&data)?;
+                if mode == 10 { return vm::run(&loaded, out); }
                 image::describe(&loaded, data.len(), out);
                 binary.extend_from_slice(&data);
                 return Ok(());

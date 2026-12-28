@@ -2,6 +2,7 @@
 import argparse
 from itertools import permutations
 import os
+import shutil
 from pathlib import Path
 from struct import pack
 import subprocess
@@ -84,6 +85,22 @@ def sample_image():
     memory, bases, report = layout(parts)
     patch(memory, 2, 0, bases[1, 0])
     return (a, b), packed_image(memory, {"_start": 1, "f": bases[1, 0]}, report)
+
+
+def programs():
+    for a, b, op, value in [(30, 12, 2, 42), (4, 19, 3, -15), (13, 3, 4, 39)]:
+        caller = obj([("t", 0, bytes([1, a, 5, 0, 0, op, 7, 0]))],
+                     [("_start", 3, 0, 0), ("func", 0, 0, 0)], [(0, 3, 1, 1, 0)])
+        callee = obj([("t", 0, bytes([1, b, 6, 255]))], [("func", 3, 0, 0)])
+        yield link(10, caller, callee), f"print {value}\n"
+    load = obj([("t", 0, bytes([8, 0, 0, 10, 7, 7, 0]))],
+               [("_start", 3, 0, 0), ("v", 0, 0, 0)], [(0, 1, 0, 1, 0)])
+    yield link(10, load, obj([("data", 0, b"X")], [("v", 3, 0, 0)])), "print 88\nprint 88\n"
+    for cond, value in [(0, 14), (1, 31)]:
+        branch = obj([("t", 0, bytes([1, cond, 9, 0, 0, 1, 31, 7, 0]))],
+                     [("_start", 3, 0, 0), ("alt", 0, 0, 0)], [(0, 3, 1, 1, 0)])
+        alt = obj([("t", 0, bytes([1, 14, 7, 0]))], [("alt", 3, 0, 0)])
+        yield link(10, branch, link(65, alt)), f"print {value}\n"
 
 
 def cases(stage):
@@ -176,10 +193,39 @@ def cases(stage):
     inputs, reply = sample_image()
     yield link(9, inputs[0], link(65, inputs[1])), reply
 
+    if stage < 10:
+        return
+    yield from programs()
+
 
 def run(argv, data):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
                           timeout=45, check=True).stdout
+
+
+def mutation(command):
+    scratch = WORK / "wrong"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch / path.name)
+    path = scratch / "reloc.vva"
+    source = path.read_text()
+    good = "apply(Relative {}, value, &mut image.bytes, place, place)"
+    bad = "apply(Relative {}, value, &mut image.bytes, place, image.bases[file][r.section])"
+    assert source.count(good) == 1
+    path.write_text(source.replace(good, bad))
+    data, expected = next(programs())
+    oracle = (expected + ".\n").encode()
+    for wrong in (False, True):
+        argv = command.copy()
+        if wrong:
+            argv[2] = scratch / "main.vva"
+        got = run(argv, frame(data))
+        if wrong:
+            assert got != oracle and got == b"error bad-instruction 11\n.\n", got
+        else:
+            assert got == oracle, got
+        print("section base" if wrong else "patch place", got.splitlines()[0].decode())
 
 
 def check(engine, stage):
@@ -199,6 +245,8 @@ def check(engine, stage):
             a, b = got.split(b".\n"), expected.split(b".\n")
             i = next(j for j in range(max(len(a), len(b))) if a[j:j+1] != b[j:j+1])
             raise SystemExit(f"{label} case {i} got {a[i:i+1]!r} expected {b[i:i+1]!r}")
+    if stage >= 10:
+        mutation(command)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
 
 
