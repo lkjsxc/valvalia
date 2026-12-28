@@ -1,3 +1,4 @@
+mod stored;
 mod error;
 mod bits;
 
@@ -49,6 +50,12 @@ fn execute(words: &[&str]) -> Result<String, Error> {
     if words.len() < 2 { return Err(fail("record", 0)); }
     let data = unhex(words[1])?;
     match words[0] {
+        "store" => {
+            let mut w = bits::start();
+            stored::write(&mut w, &data);
+            Ok(hex(&w.data))
+        }
+        "unstore" => Ok(hex(&stored::read(&data, 131072)?)),
         "pack" => {
             let (w, rest) = bits::fields::<Word>(&data)?;
             Ok(format!("{} {} {}", hex(&w.data), w.pos, hex(rest)))

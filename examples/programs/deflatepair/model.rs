@@ -13,6 +13,35 @@ fn pack(bits:&[u8])->Vec<u8>{
 fn reference(w:&[&str])->String {
     let d=bytes(w[1]);
     match w[0] {
+        "store"=>{
+            let mut out=vec![];
+            let mut rest=&d[..];
+            loop {
+                let n=rest.len().min(65535) as u16;
+                out.push((rest.len()<=65535) as u8);
+                out.extend(n.to_le_bytes());
+                out.extend((!n).to_le_bytes());
+                out.extend(&rest[..n as usize]);
+                rest=&rest[n as usize..];
+                if rest.is_empty(){break}
+            }
+            hex(&out)
+        }
+        "unstore"=>{
+            let mut out=vec![];
+            let mut i=0;
+            loop {
+                let n=u16::from_le_bytes([d[i+1],d[i+2]]);
+                if !n!=u16::from_le_bytes([d[i+3],d[i+4]]) {
+                    return format!("err complement {}",8*(i+3))
+                }
+                out.extend(&d[i+5..i+5+n as usize]);
+                let last=d[i]&1!=0;
+                i+=5+n as usize;
+                if last{break}
+            }
+            hex(&out)
+        }
         "pack"=>{
             let mut bits=vec![];
             let mut rows=d.chunks_exact(3);

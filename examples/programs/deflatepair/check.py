@@ -1,6 +1,7 @@
 """Differential checks for the hex record driver. Run from the repository root."""
 import argparse
 import os
+import struct
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,6 +27,18 @@ def cases(stage):
     yield "pack " + hx(rows + b"ab"), None
     for i in range(18):
         yield f"read {hx(packed[:i])} {hx(widths)}", None
+    if stage >= 2:
+        for n in (0, 65535, 65536):
+            raw = (bytes(range(256)) * 256)[:n]
+            stream = bytearray()
+            for i in range(0, n or 1, 65535):
+                part = raw[i:i+65535]
+                stream.extend(struct.pack("<BHH", i + len(part) == n, len(part),
+                                          65535 - len(part)) + part)
+            yield "store " + hx(raw), None
+            yield "unstore " + hx(stream), None
+            stream[-2 if n == 65536 else 3] ^= 1
+            yield "unstore " + hx(stream), None
 
 
 def main():

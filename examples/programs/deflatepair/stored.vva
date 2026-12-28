@@ -1,0 +1,56 @@
+//! Stored blocks restart on a byte boundary after every three-bit header.
+use crate::bits::{Writer, Reader};
+use crate::error::{Error, fail};
+
+pub fn write(w: &mut Writer, data: &[u8]) {
+    let mut offset = 0;
+    loop {
+        let size = (data.len() - offset).min(65535);
+        let end = offset + size;
+        let last = end == data.len();
+        w.put(if last { 1 } else { 0 }, 3);
+        w.put(0, (8 - w.pos % 8) % 8);
+        w.put(size, 16);
+        w.put(65535 - size, 16);
+        w.data.extend_from_slice(&data[offset..end]);
+        w.pos += size * 8;
+        if last {
+            return;
+        }
+        offset = end;
+    }
+}
+
+pub fn block(r: &mut Reader, out: &mut Vec<u8>, limit: usize) -> Result<(), Error> {
+    r.pos = (r.pos + 7) / 8 * 8;
+    let len = r.take(16)?;
+    if len + r.take(16)? != 65535 {
+        return Err(fail("complement", r.pos - 16));
+    }
+    if len > limit - out.len() {
+        return Err(fail("limit", out.len()));
+    }
+    let start = r.pos / 8;
+    if start + len > r.data.len() {
+        return Err(fail("short", 8 * r.data.len()));
+    }
+    out.extend_from_slice(&r.data[start..start + len]);
+    r.pos += 8 * len;
+    Ok(())
+}
+
+pub fn read(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    let mut r = Reader { data, pos: 0 };
+    loop {
+        let last = r.take(1)?;
+        if r.take(2)? != 0 {
+            return Err(fail("type", r.pos - 2));
+        }
+        block(&mut r, &mut out, limit)?;
+        if last == 1 {
+            if r.pos != data.len() * 8 { return Err(fail("trailing", r.pos)); }
+            return Ok(out);
+        }
+    }
+}
