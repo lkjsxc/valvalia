@@ -26,3 +26,7 @@ ranges followed by the replacement bytes in hexadecimal.
 M BASE LEFT RIGHT returns the conflict count, merged hex (dash for empty)
 and K, L or R regions (unchanged, left, right). Each gives half-open line
 spans for base, left and right in order.
+
+Touching replacements are disjoint. Insertions at the start of a replacement
+come before it, those at the end come after. Thus a gap between two edits
+remains available. An insertion strictly inside a replacement overlaps it.

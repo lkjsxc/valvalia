@@ -68,6 +68,18 @@ def cases(stage):
             yield packet('M', a, b, a)
 
 
+    if stage >= 6:
+        for left, right in [('xbc', 'ayc'), ('axc', 'aybc'), ('axc', 'abyc'),
+                            ('bc', 'yabc'), ('ab', 'abcy'), ('xbc', 'abyc'),
+                            ('xac', 'abcy'), ('xa', 'aybc')]:
+            yield triple('M', 'abc', left, right)
+            yield triple('M', 'abc', right, left)
+
+
+def triple(op, *texts):
+    return packet(op, *(b''.join(c.encode() + b'\n' for c in text) for text in texts))
+
+
 def replay(a, b, steps):
     i = j = 0
     forward, backward = bytearray(), bytearray()
@@ -122,7 +134,7 @@ def compare(engine, oracle, requests, source=HERE):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 6), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))

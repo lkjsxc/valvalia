@@ -63,12 +63,3 @@ impl Plan {
         }
     }
 }
-
-pub fn one_side(n: usize, edits: &[Hunk], left: bool) -> Vec<Region> {
-    let mut plan = Plan::new();
-    for change in edits {
-        plan.single(*change, left);
-    }
-    plan.unchanged_to(n);
-    plan.regions
-}

@@ -1,3 +1,4 @@
+mod sweep;
 mod plan;
 mod merge;
 mod hunk;

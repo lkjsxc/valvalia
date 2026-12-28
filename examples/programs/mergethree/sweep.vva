@@ -1,0 +1,63 @@
+use crate::hunk::{Hunk, Span};
+use crate::plan::{Plan, Region};
+use crate::request::Error;
+
+// A cursor owns no input. Taking an edit advances exactly one stream.
+pub struct Cursor<'a> {
+    remaining: &'a [Hunk],
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub fn new(remaining: &'a [Hunk]) -> Cursor<'a> {
+        Cursor { remaining, at: 0 }
+    }
+
+    pub fn peek(&self) -> Option<Hunk> {
+        if self.at == self.remaining.len() {
+            None
+        } else {
+            Some(self.remaining[self.at])
+        }
+    }
+
+    pub fn take(&mut self) -> Hunk {
+        let h = self.remaining[self.at];
+        self.at += 1;
+        h
+    }
+}
+
+fn earlier(a: Span, b: Span) -> bool {
+    a.lo < b.lo || (a.lo == b.lo && a.hi <= b.hi)
+}
+
+pub fn overlaps(a: Span, b: Span) -> bool {
+    if a.empty() && b.empty() {
+        return a.lo == b.lo;
+    }
+    a.lo < b.hi && b.lo < a.hi
+}
+
+pub fn combine(n: usize, l: &[Hunk], r: &[Hunk]) -> Result<Vec<Region>, Error> {
+    let mut left = Cursor::new(l);
+    let mut right = Cursor::new(r);
+    let mut plan = Plan::new();
+    loop {
+        let first_left = match (left.peek(), right.peek()) {
+            (None, None) => break,
+            (None, Some(_)) => false,
+            (Some(_), None) => true,
+            (Some(a), Some(b)) => {
+                if overlaps(a.old, b.old) {
+                    return Err(Error::Syntax);
+                }
+                earlier(a.old, b.old)
+            }
+        };
+        let first = if first_left { &mut left } else { &mut right };
+        plan.single(first.take(), first_left);
+    }
+    plan.unchanged_to(n);
+    Ok(plan.regions)
+}
