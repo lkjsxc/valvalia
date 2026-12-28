@@ -31,6 +31,7 @@ class Cases:
 
     def reset(self, s):
         self.text = s
+        self.marks = {}
         self.add("set " + esc(s), show(s))
 
 
@@ -53,6 +54,23 @@ class Cases:
                    "delete": f"delete {a} {b}",
                    "replace": f"replace {a} {b} {esc(val)}"}[op]
         self.add(command, error + show(self.text))
+
+
+    def listing(self):
+        rows = sorted((a, key, b) for key, (a, b) in self.marks.items())
+        end = max((b for a, key, b in rows), default=0)
+        return f"marks {end}" + "".join(f" {key}:{a}-{b}" for a, key, b in rows)
+
+    def mark(self, key, a, b):
+        bounds = {len(self.text[:i].encode()) for i in range(len(self.text)+1)}
+        ok = key not in self.marks and a < b and {a, b} <= bounds
+        if ok:
+            self.marks[key] = (a, b)
+        self.add(f"mark {key} {a} {b}", ("" if ok else "invalid ") + self.listing())
+
+    def unmark(self, key):
+        old = self.marks.pop(key, None)
+        self.add(f"unmark {key}", ("" if old else "invalid ") + self.listing())
 
 
 def fixtures(n):
@@ -119,6 +137,14 @@ def fixtures(n):
                 order += f" {side}:{esc(parts.pop(-side))}"
                 side ^= 1
             c.add("chunks -", order + " |" + esc(s))
+    if n >= 7:
+        c.reset("0123456789é")
+        for key, a in enumerate([0, 3, 4, 1, 2, 5, 5, 4, 3, 8, 7, 6, 5]):
+            c.mark(key, a, 12 if key == 4 else a + 2)
+        for args in [(7, 0, 1), (50, 1, 1), (51, 11, 12), (52, 8, 18)]:
+            c.mark(*args)
+        for key in [4, 1, 7, 7, 2, 5, 9, 3, 8, 10, 11, 0, 6, 12]:
+            c.unmark(key)
     return c
 
 
@@ -149,7 +175,7 @@ def verify(c, engine, witness):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 7))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 8))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"

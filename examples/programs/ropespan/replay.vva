@@ -45,8 +45,14 @@ pub fn show(text: &str, size: leaf::Size) -> String {
 pub fn run(log: &str) -> String {
     let mut output = String::new();
     let mut text = rope::from_text("");
+    let mut marks: crate::interval::Index = None;
     for line in log.lines() {
         let (op, arg) = line.split_once(' ').unwrap();
+        if op == "mark" || op == "unmark" {
+            output.push_str(&crate::marks::modify(&text, &mut marks, op, arg));
+            continue;
+        }
+        if op == "set" { marks = None; }
         if op == "insert" || op == "delete" || op == "replace" {
             let change = edit::parse(op, arg).unwrap();
             match edit::apply(&text, &change) {

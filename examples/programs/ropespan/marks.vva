@@ -1,0 +1,44 @@
+use crate::interval::{self, Index, Span};
+use crate::coordinate;
+use crate::rope::Rope;
+use crate::edit;
+
+pub fn valid(text: &Rope, s: Span) -> bool {
+    s.start < s.end
+        && coordinate::locate(text, s.start).is_ok()
+        && coordinate::locate(text, s.end).is_ok()
+}
+
+pub fn describe(marks: &Index) -> String {
+    let mut result = format!("marks {}", interval::maximum(marks));
+    for s in interval::ordered(marks) {
+        result.push_str(&format!(" {}:{}-{}", s.id, s.start, s.end));
+    }
+    result.push('\n');
+    result
+}
+
+pub fn modify(text: &Rope, marks: &mut Index, op: &str, arg: &str) -> String {
+    let mut accepted = false;
+    if op == "mark" {
+        let (key, range) = arg.split_once(' ').unwrap();
+        let id = edit::position(key).unwrap();
+        let (start, end) = edit::pair(range).unwrap();
+        let record = Span { id, start, end };
+        if valid(text, record) && interval::find(marks, id).is_none() {
+            *marks = interval::insert(marks, record);
+            accepted = true;
+        }
+    } else {
+        let id = edit::position(arg).unwrap();
+        if let Some(record) = interval::find(marks, id) {
+            *marks = interval::remove(marks, record);
+            accepted = true;
+        }
+    }
+    if accepted {
+        describe(marks)
+    } else {
+        format!("invalid {}", describe(marks))
+    }
+}

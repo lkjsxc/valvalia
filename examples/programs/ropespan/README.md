@@ -4,8 +4,8 @@ Run from the repository root with a prebuilt valvalia in `VALVALIA_COMPILER`.
 
 ```sh
 printf '%s\n' 'set leaf🌱\n' | "$VALVALIA_COMPILER" run examples/programs/ropespan/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 7
 ```
 
 The driver needs Python 3 and rustc. One UTF-8 command per LF-terminated line.
@@ -17,3 +17,4 @@ Use `left TEXT` to prepend and `right TEXT` to append. Each reply checks AVL bal
 `insert A TEXT`, `delete A B` and `replace A B TEXT` use byte offsets and half-open ranges. Reversed ranges fail before checking A then B.
 `locate BYTE` and `byte LINE COLUMN` map zero-based scalar columns. Only LF starts a new line. CR counts as a scalar.
 `chunks -` alternates front (0) and back (1), then shows the reassembled text. Each slice borrows the tree directly.
+`mark ID A B` adds a nonempty span on scalar boundaries. `unmark ID` removes it. IDs must be unique. A marks reply shows the maximum end and records in start/ID order. `set` clears all marks.

@@ -1,0 +1,166 @@
+// Nonempty byte spans. Equal starts are ordered by the globally unique ID.
+use std::rc::Rc;
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub id: usize,
+}
+
+pub fn less(a: Span, b: Span) -> bool {
+    a.start < b.start || (a.start == b.start && a.id < b.id)
+}
+
+pub type Index = Option<Rc<Entry>>;
+
+#[derive(Clone)]
+pub struct Entry {
+    pub span: Span,
+    pub left: Index,
+    pub right: Index,
+    pub max_end: usize,
+    pub height: usize,
+    pub count: usize,
+}
+
+pub fn maximum(root: &Index) -> usize {
+    match root {
+        Some(node) => node.max_end,
+        None => 0,
+    }
+}
+
+pub fn count(root: &Index) -> usize {
+    match root {
+        Some(node) => node.count,
+        None => 0,
+    }
+}
+
+fn height(root: &Index) -> usize {
+    match root {
+        Some(node) => node.height,
+        None => 0,
+    }
+}
+
+fn build(left: Index, span: Span, right: Index) -> Index {
+    let max_end = maximum(&left).max(span.end).max(maximum(&right));
+    let height = height(&left).max(height(&right)) + 1;
+    let count = count(&left) + count(&right) + 1;
+    Some(Rc::new(Entry {
+        span,
+        left,
+        right,
+        max_end,
+        height,
+        count,
+    }))
+}
+
+// Build bottom-up after each rotation. Retain an unmodified grandchild by
+// cloning its handle, so older versions keep both their shape and metadata.
+fn balance(left: Index, span: Span, right: Index) -> Index {
+    if height(&left) > height(&right) + 1 {
+        let high = left.as_ref().unwrap();
+        if height(&high.left) >= height(&high.right) {
+            let down = build(high.right.clone(), span, right);
+            return build(high.left.clone(), high.span, down);
+        }
+        let pivot = high.right.as_ref().unwrap();
+        let a = build(high.left.clone(), high.span, pivot.left.clone());
+        let b = build(pivot.right.clone(), span, right);
+        return build(a, pivot.span, b);
+    }
+    if height(&right) > height(&left) + 1 {
+        let high = right.as_ref().unwrap();
+        if height(&high.right) >= height(&high.left) {
+            let down = build(left, span, high.left.clone());
+            return build(down, high.span, high.right.clone());
+        }
+        let pivot = high.left.as_ref().unwrap();
+        let a = build(left, span, pivot.left.clone());
+        let b = build(pivot.right.clone(), high.span, high.right.clone());
+        return build(a, pivot.span, b);
+    }
+    build(left, span, right)
+}
+
+pub fn insert(root: &Index, span: Span) -> Index {
+    assert!(span.start < span.end);
+    let Some(n) = root else {
+        return build(None, span, None);
+    };
+    if less(span, n.span) {
+        let child = insert(&n.left, span);
+        balance(child, n.span, n.right.clone())
+    } else {
+        assert!(less(n.span, span));
+        let child = insert(&n.right, span);
+        balance(n.left.clone(), n.span, child)
+    }
+}
+
+fn take_first(root: &Index) -> (Span, Index) {
+    let n = root.as_ref().unwrap();
+    if n.left.is_none() {
+        return (n.span, n.right.clone());
+    }
+    let (first, tail) = take_first(&n.left);
+    (first, balance(tail, n.span, n.right.clone()))
+}
+
+pub fn remove(root: &Index, key: Span) -> Index {
+    let Some(n) = root else { return None; };
+    if less(key, n.span) {
+        let child = remove(&n.left, key);
+        return balance(child, n.span, n.right.clone());
+    }
+    if less(n.span, key) {
+        let child = remove(&n.right, key);
+        return balance(n.left.clone(), n.span, child);
+    }
+    if n.right.is_none() {
+        return n.left.clone();
+    }
+    if n.left.is_none() {
+        return n.right.clone();
+    }
+    let (next, tail) = take_first(&n.right);
+    balance(n.left.clone(), next, tail)
+}
+
+pub fn find(root: &Index, id: usize) -> Option<Span> {
+    let n = root.as_ref()?;
+    if n.span.id == id {
+        return Some(n.span);
+    }
+    if let Some(found) = find(&n.left, id) {
+        return Some(found);
+    }
+    find(&n.right, id)
+}
+
+fn visit(root: &Index, spans: &mut Vec<Span>) -> (usize, usize, usize) {
+    let Some(n) = root else { return (0, 0, 0); };
+    let (lh, lm, lc) = visit(&n.left, spans);
+    assert!(n.span.start < n.span.end);
+    if let Some(prev) = spans.last() {
+        assert!(less(*prev, n.span));
+    }
+    spans.push(n.span);
+    let (rh, rm, rc) = visit(&n.right, spans);
+    let high = lh.max(rh) + 1;
+    let last = lm.max(rm).max(n.span.end);
+    let total = lc + rc + 1;
+    assert!(lh <= rh + 1 && rh <= lh + 1);
+    assert!(n.height == high && n.max_end == last && n.count == total);
+    (high, last, total)
+}
+
+pub fn ordered(root: &Index) -> Vec<Span> {
+    let mut spans = Vec::new();
+    visit(root, &mut spans);
+    spans
+}

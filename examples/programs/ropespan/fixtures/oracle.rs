@@ -24,10 +24,19 @@ fn show(s: &str) -> String {
     format!("ok {} {} {} |{}", s.len(), s.chars().count(), s.matches('\n').count(), escape(s))
 }
 
+fn listing(marks: &[(usize, usize, usize)]) -> String {
+    let mut result = format!("marks {}", marks.iter().map(|m| m.2).max().unwrap_or(0));
+    let mut copy = marks.to_vec();
+    copy.sort();
+    for (a, id, b) in copy { result.push_str(&format!(" {id}:{a}-{b}")); }
+    result
+}
+
 fn main() {
     let mut log = String::new();
     io::stdin().read_to_string(&mut log).unwrap();
     let mut s = String::new();
+    let mut marks: Vec<(usize, usize, usize)> = Vec::new();
     for line in log.lines() {
         let (op, arg) = line.split_once(' ').unwrap();
         let t = decode(arg);
@@ -104,7 +113,21 @@ fn main() {
                 println!(" |{}", escape(&s));
                 continue;
             }
-            "set" => s = t,
+            "mark" | "unmark" => {
+                let mut args = arg.split_whitespace().map(|a| a.parse::<usize>().unwrap());
+                let id = args.next().unwrap();
+                let old = marks.iter().position(|m| m.1 == id);
+                if op == "mark" {
+                    let (a, b) = (args.next().unwrap(), args.next().unwrap());
+                    if old.is_none() && a < b && s.get(a..b).is_some() {
+                        marks.push((a,id,b));
+                    } else { print!("invalid "); }
+                } else if let Some(i) = old { marks.remove(i); }
+                else { print!("invalid "); }
+                println!("{}", listing(&marks));
+                continue;
+            }
+            "set" => { s = t; marks.clear(); }
             "left" => s.insert_str(0, &t),
             "right" => s.push_str(&t),
             _ => panic!(),

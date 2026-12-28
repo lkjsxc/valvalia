@@ -1,3 +1,5 @@
+mod interval;
+mod marks;
 mod chunks;
 mod coordinate;
 mod edit;
