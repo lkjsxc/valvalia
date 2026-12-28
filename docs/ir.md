@@ -1500,7 +1500,19 @@ scalar or affine payload. It carries an authenticated type flag (binary type
 tag 47). The zero-field form represents an opaque owner. IR cannot construct,
 call with, or drop a live opaque owner. The checker propagates obligations
 through sealed structs, tuples, fixed arrays, affine enums and vectors,
-including direct function parameters and results. An array of such values
+including direct function parameters and results.
+
+For cleanup at a join, a nonempty path of constant fields in a conditionally
+live local is absent if every incoming edge proves that the root is dead,
+that the path or a parent has moved, or that an earlier join proved the
+same absence. Thus [moving the payload](../tests/conformance/linear_loans/join_payload.vvair)
+and moving the whole owner on different edges permit `drop-if` of the local.
+[Copying the payload](../tests/conformance/linear_loans/join_copy.vvair)
+leaves it live. These facts give no permission to read or write storage.
+An overlapping [refill](../tests/conformance/linear_loans/join_refill.vva)
+clears the fact. A loop retains only facts supported on every backedge.
+
+An array of such values
 can be dropped only after every whole slot has left the array on every
 incoming path. Only distinct, constant field projections count as evidence.
 An empty array needs no moves. The type table may describe an

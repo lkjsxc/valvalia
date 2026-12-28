@@ -2010,8 +2010,15 @@ fn obligation_absent(state: &State, place: &Place) -> bool {
 
 fn collect_absent_obligations(a: &State, b: &State, output: &mut Vec<Place>) {
     for place in a.definitely_moved.iter().chain(a.absent_obligations.iter()) {
-        if place.projections.iter().any(|projection| matches!(projection, Projection::VariantField(..)))
-            && !output.contains(place) && obligation_absent(a, place) && obligation_absent(b, place) {
+        // The candidate is absent in a by construction. For a conditional
+        // local, b can prove a field absent by having no owner at all.
+        // A possibly live owner still needs evidence for that exact path.
+        let variant = place.projections.iter().any(|step| matches!(step, Projection::VariantField(..)));
+        let field = (!a.live.at(place.local) || !b.live.at(place.local))
+            && !place.projections.is_empty()
+            && place.projections.iter().all(|step| matches!(step, Projection::Field(_)));
+        if (variant || field) && !output.contains(place)
+            && ((field && !b.maybe_live.at(place.local)) || obligation_absent(b, place)) {
             output.push(place.clone());
         }
     }
@@ -3297,7 +3304,7 @@ fn merge(types: &[Type], function: &Function, mut a: State, mut b: State, linear
     if !b.reachable {
         return a;
     }
-    // A variant payload can be absent on all edges for different reasons.
+    // A field or variant payload can be absent for different reasons on each edge.
     // Keep that absence for cleanup without marking the storage as moved.
     if linear {
         let mut absent_obligations = Vec::new();

@@ -1905,13 +1905,14 @@ may not contain a trait object such as `Box<dyn Store>`: the concrete type
 behind a shared method could hold a cell. Other types in the program may
 use cells and trait objects.
 
-At a branch join, extracting the payload on one arm leaves an empty shell,
-while passing the token to another function on the other arm leaves no local.
-The current ownership facts can lose that distinction and refuse the final
-cleanup. Transfer the whole token to a settlement function in **each** arm,
-for example `if cancel { compensate(pending) } else { complete(pending) }`.
-Both arms now reach the join with the local moved. See the
-[branch settlement fixture](../tests/fixtures/cancel-delivery/branch_settlement.vva).
+One branch may extract a token's payload while the other passes the whole
+token to a settlement function. Cleanup sees an empty shell on the first
+path and no local on the second. The same rule lets one branch move
+[both tickets separately](../tests/conformance/linear_loans/join_pair.vva)
+and the other transfer the pair intact. Leaving
+[one ticket behind](../tests/conformance/linear_loans/join_partial.vva)
+still raises `E_OBLIGATION`. Both branches may also
+[transfer the whole token](../tests/fixtures/cancel-delivery/branch_settlement.vva).
 
 Cancellation uses ordinary authored control flow. The type rules require each
 token to reach a discharging operation. The provider's compensation law

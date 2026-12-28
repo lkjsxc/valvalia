@@ -104,10 +104,12 @@ fails_at tuple "$work/tuple.vva" 'E_OBLIGATION only the defining module may acce
 sed 's/let provider::Pending(request)/let (request,)/' "$work/tuple.vva" > "$work/positional.vva"
 fails_at positional "$work/positional.vva" 'E_TYPE type mismatch: expected (_), found provider::Pending'
 # On the inline arm the root is an extracted shell. On the other arm the
-# root is absent. Each arm transferring the token gives the join one state.
+# root is absent. Simply returning a number leaves the token live.
 passes_scalar branches "$fixtures/branch_settlement.vva" 31
 sed 's/Pending::compensate(pending)/let request = pending.request; -*request/' "$fixtures/branch_settlement.vva" > "$work/join.vva"
-fails_at join "$work/join.vva" 'cannot drop pending: live must-consume obligation'
+passes_scalar join "$work/join.vva" 31
+sed 's/Pending::compensate(pending)/-10i64/' "$fixtures/branch_settlement.vva" > "$work/unsettled.vva"
+fails_at unsettled "$work/unsettled.vva" 'cannot drop pending: live must-consume obligation'
 fails_at borrow "$fixtures/borrow_payload.vva" '7:9: E_OBLIGATION a protected linear owner loan may not replace, move, drop or escape its payload'
 # Raw producers must obey the same rule where the loan leaves for the helper.
 sed 's/^linear struct /struct /' "$fixtures/borrow_payload.vva" > "$work/borrow-unmarked.vva"
