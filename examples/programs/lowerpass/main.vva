@@ -1,3 +1,6 @@
+mod allocate;
+mod emit;
+mod machine;
 mod live;
 mod lower;
 mod common;
@@ -35,6 +38,13 @@ fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     if stage < 9 { return; }
     let ranges = live::Analyze {}.run(f);
     live::show(&ranges, text);
+    if stage < 10 { return; }
+    let alloc = allocate::scan(f.size, &ranges);
+    allocate::show(&alloc, text);
+    let code = emit::compile(f, &alloc);
+    machine::show(&code, text);
+    let outcome = machine::run(&code, f.first, f.second);
+    text.push_str(&format!("output {}\n", outcome.show()));
 }
 
 fn batch(source: &str, stage: usize) -> String {

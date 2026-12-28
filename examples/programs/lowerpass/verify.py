@@ -93,3 +93,101 @@ def intervals(oracle, run, actual, compare):
     expected = run([oracle, "intervals"], inputs)
     compare("intervals", expected, "".join(RANGES.findall(actual)))
     return RANGES.sub("", actual)
+
+
+CODE = re.compile(r"^allocation (\d+)\n((?:assign \d+ [rs]\d+\n)*)"
+                  r"machine (\d+) (\d+)\n(.*?)^output ([^\n]+)\n", re.M | re.S)
+
+
+def replay(assembly, slots, original, args):
+    regs = {f"r{i}": 0 for i in range(4)}
+    frame = {f"s{i}": 0 for i in range(slots)}
+    program = []
+    for line in assembly.splitlines():
+        op, *fields = line.split()
+        if op == "label":
+            assert int(fields[0]) == len(program)
+            program.append([])
+        else:
+            for field in fields:
+                if field.startswith("r"):
+                    assert field in regs
+                if field.startswith("s"):
+                    assert field in frame
+            program[-1].append((op, fields))
+    pc = 0
+    fuel = 10000
+    for _ in range(20002):
+        if pc < original:
+            if not fuel:
+                return "fuel"
+            fuel -= 1
+        for op, fields in program[pc]:
+            d = fields[0]
+            if op == "go":
+                pc = int(d)
+                break
+            if op == "choose":
+                pc = int(fields[0 if flag else 1])
+                break
+            if op == "ret":
+                return f"{regs[d]} {regs[fields[1]]}"
+            if op == "test":
+                flag = regs[d] != 0
+                continue
+            a = fields[1]
+            if op == "in":
+                regs[d] = args[int(a)]
+            elif op == "lit":
+                regs[d] = int(a)
+            elif op == "mov":
+                regs[d] = regs[a]
+            elif op == "store":
+                frame[d] = regs[a]
+            elif op == "load":
+                regs[d] = frame[a]
+            else:
+                x, y = regs[a], regs[fields[2]]
+                if op == "div":
+                    if not y:
+                        return "division-by-zero"
+                    value = abs(x) // abs(y) * (-1 if (x < 0) != (y < 0) else 1)
+                else:
+                    value = {"add": x + y, "sub": x - y, "mul": x * y,
+                             "eq": x == y, "lt": x < y}[op]
+                regs[d] = (value + 2**31) % 2**32 - 2**31
+        else:
+            raise AssertionError("machine block fell through")
+    raise AssertionError("unbounded edge cycle")
+
+
+def machines(actual, expected):
+    args = [list(map(int, line.split()[1:])) for line in expected.splitlines()
+            if line.startswith("fn ")]
+    outcomes = re.findall(r"^source (.+)$", expected, re.M)
+    code = CODE.findall(actual)
+    ranges = RANGES.findall(actual)
+    assert len(args) == len(code) == len(ranges) == len(outcomes) > 0
+    spills = 0
+    for machine, live, inputs, want in zip(code, ranges, args, outcomes):
+        n, places, slots, original, assembly, result = machine
+        locations = {}
+        spills += int(n)
+        assert int(slots) == int(n) + 4
+        for row in places.splitlines():
+            _, v, place = row.split()
+            assert v not in locations
+            assert int(place[1:]) < (4 if place.startswith("r") else int(n))
+            locations[v] = place
+        occupied = {}
+        for row in live.splitlines()[1:-1]:
+            _, v, lo, hi = row.split()
+            place = locations.pop(v)
+            others = occupied.setdefault(place, [])
+            assert all(end < int(lo) or int(hi) < start for start, end in others)
+            others.append((int(lo), int(hi)))
+        assert not locations
+        observed = replay(assembly, int(slots), int(original), inputs)
+        assert result == observed == want, (inputs, result, observed, want)
+    assert spills > 0
+    return CODE.sub("", actual)

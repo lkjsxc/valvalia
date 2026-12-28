@@ -1,0 +1,131 @@
+//! A spilled operand temporarily borrows a physical register. Save its
+//! occupant in a private frame slot, and restore it before any transfer.
+use crate::allocate::{Allocation, Place, WIDTH};
+use crate::machine::{Machine, Word};
+use crate::model::*;
+
+// At most three distinct registers are required by one instruction.
+// A scratch register must never be a direct operand or destination.
+struct Scratch {
+    busy: [bool; WIDTH],
+    saved: [bool; WIDTH],
+    base: usize,
+}
+
+fn scratch(alloc: &Allocation) -> Scratch {
+    Scratch {
+        busy: [false; WIDTH],
+        saved: [false; WIDTH],
+        base: alloc.slots,
+    }
+}
+
+impl Scratch {
+    fn reserve(&mut self, place: Place) {
+        if let Place::Register(reg) = place {
+            self.busy[reg] = true;
+        }
+    }
+
+    fn take(&mut self, code: &mut Vec<Word>) -> usize {
+        for reg in 0..WIDTH {
+            if !self.busy[reg] {
+                self.busy[reg] = true;
+                self.saved[reg] = true;
+                code.push(Word::Store(self.base + reg, reg));
+                return reg;
+            }
+        }
+        panic!("scratch register exhaustion")
+    }
+
+    fn read(&mut self, place: Place, code: &mut Vec<Word>) -> usize {
+        match place {
+            Place::Register(r) => r,
+            Place::Spill(slot) => {
+                let r = self.take(code);
+                code.push(Word::Load(r, slot));
+                r
+            }
+            Place::Zero => {
+                let r = self.take(code);
+                code.push(Word::Literal(r, 0));
+                r
+            }
+        }
+    }
+
+    fn restore(&self, code: &mut Vec<Word>) {
+        for r in 0..WIDTH {
+            if self.saved[r] {
+                code.push(Word::Load(r, self.base + r));
+            }
+        }
+    }
+}
+
+fn instruction(i: Inst, alloc: &Allocation, code: &mut Vec<Word>) {
+    let mut temps = scratch(alloc);
+    let dest = alloc.get(i.dst);
+    let left = alloc.get(i.x);
+    let right = alloc.get(i.y);
+    temps.reserve(dest);
+    temps.reserve(left);
+    temps.reserve(right);
+    let d = match dest {
+        Place::Register(r) => r,
+        Place::Spill(_) => temps.take(code),
+        Place::Zero => panic!("missing destination"),
+    };
+    match i.op {
+        Op::Input => code.push(Word::Input(d, i.imm)),
+        Op::Literal => code.push(Word::Literal(d, i.imm)),
+        Op::Copy => {
+            let x = temps.read(left, code);
+            code.push(Word::Move(d, x));
+        }
+        _ => {
+            let x = temps.read(left, code);
+            let y = temps.read(right, code);
+            code.push(Word::Binary(i.op, d, x, y));
+        }
+    }
+    if let Place::Spill(slot) = dest {
+        code.push(Word::Store(slot, d));
+    }
+    temps.restore(code);
+}
+
+fn terminate(exit: Exit, alloc: &Allocation, code: &mut Vec<Word>) {
+    let mut temps = scratch(alloc);
+    match exit {
+        Exit::Go(to) => code.push(Word::Jump(to)),
+        Exit::Branch(v, a, b) => {
+            let r = temps.read(alloc.get(v), code);
+            code.push(Word::Test(r));
+            // Loads leave the test flag unchanged.
+            temps.restore(code);
+            code.push(Word::Choose(a, b));
+        }
+        Exit::Return(x, y) => {
+            temps.reserve(alloc.get(x));
+            temps.reserve(alloc.get(y));
+            let first = temps.read(alloc.get(x), code);
+            let second = temps.read(alloc.get(y), code);
+            code.push(Word::Return(first, second));
+        }
+    }
+}
+
+pub fn compile(f: &Function, alloc: &Allocation) -> Machine {
+    let mut blocks = Vec::new();
+    for b in &f.blocks {
+        let mut code = Vec::new();
+        for i in &b.code {
+            instruction(*i, alloc, &mut code);
+        }
+        terminate(b.exit, alloc, &mut code);
+        blocks.push(code);
+    }
+    Machine { slots: alloc.slots + WIDTH, blocks, original: f.original }
+}
