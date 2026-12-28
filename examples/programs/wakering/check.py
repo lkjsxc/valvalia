@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 from oracle import simulate
+from timing import measure
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -15,7 +16,7 @@ V = os.environ["VALVALIA_COMPILER"]
 
 def run(*cmd):
     return subprocess.run(cmd, cwd=ROOT, check=True, stdout=subprocess.PIPE,
-                          timeout=50).stdout
+                          timeout=150).stdout
 
 
 def compare(name, actual, expected):
@@ -75,8 +76,9 @@ def expected(stage):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     parser.add_argument("--mutant", action="store_true")
+    parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
     if args.mutant and args.through != 6:
         parser.error("run the negative control through 6")
@@ -88,7 +90,7 @@ def main():
                 (dest / path.with_suffix(".rs").name).write_bytes(path.read_bytes())
         (dest / "witness.rs").write_bytes((HERE / "witness.rs").read_bytes())
         rust = dest / "witness"
-        run("rustc", "--edition=2021", dest / "witness.rs", "-o", rust)
+        run("rustc", "--edition=2021", "-O", dest / "witness.rs", "-o", rust)
         answer = expected(args.through)
         compare("rust", run(rust, str(args.through)), answer)
         root = HERE
@@ -111,6 +113,8 @@ def main():
                 actual = run(*base, f"files={HERE}", "--", "service", name)
                 compare(args.engine + " " + name, actual, answer)
                 print(actual.splitlines()[-1].decode(), flush=True)
+        if args.through >= 11:
+            measure(V, root / "main.vva", dest, rust, args.engine, args.full, run)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+mod load;
 mod service;
 mod limiter;
 mod scenario;
@@ -16,6 +17,11 @@ mod rounds;
 mod wake;
 
 fn main() {
+    if std::env::args().nth(1).unwrap() == "load" {
+        let args: Vec<String> = std::env::args().collect();
+        print!("{}", load::run(&args[2], args[3].parse().unwrap(), args[4].parse().unwrap()));
+        return;
+    }
     if std::env::args().nth(1).unwrap() == "service" {
         let text = std::fs::read_to_string(std::env::args().nth(2).unwrap()).unwrap();
         print!("{}", service::run(&text));

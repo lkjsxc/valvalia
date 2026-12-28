@@ -104,6 +104,7 @@ impl Context {
 }
 
 pub struct Pool {
+    pub report: bool,
     pub cx: Context,
     slots: Vec<Box<dyn Runnable>>,
     results: Vec<Option<usize>>,
@@ -112,6 +113,7 @@ pub struct Pool {
 impl Pool {
     pub fn new() -> Pool {
         Pool {
+            report: true,
             cx: Context {
                 current: 0,
                 clock: Clock::new(),
@@ -133,6 +135,12 @@ impl Pool {
 
     pub fn spawn(&mut self, job: Box<dyn Runnable>) -> usize {
         self.cx.submit(job)
+    }
+
+    pub fn total(&self) -> usize {
+        let mut sum = 0;
+        for result in &self.results { sum += result.unwrap(); }
+        sum
     }
 
     pub fn run(&mut self) {
@@ -165,6 +173,7 @@ impl Pool {
                 self.cx.tree.finish(id, &mut self.cx.log);
             }
         }
+        if !self.report { return; }
         for id in 0..self.results.len() {
             self.cx.current = id;
             self.cx.event("result", self.results[id].unwrap());
