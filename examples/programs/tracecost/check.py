@@ -29,6 +29,11 @@ def cases(stage):
         data = (FIX / "paths.trace").read_text()
         yield data, oracle.folded(oracle.immediate(data))
         yield "folded\nrun empty", ""
+    if stage >= 5:
+        for name in ("reuse", "paths"):
+            body = (FIX / f"{name}.trace").read_text().split("\n", 1)[1]
+            yield "hot\n" + body, oracle.hot(oracle.immediate(body))
+        yield "hot\nrun empty", "total 0 0\n"
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -78,7 +83,7 @@ def run(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

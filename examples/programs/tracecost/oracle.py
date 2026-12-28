@@ -80,3 +80,20 @@ def weights(records):
 
 def folded(records):
     return "".join(f"{path} {n}\n" for path, n in sorted(weights(records).items()))
+
+
+def hot(records):
+    from collections import Counter
+    own, inclusive, calls, costs = (Counter() for _ in range(4))
+    for _, _, _, w, names in records:
+        own[names[-1]] += w
+        inclusive.update({name: w for name in names})
+        for edge in zip(names, names[1:]):
+            calls[edge] += 1
+            costs[edge] += w
+    out = [f"total {len(records)} {sum(own.values())}"]
+    for name in sorted(inclusive, key=lambda key: (-own[key], key)):
+        out.append(f"hot {name} {own[name]} {inclusive[name]}")
+    for a, b in sorted(calls):
+        out.append(f"edge {a} {b} {calls[a, b]} {costs[a, b]}")
+    return "".join(line + "\n" for line in out)

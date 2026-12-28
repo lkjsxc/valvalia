@@ -156,6 +156,7 @@ fn symbol(table: &Symbols, pc: u32) -> String {
 fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
     let mut out = String::new();
     let mut paths = std::collections::BTreeMap::<String, u64>::new();
+    let mut heat = Heat::default();
     let mut table = Symbols::new();
     let mut version = 0;
     for event in events {
@@ -176,6 +177,7 @@ fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
             Event::Hit(seq, id, weight, stack) => {
                 if mode != "maps" {
                     let names: Vec<_> = stack.iter().map(|&pc| symbol(&table, pc)).collect();
+                    if mode == "hot" { heat.hit(&names, u64::from(weight)); continue; }
                     if mode == "folded" {
                         *paths.entry(names.join(";")).or_default() += u64::from(weight);
                         continue;
@@ -187,6 +189,45 @@ fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
             }
         }
     }
+    if mode == "hot" { return Ok(heat.report()); }
     for (name, n) in paths { writeln!(out, "{name} {n}").unwrap(); }
     Ok(out)
+}
+
+#[derive(Default)]
+struct Heat {
+    count: usize,
+    weight: u64,
+    functions: std::collections::BTreeMap<String, (u64, u64)>,
+    edges: std::collections::BTreeMap<(String, String), (usize, u64)>,
+}
+
+impl Heat {
+    fn hit(&mut self, names: &[String], w: u64) {
+        self.count += 1;
+        self.weight += w;
+        for (index, name) in names.iter().enumerate() {
+            let costs = self.functions.entry(name.clone()).or_default();
+            if index + 1 == names.len() { costs.0 += w; }
+            if !names[..index].contains(name) { costs.1 += w; }
+        }
+        for pair in names.windows(2) {
+            let edge = self.edges.entry((pair[0].clone(), pair[1].clone())).or_default();
+            edge.0 += 1;
+            edge.1 += w;
+        }
+    }
+
+    fn report(self) -> String {
+        let mut out = format!("total {} {}\n", self.count, self.weight);
+        let mut costs: Vec<_> = self.functions.into_iter().collect();
+        costs.sort_by_key(|(_, (own, _))| std::cmp::Reverse(*own));
+        for (name, (own, incl)) in costs {
+            writeln!(out, "hot {name} {own} {incl}").unwrap();
+        }
+        for ((a, b), (n, w)) in self.edges {
+            writeln!(out, "edge {a} {b} {n} {w}").unwrap();
+        }
+        out
+    }
 }

@@ -1,0 +1,75 @@
+use std::collections::{BTreeMap, BTreeSet};
+use crate::frames::Record;
+use crate::fold;
+
+#[derive(Default)]
+struct Function {
+    own: u64,
+    inclusive: u64,
+}
+
+#[derive(Default)]
+struct Edge {
+    calls: usize,
+    weight: u64,
+}
+
+struct Profile<'a> {
+    functions: BTreeMap<&'a str, Function>,
+    edges: BTreeMap<(&'a str, &'a str), Edge>,
+    samples: usize,
+    weight: u64,
+}
+
+impl<'a> Profile<'a> {
+    fn new() -> Self {
+        Self {
+            functions: BTreeMap::new(),
+            edges: BTreeMap::new(),
+            samples: 0,
+            weight: 0,
+        }
+    }
+
+    fn charge(mut self, path: &[&'a str], weight: u64) -> Self {
+        let mut seen = BTreeSet::new();
+        for (i, &name) in path.iter().enumerate() {
+            if seen.insert(name) {
+                self.functions.entry(name).or_default().inclusive += weight;
+            }
+            if i + 1 == path.len() {
+                self.functions.entry(name).or_default().own += weight;
+            }
+            if i > 0 {
+                let edge = self.edges.entry((path[i - 1], name)).or_default();
+                edge.calls += 1;
+                edge.weight += weight;
+            }
+        }
+        self.samples += 1;
+        self.weight += weight;
+        self
+    }
+
+    fn report(self) -> String {
+        let mut out = format!("total {} {}\n", self.samples, self.weight);
+        let mut ranked: Vec<(&str, Function)> = self.functions.into_iter().collect();
+        ranked.sort_by(|a, b| (b.1.own, a.0).cmp(&(a.1.own, b.0)));
+        for (name, cost) in ranked {
+            out.push_str(&format!("hot {name} {} {}\n", cost.own, cost.inclusive));
+        }
+        for ((caller, callee), edge) in self.edges {
+            out.push_str(&format!("edge {caller} {callee} {} {}\n", edge.calls, edge.weight));
+        }
+        out
+    }
+}
+
+pub fn summarize(rows: &[Record]) -> String {
+    let paths = fold::paths(rows);
+    let mut profile = Profile::new();
+    for (i, path) in paths.iter().enumerate() {
+        profile = profile.charge(path, rows[i].weight as u64);
+    }
+    profile.report()
+}
