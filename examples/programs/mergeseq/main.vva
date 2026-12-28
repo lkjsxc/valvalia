@@ -1,5 +1,7 @@
 mod arena;
 mod orders;
+mod inbox;
+mod network;
 mod edit;
 mod replay;
 mod clock;

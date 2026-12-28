@@ -1,0 +1,55 @@
+use crate::edit::{Entry, Replica, Operation};
+use crate::clock::Vector;
+
+#[derive(Clone)]
+struct Envelope {
+    number: usize,
+    op: Operation,
+}
+
+#[derive(Clone)]
+pub struct Inbox {
+    waiting: Vec<Envelope>,
+    released: Vec<usize>,
+}
+
+pub fn new() -> Inbox {
+    Inbox { waiting: Vec::new(), released: Vec::new() }
+}
+
+impl Inbox {
+    fn ready(&self, local: &Vector) -> Option<usize> {
+        for i in 0..self.waiting.len() {
+            if local.dominates(&self.waiting[i].op.needs) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    // Choose the earliest arrived ready operation each time. An operation
+    // can unblock a predecessor in this queue, even from a different site.
+    pub fn receive<R: Replica<Entry, Clock = Vector, Op = Operation>>(
+        &mut self, doc: &mut R, number: usize, op: Operation,
+    ) {
+        self.waiting.push(Envelope { number, op });
+        while let Some(i) = self.ready(&doc.clock()) {
+            let message = self.waiting.remove(i);
+            doc.integrate(message.op);
+            self.released.push(message.number);
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let mut line = "released".to_string();
+        for id in &self.released {
+            line.push_str(&format!(" {}", id));
+        }
+        line.push_str(" waiting");
+        for item in &self.waiting {
+            line.push_str(&format!(" {}", item.number));
+        }
+        line.push('\n');
+        line
+    }
+}

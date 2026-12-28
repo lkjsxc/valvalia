@@ -15,8 +15,21 @@ def between(left, right, site, tick):
 
 class Doc:
     def __init__(self):
+        self.pending, self.released = [], []
         self.rows = []
         self.clock = [0] * 8
+
+    def send(self, n, op):
+        self.pending.append((n, op))
+        while True:
+            for i, (index, message) in enumerate(self.pending):
+                if all(a >= b for a, b in zip(self.clock, message[4])):
+                    self.pending.pop(i)
+                    self.released.append(index)
+                    self.apply(message)
+                    break
+            else:
+                return
 
     def visible(self):
         return sorted((k, c) for k, c, dead in self.rows if not dead)
@@ -56,13 +69,28 @@ class Doc:
 
 def predict(log):
     docs, ops = [Doc() for _ in range(8)], []
+    cut, delayed = None, []
     ids = [()]
     for line in log.splitlines():
         cmd, *args = line.split()
         if cmd == 'reset':
             docs, ops = [Doc() for _ in range(8)], []
+            cut, delayed = None, []
         elif cmd == 'send':
-            docs[int(args[0])].apply(ops[int(args[1])])
+            site, n = map(int, args)
+            if (site == cut) != (ops[n][0] == cut):
+                delayed.append((site, n))
+            else:
+                docs[site].send(n, ops[n])
+        elif cmd == 'cut':
+            cut = int(args[0])
+        elif cmd == 'heal':
+            for site, n in delayed:
+                docs[site].send(n, ops[n])
+            cut, delayed = None, []
+        elif cmd == 'queue':
+            d = docs[int(args[0])]
+            yield ' '.join(map(str, ['released', *d.released, 'waiting', *(i for i, _ in d.pending)]))
         elif cmd == 'orders':
             for order in itertools.permutations(ops):
                 replica = Doc()

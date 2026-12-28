@@ -20,6 +20,9 @@ fn number(s: &str) -> Result<usize, Error> {
 pub struct Replay {
     docs: Vec<Arena>,
     log: Vec<Operation>,
+    queues: Vec<crate::inbox::Inbox>,
+    link: crate::network::Link,
+    delayed: Vec<(usize, usize)>,
 }
 
 pub fn start() -> Replay {
@@ -27,10 +30,21 @@ pub fn start() -> Replay {
     for _ in 0..WIDTH {
         docs.push(empty());
     }
-    Replay { docs, log: Vec::new() }
+    Replay {
+        docs,
+        log: Vec::new(),
+        queues: vec![crate::inbox::new(); WIDTH],
+        link: crate::network::open(),
+        delayed: Vec::new(),
+    }
 }
 
 impl Replay {
+    fn deliver(&mut self, site: usize, n: usize) {
+        let op = self.log[n].clone();
+        self.queues[site].receive(&mut self.docs[site], n, op);
+    }
+
     pub fn step(&mut self, w: &[&str]) -> Result<String, Error> {
         if w.len() == 1 && w[0] == "reset" {
             *self = start();
@@ -47,6 +61,14 @@ impl Replay {
             }
             return Ok(crate::orders::independent(&self.log));
         }
+        if w.len() == 1 && w[0] == "heal" {
+            self.link = crate::network::open();
+            while !self.delayed.is_empty() {
+                let (site, n) = self.delayed.remove(0);
+                self.deliver(site, n);
+            }
+            return Ok(String::new());
+        }
         if w.len() < 2 {
             return Err(Error::Syntax);
         }
@@ -62,12 +84,18 @@ impl Replay {
             if n >= self.log.len() {
                 return Err(Error::Syntax);
             }
-            let op = self.log[n].clone();
-            let clock = self.docs[site].clock();
-            if !clock.dominates(&op.needs) || clock.seen[op.stamp.site] >= op.stamp.tick {
-                return Err(Error::Syntax);
+            if self.link.allows(self.log[n].stamp.site, site) {
+                self.deliver(site, n);
+            } else {
+                self.delayed.push((site, n));
             }
-            self.docs[site].integrate(op);
+            return Ok(String::new());
+        }
+        if w[0] == "queue" && w.len() == 2 {
+            return Ok(self.queues[site].describe());
+        }
+        if w[0] == "cut" && w.len() == 2 {
+            self.link = crate::network::cut(site);
             return Ok(String::new());
         }
         let value = if w[0] == "ins" && w.len() == 4 {

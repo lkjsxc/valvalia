@@ -44,11 +44,21 @@ struct Op {
 }
 #[derive(Default,Clone)]
 struct Doc {
+    pending: Vec<usize>,
+    released: Vec<usize>,
     rows: BTreeMap<Key, (char,Option<(usize,usize)>)>,
     clock: [usize;8],
 }
 
 impl Doc {
+    fn send(&mut self,n:usize,ops:&[Op]) {
+        self.pending.push(n);
+        while let Some(i) = self.pending.iter().position(|&j| ops[j].needs.iter().zip(self.clock).all(|(&x,y)|x<=y)) {
+            let j=self.pending.remove(i);
+            self.apply(&ops[j]);
+            self.released.push(j);
+        }
+    }
     fn apply(&mut self, op: &Op) {
         debug_assert!(self.clock.iter().zip(op.needs).all(|(a,b)| *a>=b));
         self.clock[op.site] = op.tick;
@@ -87,6 +97,8 @@ fn permutations(order: &mut [usize], at: usize, visit: &mut impl FnMut(&[usize])
 }
 
 fn main() {
+    let mut cut = None;
+    let mut delayed: Vec<(usize,usize)> = vec![];
     let mut docs = vec![Doc::default();8];
     let mut ops: Vec<Op> = vec![];
     let mut ids = vec![vec![]];
@@ -94,8 +106,26 @@ fn main() {
         let line = line.unwrap();
         let w: Vec<_> = line.split_whitespace().collect();
         match w[0] {
-            "reset" => { docs = vec![Doc::default();8]; ops.clear(); }
-            "send" => docs[w[1].parse::<usize>().unwrap()].apply(&ops[w[2].parse::<usize>().unwrap()]),
+            "reset" => { docs = vec![Doc::default();8]; ops.clear(); cut=None; delayed.clear(); }
+            "send" => {
+                let s:usize=w[1].parse().unwrap();
+                let n:usize=w[2].parse().unwrap();
+                if (Some(s)==cut)!=(Some(ops[n].site)==cut) {delayed.push((s,n))}
+                else {docs[s].send(n,&ops)}
+            }
+            "cut" => cut=Some(w[1].parse().unwrap()),
+            "heal" => {
+                cut=None;
+                for (s,n) in delayed.drain(..) {docs[s].send(n,&ops);}
+            }
+            "queue" => {
+                let d=&docs[w[1].parse::<usize>().unwrap()];
+                print!("released");
+                for n in &d.released {print!(" {n}");}
+                print!(" waiting");
+                for n in &d.pending {print!(" {n}");}
+                println!();
+            }
             "orders" => permutations(&mut [0,1,2,3,4,5],0,&mut |order|{
                 let mut doc = Doc::default();
                 for &i in order {doc.apply(&ops[i]);}
