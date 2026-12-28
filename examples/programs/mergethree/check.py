@@ -1,5 +1,6 @@
 """Batch comparisons against independent Rust and Python witnesses."""
 import argparse
+from itertools import product
 import os
 from pathlib import Path
 import subprocess
@@ -23,13 +24,33 @@ def packet(op, *fields):
     return ' '.join([op] + [x.hex() or '-' for x in fields])
 
 
+def small():
+    return [b''.join(rows) for n in range(5) for rows in product((b'a\n', b'b\n'), repeat=n)]
+
+
+def distance(a, b):
+    # Longest common subsequence, keeping one row.
+    row = [0] * (len(b) + 1)
+    for line in a:
+        old = row
+        row = [0]
+        for j, other in enumerate(b):
+            row.append(old[j] + 1 if line == other else max(old[j+1], row[-1]))
+    return len(a) + len(b) - 2 * row[-1]
+
+
 def cases(stage):
     yield from (HERE / 'fixtures/lines.txt').read_text().splitlines()
+    if stage >= 2:
+        for a, b in product(small(), repeat=2):
+            yield packet('D', a, b)
 
 
 def verify(case, answer):
     op, *raw = case.split()
     fields = [bytes.fromhex(x) if x != '-' else b'' for x in raw]
+    if op == 'D':
+        assert int(answer[2:]) == distance(*(x.splitlines(True) for x in fields))
     if op == 'L':
         recovered = b''.join(bytes.fromhex(x.split('=')[1]) for x in answer.split()[2:])
         assert recovered == fields[0]
@@ -54,7 +75,7 @@ def compare(engine, oracle, requests, source=HERE):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 2), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))

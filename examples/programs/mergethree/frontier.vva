@@ -1,0 +1,55 @@
+// Myers wavefront indexed by deletion count j. On layer d the diagonal
+// x-y is 2*j-d. This avoids negative indices and stores only one parity.
+pub struct Search {
+    pub distance: usize,
+    pub deletes: usize,
+    pub rows: Vec<Vec<usize>>,
+}
+
+// Select the incoming edge ending furthest along this diagonal. Prefer
+// insertion on equal endpoints (deletion only wins from equal starts).
+pub fn deletion(previous: &[usize], j: usize) -> bool {
+    j > 0 && (j == previous.len() || previous[j-1] >= previous[j])
+}
+
+pub fn advance(previous: &[usize], j: usize) -> usize {
+    if previous.is_empty() {
+        return 0;
+    }
+    if deletion(previous, j) {
+        previous[j-1] + 1
+    } else {
+        previous[j]
+    }
+}
+
+pub fn search(a: &[&[u8]], b: &[&[u8]], trace: bool) -> Search {
+    let mut rows = Vec::new();
+    let mut previous: Vec<usize> = Vec::new();
+    let mut d = 0;
+    loop {
+        let mut current = Vec::with_capacity(d + 1);
+        let mut j = 0;
+        while j <= d {
+            let mut x = advance(&previous, j);
+            let mut y = x + d - 2 * j;
+            while x < a.len() && y < b.len() && a[x] == b[y] {
+                x += 1;
+                y += 1;
+            }
+            if x == a.len() && y == b.len() {
+                if trace && d > 0 {
+                    rows.push(previous);
+                }
+                return Search { distance: d, deletes: j, rows };
+            }
+            current.push(x);
+            j += 1;
+        }
+        if trace && d > 0 {
+            rows.push(previous);
+        }
+        previous = current;
+        d += 1;
+    }
+}

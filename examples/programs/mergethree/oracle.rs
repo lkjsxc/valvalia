@@ -27,9 +27,26 @@ fn spans(raw: &[u8]) -> String {
     answer
 }
 
+// Rectangular dynamic program. No diagonal pruning.
+fn costs(a: &[&[u8]], b: &[&[u8]]) -> Vec<Vec<usize>> {
+    let mut table = vec![vec![0; b.len()+1]; a.len()+1];
+    for x in 0..=a.len() {
+        for y in 0..=b.len() {
+            table[x][y] = if x == 0 {y} else if y == 0 {x}
+                else if a[x-1] == b[y-1] {table[x-1][y-1]}
+                else {1+table[x-1][y].min(table[x][y-1])};
+        }
+    }
+    table
+}
+
 fn solve(op: &str, fields: &[Vec<u8>]) -> String {
     match op {
         "L" => spans(&fields[0]),
+        "D" => {
+            let (a,b) = (lines(&fields[0]), lines(&fields[1]));
+            format!("D {}", costs(&a,&b)[a.len()][b.len()])
+        }
         _ => panic!("bad request"),
     }
 }

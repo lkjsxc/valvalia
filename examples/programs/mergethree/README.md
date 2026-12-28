@@ -12,3 +12,5 @@ source as hexadecimal or a dash for empty. L takes one source and returns the
 line count and half-open byte spans with C (CRLF), L (LF) or U (unterminated),
 then the exact bytes in hex. Each source is limited to 1 MiB and 2048 lines.
 The complete batch must fit in memory. Only stdin and stdout are used.
+
+D BASE SIDE returns the shortest count of line insertions and deletions.

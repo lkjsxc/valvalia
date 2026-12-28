@@ -1,3 +1,4 @@
+mod frontier;
 mod codec;
 mod request;
 mod lines;
@@ -6,6 +7,13 @@ use request::{Request, Error};
 
 fn execute(req: &Request) -> Result<String, Error> {
     let base = lines::split(&req.fields[0])?;
+    if req.fields.len() == 2 {
+        let side = lines::split(&req.fields[1])?;
+        if req.op == b'D' {
+            let found = frontier::search(&base.lines, &side.lines, false);
+            return Ok(format!("D {}", found.distance));
+        }
+    }
     match req.op {
         b'L' if req.fields.len() == 1 => Ok(lines::report(&base)),
         _ => Err(Error::Syntax),
