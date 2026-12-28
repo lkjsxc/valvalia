@@ -24,6 +24,11 @@ fn run(mode: &str, text: &str) -> Result<String, Error> {
     }
     let errors = crate::coverage::inspect(&mut checker, &nodes);
     if !errors.is_empty() { return Ok(format_errors(mode, text, &errors)); }
+    if mode == "value" || mode == "run" {
+        let value = crate::eval::evaluate(&nodes, root, &checker.links)?;
+        if mode == "value" { return Ok(value); }
+        return Ok(format!("{}\n= {}", checker.report(&nodes, &ty), value));
+    }
     if mode == "bindings" { return Ok(checker.report(&nodes, &ty)); }
     Ok(crate::render::show(&mut checker.arena, &ty))
 }

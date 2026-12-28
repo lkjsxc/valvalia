@@ -1,0 +1,115 @@
+//! Closures hold the scope at definition time. A recursive scope contains
+//! syntax indices, never its own closures, so no strong reference cycle forms.
+use std::rc::Rc;
+use crate::syntax::{Kind, Node};
+
+#[derive(Clone)]
+pub enum Value {
+    Number(i64),
+    Truth(bool),
+    Data(String, Rc<Vec<Value>>),
+    Function(Rc<Closure>),
+}
+
+pub struct Closure {
+    pub enter: Box<dyn Fn(Value) -> Frame>,
+}
+
+pub struct Frame {
+    pub body: usize,
+    pub env: Env,
+}
+
+#[derive(Clone)]
+enum Entry { Bound(Value), Recursive }
+
+pub struct Scope {
+    binder: usize,
+    value: Entry,
+    outer: Env,
+}
+
+pub type Env = Option<Rc<Scope>>;
+
+pub fn bind(outer: &Env, binder: usize, value: Value) -> Env {
+    Some(Rc::new(Scope { binder, value: Entry::Bound(value), outer: outer.clone() }))
+}
+
+pub fn group(outer: &Env, id: usize) -> Env {
+    Some(Rc::new(Scope { binder: id, value: Entry::Recursive, outer: outer.clone() }))
+}
+
+pub fn closure(n: &Node, env: &Env) -> Value {
+    let parameter = n.kids[0];
+    let body = n.kids[1];
+    let saved = env.clone();
+    Value::Function(Rc::new(Closure {
+        enter: Box::new(move |x| Frame { body, env: bind(&saved, parameter, x) }),
+    }))
+}
+
+pub fn lookup_value(nodes: &[Node], env: Env, target: usize) -> Result<Value, crate::syntax::Error> {
+    let mut current = env;
+    while let Some(scope) = current {
+        if let Entry::Bound(value) = &scope.value {
+            if target == scope.binder { return Ok(value.clone()); }
+        } else {
+            let rec = &nodes[scope.binder];
+            for i in 0..rec.kids.len() - 1 {
+                if target == rec.kids[i] {
+                    let lambda = &nodes[nodes[target].kids[0]];
+                    return Ok(closure(lambda, &Some(scope.clone())));
+                }
+            }
+        }
+        current = scope.outer.clone();
+    }
+    Err(crate::syntax::error(nodes[target].at, "missing binding"))
+}
+
+pub fn data(tag: &str, items: Vec<Value>) -> Value {
+    Value::Data(tag.to_string(), Rc::new(items))
+}
+
+pub fn display(value: &Value) -> String {
+    match value {
+        Value::Number(x) => x.to_string(),
+        Value::Truth(b) => b.to_string(),
+        Value::Function(_) => "<function>".to_string(),
+        Value::Data(tag, fields) => {
+            let mut items = Vec::new();
+            for field in fields.iter() { items.push(display(field)); }
+            let inner = items.join(", ");
+            if tag == "tuple" { return format!("({})", inner); }
+            if tag == "list" { return format!("[{}]", inner); }
+            if items.is_empty() { return tag.clone(); }
+            format!("{}({})", tag, inner)
+        }
+    }
+}
+
+pub fn matches_pattern(nodes: &[Node], id: usize, value: &Value, env: &mut Env) -> bool {
+    let n = &nodes[id];
+    if n.kind == Kind::Param {
+        if n.text != "_" { *env = bind(env, id, value.clone()); }
+        return true;
+    }
+    match value {
+        Value::Number(x) => n.text.parse::<i64>().ok() == Some(*x),
+        Value::Truth(b) => n.text == b.to_string(),
+        Value::Function(_) => false,
+        Value::Data(tag, fields) => {
+            if n.text == "::" {
+                if tag != "list" || fields.is_empty() { return false; }
+                if !matches_pattern(nodes, n.kids[0], &fields[0], env) { return false; }
+                let tail = data("list", fields[1..].to_vec());
+                return matches_pattern(nodes, n.kids[1], &tail, env);
+            }
+            if n.text != *tag || fields.len() != n.kids.len() { return false; }
+            for i in 0..n.kids.len() {
+                if !matches_pattern(nodes, n.kids[i], &fields[i], env) { return false; }
+            }
+            true
+        }
+    }
+}

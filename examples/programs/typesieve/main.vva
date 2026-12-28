@@ -1,3 +1,6 @@
+mod countdown;
+mod value;
+mod eval;
 mod diagnostic;
 mod coverage;
 mod data;
