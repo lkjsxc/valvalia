@@ -26,6 +26,7 @@ for mode in off on; do
             exit 1
         fi
     done <<'CASES'
+reject_open_self_equality|7:6|E_GENERIC lifetime 'b is used in an associated type, but neither the type, the trait nor an equality bound of the implementation determines it
 fixed_is_not_fresh|7:25|E_TRAIT Reader does not implement Read
 constructor_escape|9:5|E_BORROW text conflicts with shared borrow held by kept.label (created at 9:46)
 constructor_not_fresh|9:5|E_TRAIT Rec does not implement $std::convert::From
@@ -74,6 +75,7 @@ if [[ -n $rustc ]]; then
                     fi
                 else
                     case "$name" in
+                        reject_open_*) reason='error[E0207]' ;;
                         fixed_is_not_fresh) reason='implementation of `Read` is not general enough' ;;
                         constructor_not_fresh) reason='implementation of `From` is not general enough' ;;
                         fixed_assumption_is_not_fresh) reason='error[E0277]' ;;

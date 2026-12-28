@@ -1,0 +1,8 @@
+// expect: reject E_GENERIC
+// witness: {"rustAccept":false,"rustCode":"E0207"}
+// Writing the same application through an alias gives no independent equality.
+struct Each<I> { item: I }
+type Alias<I> = Each<I>;
+trait Give { type Out; }
+impl<'b, I> Give for Each<I> where Alias<I>: Give<Out = &'b usize> { type Out = &'b usize; }
+pub fn probe() -> i64 { 1 }

@@ -1,0 +1,10 @@
+// expect: reject E_GENERIC
+// witness: {"rustAccept":false,"rustCode":"E0207"}
+// The equality holds for one 'b only once 'b is known.
+struct Mark { size: usize }
+struct Each<I> { item: I, size: usize }
+trait Turn<'x> { type Out; }
+trait Give { type Out; fn size(&self) -> usize; }
+impl<'x> Turn<'x> for usize { type Out = &'x Mark; }
+impl<'b, I: Turn<'b, Out = &'b Mark>> Give for Each<I> { type Out = &'b Mark; fn size(&self) -> usize { self.size } }
+pub fn probe() -> i64 { Each { item: 1usize, size: 3 }.size() as i64 }

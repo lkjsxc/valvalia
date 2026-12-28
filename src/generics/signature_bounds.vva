@@ -601,7 +601,7 @@ fn own_member(terms: &[Term], goal: Goal, member: &str, expected: usize) -> bool
 }
 
 /// The bound, member and type of `Iterator<Item = T>`.
-fn equality(terms: &[Term], bound: usize) -> Option<(usize, usize, usize)> {
+pub(super) fn equality(terms: &[Term], bound: usize) -> Option<(usize, usize, usize)> {
     match &terms[bound] {
         Term::Named(name, parts) if name == "$associated-equality" && parts.len() == 3 => Some((parts[0], parts[1], parts[2])),
         _ => None,

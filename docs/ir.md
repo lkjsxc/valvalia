@@ -524,7 +524,7 @@ A place is `LOCAL` followed by zero or more projections:
 | `deref` | Referent of a reference or owned box, the payload of an rc block, or the payload of the refcell a guard holds. |
 | `field INDEX` | Struct field or statically bounded fixed-array slot. |
 | `variant TAG FIELD` | Enum payload field, requiring a checked active-tag fact. |
-| `index LOCAL` | Sequence element at the initialized index local. |
+| `index LOCAL` | Sequence element selected by a shared read of the initialized index local, even when writing the element. |
 
 Projection types, mutability and index types are checked. A fixed-array
 `field K` requires K < the declared length and selects the element type.
@@ -1325,6 +1325,8 @@ Every other operation is a boundary, which requires the owner closed first:
   drop, a consuming use or an exclusive borrow of the local is a change. A write
   through it is not;
 - an edge to an instruction where such a local no longer holds a value;
+- `par`, for every open owner. Both calls start with the same guarantees, so a
+  guard in one call cannot establish an invariant for the other.
 - `return`, for every owner behind a reference. Storage of the frame ends unseen.
 
 A `drop`, `drop-if` or `assign` that ends exactly the storage of the owner is no

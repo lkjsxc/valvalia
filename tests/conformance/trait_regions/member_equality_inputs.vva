@@ -1,0 +1,8 @@
+// expect: value 5
+// witness: {}
+// An equality for the same trait on a different receiver or with a different argument can determine the output.
+struct Each<I> { item: I }
+trait Give<A> { type Out; }
+impl<'b, I: Give<u8, Out = &'b usize>> Give<u8> for Each<I> { type Out = &'b usize; }
+impl<'b, I> Give<u16> for Each<I> where Each<I>: Give<u8, Out = &'b usize> { type Out = &'b usize; }
+pub fn probe() -> i64 { Each { item: 5i64 }.item }
