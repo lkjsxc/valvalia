@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
-from fixtures import reference, speed
+from fixtures import reference, speed, ownership
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -98,13 +98,15 @@ def check(args, work):
         (work / 'expected-speed').write_bytes(expected_speed)
         speed.measure(run, compare, COMPILER, HERE / 'main.vva', args.engine,
                       job.split(b'\n', 1)[1], expected_speed)
+    if args.through >= 12:
+        ownership.check(FIX, work, COMPILER, args.engine)
     print(f'{args.engine} through {args.through} complete, {got.count(bytes([10]))} rows')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 13), required=True)
     parser.add_argument('--mutant', action='store_true')
     (ROOT / 'target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / 'target') as tmp:

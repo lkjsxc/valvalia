@@ -1,0 +1,11 @@
+struct Cache { block: [u8; 4] }
+impl Cache {
+    fn name(&self) -> &[u8] { &self.block[..2] }
+    fn evict(&mut self) { self.block = [0u8; 4]; }
+}
+fn main() {
+    let mut cache = Cache { block: *b"leaf" };
+    let name = cache.name();
+    assert!(name[0] == 108);
+    cache.evict();
+}

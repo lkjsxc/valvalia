@@ -146,3 +146,13 @@ Reporting, checksum comparison and compiler startup are outside the
 interval. The Rust witness uses direct byte updates, models clock events
 independently and checks cumulative observation and image digests,
 trace byte counts and digests per phase, and every final byte.
+
+## Ownership controls
+
+Section 12 lists the expected valvalia and Rust diagnostics. Each pair
+under fixtures/loans uses identical source for both languages. The harness
+runs each passing twin on Rust and the selected engine with no grants.
+The invalid partner must fail at the named ownership check. The five
+cases cover eviction during a live borrow, overlapping mutable views,
+a returned local name, a consumed handle and a journal iterator kept
+past the image lifetime.

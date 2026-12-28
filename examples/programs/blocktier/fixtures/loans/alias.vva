@@ -1,0 +1,8 @@
+fn main() {
+    let mut block = [0u8; 4];
+    let left = &mut block[..];
+    let right = &mut block[..];
+    left[0] = 7;
+    right[1] = 5;
+    assert!(block[0] + block[1] == 12);
+}

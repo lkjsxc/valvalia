@@ -1,0 +1,7 @@
+fn name(page: &[u8]) -> &[u8] {
+    &page[..2]
+}
+fn main() {
+    let block = [65u8, 66, 67];
+    assert!(name(&block)[0] == 65);
+}
