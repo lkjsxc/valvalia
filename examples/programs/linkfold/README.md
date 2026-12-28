@@ -110,3 +110,23 @@ section. The harness checks the compiler diagnostics before the speed run.
 
     python3 -B examples/programs/linkfold/check.py native --through 12
     python3 -B examples/programs/linkfold/check.py interpreter --through 12
+
+## Two readers
+
+Requests 13 and 14 split the same ordered input arena in half and submit
+the two reads in opposite orders. Each arm reads object headers, sections,
+symbols, relocations and archive members from the frozen byte buffers.
+Standard input is read before scheduling. The arms need no host authority.
+They share the arena and return tables whose views still refer to it.
+The join processes the first half first, including errors, and only then
+uses archive extraction and the normal request 9 link.
+
+    "$VALVALIA_COMPILER" run examples/programs/linkfold/main.vva --engine native --grant input --grant out --grant threads=2 < target/linkfold/thread.in
+
+The interpreter provides the reference order. On Linux the native check
+also observes the worker in /proc during a repeated run. Both orders must
+match the sequential image, map and first error exactly. The full checks
+include the benchmark and can take many minutes in the interpreter.
+
+    python3 -B examples/programs/linkfold/check.py native --through 13
+    python3 -B examples/programs/linkfold/check.py interpreter --through 13

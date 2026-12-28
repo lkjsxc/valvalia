@@ -1,0 +1,63 @@
+// The arena is frozen before either reader starts. A batch borrows its
+// names and contents from that arena. Archive policy runs only at join.
+use crate::object::{Object, Fault, decode};
+use crate::wire::frame;
+use crate::archive::extract;
+
+enum Input<'a> {
+    File(Object<'a>),
+    Archive(Vec<Object<'a>>),
+}
+
+fn read<'a>(arena: &'a [Vec<u8>], begin: usize, end: usize) -> Result<Vec<Input<'a>>, Fault> {
+    let mut result = Vec::new();
+    for i in begin..end {
+        let bytes = &arena[i];
+        if !bytes.is_empty() && bytes[0] == 65 {
+            let mut at = 1usize;
+            let mut members = Vec::new();
+            while at < bytes.len() {
+                members.push(decode(frame(bytes, &mut at)?)?);
+            }
+            result.push(Input::Archive(members));
+        } else {
+            result.push(Input::File(decode(bytes)?));
+        }
+    }
+    Ok(result)
+}
+
+fn append<'a>(files: &mut Vec<Object<'a>>, batch: Vec<Input<'a>>, base: usize,
+              trace: bool, out: &mut String) {
+    let mut number = base;
+    for entry in batch {
+        match entry {
+            Input::File(obj) => files.push(obj),
+            Input::Archive(pool) => extract(pool, number, files, trace, out),
+        }
+        number += 1;
+    }
+}
+
+pub fn collect<'a>(arena: &'a [Vec<u8>], mode: u8, out: &mut String) -> Result<Vec<Object<'a>>, Fault> {
+    let mut objects = Vec::new();
+    let end = arena.len();
+    if mode != 13 && mode != 14 {
+        let batch = read(arena, 0, end)?;
+        append(&mut objects, batch, 0, mode == 3, out);
+        return Ok(objects);
+    }
+
+    let mid = end / 2;
+    // Submit either half first. Consume results, including failures,
+    // strictly in input order so archive selection and ties cannot vary.
+    let (left, right) = if mode == 13 {
+        par { read(arena, 0, mid), read(arena, mid, end) }
+    } else {
+        let (b, a) = par { read(arena, mid, end), read(arena, 0, mid) };
+        (a, b)
+    };
+    append(&mut objects, left?, 0, false, out);
+    append(&mut objects, right?, mid, false, out);
+    Ok(objects)
+}

@@ -3,7 +3,7 @@ import argparse
 from itertools import permutations
 import os
 import shutil
-from time import perf_counter
+from time import perf_counter, sleep
 from pathlib import Path
 from struct import pack
 import subprocess
@@ -322,6 +322,75 @@ def ownership(engine):
         print(f"{label}: Rust {rust_error}, {diagnostic}, both twins ran", flush=True)
 
 
+def submissions(mode):
+    inputs, answer = sample_image()
+    # The second archive member also defines f, but the earlier one wins.
+    archive = link(65, inputs[1], unit(("f", 3)))
+    yield link(mode, *inputs), answer
+    yield link(mode, inputs[0], archive), answer
+    yield link(mode, b"L\x03", b"X"), "error version 1\n"
+    yield link(mode, inputs[0], b"X"), "error magic 0\n"
+
+    # Resolve two independent references through members on opposite
+    # sides of the split. Padding and symbol order affect the image.
+    sections = [[("t", 0, bytes(4))], [("t", 1, b"A")], [("t", 3, b"B")]]
+    root = obj(sections[0], [("_start", 3, 0, 0), ("f", 0, 0, 0), ("g", 0, 0, 0)],
+               [(0, 0, 0, 1, 0), (0, 2, 1, 2, 0)])
+    f = obj(sections[1], [("f", 3, 0, 0)])
+    g = obj(sections[2], [("g", 3, 0, 0)])
+    memory, bases, report = layout(sections)
+    patch(memory, 0, 0, bases[1, 0])
+    patch(memory, 2, 1, bases[2, 0])
+    index = {"_start": 0, "f": bases[1, 0], "g": bases[2, 0]}
+    yield link(mode, root, link(65, f), link(65, g), obj()), packed_image(memory, index, report)
+
+
+def observe_threads(executable, data, expected):
+    # Sample only our linked program. Repeating the batch gives the Linux
+    # scheduler many chances to run the observer while a worker is alive.
+    source, result = WORK / "thread.in", WORK / "thread.out"
+    copies = 64
+    source.write_bytes(data * copies)
+    peak = 0
+    with source.open("rb") as inp, result.open("wb") as out:
+        with subprocess.Popen([executable], stdin=inp, stdout=out) as proc:
+            tasks = Path(f"/proc/{proc.pid}/task")
+            deadline = perf_counter() + 30
+            try:
+                while proc.poll() is None and peak < 2 and perf_counter() < deadline:
+                    try:
+                        peak = max(peak, len(os.listdir(tasks)))
+                    except FileNotFoundError:
+                        break
+                    sleep(0.0001)
+                proc.wait(timeout=max(0.1, deadline-perf_counter()))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+    if proc.returncode or result.read_bytes() != expected * copies:
+        raise SystemExit("native thread observation changed the linked result")
+    if peak < 2:
+        raise SystemExit("no simultaneous native worker observed")
+    print(f"native Linux tasks observed {peak}", flush=True)
+
+
+def threaded(engine, command, model):
+    expected = b"".join((s + ".\n").encode("latin1") for _, s in submissions(9))
+    serial = b"".join(frame(b) for b, _ in submissions(9))
+    if run([model], serial) != expected or run(command, serial) != expected:
+        raise SystemExit("sequential thread fixture differs from oracle")
+    paired = b"".join(frame(b) for mode in (13, 14) for b, _ in submissions(mode))
+    if run(command + ["--grant", "threads=2"], paired) != expected * 2:
+        raise SystemExit("paired decode differs from sequential image or diagnostic")
+    if engine == "native":
+        program = WORK / "pair-program"
+        run([COMPILER, "build", command[2], "--grant", "input", "--grant", "out",
+             "--grant", "threads=2", "-o", program], b"")
+        observe_threads(program, paired, expected * 2)
+    print(f"{engine} forward and reverse match sequential replies", flush=True)
+
+
 def check(engine, stage):
     examples = list(cases(stage))
     data = b"".join(frame(b) for b, _ in examples)
@@ -343,6 +412,8 @@ def check(engine, stage):
         mutation(command)
     if stage >= 12:
         ownership(engine)
+    if stage >= 13:
+        threaded(engine, command, model)
     if stage >= 11:
         benchmark(command, engine, model)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
@@ -352,7 +423,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--through", type=int, choices=range(1, 13))
+    action.add_argument("--through", type=int, choices=range(1, 14))
     action.add_argument("--profile", type=int, choices=range(1, 401), metavar="OBJECTS")
     args = parser.parse_args()
     if args.profile:

@@ -1,5 +1,4 @@
-use crate::object::{Object, Fault, decode};
-use crate::wire::frame;
+use crate::object::Object;
 use crate::symbols::resolve;
 use std::collections::HashSet;
 
@@ -22,15 +21,10 @@ fn needed<'a>(objects: &[Object<'a>]) -> HashSet<&'a str> {
 
 // Select one at a time. An extracted member can introduce a reference
 // satisfied by an earlier member, or satisfy two references at once.
-pub fn extract<'a>(data: &'a [u8], input: usize, objects: &mut Vec<Object<'a>>,
-                   trace: bool, out: &mut String) -> Result<(), Fault> {
-    let mut pos = 1usize;
-    let mut pool = Vec::new();
+pub fn extract<'a>(mut pool: Vec<Object<'a>>, input: usize, objects: &mut Vec<Object<'a>>,
+                   trace: bool, out: &mut String) {
     let mut numbers = Vec::new();
-    while pos < data.len() {
-        numbers.push(pool.len());
-        pool.push(decode(frame(data, &mut pos)?)?);
-    }
+    for i in 0..pool.len() { numbers.push(i); }
     loop {
         let missing = needed(objects);
         let mut next = None;
@@ -45,5 +39,4 @@ pub fn extract<'a>(data: &'a [u8], input: usize, objects: &mut Vec<Object<'a>>,
         if trace { out.push_str(&format!("pull {input} {slot}\n")); }
         objects.push(pool.remove(i));
     }
-    Ok(())
 }

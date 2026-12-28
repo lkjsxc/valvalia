@@ -1,3 +1,4 @@
+mod inputs;
 mod vm;
 mod image;
 mod pool;
@@ -20,14 +21,8 @@ fn request(data: &[u8], out: &mut String, binary: &mut Vec<u8>) -> Result<(), ob
         object::dump(&obj, out);
     } else {
         let arena = wire::files(data, pos)?;
-        let mut objects = Vec::new();
-        for (index, part) in arena.iter().enumerate() {
-            if !part.is_empty() && part[0] == 65 {
-                archive::extract(part, index, &mut objects, mode == 3, out)?;
-            } else {
-                objects.push(object::decode(part)?);
-            }
-        }
+        let objects = inputs::collect(&arena, mode, out)?;
+        let mode = if mode == 13 || mode == 14 { 9u8 } else { mode };
         if mode == 3 { return Ok(()); }
         let table = symbols::resolve(&objects);
         if mode == 2 || mode == 8 {
@@ -65,7 +60,7 @@ fn request(data: &[u8], out: &mut String, binary: &mut Vec<u8>) -> Result<(), ob
     Ok(())
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let batch = input.read_to_end().unwrap();
     let mut pos = 0usize;
     while pos < batch.len() {
