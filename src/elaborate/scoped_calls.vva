@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type RegionBindings = BTreeMap<Label, BTreeSet<Region>>;
 
-/// Available only while proving the signature at a direct call. These
+/// Collected while checking a declaration or a direct call. These
 /// substitutions are obligations on the caller, never solver assumptions.
 #[derive(Default)]
 pub(super) struct Forwarding {
     pub(super) source: Option<usize>,
     pub(super) regions: BTreeMap<String, Region>,
+    pub(super) recursive: BTreeSet<String>,
 }
 
 fn region(scope: usize, name: &str) -> Region {
@@ -559,7 +560,7 @@ impl Compiler<'_> {
             let Some(requested) = crate::generics::trait_regions::argument(self.source, path) else { return Ok(false); };
             let a::TraitRegion::Function(scope, name) = requested.region else { return Ok(false); };
             let contracts = self.contracts.as_ref().unwrap();
-            if scope != callee || scope == contracts.active_scope || !contracts.parameters.contains(&ty) {
+            if scope != callee || !contracts.parameters.contains(&ty) {
                 return Ok(false);
             }
             (path.clone(), node.span, name)
@@ -568,9 +569,18 @@ impl Compiler<'_> {
         let crate::generics::TraitIdentity::Applied(owner, arguments, Some(needed)) = &identity
             else { return Ok(false); };
         self.trait_argument_contract(ty, &identity, span)?;
-        if self.satisfies_identity(ty, &identity) { return Ok(true); }
+        let satisfied = self.satisfies_identity(ty, &identity);
         let contracts = self.contracts.as_ref().unwrap();
-        let Some(given) = contracts.rigid.get(&ty) else { return Ok(false); };
+        let Some(given) = contracts.rigid.get(&ty) else { return Ok(satisfied); };
+        if callee == contracts.active_scope {
+            // The exact premise proves the trait at this one lifetime. A fresh
+            // bound or an independent implementation needs no such restriction.
+            if satisfied && given.contains(&identity) {
+                inputs.recursive.insert(name);
+            }
+            return Ok(satisfied);
+        }
+        if satisfied { return Ok(true); }
         let mut fixed: Option<Region> = None;
         for assumption in given {
             let crate::generics::TraitIdentity::Applied(other, values, Some(input)) = assumption else { continue; };
@@ -601,6 +611,11 @@ impl Compiler<'_> {
         // The caller's own `T: Trait<'x>` proves this function's bound, so the
         // lifetime this bound names is the caller's 'x.
         if let Some(contracts) = &self.contracts {
+            if let Some(names) = contracts.recursive_inputs.get(&target) {
+                for name in names {
+                    insert_region(&mut bindings, Label::Lifetime(name.clone()), region(instance.source, name));
+                }
+            }
             for application in crate::generics::trait_lifetimes::applications(self.source, instance.source) {
                 let Some(ty) = instance.substitutions.get(&application.subject) else { continue; };
                 let Some(regions) = contracts.trait_lifetimes.get(&(*ty, application.owner)) else { continue; };

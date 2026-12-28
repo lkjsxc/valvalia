@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+struct Command<'a> { key: &'a [u64] }
+trait Visit<C> { fn visit(&mut self, c: C) -> u64; }
+fn send<'x, V: Visit<Command<'x>>>(v: &mut V, c: Command<'x>, n: u64) -> u64 {
+    if n == 0 { v.visit(c) } else {
+        let short = vec![n];
+        send(v, Command { key: &short }, n - 1)
+    }
+}
+pub fn probe() -> u64 { 4 }
