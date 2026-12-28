@@ -22,6 +22,9 @@ def cases(stage):
         expected = (FIX / "maps.out").read_text()
         compare("range model", oracle.audit(data).encode(), expected.encode())
         yield data, expected
+    if stage >= 3:
+        data = (FIX / "reuse.trace").read_text()
+        yield data, oracle.frames(oracle.immediate(data))
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -71,7 +74,7 @@ def run(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

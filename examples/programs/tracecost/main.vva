@@ -1,3 +1,4 @@
+mod frames;
 mod maps;
 mod lookup;
 mod fields;
@@ -11,6 +12,7 @@ fn request(text: &str) -> Result<String, Problem> {
     match mode {
         "read" => Ok(trace::describe(&run)),
         "maps" => Ok(maps::audit(&run)),
+        "frames" => Ok(frames::describe(&frames::immediate(&run)?)),
         _ => Err(Problem::Invalid(0, "mode".to_string())),
     }
 }

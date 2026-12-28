@@ -98,8 +98,7 @@ fn request(text: &str) -> Answer<String> {
         }
         r.finish()?;
     }
-    if mode == "maps" { return analyze(mode, events); }
-    if mode != "read" { return Err("error 0 1 mode\n".into()); }
+    if mode != "read" { return analyze(mode, events); }
     for event in events {
         match event {
             Event::Map(_, edits) => {
@@ -154,7 +153,7 @@ fn symbol(table: &Symbols, pc: u32) -> String {
     }
 }
 
-fn analyze(_mode: &str, events: Vec<Event>) -> Answer<String> {
+fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
     let mut out = String::new();
     let mut table = Symbols::new();
     let mut version = 0;
@@ -168,11 +167,17 @@ fn analyze(_mode: &str, events: Vec<Event>) -> Answer<String> {
                     }
                     Err(msg) => writeln!(out, "error {line} 1 {msg}").unwrap(),
                 }
+                if mode != "maps" { continue; }
                 write!(out, "version {version}").unwrap();
                 for (lo, (hi, name)) in &table { write!(out, " {lo}..{hi}={name}").unwrap(); }
                 out.push('\n');
             }
-            Event::Hit(_, _, _, stack) => {
+            Event::Hit(seq, id, weight, stack) => {
+                if mode != "maps" {
+                    let names: Vec<_> = stack.iter().map(|&pc| symbol(&table, pc)).collect();
+                    writeln!(out, "frame {seq} {version} {id} {weight} {}", names.join(" ")).unwrap();
+                    continue;
+                }
                 for pc in stack { writeln!(out, "at {pc} {}", symbol(&table, pc)).unwrap(); }
             }
         }

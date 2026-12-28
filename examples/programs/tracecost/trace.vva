@@ -7,6 +7,7 @@ pub struct Thread {
 
 pub struct Sample {
     pub seq: usize,
+    pub version: usize,
     pub thread: u32,
     pub weight: u32,
     // Compact stack storage, independent of the input buffer.
@@ -69,7 +70,7 @@ fn read_map(row: &mut Fields) -> Result<Publication, Fault> {
     Ok(Publication { line: row.line, edits })
 }
 
-fn read_sample(row: &mut Fields, threads: &[Thread], seq: usize) -> Result<Sample, Fault> {
+fn read_sample(row: &mut Fields, threads: &[Thread], seq: usize, version: usize) -> Result<Sample, Fault> {
     let thread = row.number()?;
     if !threads.iter().any(|t| t.id == thread) {
         return Err(row.fail("thread"));
@@ -84,7 +85,7 @@ fn read_sample(row: &mut Fields, threads: &[Thread], seq: usize) -> Result<Sampl
         stack.extend_from_slice(&address.to_le_bytes());
     }
     row.end()?;
-    Ok(Sample { seq, thread, weight, stack })
+    Ok(Sample { seq, version, thread, weight, stack })
 }
 
 pub fn read(text: &str) -> Result<Run, Problem> {
@@ -95,6 +96,7 @@ pub fn read(text: &str) -> Result<Run, Problem> {
     header.end()?;
     let mut run = Run { name, threads: Vec::new(), events: Vec::new() };
     let mut seq = 0usize;
+    let mut version = 0usize;
     for (i, line) in lines.enumerate() {
         let mut row = scan(i + 2, line);
         match row.take()? {
@@ -107,12 +109,15 @@ pub fn read(text: &str) -> Result<Run, Problem> {
                 row.end()?;
                 run.threads.push(Thread { id, name });
             }
-            "map" => run.events.push(Event::Map(read_map(&mut row)?)),
+            "map" => {
+                run.events.push(Event::Map(read_map(&mut row)?));
+                version += 1;
+            }
             "sample" => {
                 if seq == 65536 {
                     return Err(Problem::Invalid(row.line, "samples".to_string()));
                 }
-                let sample = read_sample(&mut row, &run.threads, seq)?;
+                let sample = read_sample(&mut row, &run.threads, seq, version)?;
                 run.events.push(Event::Hit(sample));
                 seq += 1;
             }

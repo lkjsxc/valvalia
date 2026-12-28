@@ -45,3 +45,26 @@ def audit(data):
         if verb == "sample":
             out.extend(f"at {pc} {symbol(ranges, int(pc))}" for pc in words[3:])
     return "".join(line + "\n" for line in out)
+
+
+def immediate(body):
+    version = 0
+    ranges = []
+    records = []
+    for row in body.splitlines():
+        verb, *words = row.split()
+        if verb == "map":
+            ranges, error = publish(ranges, words)
+            assert not error, row
+            version += 1
+        if verb == "sample":
+            thread, weight, depth, *stack = map(int, words)
+            assert depth == len(stack)
+            names = tuple(symbol(ranges, pc) for pc in stack)
+            records.append((len(records), version, thread, weight, names))
+    return records
+
+
+def frames(records):
+    return "".join(f"frame {i} {v} {t} {w} {' '.join(names)}\n"
+                   for i, v, t, w, names in records)
