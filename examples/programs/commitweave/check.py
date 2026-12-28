@@ -158,10 +158,36 @@ def check_pack(engine, root, model):
         path.write_bytes(data)
 
 
+def parallel(engine, work, script, expected, store, sequential):
+    assert script.splitlines().count(b"pack") == 1
+    for direction in ("forward", "reverse"):
+        root = work / direction
+        root.mkdir()
+        cmd = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
+               "--grant", "input", "--grant", "out", "--grant", f"files={root}",
+               "--grant", "threads=2"]
+        command = f"pack {direction}\n".encode()
+        # Also join two empty lanes before admitting any objects.
+        replay = command + script.replace(b"\npack\n", b"\n" + command)
+        assert replay.splitlines().count(command.rstrip()) == 2
+        got = subprocess.run(cmd, input=replay, stdout=subprocess.PIPE,
+                             check=True, timeout=240).stdout
+        compare(direction, got, b"pack 0 0 0\n" + expected)
+        compare(direction, (root / "objects.cwp").read_bytes(), sequential)
+        verify_folder(root, store)
+        print(f"{engine} {direction} joined, {len(sequential)} bytes identical to sequential",
+              flush=True)
+    if engine == "native":
+        import workers
+        workers.run(work)
+
+
 def main():
+    if not __debug__:
+        raise RuntimeError("enable Python assertions to run Commit Weave checks")
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     start = time.monotonic()
     Path("target").mkdir(exist_ok=True)
@@ -199,7 +225,9 @@ def main():
             verify_folder(root, store)
         if args.through >= 10:
             check_pack(args.engine, root, model)
-        if args.through == 4:
+        if args.through >= 13:
+            parallel(args.engine, work, other, oracle, store, (root / "objects.cwp").read_bytes())
+        if args.through >= 4:
             ordering_control(args.engine, work)
         if args.through >= 12:
             import probes

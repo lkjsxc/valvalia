@@ -45,6 +45,9 @@ The builder sorts full paths and groups adjacent paths with the same
 directory prefix. It then orders child names with the slash rule before
 encoding. The walk keeps outstanding subtree names on a stack and loads
 one group of entries per advance. Consume a group before advancing again.
+On the tested compiler an outstanding entry keeps the walker borrowed.
+The analogous Rust Iterator implementation fails because its item type
+promises a view for the full cache lifetime.
 
 ## Commits and branches
 
@@ -206,15 +209,22 @@ variation. In particular, the native repack was slower in the final run.
 | Native after | 106.129 | 8.117 | 29.482 | 143.728 |
 | Rust with native after | 81.780 | 1.255 | 12.895 | 95.930 |
 
-The final interpreter/native ratio was 3,131.6. Commit creation was the
+The stage 11 interpreter/native ratio was 3,131.6. Commit creation was the
 largest interval in both final runs. The first trial replaced fixed
 rotations alone. It improved the small case but took 506,038 ms and
 160 ms overall. The final version also selects a Boolean function and
 constant once per 20-round phase and assembles big-endian words directly.
-The baseline used the parent revision of this change's `digest.vva`
+The baseline used the stage 10 version of `digest.vva`
 with the same benchmark driver. To reproduce it, copy the program to a
 scratch directory, replace only that file with its pre-change version
 and run the copied `speed.py` from the repository root.
+
+Stage 13 repeated the same sequential timing workload. The interpreter
+took 464,698.426 ms and native took 154.817 ms, a ratio of 3,001.6.
+Repacking was now the largest interpreter interval at 216,710.978 ms.
+Commits still dominated native at 129.037 ms. The native total exceeded
+the baseline on this repeat, so the small native improvement in stage 11
+did not hold across runs.
 
 ## Ownership probes
 
@@ -231,12 +241,37 @@ requires a diagnostic from both compilers at the specified line and column.
 | Append to a writer consumed by finish | 8:5 | E_MOVE | E0382 |
 | Drop the path before invoking its filter | 4:10 | E_BORROW | E0505 |
 
+## Parallel pack
+
+`pack forward` and `pack reverse` submit the same objects in increasing
+or decreasing digest order. The two halves share a read-only arena and
+a plan of base ranks. Each half hashes every record it receives and tries
+the same byte deltas as the sequential encoder. After joining, the caller
+consumes results in increasing rank order, including any errors. Only the
+caller writes the index, opens files or emits output. The parallel path
+retains all encoded payloads until the join.
+
+Add `--grant threads=2` to the replay command to allow a second thread.
+The interpreter executes the two calls in order. Native Linux x86-64 may
+also serialize when the grant is absent or worker creation fails. The
+ordinary `pack` command always uses the sequential loop.
+
+Stage 13 replays the object and history fixtures into fresh directories
+in both submission orders and compares each complete pack to the sequential
+file. The native test also builds a standalone copy and samples the Linux
+`/proc/PID/task/TID/schedstat` of that child. It requires positive CPU time
+on a second thread during a larger 33-blob reverse pack. A restricted procfs,
+serial fallback or missing the worker during sampling can fail that check.
+The program itself cannot observe its schedule.
+
+## Cumulative checks
+
 From the repository root with `VALVALIA_COMPILER` set, select a cumulative
-stage with `--through`. Stage 4 also runs a separate tree ordering control.
+stage with `--through`. Stage 4 and later also run a separate tree ordering control.
 
 ```sh
 set -e
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/commitweave/check.py "$engine" --through 12
+  nice -n 19 ionice -c 3 python3 -B examples/programs/commitweave/check.py "$engine" --through 13
 done
 ```

@@ -130,8 +130,13 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: 
     if let Some(args) = line.strip_prefix("apply ") {
         return delta::replay(work, cache, args);
     }
-    if line == "pack" {
-        let data = pack::sequential(cache)?;
+    if line == "pack" || line.starts_with("pack ") {
+        let data = match line {
+            "pack" => pack::sequential(cache)?,
+            "pack forward" => pack::parallel(cache, false)?,
+            "pack reverse" => pack::parallel(cache, true)?,
+            _ => return Err(error::bad("order", 5)),
+        };
         pack::write(store, &data)?;
         return layered::verify(store, cache);
     }
@@ -141,7 +146,7 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: 
     Err(error::bad("command", 0))
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout, files: Directory) {
+pub fn main(mut input: Stdin, mut out: Stdout, files: Directory, threads: Threads) {
     let script = String::from_utf8(input.read_to_end().unwrap()).unwrap();
     let mut store = loose::Loose { root: files };
     let mut cache = arena::new();
