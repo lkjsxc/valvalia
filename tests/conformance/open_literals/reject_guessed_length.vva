@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// The length comes from a function, so while the types are found it is not known to be 3. The
+// first method applies to `[4u8; count()]`, and Rust calls it.
+trait Row {}
+impl Row for [u8; 3] {}
+struct Table<T>(T);
+trait First { fn go(self) -> usize; }
+impl<T: Row> First for Table<T> { fn go(self) -> usize { 1 } }
+trait Second { fn go(&self) -> usize; }
+impl<T> Second for T { fn go(&self) -> usize { 2 } }
+const fn count() -> usize { 3 }
+pub fn main() -> usize { Table([4; count()]).go() }

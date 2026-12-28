@@ -1,0 +1,16 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// Each bound alone fits two types. Both together fit u8, which Rust does not work out either.
+struct W<T> { v: T }
+trait Left {}
+impl Left for u8 {}
+impl Left for u16 {}
+trait Right {}
+impl Right for u8 {}
+impl Right for i32 {}
+trait Number {}
+impl<T: Left + Right> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<T: Number> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+pub fn main() -> usize { (&W { v: 4 }).pick() }

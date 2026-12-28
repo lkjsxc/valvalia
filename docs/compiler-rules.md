@@ -68,6 +68,13 @@ records project decisions.
  nominal/primitive heads are disjoint in coherence and concrete selection; symbolic
  heads cannot be classified by intrinsic spelling. For Self-RHS primitive inference,
  connect both operands/result when either input is known; do not default a literal chain across a still-unresolved method result.
+- A method choice is made with the final types and then checked by
+ `src/elaborate/guessed_choices.vva`: a default type rules out no earlier candidate. Inference
+ keeps a copy of each receiver from before the numeric defaults, and the call whose candidate gave
+ a number its type. Every exit that settles a method by name calls `confirm_source`,
+ `confirm_witness` or `confirm_builtin`. Equations of a candidate run with `cause` set.
+ `unmet` asks `never_fits` before a candidate of the program may type a number: every type of the
+ number is tried, with the bounds behind its bounds.
 - Operand selection reads declarations only. At an operator or index site inference asks
  `Declared::select` in `src/elaborate/selector.vva` and types the operand from the answer,
  which depends on the item's headers, the program's declarations and the two operand types.

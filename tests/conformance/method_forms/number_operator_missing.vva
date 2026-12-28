@@ -1,0 +1,19 @@
+// expect: value 22212
+// Rust has no u16 + u8, no shift of a float and no u16 << i16 that gives u8. The
+// library declares every operator of numbers, so such a bound rules its implementation out.
+use std::ops::{Add, Shl};
+struct W<T> { v: T }
+trait Sum { fn sum(self) -> usize; }
+impl<T: Add<u8>> Sum for &W<T> { fn sum(self) -> usize { 1 } }
+impl<T> Sum for &&W<T> { fn sum(self) -> usize { 2 } }
+trait Move { fn moved(self) -> usize; }
+impl<T: Shl<i16>> Move for &W<T> { fn moved(self) -> usize { 1 } }
+impl<T> Move for &&W<T> { fn moved(self) -> usize { 2 } }
+trait Small { fn small(self) -> usize; }
+impl<T: Shl<i16, Output = u8>> Small for &W<T> { fn small(self) -> usize { 1 } }
+impl<T> Small for &&W<T> { fn small(self) -> usize { 2 } }
+fn lent(w: W<&u16>) -> usize { (&w).small() }
+pub fn probe() -> usize {
+    (&W { v: 1u16 }).sum() * 10000 + (&W { v: 1.5f32 }).moved() * 1000 + (&W { v: 1u16 }).small() * 100
+        + (&W { v: 1u8 }).small() * 10 + lent(W { v: &1 })
+}

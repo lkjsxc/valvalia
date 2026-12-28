@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// Rust takes the first `pick`: 4 may still be a u16 there. As an i32 it would lead on
+// to the second one, so neither is taken: write 4u16 or 4i32.
+struct W<T> { v: T }
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<T: Number> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+pub fn main() -> usize { (&W { v: 4 }).pick() }

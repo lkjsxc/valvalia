@@ -1,0 +1,24 @@
+// expect: value 121211
+// An operator on a borrowed number decides between two implementations as in Rust.
+use std::ops::{Not, Shl, Shr, ShrAssign};
+struct W<T> { v: T }
+trait Pick { fn pick(self) -> usize; }
+impl<T: Shl<i16, Output = u16>> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+trait Count { fn count(self) -> usize; }
+impl<T> Count for &W<T> where T: for<'a> Shr<&'a u8> { fn count(self) -> usize { 1 } }
+impl<T> Count for &&W<T> { fn count(self) -> usize { 2 } }
+trait Flip { fn flip(self) -> usize; }
+impl<T: Not<Output = u8>> Flip for &W<T> { fn flip(self) -> usize { 1 } }
+impl<T> Flip for &&W<T> { fn flip(self) -> usize { 2 } }
+fn halved<T: for<'a> ShrAssign<&'a u8>>(mut value: T) -> T { value >>= &1u8; value }
+pub fn probe() -> usize {
+    let x = 4u16;
+    let y = 4u8;
+    let w = W { v: &x };
+    // Neither a reference to a reference nor an exclusive one has the operator.
+    let twice = W { v: &&x };
+    let byte = W { v: &&y };
+    (&w).pick() * 100000 + (&twice).pick() * 10000 + (&w).count() * 1000 + (&byte).flip() * 100
+        + (&W { v: &y }).flip() * 10 + halved(3usize)
+}

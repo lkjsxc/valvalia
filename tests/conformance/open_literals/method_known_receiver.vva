@@ -1,0 +1,20 @@
+// expect: value 122222
+// Each type is known at the call, also where it comes through a reference, a
+// pattern or a loop. A u16 has no `Add<u8>`, so the second `pick` runs.
+use std::ops::Add;
+struct W<T> { v: T }
+trait Pick { fn pick(self) -> usize; }
+impl<T: Add<u8>> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+pub fn main() -> usize {
+    let x = 4u16;
+    let w = W { v: &x };
+    let mut total = (&w).pick();
+    if let Some(e) = Some(&x) { total += 10 * (&W { v: e }).pick(); }
+    for e in [x].iter() { total += 100 * (&W { v: e }).pick(); }
+    let list = vec![&x];
+    total += 1000 * (&W { v: list[0] }).pick();
+    total += 10000 * (&W { v: x }).pick();
+    let small = 4u8;
+    total + 100000 * (&W { v: &small }).pick()
+}

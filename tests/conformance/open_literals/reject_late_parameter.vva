@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// A closure's parameter has no type either until the closure is called.
+use std::ops::Add;
+struct W<T> { v: T }
+trait Pick { fn pick(self) -> usize; }
+impl<T: Add<u8>> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+pub fn main() -> usize { let pick = |x| (&W { v: x }).pick(); pick(4u16) }

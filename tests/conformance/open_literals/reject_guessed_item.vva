@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// The number is only reached through the item of the iterator.
+struct W<T> { v: T }
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<I: Iterator> Pick for I where I::Item: Number { fn pick(self) -> usize { 1 } }
+trait Other { fn pick(&self) -> usize; }
+impl<T> Other for T { fn pick(&self) -> usize { 2 } }
+pub fn main() -> usize { vec![1, 2].into_iter().pick() }

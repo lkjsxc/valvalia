@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 7
+// Two headers without a parameter overlap if they are the same.
+use std::ops::Shl;
+struct Bits(u8);
+impl Shl<&u8> for &Bits { type Output = u8; fn shl(self, by: &u8) -> u8 { self.0 << *by } }
+impl Shl<u8> for &Bits { type Output = u8; fn shl(self, by: u8) -> u8 { self.0 << by } }
+impl<'a> Shl<&'a u8> for &Bits { type Output = u8; fn shl(self, by: &'a u8) -> u8 { self.0 << *by } }
+pub fn probe() -> u8 { &Bits(1) << 1u8 }

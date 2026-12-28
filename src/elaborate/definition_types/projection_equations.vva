@@ -468,10 +468,11 @@ impl Infer<'_, '_, '_> {
 
     /// Whether no implementation gives a known type this trait with the written
     /// arguments, as `Borrow<str>` for `i32`. An open argument excludes nothing.
+    /// Without written arguments only the operators of numbers are asked.
     pub(super) fn application_excluded(&mut self, bound: a::TypeId, argument: Variable, environment: &BTreeMap<String, Variable>)
         -> Result<bool> {
         let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(false); };
-        if path.args.is_empty() || !self.written_form(argument) { return Ok(false); }
+        if path.args.is_empty() && !self.number_operator(&path, argument) || !self.written_form(argument) { return Ok(false); }
         let Some((declaration, arguments, _)) = self.trait_application(argument, &path, environment)? else { return Ok(false); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
         // What the enclosing item states holds as well, for a type parameter above all.
@@ -480,7 +481,6 @@ impl Infer<'_, '_, '_> {
             if declared == declaration && self.same_projection_receiver(target, argument)
                 && self.may_equal_arguments(&arguments, &stated) { return Ok(false); }
         }
-        if self.lacks_number_operator(bound, argument, &arguments) { return Ok(false); }
         // A reference, a slice and an array have no head name: every candidate counts.
         let head = self.shape_head(argument);
         let head = match &head { Some(head) => Some(head.as_str()), None => None };
@@ -490,27 +490,6 @@ impl Infer<'_, '_, '_> {
             }
         }
         Ok(true)
-    }
-
-    /// Rust's library has the operators of two numbers for `&i32` as well, and
-    /// this one lacks them. There a missing one proves nothing: the next receiver
-    /// form would give another value than Rust.
-    fn lacks_number_operator(&self, bound: a::TypeId, argument: Variable, operands: &[Variable]) -> bool {
-        let Some(Shape::Ref(false, referent)) = self.shape(argument) else { return false; };
-        if !crate::generics::value_operator(self.source, bound) || !self.may_be_number(referent) { return false; }
-        for operand in operands {
-            let value = match self.shape(*operand) { Some(Shape::Ref(false, value)) => value, _ => *operand };
-            if !self.may_be_number(value) { return false; }
-        }
-        true
-    }
-
-    fn may_be_number(&self, value: Variable) -> bool {
-        match self.shape(value) {
-            None => true,
-            Some(Shape::Atom(name)) => integer_name(name.as_str()) || matches!(name.as_str(), "f32" | "f64" | "bool"),
-            _ => false,
-        }
     }
 
     /// What the only implementation that can meet a bound such as `V: Borrow<[T]>`
@@ -554,7 +533,7 @@ impl Infer<'_, '_, '_> {
         Ok(told)
     }
 
-    fn implementation_application_environment(&mut self, index: usize, receiver: Variable,
+    pub(super) fn implementation_application_environment(&mut self, index: usize, receiver: Variable,
         arguments: Option<&[Variable]>) -> Result<Match> {
         let implementation = self.source.impls[index].clone();
         let mut environment = BTreeMap::new();

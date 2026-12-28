@@ -1,0 +1,18 @@
+// expect: value 0
+// A shift takes borrowed integers on either side, for every width of the count.
+use std::ops::{Shl, ShlAssign, Shr};
+fn left<T: Shl<i16, Output = u16>>(value: T) -> u16 { value << 1i16 }
+fn by<'a, T: Shr<&'a u64, Output = i32>>(value: T, count: &'a u64) -> i32 { value >> count }
+fn both<T: Copy + for<'a> ShlAssign<&'a T>>(mut value: T, count: T) -> T { value <<= &count; value }
+fn each<'a, T>(values: &'a [T], count: &'a u8) -> Vec<T> where &'a T: Shl<&'a u8, Output = T> {
+    values.iter().map(|value| value << count).collect()
+}
+pub fn probe() -> i32 {
+    let four = 4u16;
+    if left(four) != 8 || left(&four) != 8 { return 1; }
+    if by(-8i32, &2) != -2 || by(&-8i32, &2) != -2 { return 2; }
+    if both(3u128, 4) != 48 || both(3i8, 4) != 48 { return 3; }
+    if each(&[1i64, 2], &3) != vec![8, 16] { return 4; }
+    if (&four).shl(1i32) != 8 || four.shr(&1usize) != 2 || (&four).shr(&2i8) != 1 { return 5; }
+    0
+}

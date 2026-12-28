@@ -925,6 +925,27 @@ fn referent_iterates(source: &Program, terms: &[Term], target: usize, iterator: 
     false
 }
 
+/// Writes a term without parameters or unknown parts, in which any region stands
+/// for each other one. Two such terms unify only if they are written the same.
+fn closed_term(terms: &[Term], term: usize, out: &mut String) -> bool {
+    let values = match &terms[term] {
+        Term::Named(name, values) => {
+            out.push_str(if name.starts_with("$trait-region:") { "$trait-region" } else { name.as_str() });
+            values
+        }
+        Term::DeclaredTrait(id, values) => { out.push_str(&format!("trait#{id}")); values }
+        Term::Constant(value) => { out.push_str(&format!("#{value}")); return true; }
+        Term::Unknown | Term::Variable(_) | Term::ConstantVariable(_) => return false,
+    };
+    out.push_str("(");
+    for value in values {
+        if !closed_term(terms, *value, out) { return false; }
+        out.push_str(",");
+    }
+    out.push_str(")");
+    true
+}
+
 fn coherence(source: &Program) -> Result<(), Diagnostic> {
     for declaration in &source.traits {
         let mut members = BTreeSet::<String>::new();
@@ -936,6 +957,11 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
         }
     }
     let mut by_trait: BTreeMap<TraitIdentity, Candidates> = BTreeMap::new();
+    // The headers with a parameter, and those without one by what they say. Two
+    // without one overlap only if they say the same, so that the many operators of
+    // numbers are not compared with each other.
+    let mut open: BTreeMap<TraitIdentity, Candidates> = BTreeMap::new();
+    let mut closed: BTreeMap<(TraitIdentity, String), Vec<usize>> = BTreeMap::new();
     let mut terms = Vec::new();
     let mut next = 0;
     let mut normalized = Vec::<(usize, usize, usize)>::new();
@@ -1001,8 +1027,18 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                 }
             }
         }
-        if let Some(previous) = by_trait.get(&identity).filter(|_| !conversion) {
-            for j in previous.matching(optional_name(&head)) {
+        let mut header = String::new();
+        let key = if closed_term(&terms, a, &mut header) && closed_term(&terms, at, &mut header) { Some((identity.clone(), header)) } else { None };
+        if !conversion {
+            let others = if key.is_some() { &open } else { &by_trait };
+            let mut compared: Vec<usize> = match others.get(&identity) {
+                Some(previous) => previous.matching(optional_name(&head)),
+                None => Vec::new(),
+            };
+            if let Some(key) = &key {
+                if let Some(same) = closed.get(key) { compared.extend_from_slice(same.as_slice()); }
+            }
+            for j in compared {
                 let (b, bt, previous_index) = normalized[j];
                 let previous = &source.impls[previous_index];
                 if operator_domains::disjoint(source, implementation, previous, &identity)
@@ -1039,7 +1075,16 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
             by_trait.insert(identity.clone(), Candidates::default());
         }
         // The check above stands in for comparing headers with the conversion.
-        if !conversion { by_trait.get_mut(&identity).unwrap().insert(head, index); }
+        if !conversion {
+            by_trait.get_mut(&identity).unwrap().insert(head.clone(), index);
+            if let Some(key) = key {
+                if !closed.contains_key(&key) { closed.insert(key.clone(), Vec::new()); }
+                closed.get_mut(&key).unwrap().push(index);
+            } else {
+                if !open.contains_key(&identity) { open.insert(identity.clone(), Candidates::default()); }
+                open.get_mut(&identity).unwrap().insert(head, index);
+            }
+        }
         if let TraitIdentity::Declared(t) = identity {
             let trait_def = &source.traits[t];
             let mut constants = BTreeSet::<String>::new();
@@ -2397,16 +2442,6 @@ pub(crate) fn covers_references(source: &Program, implementation: &Impl) -> bool
 fn names_trait(source: &Program, bound: TypeId, name: &str) -> bool {
     matches!(&source.types[bound].kind,
         Type::Path(path) if path.declaration.is_some_and(|id| source.declarations[id].name == name))
-}
-
-/// A bound by an operator that takes its operands by value, as Add. Rust has
-/// each of them for references to numbers too.
-pub(crate) fn value_operator(source: &Program, bound: TypeId) -> bool {
-    let Type::Path(path) = &source.types[bound].kind else { return false; };
-    let Some(declaration) = path.declaration else { return false; };
-    matches!(source.declarations[declaration].name.as_str(), "$std::ops::Add" | "$std::ops::Sub" | "$std::ops::Mul"
-        | "$std::ops::Div" | "$std::ops::Rem" | "$std::ops::BitOr" | "$std::ops::BitAnd" | "$std::ops::BitXor"
-        | "$std::ops::Shl" | "$std::ops::Shr" | "$std::ops::Neg" | "$std::ops::Not")
 }
 
 /// Whether this blanket implementation leaves out str and slices, which it then

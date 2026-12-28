@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":true}
+// Either number of the pair can be asked about.
+struct W<T> { v: T }
+trait Small {}
+impl Small for u16 {}
+trait Number {}
+impl<T: Small> Number for T {}
+trait Pick { fn pick(self) -> usize; }
+impl<T, U: Number> Pick for (T, U) { fn pick(self) -> usize { 1 } }
+trait Other { fn pick(&self) -> usize; }
+impl<T> Other for T { fn pick(&self) -> usize { 2 } }
+pub fn main() -> usize { (1, 2).pick() }

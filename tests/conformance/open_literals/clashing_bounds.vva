@@ -1,0 +1,23 @@
+// expect: value 232
+// witness: {}
+// The bounds of the first `go` leave 4 only the type u16, and then fail for it. Such a
+// method is ruled out, and it must not leave the u16 behind: 65535 + 65535 fits an i32.
+trait Left {}
+impl Left for u16 {}
+trait Right {}
+impl Right for u8 {}
+trait First { fn go(self) -> usize; }
+impl<T: Left + Right> First for T { fn go(self) -> usize { 9 } }
+trait Second { fn go(&self) -> usize; }
+impl Second for u16 { fn go(&self) -> usize { 1 } }
+impl Second for i32 { fn go(&self) -> usize { 2 } }
+trait Turn { fn turn(self) -> usize; }
+impl<T: Left + std::ops::Neg> Turn for T { fn turn(self) -> usize { 9 } }
+trait Stay { fn turn(&self) -> usize; }
+impl<T> Stay for T { fn turn(&self) -> usize { 3 } }
+pub fn probe() -> usize {
+    let x = 65535;
+    let turned = x.turn();
+    let wide = if x + x > 65535 { 200 } else { 0 };
+    4.go() + 10 * turned + wide
+}

@@ -188,10 +188,18 @@ impl Infer<'_, '_, '_> {
         let Some(declaration) = path.declaration else { return Ok(false); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
         let head = self.shape_head(argument);
-        let head = match &head { Some(head) => Some(head.as_str()), None => return Ok(false) };
+        let head = match &head {
+            Some(head) => Some(head.as_str()),
+            // A reference has no head name. Only for a number are all its operators known.
+            None if self.number_operator(&path, argument) => None,
+            None => return Ok(false),
+        };
+        // Of the operators of one type, the arguments choose: `Shl<i16, Output = u16>`.
+        let wanted = match self.trait_application(argument, &path, environment)? { Some((_, wanted, _)) => Some(wanted), None => None };
+        let wanted = match &wanted { Some(wanted) => Some(wanted.as_slice()), None => None };
         let mut only = None;
         for candidate in self.implementations.trait_candidates_by_head(owner, head) {
-            match self.implementation_environment(candidate, argument)? {
+            match self.implementation_application_environment(candidate, argument, wanted)? {
                 projection_equations::Match::No => {}
                 projection_equations::Match::Deferred => return Ok(false),
                 projection_equations::Match::Yes(inputs) => {
@@ -215,7 +223,7 @@ impl Infer<'_, '_, '_> {
     }
 
     /// Whether no later equation can make these two types equal.
-    fn differs(&self, left: Variable, right: Variable) -> bool {
+    pub(super) fn differs(&self, left: Variable, right: Variable) -> bool {
         match (self.shape(left), self.shape(right)) {
             (Some(Shape::Atom(left)), Some(Shape::Atom(right))) => left != right,
             (Some(Shape::Nominal(left, first)), Some(Shape::Nominal(right, second))) => left != right

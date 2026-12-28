@@ -60,6 +60,26 @@ A method is looked up while the literal in its receiver is open: with `impl S fo
 `W(1).score()` calls the method of `S` with a `usize`
 ([case](../tests/conformance/open_literals/method_receiver.vva)). The receiver form decides first, and two
 implementations of one trait [leave the default](../tests/conformance/open_literals/method_receiver_default.vva).
+If the receiver may get its type only after the call and that type lacks an operator of the method's bound, the call
+[is an error](../tests/conformance/open_literals/reject_late_receiver.vva); a type known at the call
+[leads on](../tests/conformance/open_literals/method_known_receiver.vva) to the next method.
+A later method is taken only when every earlier one is ruled out, and the default type of a number rules out
+nothing. Where another type of the number would have an earlier method, the call
+[is an error](../tests/conformance/open_literals/reject_guessed_method.vva) that names it: write `4u16`. This also holds
+[behind a `Deref`](../tests/conformance/open_literals/reject_guessed_deref.vva) and before the
+[methods of a vector](../tests/conformance/open_literals/reject_guessed_vector.vva). While a number has no type, Rust knows
+none of its own methods, so [a trait's method of that name](../tests/conformance/open_literals/reject_guessed_own.vva) is an error here.
+So is a call whose number got its type [from a method that is not taken](../tests/conformance/open_literals/reject_guessed_source.vva),
+one whose number is [held by a closure](../tests/conformance/open_literals/reject_guessed_closure.vva), and one where an earlier
+method asks about [more than three numbers](../tests/conformance/open_literals/reject_guessed_many.vva). An array's
+[length from a function](../tests/conformance/open_literals/reject_guessed_length.vva) rules out nothing.
+An earlier method that no type of the number has [is passed over](../tests/conformance/open_literals/unfit_candidates.vva)
+and types nothing, [whatever else the receiver holds](../tests/conformance/open_literals/settled_receivers.vva), also where one bound leaves the number a single type that
+[fails another](../tests/conformance/open_literals/clashing_bounds.vva). Rust stops with an error at some of these calls,
+where it does not work out that no type fits. The first method that fits
+[types the number](../tests/conformance/open_literals/number_receiver_forms.vva), in the order of the receiver forms.
+Valvalia chooses by the type a value has in the end, Rust by what it knows at the call. So a program is accepted
+whose number [gets its type later](../tests/conformance/open_literals/late_choice.vva), and Rust may refuse that type.
 Inside generic code the one bound that a parameter declares for a trait types the literal:
 `V: FromIterator<u64>` makes the items collected into `V` u64
 ([case](../tests/conformance/open_literals/declared_bound.vva)); two bounds that
@@ -2326,7 +2346,8 @@ references, an implementation for `&T` whose bound `T` fails
 [leaves the call to the next one](../tests/conformance/method_forms/reference_unmet.vva). A reference meets
 [the bounds that the library gives it](../tests/conformance/method_forms/reference_library_bound.vva), such as
 `Display` and [the operators of numbers](../tests/conformance/method_forms/reference_operator.vva), which take
-[borrowed numbers and any shift count](../tests/conformance/operator_traits/borrowed_numbers.vva). Of several
+[borrowed numbers](../tests/conformance/operator_traits/borrowed_numbers.vva) and
+[any shift count, borrowed or not](../tests/conformance/operator_traits/borrowed_shifts.vva). Of several
 implementations that match a receiver, [the bounds on its parts](../tests/conformance/method_forms/bounds_choose.vva)
 can leave one. An implementation with an argument that nothing tells
 [still counts](../tests/conformance/method_forms/reject_open_argument.vva), also
@@ -2335,7 +2356,8 @@ has [many of the implementations](../tests/conformance/method_forms/library_boun
 An implementation of the program whose bound names a library trait gives way only where
 [Rust surely has no such implementation](../tests/conformance/method_forms/library_bound_known.vva), as for a bound that
 [names a type of the program](../tests/conformance/method_forms/library_bound_program_type.vva) or is
-[on `Borrow`](../tests/conformance/method_forms/library_bound_borrow.vva), which the library declares in full.
+[on `Borrow`](../tests/conformance/method_forms/library_bound_borrow.vva) or
+[an operator of numbers](../tests/conformance/method_forms/number_operator_missing.vva), which the library declares in full.
 Where only this library [lacks it](../tests/conformance/method_forms/reject_open_library_bound.vva), the call is an error, for
 [a blanket implementation](../tests/conformance/method_forms/reject_open_library_bound_blanket.vva) and
 [through a trait of the program](../tests/conformance/method_forms/reject_open_library_bound_nested.vva) alike, unless
