@@ -354,13 +354,28 @@ impl Body<'_> {
                 self.intrinsic_open_result(dst);
                 return Ok(true);
             }
-            IntrinsicOp::FileSeek | IntrinsicOp::FileModifiedNanoseconds => {
+            IntrinsicOp::ReadFileReadAt => {
+                // Capture all operands before overwriting any pool register.
+                self.read(args[0], A);
+                self.read_word(args[1], 0, R11);
+                self.read_word(args[1], 1, D);
+                self.read(args[2], C);
+                self.a.load(DI, A, 0);
+                self.a.mov(SI, R11);
+                self.a.mov(R10, C);
+                self.a.call(self.platform.read_file_read_at);
+                self.intrinsic_scalar_result(dst, D);
+                return Ok(true);
+            }
+            IntrinsicOp::ReadFileLen | IntrinsicOp::FileSeek | IntrinsicOp::FileModifiedNanoseconds => {
                 self.read(args[0], DI);
                 self.a.load(DI, DI, 0);
                 if name == IntrinsicOp::FileSeek {
                     self.read(args[1], SI);
                     self.read(args[2], D);
                     self.a.call(self.platform.file_seek);
+                } else if name == IntrinsicOp::ReadFileLen {
+                    self.a.call(self.platform.read_file_len);
                 } else { self.a.call(self.platform.file_modified_nanoseconds); }
                 self.intrinsic_scalar_result(dst, D);
                 return Ok(true);

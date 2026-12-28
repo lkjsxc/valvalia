@@ -528,6 +528,8 @@ impl interpreter::Host for FailingHost {
     fn open_file_storage(&mut self, _directory: u64, _path: &[u8], _append: bool) -> Result<u64, i64> { self.0.push(b'O'); Err(38) }
     fn open_read_file(&mut self, _directory: u64, _path: &[u8]) -> Result<u64, i64> { Err(38) }
     fn seek_file(&mut self, _handle: u64, _offset: i64, _whence: u8) -> Result<usize, i64> { Err(38) }
+    fn read_file_len(&mut self, _handle: u64) -> Result<usize, i64> { Err(38) }
+    fn read_file_at(&mut self, _handle: u64, _bytes: &mut [u8], _offset: usize) -> Result<usize, i64> { Err(38) }
     fn modified_file(&mut self, _handle: u64) -> Result<usize, i64> { Err(38) }
     fn sync_file(&mut self, _handle: u64) -> Result<(), i64> { self.0.push(b'S'); Err(38) }
     fn sync_directory(&mut self, _handle: u64) -> Result<(), i64> { self.0.push(b'S'); Err(38) }

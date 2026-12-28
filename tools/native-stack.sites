@@ -1,4 +1,4 @@
-owner src/native.vva shared fa3a3bc917f6e88d5b0bd312f6b5bc1621b3baf11b0c06b663a13e803f9a40f5
+owner src/native.vva shared e88de67b079bcf95e23ab22a24343e2cc248bcaf3e9827a56a9a40c68b131f61
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -332,7 +332,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 3130dd864dd6a094fc96c2f12800276b155bb37e6688b1243900d3853f58945f
+owner src/native/intrinsics.vva shared f5540c173bd07301780aff30ea1ba0a7eee8f26bba2fdef9f1c4389870e8d367
 src/native/intrinsics.vva intrinsic_io
   helper_site(self.a,self.site)
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
@@ -366,7 +366,9 @@ src/native/intrinsics.vva intrinsic_io
   .call(self.platform.listener_address)
   .call(self.platform.file_storage_open)
   .call(matchname{IntrinsicOp::DirectorySync=>self.platform.directory_sync,IntrinsicOp::FileSync=>self.platform.file_sync,IntrinsicOp::FileTruncate=>self.platform.file_truncate,IntrinsicOp::FileLockWait=>self.platform.file_lock_wait,_=>self.platform.file_lock_exclusive,})
+  .call(self.platform.read_file_read_at)
   .call(self.platform.file_seek)
+  .call(self.platform.read_file_len)
   .call(self.platform.file_modified_nanoseconds)
   .call(ifname==IntrinsicOp::DirectoryOpenRegular{self.platform.directory_open_regular}else{self.platform.file_open_regular})
   .call(self.platform.file_open)
@@ -466,7 +468,7 @@ src/native/parallel.vva emit
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva linux e4926988a70da1ee83e7bf3a3cc8c821a8e51ad0f61ec040da5f1690921196f2
+owner src/native/platform.vva linux f37122ebf4332d914cef85d22949f8fdcd575f9e7fb6d23c962c0d62049c76b1
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -582,7 +584,7 @@ src/native/platform.vva io
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
-owner src/native/preparation.vva shared 7aaa856bea544358f83ec9f3e860a958a2d091cacb13ad8fae6ac96d3d55e32d
+owner src/native/preparation.vva shared 270f25ac26dc89966af45e04feebe7c8d3bbe9d4b10e08533bfc5029ba872c60
 owner src/native/process.vva linux 8c4cf780489cbe46f1edc75d742b349ff512972b5e24e953153710d20099d4f5
 src/native/process.vva files
   helper_frame(a,p,160)
@@ -658,7 +660,7 @@ owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e7
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared 22af1abb44467726f72c71e76c3153a7d37098c87f5d0420c2c03d06346fcde2
-owner src/native/storage.vva linux b7fa024aa7f47270a01ac207e5f23bc942ac7646b69a3bf974893c421066d20f
+owner src/native/storage.vva linux 9d6de3ab59e669d5dcd8f8c8ad4b647672715b6fb304c3f67098918a73c209b4
 src/native/storage.vva emit
   helper_frame(a,p,32)
   .call(p.open_beneath)
@@ -678,6 +680,9 @@ src/native/storage.vva read_files
   .call(stat)
   .call(p.file_readonly)
   .call(p.handle_close)
+  helper_frame(a,p,0)
+  .call(stat)
+  helper_frame(a,p,0)
   helper_frame(a,p,0)
   helper_frame(a,p,0)
   .call(stat)

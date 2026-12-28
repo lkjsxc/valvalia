@@ -29,6 +29,7 @@ pub fn main(mut root: ReadDirectory, mut input: Stdin, mut output: Stdout) {
     match root.open_directory("sub-link") { Ok(_) => assert!(false), Err(errno) => assert!(errno == 40i64) }
     let mut old = step(root.open("old-time"), "open old-time", &mut output);
     assert!(old.modified_nanoseconds() == Err(75i64));
+    assert_eq!(old.len().unwrap(), 4usize);
     assert!(step(old.read_to_end(), "read old-time", &mut output).as_slice() == b"old\n");
     let mut snapshot = step(root.open("snapshot"), "open snapshot", &mut output);
     let stamp = step(snapshot.modified_nanoseconds(), "mtime snapshot", &mut output);
@@ -36,13 +37,32 @@ pub fn main(mut root: ReadDirectory, mut input: Stdin, mut output: Stdout) {
     let mut prefix = [0u8; 3];
     assert!(step(snapshot.read(&mut prefix), "read prefix", &mut output) == 3usize);
     assert!(prefix == *b"bef");
+    assert_eq!(snapshot.len().unwrap(), 7usize);
+    let mut guarded = *b"abcdef";
+    assert_eq!(snapshot.read_at(&mut guarded[1..4], 0usize).unwrap(), 3usize);
+    assert_eq!(guarded, *b"abefef");
+    assert_eq!(snapshot.read_at(&mut guarded[1..4], 5usize).unwrap(), 2usize);
+    assert_eq!(guarded, *b"ae\nfef");
+    assert_eq!(snapshot.read_at(&mut guarded[1..1], 2usize).unwrap(), 0usize);
+    assert_eq!(snapshot.read_at(&mut guarded, 7usize).unwrap(), 0usize);
+    assert_eq!(snapshot.read_at(&mut guarded, 8usize).unwrap(), 0usize);
+    assert_eq!(snapshot.read_at(&mut guarded, 9223372036854775808usize), Err(75i64));
+    assert_eq!(snapshot.read_at(&mut guarded, usize::MAX), Err(75i64));
+    assert_eq!(guarded, *b"ae\nfef");
     output.write(b"opened\n");
     let mut signal = [0u8; 1];
     assert!(step(input.read(&mut signal), "read signal", &mut output) == 1usize);
+    // The old handle must still expose "before\n" at position three.
+    assert_eq!(snapshot.len().unwrap(), 7usize);
+    assert_eq!(snapshot.read_at(&mut guarded[..3], 0usize).unwrap(), 3usize);
+    assert_eq!(&guarded[..3], b"bef");
     assert!(step(snapshot.read_to_end(), "read rest", &mut output).as_slice() == b"ore\n");
     assert!(step(snapshot.modified_nanoseconds(), "mtime retained", &mut output) == stamp);
     let mut replacement = step(root.open("snapshot"), "open replacement", &mut output);
     assert!(step(replacement.modified_nanoseconds(), "mtime replacement", &mut output) == 2_000_000_000usize);
+    assert_eq!(replacement.len().unwrap(), 6usize);
+    assert_eq!(replacement.read_at(&mut guarded, 0usize).unwrap(), 6usize);
+    assert_eq!(guarded, *b"after\n");
     assert!(step(replacement.read_to_end(), "read replacement", &mut output).as_slice() == b"after\n");
     output.write(b"ok read roots\n");
 }

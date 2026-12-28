@@ -499,6 +499,8 @@ pub enum IntrinsicOp {
     TerminalRestore,
     TerminalSize,
     TerminalWait,
+    ReadFileLen,
+    ReadFileReadAt,
 }
 impl IntrinsicOp {
     /// Capability-free operations, including execution-local allocation/state.
@@ -662,6 +664,8 @@ impl IntrinsicOp {
             "directory_create_private" => Some(IntrinsicOp::DirectoryCreatePrivate),
             "read_directory_open" => Some(IntrinsicOp::ReadDirectoryOpen),
             "read_directory_open_directory" => Some(IntrinsicOp::ReadDirectoryOpenDirectory),
+            "read_file_len" => Some(IntrinsicOp::ReadFileLen),
+            "read_file_read_at" => Some(IntrinsicOp::ReadFileReadAt),
             "file_seek" => Some(IntrinsicOp::FileSeek),
             "file_modified_nanoseconds" => Some(IntrinsicOp::FileModifiedNanoseconds),
             "foreign_run" => Some(IntrinsicOp::ForeignRun),
@@ -836,6 +840,8 @@ impl IntrinsicOp {
             IntrinsicOp::DirectoryCreatePrivate => "directory_create_private",
             IntrinsicOp::ReadDirectoryOpen => "read_directory_open",
             IntrinsicOp::ReadDirectoryOpenDirectory => "read_directory_open_directory",
+            IntrinsicOp::ReadFileLen => "read_file_len",
+            IntrinsicOp::ReadFileReadAt => "read_file_read_at",
             IntrinsicOp::FileSeek => "file_seek",
             IntrinsicOp::FileModifiedNanoseconds => "file_modified_nanoseconds",
             IntrinsicOp::ForeignRun => "foreign_run",

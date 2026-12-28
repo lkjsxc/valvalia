@@ -1,32 +1,23 @@
 //! Static file subset translated from darkhttpd.c (see LICENSE).
-use std::foreign_session;
 use std::time::http_date;
 
 const TIMEOUT: usize = 30_000_000_000;
 const CHUNK: usize = 16384;
 const SERVER: &str = "darkhttpd/1.17.from.git";
 
-enum Source { Buffered(Vec<u8>), Positioned(ForeignSession) }
+enum Source { Buffered(Vec<u8>), Positioned(ReadFile) }
 struct Document { size: usize, modified: usize, source: Source }
-struct Tree { root: ReadDirectory, helper: Option<(ForeignCommand, NullDevice)> }
-
-fn word(b: &[u8]) -> usize {
-    u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) as usize
-}
+struct Tree { root: ReadDirectory, buffered: bool }
 
 impl Tree {
     fn open(&mut self, path: &str) -> Result<Document, i64> {
-        if let Some((tool, sink)) = &mut self.helper {
-            let args = vec![path.as_bytes().to_vec()];
-            let mut session = foreign_session::start(tool, &mut self.root, sink, &args, TIMEOUT)?;
-            let info = foreign_session::exchange(&mut session, b"?", 16usize, TIMEOUT)?;
-            let size = word(&info);
-            if size == usize::MAX { return Err(2); }
-            return Ok(Document { size, modified: word(&info[8..]), source: Source::Positioned(session) });
-        }
-        // Small-file control. Limit allocation even for a sparse file.
         let mut file = self.root.open(path)?;
         let modified = file.modified_nanoseconds()? / 1_000_000_000usize;
+        if !self.buffered {
+            let size = file.len()?;
+            return Ok(Document { size, modified, source: Source::Positioned(file) });
+        }
+        // Small-file control. Limit allocation even for a sparse file.
         let mut data = Vec::new();
         let mut buf = [0u8; 4096];
         loop {
@@ -44,10 +35,15 @@ impl Document {
         if count > CHUNK || offset > self.size || count > self.size - offset { return Err(22); }
         match &mut self.source {
             Source::Buffered(data) => Ok(data[offset..offset + count].to_vec()),
-            Source::Positioned(session) => {
-                let mut request = (offset as u64).to_le_bytes()[..].to_vec();
-                request.extend_from_slice(&(count as u64).to_le_bytes());
-                foreign_session::exchange(session, &request, count, TIMEOUT)
+            Source::Positioned(file) => {
+                let mut bytes = vec![0u8; count];
+                let mut filled = 0usize;
+                while filled < count {
+                    let n = file.read_at(&mut bytes[filled..], offset + filled)?;
+                    if n == 0 { return Err(5); } // Truncated after the length observation.
+                    filled += n;
+                }
+                Ok(bytes)
             }
         }
     }
@@ -253,10 +249,9 @@ fn serve(mut tree: Tree, mut listener: Listener, clock: Clock, ready: Readiness,
 }
 
 pub fn buffered(root: ReadDirectory, listener: Listener, clock: Clock, ready: Readiness, out: Stdout) {
-    serve(Tree { root, helper: None }, listener, clock, ready, out);
+    serve(Tree { root, buffered: true }, listener, clock, ready, out);
 }
 
-pub fn main(root: ReadDirectory, listener: Listener, clock: Clock, ready: Readiness, out: Stdout,
-    tool: ForeignCommand, sink: NullDevice) {
-    serve(Tree { root, helper: Some((tool, sink)) }, listener, clock, ready, out);
+pub fn main(root: ReadDirectory, listener: Listener, clock: Clock, ready: Readiness, out: Stdout) {
+    serve(Tree { root, buffered: false }, listener, clock, ready, out);
 }

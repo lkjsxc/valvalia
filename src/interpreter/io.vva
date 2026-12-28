@@ -323,11 +323,11 @@ impl<H: Host> Interpreter<'_, H> {
                 | ir::IntrinsicOp::ChildRequestStop => 1usize,
             ir::IntrinsicOp::EntropyFill | ir::IntrinsicOp::ReadinessUnwatchStop => 2usize,
             ir::IntrinsicOp::ReadinessWatchStop => 3usize,
-            ir::IntrinsicOp::FileSeek => 3usize,
+            ir::IntrinsicOp::FileSeek | ir::IntrinsicOp::ReadFileReadAt => 3usize,
             ir::IntrinsicOp::WorldUnixConnect | ir::IntrinsicOp::DirectoryUnixConnect | ir::IntrinsicOp::WorldUnixListen => 2usize,
             ir::IntrinsicOp::WorldPipe => 1usize,
             ir::IntrinsicOp::FileSendMessage | ir::IntrinsicOp::FileReceiveMessage => 4usize,
-            ir::IntrinsicOp::FileModifiedNanoseconds => 1usize,
+            ir::IntrinsicOp::FileModifiedNanoseconds | ir::IntrinsicOp::ReadFileLen => 1usize,
             _ => 0usize,
         };
         if storage_arity != 0 && values.len() != storage_arity {
@@ -822,6 +822,40 @@ impl<H: Host> Interpreter<'_, H> {
                 let opened = if name == ir::IntrinsicOp::ReadDirectoryOpen { self.host.open_read_file(handle, &path) }
                     else { self.host.open_subdirectory(handle, &path) };
                 self.io_open_result(types, opened, kind)?
+            }
+            ir::IntrinsicOp::ReadFileLen => {
+                let authority = self.io_authority(values, TypeKind::ReadFile)?;
+                let types = self.io_scalar_types(result, TypeKind::Int { bits: 64, signed: false })?;
+                let handle = self.io_handle(&authority)?;
+                let size = match self.host.read_file_len(handle) {
+                    Ok(value) if (value as i64) < 0 => return Err(self.error(super::InterpreterError::InvalidHost, "invalid file size")),
+                    Ok(value) => Ok(value as u64),
+                    Err(errno) => Err(errno),
+                };
+                self.io_scalar_result(types, size)?
+            }
+            ir::IntrinsicOp::ReadFileReadAt => {
+                let authority = self.io_authority(values, TypeKind::ReadFile)?;
+                let types = self.io_scalar_types(result, TypeKind::Int { bits: 64, signed: false })?;
+                let buffer = self.io_buffer(values, 1, true)?;
+                let offset = self.io_number(values, 2, ir::U64)?;
+                let handle = self.io_handle(&authority)?;
+                let outcome = if (offset as i64) < 0 {
+                    Err(75i64)
+                } else {
+                    let mut bytes = self.bytes(&buffer)?;
+                    match self.host.read_file_at(handle, &mut bytes, offset as usize) {
+                        Ok(count) => {
+                            if count > bytes.len() {
+                                return Err(self.error(super::InterpreterError::InvalidHost, "positioned read exceeded its buffer"));
+                            }
+                            self.io_write_buffer(&buffer, &bytes[..count])?;
+                            Ok(count as u64)
+                        }
+                        Err(errno) => Err(errno),
+                    }
+                };
+                self.io_scalar_result(types, outcome)?
             }
             ir::IntrinsicOp::FileSeek => {
                 let authority = self.io_authority(values, TypeKind::File)?;

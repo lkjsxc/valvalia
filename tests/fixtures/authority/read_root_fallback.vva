@@ -31,7 +31,12 @@ pub fn main(mut root: Directory, mut read_root: ReadDirectory, mut input: Stdin,
     output.write(b"anchored\n");
     let mut signal = [0u8; 1];
     assert!(input.read(&mut signal).unwrap() == 1usize);
-    assert!(held.open("value").unwrap().read_to_end().unwrap().as_slice() == b"inside\n");
+    let mut original = held.open("value").unwrap();
+    assert_eq!(original.len().unwrap(), 7usize);
+    let mut prefix = [0u8; 2];
+    assert_eq!(original.read_at(&mut prefix, 0usize).unwrap(), 2usize);
+    assert_eq!(prefix, *b"in");
+    assert!(original.read_to_end().unwrap().as_slice() == b"inside\n");
     assert!(read_root.open("anchor/value").is_err());
     output.write(b"ok fallback\n");
 }

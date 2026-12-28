@@ -199,8 +199,8 @@ def change(source, old, new):
 # Add a test-only entry so the host can replace the pathname exactly between
 # metadata and the first read, without giving the HTTP server a control channel.
 REPLACE = r"""
-pub fn replace(root: ReadDirectory, tool: ForeignCommand, sink: NullDevice, mut out: Stdout, mut input: Stdin) {
-    let mut tree = Tree { root, helper: Some((tool, sink)) };
+pub fn replace(root: ReadDirectory, mut out: Stdout, mut input: Stdin) {
+    let mut tree = Tree { root, buffered: false };
     let mut held = tree.open("swap.txt").unwrap();
     out.write(format!("{} {}\n", held.size, held.modified).as_bytes());
     let mut byte = [0u8; 1];
@@ -226,7 +226,6 @@ def check(compiler, upstream, temp):
     for path in root.iterdir():
         os.utime(path, (MTIME, MTIME))
     run("cc", "-O2", upstream / "darkhttpd.c", "-o", temp / "original")
-    run("cc", "-O2", "-static", HERE / "read_at.c", "-o", temp / "read_at")
     args = ["stdbuf", "-oL", temp / "original", root, "--port", "0", "--addr", "127.0.0.1",
             "--no-keepalive", "--no-listing"]
     with server(args, original=True) as port:
@@ -237,12 +236,18 @@ def check(compiler, upstream, temp):
     ir = temp / "main.vvair"
     run(compiler, "ir", HERE / "main.vva", "-o", ir)
     grants = ["--grant", f"root={root}", "--grant", "out"]
-    helper = ["--grant", f"tool={temp / 'read_at'}", "--grant", "sink"]
+    report = subprocess.check_output([compiler, "authority", ir], timeout=TIMEOUT).decode()
+    declared = re.findall(r"^  (\w+): (\w+) \(--grant ", report, re.MULTILINE)
+    require(declared == [("root", "ReadDirectory"), ("listener", "Listener"), ("clock", "Clock"),
+                         ("ready", "Readiness"), ("out", "Stdout")], "unexpected entry authority")
+    operations = {line.strip() for line in report.splitlines()}
+    require({"read_directory_open", "read_file_len", "read_file_read_at"} <= operations
+            and "foreign_" not in report, "unexpected file operations")
+    print("checked five entry grants and positioned reads", flush=True)
 
     def command(program, engine, entry="main"):
         return [compiler, "run", program, "--engine", engine, "--entry", entry, *grants,
-                "--grant", "listener=127.0.0.1:0", "--grant", "clock", "--grant", "ready",
-                *(helper if entry == "main" else [])]
+                "--grant", "listener=127.0.0.1:0", "--grant", "clock", "--grant", "ready"]
 
     for engine in ENGINES:
         for entry, reference in [("buffered", small), ("main", expected)]:
@@ -257,7 +262,7 @@ def check(compiler, upstream, temp):
         path.write_bytes(b".old")
         os.utime(path, (MTIME, MTIME))
         with process([compiler, "run", probe, "--entry", "replace", "--engine", engine,
-                      *grants, *helper, "--grant", "input"]) as proc:
+                      *grants, "--grant", "input"]) as proc:
             require(line(proc) == f"4 {MTIME}\n".encode(), "unexpected metadata")
             replacement = root / "next.txt"
             replacement.write_bytes(b".new file")
@@ -277,9 +282,9 @@ def check(compiler, upstream, temp):
 
     for name, old, new, case, bad_body in [
         ("exclusive", "to - from + 1", "to - from", ("data.bin", "5-5"), b""),
-        ("signed", "(offset as u64)", "(offset as i32 as i64 as u64)",
+        ("signed", "offset + filled", "(offset + filled) as i32 as i64 as usize",
          ("sparse.jpeg", "2147483648-2147483650"), b""),
-        ("unsigned", "(offset as u64)", "(offset as u32 as u64)",
+        ("unsigned", "offset + filled", "(offset + filled) as u32 as usize",
          ("sparse4.jpeg", "4294967296-4294967298"), bytes(3)),
     ]:
         wrong = build(compiler, temp, name, change(source, old, new))

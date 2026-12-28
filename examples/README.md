@@ -182,6 +182,12 @@ that matches the Rust original after every feed and resize.
 runs on. [`session_viewer.vva`](session_viewer.vva) joins the two, so a new
 client receives the current screen.
 
+## darkhttpd
+
+[Resume a download across the 4 GiB boundary](darkhttpd/README.md).
+The server reads the length and the requested bytes from one open
+`ReadFile`. Replacing the filename leaves that handle on the original file.
+
 ## Llama-2 inference
 
 [`llama`](llama/units.vva) runs llama2.c version-0 checkpoints and their

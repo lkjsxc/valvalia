@@ -746,6 +746,14 @@ impl interpreter::Host for Host<'_, '_> {
         let descriptor = self.remote_file(handle)?;
         self.network.seek_remote(descriptor, offset, whence)
     }
+    fn read_file_len(&mut self, handle: u64) -> Result<usize, i64> {
+        let descriptor = self.remote_file(handle)?;
+        self.network.read_file_len(descriptor)
+    }
+    fn read_file_at(&mut self, handle: u64, bytes: &mut [u8], offset: usize) -> Result<usize, i64> {
+        let descriptor = self.remote_file(handle)?;
+        self.network.read_file_at(descriptor, bytes, offset)
+    }
     fn modified_file(&mut self, handle: u64) -> Result<usize, i64> {
         let descriptor = self.remote_file(handle)?;
         self.network.modified_remote(descriptor)
