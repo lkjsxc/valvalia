@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 3
-python3 -B examples/programs/segmentwalk/check.py native --through 3
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 4
+python3 -B examples/programs/segmentwalk/check.py native --through 4
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -21,3 +21,21 @@ points compare false in both directions. Distances are forward modulo 2^32.
 
 The ring command reports consumed, written and contiguous byte counts
 and the full remaining queue after each operation on seven bytes.
+
+## Scripts
+
+Each line is a command. A and B listen with initial numbers 4294967292
+and 17. Use `open A` or `open B` to initiate on the next tick. A second
+open before that tick initiates simultaneously. `drop A 1` drops A's
+first transmission, counting from one in each direction. The last rule
+for an ordinal wins. `tick N` runs N rounds (at most 100000 per case).
+Time starts at zero. Both inboxes are detached before either endpoint
+runs. Arrivals in posting order precede timers. Normal delay is one tick,
+opening retries every four ticks. `end` prints time and both states and
+resets the simulation. Invalid commands print error and stop.
+
+Trace lines start with event, tick, endpoint. A tx adds packet ordinal,
+kind (1 data, 2 SYN, 3 SYN-ACK, 4 ACK, 5 probe, 6 FIN), sequence, ACK,
+window, payload size, delay (zero for loss) and extra copy delay (zero
+for none). An rx reports the same packet fields without ordinal or delays.
+State lines give the new phase. Use fixtures/04.sw for three opens.

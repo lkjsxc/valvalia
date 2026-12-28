@@ -1,0 +1,37 @@
+use crate::link::{Flight, Link, Route};
+use crate::ring::Parts;
+use crate::wire::{encode, Fields, Fault};
+
+pub struct Perfect {}
+
+impl Link<Fields> for Perfect {
+    type Error = Fault;
+    fn send(&self, index: usize, h: Fields, body: Parts<'_>) -> Result<Flight, Fault> {
+        Ok(Flight {
+            bytes: encode(h, body.first, body.second)?,
+            route: Route { delay: 1, duplicate: 0 },
+        })
+    }
+}
+
+pub struct Rule {
+    pub ordinal: usize,
+    pub route: Route,
+}
+
+pub struct Scripted {
+    pub rules: Vec<Rule>,
+}
+
+impl Link<Fields> for Scripted {
+    type Error = Fault;
+    fn send(&self, index: usize, h: Fields, body: Parts<'_>) -> Result<Flight, Fault> {
+        let mut flight = Perfect {}.send(index, h, body)?;
+        for rule in &self.rules {
+            if rule.ordinal == index {
+                flight.route = rule.route;
+            }
+        }
+        Ok(flight)
+    }
+}

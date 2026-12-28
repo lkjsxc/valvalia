@@ -1,0 +1,86 @@
+use crate::ring::Parts;
+use crate::wire::{Fields, Fault};
+
+pub trait Link<T> {
+    type Error;
+    fn send(&self, index: usize, packet: T, body: Parts<'_>) -> Result<Flight, Self::Error>;
+}
+
+#[derive(Clone, Copy)]
+pub struct Route {
+    // Zero means loss, otherwise a delay from the send tick.
+    pub delay: usize,
+    pub duplicate: usize,
+}
+
+pub struct Flight {
+    pub bytes: Vec<u8>,
+    pub route: Route,
+}
+
+pub struct Datagram {
+    pub due: usize,
+    pub bytes: Vec<u8>,
+}
+
+// One directional channel. Drain in insertion order among ties.
+// Delayed packets own wire bytes, never references to the sender.
+pub struct Channel {
+    pub sent: usize,
+    pub pending: Vec<Datagram>,
+}
+
+impl Channel {
+    pub fn new() -> Channel {
+        Channel { sent: 0, pending: Vec::new() }
+    }
+
+    pub fn post(&mut self, now: usize, flight: Flight) {
+        self.sent += 1;
+        let route = flight.route;
+        if route.delay == 0 { return; }
+        if route.duplicate > 0 {
+            self.pending.push(Datagram {
+                due: now + route.duplicate,
+                bytes: flight.bytes.clone(),
+            });
+        }
+        self.pending.push(Datagram {
+            due: now + route.delay,
+            bytes: flight.bytes,
+        });
+    }
+
+    pub fn take(&mut self, now: usize) -> Vec<Vec<u8>> {
+        let mut ready = Vec::new();
+        let mut i = 0;
+        while i < self.pending.len() {
+            if self.pending[i].due <= now {
+                ready.push(self.pending.remove(i).bytes);
+            } else {
+                i += 1;
+            }
+        }
+        ready
+    }
+}
+
+pub struct Port<'a, L> {
+    pub now: usize,
+    pub side: &'a str,
+    pub link: &'a L,
+    pub output: &'a mut Channel,
+    pub log: &'a mut String,
+}
+
+impl<L: Link<Fields, Error = Fault>> Port<'_, L> {
+    pub fn transmit(&mut self, h: Fields, body: Parts<'_>) -> Result<(), Fault> {
+        let number = self.output.sent + 1;
+        let flight = self.link.send(number, h, body)?;
+        self.log.push_str(&format!("tx {} {} {} {} {} {} {} {} {} {}\n",
+            self.now, self.side, number, h.kind, h.seq, h.ack, h.window,
+            body.first.len() + body.second.len(), flight.route.delay, flight.route.duplicate));
+        self.output.post(self.now, flight);
+        Ok(())
+    }
+}

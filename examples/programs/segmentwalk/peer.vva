@@ -1,0 +1,61 @@
+use crate::link::{Link, Port};
+use crate::ring::Parts;
+use crate::seq::Seq;
+use crate::state::State;
+use crate::wire::{self, Fields, Fault, SYN, SYN_ACK};
+
+pub struct Peer {
+    local: Seq,
+    remote: Seq,
+    pub state: State,
+    pub active: bool,
+}
+
+impl Peer {
+    pub fn new(local: u32, remote: u32) -> Peer {
+        Peer {
+            local: Seq(local),
+            remote: Seq(remote),
+            state: State::Listen,
+            active: false,
+        }
+    }
+
+    fn control<L: Link<Fields, Error = Fault>>(&self, port: &mut Port<'_, L>, kind: u8) -> Result<(), Fault> {
+        if kind == 0 { return Ok(()); }
+        let fields = Fields {
+            kind,
+            seq: if kind == SYN || kind == SYN_ACK { self.local.0 } else { (self.local + 1).0 },
+            ack: if kind == SYN { 0 } else { (self.remote + 1).0 },
+            window: 16,
+        };
+        port.transmit(fields, Parts { first: b"", second: b"" })
+    }
+
+    fn update<L: Link<Fields, Error = Fault>>(&mut self, port: &mut Port<'_, L>,
+            before: &str, action: (State, u8)) -> Result<(), Fault> {
+        self.state = action.0;
+        if before != self.state.name() {
+            port.log.push_str(&format!("state {} {} {}\n", port.now, port.side, self.state.name()));
+        }
+        self.control(port, action.1)
+    }
+
+    pub fn step<L: Link<Fields, Error = Fault>>(&mut self, port: &mut Port<'_, L>,
+            incoming: Vec<Vec<u8>>) -> Result<(), Fault> {
+        for bytes in incoming {
+            let packet = wire::decode(&bytes)?;
+            let h = packet.header.fields();
+            port.log.push_str(&format!("rx {} {} {} {} {} {} {}\n",
+                port.now, port.side, h.kind, h.seq, h.ack, h.window, packet.payload.len()));
+            let old = std::mem::replace(&mut self.state, State::Listen);
+            let before = old.name();
+            let action = old.accept(port.now, h, self.local, self.remote);
+            self.update(port, before, action)?;
+        }
+        let old = std::mem::replace(&mut self.state, State::Listen);
+        let before = old.name();
+        let action = old.alarm(port.now, self.active);
+        self.update(port, before, action)
+    }
+}

@@ -30,12 +30,13 @@ fn header() {
 fn main() {
     let mut script = String::new();
     io::stdin().read_to_string(&mut script).unwrap();
+    let mut sim = Sim::default();
     for line in script.lines() {
         match line {
             "header" => header(),
             "ring" => ring(),
             "sequence" => sequence(),
-            _ => panic!("{line}"),
+            _ => sim.command(line),
         }
     }
 }
@@ -59,5 +60,126 @@ fn ring() {
         let n = (7-queue.len()).min(6);
         queue.push_str(&"ABCDEF"[..n]);
         println!("{remove} {n} {} {queue}", queue.len().min(7-start%7));
+    }
+}
+
+const SYN: u8 = 2;
+const SYN_ACK: u8 = 3;
+const ACK: u8 = 4;
+const ISN: [u32;2] = [u32::MAX-3, 17];
+const SIDE: [&str;2] = ["A", "B"];
+
+#[derive(Default)]
+struct Sim {
+    time: usize,
+    pair: [Node;2],
+    events: std::collections::BTreeMap<usize, Vec<(usize,Packet)>>,
+}
+
+#[derive(Default)]
+struct Node {
+    active: bool,
+    phase: usize,
+    retry: usize,
+    count: usize,
+    rules: std::collections::HashMap<usize,(usize,usize)>,
+}
+
+#[derive(Clone)]
+struct Packet {
+    kind: u8,
+    seq: usize,
+    ack: usize,
+    data: Vec<u8>,
+    win: usize,
+}
+
+impl Packet {
+    fn fields(&self, src: usize) -> String {
+        let seq = ISN[src].wrapping_add(self.seq as u32);
+        let ack = if self.kind==SYN { 0 } else { ISN[1-src].wrapping_add(self.ack as u32) };
+        format!("{} {seq} {ack} {} {}", self.kind,self.win,self.data.len())
+    }
+}
+
+impl Sim {
+    fn command(&mut self,line:&str) {
+        let words:Vec<_> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["tick", n] => for _ in 0..n.parse().unwrap() { self.step(); },
+            ["end"] => {
+                println!("end {} {} {}",self.time,self.pair[0].name(),self.pair[1].name());
+                *self=Sim::default();
+            }
+            [cmd,side,rest @ ..] => {
+                let node=&mut self.pair[usize::from(*side=="B")];
+                match *cmd {
+                    "open"=>node.active=true,
+                    "drop"=>{node.rules.insert(rest[0].parse().unwrap(),(0,0));}
+                    _=>panic!("{line}"),
+                }
+            }
+            _=>panic!("{line}"),
+        }
+    }
+
+    fn step(&mut self) {
+        let now=self.time;
+        let due=self.events.remove(&now).unwrap_or_default();
+        for i in 0..2 {
+            let node=&mut self.pair[i];
+            let side=SIDE[i];
+            let mut output=Vec::new();
+            for (_,p) in due.iter().filter(|(to,_)|*to==i) {
+                println!("rx {now} {side} {}",p.fields(1-i));
+                if p.kind==SYN {
+                    if node.phase==3 {
+                        node.send(now,i,ACK,&mut output);
+                    } else {
+                        node.set(now,i,2);
+                        node.send(now,i,SYN_ACK,&mut output);
+                    }
+                } else if p.kind==SYN_ACK && node.phase!=0 {
+                    node.set(now,i,3);
+                    node.send(now,i,ACK,&mut output);
+                } else if node.phase==2 && p.ack==1 {
+                    node.set(now,i,3);
+                }
+            }
+            if node.active && node.phase==0 { node.set(now,i,1); }
+            if (1..=2).contains(&node.phase) && now>=node.retry {
+                node.send(now,i,if node.phase==1 { SYN } else { SYN_ACK },&mut output);
+            }
+            for (at,p) in output {
+                self.events.entry(at).or_default().push((1-i,p));
+            }
+        }
+        self.time+=1;
+    }
+}
+
+type Output = Vec<(usize,Packet)>;
+
+impl Node {
+    fn name(&self)->&str {
+        ["listen","calling","confirming","open"][self.phase]
+    }
+    fn set(&mut self,now:usize,i:usize,phase:usize){
+        if self.phase!=phase {
+            self.phase=phase;
+            println!("state {now} {} {}",SIDE[i],self.name());
+        }
+    }
+    fn send(&mut self,now:usize,i:usize,kind:u8,output:&mut Output){
+        if kind==SYN || kind==SYN_ACK { self.retry=now+4; }
+        let p=Packet { kind, seq:usize::from(kind==ACK),ack:1,win:16,data:Vec::new() };
+        self.post(now,i,p,output);
+    }
+    fn post(&mut self,now:usize,i:usize,p:Packet,output:&mut Output){
+        self.count+=1;
+        let (delay,dup)=self.rules.get(&self.count).copied().unwrap_or((1,0));
+        println!("tx {now} {} {} {} {delay} {dup}",SIDE[i],self.count,p.fields(i));
+        if dup>0 { output.push((now+dup,p.clone())); }
+        if delay>0 { output.push((now+delay,p)); }
     }
 }

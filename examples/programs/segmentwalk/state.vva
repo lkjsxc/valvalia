@@ -1,0 +1,53 @@
+use crate::wire::{SYN, SYN_ACK, ACK, Fields};
+use crate::seq::Seq;
+
+// Consuming transitions make a retry deadline meaningful only while
+// opening. In particular a stale SYN-ACK timer cannot reset a live stream.
+pub enum State {
+    Listen,
+    Calling(usize),
+    Confirming(usize),
+    Open,
+}
+
+impl State {
+    pub fn name(&self) -> &'static str {
+        match self {
+            State::Listen => "listen",
+            State::Calling(_) => "calling",
+            State::Confirming(_) => "confirming",
+            State::Open => "open",
+        }
+    }
+
+    pub fn alarm(self, now: usize, active: bool) -> (State, u8) {
+        match self {
+            State::Listen if active => (State::Calling(now + 4), SYN),
+            State::Calling(due) if now >= due => (State::Calling(now + 4), SYN),
+            State::Confirming(due) if now >= due => (State::Confirming(now + 4), SYN_ACK),
+            idle => (idle, 0),
+        }
+    }
+
+    pub fn accept(self, now: usize, h: Fields, local: Seq, remote: Seq) -> (State, u8) {
+        if h.kind == SYN && h.seq == remote.0 {
+            return match self {
+                State::Open => (State::Open, ACK),
+                _ => (State::Confirming(now + 4), SYN_ACK),
+            };
+        }
+        if h.kind == SYN_ACK && h.seq == remote.0 && h.ack == (local + 1).0 {
+            return match self {
+                State::Listen => (State::Listen, 0),
+                _ => (State::Open, ACK),
+            };
+        }
+        if h.ack == (local + 1).0 {
+            return match self {
+                State::Confirming(_) => (State::Open, 0),
+                idle => (idle, 0),
+            };
+        }
+        (self, 0)
+    }
+}

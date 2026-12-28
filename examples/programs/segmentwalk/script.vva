@@ -1,0 +1,103 @@
+use crate::link::{Channel, Port, Route};
+use crate::peer::Peer;
+use crate::routes::{Rule, Scripted};
+use crate::wire::Fault;
+
+pub enum Error {
+    Packet(Fault),
+    Syntax,
+    Limit,
+}
+
+impl From<Fault> for Error {
+    fn from(fault: Fault) -> Error {
+        Error::Packet(fault)
+    }
+}
+
+pub struct Station {
+    peer: Peer,
+    link: Scripted,
+    output: Channel,
+}
+
+impl Station {
+    fn new(local: u32, remote: u32) -> Station {
+        Station {
+            peer: Peer::new(local, remote),
+            link: Scripted { rules: Vec::new() },
+            output: Channel::new(),
+        }
+    }
+
+    fn step(&mut self, now: usize, side: &str, input: Vec<Vec<u8>>, log: &mut String) -> Result<(), Error> {
+        let mut port = Port {
+            now, side, link: &self.link, output: &mut self.output, log,
+        };
+        self.peer.step(&mut port, input)?;
+        Ok(())
+    }
+}
+
+pub struct WorldPair {
+    a: Station,
+    b: Station,
+    now: usize,
+}
+
+fn number(text: &str) -> Result<usize, Error> {
+    text.parse::<usize>().map_err(|_| Error::Syntax)
+}
+
+impl WorldPair {
+    pub fn new() -> WorldPair {
+        WorldPair {
+            a: Station::new(4294967292, 17),
+            b: Station::new(17, 4294967292),
+            now: 0,
+        }
+    }
+
+    fn ticks(&mut self, count: usize, log: &mut String) -> Result<(), Error> {
+        if count > 100000 - self.now { return Err(Error::Limit); }
+        for _ in 0..count {
+            let to_a = self.b.output.take(self.now);
+            let to_b = self.a.output.take(self.now);
+            self.a.step(self.now, "A", to_a, log)?;
+            self.b.step(self.now, "B", to_b, log)?;
+            self.now += 1;
+        }
+        Ok(())
+    }
+
+    pub fn command(&mut self, line: &str, log: &mut String) -> Result<(), Error> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() { return Ok(()); }
+        let cmd = words[0];
+        if cmd == "end" && words.len() == 1 {
+            log.push_str(&format!("end {} {} {}\n", self.now, self.a.peer.state.name(), self.b.peer.state.name()));
+            *self = WorldPair::new();
+            return Ok(());
+        }
+        if words.len() < 2 { return Err(Error::Syntax); }
+        if cmd == "tick" && words.len() == 2 {
+            return self.ticks(number(words[1])?, log);
+        }
+        let side = match words[1] {
+            "A" => &mut self.a,
+            "B" => &mut self.b,
+            _ => return Err(Error::Syntax),
+        };
+        match cmd {
+            "open" if words.len() == 2 => side.peer.active = true,
+            "drop" if words.len() == 3 => {
+                side.link.rules.push(Rule {
+                    ordinal: number(words[2])?,
+                    route: Route { delay: 0, duplicate: 0 },
+                });
+            }
+            _ => return Err(Error::Syntax),
+        }
+        Ok(())
+    }
+}

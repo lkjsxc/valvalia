@@ -1,3 +1,8 @@
+mod link;
+mod peer;
+mod routes;
+mod script;
+mod state;
 mod ring;
 mod seq;
 mod wire;
@@ -7,12 +12,13 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
     let bytes = input.read_to_end().unwrap();
     let script = std::str::from_utf8(&bytes).unwrap();
     let mut log = String::new();
+    let mut world = script::WorldPair::new();
     for line in script.lines() {
         match line {
             "header" => samples::header(&mut log),
             "ring" => samples::ring(&mut log),
             "sequence" => samples::sequence(&mut log),
-            _ => log.push_str("error\n"),
+            _ => if world.command(line, &mut log).is_err() { log.push_str("error\n"); break; },
         }
     }
     out.write(log.as_bytes());
