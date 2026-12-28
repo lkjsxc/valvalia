@@ -34,6 +34,30 @@ fn main() {
     return binary
 
 
+def guards(work, through):
+    cases = {"literal": ("E_PRIVACY", "E0451"), "alter": ("E_PRIVACY", "E0616"),
+             "clear": ("E_PRIVACY", "E0616")}
+    for module in HERE.glob("*.vva"):
+        (work / module.name).write_bytes(module.read_bytes())
+    for name, codes in cases.items():
+        for kind in ("bad", "good"):
+            extra = (HERE / "tests" / f"{name}.{kind}").read_text()
+            for language, code in zip(("vva", "rs"), codes):
+                path = work / f"probe.{language}"
+                path.write_text((work / f"main.{language}").read_text() + extra)
+                cmd = ([V, "check", path, "--no-store"] if language == "vva" else
+                       ["rustc", "--edition=2021", "-Awarnings", "--emit=metadata",
+                        path, "-o", work / "probe.rmeta"])
+                p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=25)
+                msg = (p.stdout + p.stderr).decode()
+                if kind == "bad":
+                    if p.returncode <= 0 or code not in msg:
+                        raise AssertionError((name, language, msg))
+                elif p.returncode:
+                    raise AssertionError((name, language, msg))
+    print(f"{len(cases)} refusal pairs complete on valvalia and Rust")
+
+
 def check(engine, through, work):
     model = rust_model(work)
     command = [V, "run", HERE / "main.vva", "--no-store", "--engine", engine,
@@ -52,13 +76,15 @@ def check(engine, through, work):
         actual = run(executable, inputs)
         if actual != expected:
             raise AssertionError((executable, expected, actual))
+    if through >= 5:
+        guards(work, through)
     print(f"{engine} through {through} complete, {through} stages")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:

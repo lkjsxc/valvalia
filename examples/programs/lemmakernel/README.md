@@ -2,3 +2,4 @@ Run check.py ENGINE --through 1 with VALVALIA_COMPILER set and rustc in PATH. Gr
 The subst command demonstrates opening and replacing under an existential. #0 is the innermost bound variable.
 parse FORMULA checks a canonical round trip. See fixtures/03.in. Columns count bytes from one.
 step RULE INDEX... : ARG applies a primitive to zero-based prior successes. See fixtures/04.in for all rules.
+The harness compiles tests/*.bad and tests/*.good in the actual crate root with both compilers.
