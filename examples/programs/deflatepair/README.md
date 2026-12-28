@@ -111,3 +111,25 @@ member with a one-byte stride and compares filter-zero scanlines with
 Rust. In the other direction, Python creates new seven-byte IDAT chunks
 for each of the four encoding policies. Rust checks the filter byte of
 each row and supplies the expected RGB bytes for the PNG decoder.
+
+## Timing
+
+The stage 11 check also runs [speed.vva](speed.vva) with `input out clock`.
+It accepts one binary payload (up to 131072 bytes) on stdin. It writes
+a line with encode nanoseconds, decode nanoseconds, member size and
+decoded size, then the member and the decoded bytes. The clock covers
+the automatic block decision and zlib framing on encode and a 4096-byte
+stride on decode. Compilation, process startup and I/O are excluded.
+Each sample is one observation on a shared host.
+
+```sh
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$p/timing.py" "$engine"
+done
+```
+
+The inputs are 32 repeated rows, 24 chunks of seeded random bytes
+interleaved with repeated text, and 132 copies of the byte alphabet
+(33 KiB). The harness compares the original bytes with all three
+decodes by valvalia, Rust and Python zlib. The timing entry is separate
+so the record driver never needs a clock grant.

@@ -1,3 +1,5 @@
+mod text;
+use text::hex;
 mod stored;
 mod lz;
 mod history;
@@ -28,19 +30,6 @@ impl bits::Field<u8> for Word {
     fn get(bytes: &[u8]) -> usize {
         u16::from_le_bytes([bytes[1], bytes[2]]) as usize
     }
-}
-
-fn hex(data: &[u8]) -> String {
-    if data.is_empty() {
-        return "-".to_string();
-    }
-    let digits = b"0123456789abcdef";
-    let mut out = Vec::new();
-    for &byte in data {
-        out.push(digits[(byte / 16) as usize]);
-        out.push(digits[(byte % 16) as usize]);
-    }
-    String::from_utf8(out).unwrap()
 }
 
 fn nibble(b: u8, i: usize) -> Result<u8, Error> {
@@ -93,6 +82,12 @@ fn compact(data: &[u8]) -> String {
         let byte = data[i];
         let first = i;
         i += 1;
+        // Equality with the same span shifted by one extends the
+        // current run without touching every byte in the driver.
+        while i + 1024 <= data.len() && data[i] == byte
+            && data[i..i+1024] == data[i-1..i+1023] {
+            i += 1024;
+        }
         while i < data.len() && data[i] == byte {
             i += 1;
         }

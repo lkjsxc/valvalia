@@ -46,7 +46,8 @@ def cases(stage):
             stream[-2 if n == 65536 else 3] ^= 1
             yield "unstore " + hx(stream), None
     if stage >= 3:
-        for d in (b"", b"ab", b"abcXabcYabcZ", b"abcabc" * 87, b"Q" * 259,
+        for d in (b"", b"ab", b"abcXabcYabcZ", b"abcabc" * 87, b"Q" * 259, b"XY" * 520, b"XY" * 520 + b"Z",
+                  bytes(range(256)) * 4, b"a" * 517, b"a" * 518, b"a" * 519,
                   b"prefix" + b"".join(b"pre" + bytes([i]) for i in range(70)) + b"prefix"):
             yield "matches " + hx(d), None
     if stage >= 4:
@@ -246,6 +247,9 @@ def main():
                 got = expand(got)
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))
+        if args.through >= 11:
+            from timing import measure
+            measure(args.engine, Path(td), model, run, COMPILER)
         if args.through >= 8:
             assert winners == {0, 1, 2}, winners
         print(f"PASS {args.engine} through {args.through} ({len(actual)} records)")

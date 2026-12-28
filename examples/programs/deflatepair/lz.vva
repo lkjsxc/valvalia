@@ -26,6 +26,23 @@ struct Chain<const N: usize> {
 }
 
 impl<const N: usize> Chain<N> {
+    // If the whole suffix repeats one period, each three-byte key
+    // recurs at that distance. Verify that all keys within the period
+    // are distinct buckets: each must still be its own chain head.
+    // Thus the first probe always gives the longest possible match
+    // and wins every tie. No later search will need the omitted links.
+    fn periodic(&self, data: &[u8], at: usize, distance: usize) -> bool {
+        if distance > BUCKETS || data.len() - at < 2 * distance {
+            return false;
+        }
+        for i in at - distance..at {
+            if self.head[bucket(data, i)] != i + 1 {
+                return false;
+            }
+        }
+        data[at..] == data[at-distance..data.len()-distance]
+    }
+
     fn remember(&mut self, data: &[u8], at: usize) {
         let key = bucket(data, at);
         self.prev[at % N] = self.head[key];
@@ -69,9 +86,23 @@ pub fn parse(data: &[u8]) -> Vec<Token> {
         prev: vec![0; WINDOW.min(data.len())],
     };
     let mut tokens = Vec::new();
+    let mut tried = false;
     let mut i = 0;
     while i + 3 <= data.len() {
         let token = chain.best(data, i);
+        // Make at most one whole-suffix comparison, even if many
+        // near-periods end in a different byte.
+        if !tried && token.value == 258 && i + 516 <= data.len() {
+            tried = true;
+            if chain.periodic(data, i, token.distance) {
+                while i + 3 <= data.len() {
+                    let value = (data.len() - i).min(258);
+                    tokens.push(Token { value, distance: token.distance });
+                    i += value;
+                }
+                break;
+            }
+        }
         let count = if token.distance == 0 { 1 } else { token.value };
         for pos in i..i + count {
             if pos + 3 <= data.len() {

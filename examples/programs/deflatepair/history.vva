@@ -43,7 +43,18 @@ impl<const N: usize> History<N> {
         if len > self.limit - base {
             return Err(fail("limit", base));
         }
-        for i in 0..len {
+        // Copy the part already in history in at most two spans.
+        // Gather both before updating slots, since distance N aliases
+        // the destination. For small matches use only the byte path.
+        let prefix = if distance >= 16 { len.min(distance) } else { 0 };
+        if prefix > 0 {
+            let offset = (base - distance) % N;
+            let first = prefix.min(N - offset);
+            self.out.extend_from_slice(&self.ring[offset..offset+first]);
+            self.out.extend_from_slice(&self.ring[..prefix-first]);
+            self.sync(base);
+        }
+        for i in prefix..len {
             let source = (base + i - distance) % N;
             let byte = self.ring[source];
             let dest = &mut self.ring[(base + i) % N];
