@@ -1,0 +1,20 @@
+new
+new
+del 0
+has 0
+new
+has 256
+del 0
+del 256
+new
+has 256
+has 512
+del 512
+new
+has 512
+has 1
+has 2
+del 1
+del 2
+new
+new

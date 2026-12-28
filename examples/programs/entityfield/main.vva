@@ -1,0 +1,58 @@
+mod ids;
+use ids::Pool;
+
+struct Field {
+    pool: Pool,
+}
+
+impl Field {
+    fn new() -> Field {
+        Field {
+            pool: Pool::new(),
+        }
+    }
+
+    fn execute(&mut self, op: &str, a: &[i32], log: &mut String) {
+        match op {
+            "new" => {
+                match self.pool.allocate() {
+                    Some(id) => log.push_str(&format!("new {id}\n")),
+                    None => log.push_str("full\n"),
+                }
+            }
+            "del" => {
+                let id = a[0] as usize;
+                let ok = self.pool.release(id);
+                log.push_str(&format!("del {id} {ok}\n"));
+            }
+            "has" => {
+                let id = a[0] as usize;
+                let ok = self.pool.contains(id);
+                log.push_str(&format!("has {id} {ok}\n"));
+            }
+            _ => log.push_str("unknown\n"),
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let mut field = Field::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        if let Some(op) = words.next() {
+            let mut args: Vec<i32> = Vec::new();
+            for word in words {
+                args.push(word.parse::<i32>().unwrap());
+            }
+            if op == "reset" {
+                field = Field::new();
+            } else {
+                let mut log = String::new();
+                field.execute(op, &args, &mut log);
+                out.write(log.as_bytes());
+            }
+        }
+    }
+}

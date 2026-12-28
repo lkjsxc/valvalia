@@ -1,0 +1,59 @@
+// Tenants of a slot never share an ID. Retired slots stay in the table.
+pub const CAPACITY: usize = 256;
+pub const LAST: usize = 2;
+
+pub fn slot(id: usize) -> usize {
+    id % CAPACITY
+}
+
+pub struct Pool {
+    pub generation: Vec<usize>,
+    pub live: Vec<bool>,
+    pub free: Vec<usize>,
+}
+
+impl Pool {
+    pub fn new() -> Pool {
+        Pool {
+            generation: Vec::new(),
+            live: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+
+    pub fn current(&self, index: usize) -> usize {
+        self.generation[index] * CAPACITY + index
+    }
+
+    pub fn contains(&self, id: usize) -> bool {
+        let index = slot(id);
+        index < self.live.len() && self.live[index] && self.current(index) == id
+    }
+
+    pub fn allocate(&mut self) -> Option<usize> {
+        if let Some(index) = self.free.pop() {
+            self.live[index] = true;
+            return Some(self.current(index));
+        }
+        let index = self.live.len();
+        if index == CAPACITY {
+            return None;
+        }
+        self.generation.push(0);
+        self.live.push(true);
+        Some(index)
+    }
+
+    pub fn release(&mut self, id: usize) -> bool {
+        if !self.contains(id) {
+            return false;
+        }
+        let index = slot(id);
+        self.live[index] = false;
+        if self.generation[index] < LAST {
+            self.generation[index] += 1;
+            self.free.push(index);
+        }
+        true
+    }
+}
