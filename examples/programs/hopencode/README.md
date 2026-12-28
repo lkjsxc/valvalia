@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 2
-python3 -B examples/programs/hopencode/check.py native --through 2
+python3 -B examples/programs/hopencode/check.py interpreter --through 3
+python3 -B examples/programs/hopencode/check.py native --through 3
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -18,3 +18,8 @@ means RIP. Use lowercase low-byte, word, dword and qword register names, signed
 decimal or hex integers and bracketed addresses. Columns are one-based bytes.
 
 `address EXPR` shows the REX.W and ModRM/SIB/displacement fields for register field zero, without an opcode.
+
+`encode INSTRUCTION` writes hex bytes. Integer operations use 32 or 64 bits,
+stack operations use 64, and setcc uses 8. Give a memory size before brackets
+when it cannot be inferred. Integer literals keep the named destination width.
+Relative integer branch operands are signed displacements from instruction end.

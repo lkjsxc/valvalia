@@ -59,6 +59,36 @@ def addresses():
         case("address " + expr, expected)
 
 
+# Each tuple is a separately specified encoding. No product table is imported.
+def instructions():
+    for wide, dest, src, rex in [(True, "r9", "r10", "4d"), (False, "r9d", "r10d", "45")]:
+        for op, store, ext in [
+            ("add", "01", 0), ("sub", "29", 5), ("and", "21", 4),
+            ("or", "09", 1), ("xor", "31", 6), ("cmp", "39", 7),
+        ]:
+            yield f"{op} {dest}, {src}", rex + store + "d1"
+            for n in [-2147483648, -65536, -129, -128, -127, -17, -1, 0, 1, 2, 3,
+                      7, 15, 16, 32, 64, 126, 127, 128, 255, 256, 32767, 65536, 2147483647]:
+                size = 1 if -128 <= n <= 127 else 4
+                prefix = "49" if wide else "41"
+                opcode = "83" if size == 1 else "81"
+                field = f"{193 + ext * 8:02x}"
+                yield f"{op} {dest}, {n}", prefix + opcode + field + n.to_bytes(size, "little", signed=True).hex()
+    yield from {
+        "mov rax, rbx": "4889d8", "mov edi, 127": "bf7f000000",
+        "mov r9, -7": "49c7c1f9ffffff", "mov rax, 4294967296": "48b80000000001000000",
+        "mov rdx, [r12]": "498b1424", "mov [rbp], ecx": "894d00",
+        "lea rax, [r9+r10*8-1]": "4b8d44d1ff", "add eax, 128": "0580000000",
+        "test rax, 1": "48a901000000", "test rdx, rcx": "4885ca",
+        "imul rax, rdi": "480fafc7", "imul eax, ebx, 9": "6bc309",
+        "imul rax, [rsi], 1000": "486906e8030000", "shl rax, 1": "48d1e0",
+        "shr edx, cl": "d3ea", "sar r8, 3": "49c1f803", "push r12": "4154",
+        "pop r15": "415f", "push -1": "6aff", "push 128": "6880000000",
+        "ret": "c3", "call rax": "ffd0", "jmp 8": "eb08", "jne -2": "75fe",
+        "je 128": "0f8480000000", "setge dil": "400f9dc7", "seto r12b": "410f90c4",
+    }.items()
+
+
 def rust_model(tmp):
     source = (HERE / "main.vva").read_text().split("pub fn main(")[0]
     for path in HERE.glob("*.vva"):
@@ -93,10 +123,12 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), default=2)
+    parser.add_argument("--through", type=int, choices=range(1, 4), default=3)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
+    if args.through >= 3:
+        for asm, data in instructions(): case("encode " + asm, data)
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:

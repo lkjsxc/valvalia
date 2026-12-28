@@ -19,11 +19,19 @@ pub fn name(reg: Reg) -> &'static str {
 }
 
 pub fn register(word: &str) -> Option<Reg> {
-    for row in 0..4 {
-        for id in 0..16 {
-            if NAMES[row][id] == word {
-                return Some(Reg { id: id as u8, bits: 8 << row });
-            }
+    let bytes = word.as_bytes();
+    if bytes.len() < 2 || bytes.len() > 4 { return None; }
+    let first = bytes[0];
+    let last = bytes[bytes.len() - 1];
+    let extended = first == b'r' && bytes[1].is_ascii_digit();
+    let row = if extended {
+        match last { b'b' => 0, b'w' => 1, b'd' => 2, _ => 3 }
+    } else if first == b'r' { 3 } else if first == b'e' { 2 }
+    else if last == b'l' { 0 } else { 1 };
+    let offset = if extended { 8 } else { 0 };
+    for id in offset..offset + 8 {
+        if NAMES[row][id] == word {
+            return Some(Reg { id: id as u8, bits: 8 << row });
         }
     }
     None

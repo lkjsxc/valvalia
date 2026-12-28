@@ -1,20 +1,24 @@
+mod table;
+mod encode;
 mod pack;
 mod types;
 mod operand;
 
-fn request(line: &str) -> Result<String, types::Error> {
+fn request(rows: &[table::Row], line: &str) -> Result<String, types::Error> {
     let (mode, input) = line.split_once(' ').unwrap_or((line, ""));
     match mode {
         "operand" => operand::tree(input),
         "address" => pack::probe(input),
+        "encode" => encode::single(rows, input),
         _ => Err(types::fault(1, "command")),
     }
 }
 
 fn batch(text: &str) -> String {
+    let rows = table::build();
     let mut response = String::new();
     for line in text.lines() {
-        match request(line) {
+        match request(&rows, line) {
             Ok(answer) => response.push_str(&answer),
             Err(e) => response.push_str(&format!("error {} {}", e.col, e.reason)),
         }

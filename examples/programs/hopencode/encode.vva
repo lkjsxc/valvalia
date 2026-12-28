@@ -1,0 +1,189 @@
+use crate::types::*;
+use crate::table::{Form, Row, Op, ANY};
+use crate::pack::*;
+
+#[derive(Clone, Copy)]
+pub struct Ins<'a> {
+    pub name: &'a str,
+    pub a: Arg<'a>,
+    pub b: Arg<'a>,
+    pub c: Arg<'a>,
+    pub col: usize,
+    pub second: usize,
+    pub third: usize,
+}
+
+pub fn read(text: &str) -> Result<Ins<'_>, Error> {
+    let (name, tail) = text.split_once(' ').unwrap_or((text, ""));
+    let mut ins = Ins { name, a: Arg::Empty, b: Arg::Empty, c: Arg::Empty,
+        col: 1, second: 1, third: 1 };
+    if tail.is_empty() { return Ok(ins); }
+    let mut at = name.len() + 2;
+    let mut i = 0;
+    for raw in tail.split(',') {
+        let col = at + raw.len() - raw.trim_start().len();
+        let arg = crate::operand::parse(raw.trim(), col)?;
+        match i {
+            0 => { ins.a = arg; ins.col = col; }
+            1 => { ins.b = arg; ins.second = col; }
+            2 => { ins.c = arg; ins.third = col; }
+            _ => return Err(fault(col, "arity")),
+        }
+        at += raw.len() + 1;
+        i += 1;
+    }
+    Ok(ins)
+}
+
+pub fn bits(arg: Arg<'_>) -> u8 {
+    match arg {
+        Arg::Register(r) => r.bits,
+        Arg::Memory(m) => m.bits,
+        _ => 0,
+    }
+}
+
+fn id(arg: Arg<'_>) -> u8 {
+    match arg { Arg::Register(r) => r.id, _ => NONE }
+}
+
+fn is_mem(arg: Arg<'_>) -> bool { matches!(arg, Arg::Memory(_)) }
+fn rm(arg: Arg<'_>) -> bool { is_mem(arg) || id(arg) != NONE }
+fn empty(arg: Arg<'_>) -> bool { matches!(arg, Arg::Empty) }
+
+pub fn width(ins: Ins<'_>, op: Op) -> Result<u8, Error> {
+    let left = bits(ins.a);
+    let right = bits(ins.b);
+    let stack = matches!(op, Op::Push | Op::Pop | Op::Call | Op::Ret | Op::Jump | Op::Branch);
+    let shift = matches!(op, Op::Shl | Op::Shr | Op::Sar);
+    if !shift && left != 0 && right != 0 && left != right {
+        return Err(fault(ins.second, "width"));
+    }
+    let size = if left != 0 { left } else if stack { 64 } else if op == Op::Set { 8 } else { right };
+    let legal = if stack { size == 64 } else if op == Op::Set { size == 8 } else { size == 32 || size == 64 };
+    if !legal { return Err(fault(ins.col, "width")); }
+    Ok(size)
+}
+
+fn immediate(arg: Arg<'_>) -> Option<i64> {
+    match arg { Arg::Immediate(n) => Some(n), _ => None }
+}
+
+fn candidate(out: &mut Vec<u8>, row: Row, ins: Ins<'_>, size: u8, near: bool) -> bool {
+    let a = ins.a;
+    let b = ins.b;
+    let mut field = row.ext;
+    let mut target = a;
+    let mut extra = 0;
+    let mut imm = 0;
+    let mut count = 0;
+    let mut w = size;
+    let mut has_rm = true;
+    let form = row.form;
+    if !empty(ins.c) && form != Form::Times8 && form != Form::Times32 { return false; }
+    match form {
+        Form::Store => {
+            if !rm(a) || id(b) == NONE { return false; }
+            field = id(b);
+        }
+        Form::Load | Form::Multiply | Form::Times8 | Form::Times32 => {
+            if id(a) == NONE || !rm(b) || (row.op == Op::Lea && !is_mem(b)) { return false; }
+            target = b;
+            field = id(a);
+            if form == Form::Times8 || form == Form::Times32 {
+                imm = match immediate(ins.c) { Some(n) => n, None => return false };
+                count = if form == Form::Times8 { 1 } else { 4 };
+            }
+        }
+        Form::Full | Form::Small | Form::Acc | Form::RegImm => {
+            if !rm(a) { return false; }
+            imm = match immediate(b) { Some(n) => n, None => return false };
+            count = if form == Form::Small { 1 } else { 4 };
+            if form == Form::Acc {
+                if id(a) != 0 { return false; }
+                has_rm = false;
+            }
+            if form == Form::RegImm {
+                if id(a) == NONE { return false; }
+                extra = id(a);
+                has_rm = false;
+                if size == 64 { count = 8; }
+            }
+        }
+        Form::ByOne | Form::ByCl | Form::ByCount => {
+            if !rm(a) { return false; }
+            if form == Form::ByCl {
+                if id(b) != 1 || bits(b) != 8 { return false; }
+            } else {
+                imm = match immediate(b) { Some(n) => n, None => return false };
+                if imm < 0 || imm > 255 { return false; }
+                if form == Form::ByOne && imm != 1 { return false; }
+                if form == Form::ByCount { count = 1; }
+            }
+        }
+        _ => {
+            if !empty(b) { return false; }
+            w = 0;
+            has_rm = false;
+            match form {
+                Form::Stack => {
+                    if id(a) == NONE { return false; }
+                    extra = id(a);
+                }
+                Form::Push8 | Form::Push32 | Form::Short | Form::Near => {
+                    if near && form == Form::Short { return false; }
+                    imm = match immediate(a) { Some(n) => n, None => return false };
+                    count = if form == Form::Short || form == Form::Push8 { 1 } else { 4 };
+                }
+                Form::Set | Form::Indirect => {
+                    if !rm(a) { return false; }
+                    if form == Form::Set { w = 8; }
+                    has_rm = true;
+                }
+                Form::Return => if !empty(a) { return false; },
+                _ => return false,
+            }
+        }
+    }
+    if count == 1 && form != Form::ByCount && !fits_byte(imm) { return false; }
+    if count == 4 && !fits_word(imm) && !(size == 32 && imm >= 0 && imm <= 4294967295) {
+        return false;
+    }
+    if has_rm {
+        if field == ANY { return false; }
+        prefix(out, w, field, target);
+    } else {
+        rex(out, w == 64, 0, 0, extra, false);
+    }
+    if row.code >= 256 { out.push(15); }
+    out.push((row.code & 255) as u8 + (extra & 7));
+    if has_rm { modrm(out, field, target); }
+    little(out, imm, count);
+    true
+}
+
+pub fn select(rows: &[Row], ins: Ins<'_>, near: bool) -> Result<Vec<u8>, Error> {
+    let mut best = Vec::new();
+    let mut buf = Vec::new();
+    let mut known = false;
+    for row in rows {
+        if row.name == ins.name {
+            known = true;
+            let size = width(ins, row.op)?;
+            buf.clear();
+            if candidate(&mut buf, *row, ins, size, near) && (best.is_empty() || buf.len() < best.len()) {
+                std::mem::swap(&mut best, &mut buf);
+            }
+        } else if known { break; }
+    }
+    if !best.is_empty() { return Ok(best); }
+    if !known { return Err(fault(1, "opcode")); }
+    if immediate(ins.c).is_some() { return Err(fault(ins.third, "range")); }
+    if immediate(ins.b).is_some() { return Err(fault(ins.second, "range")); }
+    if immediate(ins.a).is_some() { return Err(fault(ins.col, "range")); }
+    Err(fault(ins.col, "operands"))
+}
+
+pub fn single(rows: &[Row], text: &str) -> Result<String, Error> {
+    Ok(hex(&select(rows, read(text)?, false)?))
+}
