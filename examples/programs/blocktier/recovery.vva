@@ -1,0 +1,63 @@
+// Cold recovery has no live device to compare against. Accept a replay
+// only after checking both allocation ownership and namespace structure.
+use std::fmt::Write;
+use crate::images::{self, Memory};
+use crate::tier::{Block, Fault, fault};
+use crate::{transaction, journal, volume, audit, tree, store, catalog};
+
+fn describe(raw: &[Block], out: &mut String) -> Result<(), Fault> {
+    let bytes = transaction::log_bytes(raw)?;
+    let n = journal::committed(&bytes);
+    if n == 0 {
+        if bytes.iter().any(|byte| *byte != 0) {
+            out.push_str("journal discarded\n");
+        } else {
+            out.push_str("journal empty\n");
+        }
+    } else {
+        write!(out, "journal replay {}\n", n).unwrap();
+        for part in journal::records(&bytes[..n*journal::RECORD]) {
+            write!(out, "redo {} {}\n", part[2], part[3]).unwrap();
+        }
+    }
+    Ok(())
+}
+
+fn validated(dir: &mut Directory, name: &str, out: &mut String) -> Result<Memory, Fault> {
+    let raw = images::read_image(dir, name, transaction::TOTAL)?;
+    describe(&raw.pages, out)?;
+    let recovered = transaction::restore(&raw.pages)?;
+    let mut report = String::new();
+    audit::inspect(&recovered.pages, &mut report)?;
+    if report != "ok\n" {
+        out.push_str(&report);
+        return Err(fault("inconsistent", 0));
+    }
+    let header = volume::header(&recovered.pages[0])?;
+    write!(out, "epoch {} free {} {}\n",
+           header.epoch, header.nodes.free, header.blocks.free).unwrap();
+    Ok(recovered)
+}
+
+// Leave the input file alone. Write the new image pair only after
+// validating the entire input, before reading any follow-up commands.
+pub fn resume(dir: &mut Directory, commands: &str, out: &mut String) -> Result<(), Fault> {
+    let stable = validated(dir, "source.img", out)?;
+    let device = transaction::install(dir, stable, false)?;
+    store::replay(dir, commands, out, device)
+}
+
+pub fn inspect(dir: &mut Directory, names: &str, out: &mut String) -> Result<(), Fault> {
+    for name in names.lines() {
+        write!(out, "recover {}\n", name).unwrap();
+        match validated(dir, name, out) {
+            Ok(home) => {
+                let catalog = catalog::index(&home.pages)?;
+                catalog.write(out);
+                tree::list(&home.pages, out)?;
+            }
+            Err(e) => write!(out, "error {} {}\n", e.what, e.at).unwrap(),
+        }
+    }
+    Ok(())
+}

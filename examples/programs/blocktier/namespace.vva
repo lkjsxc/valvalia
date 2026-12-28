@@ -1,0 +1,57 @@
+use crate::tier::{Block, Fault, fault};
+use crate::paths::{self, DIR};
+use crate::directory::{self, Cursor};
+use crate::{volume, inode, extent};
+
+pub fn create(pages: &mut [Block], path: &str, dir: bool) -> Result<(), Fault> {
+    let (parent, name) = paths::destination(pages, path)?;
+    let mut h = volume::header(&pages[0])?;
+    let id = h.nodes.alloc()?;
+    let page = inode::encode(id, parent, dir, 0, 1)?;
+    directory::insert(&mut pages[DIR+parent], name, id)?;
+    pages[id+1] = page;
+    h.write(&mut pages[0]);
+    Ok(())
+}
+
+pub fn rename(pages: &mut [Block], source: &str, dest: &str) -> Result<(), Fault> {
+    let id = volume::file(pages, source)?;
+    let (old, from) = paths::destination(pages, source)?;
+    let (new, to) = paths::destination(pages, dest)?;
+    if old == new {
+        directory::rename(&mut pages[DIR+old], from, to)?;
+        return Ok(());
+    }
+    let mut target = pages[DIR+new];
+    directory::insert(&mut target, to, id)?;
+    directory::remove(&mut pages[DIR+old], from)?;
+    pages[DIR+new] = target;
+    pages[1+id][2] = new as u8;
+    inode::seal(&mut pages[1+id]);
+    Ok(())
+}
+
+pub fn unlink(pages: &mut [Block], path: &str) -> Result<(), Fault> {
+    let (parent, name) = paths::destination(pages, path)?;
+    let cursor = Cursor { page: &pages[DIR+parent] };
+    let id = cursor.find(name)?.id;
+    if id == 0 || id >= paths::NODES { return Err(fault("inode", id)); }
+    let value = inode::decode(&pages[id+1])?;
+    if value.directory() {
+        let entries = Cursor { page: &pages[DIR+id] }.entries()?;
+        if !entries.is_empty() { return Err(fault("nonempty", id)); }
+    }
+    let mut h = volume::header(&pages[0])?;
+    let runs = extent::view(&pages[id+1])?;
+    for i in 0..runs.count() {
+        let (_, disk, n) = runs.get(i);
+        for k in disk..disk+n {
+            h.blocks.release(k)?;
+        }
+    }
+    h.nodes.release(id)?;
+    directory::remove(&mut pages[DIR+parent], name)?;
+    pages[id+1] = [0u8; 64];
+    h.write(&mut pages[0]);
+    Ok(())
+}

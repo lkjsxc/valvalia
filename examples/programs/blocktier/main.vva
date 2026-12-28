@@ -1,0 +1,145 @@
+mod recovery;
+mod catalog;
+mod concurrent;
+mod batch;
+mod workers;
+mod movement;
+mod workload;
+mod audit;
+mod transaction;
+mod content;
+mod store;
+mod volume;
+mod namespace;
+mod tree;
+mod cache;
+mod journal;
+mod paths;
+mod directory;
+mod extent;
+mod inode;
+mod bitmap;
+use std::fmt::Write;
+mod tier;
+mod images;
+use crate::tier::{Tier, Block, Fault, fault};
+
+fn number(word: &str) -> Result<usize, Fault> {
+    match word.parse::<usize>() {
+        Ok(n) => Ok(n),
+        Err(_) => Err(fault("number", 0)),
+    }
+}
+
+fn blocks<T: Tier<Block, Handle=usize, Error=Fault> + tier::Label>(
+    dev: &mut T, log: &str, out: &mut String
+) -> Result<(), Fault> {
+    tier::heading(dev, out);
+    for line in log.lines() {
+        let args: Vec<&str> = line.split_whitespace().collect();
+        if args.len() != 3 { return Err(fault("block", 0)); }
+        let id = number(args[1])?;
+        let seed = number(args[2])? as u8;
+        if args[0] == "write" {
+            let mut page = [0u8; 64];
+            for i in 0..64 {
+                page[i] = seed ^ i as u8;
+            }
+            tier::transfer(dev, id, &page)?;
+        }
+        let first = dev.load(id)?;
+        write!(out, "{} ", first[0]).unwrap();
+        for j in 0..3 {
+            let data = dev.load(j)?;
+            for byte in &data {
+                write!(out, "{:02x}", *byte).unwrap();
+            }
+        }
+        out.push_str("\n");
+    }
+    Ok(())
+}
+
+fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
+    for section in text.trim().split("\n\n") {
+        let (mode, log) = section.split_once('\n').ok_or(fault("header", 0))?;
+        match mode {
+            "blocks" => {
+                blocks(&mut images::blank(3), log, out)?;
+                blocks(&mut images::create(dir, "blocks.img", 3)?, log, out)?;
+                let stop = log.len() % 3;
+                let mut bad = images::Failing {
+                    image: images::blank(3),
+                    refuses: Box::new(move |id| id == stop),
+                };
+                if let Err(e) = tier::transfer(&mut bad, stop, &[255u8; 64]) {
+                    let page = bad.load(stop)?;
+                    write!(out, "{} {} {}\n", e.what, e.at, page[0]).unwrap();
+                }
+            }
+            "bitmap" => bitmap::run(log, out)?,
+            "inode" => inode::run(log, out)?,
+            "extent" => extent::run(log, out)?,
+            "directory" => directory::run(log, out)?,
+            "paths" => paths::run(log, out)?,
+            "journal" => journal::run(log, out)?,
+            "cache" => cache::run(dir, log, out)?,
+            "recover" => recovery::inspect(dir, log, out)?,
+            "resume" => recovery::resume(dir, log, out)?,
+            "store" => store::run(dir, log, out, false)?,
+            "verify" => store::run(dir, log, out, true)?,
+            "audit" => audit::run(dir, log, out)?,
+            _ => return Err(fault("mode", 0)),
+        }
+    }
+    Ok(())
+}
+
+pub fn main(mut files: Directory, mut input: Stdin, mut out: Stdout) {
+    let mut text = String::new();
+    match input.read_to_end() {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(script) => {
+                if let Err(e) = run(&mut files, &script, &mut text) {
+                    write!(text, "error {} {}\n", e.what, e.at).unwrap();
+                }
+            }
+            Err(_) => text.push_str("error utf8\n"),
+        }
+        Err(_) => text.push_str("error stdin\n"),
+    }
+    out.write(text.as_bytes());
+}
+
+pub fn benchmark(mut input: Stdin, mut clock: Clock, mut out: Stdout) {
+    let mut text = String::new();
+    match input.read_to_end() {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(script) => {
+                if let Err(e) = workload::measure(&mut clock, &script, &mut text) {
+                    write!(text, "error {} {}\n", e.what, e.at).unwrap();
+                }
+            }
+            Err(_) => text.push_str("error utf8\n"),
+        },
+        Err(_) => text.push_str("error stdin\n"),
+    }
+    out.write(text.as_bytes());
+}
+
+pub fn parallel(mut files: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut text = String::new();
+    match input.read_to_end() {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(script) => {
+                let result = threads.run(|| concurrent::replay(&mut files, &script, &mut text));
+                if let Err(e) = result {
+                    write!(text, "error {} {}\n", e.what, e.at).unwrap();
+                }
+            }
+            Err(_) => text.push_str("error utf8\n"),
+        },
+        Err(_) => text.push_str("error stdin\n"),
+    }
+    out.write(text.as_bytes());
+}

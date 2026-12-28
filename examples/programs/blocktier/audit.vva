@@ -1,0 +1,203 @@
+// Check recovered home pages without trusting free counts or following
+// pointers until their ranges have been checked. Keep scanning after a
+// damaged inode so an independent leak is still visible.
+use std::fmt::Write;
+use crate::tier::{Block, Fault, fault};
+use crate::paths::{NODES, DIR};
+use crate::volume::{Header, DATA_COUNT};
+use crate::directory::Cursor;
+use crate::{images, transaction, volume, inode, extent};
+
+struct Claims {
+    owner: [usize; 32],
+    incoming: [usize; 8],
+    links: [[bool; 8]; 8],
+    reachable: [bool; 8],
+}
+
+fn empty() -> Claims {
+    Claims {
+        owner: [NODES; 32],
+        incoming: [0; 8],
+        links: [[false; 8]; 8],
+        reachable: [false; 8],
+    }
+}
+
+fn counts(header: &Header, out: &mut String) {
+    let mut free_nodes = 0;
+    let mut free_data = 0;
+    for id in 0..NODES {
+        if !header.nodes.used(id) { free_nodes += 1; }
+    }
+    for id in 0..DATA_COUNT {
+        if !header.blocks.used(id) { free_data += 1; }
+    }
+    if free_nodes != header.nodes.free {
+        write!(out, "node-count {} {}\n", header.nodes.free, free_nodes).unwrap();
+    }
+    if free_data != header.blocks.free {
+        write!(out, "data-count {} {}\n", header.blocks.free, free_data).unwrap();
+    }
+    if header.nodes.bits >> NODES != 0 { out.push_str("node-padding\n"); }
+    if !header.nodes.used(0) { out.push_str("root-unallocated\n"); }
+}
+
+impl Claims {
+    fn link(&mut self, pages: &[Block], header: &Header, dir: usize,
+            out: &mut String) {
+        let cursor = Cursor { page: &pages[DIR+dir] };
+        for slot in 0..4 {
+            let entry = match cursor.entry(slot) {
+                Ok(Some(e)) => e,
+                Ok(None) => continue,
+                Err(_) => {
+                    write!(out, "invalid-slot {} {}\n", dir, slot).unwrap();
+                    continue;
+                }
+            };
+            if let Ok(first) = cursor.find(entry.name) {
+                if first.slot != slot {
+                    write!(out, "duplicate-name {} {}\n", dir, slot).unwrap();
+                }
+            }
+            let child = entry.id;
+            if child >= NODES || !header.nodes.used(child) || child == 0 {
+                write!(out, "dangling {} {} {}\n", dir, slot, child).unwrap();
+                continue;
+            }
+            if let Ok(node) = inode::decode(&pages[child+1]) {
+                if node.parent() != dir {
+                    write!(out, "parent {} {} {}\n", child, node.parent(), dir).unwrap();
+                }
+            }
+            self.incoming[child] += 1;
+            self.links[dir][child] = true;
+        }
+    }
+
+    fn claim(&mut self, physical: usize, id: usize, out: &mut String) {
+        if physical >= DATA_COUNT {
+            write!(out, "outside {} {}\n", id, physical).unwrap();
+            return;
+        }
+        let other = self.owner[physical];
+        if other == NODES {
+            self.owner[physical] = id;
+        } else {
+            write!(out, "double {} {} {}\n", physical, other, id).unwrap();
+        }
+    }
+
+    fn file(&mut self, page: &Block, id: usize, length: usize,
+            out: &mut String) -> Result<(), Fault> {
+        let runs = extent::view(page)?;
+        let mut end = 0;
+        for pos in 0..runs.count() {
+            let (start, disk, n) = runs.get(pos);
+            if n == 0 || start < end || start + n > (length+63)/64 {
+                write!(out, "invalid-run {} {}\n", id, pos).unwrap();
+            }
+            end = start+n;
+            for k in 0..n {
+                self.claim(disk+k, id, out);
+            }
+        }
+        Ok(())
+    }
+
+    fn scan(&mut self, pages: &[Block], header: &Header,
+            out: &mut String) -> Result<(), Fault> {
+        for id in 0..NODES {
+            if !header.nodes.used(id) { continue; }
+            let page = &pages[1+id];
+            let node = match inode::decode(page) {
+                Ok(value) => value,
+                Err(e) => {
+                    write!(out, "inode {} {}\n", id, e.what).unwrap();
+                    continue;
+                }
+            };
+            if node.id() != id || node.generation() == 0 {
+                write!(out, "identity {}\n", id).unwrap();
+            }
+            if id == 0 && (!node.directory() || node.parent() != 0) {
+                out.push_str("invalid-root\n");
+            }
+            if node.directory() {
+                if node.size() != 0 || page[3] != 0 {
+                    write!(out, "directory-body {}\n", id).unwrap();
+                }
+                self.link(pages, header, id, out);
+            } else {
+                if node.size() > volume::LIMIT {
+                    write!(out, "size {} {}\n", id, node.size()).unwrap();
+                }
+                self.file(page, id, node.size(), out)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn walk(&mut self, header: &Header, out: &mut String) {
+        self.reachable[0] = true;
+        for _ in 0..NODES {
+            let mut changed = false;
+            for parent in 0..NODES {
+                if !self.reachable[parent] { continue; }
+                for child in 1..NODES {
+                    if self.links[parent][child] && !self.reachable[child] {
+                        self.reachable[child] = true;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed { break; }
+        }
+        for id in 1..NODES {
+            if !header.nodes.used(id) { continue; }
+            if !self.reachable[id] {
+                write!(out, "orphan {}\n", id).unwrap();
+            }
+            if self.incoming[id] > 1 {
+                write!(out, "multiple-links {} {}\n", id, self.incoming[id]).unwrap();
+            }
+        }
+        for id in 0..DATA_COUNT {
+            let claimed = self.owner[id] != NODES;
+            let marked = header.blocks.used(id);
+            if marked && !claimed { write!(out, "leak {}\n", id).unwrap(); }
+            if !marked && claimed {
+                write!(out, "unmarked {} {}\n", id, self.owner[id]).unwrap();
+            }
+        }
+    }
+}
+
+pub fn inspect(pages: &[Block], out: &mut String) -> Result<(), Fault> {
+    if pages.len() != crate::paths::HOME { return Err(fault("home-size", pages.len())); }
+    let start = out.len();
+    let header = volume::header(&pages[0])?;
+    counts(&header, out);
+    let mut claims = empty();
+    claims.scan(pages, &header, out)?;
+    claims.walk(&header, out);
+    if out.len() == start { out.push_str("ok\n"); }
+    Ok(())
+}
+
+fn check(dir: &mut Directory, name: &str, out: &mut String) -> Result<(), Fault> {
+    let raw = images::read_image(dir, name, transaction::TOTAL)?;
+    let recovered = transaction::restore(&raw.pages)?;
+    inspect(&recovered.pages, out)
+}
+
+pub fn run(dir: &mut Directory, log: &str, out: &mut String) -> Result<(), Fault> {
+    for name in log.lines() {
+        write!(out, "audit {}\n", name).unwrap();
+        if let Err(e) = check(dir, name, out) {
+            write!(out, "error {} {}\n", e.what, e.at).unwrap();
+        }
+    }
+    Ok(())
+}

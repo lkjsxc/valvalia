@@ -1,0 +1,7 @@
+struct Handle { page: Vec<u8> }
+fn close(handle: Handle) { drop(handle); }
+fn main() {
+    let handle = Handle { page: vec![1u8, 2] };
+    assert!(handle.page[1] == 2);
+    close(handle);
+}

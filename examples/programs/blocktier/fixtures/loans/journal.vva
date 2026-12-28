@@ -1,0 +1,11 @@
+fn records<'a>(image: &'a [u8]) -> impl Iterator<Item = &'a [u8]> + 'a {
+    image.chunks(2)
+}
+fn main() {
+    let mut it;
+    {
+        let image = vec![1u8, 2, 3, 4];
+        it = records(&image);
+    }
+    assert!(it.next().unwrap()[1] == 2);
+}

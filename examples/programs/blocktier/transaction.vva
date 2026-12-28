@@ -1,0 +1,127 @@
+// Disk order is intent, barrier, home, barrier, erase, barrier. The
+// scratch replica follows each successful write and supplies crash cuts.
+use std::fmt::Write;
+use crate::images::{self, Disk, Memory};
+use crate::paths::HOME;
+use crate::tier::{Block, Tier, Fault, fault, SIZE};
+use crate::{journal, volume};
+
+pub const TOTAL: usize = HOME * 3;
+
+pub struct Device {
+    pub disk: Disk,
+    pub stable: Memory,
+    pub verify: bool,
+}
+
+pub fn initialize(dir: &mut Directory, verify: bool) -> Result<Device, Fault> {
+    let stable = if verify {
+        images::read_image(dir, "start.img", HOME)?
+    } else {
+        volume::format()?
+    };
+    install(dir, stable, verify)
+}
+
+pub fn install(dir: &mut Directory, stable: Memory, verify: bool) -> Result<Device, Fault> {
+    if stable.pages.len() != HOME { return Err(fault("home-size", stable.pages.len())); }
+    volume::header(&stable.pages[0])?;
+    let mut disk = images::create(dir, "main.img", TOTAL)?;
+    for i in 0..HOME { disk.save(i, &stable.pages[i])?; }
+    disk.barrier()?;
+    Ok(Device { disk, stable, verify })
+}
+
+pub fn log_bytes(pages: &[Block]) -> Result<Vec<u8>, Fault> {
+    if pages.len() != TOTAL { return Err(fault("image-size", pages.len())); }
+
+    let mut wal = Vec::new();
+    for i in HOME..TOTAL {
+        wal.extend_from_slice(&pages[i]);
+    }
+    Ok(wal)
+}
+
+pub fn restore(pages: &[Block]) -> Result<Memory, Fault> {
+    let wal = log_bytes(pages)?;
+    let mut home = images::duplicate(&pages[..HOME]);
+    journal::replay(&mut home.pages, &wal)?;
+    Ok(home)
+}
+
+fn verify_cut(home: &[Block], wal: &[u8], expected: &[Block], step: usize,
+              out: &mut String) -> Result<(), Fault> {
+    let mut recovered = images::duplicate(home);
+    journal::replay(&mut recovered.pages, wal)?;
+    let diff = journal::difference(&recovered.pages, expected);
+    if !diff.is_empty() { return Err(fault("crash-cut", step)); }
+    let h = volume::header(&recovered.pages[0])?;
+    write!(out, "cut {} {}\n", step, h.epoch).unwrap();
+    Ok(())
+}
+
+fn write_half(file: &mut Disk, index: usize, bytes: &[u8]) -> Result<(), Fault> {
+    let mut page = [0u8; 64];
+    page[..].copy_from_slice(bytes);
+    file.save(HOME+index, &page)
+}
+
+impl Device {
+    pub fn reopen(&mut self) -> Result<Memory, Fault> {
+        let mut raw = images::blank(TOTAL);
+        for i in 0..TOTAL { raw.pages[i] = self.disk.load(i)?; }
+        let home = restore(&raw.pages)?;
+        if !journal::difference(&self.stable.pages, &home.pages).is_empty() {
+            return Err(fault("reopen", 0));
+        }
+        Ok(home)
+    }
+
+    pub fn commit(&mut self, next: &mut Memory, out: &mut String) -> Result<(), Fault> {
+        let mut h = volume::header(&next.pages[0])?;
+        if h.epoch == 65535 { return Err(fault("epoch", h.epoch)); }
+        h.epoch += 1;
+        h.write(&mut next.pages[0]);
+        let dirty = journal::difference(&self.stable.pages, &next.pages);
+        let intent = journal::encode(&next.pages, &dirty);
+        let count = dirty.len();
+        let mut home = images::duplicate(&self.stable.pages);
+        let mut wal = vec![0u8; intent.len()];
+        let mut step = 0;
+        for i in 0..2*count {
+            let start = i * SIZE;
+            let end = start + SIZE;
+            write_half(&mut self.disk, i, &intent[start..end])?;
+            wal[start..end].copy_from_slice(&intent[start..end]);
+            step += 1;
+            write!(out, "intent {} {}\n", i, dirty[i/2]).unwrap();
+            if self.verify {
+                if step == 2*count {
+                    verify_cut(&home.pages, &wal, &next.pages, step, out)?;
+                } else {
+                    verify_cut(&home.pages, &wal, &self.stable.pages, step, out)?;
+                }
+            }
+        }
+        self.disk.barrier()?;
+        for id in &dirty {
+            self.disk.save(*id, &next.pages[*id])?;
+            home.pages[*id] = next.pages[*id];
+            step += 1;
+            write!(out, "install {}\n", *id).unwrap();
+            if self.verify { verify_cut(&home.pages, &wal, &next.pages, step, out)?; }
+        }
+        self.disk.barrier()?;
+        for i in 0..2*count {
+            self.disk.save(HOME+i, &[0u8; 64])?;
+            wal[i*SIZE..i*SIZE+SIZE].copy_from_slice(&[0u8; 64]);
+            step += 1;
+            write!(out, "erase {}\n", i).unwrap();
+            if self.verify { verify_cut(&home.pages, &wal, &next.pages, step, out)?; }
+        }
+        self.disk.barrier()?;
+        self.stable = home;
+        write!(out, "sync {}\n", h.epoch).unwrap();
+        Ok(())
+    }
+}

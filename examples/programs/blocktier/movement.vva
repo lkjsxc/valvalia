@@ -1,0 +1,43 @@
+// The trace vocabulary is fixed and both operands are small indices.
+// Append one ASCII line at a time without allocating decimal strings.
+use std::fmt::Write;
+
+fn digits(buf: &mut [u8], mut pos: usize, number: usize) -> usize {
+    if number >= 100 {
+        buf[pos] = 48 + (number / 100) as u8;
+        pos += 1;
+    }
+    if number >= 10 {
+        buf[pos] = 48 + (number / 10 % 10) as u8;
+        pos += 1;
+    }
+    buf[pos] = 48 + (number % 10) as u8;
+    pos+1
+}
+
+fn emit(out: &mut String, bytes: &[u8]) {
+    // Only ASCII digits, space and newline reach this helper.
+    if let Ok(s) = std::str::from_utf8(bytes) { out.push_str(s); }
+}
+
+pub fn miss(out: &mut String, id: usize) {
+    out.push_str("miss ");
+    let mut buf = [0u8; 4];
+    let n = digits(&mut buf, 0, id);
+    buf[n] = 10;
+    emit(out, &buf[..n+1]);
+}
+
+pub fn record(out: &mut String, event: &str, id: usize, slot: usize) {
+    if slot > 999 {
+        write!(out, "{}{} {}\n", event, id, slot).unwrap();
+        return;
+    }
+    out.push_str(event);
+    let mut buf = [0u8; 8];
+    let n = digits(&mut buf, 0, id);
+    buf[n] = 32;
+    let end = digits(&mut buf, n+1, slot);
+    buf[end] = 10;
+    emit(out, &buf[..end+1]);
+}

@@ -1,0 +1,97 @@
+use std::fmt::Write;
+use crate::tier::{Block, Fault, fault};
+use crate::inode::{checksum, word, put};
+use crate::paths::HOME;
+
+// Each transaction occupies the start of a cleared journal. The last
+// valid record is the commit point. No home writes may precede it.
+pub const RECORD: usize = 128;
+
+pub fn records<'a>(image: &'a [u8]) -> impl Iterator<Item = &'a [u8]> + 'a {
+    image.chunks(RECORD)
+}
+
+pub fn intent(id: usize, page: &Block, index: usize, count: usize) -> [u8; 128] {
+    let mut raw = [0u8; 128];
+    raw[0] = 0x42;
+    raw[1] = count as u8;
+    raw[2] = index as u8;
+    raw[3] = id as u8;
+    // Place the page seal beside its identity even on a split write.
+    raw[4..6].copy_from_slice(&page[62..]);
+    raw[6..68].copy_from_slice(&page[..62]);
+    let sum = 1 + checksum(&raw[..126]);
+    put(&mut raw, 126, sum);
+    raw
+}
+
+pub fn accepted(raw: &[u8], pos: usize, count: usize) -> bool {
+    if raw.len() != RECORD || raw[0] != 0x42 || raw[1] as usize != count ||
+       raw[2] as usize != pos || raw[3] as usize >= HOME {
+        return false;
+    }
+    word(raw, 126) == 1 + checksum(&raw[..126])
+}
+
+pub fn committed(image: &[u8]) -> usize {
+    if image.len() < RECORD { return 0; }
+    let count = image[1] as usize;
+    if count == 0 || count > HOME || count * RECORD > image.len() { return 0; }
+    for (pos, raw) in records(&image[..count*RECORD]).enumerate() {
+        if !accepted(raw, pos, count) { return 0; }
+    }
+    count
+}
+
+pub fn replay(home: &mut [Block], image: &[u8]) -> Result<usize, Fault> {
+    let n = committed(image);
+    for raw in records(&image[..n*RECORD]) {
+        let id = raw[3] as usize;
+        if id >= home.len() { return Err(fault("target", id)); }
+        home[id][..62].copy_from_slice(&raw[6..68]);
+        home[id][62..].copy_from_slice(&raw[4..6]);
+    }
+    Ok(n)
+}
+
+pub fn difference(before: &[Block], after: &[Block]) -> Vec<usize> {
+    let mut dirty = Vec::new();
+    for i in 0..before.len() {
+        if before[i][..] != after[i][..] { dirty.push(i); }
+    }
+    dirty
+}
+
+pub fn encode(pages: &[Block], dirty: &[usize]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    for (pos, id) in dirty.iter().enumerate() {
+        let bytes = intent(*id, &pages[*id], pos, dirty.len());
+        buf.extend_from_slice(&bytes);
+    }
+    buf
+}
+
+pub fn run(log: &str, out: &mut String) -> Result<(), Fault> {
+    let mut mem = crate::images::blank(3);
+    let mut order = Vec::new();
+    for line in log.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.len() != 2 { return Err(fault("record", 0)); }
+        let id = crate::number(w[0])?;
+        if id >= 3 { return Err(fault("target", id)); }
+        let value = crate::number(w[1])? as u8;
+        for j in 0..64 { mem.pages[id][j] = value ^ j as u8; }
+        order.push(id);
+    }
+    let bytes = encode(&mem.pages, &order);
+    for cut in 0..order.len()+1 {
+        let mut home = crate::images::blank(3);
+        let n = replay(&mut home.pages, &bytes[..cut*RECORD])?;
+        write!(out, "cut {} {} ", cut, n).unwrap();
+        for page in &home.pages {
+            for byte in page { write!(out, "{:02x}", *byte).unwrap(); }
+        }
+        out.push_str("\n");
+    }
+    Ok(())
+}

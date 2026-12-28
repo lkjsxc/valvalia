@@ -1,0 +1,109 @@
+use std::fmt::Write;
+use crate::tier::{Block, Fault, fault};
+use crate::inode;
+
+pub struct Extents<'a> {
+    bytes: &'a [u8],
+}
+
+pub fn view(page: &Block) -> Result<Extents<'_>, Fault> {
+    inode::decode(page)?;
+    let end = 8 + 3 * page[3] as usize;
+    Ok(Extents { bytes: &page[8..end] })
+}
+
+impl<'a> Extents<'a> {
+    pub fn count(&self) -> usize { self.bytes.len() / 3 }
+
+    pub fn get(&self, i: usize) -> (usize, usize, usize) {
+        let off = i * 3;
+        (self.bytes[off] as usize, self.bytes[off+1] as usize,
+         self.bytes[off+2] as usize)
+    }
+
+    pub fn lookup(&self, at: usize) -> Option<usize> {
+        for i in 0..self.count() {
+            let (start, disk, len) = self.get(i);
+            if start > at { break; }
+            if at < start + len { return Some(disk + (at - start)); }
+        }
+        None
+    }
+}
+
+fn append(page: &mut Block, start: usize, disk: usize, len: usize) -> Result<(), Fault> {
+    if len == 0 { return Ok(()); }
+    let n = page[3] as usize;
+    let off = 8 + 3 * n;
+    if n > 0 {
+        let last = page[off-1] as usize;
+        if page[off-3] as usize + last == start &&
+           page[off-2] as usize + last == disk && last + len <= 255 {
+            page[off-1] = (last + len) as u8;
+            return Ok(());
+        }
+    }
+    if n == 18 { return Err(fault("fragmented", start)); }
+    page[off] = start as u8;
+    page[off+1] = disk as u8;
+    page[off+2] = len as u8;
+    page[3] += 1;
+    Ok(())
+}
+
+// Build into a copy so a failed split cannot expose a partial mapping.
+pub fn replace(page: &mut Block, at: usize, disk: usize, len: usize) -> Result<(), Fault> {
+    if at > 255 || disk > 255 || len == 0 || len > 255 ||
+       at + len > 256 || disk + len > 256 {
+        return Err(fault("extent-range", at));
+    }
+    let mut next = *page;
+    next[3] = 0;
+    for i in 8..62 { next[i] = 0; }
+    let old = view(page)?;
+    let end = at + len;
+    let mut inserted = false;
+    for i in 0..old.count() {
+        let (s, d, n) = old.get(i);
+        if s + n <= at {
+            append(&mut next, s, d, n)?;
+            continue;
+        }
+        if s < at { append(&mut next, s, d, at - s)?; }
+        if !inserted {
+            append(&mut next, at, disk, len)?;
+            inserted = true;
+        }
+        if s >= end {
+            append(&mut next, s, d, n)?;
+        } else if s + n > end {
+            append(&mut next, end, d + (end - s), s + n - end)?;
+        }
+    }
+    if !inserted { append(&mut next, at, disk, len)?; }
+    inode::seal(&mut next);
+    *page = next;
+    Ok(())
+}
+
+pub fn run(log: &str, out: &mut String) -> Result<(), Fault> {
+    let mut page = inode::encode(1, 0, false, 0, 1)?;
+    for line in log.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.len() != 3 { return Err(fault("extent", 0)); }
+        replace(&mut page, crate::number(w[0])?, crate::number(w[1])?, crate::number(w[2])?)?;
+        let runs = view(&page)?;
+        for i in 0..runs.count() {
+            let (s, d, n) = runs.get(i);
+            write!(out, "{}:{}+{} ", s, d, n).unwrap();
+        }
+        for k in 0..12 {
+            match runs.lookup(k) {
+                Some(p) => write!(out, " {}", p).unwrap(),
+                None => out.push_str(" -"),
+            }
+        }
+        out.push_str("\n");
+    }
+    Ok(())
+}

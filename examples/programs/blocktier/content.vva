@@ -1,0 +1,120 @@
+use std::fmt::Write;
+use crate::cache::{self, Cache};
+use crate::images::{self, Memory, Disk};
+use crate::tier::{Tier, Block, Fault, fault, SIZE};
+use crate::paths::DATA;
+use crate::{volume, extent, inode};
+
+pub struct Working {
+    pub mem: Memory,
+    pub cache: Cache,
+    pub fast: Disk,
+}
+
+pub fn open(dir: &mut Directory, mem: Memory) -> Result<Working, Fault> {
+    Ok(Working {
+        mem,
+        cache: cache::cold(volume::SLOTS),
+        fast: images::create(dir, "cache.img", volume::SLOTS)?,
+    })
+}
+
+impl Working {
+    // The file contains the resident bytes. Tags, ages and pins are
+    // volatile. Dirty victims spill into the uncommitted transaction.
+    pub fn access(&mut self, physical: usize, out: &mut String) -> Result<usize, Fault> {
+        if physical >= volume::DATA_COUNT { return Err(fault("physical", physical)); }
+        let id = DATA+physical;
+        let hit = self.cache.slot(id).is_some();
+        let slot = self.cache.pin(id, &mut self.mem, out)?;
+        if hit {
+            let page = self.fast.load(slot)?;
+            self.cache.bytes.save(slot, &page)?;
+        } else {
+            self.fast.save(slot, self.cache.read(slot)?)?;
+        }
+        Ok(slot)
+    }
+
+    pub fn flush(&mut self, out: &mut String) -> Result<(), Fault> {
+        self.cache.flush(&mut self.mem, out)
+    }
+
+    pub fn read(&mut self, path: &str, mut offset: usize, count: usize,
+                out: &mut String) -> Result<(), Fault> {
+        let id = volume::file(&self.mem.pages, path)?;
+        let page = self.mem.pages[id+1];
+        let size = inode::decode(&page)?.size();
+        let runs = extent::view(&page)?;
+        let mut left = if offset >= size { 0 } else { std::cmp::min(size-offset, count) };
+        let mut result = String::new();
+        while left > 0 {
+            let start = offset % SIZE;
+            let n = std::cmp::min(left, SIZE-start);
+            match runs.lookup(offset / SIZE) {
+                None => {
+                    for _ in 0..n { result.push_str("00"); }
+                }
+                Some(physical) => {
+                    let slot = self.access(physical, out)?;
+                    let data = self.cache.read(slot)?;
+                    for b in &data[start..start+n] {
+                        write!(result, "{:02x}", *b).unwrap();
+                    }
+                    self.cache.unpin(slot)?;
+                }
+            }
+            left -= n;
+            offset += n;
+        }
+        write!(out, "read {} {}\n", path, result).unwrap();
+        Ok(())
+    }
+
+    fn patch(&mut self, physical: usize, fresh: bool, start: usize,
+             bytes: &[u8], out: &mut String) -> Result<(), Fault> {
+        let slot = self.access(physical, out)?;
+        let mut page = if fresh { [0u8; 64] } else { *self.cache.read(slot)? };
+        page[start..start+bytes.len()].copy_from_slice(bytes);
+        self.cache.replace(slot, &page)?;
+        self.fast.save(slot, &page)?;
+        self.cache.unpin(slot)
+    }
+
+    pub fn write(&mut self, path: &str, offset: usize, bytes: &[u8],
+                 out: &mut String) -> Result<(), Fault> {
+        if offset > volume::LIMIT || bytes.len() > volume::LIMIT-offset {
+            return Err(fault("file-limit", offset));
+        }
+        let id = volume::file(&self.mem.pages, path)?;
+        let original = self.mem.pages[id+1];
+        let old_size = inode::decode(&original)?.size();
+        let mut node = original;
+        let mut h = volume::header(&self.mem.pages[0])?;
+        // Reserve every mapping before changing any bytes.
+        let begin = offset / SIZE;
+        let end = (offset + bytes.len() + SIZE-1) / SIZE;
+        for logical in begin..end {
+            if extent::view(&node)?.lookup(logical).is_none() {
+                let physical = h.blocks.alloc()?;
+                extent::replace(&mut node, logical, physical, 1)?;
+            }
+        }
+        volume::advance(&mut node, std::cmp::max(old_size, offset + bytes.len()))?;
+        let before = extent::view(&original)?;
+        let after = extent::view(&node)?;
+        let mut pos = 0;
+        while pos < bytes.len() {
+            let logical = (offset + pos) / SIZE;
+            let start = (offset + pos) % SIZE;
+            let n = std::cmp::min(bytes.len()-pos, SIZE-start);
+            let physical = after.lookup(logical).ok_or(fault("mapping", logical))?;
+            self.patch(physical, before.lookup(logical).is_none(), start,
+                       &bytes[pos..pos+n], out)?;
+            pos += n;
+        }
+        self.mem.pages[id+1] = node;
+        h.write(&mut self.mem.pages[0]);
+        Ok(())
+    }
+}

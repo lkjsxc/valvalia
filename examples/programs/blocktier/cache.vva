@@ -1,0 +1,191 @@
+use std::fmt::Write;
+use crate::movement;
+use crate::tier::{Block, Tier, Fault, fault};
+use crate::images::{self, Disk, Memory};
+use crate::directory::{self, Cursor};
+
+pub struct Frame {
+    pub id: usize,
+    pub pins: usize,
+    pub recent: bool,
+    pub dirty: bool,
+}
+
+pub struct Cache {
+    pub frames: Vec<Frame>,
+    pub bytes: Memory,
+    pub hand: usize,
+}
+
+pub fn cold(count: usize) -> Cache {
+    let mut frames = Vec::new();
+    for _ in 0..count {
+        frames.push(Frame { id: 256, pins: 0, recent: false, dirty: false });
+    }
+    Cache { frames, bytes: images::blank(count), hand: 0 }
+}
+
+impl Cache {
+    pub fn slot(&self, id: usize) -> Option<usize> {
+        for i in 0..self.frames.len() {
+            if self.frames[i].id == id { return Some(i); }
+        }
+        None
+    }
+
+    fn victim(&mut self) -> Result<usize, Fault> {
+        let count = self.frames.len();
+        for _ in 0..2*count {
+            let i = self.hand;
+            self.hand = (i + 1) % count;
+            if self.frames[i].pins > 0 { continue; }
+            if self.frames[i].recent {
+                self.frames[i].recent = false;
+            } else {
+                return Ok(i);
+            }
+        }
+        Err(fault("pinned", count))
+    }
+
+    fn write_back<T: Tier<Block, Error=Fault, Handle=usize>>(
+        &mut self, i: usize, backing: &mut T, out: &mut String
+    ) -> Result<(), Fault> {
+        if self.frames[i].dirty {
+            let id = self.frames[i].id;
+            backing.save(id, &self.bytes.pages[i])?;
+            self.frames[i].dirty = false;
+            movement::record(out, "back ", id, i);
+        }
+        Ok(())
+    }
+
+    pub fn flush<T: Tier<Block, Error=Fault, Handle=usize>>(
+        &mut self, backing: &mut T, out: &mut String
+    ) -> Result<(), Fault> {
+        for i in 0..self.frames.len() {
+            self.write_back(i, backing, out)?;
+        }
+        Ok(())
+    }
+
+    pub fn pin<T: Tier<Block, Error=Fault, Handle=usize>>(
+        &mut self, id: usize, backing: &mut T, out: &mut String
+    ) -> Result<usize, Fault> {
+        if id >= 256 { return Err(fault("bounds", id)); }
+        if let Some(slot) = self.slot(id) {
+            self.frames[slot].pins += 1;
+            self.frames[slot].recent = true;
+            movement::record(out, "hit ", id, slot);
+            return Ok(slot);
+        }
+        movement::miss(out, id);
+        let slot = self.victim()?;
+        let page = backing.load(id)?;
+        let old = self.frames[slot].id;
+        if old != 256 {
+            self.write_back(slot, backing, out)?;
+            movement::record(out, "evict ", old, slot);
+        }
+        self.frames[slot] = Frame { id, pins: 1, recent: true, dirty: false };
+        self.bytes.save(slot, &page)?;
+        movement::record(out, "fill ", id, slot);
+        Ok(slot)
+    }
+
+    pub fn unpin(&mut self, slot: usize) -> Result<(), Fault> {
+        if slot >= self.frames.len() || self.frames[slot].pins == 0 {
+            return Err(fault("unpin", slot));
+        }
+        self.frames[slot].pins -= 1;
+        Ok(())
+    }
+
+    pub fn replace(&mut self, slot: usize, page: &Block) -> Result<(), Fault> {
+        if slot >= self.frames.len() || self.frames[slot].pins == 0 {
+            return Err(fault("unheld", slot));
+        }
+        self.bytes.save(slot, page)?;
+        self.frames[slot].dirty = true;
+        Ok(())
+    }
+
+    pub fn read(&self, slot: usize) -> Result<&Block, Fault> {
+        if slot >= self.frames.len() || self.frames[slot].pins == 0 {
+            return Err(fault("unheld", slot));
+        }
+        Ok(&self.bytes.pages[slot])
+    }
+
+    pub fn mirror(&self, disk: &mut Disk) -> Result<(), Fault> {
+        for slot in 0..self.frames.len() {
+            disk.save(slot, &self.bytes.pages[slot])?;
+        }
+        Ok(())
+    }
+}
+
+fn pair(cache: &Cache, first: usize, second: usize, out: &mut String) -> Result<(), Fault> {
+    let cursor = Cursor { page: cache.read(first)? };
+    let name = cursor.entry(0)?.ok_or(fault("empty", first))?.name;
+    let next = cache.read(second)?;
+    write!(out, "pair {} {}\n", name, next[0]).unwrap();
+    Ok(())
+}
+
+pub fn run(dir: &mut Directory, log: &str, out: &mut String) -> Result<(), Fault> {
+    let mut backing = images::create(dir, "cold.img", 8)?;
+    let mut hot = images::create(dir, "hot.img", 2)?;
+    let mut cache = cold(2);
+    let mut names = [0u8; 64];
+    directory::insert(&mut names, "held", 1)?;
+    backing.save(0, &names)?;
+    for line in log.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.len() != 2 { return Err(fault("cache", 0)); }
+        let id = crate::number(w[1])?;
+        if w[0] == "unpin" {
+            let slot = cache.slot(id).ok_or(fault("absent", id))?;
+            cache.unpin(slot)?;
+            continue;
+        }
+        let slot = match cache.pin(id, &mut backing, out) {
+            Ok(i) => i,
+            Err(e) => {
+                if e.what != "pinned" { return Err(e); }
+                out.push_str("pinned\n");
+                continue;
+            }
+        };
+        if w[0] == "write" {
+            let mut page = *cache.read(slot)?;
+            page[0] += 1;
+            cache.replace(slot, &page)?;
+        }
+        hot.save(slot, cache.read(slot)?)?;
+        let bytes = hot.load(slot)?;
+        write!(out, "value {}\n", bytes[0]).unwrap();
+        if w[0] == "pair" {
+            pair(&cache, cache.slot(0).ok_or(fault("missing", 0))?, slot, out)?;
+        }
+        if w[0] != "pin" { cache.unpin(slot)?; }
+    }
+    cache.flush(&mut backing, out)
+}
+
+impl Cache {
+    // Only the designated owners of two independently pinned slots may
+    // acquire the pair. Once lent, neither slot can be evicted until join.
+    pub fn writers(&mut self, a: usize, b: usize) -> Result<(&mut Block, &mut Block), Fault> {
+        if a >= self.frames.len() || b >= self.frames.len() || a >= b {
+            return Err(fault("overlap", a));
+        }
+        if self.frames[a].pins != 1 || self.frames[b].pins != 1 {
+            return Err(fault("shared-pin", a));
+        }
+        self.frames[a].dirty = true;
+        self.frames[b].dirty = true;
+        let (left, right) = self.bytes.pages.split_at_mut(b);
+        Ok((&mut left[a], &mut right[0]))
+    }
+}

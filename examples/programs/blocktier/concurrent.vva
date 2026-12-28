@@ -1,0 +1,126 @@
+// The coordinator owns file capabilities. Workers receive only views.
+// On any error the transaction is abandoned and no later one is run.
+use std::fmt::Write;
+use crate::batch::{self, Program, Round};
+use crate::tier::{Block, SIZE, Fault, fault, Tier};
+use crate::workers::{self, Lease, Receipt, Joined};
+use crate::transaction::{self, Device};
+use crate::content::{self, Working};
+use crate::{namespace, images, inode, tree, audit, volume};
+
+struct Session {
+    device: Device,
+    working: Working,
+}
+
+fn seed(working: &mut Working, name: &str, out: &mut String) -> Result<(), Fault> {
+    namespace::create(&mut working.mem.pages, name, false)?;
+    working.write(name, 0, &[46u8; 64], out)
+}
+
+fn start(dir: &mut Directory, program: &Program<'_>, out: &mut String) -> Result<Session, Fault> {
+    let mut device = transaction::initialize(dir, false)?;
+    let shadow = images::duplicate(&device.stable.pages);
+    let mut working = content::open(dir, shadow)?;
+    // Allocation order is independent of the chosen writer schedule.
+    if program.first < program.second {
+        seed(&mut working, program.first, out)?;
+        seed(&mut working, program.second, out)?;
+    } else {
+        seed(&mut working, program.second, out)?;
+        seed(&mut working, program.first, out)?;
+    }
+    working.flush(out)?;
+    device.commit(&mut working.mem, out)?;
+    Ok(Session { device, working })
+}
+
+struct Pinned {
+    slot: usize,
+    target: Lease,
+}
+
+fn pin(working: &mut Working, name: &str, out: &mut String) -> Result<Pinned, Fault> {
+    let target = workers::locate(&working.mem.pages, name)?;
+    let slot = working.access(target.physical, out)?;
+    Ok(Pinned { slot, target })
+}
+
+fn validate(working: &Working, pin: &Pinned, receipt: &Receipt) -> Result<(), Fault> {
+    let id = pin.target.id;
+    if id != receipt.id || pin.target.generation != receipt.generation {
+        return Err(fault("publication", id));
+    }
+    let bytes = working.cache.read(pin.slot)?;
+    if tree::update(2166136261u32, bytes) != receipt.digest {
+        return Err(fault("worker-digest", id));
+    }
+    Ok(())
+}
+
+fn publish(working: &mut Working, pin: &Pinned) -> Result<(), Fault> {
+    let page = working.cache.read(pin.slot)?;
+    working.fast.save(pin.slot, page)?;
+    working.cache.unpin(pin.slot)?;
+    volume::advance(&mut working.mem.pages[pin.target.id+1], SIZE)
+}
+
+fn dispatch(working: &mut Working, stable: &[Block], round: &Round<'_>,
+            a: usize, b: usize) -> Result<Joined, Fault> {
+    if a < b {
+        let (left, right) = working.cache.writers(a, b)?;
+        workers::execute(stable, round, left, right)
+    } else {
+        let (left, right) = working.cache.writers(b, a)?;
+        workers::execute(stable, round, right, left)
+    }
+}
+
+fn summarize(round: &Round<'_>, result: &Joined, out: &mut String) {
+    let snapshot = &result.observed;
+    write!(out, "snapshot {} {:08x} {:08x} {:08x}\n", snapshot.epoch,
+           snapshot.left, snapshot.right, snapshot.signature).unwrap();
+    write!(out, "writer {} {} {:08x}\n", round.a.path, result.a.changes,
+           result.a.digest).unwrap();
+    write!(out, "writer {} {} {:08x}\n", round.b.path, result.b.changes,
+           result.b.digest).unwrap();
+}
+
+impl Session {
+    fn run_round(&mut self, round: &Round<'_>, out: &mut String) -> Result<(), Fault> {
+        let a = pin(&mut self.working, round.a.path, out)?;
+        let b = pin(&mut self.working, round.b.path, out)?;
+        let result = dispatch(&mut self.working, &self.device.stable.pages,
+                              round, a.slot, b.slot)?;
+        validate(&self.working, &a, &result.a)?;
+        validate(&self.working, &b, &result.b)?;
+        let header = volume::header(&self.working.mem.pages[0])?;
+        if header.epoch != result.observed.epoch {
+            return Err(fault("epoch-mismatch", header.epoch));
+        }
+        summarize(round, &result, out);
+        publish(&mut self.working, &a)?;
+        publish(&mut self.working, &b)?;
+        self.working.flush(out)?;
+        self.device.commit(&mut self.working.mem, out)
+    }
+
+    fn finish(&mut self, out: &mut String) -> Result<(), Fault> {
+        let recovered = self.device.reopen()?;
+        for id in 1..3 {
+            let node = inode::decode(&recovered.pages[id+1])?;
+            if node.size() != SIZE { return Err(fault("reopened-size", id)); }
+        }
+        audit::inspect(&recovered.pages, out)?;
+        tree::list(&recovered.pages, out)
+    }
+}
+
+pub fn replay(dir: &mut Directory, script: &str, out: &mut String) -> Result<(), Fault> {
+    let program = batch::parse(script)?;
+    let mut session = start(dir, &program, out)?;
+    for round in &program.rounds {
+        session.run_round(round, out)?;
+    }
+    session.finish(out)
+}

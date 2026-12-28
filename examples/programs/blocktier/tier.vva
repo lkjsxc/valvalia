@@ -1,0 +1,40 @@
+pub const SIZE: usize = 64;
+pub type Block = [u8; 64];
+
+pub struct Fault {
+    pub what: String,
+    pub at: usize,
+}
+
+pub fn fault(what: &'static str, at: usize) -> Fault {
+    Fault { what: what.to_string(), at }
+}
+
+impl From<i64> for Fault {
+    fn from(errno: i64) -> Fault {
+        fault("io", errno as usize)
+    }
+}
+
+pub trait Tier<B> {
+    type Error;
+    type Handle;
+    fn load(&mut self, id: Self::Handle) -> Result<B, Self::Error>;
+    fn save(&mut self, id: Self::Handle, data: &B) -> Result<(), Self::Error>;
+}
+
+pub fn transfer<T: Tier<Block, Handle=usize, Error=Fault>>(
+    tier: &mut T, id: usize, data: &Block
+) -> Result<Block, Fault> {
+    tier.save(id, data)?;
+    tier.load(id)
+}
+
+pub trait Label {
+    fn label(&self) -> &'static str;
+}
+
+pub fn heading(device: &dyn Label, out: &mut String) {
+    out.push_str(device.label());
+    out.push_str("\n");
+}

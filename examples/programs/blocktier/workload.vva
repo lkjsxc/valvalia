@@ -1,0 +1,109 @@
+// Exercise the ordinary cache against a memory image, leaving filesystem
+// scheduling and the compiler itself outside the measured interval.
+use std::fmt::Write;
+use crate::tier::{Fault, fault};
+use crate::images::{self, Memory};
+use crate::cache::{self, Cache};
+use crate::tree;
+
+struct Workload {
+    cache: Cache,
+    backing: Memory,
+    observation: u32,
+    reads: usize,
+    writes: usize,
+}
+
+fn initial() -> Workload {
+    let mut mem = images::blank(16);
+    for i in 0..16 {
+        for j in 0..64 {
+            mem.pages[i][j] = (i*13+j) as u8;
+        }
+    }
+    Workload {
+        cache: cache::cold(3),
+        backing: mem,
+        observation: 2166136261u32,
+        reads: 0,
+        writes: 0,
+    }
+}
+
+// Each phase includes both reads and writes. A phase begins with the
+// previous cache contents, so it also measures cross-phase eviction.
+fn address(phase: usize, i: usize) -> (usize, bool) {
+    match phase {
+        0 => (i % 3, i % 4 == 0),
+        1 => ((i*7) % 16, i % 4 == 0),
+        2 => ((i*5 + 3) % 16, i % 4 != 0),
+        _ => {
+            let page = if i % 8 == 0 { (i/8) % 16 } else { i % 2 };
+            (page, i % 3 == 0)
+        }
+    }
+}
+
+impl Workload {
+    fn event(&mut self, phase: usize, i: usize, trace: &mut String) -> Result<(), Fault> {
+        let (id, write) = address(phase, i);
+        let offset = (i*11 + i/16 + phase) % 64;
+        let slot = self.cache.pin(id, &mut self.backing, trace)?;
+        if write {
+            let mut page = *self.cache.read(slot)?;
+            page[offset] ^= (1 + i%251) as u8;
+            self.cache.replace(slot, &page)?;
+            self.writes += 1;
+        } else {
+            let page = self.cache.read(slot)?;
+            self.observation = tree::update(self.observation, &page[offset..offset+1]);
+            self.reads += 1;
+        }
+        self.cache.unpin(slot)
+    }
+
+    fn report(&self, phase: usize, out: &mut String) {
+        let mut digest = 2166136261u32;
+        for page in &self.backing.pages {
+            digest = tree::update(digest, page);
+        }
+        write!(out, "phase {} read {} write {} {:08x} {:08x}\n",
+               phase, self.reads, self.writes, self.observation, digest).unwrap();
+    }
+
+    fn execute(&mut self, phase: usize, count: usize, clock: &mut Clock,
+               out: &mut String) -> Result<usize, Fault> {
+        let mut trace = String::new();
+        let start = clock.nanoseconds()?;
+        for i in 0..count {
+            self.event(phase, i, &mut trace)?;
+        }
+        self.cache.flush(&mut self.backing, &mut trace)?;
+        let elapsed = clock.nanoseconds()? - start;
+        self.report(phase, out);
+        let signature = tree::update(2166136261u32, trace.as_bytes());
+        write!(out, "movements {} {:08x}\n", trace.len(), signature).unwrap();
+        write!(out, "timing {} {} {}\n", phase, elapsed, trace.len()).unwrap();
+        Ok(elapsed)
+    }
+}
+
+pub fn measure(clock: &mut Clock, script: &str, out: &mut String) -> Result<(), Fault> {
+    let mut run = initial();
+    let words: Vec<&str> = script.split_whitespace().collect();
+    if words.len() != 2 || words[0] != "trace" { return Err(fault("workload", 0)); }
+    let count = crate::number(words[1])?;
+    if count == 0 || count > 5000 { return Err(fault("iterations", count)); }
+    let mut total = 0;
+    for phase in 0..4 {
+        total += run.execute(phase, count, clock, out)?;
+    }
+    write!(out, "timing total {} {}\n", total, run.reads+run.writes).unwrap();
+    for page in &run.backing.pages {
+        for byte in page {
+            write!(out, "{:02x}", *byte).unwrap();
+        }
+        out.push_str("\n");
+    }
+    Ok(())
+}

@@ -1,0 +1,66 @@
+use std::fmt::Write;
+use crate::tier::{Fault, fault};
+
+pub struct Bitmap {
+    pub bits: u64,
+    pub free: usize,
+    pub limit: usize,
+}
+
+pub fn empty(limit: usize) -> Bitmap {
+    Bitmap { bits: 0, free: limit, limit }
+}
+
+impl Bitmap {
+    pub fn used(&self, n: usize) -> bool {
+        n < self.limit && self.bits & (1u64 << n) != 0
+    }
+
+    pub fn reserve(&mut self, n: usize) -> Result<(), Fault> {
+        if n >= self.limit || self.used(n) {
+            return Err(fault("busy", n));
+        }
+        self.bits |= 1u64 << n;
+        self.free -= 1;
+        Ok(())
+    }
+
+    pub fn alloc(&mut self) -> Result<usize, Fault> {
+        if self.free == 0 { return Err(fault("full", self.limit)); }
+        for n in 0..self.limit {
+            if !self.used(n) {
+                self.reserve(n)?;
+                return Ok(n);
+            }
+        }
+        Err(fault("bad-count", self.limit))
+    }
+
+    pub fn release(&mut self, n: usize) -> Result<usize, Fault> {
+        if !self.used(n) { return Err(fault("unused", n)); }
+        self.bits ^= 1u64 << n;
+        self.free += 1;
+        Ok(n)
+    }
+}
+
+pub fn run(log: &str, out: &mut String) -> Result<(), Fault> {
+    let mut blocks = empty(5);
+    let mut nodes = empty(3);
+    for line in log.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.len() != 2 { return Err(fault("bitmap", 0)); }
+        let map = if w[0] == "i" { &mut nodes } else { &mut blocks };
+        let result = if w[1] == "+" {
+            map.alloc()
+        } else {
+            map.release(crate::number(w[1])?)
+        };
+        match result {
+            Ok(id) => write!(out, "{} ", id).unwrap(),
+            Err(e) => write!(out, "{} ", e.what).unwrap(),
+        }
+        write!(out, "{} {}\n", blocks.free, nodes.free).unwrap();
+    }
+    Ok(())
+}

@@ -1,0 +1,61 @@
+use std::fmt::Write;
+use crate::directory::Cursor;
+use crate::tier::{Block, Fault, fault, SIZE};
+use crate::paths::{NODES, DIR, DATA};
+use crate::{volume, extent, inode};
+
+pub fn update(mut digest: u32, chunk: &[u8]) -> u32 {
+    for b in chunk {
+        digest = (digest ^ *b as u32).wrapping_mul(16777619u32);
+    }
+    digest
+}
+
+pub fn digest(pages: &[Block], id: usize) -> Result<u32, Fault> {
+    let node = inode::decode(&pages[id+1])?;
+    let runs = extent::view(&pages[id+1])?;
+    let mut sum = 2166136261u32;
+    let zero = [0u8; 64];
+    let mut offset = 0;
+    while offset < node.size() {
+        let n = std::cmp::min(node.size() - offset, SIZE);
+        match runs.lookup(offset / SIZE) {
+            Some(k) => {
+                if k >= volume::DATA_COUNT { return Err(fault("physical", k)); }
+                sum = update(sum, &pages[DATA+k][..n]);
+            }
+            None => sum = update(sum, &zero[..n]),
+        }
+        offset += n;
+    }
+    Ok(sum)
+}
+
+fn visit(pages: &[Block], id: usize, parent: &str, depth: usize,
+         rows: &mut Vec<String>) -> Result<(), Fault> {
+    if depth >= NODES { return Err(fault("cycle", id)); }
+    let cursor = Cursor { page: &pages[DIR+id] };
+    for e in cursor.entries()? {
+        if e.id >= NODES { return Err(fault("inode", e.id)); }
+        let path = format!("{}/{}", parent, e.name);
+        let node = inode::decode(&pages[1+e.id])?;
+        if node.directory() {
+            rows.push(format!("{}/", path));
+            visit(pages, e.id, &path, depth+1, rows)?;
+        } else {
+            rows.push(format!("{} {} {:08x}", path, node.size(), digest(pages, e.id)?));
+        }
+    }
+    Ok(())
+}
+
+pub fn list(pages: &[Block], out: &mut String) -> Result<(), Fault> {
+    let mut rows = Vec::new();
+    visit(pages, 0, "", 0, &mut rows)?;
+    rows.sort();
+    out.push_str("tree\n");
+    for row in rows {
+        write!(out, "{}\n", row).unwrap();
+    }
+    Ok(())
+}

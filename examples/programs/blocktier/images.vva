@@ -1,0 +1,127 @@
+use crate::tier::{Block, SIZE, Fault, fault, Tier, Label};
+
+pub struct Memory {
+    pub pages: Vec<Block>,
+}
+
+pub fn blank(count: usize) -> Memory {
+    let mut pages = Vec::new();
+    for _ in 0..count {
+        pages.push([0u8; 64]);
+    }
+    Memory { pages }
+}
+
+impl Label for Memory {
+    fn label(&self) -> &'static str { "memory" }
+}
+
+impl Tier<Block> for Memory {
+    type Handle = usize;
+    type Error = Fault;
+
+    fn load(&mut self, id: usize) -> Result<Block, Fault> {
+        if id >= self.pages.len() { return Err(fault("bounds", id)); }
+        Ok(self.pages[id])
+    }
+
+    fn save(&mut self, id: usize, data: &Block) -> Result<(), Fault> {
+        if id >= self.pages.len() { return Err(fault("bounds", id)); }
+        self.pages[id] = *data;
+        Ok(())
+    }
+}
+
+pub struct Disk {
+    reader: File,
+    writer: File,
+    count: usize,
+}
+
+pub fn create(dir: &mut Directory, path: &str, count: usize) -> Result<Disk, Fault> {
+    let mut writer = dir.create(path)?;
+    for _ in 0..count {
+        writer.write_all(&[0u8; 64])?;
+    }
+    let reader = dir.open_regular(path)?;
+    Ok(Disk { reader, writer, count })
+}
+
+impl Label for Disk {
+    fn label(&self) -> &'static str { "file" }
+}
+
+impl Tier<Block> for Disk {
+    type Handle = usize;
+    type Error = Fault;
+
+    fn load(&mut self, id: usize) -> Result<Block, Fault> {
+        if id >= self.count { return Err(fault("bounds", id)); }
+        self.reader.seek((id * SIZE) as i64, 0)?;
+        let mut page = [0u8; 64];
+        let mut pos = 0;
+        while pos < SIZE {
+            let n = self.reader.read(&mut page[pos..])?;
+            if n == 0 { return Err(fault("short", id)); }
+            pos += n;
+        }
+        Ok(page)
+    }
+
+    fn save(&mut self, id: usize, data: &Block) -> Result<(), Fault> {
+        if id >= self.count { return Err(fault("bounds", id)); }
+        self.writer.seek((id * SIZE) as i64, 0)?;
+        self.writer.write_all(data)?;
+        Ok(())
+    }
+}
+
+pub struct Failing {
+    pub image: Memory,
+    pub refuses: Box<dyn Fn(usize) -> bool>,
+}
+
+impl Tier<Block> for Failing {
+    type Handle = usize;
+    type Error = Fault;
+
+    fn load(&mut self, id: usize) -> Result<Block, Fault> {
+        self.image.load(id)
+    }
+
+    fn save(&mut self, id: usize, data: &Block) -> Result<(), Fault> {
+        if (self.refuses)(id) { return Err(fault("refused", id)); }
+        self.image.save(id, data)
+    }
+}
+
+impl Disk {
+    pub fn barrier(&mut self) -> Result<(), Fault> {
+        self.writer.sync()?;
+        Ok(())
+    }
+}
+
+pub fn duplicate(pages: &[Block]) -> Memory {
+    let mut mem = blank(0);
+    for page in pages {
+        mem.pages.push(*page);
+    }
+    mem
+}
+
+pub fn read_image(dir: &mut Directory, name: &str, count: usize) -> Result<Memory, Fault> {
+    let mut file = dir.open_regular(name)?;
+    if file.seek(0, 2)? != count * SIZE { return Err(fault("image-size", count)); }
+    file.seek(0, 0)?;
+    let mut image = blank(count);
+    for i in 0..count {
+        let mut pos = 0;
+        while pos < SIZE {
+            let n = file.read(&mut image.pages[i][pos..])?;
+            if n == 0 { return Err(fault("short", i)); }
+            pos += n;
+        }
+    }
+    Ok(image)
+}
