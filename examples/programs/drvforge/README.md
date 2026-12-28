@@ -71,3 +71,31 @@ Stage 9 also compares the complete JSON values from nix derivation show
 for each of the ten paths, once after nix-instantiate on palette.nix and
 once after registration of the generated files. No path normalization,
 whitespace adjustment or environment fields are skipped.
+
+## Measuring writes
+
+Run the full check with --through 10 for each engine, one at a time.
+Allow up to three hours for the interpreter benchmark. The bench entry
+takes a decimal count with grants args, clock, out and files=EMPTY_DIR.
+It writes item-0 through item-9999 for the full check and 128 probe files.
+The harness removes its own temporary directories.
+
+The clock covers creating recipes, computing paths and writing files.
+For Nix it covers nix-instantiate on benchmark.nix including evaluation
+and store registration. It excludes Docker startup, valvalia compilation,
+export and comparison. Times include different filesystems, cache states
+and host load. The ratio describes these two commands on the test host.
+The writer performs no database registration. Neither route builds these
+10,000 items. All filenames and bodies are checked after timing.
+
+Two separate 128-iteration probes measure four SHA-256 calls at the message
+lengths for item-1000, and creating, writing and closing one 269-byte file.
+These estimate individual costs and do not partition total runtime.
+
+In one shared Linux x86-64 host run with compiler 87425776e, both engines
+matched 10,000 paths and bodies. The native writer took 0.330 s against
+4.604 s for its Nix run (0.072 times as long). The interpreter took
+2,562.871 s against 5.989 s (427.92 times as long). The interpreter's
+four-hash probe took 147 ms per item, compared with 256 ms for the full
+writer and 1.53 ms for the file probe. Native times were 4.89, 33.04
+and 8.81 microseconds respectively. These are single observations.

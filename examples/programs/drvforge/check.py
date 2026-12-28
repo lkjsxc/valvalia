@@ -1,6 +1,7 @@
 """Compare Drv Forge with a fresh, networkless Nix store per invocation."""
 import argparse
 import mistakes
+import speed
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ TEXTS = ["", "abc", "hello\n", "a\tb\rc", 'a"b\\c', "λ", "x"*55,
          "x"*56, "x"*64, "x"*1000]
 
 
-def nix(script, *args, timeout=40):
+def nix(script, *args, timeout=120):
     name = "drvforge-" + uuid.uuid4().hex
     command = ["docker", "run", "--rm", "--name", name, "--network=none",
                "--cap-drop=ALL", "--security-opt=no-new-privileges", "--cpus=1",
@@ -168,7 +169,7 @@ def realise(actual, jobs, descriptions):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     options = parser.parse_args()
     done = count = 0
     try:
@@ -180,6 +181,9 @@ def main():
         if options.through >= 7:
             count += mistakes.check(nix)
             done = min(options.through, 9)
+        if options.through >= 10:
+            count += speed.run(options.engine, program, nix)
+            done = 10
     finally:
         state = "complete" if done == options.through else "failed (see exception)"
         print(f"{options.engine} stages {done}/{options.through}, {count} results, {state}")

@@ -60,3 +60,40 @@ fn extend(name: &str, input: &forge::Output, word: &str) -> forge::Recipe {
     script.push(" > $out");
     forge::shell(name, "").script(script)
 }
+
+// Measure only construction and file writes. Compilation, startup and the
+// independent comparison of every path and body happen outside this timer.
+pub fn bench(mut args: Arguments, mut files: Directory, mut clock: Clock, mut out: Stdout) {
+    let values = args.args();
+    let count = std::str::from_utf8(&values[0]).unwrap().parse::<usize>().unwrap();
+    let start = clock.nanoseconds().unwrap();
+    for i in 0usize..count {
+        let name = format!("item-{}", i);
+        forge::shell(&name, "echo ok > $out").write(&mut files);
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{}\n", elapsed).as_bytes());
+
+    // Approximate the same SHA-256 work in isolation, without formatting
+    // or files. Sample the four message lengths for a four-digit name.
+    let mut block = [0u8; 320];
+    let mut sum = 0usize;
+    let before = clock.nanoseconds().unwrap();
+    for i in 0usize..128 {
+        block[0] = i as u8;
+        for size in [163usize, 103, 269, 101] {
+            let bytes = std::sha256::digest(&block[..size]);
+            sum += bytes[0] as usize;
+        }
+    }
+    let duration = clock.nanoseconds().unwrap() - before;
+    out.write(format!("{} {}\n", duration, sum).as_bytes());
+
+    let io_start = clock.nanoseconds().unwrap();
+    for i in 0usize..128 {
+        let mut file = files.create_new(&format!("probe-{}", i)).unwrap();
+        file.write_all(&block[..269]).unwrap();
+    }
+    let io = clock.nanoseconds().unwrap() - io_start;
+    out.write(format!("{}\n", io).as_bytes());
+}
