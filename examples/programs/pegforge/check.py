@@ -1,0 +1,41 @@
+"""Run cumulative differential checks from the project root."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+COMPILER = os.environ["VALVALIA_COMPILER"]
+STAGES = [
+    ["L", "La", "Lab", "Labc", "D", "D4", "D98", "Dx", "E", "Ez", "Tab", "Ta"],
+]
+
+
+def output(cmd):
+    return subprocess.check_output(cmd, timeout=40, text=True).splitlines()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, len(STAGES)+1), required=True)
+    args = parser.parse_args()
+    cases = sum(STAGES[:args.through], [])
+    Path("target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir="target") as work:
+        oracle = Path(work) / "oracle"
+        subprocess.run(["rustc", "--edition=2021", HERE / "oracle.rs", "-o", oracle],
+                       check=True, timeout=30)
+        expected = output([oracle, *cases])
+        (Path(work) / "expected.txt").write_text("\n".join(expected) + "\n")
+        actual = output([COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
+                         "--grant", "args", "--grant", "out", "--", *cases])
+        for request, want, got in zip(cases, expected, actual, strict=True):
+            if want != got:
+                raise SystemExit(f"{request!r} expected {want!r}, got {got!r}")
+        print(f"{args.engine} through {args.through} PASS {len(cases)} requests")
+
+
+if __name__ == "__main__":
+    main()

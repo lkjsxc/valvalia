@@ -1,0 +1,53 @@
+mod parser;
+mod terminal;
+
+use parser::{Miss, Parser};
+use terminal::{Literal, End, range};
+
+fn fail(source: &str, e: Miss) -> String {
+    format!("err {} {}", source.len() - e.suffix.len(), e.expected)
+}
+
+fn prefix(text: &str) -> &str {
+    let ab = Literal { text: "ab" };
+    match ab.parse(text, 0) {
+        Ok((word, _)) => word,
+        Err(_) => &text[..0],
+    }
+}
+
+fn run(request: &str) -> String {
+    let s = &request[1..];
+    let ab = Literal { text: "ab" };
+    match request.as_bytes()[0] {
+        b'L' => match ab.parse(s, 0) {
+            Ok((word, n)) => format!("ok {n} {word}"),
+            Err(e) => fail(s, e),
+        },
+        b'D' => match range("digit", b'0', b'9').parse(s, 0) {
+            Ok((_, n)) => format!("ok {n} {}", &s[..n]),
+            Err(e) => fail(s, e),
+        },
+        b'E' => match (End {}).parse(s, 0) {
+            Ok((_, n)) => format!("ok {n} end"),
+            Err(e) => fail(s, e),
+        },
+        b'T' => {
+            let second = String::from("abc");
+            let (a, b) = parser::twice(prefix, s, &second);
+            if a.is_empty() || b.is_empty() { String::from("miss") } else { format!("{a}/{b}") }
+        }
+        _ => String::from("unknown"),
+    }
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout) {
+    let args = args.args();
+    for arg in &args {
+        let request = std::str::from_utf8(arg).unwrap();
+        if !request.is_empty() && request.as_bytes()[0] < 128 {
+            out.write(run(request).as_bytes());
+            out.write(b"\n");
+        }
+    }
+}
