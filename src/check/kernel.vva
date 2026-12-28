@@ -516,7 +516,7 @@ fn independent_read(
     if !classes::stored_below(state, types, function, &slot) { return false; }
     let Ok(Some(stored)) = classes::read(state, types, function, &slot, &slot, line) else { return false; };
     let none: Vec<Parent> = Vec::new();
-    !conflicts(&stored, &none, &loan.sources, true)
+    !conflicts(types, function, &stored, &none, &loan.sources, true)
 }
 // What the path adds to an exclusive referent. A shared handle occupies
 // its own slot; the path cannot follow it to claim its shared payload. An
@@ -2653,13 +2653,40 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
             )
     })
 }
+// A store can copy a shared reference from one variant into another.
+// The payloads can reuse storage, but the entry referent was outside the
+// whole exclusive parameter when the caller lent it. Only the referent
+// itself gets this distinction, never the read of its slot or a path
+// through another pointer. A taken exclusive reference has a cut too.
+fn reads_outside_variant(types: &[Type], function: &Function, source: &SourceBound, loan: &Loan) -> bool {
+    let path = &source.origin.projections;
+    if source.cut == 0 || source.cut != path.len() || path[source.cut - 1] != Projection::Deref { return false; }
+    let Root::Parameter(index) = source.origin.root else { return false; };
+    let TypeKind::Ref { inner, mutable: true } = types[function.locals[index].ty].kind else { return false; };
+    let slot = &path[..source.cut - 1];
+    let Some(ty) = payload_type(types, function, inner, slot) else { return false; };
+    if !matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }) { return false; }
+    loan.sources.iter().all(|held| held.exact && held.cut == 0 && held.origin.root == source.origin.root
+        && exclusive_paths(slot, &held.origin.projections)
+        && payload_type(types, function, inner, &held.origin.projections).is_some())
+}
+fn payload_type(types: &[Type], function: &Function, mut ty: usize, path: &[Projection]) -> Option<usize> {
+    for step in path {
+        if !matches!(types[ty].kind, TypeKind::Struct { .. } | TypeKind::Enum { .. }) { return None; }
+        ty = place_step(types, function, ty, step)?;
+    }
+    Some(ty)
+}
 // Two different fields of one ended or live holder's referent share its bound
 // and do not meet (`apart`). `sources` excludes those already excused by a live link to `loan`. A
 // retired footprint is excused per source by a proven link to that loan.
 // The footprint of a copied shared reference names no ended loan and
 // excuses nothing.
-fn conflicts(loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool) -> bool {
+fn conflicts(
+    types: &[Type], function: &Function, loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool,
+) -> bool {
     sources.iter().any(|source| (write || loan.mutable) && overlaps_loan(parents, source, loan)
+        && (write || !reads_outside_variant(types, function, source, loan))
         || retired_conflicts(loan, parents, source, source, write))
 }
 // `storage` is what the access touches for `source`: the source itself, or
@@ -2736,7 +2763,7 @@ fn loan_use(
         if open.is_empty() {
             continue;
         }
-        if conflicts(other, &loan.parents, &open, mutable) {
+        if conflicts(types, function, other, &loan.parents, &open, mutable) {
             return Err(error(
                 line,
                 "E_BORROW",
@@ -2908,7 +2935,7 @@ fn access(
         if open.is_empty() {
             continue;
         }
-        if conflicts(loan, &parents, &open, write)
+        if conflicts(types, function, loan, &parents, &open, write)
             || crossed_conflicts(loan, &parents, &resolved.crossed, write)
         {
             return Err(error(

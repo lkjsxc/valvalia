@@ -1,0 +1,20 @@
+// expect: reject E_BORROW 9
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+enum State<'a> { Start(&'a str, String), Echo(&'a str, String) }
+
+fn step(state: &mut State) -> usize {
+    match state {
+        State::Start(label, text) => {
+            let value = std::mem::take(text);
+            *state = State::Echo(*label, value);
+            text.len()
+        }
+        State::Echo(label, text) => text.len() + label.len(),
+    }
+}
+
+pub fn probe() -> usize {
+    let mut state = State::Start("abc", String::from("x"));
+    step(&mut state)
+}
+// diagnostic: 9:13: E_BORROW state.* conflicts with exclusive borrow held by text (created at 7:1)
