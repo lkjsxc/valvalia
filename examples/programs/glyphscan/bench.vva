@@ -16,9 +16,14 @@ mod run;
 use crate::font::{read, word};
 pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
     let data = input.read_to_end().unwrap();
-    let count = word(&data, 0) + 65536 * word(&data, 2);
-    let face = read(&data[4..]).unwrap();
+    let total = word(&data, 0) + 65536 * word(&data, 2);
+    let face = read(&data[5..]).unwrap();
     for size in [4, 6, 8] {
+        let count = if data[4] == 0 {
+            total
+        } else {
+            total / 3 + if (size - 4) as usize / 2 < total % 3 { 1 } else { 0 }
+        };
         for cached in [false, true] {
             let mut pixels = vec![0u8; count * 2];
             let start = clock.nanoseconds().unwrap();

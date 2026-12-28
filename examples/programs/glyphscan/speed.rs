@@ -16,10 +16,14 @@ fn main() {
     std::io::stdin().read_to_end(&mut data).unwrap();
     let count = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
     assert_eq!(
-        &data[4..],
+        &data[5..],
         b"GS1\x01\x0a\0\x0c\0\x1c\0.\0\x02\x0d\0\0\0\0\x01\x01\0\x01\x01\x01\x01\0\x01\x03"
     );
     for size in [4, 6, 8] {
+        let count = if data[4] == 0 {count} else {
+            let index = (size as usize - 4) / 2;
+            (count + 2 - index) / 3
+        };
         for reuse in [false, true] {
             let mut pixels = vec![0; 2 * count];
             let start = Instant::now();

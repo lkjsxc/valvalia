@@ -3,10 +3,11 @@ from io import BytesIO
 import fixtures
 
 
-def decode(blob, count):
+def decode(blob, total, split):
     stream = BytesIO(blob)
     result = {}
-    for size in (4,6,8):
+    for i, size in enumerate((4, 6, 8)):
+        count = (total + 2 - i) // 3 if split else total
         for reuse in ("false","true"):
             s, flag, n, ns = stream.readline().decode().split()
             if (int(s), flag, int(n)) != (size, reuse, count):
@@ -20,19 +21,19 @@ def decode(blob, count):
     return result
 
 
-def measure(engine, count, run, compiler, here, work):
-    data = fixtures.dot_batch(count)
+def measure(engine, count, run, compiler, here, work, split=False):
+    data = fixtures.dot_batch(count, split)
     model = work / "rust-speed"
     run(["rustc", "-O", "--edition=2021", here / "speed.rs", "-o", model])
-    rust = decode(run([model], input=data), count)
+    rust = decode(run([model], input=data), count, split)
     actual = decode(run([compiler, "run", here / "bench.vva", "--engine", engine,
                          "--grant", "input", "--grant", "out", "--grant", "clock"],
-                        input=data), count)
+                        input=data), count, split)
     for key, (elapsed, values) in actual.items():
         ns, reference = rust[key]
         if values != reference or reference != rust[key[0], "false"][1]:
             raise ValueError(f"coverage mismatch {key}")
-        print(engine, *key, count, sum(values), elapsed, "Rust", ns, "ns")
+        print(engine, *key, len(values)//2, sum(values), elapsed, "Rust", ns, "ns")
     print("complete 6/6 strips")
 
 

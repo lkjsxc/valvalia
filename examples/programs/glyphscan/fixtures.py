@@ -74,7 +74,7 @@ if __name__ == "__main__":
     sys.stdout.buffer.write(page())
 
 
-def dot_batch(count):
+def dot_batch(count, split=False):
     shape = rect(0, 0, 1, 1)
-    return (pack("<I", count) + b"GS1" + pack("<BHHH", 1, 10, 12, 15+len(shape))
+    return (pack("<IB", count, split) + b"GS1" + pack("<BHHH", 1, 10, 12, 15+len(shape))
             + bytes([46, 0]) + pack("<BH", 2, len(shape)) + shape)

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import fixtures
 
-MAX = 11
+MAX = 12
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = ROOT / "target/glyphscan"
@@ -83,7 +83,10 @@ def check(engine, stage):
         print(f"page matched {len(image)} bytes")
     if stage >= 11:
         import speed
-        speed.measure(engine, 200000, run, COMPILER, HERE, WORK)
+        speed.measure(engine, 200000, run, COMPILER, HERE, WORK, split=stage > 11)
+    if stage >= 12:
+        import twins
+        twins.controls(WORK, COMPILER)
     print(f"{engine} through {stage} complete {len(expected)} bytes")
 
 
