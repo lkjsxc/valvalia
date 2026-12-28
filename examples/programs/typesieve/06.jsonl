@@ -1,0 +1,6 @@
+["infer","let rec even n = if n == 0 then true else odd (n - 1) and odd n = if n == 0 then false else even (n - 1) in (even, odd)","((Int -> Bool), (Int -> Bool))"]
+["infer","let rec a x = b x and b x = c x and c x = if true then x else a x in (a 1, b true, c [])","(Int, Bool, [a])"]
+["infer","let rec f x = f x in f","(a -> b)"]
+["infer","let rec f x = (f 1, f true) in f","1:23 mismatch Int vs Bool"]
+["infer","let rec a = 1 in a","1:9 recursive value must be a function"]
+["infer","let rec f x = x and f y = y in f","1:21 duplicate function"]

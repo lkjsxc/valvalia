@@ -1,0 +1,7 @@
+["diagnose","let x = 1 in\n  [x, true]","2:7 mismatch Int vs Bool\n  [x, true]\n      ^^^^"]
+["diagnose","fun item -> item item","1:18 infinite item vs (item -> a)\nfun item -> item item\n                 ^^^^"]
+["diagnose","fun a b -> if true then [a] else (a,b)","1:34 mismatch [a] vs (a, b)\nfun a b -> if true then [a] else (a,b)\n                                 ^"]
+["diagnose","(bad,\n other)","1:2 unbound bad\n(bad,\n ^^^\n2:2 unbound other\n other)\n ^^^^^"]
+["diagnose","([1,true],\n [false,2])","1:5 mismatch Int vs Bool\n([1,true],\n    ^^^^\n2:9 mismatch Bool vs Int\n [false,2])\n        ^"]
+["diagnose","match false with true -> 0 end","1:1 missing false\nmatch false with true -> 0 end\n^^^^^"]
+["diagnose","fun x ->\n","2:1 expected expression\n\n^"]

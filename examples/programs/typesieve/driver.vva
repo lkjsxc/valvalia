@@ -1,0 +1,50 @@
+use crate::diagnostic::format_errors;
+use crate::parser::parse;
+use crate::syntax::{tree, Error};
+
+fn run(mode: &str, text: &str) -> Result<String, Error> {
+    let nodes = parse(text)?;
+    if mode == "unify" {
+        return crate::pairs::solve(&nodes);
+    }
+    if mode == "resolve" {
+        return Ok(crate::resolve::resolve(text, &nodes, true).report);
+    }
+    if mode == "tree" {
+        return Ok(tree(&nodes, nodes.len() - 1));
+    }
+    let recover = mode == "diagnose" || mode == "run";
+    let checked = match crate::analysis::check(text, &nodes, recover) {
+        Ok(result) => result,
+        Err(errors) => return Ok(format_errors(mode, text, &errors)),
+    };
+    let mut checker = checked.checker;
+    let ty = checked.ty;
+    let root = checked.root;
+    if mode == "value" || mode == "run" {
+        let value = crate::eval::evaluate(&nodes, root, &checker.links)?;
+        if mode == "value" {
+            return Ok(value);
+        }
+        return Ok(format!("{}\n= {}", checker.report(&nodes, &ty), value));
+    }
+    if mode == "bindings" {
+        return Ok(checker.report(&nodes, &ty));
+    }
+    Ok(crate::render::show(&mut checker.arena, &ty))
+}
+
+pub fn batch(text: &str) -> String {
+    let mut out = String::new();
+    for case in text.split("\n%%\n") {
+        let Some((mode, source)) = case.split_once('\n') else {
+            continue;
+        };
+        match run(mode, source) {
+            Ok(value) => out.push_str(&value),
+            Err(e) => out.push_str(&format_errors(mode, source, &[e])),
+        }
+        out.push('\n');
+    }
+    out
+}

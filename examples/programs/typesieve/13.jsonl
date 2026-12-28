@@ -1,0 +1,1 @@
+["bindings","let x = true in let y = x in y","1:5 x : Bool\n1:21 y : Bool\nBool"]

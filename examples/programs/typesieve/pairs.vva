@@ -1,0 +1,56 @@
+//! The unification query reuses constructor expressions as type notation.
+use crate::render::Printer;
+use crate::syntax::{error, Error, Kind, Node};
+use crate::types::{con, Arena, Ty, Visitor};
+
+struct Pair {
+    arena: Arena,
+    names: Vec<String>,
+    vars: Vec<Ty>,
+}
+
+impl Pair {
+    fn read(&mut self, nodes: &[Node], id: usize) -> Result<Ty, Error> {
+        let n = &nodes[id];
+        if n.kind == Kind::Var {
+            for i in 0..self.names.len() {
+                if self.names[i] == n.text {
+                    return Ok(self.vars[i].clone());
+                }
+            }
+            let t = self.arena.fresh(0, &n.text);
+            self.names.push(n.text.clone());
+            self.vars.push(t.clone());
+            return Ok(t);
+        }
+        if n.kind != Kind::Construct {
+            return Err(error(n.at, "expected type"));
+        }
+        let mut fields = Vec::new();
+        for k in &n.kids {
+            fields.push(self.read(nodes, *k)?);
+        }
+        Ok(con(&n.text, fields))
+    }
+}
+
+pub fn solve(nodes: &[Node]) -> Result<String, Error> {
+    let n = &nodes[nodes.len() - 1];
+    if n.kind != Kind::Pair || n.kids.len() != 2 {
+        return Err(error(n.at, "expected pair"));
+    }
+    let mut p = Pair {
+        arena: Arena::new(),
+        names: Vec::new(),
+        vars: Vec::new(),
+    };
+    let left = p.read(nodes, n.kids[0])?;
+    let right = p.read(nodes, n.kids[1])?;
+    p.arena.unify(&left, &right, n.at)?;
+    let mut display = Printer::new(&mut p.arena, true);
+    let mut out = vec![display.visit(&left)];
+    for i in 0..p.vars.len() {
+        out.push(format!("{}={}", p.names[i], display.visit(&p.vars[i])));
+    }
+    Ok(out.join(" "))
+}

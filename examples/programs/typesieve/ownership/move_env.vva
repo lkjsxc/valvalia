@@ -1,0 +1,9 @@
+use std::rc::Rc;
+
+struct Env { slot: usize }
+
+pub fn main() {
+    let env = Rc::new(Env { slot: 31 });
+    let capture = env.clone();
+    assert_eq!(env.slot, capture.slot);
+}

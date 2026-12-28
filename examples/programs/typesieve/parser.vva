@@ -1,0 +1,354 @@
+use crate::syntax::{error, name, number, Error, Kind, Lexer, Node, Token};
+
+struct Parser<'a> {
+    source: &'a str,
+    lexer: Lexer,
+    ahead: Token<'a>,
+    nodes: Vec<Node>,
+}
+
+fn reserved(s: &str) -> bool {
+    matches!(
+        s,
+        "let"
+            | "rec"
+            | "and"
+            | "in"
+            | "fun"
+            | "if"
+            | "then"
+            | "else"
+            | "type"
+            | "match"
+            | "with"
+            | "end"
+            | "true"
+            | "false"
+    )
+}
+
+fn identifier(s: &str) -> bool {
+    name(s) && !reserved(s)
+}
+
+fn starts(s: &str) -> bool {
+    identifier(s) || number(s) || matches!(s, "(" | "[" | "true" | "false")
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Token<'a> {
+        self.ahead
+    }
+
+    fn take(&mut self) -> Token<'a> {
+        let t = self.peek();
+        if t.word != "" {
+            self.ahead = self.lexer.next(self.source);
+        }
+        t
+    }
+
+    fn eat(&mut self, word: &str) -> bool {
+        if self.peek().word != word {
+            return false;
+        }
+        self.ahead = self.lexer.next(self.source);
+        true
+    }
+
+    fn need(&mut self, word: &str) -> Result<(), Error> {
+        if self.eat(word) {
+            return Ok(());
+        }
+        Err(error(self.peek().at, &format!("expected {word}")))
+    }
+
+    fn ident(&mut self) -> Result<Token<'a>, Error> {
+        let t = self.take();
+        if !identifier(t.word) {
+            return Err(error(t.at, "expected identifier"));
+        }
+        Ok(t)
+    }
+
+    fn add(&mut self, kind: Kind, t: Token<'a>, text: &str, kids: Vec<usize>) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            kind,
+            at: t.at,
+            text: text.to_string(),
+            kids,
+        });
+        id
+    }
+
+    fn leaf(&mut self, kind: Kind, t: Token<'a>) -> usize {
+        self.add(kind, t, t.word, Vec::new())
+    }
+
+    fn params(&mut self) -> Vec<usize> {
+        let mut args = Vec::new();
+        while identifier(self.peek().word) {
+            let t = self.take();
+            args.push(self.leaf(Kind::Param, t));
+        }
+        args
+    }
+
+    fn function(&mut self, t: Token<'a>, args: Vec<usize>) -> Result<usize, Error> {
+        let mut body = self.expr(0)?;
+        for arg in args.iter().rev() {
+            body = self.add(Kind::Function, t, "fun", vec![*arg, body]);
+        }
+        Ok(body)
+    }
+
+    fn binding(&mut self) -> Result<usize, Error> {
+        let id = self.ident()?;
+        let args = self.params();
+        self.need("=")?;
+        let rhs = self.function(id, args)?;
+        Ok(self.add(Kind::Bind, id, id.word, vec![rhs]))
+    }
+
+    fn bindings(&mut self, t: Token<'a>) -> Result<usize, Error> {
+        // Parse the spine iteratively. The RHS of a binding still has its
+        // own precedence context and can itself start with a let.
+        let mut pending = Vec::new();
+        let mut start = t;
+        let mut body;
+        loop {
+            if self.eat("rec") {
+                let mut group = vec![self.binding()?];
+                while self.eat("and") {
+                    group.push(self.binding()?);
+                }
+                self.need("in")?;
+                group.push(self.expr(0)?);
+                body = self.add(Kind::Rec, start, "rec", group);
+                break;
+            }
+            let b = self.binding()?;
+            pending.push((start.at, b));
+            self.need("in")?;
+            if self.peek().word != "let" {
+                body = self.expr(0)?;
+                break;
+            }
+            start = self.take();
+        }
+        while let Some((at, b)) = pending.pop() {
+            let token = Token { at, word: "let" };
+            body = self.add(Kind::Let, token, "let", vec![b, body]);
+        }
+        Ok(body)
+    }
+
+    fn sequence(&mut self, close: &str, pattern: bool) -> Result<Vec<usize>, Error> {
+        let mut items = Vec::new();
+        if self.eat(close) {
+            return Ok(items);
+        }
+        loop {
+            let item = if pattern {
+                self.pattern()?
+            } else {
+                self.expr(0)?
+            };
+            items.push(item);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.need(close)?;
+        Ok(items)
+    }
+
+    fn atom(&mut self, t: Token<'a>, pat: bool) -> Result<usize, Error> {
+        if number(t.word) {
+            if t.word.parse::<i64>().is_err() {
+                return Err(error(t.at, "integer overflow"));
+            }
+            return Ok(self.leaf(Kind::Int, t));
+        }
+        if t.word == "true" || t.word == "false" {
+            return Ok(self.leaf(Kind::Bool, t));
+        }
+        if t.word == "(" {
+            let items = self.sequence(")", pat)?;
+            if items.len() == 1 {
+                return Ok(items[0]);
+            }
+            if items.len() < 2 {
+                return Err(error(t.at, "empty tuple"));
+            }
+            return Ok(self.add(Kind::Pair, t, "tuple", items));
+        }
+        if t.word == "[" {
+            let items = self.sequence("]", pat)?;
+            return Ok(self.add(Kind::List, t, "list", items));
+        }
+        if identifier(t.word) {
+            if t.word.as_bytes()[0].is_ascii_uppercase() {
+                let args = if self.eat("(") {
+                    self.sequence(")", pat)?
+                } else {
+                    Vec::new()
+                };
+                return Ok(self.add(Kind::Construct, t, t.word, args));
+            }
+            if pat {
+                return Ok(self.leaf(Kind::Param, t));
+            }
+            return Ok(self.leaf(Kind::Var, t));
+        }
+        Err(error(
+            t.at,
+            if pat {
+                "expected pattern"
+            } else {
+                "expected expression"
+            },
+        ))
+    }
+
+    fn pattern(&mut self) -> Result<usize, Error> {
+        let t = self.take();
+        let left = self.atom(t, true)?;
+        if self.peek().word == "::" {
+            let op = self.take();
+            let right = self.pattern()?;
+            return Ok(self.add(Kind::Op, op, "::", vec![left, right]));
+        }
+        Ok(left)
+    }
+
+    fn cases(&mut self, t: Token<'a>) -> Result<usize, Error> {
+        let mut kids = vec![self.expr(0)?];
+        self.need("with")?;
+        self.eat("|");
+        loop {
+            let start = self.peek();
+            let pattern = self.pattern()?;
+            self.need("->")?;
+            let body = self.expr(0)?;
+            kids.push(self.add(Kind::Arm, start, "arm", vec![pattern, body]));
+            if !self.eat("|") {
+                break;
+            }
+        }
+        self.need("end")?;
+        Ok(self.add(Kind::Match, t, "match", kids))
+    }
+
+    fn annotation(&mut self) -> Result<usize, Error> {
+        let id = self.ident()?;
+        let args = self.fields()?;
+        Ok(self.add(Kind::Type, id, id.word, args))
+    }
+
+    fn fields(&mut self) -> Result<Vec<usize>, Error> {
+        let mut fields = Vec::new();
+        if self.eat("(") {
+            loop {
+                fields.push(self.annotation()?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.need(")")?;
+        }
+        Ok(fields)
+    }
+
+    fn declaration(&mut self) -> Result<usize, Error> {
+        let id = self.ident()?;
+        let mut kids = self.params();
+        self.need("=")?;
+        loop {
+            let tag = self.ident()?;
+            let fields = self.fields()?;
+            kids.push(self.add(Kind::Variant, tag, tag.word, fields));
+            if !self.eat("|") {
+                break;
+            }
+        }
+        self.need(";")?;
+        kids.push(self.expr(0)?);
+        Ok(self.add(Kind::Data, id, id.word, kids))
+    }
+
+    fn prefix(&mut self) -> Result<usize, Error> {
+        let t = self.take();
+        match t.word {
+            "let" => self.bindings(t),
+            "fun" => {
+                let args = self.params();
+                if args.is_empty() {
+                    return Err(error(self.peek().at, "expected parameter"));
+                }
+                self.need("->")?;
+                self.function(t, args)
+            }
+            "if" => {
+                let cond = self.expr(0)?;
+                self.need("then")?;
+                let yes = self.expr(0)?;
+                self.need("else")?;
+                let no = self.expr(0)?;
+                Ok(self.add(Kind::If, t, "if", vec![cond, yes, no]))
+            }
+            "match" => self.cases(t),
+            "type" => self.declaration(),
+            _ => self.atom(t, false),
+        }
+    }
+
+    fn expr(&mut self, floor: usize) -> Result<usize, Error> {
+        let mut left = self.prefix()?;
+        loop {
+            let op = self.peek();
+            let power = match op.word {
+                "==" | "<" => 1,
+                "::" => 2,
+                "+" | "-" => 3,
+                "*" => 4,
+                s if starts(s) => 5,
+                _ => break,
+            };
+            if power < floor {
+                break;
+            }
+            if power == 5 {
+                let right = self.expr(6)?;
+                left = self.add(Kind::Call, op, "call", vec![left, right]);
+            } else {
+                self.take();
+                let next = if power == 2 { power } else { power + 1 };
+                let right = self.expr(next)?;
+                left = self.add(Kind::Op, op, op.word, vec![left, right]);
+            }
+        }
+        Ok(left)
+    }
+}
+
+pub fn parse(source: &str) -> Result<Vec<Node>, Error> {
+    let mut lexer = Lexer::new();
+    let ahead = lexer.next(source);
+    let mut p = Parser {
+        source,
+        lexer,
+        ahead,
+        nodes: Vec::new(),
+    };
+    let result = p.expr(0);
+    if let Some(at) = p.lexer.invalid {
+        return Err(error(at, "invalid character"));
+    }
+    result?;
+    if p.peek().word != "" {
+        return Err(error(p.peek().at, "unexpected token"));
+    }
+    Ok(p.nodes)
+}

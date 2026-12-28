@@ -1,0 +1,10 @@
+struct Arena { levels: Vec<usize> }
+struct Tree<'a> { level: &'a usize }
+
+pub fn main() {
+    let mut arena = Arena { levels: vec![4usize] };
+    let tree = Tree { level: &arena.levels[0] };
+    let saved = *tree.level;
+    arena = Arena { levels: vec![7usize] };
+    assert_eq!(saved + arena.levels[0], 11);
+}

@@ -1,0 +1,55 @@
+//! Compact output is useful for queries. A source report keeps the exact
+//! offending line and the width of the token (one caret at EOF).
+use crate::syntax::Error;
+
+trait Reporter {
+    fn render(&self, e: &Error) -> String;
+}
+
+struct Compact {}
+
+impl Reporter for Compact {
+    fn render(&self, e: &Error) -> String {
+        format!("{}:{} {}", e.at.line, e.at.col, e.message)
+    }
+}
+
+struct Listing<'a> {
+    lines: Vec<&'a str>,
+}
+
+impl<'a> Reporter for Listing<'a> {
+    fn render(&self, e: &Error) -> String {
+        let line = self.lines[e.at.line - 1];
+        let start = e.at.col - 1;
+        let mut marker = String::new();
+        for c in line[..start].chars() {
+            if c == '\t' {
+                marker.push('\t');
+            } else {
+                marker.push(' ');
+            }
+        }
+        for _ in 0..e.at.size.max(1) {
+            marker.push('^');
+        }
+        let title = Compact {}.render(e);
+        format!("{}\n{}\n{}", title, line, marker)
+    }
+}
+
+fn report(style: &dyn Reporter, errors: &[Error]) -> String {
+    let mut lines = Vec::new();
+    for e in errors {
+        lines.push(style.render(e));
+    }
+    lines.join("\n")
+}
+
+pub fn format_errors(mode: &str, text: &str, errors: &[Error]) -> String {
+    if mode == "diagnose" || mode == "run" {
+        let lines: Vec<&str> = text.split('\n').collect();
+        return report(&Listing { lines }, errors);
+    }
+    report(&Compact {}, errors)
+}

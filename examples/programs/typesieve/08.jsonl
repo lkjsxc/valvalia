@@ -1,0 +1,8 @@
+["infer","match true with true -> 1 end","1:1 missing false"]
+["infer","match 0 with 0 -> true | 2 -> false end","1:1 missing 1"]
+["infer","match 1 with 01 -> 2 | 1 -> 3 | _ -> 4 end","1:24 unreachable arm"]
+["infer","match [1] with [] -> 0 end","1:1 missing (_ :: _)"]
+["infer","match [1] with [] -> 0 | [_] -> 1 end","1:1 missing (0 :: (_ :: _))"]
+["infer","type O a = N | S(a); match S(true) with N -> 1 | S(true) -> 2 end","1:22 missing S(false)"]
+["infer","type O a = N | S(a); match S(true) with N -> 1 | S(_) -> 2 | S(false) -> 3 end","1:62 unreachable arm"]
+["infer","match true with\n true -> 1\n | true -> 2 end","1:1 missing false\n3:4 unreachable arm"]

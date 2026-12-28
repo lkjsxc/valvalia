@@ -1,0 +1,171 @@
+//! Byte spans are one-based in the display, zero-based in the input.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub size: usize,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Error {
+    pub at: Span,
+    pub message: String,
+}
+
+pub fn error(at: Span, message: &str) -> Error {
+    Error {
+        at,
+        message: message.to_string(),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Token<'a> {
+    pub at: Span,
+    pub word: &'a str,
+}
+
+pub fn name(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    let b = s.as_bytes()[0];
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+pub fn number(s: &str) -> bool {
+    !s.is_empty() && s.as_bytes()[0].is_ascii_digit()
+}
+
+// Keep the scan position between tokens. Only lookahead and the
+// delimiters of unfinished productions need a live source view.
+pub struct Lexer {
+    pos: usize,
+    base: usize,
+    line: usize,
+    pub invalid: Option<Span>,
+}
+
+impl Lexer {
+    pub fn new() -> Lexer {
+        Lexer {
+            pos: 0,
+            base: 0,
+            line: 1,
+            invalid: None,
+        }
+    }
+
+    pub fn next<'a>(&mut self, source: &'a str) -> Token<'a> {
+        let bytes = source.as_bytes();
+        let mut pos = self.pos;
+        let mut line = self.line;
+        let mut base = self.base;
+        while pos < bytes.len() {
+            let start = pos;
+            let ch = bytes[pos];
+            pos += 1;
+            if ch == b'\n' {
+                line += 1;
+                base = pos;
+                continue;
+            }
+            if ch.is_ascii_whitespace() {
+                continue;
+            }
+            if ch == b'#' {
+                while pos < bytes.len() && bytes[pos] != b'\n' {
+                    pos += 1;
+                }
+                continue;
+            }
+            let mut at = Span {
+                start,
+                line,
+                col: start - base + 1,
+                size: 1,
+            };
+            if ch.is_ascii_alphabetic() || ch == b'_' {
+                while pos < bytes.len()
+                    && (bytes[pos].is_ascii_alphanumeric() || bytes[pos] == b'_')
+                {
+                    pos += 1;
+                }
+            } else if ch.is_ascii_digit() {
+                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                    pos += 1;
+                }
+            } else if pos < bytes.len()
+                && ((ch == b'-' && bytes[pos] == b'>')
+                    || (ch == b'=' && bytes[pos] == b'=')
+                    || (ch == b':' && bytes[pos] == b':'))
+            {
+                pos += 1;
+            } else if !b"()[],;|=+-*<".contains(&ch) {
+                self.invalid = Some(at);
+                return Token { at, word: "" };
+            }
+            at.size = pos - start;
+            self.pos = pos;
+            self.base = base;
+            self.line = line;
+            return Token {
+                at,
+                word: &source[start..pos],
+            };
+        }
+        let at = Span {
+            start: pos,
+            size: 0,
+            line,
+            col: pos - base + 1,
+        };
+        Token { at, word: "" }
+    }
+}
+
+// Node indices stay stable through vector growth. Children always precede
+// their parent. Later passes can attach tables without rewriting the tree.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Int,
+    Bool,
+    Var,
+    Param,
+    Function,
+    Call,
+    Pair,
+    List,
+    If,
+    Op,
+    Let,
+    Rec,
+    Bind,
+    Match,
+    Arm,
+    Data,
+    Variant,
+    Construct,
+    Type,
+}
+
+pub struct Node {
+    pub kind: Kind,
+    pub at: Span,
+    pub text: String,
+    pub kids: Vec<usize>,
+}
+
+pub fn tree(nodes: &[Node], id: usize) -> String {
+    let node = &nodes[id];
+    if node.kids.is_empty() {
+        return node.text.clone();
+    }
+    let mut out = format!("({}", node.text);
+    for child in &node.kids {
+        out.push(' ');
+        out.push_str(&tree(nodes, *child));
+    }
+    out.push(')');
+    out
+}

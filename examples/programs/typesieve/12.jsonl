@@ -1,0 +1,1 @@
+["run","let captured = 4 in let add x = captured + x in add 7","1:5 captured : Int\n1:25 add : (Int -> Int)\n1:29 x : Int\nInt\n= 11"]

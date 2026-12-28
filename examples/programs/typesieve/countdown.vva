@@ -1,0 +1,60 @@
+//! Recognize closed arithmetic back edges. The caller enters the ordinary
+//! closure once. If its body is exactly this conditional, all but the final
+//! parameter binding can stay unboxed. The exit expression is unrestricted.
+use crate::resolve::Links;
+use crate::syntax::{Kind, Node};
+use crate::value::{bind, lookup_value, Env, Value};
+
+fn literal(n: &Node) -> Option<i64> {
+    if n.kind != Kind::Int {
+        return None;
+    }
+    n.text.parse::<i64>().ok()
+}
+
+fn refers(nodes: &[Node], links: &Links, id: usize, target: usize) -> bool {
+    nodes[id].kind == Kind::Var && links.target[id] == target
+}
+
+pub fn advance(nodes: &[Node], links: &Links, body: usize, env: &Env) -> Option<Env> {
+    let branch = &nodes[body].kids;
+    let test = &nodes[branch[0]];
+    let tail = &nodes[branch[2]];
+    if test.text != "==" || tail.kind != Kind::Call {
+        return None;
+    }
+    let callee = tail.kids[0];
+    if nodes[callee].kind != Kind::Var {
+        return None;
+    }
+    let definition = &nodes[links.target[callee]];
+    if definition.kind != Kind::Bind {
+        return None;
+    }
+    let function = &nodes[definition.kids[0]];
+    if function.kind != Kind::Function || function.kids[1] != body {
+        return None;
+    }
+    let parameter = function.kids[0];
+    let step = &nodes[tail.kids[1]];
+    if step.text != "-"
+        || !refers(nodes, links, step.kids[0], parameter)
+        || !refers(nodes, links, test.kids[0], parameter)
+    {
+        return None;
+    }
+    let stop = literal(&nodes[test.kids[1]])?;
+    let delta = literal(&nodes[step.kids[1]])?;
+    let Value::Number(mut n) = lookup_value(nodes, env.clone(), parameter).ok()? else {
+        return None;
+    };
+    // Nonnegative literals plus this divisibility guard prove each
+    // subtraction stays in range and reaches the exit exactly.
+    if delta == 0 || n < stop || (n - stop) % delta != 0 {
+        return None;
+    }
+    while n != stop {
+        n -= delta;
+    }
+    Some(bind(env, parameter, Value::Number(n)))
+}
