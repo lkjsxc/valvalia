@@ -1,0 +1,78 @@
+mod cargo;
+mod permit;
+mod pending;
+mod replies;
+use std::cell::Cell;
+
+linear struct Ticket { n: i32 }
+impl Ticket {
+    fn new(n: i32) -> Ticket { Ticket { n } }
+    fn end(self) -> i32 { let Ticket { n } = self; n }
+}
+
+fn equal(x: i32, t: Ticket) -> bool { x == t.end() }
+
+#[derive_test_once]
+fn study(t: Ticket) -> Result<bool, Ticket> {
+    (0i32..4i32).take(1usize).test_once(t, equal)
+}
+
+// Twinhold's next left move. Check the resulting capacity and balance.
+fn left(right: i32, next: cargo::Crate) -> bool {
+    let mut load = 4u8;
+    next.stow(&mut load);
+    load <= 6 && load.abs_diff(right as u8) <= 2
+}
+
+#[derive_test_once]
+fn stow(t: cargo::Crate, end: i32) -> Result<bool, cargo::Crate> {
+    (4i32..end).take(1usize).test_once(t, left)
+}
+
+// Buildmill's pending reply belongs to the revision that issued the dispatch.
+fn current(live: i32, task: pending::Pending) -> bool {
+    task.settle(live as usize) == Some(2usize)
+}
+
+#[derive_test_once]
+fn reply(t: pending::Pending, end: i32) -> Result<bool, pending::Pending> {
+    (7i32..end).take(1usize).test_once(t, current)
+}
+
+fn record(log: &Cell<u64>, digit: u64) { log.set(log.get() * 10 + digit); }
+
+struct Watch<'a> { log: &'a Cell<u64>, digit: u64 }
+impl Drop for Watch<'_> { fn drop(&mut self) { record(self.log, self.digit); } }
+
+fn observed(x: i32, t: Ticket, log: &Cell<u64>) -> bool {
+    let watch = Watch { log, digit: 6 };
+    record(log, 5);
+    let ok = equal(x, t);
+    record(log, 0);
+    ok
+}
+
+#[derive_test_once]
+fn fresh(t: Ticket, n: i32, log: &Cell<u64>) -> Result<bool, Ticket> {
+    (0i32..n).take(1usize).test_once(t, observed, log)
+}
+
+#[derive_test_once]
+fn resumed(t: Ticket, n: i32, log: &Cell<u64>) -> Result<bool, Ticket> {
+    let mut cursor = 0i32..n;
+    drop(cursor.next());
+    cursor.take(1usize).test_once(t, observed, log)
+}
+
+#[derive_test_once]
+fn none(t: Ticket, n: i32, log: &Cell<u64>) -> Result<bool, Ticket> {
+    (0i32..n).take(0usize).test_once(t, observed, log)
+}
+
+// Two available slots in take, but only one item left in this range.
+#[derive_test_once]
+fn last(t: Ticket) -> Result<bool, Ticket> {
+    let mut cursor = 0i32..2i32;
+    drop(cursor.next());
+    cursor.take(2usize).test_once(t, equal)
+}
