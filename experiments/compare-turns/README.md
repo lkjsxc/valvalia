@@ -95,3 +95,42 @@ must fit a valvalia `usize`. The enumerator holds one word and a vector of
 offsets. The tool writes full transcripts to disk. Host, compiler and runtime
 limits apply. Use an external deadline for drivers that may diverge.
 An interrupted or failed run gives no assurance.
+
+## Typed chunks and end of input
+
+Run the Short Tape experiment separately with the same compiler and Python.
+
+```sh
+python3 -B chunks.py "$V"
+```
+
+[The driver](chunks.vva) stages bytes until a chunk closes. Each input line
+encodes a word of `Byte(a)`, `Byte(b)`, `Byte(c)`, `ChunkEnd` (`|`) and
+`Eof` (`$`). A byte starts or extends a chunk. Only a nonempty chunk may end
+with `|`, and another byte must follow before EOF. EOF can also close the
+empty tape. Nothing follows EOF. A prefix may stop while waiting for more
+input. Only the line observer supplies a missing EOF, and it leaves a
+trailing separator pending.
+
+The [check](chunks.py) visits every word through five events in order of
+length and then `abc|$`. It checks invalid words separately. For each valid
+word it runs the unchanged Short Tape decoder inside a suspended adapter,
+and a decoder that commits a pending `ab` at the first separator. Only the
+latter fails on `ab|c$`. On `abc$` both return `[a,bc] 0`.
+
+The check also inserts or omits a separator in each of the five gaps in
+`abcaab`. All 32 chunkings with EOF must agree with the independent
+[segmentation search](check.py) and the decoder that carries its pending
+command across each boundary. Eight expose the early jump. Without EOF,
+or if one decoder reads once more after EOF, the explicit observer reports
+an unfinished pair. The search retains all rows even after finding a witness.
+
+The test changes only the import behind `watch`. Both declarations are named
+`observe` and have the same signature. It checks the exact numeric call
+changes, rejects each stale association independently and runs the selected
+words with the new binding. Add `--keep NEW_DIRECTORY` to inspect both IR
+files, the transcripts, `main.in` (groups separated by a line containing
+`#`), `replay.in` and the standalone `replay` executable. A successful
+check exits zero, including the intended refusals and unknowns. The input
+language and five-event search belong to this fixture alone. The results
+grant no new compiler facts.
