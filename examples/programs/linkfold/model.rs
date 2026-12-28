@@ -111,8 +111,27 @@ fn solve(data: &[u8]) -> R<String> {
         }
     } else {
         let mut b=Reader(data,1);
-        let mut files=Vec::new();
-        while b.1<data.len(){files.push(read(b.frame()?)?)}
+        let mut files:Vec<Obj>=Vec::new();
+        let mut ix=0;
+        while b.1<data.len(){
+            let part=b.frame()?;
+            if part.first()==Some(&65){
+                let mut a=Reader(part,1);
+                let mut pool=Vec::new();
+                while a.1<part.len(){pool.push((pool.len(),read(a.frame()?)?))}
+                loop{
+                    let mut want=std::collections::BTreeSet::new();
+                    for o in &files {for (n,k,_,_) in &o.sym{if *k==0 {want.insert(n);}}}
+                    for o in &files {for (n,k,_,_) in &o.sym{if *k>=2 {want.remove(n);}}}
+                    let Some(j)=pool.iter().position(|(_,o)|o.sym.iter().any(|(n,k,_,_)|*k>=2&&want.contains(n))) else {break};
+                    let (slot,obj)=pool.remove(j);
+                    if data[0]==3{writeln!(out,"pull {ix} {slot}").unwrap()}
+                    files.push(obj);
+                }
+            }else{files.push(read(part)?)}
+            ix+=1;
+        }
+        if data[0]==3{return Ok(out)}
         let mut winners=std::collections::BTreeMap::new();
         for (f,o) in files.iter().enumerate(){
             for (j,(n,k,_,_)) in o.sym.iter().enumerate(){

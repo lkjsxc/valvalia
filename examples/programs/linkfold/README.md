@@ -31,3 +31,7 @@ zero-based byte offset of the failed field. All integers are little-endian.
 Request 2 accepts framed objects and prints winning definitions, duplicate
 globals and unresolved references in declaration order. Earlier weak
 definitions win ties. Locals have object scope.
+
+An archive is byte A and framed objects. At each archive, extract the
+first member defining a currently unresolved name and repeat until stable.
+Earlier archives are closed. Request 3 prints input and member indices.

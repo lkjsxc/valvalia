@@ -61,6 +61,16 @@ def cases(stage):
         "def z 0 1 1 0\ndef c 0 3 3 0\ndef a 1 0 3 0\ndef z 1 1 1 0\n"
         "undefined d 1 2\nduplicate c 1 3\ndef b 2 1 2 0\nundefined e 2 2\n")
 
+    if stage < 3:
+        return
+    root = unit(("x", 0))
+    archive = link(65, unit(("y", 3)), unit(("unused", 3)),
+                   unit(("x", 3), ("y", 0)), unit(("x", 3)))
+    other = link(65, unit(("x", 2)))
+    yield link(3, root, archive, other), "pull 1 2\npull 1 0\n"
+    yield link(3, archive, root, other), "pull 2 0\n"
+    yield link(3, other, archive, root), ""
+
 
 def run(argv, data):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
