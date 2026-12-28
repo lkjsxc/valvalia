@@ -16,6 +16,12 @@ fn run(mode: &str, text: &str) -> Result<String, Error> {
         root = kids[kids.len() - 1];
     }
     let ty = checker.infer(&nodes, root)?;
+    let errors = crate::coverage::inspect(&mut checker, &nodes);
+    if !errors.is_empty() {
+        let mut lines = Vec::new();
+        for e in errors { lines.push(format!("{}:{} {}", e.at.line, e.at.col, e.message)); }
+        return Ok(lines.join("\n"));
+    }
     if mode == "bindings" { return Ok(checker.report(&nodes, &ty)); }
     Ok(crate::render::show(&mut checker.arena, &ty))
 }

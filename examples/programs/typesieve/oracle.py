@@ -120,3 +120,27 @@ def inference_cases():
                  ("if", "true", "x", "x"), ("fun", "w", ("pair", "w", "x"))]:
         expr = ("fun", "z", ("let", "y", ("fun", "x", body), calls))
         yield ["infer", source(expr), infer(expr)]
+
+
+def coverage_cases():
+    # Enumerate truth assignments and subtract matching values arm by arm.
+    from itertools import product
+    domain = set(product(["false", "true"], repeat=2))
+    for values in [sorted(domain), sorted(domain)[:-1],
+                   [("_", "_"), ("true", "_")],
+                   [("true", "_"), ("true", "true"), ("false", "_")],
+                   [("_", "false"), ("_", "true"), ("_", "_")]]:
+        rest = domain.copy()
+        source = "match (true,false) with"
+        errors = []
+        for p in values:
+            source += " | "
+            matched = {x for x in rest if all(a == "_" or a == b for a, b in zip(p, x))}
+            if not matched:
+                errors.append(f"1:{len(source)+1} unreachable arm")
+            rest -= matched
+            source += f"({p[0]},{p[1]}) -> 0"
+        if rest:
+            (x, y), = rest
+            errors.insert(0, f"1:1 missing ({x}, {y})")
+        yield ["infer", source + " end", "\n".join(errors) or "Int"]

@@ -1,0 +1,198 @@
+//! Pattern matrix specialization. A row denotes the product of its columns.
+//! Index zero is a wildcard. List literals desugar to cons and nil.
+use crate::syntax::{Kind, Node, Error, error};
+use crate::types::{Arena, Ty};
+use crate::data::{Catalog, fields};
+use crate::infer::Checker;
+
+struct Pattern {
+    tag: String,
+    args: Vec<usize>,
+}
+
+struct Head {
+    tag: String,
+    fields: Vec<Ty>,
+}
+
+struct Matrix<'a> {
+    patterns: Vec<Pattern>,
+    nodes: &'a [Node],
+    catalog: &'a Catalog,
+    arena: &'a mut Arena,
+}
+
+fn head(tag: &str, fields: Vec<Ty>) -> Head {
+    Head { tag: tag.to_string(), fields }
+}
+
+fn example(tag: &str, args: &[String]) -> String {
+    if tag == "::" { return format!("({} :: {})", args[0], args[1]); }
+    if tag == "tuple" { return format!("({})", args.join(", ")); }
+    if args.is_empty() { return tag.to_string(); }
+    format!("{}({})", tag, args.join(", "))
+}
+
+impl<'a> Matrix<'a> {
+    fn add(&mut self, tag: &str, args: Vec<usize>) -> usize {
+        let id = self.patterns.len();
+        self.patterns.push(Pattern { tag: tag.to_string(), args });
+        id
+    }
+
+    fn lower(&mut self, id: usize) -> usize {
+        let n = &self.nodes[id];
+        if n.kind == Kind::Param { return 0; }
+        let mut args = Vec::new();
+        for child in &n.kids { args.push(self.lower(*child)); }
+        if n.kind == Kind::List {
+            let mut tail = self.add("[]", Vec::new());
+            for elem in args.iter().rev() { tail = self.add("::", vec![*elem, tail]); }
+            return tail;
+        }
+        if n.kind == Kind::Int {
+            return self.add(&n.text.parse::<i64>().unwrap().to_string(), args);
+        }
+        self.add(&n.text, args)
+    }
+
+    fn signature(&mut self, ty: &Ty) -> Vec<Head> {
+        let mut result = Vec::new();
+        let Ty::Con(name, args) = self.arena.head(ty) else { return result; };
+        match name.as_str() {
+            "Bool" => {
+                result.push(head("false", Vec::new()));
+                result.push(head("true", Vec::new()));
+            }
+            "List" => {
+                result.push(head("[]", Vec::new()));
+                result.push(head("::", vec![args[0].clone(), ty.clone()]));
+            }
+            "Tuple" => result.push(head("tuple", (*args).clone())),
+            _ => {
+                if let Some(index) = self.catalog.find(self.nodes, &name) {
+                    let def = &self.catalog.definitions[index];
+                    let k = &self.nodes[def.id].kids;
+                    for i in def.arity..k.len() - 1 {
+                        let types = fields(self.nodes, def, k[i], &args);
+                        result.push(head(&self.nodes[k[i]].text, types));
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    fn specializes(&self, row: &[usize], h: &Head) -> Option<Vec<usize>> {
+        let mut out = Vec::new();
+        if row[0] == 0 {
+            for _ in &h.fields { out.push(0); }
+        } else {
+            let p = &self.patterns[row[0]];
+            if p.tag != h.tag { return None; }
+            for arg in &p.args { out.push(*arg); }
+        }
+        for i in 1..row.len() { out.push(row[i]); }
+        Some(out)
+    }
+
+    fn branch(&mut self, rows: &[Vec<usize>], goal: &[usize], types: &[Ty],
+              h: &Head) -> Option<Vec<String>> {
+        let next = self.specializes(goal, h)?;
+        let mut matrix = Vec::new();
+        for row in rows {
+            if let Some(r) = self.specializes(row, h) { matrix.push(r); }
+        }
+        let mut cols = h.fields.clone();
+        for i in 1..types.len() { cols.push(types[i].clone()); }
+        let parts = self.useful(&matrix, &next, &cols)?;
+        let count = h.fields.len();
+        let mut result = vec![example(&h.tag, &parts[..count])];
+        for i in count..parts.len() { result.push(parts[i].clone()); }
+        Some(result)
+    }
+
+    // Return a witness in goal minus the union of rows. If any head is
+    // absent, only wildcard rows constrain its suffix. Taking that default
+    // avoids unbounded unfolding of a recursive type.
+    fn useful(&mut self, rows: &[Vec<usize>], goal: &[usize], types: &[Ty]) -> Option<Vec<String>> {
+        if goal.is_empty() {
+            if rows.is_empty() { return Some(Vec::new()); }
+            return None;
+        }
+        let choices = self.signature(&types[0]);
+        if goal[0] != 0 {
+            let tag = self.patterns[goal[0]].tag.clone();
+            for h in &choices {
+                if tag == h.tag { return self.branch(rows, goal, types, h); }
+            }
+            return self.branch(rows, goal, types, &head(&tag, Vec::new()));
+        }
+        let mut seen = Vec::new();
+        let mut defaults = Vec::new();
+        for row in rows {
+            if row[0] == 0 { defaults.push(row[1..].to_vec()); }
+            else { seen.push(self.patterns[row[0]].tag.clone()); }
+        }
+        let mut missing = None;
+        for h in &choices {
+            if !seen.contains(&h.tag) {
+                let args = vec!["_".to_string(); h.fields.len()];
+                missing = Some(example(&h.tag, &args));
+                break;
+            }
+        }
+        if choices.is_empty() {
+            let mut value = "_".to_string();
+            if let Ty::Con(name, _) = self.arena.head(&types[0]) {
+                if name == "Int" {
+                    let mut i = 0usize;
+                    while seen.contains(&i.to_string()) { i += 1; }
+                    value = i.to_string();
+                }
+            }
+            missing = Some(value);
+        }
+        if let Some(value) = missing {
+            let suffix = self.useful(&defaults, &goal[1..], &types[1..])?;
+            let mut result = vec![value];
+            for x in suffix { result.push(x); }
+            return Some(result);
+        }
+        for h in &choices {
+            if let Some(witness) = self.branch(rows, goal, types, h) {
+                return Some(witness);
+            }
+        }
+        None
+    }
+
+    fn check(&mut self, id: usize, subject: &Ty, errors: &mut Vec<Error>) {
+        let n = &self.nodes[id];
+        let types = vec![subject.clone()];
+        let mut rows = Vec::new();
+        for i in 1..n.kids.len() {
+            let arm = &self.nodes[n.kids[i]];
+            let row = vec![self.lower(arm.kids[0])];
+            if self.useful(&rows, &row, &types).is_none() {
+                errors.push(error(arm.at, "unreachable arm"));
+            } else {
+                rows.push(row);
+            }
+        }
+        if let Some(w) = self.useful(&rows, &[0], &types) {
+            errors.push(error(n.at, &format!("missing {}", w[0])));
+        }
+    }
+}
+
+pub fn inspect(c: &mut Checker, nodes: &[Node]) -> Vec<Error> {
+    let mut errors = Vec::new();
+    let mut matrix = Matrix {
+        patterns: Vec::new(), nodes, catalog: &c.catalog, arena: &mut c.arena,
+    };
+    matrix.add("_", Vec::new());
+    for (id, subject) in &c.matches { matrix.check(*id, subject, &mut errors); }
+    errors.sort_by_key(|e| e.at.start);
+    errors
+}

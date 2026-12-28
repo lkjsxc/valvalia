@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from oracle import inference_cases
+from oracle import inference_cases, coverage_cases
 
 HERE = Path(__file__).resolve().parent
 TARGET = Path("target").resolve()
@@ -61,6 +61,8 @@ def check(engine, stage, tmp):
         cases.extend(map(json.loads, rows))
     if stage >= 5:
         cases.extend(inference_cases())
+    if stage >= 8:
+        cases.extend(coverage_cases())
     data = "\n%%\n".join(mode + "\n" + text for mode, text, _ in cases)
     want = "".join(answer + "\n" for _, _, answer in cases)
     rust = witness(tmp)
