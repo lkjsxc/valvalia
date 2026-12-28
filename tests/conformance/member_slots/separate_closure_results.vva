@@ -1,0 +1,9 @@
+// expect: value true
+// witness: {}
+// The lifetime of the item constrains only the first field.
+fn first<I: Iterator>(mut i: I, _z: I::Item) -> I::Item { i.next().unwrap() }
+fn w<'a, 'b: 'a, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64, y: &'b mut i64) -> &'b mut i64 {
+    let invoke = move || (first(i, z), y);
+    invoke().1
+}
+pub fn probe() -> bool { true }

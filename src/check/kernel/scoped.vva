@@ -694,6 +694,7 @@ fn keeps_storage(program: &Program, function: &Function, facts: &TypeFacts, scop
     };
     kept.annotations.bindings = scope.annotations.bindings.clone();
     kept.limits = scope.limits.clone();
+    kept.result_limits = scope.result_limits.clone();
     for leaf in &scope.unnamed { kept.parameters.remove(leaf); }
     let mut site = None;
     let mut observation = locals::Observation::storage(&kept, &scope.unnamed, &program.types, function);
@@ -753,6 +754,7 @@ pub(crate) fn check_definitions(
     }
     let mut captures = BTreeMap::<usize, Vec<Annotation>>::new();
     let mut limits = BTreeMap::<usize, BTreeSet<(Vec<Projection>, Region)>>::new();
+    let mut member_limits = BTreeMap::<usize, BTreeSet<(Vec<Projection>, Region)>>::new();
     let mut checked: BTreeSet<usize> = BTreeSet::new();
     while let Some(index) = ready.pop_first() {
         let function = &program.functions[index];
@@ -773,9 +775,16 @@ pub(crate) fn check_definitions(
                 }
             }
         }
-        if !limits.is_empty() {
+        if !limits.is_empty() || !member_limits.is_empty() {
             for instruction in &function.body {
                 let Op::Call { function: target, dst, .. } = instruction.op else { continue; };
+                if let Some(leaves) = member_limits.get(&target) {
+                    for (path, region) in leaves {
+                        let place = Place { local: dst, projections: path.clone() };
+                        get_or_default(&mut scope.result_limits, place).insert(region.clone());
+                    }
+                    scope.covered = false;
+                }
                 let Some(leaves) = limits.get(&target) else { continue; };
                 for (path, region) in leaves {
                     let place = Place { local: dst, projections: path.clone() };
@@ -787,7 +796,11 @@ pub(crate) fn check_definitions(
             && scope.annotations.checkpoints.is_empty()
             && (scope.results.is_empty() || scope.covered && scope.environment.is_none())
             && scope.calls.is_empty();
-        let kept = if scope.stores { keeps_storage(program, function, &facts, &scope) } else { Ok(()) };
+        // The member may introduce a second region even when all named
+        // storage in the signature has the same lifetime.
+        let kept = if scope.stores || scope.environment.is_none() && !scope.result_limits.is_empty() {
+            keeps_storage(program, function, &facts, &scope)
+        } else { Ok(()) };
         let proved = match kept {
             Err(problem) => Err(problem),
             // Without a question about the result only the storage was asked.
@@ -795,6 +808,9 @@ pub(crate) fn check_definitions(
             Ok(()) => proves_signature(program, function, &facts, &scope),
         };
         match proved {
+            // Even a proved signature leaves the limits of an inferred
+            // closure result to be carried to the caller.
+            Ok(_) if scope.closure_result && !scope.result_limits.is_empty() => settled = false,
             Ok(proved) => settled |= proved || scope.result_only,
             Err(mut problem) => {
                 settled = true;
@@ -831,6 +847,9 @@ pub(crate) fn check_definitions(
                             captures.insert(index, contract);
                             if !requirements.limits.is_empty() {
                                 limits.insert(index, requirements.limits.clone());
+                            }
+                            if !requirements.member_limits.is_empty() {
+                                member_limits.insert(index, requirements.member_limits.clone());
                             }
                             let mut checked = LocalPass::Verify {
                                 requirements: &requirements,

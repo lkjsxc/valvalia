@@ -818,8 +818,18 @@ impl Observation {
     /// declared lifetime. Keep that limit even when return refinement
     /// correctly identifies static storage. Follow the same descriptor
     /// classes and alternatives that carry demands back from a return.
-    fn result_limits(&self, types: &[Type], function: &Function)
-        -> Result<BTreeSet<(Vec<Projection>, Region)>, Diagnostic> {
+    fn result_limits(
+        &self, scope: &Scope, types: &[Type], function: &Function,
+        member_limits: &mut BTreeSet<(Vec<Projection>, Region)>,
+    ) -> Result<BTreeSet<(Vec<Projection>, Region)>, Diagnostic> {
+        // A member bound follows the same classes but cannot supply a
+        // declared region here or at the call to the closure.
+        let mut members: BTreeMap<Origin, BTreeSet<Region>> = BTreeMap::new();
+        for (place, regions) in &scope.result_limits {
+            let node = Origin { root: Root::Local(place.local), projections: place.projections.clone() };
+            let known = get_or_default(&mut members, node_class(types, function, &node));
+            for region in regions { known.insert(region.clone()); }
+        }
         let mut limits: BTreeSet<(Vec<Projection>, Region)> = BTreeSet::new();
         for (path, _) in reference_paths(types, function.result) {
             let mut pending: Vec<Origin> = Vec::new();
@@ -841,6 +851,11 @@ impl Observation {
                         if !region.is_static() { limits.insert((path.clone(), region.clone())); }
                     }
                 }
+                if let Some(regions) = members.get(&node) {
+                    for region in regions {
+                        if !region.is_static() { member_limits.insert((path.clone(), region.clone())); }
+                    }
+                }
                 if let Some(sources) = self.edges.get(&node) {
                     for source in sources { pending.push(source.clone()); }
                 }
@@ -856,8 +871,9 @@ impl Observation {
     ) -> Result<Requirements, Diagnostic> {
         std::mem::take(&mut self.views).check(scope, types, function, false)?;
         self.class_nodes(types, function);
-        let limits = if scope.closure_result && !self.declared.is_empty() {
-            self.result_limits(types, function)?
+        let mut member_limits = BTreeSet::new();
+        let limits = if scope.closure_result && (!self.declared.is_empty() || !scope.result_limits.is_empty()) {
+            self.result_limits(scope, types, function, &mut member_limits)?
         } else {
             BTreeSet::new()
         };
@@ -924,6 +940,7 @@ impl Observation {
         }
         Ok(Requirements {
             limits,
+            member_limits,
             values,
             invariant: self.invariant,
         })
@@ -937,6 +954,7 @@ pub(in super::super) struct Constraint {
 }
 pub(in super::super) struct Requirements {
     pub(in super::super) limits: BTreeSet<(Vec<Projection>, Region)>,
+    pub(in super::super) member_limits: BTreeSet<(Vec<Projection>, Region)>,
     values: BTreeMap<Root, BTreeMap<Vec<Projection>, Vec<Constraint>>>,
     invariant: BTreeMap<Origin, BTreeSet<Region>>,
 }
