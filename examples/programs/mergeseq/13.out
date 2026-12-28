@@ -1,0 +1,34 @@
+op 0 0:1 +A 536870912.1.1
+op 1 1:1 +B 536870912.2.1
+op 2 0:2 +c 805306368.1.2
+op 3 1:2 +d 805306368.2.2
+released 1 3 waiting
+released 0 2 waiting
+op 4 0:3 - 536870912.2.1
+op 5 1:3 +x 671088640.2.3
+ignored 1
+agree [Axcd] 111299961 [Axcd] 111299961
+agree [Axcd] 111299961 [Axcd] 111299961
+0 [Axcd] 111299961
+1 [Axcd] 111299961
+op 0 0:1 +A 536870912.1.1
+op 1 1:1 +B 536870912.2.1
+op 2 0:2 +c 805306368.1.2
+op 3 1:2 +d 805306368.2.2
+released waiting 3
+released waiting 2
+delta 1 buffered 1 transit 0
+delta 1 buffered 1 transit 0
+delta 0 buffered 1 transit 0
+delta buffered 1 transit 1
+0 [Ac] 16804
+1 [Bd] 17062
+released 1 3 waiting
+released 0 2 waiting
+op 4 0:3 - 536870912.2.1
+op 5 1:3 +x 671088640.2.3
+ignored 1
+agree [Axcd] 111299961 [Axcd] 111299961
+agree [Axcd] 111299961 [Axcd] 111299961
+0 [Axcd] 111299961
+1 [Axcd] 111299961

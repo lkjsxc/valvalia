@@ -1,0 +1,48 @@
+reset
+ins 0 0 a
+ins 1 0 k
+ins 0 1 b
+send 1 2
+why 1 2
+send 1 0
+del 1 1
+send 2 3
+send 2 2
+why 2 3
+why 2 1
+delta 2 1
+cut 1
+pull 2 1
+delta 2 1
+queue 2
+audit 2
+heal
+queue 2
+audit 2
+delta 2 1
+why 2 3
+both 2
+both 1
+pull 0 2
+both 0
+ignored 2
+ins 2 2 !
+pull 1 2
+both 1
+ins 1 2 space
+pull 0 1
+audit 0
+audit 2
+all
+reset
+ins 2 0 w
+del 2 0
+sync 0
+sync 1
+sync 3
+sync 4
+sync 5
+sync 6
+sync 7
+compact 4
+audit 4

@@ -1,0 +1,20 @@
+reset
+ins 1 0 x
+ins 0 0 x
+send 0 0
+send 1 1
+ins 0 1 y
+del 1 1
+send 2 3
+send 2 2
+send 2 1
+send 2 0
+send 1 2
+send 0 3
+both 0
+both 1
+both 2
+ins 1 2 z
+send 0 4
+both 0
+both 1

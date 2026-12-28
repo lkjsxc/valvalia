@@ -1,0 +1,24 @@
+reset
+ins 0 0 A
+ins 0 1 B
+send 1 1
+save 1
+send 1 0
+show 1
+inspect 0
+load 1 0
+queue 1
+send 1 0
+save 0
+del 0 0
+ins 0 1 C
+inspect 1
+join 2 1
+send 2 3
+send 2 2
+both 2
+both 0
+load 0 1
+join 2 0
+inspect 0
+show 0

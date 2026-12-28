@@ -1,0 +1,40 @@
+mod arena;
+mod reader;
+mod flat;
+mod paired;
+mod snapshot;
+mod compact;
+mod inbox;
+mod edit;
+mod clock;
+mod identity;
+
+use edit::{Replica, prepare};
+use arena::Arena;
+
+fn issue(doc: &mut Arena, at: usize, c: char) -> edit::Operation {
+    let Ok(op) = prepare(doc, 0, at, Some(c)) else { panic!("bad edit"); };
+    doc.integrate(op.clone());
+    op
+}
+
+fn main() {
+    let mut author = arena::empty();
+    let mut doc = arena::empty();
+    let mut pending = inbox::new();
+    let first = issue(&mut author, 0, 'a');
+    let second = issue(&mut author, 1, 'c');
+    let third = issue(&mut author, 1, 'b');
+    pending.receive(&mut doc, 0, first);
+    pending.receive(&mut doc, 2, third);
+    let mut bookmark = reader::beginning();
+    let mut cursor = doc.cursor();
+    let entry = cursor.next().unwrap();
+    assert!(entry.value == 'a');
+    bookmark.follow(entry);
+    pending.receive(&mut doc, 1, second);
+    let mut resumed = bookmark.resume(&doc);
+    assert!(resumed.next().unwrap().value == 'b');
+    assert!(resumed.next().unwrap().value == 'c');
+    assert!(resumed.next().is_none());
+}

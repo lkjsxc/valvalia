@@ -1,0 +1,143 @@
+use crate::clock::{zero, Vector};
+use crate::edit::{Entry, Operation, Replica};
+use crate::identity::Id;
+
+#[derive(Clone)]
+struct Node {
+    entry: Entry,
+    next: Option<usize>,
+}
+
+#[derive(Clone)]
+pub struct Arena {
+    version: Vector,
+    nodes: Vec<Node>,
+    head: Option<usize>,
+}
+
+pub fn empty() -> Arena {
+    Arena {
+        version: zero(),
+        nodes: Vec::new(),
+        head: None,
+    }
+}
+
+pub struct Cursor<'a> {
+    doc: &'a Arena,
+    next: Option<usize>,
+}
+
+impl<'a> Iterator for Cursor<'a> {
+    type Item = &'a Entry;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(i) = self.next {
+            let node = &self.doc.nodes[i];
+            self.next = node.next;
+            if node.entry.live() {
+                return Some(&node.entry);
+            }
+        }
+        None
+    }
+}
+
+impl Arena {
+    pub fn ordered(&self) -> Option<Vec<&Entry>> {
+        let mut result = Vec::new();
+        let mut next = self.head;
+        while let Some(i) = next {
+            // A repeated link cannot lead back out of the cycle.
+            if result.len() >= self.nodes.len() {
+                return None;
+            }
+            let node = self.nodes.get(i)?;
+            result.push(&node.entry);
+            next = node.next;
+        }
+        if result.len() == self.nodes.len() { Some(result) } else { None }
+    }
+
+    pub fn cursor(&self) -> Cursor<'_> {
+        Cursor { doc: self, next: self.head }
+    }
+
+    pub fn counts(&self, floor: &Vector) -> crate::compact::Counts {
+        let mut report = crate::compact::counts();
+        for node in &self.nodes {
+            report.visit(floor, &node.entry);
+        }
+        report
+    }
+
+    pub fn compact(&mut self, floor: &Vector) {
+        // Traverse the old links in order. Links in the packed arena point
+        // forward by one, independently of the original insertion order.
+        let mut packed: Vec<Node> = Vec::new();
+        let mut next = self.head;
+        while let Some(i) = next {
+            let entry = &self.nodes[i].entry;
+            next = self.nodes[i].next;
+            if let Some(dot) = entry.erased {
+                if crate::compact::known(floor, dot) {
+                    continue;
+                }
+            }
+            let at = packed.len();
+            if at > 0 {
+                packed[at - 1].next = Some(at);
+            }
+            packed.push(Node { entry: entry.clone(), next: None });
+        }
+        self.head = if packed.is_empty() { None } else { Some(0) };
+        self.nodes = packed;
+    }
+
+    fn insert(&mut self, key: Id, value: char) {
+        let mut next = self.head;
+        let mut prev: Option<usize> = None;
+        while let Some(i) = next {
+            if self.nodes[i].entry.key > key {
+                break;
+            }
+            prev = next;
+            next = self.nodes[i].next;
+        }
+        let entry = Entry { key, value, erased: None };
+        let index = self.nodes.len();
+        self.nodes.push(Node { entry, next });
+        match prev {
+            Some(i) => self.nodes[i].next = Some(index),
+            None => self.head = Some(index),
+        }
+    }
+}
+
+impl Replica<Entry> for Arena {
+    type Clock = Vector;
+    type Op = Operation;
+
+    fn clock(&self) -> Vector {
+        self.version
+    }
+
+    fn visible(&self) -> Vec<&Entry> {
+        self.cursor().collect()
+    }
+
+    fn integrate(&mut self, op: Operation) {
+        self.version.seen[op.stamp.site] = op.stamp.tick;
+        match op.value {
+            Some(c) => self.insert(op.key, c),
+            None => {
+                for i in 0..self.nodes.len() {
+                    if self.nodes[i].entry.key == op.key {
+                        self.nodes[i].entry.erase(op.stamp);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}

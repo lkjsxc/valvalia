@@ -1,0 +1,107 @@
+use crate::edit::{Entry, Replica, Operation};
+use crate::clock::Vector;
+
+#[derive(Clone)]
+struct Envelope {
+    number: usize,
+    op: Operation,
+}
+
+#[derive(Clone)]
+pub struct Inbox {
+    waiting: Vec<Envelope>,
+    released: Vec<usize>,
+    pub ignored: usize,
+}
+
+pub fn new() -> Inbox {
+    Inbox { ignored: 0, waiting: Vec::new(), released: Vec::new() }
+}
+
+impl Inbox {
+    pub fn idle(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    pub fn consistent(&self, local: &Vector, log: &[Operation]) -> bool {
+        for i in 0..self.waiting.len() {
+            let m = &self.waiting[i];
+            if m.number >= log.len() || m.op.stamp != log[m.number].stamp {
+                return false;
+            }
+            if local.dominates(&m.op.needs) || local.seen[m.op.stamp.site] >= m.op.stamp.tick {
+                return false;
+            }
+            for j in 0..i {
+                if self.waiting[j].number == m.number {
+                    return false;
+                }
+            }
+        }
+        for n in &self.released {
+            if *n >= log.len() {
+                return false;
+            }
+            let stamp = log[*n].stamp;
+            if local.seen[stamp.site] < stamp.tick {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn contains(&self, stamp: crate::identity::Dot) -> bool {
+        self.waiting.iter().any(|m| m.op.stamp == stamp)
+    }
+
+    fn ready(&self, local: &Vector) -> Option<usize> {
+        for i in 0..self.waiting.len() {
+            if local.dominates(&self.waiting[i].op.needs) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    // Choose the earliest arrived ready operation each time. An operation
+    // can unblock a predecessor in this queue, even from a different site.
+    pub fn receive<R: Replica<Entry, Clock = Vector, Op = Operation>>(
+        &mut self, doc: &mut R, number: usize, op: Operation,
+    ) {
+        let local = doc.clock();
+        if local.seen[op.stamp.site] >= op.stamp.tick {
+            self.ignored += 1;
+            return;
+        }
+        // No previous message can be unblocked if the queue is empty.
+        // Move the ready operation straight to its destination.
+        if self.waiting.is_empty() && local.dominates(&op.needs) {
+            doc.integrate(op);
+            self.released.push(number);
+            return;
+        }
+        if self.contains(op.stamp) {
+            self.ignored += 1;
+            return;
+        }
+        self.waiting.push(Envelope { number, op });
+        while let Some(i) = self.ready(&doc.clock()) {
+            let message = self.waiting.remove(i);
+            doc.integrate(message.op);
+            self.released.push(message.number);
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let mut line = "released".to_string();
+        for id in &self.released {
+            line.push_str(&format!(" {}", id));
+        }
+        line.push_str(" waiting");
+        for item in &self.waiting {
+            line.push_str(&format!(" {}", item.number));
+        }
+        line.push('\n');
+        line
+    }
+}

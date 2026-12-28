@@ -1,0 +1,11 @@
+fn integrate(doc: &mut Vec<char>) {
+    doc.push('b');
+}
+
+fn main() {
+    let mut doc = vec!['a', 'c'];
+    let mut cursor = doc.iter();
+    assert!(*cursor.next().unwrap() == 'a');
+    assert!(*cursor.next().unwrap() == 'c');
+    integrate(&mut doc);
+}

@@ -1,0 +1,29 @@
+op 0 0:1 +P 536870912.1.1
+op 1 0:2 +Q 805306368.1.2
+op 2 0:3 +R 939524096.1.3
+op 3 0:4 - 805306368.1.2
+slots 3 dead 1 blocked 1 digits 9
+error unstable 1
+slots 3 dead 1 blocked 1 digits 9
+saved 0 0 4
+error unstable 1
+op 4 0:5 - 536870912.1.1
+error unstable 1
+removed 1 retained 1
+slots 2 dead 1 blocked 1 digits 6
+0 [R] 82
+snapshot 0 from 0 at 4 [PR] 20642 released waiting
+removed 1 retained 0
+slots 1 dead 0 blocked 0 digits 3
+agree [R] 82 [R] 82
+slots 3 dead 2 blocked 0 digits 9
+removed 2 retained 0
+agree [R] 82 [R] 82
+op 0 0:1 +S 536870912.1.1
+op 1 1:1 - 536870912.1.1
+op 2 0:2 - 536870912.1.1
+removed 1 retained 0
+removed 1 retained 0
+slots 0 dead 0 blocked 0 digits 0
+op 3 0:3 +T 536870912.1.3
+agree [T] 84 [T] 84

@@ -1,0 +1,50 @@
+use crate::arena::empty;
+use crate::edit::{Operation, Replica, render};
+
+// Lexicographic successor. A descending suffix is already its last
+// permutation, so advance the preceding digit and reverse that suffix.
+pub fn advance(indices: &mut Vec<usize>) -> bool {
+    let n = indices.len();
+    if n < 2 {
+        return false;
+    }
+    let mut i = n - 1;
+    while i > 0 && indices[i - 1] >= indices[i] {
+        i -= 1;
+    }
+    if i == 0 {
+        return false;
+    }
+    let mut j = n - 1;
+    while indices[j] <= indices[i - 1] {
+        j -= 1;
+    }
+    indices.swap(i - 1, j);
+    j = n - 1;
+    while i < j {
+        indices.swap(i, j);
+        i += 1;
+        j -= 1;
+    }
+    true
+}
+
+pub fn independent(log: &[Operation]) -> String {
+    let mut indices = Vec::new();
+    for i in 0..log.len() {
+        indices.push(i);
+    }
+    let mut answer = String::new();
+    loop {
+        let mut doc = empty();
+        for i in 0..indices.len() {
+            doc.integrate(log[indices[i]].clone());
+        }
+        answer.push_str(&render(&doc));
+        answer.push('\n');
+        if !advance(&mut indices) {
+            break;
+        }
+    }
+    answer
+}

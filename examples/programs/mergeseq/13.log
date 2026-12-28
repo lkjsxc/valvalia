@@ -1,0 +1,50 @@
+reset
+ins 0 0 A
+ins 1 0 B
+ins 0 1 c
+ins 1 1 d
+send 0 1
+send 0 3
+send 1 0
+send 1 2
+queue 0
+queue 1
+del 0 1
+ins 1 2 x
+send 0 5
+send 1 4
+send 0 5
+ignored 0
+both 0
+both 1
+show 0
+show 1
+reset
+ins 0 0 A
+ins 1 0 B
+ins 0 1 c
+ins 1 1 d
+send 1 2
+send 0 3
+send 1 2
+queue 0
+queue 1
+cut 0
+delta 0 1
+pull 0 1
+pull 1 0
+delta 1 0
+show 0
+show 1
+heal
+queue 0
+queue 1
+del 0 1
+ins 1 2 x
+send 1 4
+send 0 5
+ignored 1
+both 0
+both 1
+show 0
+show 1

@@ -1,0 +1,151 @@
+// Four authors work in rounds. Each round begins at a shared frontier.
+// First they concurrently type one character each into an empty document,
+// then each deletes one of the four visible characters. The barrier after
+// deletion permits reclaiming all four tombstones. Clocks never reset.
+use crate::arena::{Arena, empty};
+use crate::edit::{Operation, Replica, prepare, render};
+use crate::inbox::{Inbox, new};
+
+const SITES: usize = 4;
+
+struct Random {
+    state: usize,
+}
+
+impl Random {
+    fn next(&mut self) -> usize {
+        self.state = (self.state * 48271) % 2147483647;
+        self.state
+    }
+
+    fn shuffle(&mut self, order: &mut Vec<usize>) {
+        let mut n = order.len();
+        while n > 1 {
+            let j = self.next() % n;
+            order.swap(n - 1, j);
+            n -= 1;
+        }
+    }
+}
+
+struct Workload {
+    docs: Vec<Arena>,
+    inboxes: Vec<Inbox>,
+    random: Random,
+    digest: usize,
+    sent: usize,
+}
+
+fn init(seed: usize) -> Workload {
+    let mut docs = Vec::new();
+    let mut inboxes = Vec::new();
+    for _ in 0..SITES {
+        docs.push(empty());
+        inboxes.push(new());
+    }
+    Workload {
+        docs,
+        inboxes,
+        random: Random { state: seed },
+        digest: 0,
+        sent: 0,
+    }
+}
+
+impl Workload {
+    fn edit(&mut self, inserting: bool) -> Vec<Operation> {
+        let mut batch = Vec::new();
+        for site in 0..SITES {
+            let at = if inserting { 0 } else { site };
+            let value = if inserting {
+                let digit = self.random.next() % 26;
+                Some((b'a' + digit as u8) as char)
+            } else {
+                None
+            };
+            let result = prepare(&self.docs[site], site, at, value);
+            let Ok(op) = result else { panic!("invalid edit in bounded workload"); };
+            self.docs[site].integrate(op.clone());
+            batch.push(op);
+        }
+        batch
+    }
+
+    fn deliver(&mut self, batch: &[Operation]) {
+        for site in 0..SITES {
+            let mut order = vec![0usize, 1, 2, 3];
+            self.random.shuffle(&mut order);
+            for source in order {
+                if site != source {
+                    let op = batch[source].clone();
+                    self.inboxes[site].receive(&mut self.docs[site], self.sent, op);
+                    self.sent += 1;
+                }
+            }
+        }
+    }
+
+    fn sample(&mut self) {
+        let first = render(&self.docs[0]);
+        for i in 1..SITES {
+            let mut reference = self.docs[0].cursor();
+            for e in self.docs[i].cursor() {
+                let expected = reference.next().unwrap();
+                assert!(e.value == expected.value && e.key == expected.key);
+            }
+            assert!(reference.next().is_none());
+        }
+        for byte in first.as_bytes() {
+            self.digest = (self.digest * 131 + *byte as usize) % 1000000007;
+        }
+    }
+
+    fn reclaim(&mut self) {
+        let frontier = self.docs[0].clock();
+        for i in 0..SITES {
+            assert!(self.docs[i].clock().dominates(&frontier));
+        }
+        for i in 0..SITES {
+            self.docs[i].compact(&frontier);
+            assert!(self.docs[i].visible().is_empty());
+        }
+    }
+}
+
+pub fn run(clock: &mut Clock, rounds: usize, seed: usize) -> String {
+    let mut work = init(seed);
+    let mut author = 0usize;
+    let mut deliver = 0usize;
+    let mut verify = 0usize;
+    let mut compact = 0usize;
+    let start = clock.nanoseconds().unwrap();
+    for _ in 0..rounds {
+        let t0 = clock.nanoseconds().unwrap();
+        let insertions = work.edit(true);
+        let t1 = clock.nanoseconds().unwrap();
+        work.deliver(&insertions);
+        let t2 = clock.nanoseconds().unwrap();
+        work.sample();
+        let t3 = clock.nanoseconds().unwrap();
+        let deletions = work.edit(false);
+        let t4 = clock.nanoseconds().unwrap();
+        work.deliver(&deletions);
+        let t5 = clock.nanoseconds().unwrap();
+        work.reclaim();
+        let t6 = clock.nanoseconds().unwrap();
+        author += (t1 - t0) + (t4 - t3);
+        deliver += (t2 - t1) + (t5 - t4);
+        verify += t3 - t2;
+        compact += t6 - t5;
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    let mut row = format!("edits {} sends {} digest {} seed {}\n",
+                          rounds * 8, work.sent, work.digest, work.random.state);
+    for site in 0..SITES {
+        let doc = &work.docs[site];
+        row.push_str(&format!("{} tick {} {}\n", site, doc.clock().seen[site], render(doc)));
+    }
+    row.push_str(&format!("ns total {} edit {} deliver {} verify {} compact {}\n",
+                          elapsed, author, deliver, verify, compact));
+    row
+}

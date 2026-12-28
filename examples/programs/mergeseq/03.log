@@ -1,0 +1,12 @@
+reset
+ins 0 0 b
+ins 0 0 a
+ins 0 2 d
+ins 0 2 文
+show 0
+del 0 1
+del 0 3
+show 0
+ins 0 1 x
+show 0
+show 1

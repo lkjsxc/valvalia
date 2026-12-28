@@ -1,0 +1,20 @@
+reset
+ins 0 0 r
+ins 0 1 s
+del 0 0
+send 1 2
+send 1 2
+send 1 1
+send 1 1
+ignored 1
+queue 1
+send 1 0
+send 1 0
+send 1 1
+send 1 2
+ignored 1
+queue 1
+send 0 0
+ignored 0
+show 0
+show 1

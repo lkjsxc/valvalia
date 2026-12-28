@@ -1,0 +1,21 @@
+// The schedule controls delivery, never creation. Blocked sends remain
+// in flight until heal, independently of the recipient's causal queue.
+pub struct Link {
+    accepts: Box<dyn Fn(usize, usize) -> bool>,
+}
+
+impl Link {
+    pub fn allows(&self, source: usize, target: usize) -> bool {
+        (self.accepts)(source, target)
+    }
+}
+
+pub fn open() -> Link {
+    Link { accepts: Box::new(|_, _| true) }
+}
+
+pub fn cut(site: usize) -> Link {
+    Link {
+        accepts: Box::new(move |from, to| (from == site) == (to == site)),
+    }
+}

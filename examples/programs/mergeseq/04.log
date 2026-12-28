@@ -1,0 +1,17 @@
+reset
+ins 0 0 a
+ins 1 0 b
+send 2 0
+send 2 1
+send 3 1
+send 3 0
+show 2
+show 3
+reset
+ins 0 0 A
+ins 1 0 B
+ins 2 0 C
+ins 3 0 D
+ins 4 0 E
+ins 5 0 F
+orders

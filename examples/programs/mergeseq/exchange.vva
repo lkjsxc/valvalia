@@ -1,0 +1,93 @@
+mod arena;
+mod flat;
+mod paired;
+mod snapshot;
+mod compact;
+mod inbox;
+mod edit;
+mod clock;
+mod identity;
+mod script;
+mod pipe;
+mod delta;
+mod transport;
+mod peer;
+
+use script::{Instruction, Phase, Problem};
+use peer::{Peer, write};
+
+fn author(
+    a: &mut Peer, b: &mut Peer, commands: &[Instruction], output: &mut String,
+) -> Result<(), Problem> {
+    let (left, right) = par { write(a, commands), write(b, commands) };
+    let first = left?;
+    let second = right?;
+    // Stable merge restores the order in the log for external observers.
+    let mut i = 0;
+    let mut j = 0;
+    for command in commands {
+        if command.site == 0 {
+            output.push_str(&first[i]);
+            i += 1;
+        } else {
+            output.push_str(&second[j]);
+            j += 1;
+        }
+    }
+    Ok(())
+}
+
+fn play(commands: &[Instruction]) -> Result<String, Problem> {
+    let mut link = transport::open();
+    let mut a = peer::start(0);
+    let mut b = peer::start(1);
+    let mut output = String::new();
+    let mut start = 0;
+    while start < commands.len() {
+        let end = script::end(commands, start);
+        let batch = &commands[start..end];
+        match commands[start].phase() {
+            Phase::Edit => author(&mut a, &mut b, batch, &mut output)?,
+            Phase::Transmit => link.send(&mut a, &mut b, batch)?,
+            Phase::Control => {
+                for command in batch {
+                    let row = link.control(&mut a, &mut b, command)?;
+                    output.push_str(&row);
+                }
+            }
+            Phase::Reset => {
+                link = transport::open();
+                a = peer::start(0);
+                b = peer::start(1);
+            }
+            Phase::Inspect => {
+                for command in batch {
+                    let row = if command.site == 0 {
+                        a.inspect(command.action)
+                    } else {
+                        b.inspect(command.action)
+                    };
+                    output.push_str(&row);
+                }
+            }
+        }
+        start = end;
+    }
+    Ok(output)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(log) = String::from_utf8(bytes) else {
+        out.write(b"error utf8\n");
+        return;
+    };
+    let result = match script::parse(&log) {
+        Ok(commands) => threads.run(|| play(&commands)),
+        Err(problem) => Err(problem),
+    };
+    match result {
+        Ok(text) => { out.write(text.as_bytes()); }
+        Err(problem) => { out.write(problem.describe().as_bytes()); }
+    }
+}

@@ -1,0 +1,81 @@
+use std::rc::Rc;
+
+use crate::edit::{Operation, Replica, render};
+use crate::paired::{Pair, empty};
+use crate::inbox::Inbox;
+
+// Pending messages and delivery statistics are part of a checkpoint.
+// The transport and the immutable operation journal belong to the session.
+#[derive(Clone)]
+pub struct State {
+    pub doc: Pair,
+    pub queue: Inbox,
+}
+
+impl State {
+    pub fn receive(&mut self, number: usize, op: Operation) {
+        self.queue.receive(&mut self.doc, number, op);
+    }
+}
+
+pub fn blank() -> Rc<State> {
+    Rc::new(State { doc: empty(), queue: crate::inbox::new() })
+}
+
+struct Snapshot {
+    source: usize,
+    at: usize,
+    data: Rc<State>,
+}
+
+pub struct Catalog {
+    items: Vec<Snapshot>,
+}
+
+pub fn catalog() -> Catalog {
+    Catalog { items: Vec::new() }
+}
+
+pub enum LoadError {
+    Unknown,
+    Reuse,
+    Occupied,
+}
+
+impl Catalog {
+    pub fn save(&mut self, site: usize, state: &Rc<State>, offset: usize) -> String {
+        let slot = self.items.len();
+        self.items.push(Snapshot {
+            source: site,
+            at: offset,
+            data: Rc::clone(state),
+        });
+        format!("saved {} {} {}\n", slot, site, offset)
+    }
+
+    pub fn inspect(&self, slot: usize) -> Result<String, LoadError> {
+        let record = self.items.get(slot).ok_or(LoadError::Unknown)?;
+        let image = &record.data;
+        Ok(format!("snapshot {} from {} at {} {} {}",
+                   slot, record.source, record.at,
+                   render(&image.doc), image.queue.describe()))
+    }
+
+    pub fn load(
+        &self, slot: usize, site: usize, target: &mut Rc<State>, joining: bool,
+    ) -> Result<(), LoadError> {
+        let record = self.items.get(slot).ok_or(LoadError::Unknown)?;
+        let old = target.doc.clock();
+        let new = record.data.doc.clock();
+        if joining && (!crate::clock::zero().dominates(&old) || !target.queue.idle()) {
+            return Err(LoadError::Occupied);
+        }
+        // Never roll back a writer's own tick. Otherwise the next local
+        // edit could allocate an identity already present in the journal.
+        if old.seen[site] != new.seen[site] {
+            return Err(LoadError::Reuse);
+        }
+        *target = Rc::clone(&record.data);
+        Ok(())
+    }
+}

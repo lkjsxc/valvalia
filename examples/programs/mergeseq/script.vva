@@ -1,0 +1,192 @@
+// Two-site replay accepts a subset of the ordinary log. Parse the whole
+// schedule before launching either arm, keeping the log immutable while the
+// workers run. An edit or send batch ends when its kind changes.
+#[derive(Clone, Copy)]
+pub enum Action {
+    Cut,
+    Heal,
+    Request(bool),
+    Insert(usize, char),
+    Delete(usize),
+    Send(usize),
+    View,
+    Compare,
+    Pending,
+    Ignored,
+    Reset,
+}
+
+#[derive(Clone, Copy)]
+pub struct Instruction {
+    pub site: usize,
+    pub action: Action,
+    pub ordinal: usize,
+    pub line: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Control,
+    Edit,
+    Transmit,
+    Inspect,
+    Reset,
+}
+
+impl Instruction {
+    pub fn phase(&self) -> Phase {
+        match self.action {
+            Action::Insert(_, _) => Phase::Edit,
+            Action::Delete(_) => Phase::Edit,
+            Action::Send(_) => Phase::Transmit,
+            Action::Reset => Phase::Reset,
+            Action::Cut => Phase::Control,
+            Action::Heal => Phase::Control,
+            Action::Request(_) => Phase::Control,
+            _ => Phase::Inspect,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    Command,
+    Site,
+    Number,
+    Scalar,
+    Future,
+    Loopback,
+    Position,
+    Exhausted,
+    Missing,
+    Direction,
+    Limit,
+}
+
+pub struct Problem {
+    pub line: usize,
+    pub reason: Reason,
+}
+
+impl Problem {
+    pub fn describe(&self) -> String {
+        let name = match self.reason {
+            Reason::Command => "command",
+            Reason::Site => "site",
+            Reason::Number => "number",
+            Reason::Scalar => "scalar",
+            Reason::Future => "unknown operation",
+            Reason::Loopback => "loopback",
+            Reason::Position => "position",
+            Reason::Exhausted => "exhausted",
+            Reason::Missing => "missing frame",
+            Reason::Direction => "wrong direction",
+            Reason::Limit => "batch limit",
+        };
+        format!("error line {} {}\n", self.line, name)
+    }
+}
+
+fn number(s: &str) -> Result<usize, Reason> {
+    s.parse::<usize>().map_err(|_| Reason::Number)
+}
+
+fn scalar(s: &str) -> Result<char, Reason> {
+    if s == "space" {
+        return Ok(' ');
+    }
+    let mut chars = s.chars();
+    let c = chars.next().ok_or(Reason::Scalar)?;
+    if chars.next().is_some() {
+        return Err(Reason::Scalar);
+    }
+    Ok(c)
+}
+
+fn instruction(words: &[&str], owners: &mut Vec<usize>, line: usize)
+    -> Result<Instruction, Reason>
+{
+    if words.len() == 1 && words[0] == "reset" {
+        owners.clear();
+        return Ok(Instruction { site: 0, action: Action::Reset, ordinal: 0, line });
+    }
+    if words.len() == 1 && words[0] == "heal" {
+        return Ok(Instruction { site: 0, action: Action::Heal, ordinal: 0, line });
+    }
+    if words.len() < 2 {
+        return Err(Reason::Command);
+    }
+    let site = number(words[1])?;
+    if site > 1 {
+        return Err(Reason::Site);
+    }
+    let ordinal = owners.len();
+    let action = match words[0] {
+        "ins" if words.len() == 4 => {
+            let at = number(words[2])?;
+            let c = scalar(words[3])?;
+            owners.push(site);
+            Action::Insert(at, c)
+        }
+        "del" if words.len() == 3 => {
+            let at = number(words[2])?;
+            owners.push(site);
+            Action::Delete(at)
+        }
+        "send" if words.len() == 3 => {
+            let n = number(words[2])?;
+            if n >= owners.len() {
+                return Err(Reason::Future);
+            }
+            if owners[n] == site {
+                return Err(Reason::Loopback);
+            }
+            Action::Send(n)
+        }
+        "cut" if words.len() == 2 => Action::Cut,
+        "pull" | "delta" if words.len() == 3 => {
+            if number(words[2])? != 1 - site {
+                return Err(Reason::Direction);
+            }
+            Action::Request(words[0] == "pull")
+        }
+        "show" if words.len() == 2 => Action::View,
+        "both" if words.len() == 2 => Action::Compare,
+        "queue" if words.len() == 2 => Action::Pending,
+        "ignored" if words.len() == 2 => Action::Ignored,
+        _ => return Err(Reason::Command),
+    };
+    Ok(Instruction { site, action, ordinal, line })
+}
+
+pub fn parse(log: &str) -> Result<Vec<Instruction>, Problem> {
+    let mut commands = Vec::new();
+    let mut owners = Vec::new();
+    for (i, line) in log.lines().enumerate() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.is_empty() {
+            continue;
+        }
+        match instruction(&fields, &mut owners, i + 1) {
+            Ok(command) => commands.push(command),
+            Err(reason) => return Err(Problem { line: i + 1, reason }),
+        }
+    }
+    Ok(commands)
+}
+
+// Limit each transfer to 256 messages in flight in either direction.
+// A join between sub-batches preserves FIFO order in each direction.
+pub const LIMIT: usize = 256;
+
+pub fn end(commands: &[Instruction], start: usize) -> usize {
+    let phase = commands[start].phase();
+    let mut next = start + 1;
+    while next < commands.len() && next - start < LIMIT {
+        if commands[next].phase() != phase {
+            break;
+        }
+        next += 1;
+    }
+    next
+}

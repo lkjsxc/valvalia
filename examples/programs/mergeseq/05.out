@@ -1,0 +1,11 @@
+op 0 0:1 +A 536870912.1.1
+op 1 0:2 +B 805306368.1.2
+op 2 1:1 - 536870912.1.1
+op 3 1:2 +C 939524096.2.2
+released waiting 3 1 2
+2 [] 0
+released 0 1 2 3 waiting
+2 [BC] 17029
+released waiting 2
+released 0 1 2 waiting
+3 [B] 66

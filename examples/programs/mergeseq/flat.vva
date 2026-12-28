@@ -1,0 +1,81 @@
+// A sorted vector trades cheap traversal and binary search for moving
+// entries on insertion. It shares neither links nor cursors with Arena.
+use crate::identity::Id;
+use crate::clock::{Vector, zero};
+use crate::edit::{Entry, Operation, Replica};
+
+#[derive(Clone)]
+pub struct Flat {
+    entries: Vec<Entry>,
+    version: Vector,
+}
+
+pub fn empty() -> Flat {
+    Flat { entries: Vec::new(), version: zero() }
+}
+
+impl Flat {
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn counts(&self, floor: &Vector) -> crate::compact::Counts {
+        let mut report = crate::compact::counts();
+        for entry in &self.entries {
+            report.visit(floor, entry);
+        }
+        report
+    }
+
+    pub fn compact(&mut self, floor: &Vector) {
+        self.entries.retain(|entry| {
+            match entry.erased {
+                Some(dot) => !crate::compact::known(floor, dot),
+                None => true,
+            }
+        });
+    }
+
+    fn lower_bound(&self, key: &Id) -> usize {
+        let mut start = 0;
+        let mut end = self.entries.len();
+        while start < end {
+            let middle = start + (end - start) / 2;
+            if self.entries[middle].key < *key {
+                start = middle + 1;
+            } else {
+                end = middle;
+            }
+        }
+        start
+    }
+}
+
+impl Replica<Entry> for Flat {
+    type Clock = Vector;
+    type Op = Operation;
+
+    fn clock(&self) -> Vector {
+        self.version
+    }
+
+    fn visible(&self) -> Vec<&Entry> {
+        self.entries.iter().filter(|e| e.live()).collect()
+    }
+
+    fn integrate(&mut self, op: Operation) {
+        let at = self.lower_bound(&op.key);
+        self.version.seen[op.stamp.site] = op.stamp.tick;
+        match op.value {
+            Some(value) => {
+                let entry = Entry { key: op.key, value, erased: None };
+                self.entries.insert(at, entry);
+            }
+            None => {
+                if at < self.entries.len() && self.entries[at].key == op.key {
+                    self.entries[at].erase(op.stamp);
+                }
+            }
+        }
+    }
+}

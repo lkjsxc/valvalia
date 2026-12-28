@@ -1,0 +1,149 @@
+// Check an in-memory image against the operations it claims to have
+// received. A compacted image can legitimately omit an erased element.
+use crate::clock::{Vector, WIDTH};
+use crate::delta::Journal;
+use crate::edit::{Entry, Replica, Operation};
+use crate::snapshot::State;
+use crate::identity::Dot;
+
+enum Fault {
+    Links,
+    Sequence,
+    Clock,
+    Dependency,
+    Origin,
+    Deletion,
+    Missing,
+    Queue,
+}
+
+impl Fault {
+    fn name(&self) -> &'static str {
+        match self {
+            Fault::Links => "links",
+            Fault::Sequence => "sequence",
+            Fault::Clock => "clock",
+            Fault::Dependency => "dependency",
+            Fault::Origin => "origin",
+            Fault::Deletion => "deletion",
+            Fault::Missing => "missing",
+            Fault::Queue => "queue",
+        }
+    }
+}
+
+fn known(clock: &Vector, dot: Dot) -> bool {
+    clock.seen[dot.site] >= dot.tick
+}
+
+fn origin(entry: &Entry) -> Dot {
+    let path = &entry.key.path;
+    let n = path.len();
+    Dot { site: path[n - 2] - 1, tick: path[n - 1] }
+}
+
+fn verify_entry(
+    entry: &Entry, journal: &Journal, clock: &Vector,
+) -> Result<(), Fault> {
+    let stamp = origin(entry);
+    let number = journal.resolve(stamp).ok_or(Fault::Origin)?;
+    let insert = &journal.operations[number];
+    if !known(clock, stamp) || insert.key != entry.key || insert.value != Some(entry.value) {
+        return Err(Fault::Origin);
+    }
+    if let Some(dot) = entry.erased {
+        let n = journal.resolve(dot).ok_or(Fault::Deletion)?;
+        let remove = &journal.operations[n];
+        if !known(clock, dot) || remove.key != entry.key || remove.value.is_some() {
+            return Err(Fault::Deletion);
+        }
+        if !known(&remove.needs, stamp) {
+            return Err(Fault::Dependency);
+        }
+    }
+    Ok(())
+}
+
+fn same(a: &Entry, b: &Entry) -> bool {
+    a.key == b.key && a.value == b.value && a.erased == b.erased
+}
+
+fn check_frontier(journal: &Journal, clock: &Vector) -> Result<(), Fault> {
+    for writer in 0..WIDTH {
+        let tick = clock.seen[writer];
+        if tick > 0 {
+            let dot = Dot { site: writer, tick };
+            let last = journal.resolve(dot).ok_or(Fault::Clock)?;
+            if !clock.dominates(&journal.operations[last].needs) {
+                return Err(Fault::Dependency);
+            }
+        }
+    }
+    Ok(())
+}
+
+// For each integrated delete mark its target by journal number. This
+// reconstructs the set of surviving inserts without replaying them.
+fn surviving(log: &[Operation], clock: &Vector, journal: &Journal) -> Result<Vec<bool>, Fault> {
+    let mut live = vec![false; log.len()];
+    for i in 0..log.len() {
+        let op = &log[i];
+        if !known(clock, op.stamp) {
+            continue;
+        }
+        if op.value.is_some() {
+            live[i] = true;
+        } else {
+            let digits = &op.key.path;
+            let n = digits.len();
+            let dot = Dot { site: digits[n - 2] - 1, tick: digits[n - 1] };
+            let target = journal.resolve(dot).ok_or(Fault::Origin)?;
+            if target >= i || !known(&op.needs, dot) {
+                return Err(Fault::Dependency);
+            }
+            live[target] = false;
+        }
+    }
+    Ok(live)
+}
+
+fn validate(state: &State, journal: &Journal) -> Result<usize, Fault> {
+    let clock = state.doc.clock();
+    check_frontier(journal, &clock)?;
+    if !state.queue.consistent(&clock, &journal.operations) {
+        return Err(Fault::Queue);
+    }
+    let linked = state.doc.linked.ordered().ok_or(Fault::Links)?;
+    let sorted = state.doc.sorted.entries();
+    if linked.len() != sorted.len() || !state.doc.agrees() {
+        return Err(Fault::Sequence);
+    }
+    let mut live = surviving(&journal.operations, &clock, journal)?;
+    let mut count = 0;
+    for i in 0..linked.len() {
+        let entry = linked[i];
+        if !same(entry, &sorted[i]) || (i > 0 && linked[i - 1].key >= entry.key) {
+            return Err(Fault::Sequence);
+        }
+        verify_entry(entry, journal, &clock)?;
+        let number = journal.resolve(origin(entry)).ok_or(Fault::Origin)?;
+        if live[number] != entry.live() {
+            return Err(Fault::Deletion);
+        }
+        if entry.live() {
+            count += 1;
+            live[number] = false;
+        }
+    }
+    if live.iter().any(|flag| *flag) {
+        return Err(Fault::Missing);
+    }
+    Ok(count)
+}
+
+pub fn report(site: usize, state: &State, journal: &Journal) -> String {
+    match validate(state, journal) {
+        Ok(length) => format!("audit {} ok {}\n", site, length),
+        Err(fault) => format!("audit {} error {}\n", site, fault.name()),
+    }
+}

@@ -1,0 +1,9 @@
+reset
+ins 1 0 e
+ins 0 0 f
+send 0 0
+del 0 1
+send 2 1
+ins 2 1 g
+search
+show 2

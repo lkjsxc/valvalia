@@ -1,0 +1,91 @@
+use crate::clock::Vector;
+use crate::identity::{between, describe, Dot, Id};
+
+#[derive(Clone)]
+pub struct Operation {
+    pub stamp: Dot,
+    pub needs: Vector,
+    pub key: Id,
+    pub value: Option<char>,
+}
+
+impl Operation {
+    pub fn describe(&self) -> String {
+        let kind = match self.value {
+            Some(c) => format!("+{}", c),
+            None => "-".to_string(),
+        };
+        format!("{}:{} {} {}", self.stamp.site, self.stamp.tick, kind, describe(&self.key))
+    }
+}
+
+#[derive(Clone)]
+pub struct Entry {
+    pub key: Id,
+    pub value: char,
+    pub erased: Option<Dot>,
+}
+
+impl Entry {
+    pub fn erase(&mut self, dot: Dot) {
+        // Concurrent deletes have the same effect. Select a deterministic
+        // witness for the stability calculation regardless of arrival order.
+        if let Some(old) = self.erased {
+            if old <= dot {
+                return;
+            }
+        }
+        self.erased = Some(dot);
+    }
+
+    pub fn live(&self) -> bool {
+        self.erased.is_none()
+    }
+}
+
+pub trait Replica<T> {
+    type Op;
+    type Clock;
+    fn clock(&self) -> Self::Clock;
+    fn integrate(&mut self, op: Self::Op);
+    fn visible(&self) -> Vec<&T>;
+}
+
+pub enum EditError {
+    Position,
+    Exhausted,
+}
+
+pub fn prepare<R: Replica<Entry, Clock = Vector, Op = Operation>>(
+    document: &R, site: usize, at: usize, value: Option<char>,
+) -> Result<Operation, EditError> {
+    let needs = document.clock();
+    let tick = needs.seen[site];
+    if tick >= 1000000 {
+        return Err(EditError::Exhausted);
+    }
+    let stamp = Dot { site, tick: tick + 1 };
+    let entries = document.visible();
+    if at > entries.len() || (value.is_none() && at == entries.len()) {
+        return Err(EditError::Position);
+    }
+    let key = if value.is_none() {
+        entries[at].key.clone()
+    } else {
+        let empty: Vec<usize> = Vec::new();
+        let left = if at == 0 { &empty } else { &entries[at - 1].key.path };
+        let right = if at == entries.len() { &empty } else { &entries[at].key.path };
+        between(left, right, stamp)
+    };
+    Ok(Operation { stamp, needs, key, value })
+}
+
+pub fn render<R: Replica<Entry>>(doc: &R) -> String {
+    let mut text = String::new();
+    let mut digest: usize = 0;
+    for e in doc.visible() {
+        text.push(e.value);
+        digest = (digest * 257 + e.value as usize) % 1000000007;
+    }
+    format!("[{}] {}", text, digest)
+}
