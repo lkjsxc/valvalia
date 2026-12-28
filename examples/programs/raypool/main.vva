@@ -1,4 +1,6 @@
 mod sampling;
+mod dispatch;
+mod queue;
 mod tile;
 mod grid;
 mod frame;
@@ -89,6 +91,7 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
             let frame = frame::sequential(world, cam, plan);
             frame.write(out);
         }
+        "queue" => dispatch::script(world, cam, &mut f, out)?,
         _ => return Err(Report::from(Fault::Command)),
     }
     Ok(())

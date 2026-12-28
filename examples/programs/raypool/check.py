@@ -61,6 +61,8 @@ def cases(stage):
         data += (HERE / "fixtures/samples.txt").read_text()
     if stage >= 9:
         data += (HERE / "fixtures/tiles.txt").read_text()
+    if stage >= 10:
+        data += (HERE / "fixtures/jobs.txt").read_text()
     return data
 
 

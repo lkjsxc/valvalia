@@ -149,6 +149,49 @@ impl World {
     }
 }
 
+
+impl World {
+    fn script(&self,cam:Camera,a:&mut Args){
+        let (cap,side,d,n,seed)=(a.id(),a.id(),a.id(),a.id(),a.id());
+        let mut queue=std::collections::VecDeque::new();
+        let mut closed=false;
+        let mut accepted=0;
+        let run=|job:usize|{
+            let mut count=0;
+            let mut sum=[0usize;3];
+            for y in 0..cam.h {
+                for x in 0..cam.w {
+                    if y/side*cam.w.div_ceil(side)+x/side!=job {continue}
+                    count+=1;
+                    let color=self.sample(cam,x,y,d,n,seed);
+                    for (i,c) in color.split_whitespace().enumerate(){
+                        sum[i]+=c.parse::<usize>().unwrap();
+                    }
+                }
+            }
+            println!("done {job} {count} {} {} {}",sum[0],sum[1],sum[2]);
+        };
+        for _ in 0..a.id(){
+            match a.0.next().unwrap(){
+                "offer"=>{
+                    let job=a.id();
+                    let status=if closed {"closed"} else if queue.len()==cap {"full"} else {
+                        queue.push_back(job);
+                        accepted+=1;
+                        "accepted"
+                    };
+                    println!("{status} {job}");
+                }
+                "close"=>{closed=true; println!("close {}",queue.len());}
+                "take"=>if let Some(id)=queue.pop_front(){run(id)}else if closed {println!("drained")}else{println!("empty")},
+                _=>unreachable!()
+            }
+        }
+        for job in queue {run(job)}
+        println!("counts {accepted} {accepted}");
+    }
+}
+
 fn main(){
     let mut input=String::new();
     io::stdin().read_to_string(&mut input).unwrap();
@@ -229,6 +272,7 @@ fn main(){
                 println!("sample {p} {}",world.sample(cam,x,y,depth,count,seed));
             }
             "render"=>world.render(cam,a.id(),a.id(),a.id(),a.id()),
+            "queue"=>world.script(cam,&mut a),
             _=>error("command")
         }
     }
