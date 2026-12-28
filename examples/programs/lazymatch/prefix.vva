@@ -1,0 +1,120 @@
+//! Compute a necessary condition for a match, never a sufficient one.
+//! Assertions consume zero bytes. Treating them as empty may admit a
+//! candidate that fails the assertion, but cannot remove a legal start.
+use crate::syntax::{Tree, Node, lower};
+
+const MAX_PREFIX: usize = 64;
+
+struct Fact {
+    bytes: Vec<u8>,
+    // Every successful path consumes exactly these bytes, modulo folding.
+    exact: bool,
+}
+
+fn fixed(bytes: Vec<u8>) -> Fact {
+    Fact { bytes, exact: true }
+}
+
+fn unknown() -> Fact {
+    Fact { bytes: Vec::new(), exact: false }
+}
+
+fn append(mut head: Fact, tail: &Fact) -> Fact {
+    if !head.exact { return head; }
+    let count = tail.bytes.len().min(MAX_PREFIX - head.bytes.len());
+    head.bytes.extend_from_slice(&tail.bytes[..count]);
+    head.exact = tail.exact && count == tail.bytes.len();
+    head
+}
+
+fn choice(mut left: Fact, right: Fact) -> Fact {
+    let len = left.bytes.len().min(right.bytes.len());
+    let mut shared = 0;
+    while shared < len && left.bytes[shared] == right.bytes[shared] {
+        shared += 1;
+    }
+    left.exact = left.exact && right.exact
+        && shared == left.bytes.len() && shared == right.bytes.len();
+    left.bytes.truncate(shared);
+    left
+}
+
+fn repeated(body: Fact, min: usize, max: Option<usize>) -> Fact {
+    if max == Some(0) || (body.exact && body.bytes.is_empty()) {
+        return fixed(Vec::new());
+    }
+    if min == 0 { return unknown(); }
+    let mut result = fixed(Vec::new());
+    for _ in 0..min {
+        result = append(result, &body);
+        if !result.exact { break; }
+    }
+    result.exact = result.exact && max == Some(min);
+    result
+}
+
+fn analyze(tree: &Tree, id: usize) -> Fact {
+    match tree.nodes[id] {
+        Node::Empty | Node::Start | Node::End => fixed(Vec::new()),
+        Node::Literal(c) => fixed(vec![if tree.fold { lower(c) } else { c }]),
+        Node::Any => unknown(),
+        Node::Class(index) => {
+            let class = &tree.sets[index];
+            if class.negative || class.ranges.len() != 1 { return unknown(); }
+            let (lo, hi) = class.ranges[0];
+            if lo != hi { return unknown(); }
+            fixed(vec![if tree.fold { lower(lo) } else { lo }])
+        }
+        Node::Pair(a, b) => {
+            let head = analyze(tree, a);
+            if !head.exact { return head; }
+            append(head, &analyze(tree, b))
+        }
+        Node::Either(a, b) => choice(analyze(tree, a), analyze(tree, b)),
+        Node::Group(child, _) => analyze(tree, child),
+        Node::Repeat(child, min, max, _) => repeated(analyze(tree, child), min, max),
+    }
+}
+
+pub struct Prefix {
+    pub bytes: Vec<u8>,
+    fold: bool,
+}
+
+pub fn extract(tree: &Tree) -> Prefix {
+    let fact = analyze(tree, tree.root);
+    Prefix { bytes: fact.bytes, fold: tree.fold }
+}
+
+impl Prefix {
+    fn agrees(&self, b: u8, expected: u8) -> bool {
+        b == expected || (self.fold && lower(b) == expected)
+    }
+
+    // Find the first legal candidate at or after 'from'. Preserve absolute
+    // positions so that a slice boundary never masquerades as a ^ anchor.
+    pub fn candidate(&self, text: &[u8], from: usize) -> Option<usize> {
+        if from > text.len() { return None; }
+        if self.bytes.is_empty() { return Some(from); }
+        if self.bytes.len() > text.len() - from { return None; }
+        let limit = text.len() - self.bytes.len();
+        let first = self.bytes[0];
+        let mut pos = from;
+        while pos <= limit {
+            if self.fold {
+                while pos <= limit && lower(text[pos]) != first { pos += 1; }
+            } else {
+                while pos <= limit && text[pos] != first { pos += 1; }
+            }
+            if pos > limit { return None; }
+            let mut i = 1;
+            while i < self.bytes.len() && self.agrees(text[pos + i], self.bytes[i]) {
+                i += 1;
+            }
+            if i == self.bytes.len() { return Some(pos); }
+            // A later occurrence may overlap even the first two bytes.
+            pos += 1;
+        }
+        None
+    }
+}

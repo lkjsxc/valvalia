@@ -1,0 +1,50 @@
+//! Cut the byte line at every predicate boundary. All bytes in a column
+//! give identical answers to every consuming instruction in the program.
+use crate::syntax::{Node, lower};
+use crate::nfa::Program;
+
+pub struct Alphabet {
+    pub columns: Vec<usize>,
+    pub width: usize,
+}
+
+fn mark(cuts: &mut [bool], lo: u8, hi: u8, fold: bool) {
+    cuts[lo as usize] = true;
+    cuts[hi as usize + 1] = true;
+    if fold {
+        // Fold only the ASCII letters. Ranges can straddle punctuation.
+        for b in b'A'..=b'Z' {
+            let c = lower(b);
+            if (lo <= b && b <= hi) || (lo <= c && c <= hi) {
+                cuts[b as usize] = true;
+                cuts[b as usize + 1] = true;
+                cuts[c as usize] = true;
+                cuts[c as usize + 1] = true;
+            }
+        }
+    }
+}
+
+pub fn partition(p: &Program) -> Alphabet {
+    let mut cuts = vec![false; 257];
+    cuts[0] = true;
+    for &node in &p.tree.nodes {
+        match node {
+            Node::Literal(b) => mark(&mut cuts, b, b, p.tree.fold),
+            Node::Any => mark(&mut cuts, 10, 10, false),
+            Node::Class(i) => {
+                for &(lo, hi) in &p.tree.sets[i].ranges {
+                    mark(&mut cuts, lo, hi, p.tree.fold);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut columns = Vec::with_capacity(256);
+    let mut width = 0;
+    for i in 0..256 {
+        if cuts[i] { width += 1; }
+        columns.push(width - 1);
+    }
+    Alphabet { columns, width }
+}

@@ -1,0 +1,10 @@
+pub fn main(mut out: Stdout) {
+    let p = program();
+    let mut cache = dfa::Cache::new(&p, 1);
+    cache.search(&p, b"cat", 0, true);
+    let set = cache.state_set(0).unwrap();
+    // reject: cache.search(&p, b"dog", 0, true);
+    assert!(!set.is_empty());
+    cache.search(&p, b"dog", 0, true);
+    out.write(b"cat");
+}

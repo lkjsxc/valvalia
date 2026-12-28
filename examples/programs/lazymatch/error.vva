@@ -1,0 +1,34 @@
+//! Keep pattern offsets intact until the command or table formats an error.
+use crate::parser::{self, Fault};
+use crate::nfa::{self, Program};
+
+pub enum Error {
+    Pattern(Fault),
+    Command(String),
+}
+
+impl From<Fault> for Error {
+    fn from(fault: Fault) -> Error {
+        Error::Pattern(fault)
+    }
+}
+
+impl From<String> for Error {
+    fn from(reason: String) -> Error {
+        Error::Command(reason)
+    }
+}
+
+impl Error {
+    pub fn message(&self) -> String {
+        match self {
+            Error::Pattern(fault) => format!("error {} {}", fault.at, fault.reason),
+            Error::Command(reason) => reason.clone(),
+        }
+    }
+}
+
+pub fn compile(bytes: &[u8]) -> Result<Program, Error> {
+    let tree = parser::parse(bytes)?;
+    Ok(nfa::compile(tree))
+}

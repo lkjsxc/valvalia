@@ -1,0 +1,11 @@
+fn group<'t>(p: &nfa::Program, text: &'t [u8]) -> &'t [u8] {
+    // reject: let text = text.to_vec();
+    let groups = capture::captures(p, &text[..], 0).unwrap();
+    groups.fields[1].unwrap()
+}
+
+pub fn main(mut out: Stdout) {
+    let p = program();
+    let text = b"a cat".to_vec();
+    out.write(group(&p, &text));
+}

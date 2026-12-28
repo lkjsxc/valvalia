@@ -1,0 +1,118 @@
+//! Search UTF-8 paths below a read-only grant. Lines and matches are bytes.
+use crate::matcher::{self, Matcher};
+use crate::nfa::Program;
+use crate::{batch, error};
+
+pub struct Options {
+    pub number: bool,
+    pub count: bool,
+    pub invert: bool,
+    pub only: bool,
+    pub dfa: bool,
+    pub pattern: usize,
+}
+
+pub fn options(args: &[Vec<u8>]) -> Result<Options, String> {
+    let mut flags = Options {
+        number: false,
+        count: false,
+        invert: false,
+        only: false,
+        dfa: true,
+        pattern: 0,
+    };
+    while flags.pattern < args.len() {
+        let arg = &args[flags.pattern];
+        if arg == b"--" {
+            flags.pattern += 1;
+            break;
+        }
+        if arg == b"--sim" {
+            flags.dfa = false;
+        } else if arg == b"--dfa" {
+            flags.dfa = true;
+        } else if arg.len() > 1 && arg[0] == b'-' {
+            for &flag in &arg[1..] {
+                match flag {
+                    b'n' => flags.number = true,
+                    b'c' => flags.count = true,
+                    b'v' => flags.invert = true,
+                    b'o' => flags.only = true,
+                    _ => return Err("unknown option".to_string()),
+                }
+            }
+        } else {
+            break;
+        }
+        flags.pattern += 1;
+    }
+    if flags.pattern + 1 >= args.len() {
+        return Err("usage: lazymatch [--sim|--dfa] [-ncvo] [--] PATTERN FILE...".to_string());
+    }
+    if flags.only && flags.invert {
+        return Err("cannot combine -o and -v".to_string());
+    }
+    Ok(flags)
+}
+
+pub fn read(files: &mut ReadDirectory, path: &str) -> Result<Vec<u8>, String> {
+    let mut file = files.open(path).map_err(|_| format!("cannot open {}", path))?;
+    file.read_to_end().map_err(|_| format!("cannot read {}", path))
+}
+
+fn prefix(output: &mut Vec<u8>, path: &str, line: usize, flags: &Options) {
+    if !path.is_empty() {
+        output.extend_from_slice(path.as_bytes());
+        output.push(b':');
+    }
+    if flags.number && !flags.count {
+        output.extend_from_slice(format!("{}:", line).as_bytes());
+    }
+}
+
+fn record(output: &mut Vec<u8>, path: &str, line: usize, flags: &Options, bytes: &[u8]) {
+    prefix(output, path, line, flags);
+    output.extend_from_slice(bytes);
+    output.push(b'\n');
+}
+
+pub fn scan<M: Matcher>(p: &Program, engine: M, flags: &Options, path: &str, text: &[u8]) -> Vec<u8> {
+    let mut session = matcher::session(p, engine);
+    let mut output = Vec::new();
+    let mut count = 0;
+    let mut begin = 0;
+    let mut line_no = 0;
+    while begin < text.len() {
+        let mut end = begin;
+        while end < text.len() && text[end] != b'\n' { end += 1; }
+        let line = &text[begin..end];
+        line_no += 1;
+        if flags.only && !flags.count {
+            let mut cursor = 0;
+            while cursor <= line.len() {
+                let Some(hit) = session.search(line, cursor) else { break; };
+                if hit.start == hit.end {
+                    cursor = hit.end + 1;
+                } else {
+                    record(&mut output, path, line_no, flags, hit.bytes);
+                    cursor = hit.end;
+                }
+            }
+        } else if session.is_match(line) != flags.invert {
+            count += 1;
+            if !flags.count { record(&mut output, path, line_no, flags, line); }
+        }
+        begin = end + 1;
+    }
+    if flags.count {
+        record(&mut output, path, 0, flags, format!("{}", count).as_bytes());
+    }
+    output
+}
+
+pub fn command(args: &[Vec<u8>], files: &mut ReadDirectory) -> Result<Vec<u8>, error::Error> {
+    let flags = options(args)?;
+    let pattern = &args[flags.pattern];
+    let p = error::compile(pattern)?;
+    Ok(batch::run(&p, &flags, &args[flags.pattern + 1..], files)?)
+}

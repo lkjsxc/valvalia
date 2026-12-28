@@ -1,0 +1,48 @@
+//! The children of every node precede it in the arena. Ranges are inclusive.
+#[derive(Clone, Copy)]
+pub enum Node {
+    Empty,
+    Start,
+    End,
+    Literal(u8),
+    Any,
+    Class(usize),
+    Pair(usize, usize),
+    Either(usize, usize),
+    Group(usize, usize),
+    Repeat(usize, usize, Option<usize>, bool),
+}
+
+pub struct Class {
+    pub ranges: Vec<(u8, u8)>,
+    pub negative: bool,
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    pub sets: Vec<Class>,
+    pub root: usize,
+    pub groups: usize,
+    pub fold: bool,
+}
+
+pub fn lower(b: u8) -> u8 {
+    if b >= b'A' && b <= b'Z' { b + 32 } else { b }
+}
+
+impl Class {
+    pub fn accepts(&self, b: u8, fold: bool) -> bool {
+        for &(lo, hi) in &self.ranges {
+            if b >= lo && b <= hi { return !self.negative; }
+            if fold {
+                let c = lower(b);
+                if c >= b'a' && c <= b'z' {
+                    if (lo <= c && c <= hi) || (lo <= c - 32 && c - 32 <= hi) {
+                        return !self.negative;
+                    }
+                }
+            }
+        }
+        self.negative
+    }
+}

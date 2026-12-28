@@ -1,0 +1,89 @@
+//! Compile backwards, giving each fragment a known continuation.
+use crate::prefix::{self, Prefix};
+use crate::syntax::{Node, Tree, lower};
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Accept,
+    Assert(bool, usize),
+    Byte(Node, usize),
+    Split(usize, usize),
+    Save(usize, usize),
+}
+
+pub struct Program {
+    pub tree: Tree,
+    pub prefix: Prefix,
+    pub ops: Vec<Op>,
+    pub start: usize,
+}
+
+pub fn compile(tree: Tree) -> Program {
+    let root = tree.root;
+    let prefix = prefix::extract(&tree);
+    let mut p = Program { tree, prefix, ops: vec![Op::Accept], start: 0 };
+    let first = p.emit(root, 0);
+    p.start = first;
+    p
+}
+
+impl Program {
+    fn push(&mut self, op: Op) -> usize {
+        let id = self.ops.len();
+        self.ops.push(op);
+        id
+    }
+
+    fn emit(&mut self, id: usize, next: usize) -> usize {
+        let node = self.tree.nodes[id];
+        match node {
+            Node::Empty => next,
+            Node::Start => self.push(Op::Assert(true, next)),
+            Node::End => self.push(Op::Assert(false, next)),
+            Node::Pair(a, b) => {
+                let right = self.emit(b, next);
+                self.emit(a, right)
+            }
+            Node::Either(a, b) => {
+                let right = self.emit(b, next);
+                let left = self.emit(a, next);
+                self.push(Op::Split(left, right))
+            }
+            Node::Group(body, i) => {
+                let end = self.push(Op::Save(2 * i + 1, next));
+                let inner = self.emit(body, end);
+                self.push(Op::Save(2 * i, inner))
+            }
+            Node::Repeat(body, lo, hi, lazy) => {
+                let mut tail = next;
+                if let Some(limit) = hi {
+                    for _ in lo..limit {
+                        let inner = self.emit(body, tail);
+                        tail = self.push(branch(inner, tail, lazy));
+                    }
+                } else {
+                    let loop_id = self.push(Op::Accept);
+                    let inner = self.emit(body, loop_id);
+                    self.ops[loop_id] = branch(inner, next, lazy);
+                    tail = loop_id;
+                }
+                for _ in 0..lo { tail = self.emit(body, tail); }
+                tail
+            }
+            _ => self.push(Op::Byte(node, next)),
+        }
+    }
+
+    pub fn accepts(&self, node: Node, b: u8) -> bool {
+        match node {
+            Node::Literal(c) => b == c || (self.tree.fold && lower(b) == lower(c)),
+            Node::Any => b != b'\n',
+            Node::Class(i) => self.tree.sets[i].accepts(b, self.tree.fold),
+            _ => false,
+        }
+    }
+}
+
+fn branch(body: usize, exit: usize, lazy: bool) -> Op {
+    if lazy { Op::Split(exit, body) } else { Op::Split(body, exit) }
+}

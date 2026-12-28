@@ -1,0 +1,14 @@
+fn scan(p: &nfa::Program, cache: &mut dfa::Cache) -> bool {
+    cache.search(p, b"cat", 0, true).is_some()
+}
+
+pub fn main(mut out: Stdout, threads: Threads) {
+    let p = program();
+    let mut a = dfa::Cache::new(&p, 8);
+    let mut b = dfa::Cache::new(&p, 8);
+    let (x, y) = par {
+        scan(&p, &mut a),
+        scan(&p, &mut b) // instead: scan(&p, &mut a)
+    };
+    if x && y { out.write(b"cat"); }
+}

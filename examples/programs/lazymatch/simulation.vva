@@ -1,0 +1,108 @@
+use crate::nfa::{Program, Op};
+
+pub fn is_match(p: &Program, text: &[u8]) -> bool {
+    let mut current = Vec::new();
+    let mut next = Vec::new();
+    let mut seen = vec![0; p.ops.len()];
+    let mut pos = 0;
+    while pos <= text.len() {
+        if current.is_empty() {
+            let Some(at) = p.prefix.candidate(text, pos) else { return false; };
+            pos = at;
+        }
+        current.push(p.start);
+        while let Some(pc) = current.pop() {
+            if seen[pc] == pos + 1 { continue; }
+            seen[pc] = pos + 1;
+            match p.ops[pc] {
+                Op::Accept => return true,
+                Op::Assert(start, dest) => {
+                    if if start { pos == 0 } else { pos == text.len() } {
+                        current.push(dest);
+                    }
+                }
+                Op::Byte(node, dest) => {
+                    if pos < text.len() && p.accepts(node, text[pos]) {
+                        next.push(dest);
+                    }
+                }
+                Op::Split(a, b) => {
+                    current.push(b);
+                    current.push(a);
+                }
+                Op::Save(_, dest) => current.push(dest),
+            }
+        }
+        std::mem::swap(&mut current, &mut next);
+        pos += 1;
+    }
+    false
+}
+
+// Process older starts first. Each instruction keeps its highest-priority
+// incoming path at this position. A successful path prunes later starts.
+pub fn search(p: &Program, text: &[u8], from: usize, longest: bool) -> Option<(usize, usize)> {
+    let mut seeds = Vec::new();
+    let mut stack = Vec::new();
+    let mut seen = vec![0; p.ops.len()];
+    let mut best = None;
+    let mut pos = from;
+    while pos <= text.len() {
+        // Skip only when there is no live path from an earlier position.
+        if seeds.is_empty() && best.is_none() {
+            pos = p.prefix.candidate(text, pos)?;
+        }
+        if best.is_none() { stack.push((p.start, pos)); }
+        while let Some(seed) = seeds.pop() { stack.push(seed); }
+        while let Some((pc, at)) = stack.pop() {
+            if let Some((earliest, _)) = best {
+                if at > earliest { continue; }
+            }
+            if seen[pc] == pos + 1 { continue; }
+            seen[pc] = pos + 1;
+            match p.ops[pc] {
+                Op::Accept => {
+                    best = Some((at, pos));
+                    if !longest {
+                        stack.clear();
+                        break;
+                    }
+                }
+                Op::Assert(start, dest) => {
+                    if if start { pos == 0 } else { pos == text.len() } {
+                        stack.push((dest, at));
+                    }
+                }
+                Op::Byte(node, dest) => {
+                    if pos < text.len() && p.accepts(node, text[pos]) {
+                        seeds.push((dest, at));
+                    }
+                }
+                Op::Split(a, b) => {
+                    stack.push((b, at));
+                    stack.push((a, at));
+                }
+                Op::Save(_, dest) => stack.push((dest, at)),
+            }
+        }
+        if seeds.is_empty() && best.is_some() { break; }
+        pos += 1;
+    }
+    best
+}
+
+pub struct Simulation {}
+
+impl crate::matcher::Matcher for Simulation {
+    type State = ();
+
+    fn init(&self, p: &Program) -> () { () }
+
+    fn exists(&self, state: &mut (), p: &Program, text: &[u8]) -> bool {
+        is_match(p, text)
+    }
+
+    fn longest(&self, state: &mut (), p: &Program, text: &[u8], from: usize) -> Option<(usize, usize)> {
+        search(p, text, from, true)
+    }
+}

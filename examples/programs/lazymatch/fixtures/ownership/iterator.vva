@@ -1,0 +1,8 @@
+pub fn main(mut out: Stdout) {
+    let p = program();
+    let text = b"cat".to_vec();
+    let mut hits = capture::captures_iter(&p, &text);
+    // reject: drop(p);
+    let hit = hits.next().unwrap();
+    out.write(hit.fields[1].unwrap());
+}

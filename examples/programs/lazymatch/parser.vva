@@ -1,0 +1,182 @@
+use crate::syntax::{Node, Tree, Class};
+
+pub struct Fault {
+    pub at: usize,
+    pub reason: String,
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    tree: Tree,
+}
+
+pub fn parse(bytes: &[u8]) -> Result<Tree, Fault> {
+    let fold = bytes.starts_with(b"(?i)");
+    let mut parser = Parser {
+        bytes,
+        pos: if fold { 4 } else { 0 },
+        tree: Tree {
+            nodes: Vec::new(),
+            sets: Vec::new(),
+            root: 0,
+            groups: 0,
+            fold,
+        },
+    };
+    if bytes.len() > 512 { return Err(parser.error("pattern too long")); }
+    let root = parser.expression(0)?;
+    if parser.pos != bytes.len() { return Err(parser.error("unexpected )")); }
+    parser.tree.root = root;
+    // Bound expansion before generating instructions, including empty loops.
+    let mut sizes: Vec<usize> = Vec::new();
+    for node in &parser.tree.nodes {
+        let cost = match *node {
+            Node::Either(a, b) | Node::Pair(a, b) => sizes[a] + sizes[b] + 1,
+            Node::Group(a, _) => sizes[a] + 2,
+            Node::Repeat(a, lo, hi, _) => (sizes[a] + 1) * hi.unwrap_or(lo + 1),
+            _ => 1,
+        };
+        if cost > 4096 { return Err(parser.error("program limit")); }
+        sizes.push(cost);
+    }
+    Ok(parser.tree)
+}
+
+impl<'a> Parser<'a> {
+    fn error(&self, reason: &str) -> Fault {
+        Fault { at: self.pos, reason: reason.to_string() }
+    }
+
+    fn add(&mut self, node: Node) -> usize {
+        let id = self.tree.nodes.len();
+        self.tree.nodes.push(node);
+        id
+    }
+
+    fn eat(&mut self, b: u8) -> bool {
+        if self.pos == self.bytes.len() || self.bytes[self.pos] != b { return false; }
+        self.pos += 1;
+        true
+    }
+
+    fn expression(&mut self, depth: usize) -> Result<usize, Fault> {
+        if depth > 48 { return Err(self.error("nesting limit")); }
+        let mut head = self.sequence(depth)?;
+        while self.eat(b'|') {
+            let tail = self.sequence(depth)?;
+            head = self.add(Node::Either(head, tail));
+        }
+        Ok(head)
+    }
+
+    fn sequence(&mut self, depth: usize) -> Result<usize, Fault> {
+        let mut first = true;
+        let mut head = 0;
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b')' || b == b'|' { break; }
+            let atom = self.atom(depth)?;
+            let term = if self.eat(b'*') {
+                self.repeat(atom, 0, None)
+            } else if self.eat(b'+') {
+                self.repeat(atom, 1, None)
+            } else if self.eat(b'?') {
+                self.repeat(atom, 0, Some(1))
+            } else if self.eat(b'{') {
+                let lo = self.number()?;
+                let hi = if self.eat(b',') {
+                    if self.pos < self.bytes.len() && self.bytes[self.pos] == b'}' {
+                        None
+                    } else {
+                        Some(self.number()?)
+                    }
+                } else { Some(lo) };
+                if !self.eat(b'}') { return Err(self.error("missing }")); }
+                if let Some(max) = hi {
+                    if max < lo { return Err(self.error("reversed repeat")); }
+                }
+                self.repeat(atom, lo, hi)
+            } else {
+                atom
+            };
+            if first {
+                first = false;
+                head = term;
+            } else {
+                head = self.add(Node::Pair(head, term));
+            }
+        }
+        if first { head = self.add(Node::Empty); }
+        Ok(head)
+    }
+
+    fn repeat(&mut self, atom: usize, lo: usize, hi: Option<usize>) -> usize {
+        let lazy = self.eat(b'?');
+        self.add(Node::Repeat(atom, lo, hi, lazy))
+    }
+
+    fn number(&mut self) -> Result<usize, Fault> {
+        let start = self.pos;
+        let mut value = 0;
+        while self.pos < self.bytes.len() {
+            let c = self.bytes[self.pos];
+            if c < b'0' || c > b'9' { break; }
+            value = value * 10 + (c - b'0') as usize;
+            if value > 255 { return Err(self.error("repeat limit")); }
+            self.pos += 1;
+        }
+        if start == self.pos { return Err(self.error("expected count")); }
+        Ok(value)
+    }
+
+    fn atom(&mut self, depth: usize) -> Result<usize, Fault> {
+        if self.eat(b'(') {
+            self.tree.groups += 1;
+            let id = self.tree.groups;
+            let inner = self.expression(depth + 1)?;
+            if !self.eat(b')') { return Err(self.error("missing )")); }
+            return Ok(self.add(Node::Group(inner, id)));
+        }
+        if self.eat(b'[') { return self.class(); }
+        if self.eat(b'^') { return Ok(self.add(Node::Start)); }
+        if self.eat(b'$') { return Ok(self.add(Node::End)); }
+        if self.eat(b'.') { return Ok(self.add(Node::Any)); }
+        match self.bytes[self.pos] {
+            b'*' | b'+' | b'?' | b'{' => return Err(self.error("missing operand")),
+            _ => {}
+        }
+        let c = self.literal()?;
+        Ok(self.add(Node::Literal(c)))
+    }
+
+    fn literal(&mut self) -> Result<u8, Fault> {
+        let escaped = self.eat(b'\\');
+        if self.pos == self.bytes.len() { return Err(self.error("dangling escape")); }
+        let b = self.bytes[self.pos];
+        if escaped && b >= b'0' && b <= b'9' {
+            return Err(self.error("backreference"));
+        }
+        self.pos += 1;
+        Ok(b)
+    }
+
+    fn class(&mut self) -> Result<usize, Fault> {
+        let negative = self.eat(b'^');
+        let mut ranges = Vec::new();
+        while !self.eat(b']') {
+            if self.pos == self.bytes.len() { return Err(self.error("missing ]")); }
+            let lo = self.literal()?;
+            let mut hi = lo;
+            if self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] != b']' && self.eat(b'-') {
+                hi = self.literal()?;
+                if lo > hi { return Err(self.error("reversed range")); }
+            }
+            ranges.push((lo, hi));
+        }
+        if ranges.is_empty() { return Err(self.error("empty class")); }
+        let id = self.tree.sets.len();
+        self.tree.sets.push(Class { ranges, negative });
+        Ok(self.add(Node::Class(id)))
+    }
+}

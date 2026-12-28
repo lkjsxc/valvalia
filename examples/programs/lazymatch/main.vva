@@ -1,0 +1,43 @@
+mod table;
+mod batch;
+mod error;
+mod grep;
+mod replace;
+mod matcher;
+mod alphabet;
+mod dfa;
+mod find;
+mod capture;
+mod syntax;
+mod parser;
+mod prefix;
+mod nfa;
+mod simulation;
+
+pub fn main(mut args: Arguments, mut out: Stdout, mut files: ReadDirectory, threads: Threads) {
+    let argv = args.args();
+    if argv.is_empty() || argv[0] != b"--table" {
+        match grep::command(&argv, &mut files) {
+            Ok(bytes) => out.write(&bytes),
+            Err(reason) => out.write(format!("{}\n", reason.message()).as_bytes()),
+        }
+        return;
+    }
+    if (argv.len() - 1) % 3 != 0 {
+        out.write(b"expected MODE PATTERN TEXT triples\n");
+        return;
+    }
+    for arg in &argv[1..] {
+        for &byte in arg {
+            if byte >= 128 || byte == b'\n' {
+                out.write(b"table requires single-line ASCII fields\n");
+                return;
+            }
+        }
+    }
+    for row in argv[1..].chunks_exact(3) {
+        let answer = table::execute(&row[0], &row[1], &row[2]);
+        out.write(answer.as_bytes());
+        out.write(b"\n");
+    }
+}
