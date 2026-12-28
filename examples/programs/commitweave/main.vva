@@ -1,3 +1,4 @@
+mod timing;
 mod pack;
 mod packed;
 mod layered;
@@ -153,4 +154,9 @@ pub fn main(mut input: Stdin, mut out: Stdout, files: Directory) {
             Err(e) => out.write(error::message(&e).as_bytes()),
         }
     }
+}
+
+pub fn speed(mut input: Stdin, mut out: Stdout, files: Directory, mut clock: Clock) {
+    let script = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    timing::run(&script, files, &mut clock, &mut out);
 }

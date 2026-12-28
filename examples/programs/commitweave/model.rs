@@ -166,7 +166,9 @@ fn selected(store: &Store, id: &str, path: &str) -> Paths {
     leaves.retain(|p, _| p == path || p.starts_with(&format!("{path}/")));
     leaves
 }
-fn history(store: &Store, start: &str, path: &str) {
+fn history(store: &Store, start: &str, path: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
     let mut pending = vec![start];
     let mut reachable = std::collections::BTreeSet::new();
     let mut matches = vec![];
@@ -188,9 +190,10 @@ fn history(store: &Store, start: &str, path: &str) {
     }
     matches.sort_unstable();
     for (ts, name, message) in matches.iter().rev() {
-        println!("log {ts} {name} {message}");
+        writeln!(out, "log {ts} {name} {message}").unwrap();
     }
-    println!("end {}", matches.len());
+    writeln!(out, "end {}", matches.len()).unwrap();
+    out
 }
 
 // Independently flatten both complete graphs into path->tree name maps.
@@ -386,7 +389,7 @@ fn patch(base: &[u8], cmd: &[u8]) -> Result<Vec<u8>, Problem> {
     Ok(result)
 }
 
-fn pack(store: &Store) -> (Vec<u8>, String) {
+fn pack(store: &Store, verbose: bool) -> (Vec<u8>, String) {
     use std::fmt::Write;
     let mut index = b"CWP1".to_vec();
     let mut payloads = Vec::new();
@@ -404,7 +407,9 @@ fn pack(store: &Store) -> (Vec<u8>, String) {
                 if count % 5 != 0 && bytes.len() > 13 {
                     let candidate = delta(old, bytes);
                     if candidate.len() < bytes.len() {
-                        assert_eq!(patch(old, &candidate).unwrap(), *bytes);
+                        if verbose {
+                            assert_eq!(patch(old, &candidate).unwrap(), *bytes);
+                        }
                         payload = candidate;
                         base = prev;
                         depth = depths[prev] + 1;
@@ -419,7 +424,9 @@ fn pack(store: &Store) -> (Vec<u8>, String) {
         index.extend(number(offset));
         index.extend(number(payload.len()));
         index.extend(number(base));
-        writeln!(reports, "index {name} {offset} {} {depth}", payload.len()).unwrap();
+        if verbose {
+            writeln!(reports, "index {name} {offset} {} {depth}", payload.len()).unwrap();
+        }
         payloads.extend(payload);
         depths.push(depth);
     }
@@ -435,7 +442,59 @@ fn pack(store: &Store) -> (Vec<u8>, String) {
     (index, reports)
 }
 
+fn write_loose(root: &std::path::Path, store: &Store, id: &str) {
+    use std::io::Write;
+    let dir = root.join(&id[..2]);
+    if let Err(e) = std::fs::create_dir(&dir) {
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+    let mut f = std::fs::File::create_new(dir.join(&id[2..])).unwrap();
+    f.write_all(&store[id]).unwrap();
+}
+
+fn speed(root: &std::path::Path) {
+    use std::time::Instant;
+    let script = std::io::read_to_string(io::stdin()).unwrap();
+    let mut store = Store::new();
+    let mut work = Paths::new();
+    let mut tip = String::new();
+    let start = Instant::now();
+    for line in script.lines() {
+        if let Some(data) = line.strip_prefix("add ") {
+            let (path, bytes) = data.split_once(' ').unwrap();
+            let id = save(&mut store, b'B', &unhex(bytes));
+            write_loose(root, &store, &id);
+            work.insert(path.to_owned(), id);
+        } else {
+            let mut parts = line.strip_prefix("commit ").unwrap().splitn(3, ' ');
+            let time = parts.next().unwrap().parse::<u64>().unwrap();
+            assert_eq!(parts.next().unwrap(), "-");
+            let tree = snapshot(&mut store, &work);
+            write_loose(root, &store, &tree);
+            let mut data = tree.as_bytes().to_vec();
+            data.extend(time.to_be_bytes());
+            data.push((!tip.is_empty()) as u8);
+            data.extend(tip.as_bytes());
+            data.extend(parts.next().unwrap().as_bytes());
+            tip = save(&mut store, b'C', &data);
+            write_loose(root, &store, &tip);
+        }
+    }
+    println!("commits {}", start.elapsed().as_nanos());
+    let start = Instant::now();
+    let log = history(&store, &tip, "");
+    println!("history {}", start.elapsed().as_nanos());
+    let start = Instant::now();
+    let (data, _) = pack(&store, false);
+    std::fs::write(root.join("objects.cwp"), data).unwrap();
+    println!("repack {}", start.elapsed().as_nanos());
+    print!("{log}");
+}
+
 fn main() {
+    if let Some(root) = std::env::args().nth(1) {
+        return speed(std::path::Path::new(&root));
+    }
     let mut paths = Paths::new();
     let mut head = String::from("main");
     let mut refs = BTreeMap::<String, String>::new();
@@ -519,10 +578,13 @@ fn main() {
             println!("commit {head} {key} {root}");
             refs.insert(head.clone(), key);
         } else if line == "log" || line.starts_with("log ") {
-            history(
-                &store,
-                &refs[&head],
-                line.strip_prefix("log ").unwrap_or(""),
+            print!(
+                "{}",
+                history(
+                    &store,
+                    &refs[&head],
+                    line.strip_prefix("log ").unwrap_or(""),
+                )
             );
         } else if let Some(args) = line.strip_prefix("diff ") {
             let (a, b) = args.split_once(' ').unwrap();
@@ -544,7 +606,7 @@ fn main() {
                 Err((code, pos)) => println!("error {code} {pos}"),
             }
         } else if line == "pack" {
-            let (_, report) = pack(&store);
+            let (_, report) = pack(&store, true);
             print!("{report}");
         } else if let Some(key) = line.strip_prefix("get ") {
             println!("get {key} {}", hex(&store[key]));

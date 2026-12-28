@@ -16,39 +16,50 @@ pub fn start() -> Sha1 {
     }
 }
 
+// Each 20-round phase has a constant and Boolean function of its own.
+// Expand the loop with both fixed, keeping the round transition in one place.
+macro_rules! phase {
+    ($i:ident, $words:ident, $a:ident, $b:ident, $c:ident, $d:ident, $e:ident,
+     $end:expr, $k:expr, $f:expr) => {{
+        while $i < $end {
+            let t = (($a << 5) | ($a >> 27)).wrapping_add($f)
+                .wrapping_add($e).wrapping_add($k).wrapping_add($words[$i]);
+            $e = $d;
+            $d = $c;
+            $c = ($b << 30) | ($b >> 2);
+            $b = $a;
+            $a = t;
+            $i += 1;
+        }
+    }};
+}
+
 fn compress(state: &mut [u32; 5], bytes: &[u8]) {
     let mut words = [0u32; 80];
-    for i in 0..16 {
+    let mut i = 0usize;
+    while i < 16 {
         let j = i * 4;
-        words[i] = u32::from_be_bytes([bytes[j], bytes[j+1], bytes[j+2], bytes[j+3]]);
+        words[i] = ((bytes[j] as u32) << 24) | ((bytes[j+1] as u32) << 16)
+            | ((bytes[j+2] as u32) << 8) | (bytes[j+3] as u32);
+        i += 1;
     }
-    for i in 16..80 {
+    // These three rotation distances are fixed by SHA-1. Use their
+    // complementary shifts directly to avoid per-round count handling.
+    while i < 80 {
         let x = words[i-3] ^ words[i-8] ^ words[i-14] ^ words[i-16];
-        words[i] = x.rotate_left(1);
+        words[i] = (x << 1) | (x >> 31);
+        i += 1;
     }
     let mut a = state[0];
     let mut b = state[1];
     let mut c = state[2];
     let mut d = state[3];
     let mut e = state[4];
-    for i in 0..80 {
-        let (f, k) = if i < 20 {
-            ((b & c) | (!b & d), 0x5a827999u32)
-        } else if i < 40 {
-            (b ^ c ^ d, 0x6ed9eba1u32)
-        } else if i < 60 {
-            ((b & c) | (c & d) | (b & d), 0x8f1bbcdcu32)
-        } else {
-            (b ^ c ^ d, 0xca62c1d6u32)
-        };
-        let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e)
-            .wrapping_add(k).wrapping_add(words[i]);
-        e = d;
-        d = c;
-        c = b.rotate_left(30);
-        b = a;
-        a = t;
-    }
+    i = 0;
+    phase!(i, words, a, b, c, d, e, 20, 0x5a827999u32, (b & c) | (!b & d));
+    phase!(i, words, a, b, c, d, e, 40, 0x6ed9eba1u32, b ^ c ^ d);
+    phase!(i, words, a, b, c, d, e, 60, 0x8f1bbcdcu32, (b & c) | (c & d) | (b & d));
+    phase!(i, words, a, b, c, d, e, 80, 0xca62c1d6u32, b ^ c ^ d);
     state[0] = state[0].wrapping_add(a);
     state[1] = state[1].wrapping_add(b);
     state[2] = state[2].wrapping_add(c);

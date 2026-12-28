@@ -161,3 +161,57 @@ Names of intermediate bases are checked during expansion.
 The fixture uses `get @PATH` as shorthand for a name calculated by the
 driver. It exercises a packed hit and a later loose addition, then the
 driver separately corrupts a record, a base rank and the final extent.
+
+## Timed workload
+
+The `speed` entry takes the regular replay grants plus `--grant clock`.
+Its driver generates 2,000 edits of one numbered text line in file `f`.
+Every edit is distinct. Each run uses an empty directory. Timed intervals
+are elapsed monotonic nanoseconds inside the executable.
+
+1. Replay add and commit commands and write 6,000 loose objects.
+2. Produce the complete log string from the last commit.
+3. Hash, compress and write the pack from the arena.
+
+Generation, compilation, final trace output and independent comparisons
+are outside the timed intervals. Python verifies all 6,000 loose files,
+the complete log and the entire pack for each implementation. Rust uses
+`rustc -O`, system libcrypto, an ordered store and a separate traversal
+that sorts the reachable set. valvalia uses the regular replay path,
+including command reply formatting, a hash map and a heap. These numbers
+measure the implementations together with filesystem and scheduler costs.
+
+```sh
+python3 -B examples/programs/commitweave/speed.py interpreter
+python3 -B examples/programs/commitweave/speed.py native
+```
+
+For a shorter trial use `--count 12`. The regular check through stage 11
+also runs [a reduced timing case](fixtures/rotations.vva) for the three
+constant rotation distances in SHA-1 and checks its answer independently.
+
+### Observations on devmain
+
+Elapsed milliseconds for the same 2,000 edits, one run per row with the
+679b0d410 compiler. The Rust control used rustc 1.97.0. Each engine had
+its own Rust control. These shared-host observations include scheduling
+variation. In particular, the native repack was slower in the final run.
+
+| Implementation | Commits | Log | Repack | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Interpreter before | 224675.790 | 42623.297 | 233726.475 | 501025.562 |
+| Interpreter after | 207752.149 | 43460.353 | 198882.243 | 450094.746 |
+| Rust with interpreter after | 72.199 | 0.815 | 7.058 | 80.073 |
+| Native before | 118.402 | 6.595 | 23.052 | 148.049 |
+| Native after | 106.129 | 8.117 | 29.482 | 143.728 |
+| Rust with native after | 81.780 | 1.255 | 12.895 | 95.930 |
+
+The final interpreter/native ratio was 3,131.6. Commit creation was the
+largest interval in both final runs. The first trial replaced fixed
+rotations alone. It improved the small case but took 506,038 ms and
+160 ms overall. The final version also selects a Boolean function and
+constant once per 20-round phase and assembles big-endian words directly.
+The baseline used the parent revision of this change's `digest.vva`
+with the same benchmark driver. To reproduce it, copy the program to a
+scratch directory, replace only that file with its pre-change version
+and run the copied `speed.py` from the repository root.

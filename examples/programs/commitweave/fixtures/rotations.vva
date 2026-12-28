@@ -1,0 +1,28 @@
+// The three constant rotations in the message schedule and rounds.
+fn mix(mut x: u32, direct: bool) -> u32 {
+    for i in 0..16384u32 {
+        x ^= i;
+        if direct {
+            x = (x << 1) | (x >> 31);
+            x = ((x << 5) | (x >> 27)).wrapping_add(i);
+            x = (x << 30) | (x >> 2);
+        } else {
+            x = x.rotate_left(1);
+            x = x.rotate_left(5).wrapping_add(i);
+            x = x.rotate_left(30);
+        }
+    }
+    x
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let start = clock.nanoseconds().unwrap();
+    let old = mix(0x67452301, false);
+    let middle = clock.nanoseconds().unwrap();
+    let new = mix(0x67452301, true);
+    let finish = clock.nanoseconds().unwrap();
+    assert_eq!(old, new);
+    let before = middle - start;
+    let after = finish - middle;
+    out.write(format!("rotations {before} {after} {new}\n").as_bytes());
+}
