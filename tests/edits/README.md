@@ -1,5 +1,7 @@
 # Finished edits
 
+See the [first run](first/README.md) for the measured shares and answers.
+
 This manual benchmark contains 60 single-file edits. Thirty use valvalia
 features and thirty exercise arithmetic, slices and ordinary data types.
 Run from the repository root with Python 3.11 or later and a compiler built
