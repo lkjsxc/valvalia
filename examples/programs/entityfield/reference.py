@@ -96,6 +96,16 @@ class Field:
         elif op == "move":
             self.advance(emit)
             self.execute("join", [], emit)
+        elif op == "plan":
+            from itertools import permutations
+            names = ["motion", "contacts", "events", "age", "commit"]
+            for order in permutations(range(5)):
+                if all(order.index(i) < order.index(j) for i, j in zip(a[::2], a[1::2])):
+                    for i in order:
+                        emit("run", names[i])
+                    break
+            else:
+                emit("cycle")
         else:
             raise ValueError(op)
 

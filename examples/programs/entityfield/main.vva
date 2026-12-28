@@ -4,6 +4,7 @@ use store::Store;
 use components::{Position, Velocity};
 mod query;
 mod motion;
+mod systems;
 mod ids;
 use ids::Pool;
 
@@ -105,6 +106,7 @@ impl Field {
                 }
                 query::report(&self.pos, &self.vel, &self.mass, log);
             }
+            "plan" => systems::schedule(a, log),
             "join" => query::report(&self.pos, &self.vel, &self.mass, log),
             _ => log.push_str("unknown\n"),
         }

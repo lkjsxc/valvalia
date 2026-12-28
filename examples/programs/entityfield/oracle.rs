@@ -125,6 +125,21 @@ impl Field {
                 self.advance();
                 self.execute("join", &[]);
             }
+            "plan" => {
+                let names = ["motion", "contacts", "events", "age", "commit"];
+                let mut indegree = [0; 5];
+                for edge in a.chunks_exact(2) { indegree[edge[1] as usize] += 1; }
+                let mut order = Vec::new();
+                while let Some(i) = indegree.iter().position(|&n| n == 0) {
+                    indegree[i] = -1;
+                    order.push(names[i]);
+                    for edge in a.chunks_exact(2).filter(|e| e[0] == i as i32) {
+                        indegree[edge[1] as usize] -= 1;
+                    }
+                }
+                if order.len() < 5 { println!("cycle"); }
+                else { for name in order { println!("run {name}"); } }
+            }
             _ => panic!("{op}"),
         }
     }
