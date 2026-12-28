@@ -16,7 +16,7 @@ pub(super) struct Forwarding {
     pub(super) recursive: BTreeSet<String>,
 }
 
-fn region(scope: usize, name: &str) -> Region {
+pub(super) fn region(scope: usize, name: &str) -> Region {
     Region {
         scope: if name == "'static" { 0 } else { scope },
         name: name.to_string(),
@@ -29,7 +29,7 @@ fn named_region(scope: usize, label: &Label) -> Option<Region> {
         _ => None,
     }
 }
-fn insert_outlives(edges: &mut BTreeMap<Region, BTreeSet<Region>>, long: Region, short: Region) {
+pub(super) fn insert_outlives(edges: &mut BTreeMap<Region, BTreeSet<Region>>, long: Region, short: Region) {
     if edges.contains_key(&long) {
         edges.get_mut(&long).unwrap().insert(short);
     } else {
@@ -304,6 +304,11 @@ impl Compiler<'_> {
                 }
                 if !matches!(leaf.label, Label::Lifetime(_) | Label::Static | Label::Elided { .. }) {
                     scope.unnamed.insert(input.clone());
+                }
+                if self.contracts.is_none() {
+                    for long in self.bound_lifetimes(instance.source, &leaf.label) {
+                        insert_outlives(&mut scope.outlives, region.clone(), super::type_outlives::region(instance.source, &long));
+                    }
                 }
                 scope.exchanged |= scope.parameters.get(&input).is_some_and(|known| known != &region);
                 scope.parameters.insert(input, region);
@@ -626,6 +631,10 @@ impl Compiler<'_> {
                 }
             }
         }
+        // With hidden slots a name that a bound fixes is the region of its member.
+        if let Some(labels) = self.contracts.as_ref().and_then(|contracts| contracts.slot_labels.get(&target)) {
+            for (label, region) in labels { insert_region(&mut bindings, label.clone(), region.clone()); }
+        }
         // If 'long: 'short and the call fixes 'short to an enclosing region,
         // every 'long argument must outlive that same enclosing obligation.
         let edges = self.region_edges(instance.source);
@@ -684,6 +693,9 @@ impl Compiler<'_> {
                 }
                 type_regions.get_mut(&name).unwrap().insert(region);
             }
+        }
+        if let Some(contracts) = &self.contracts {
+            if let Some(returned) = contracts.slot_requirements.get(&target) { requirements.extend_from_slice(returned); }
         }
         let mut supplied: BTreeSet<String> = BTreeSet::new();
         for (argument, parameter) in self.source.functions[instance.source]
@@ -909,7 +921,7 @@ impl Compiler<'_> {
                     for input in from {
                         // No name ties a type parameter to an input of another
                         // type. The body takes the view from there, so a bound does.
-                        let mut known = matches!(label, Label::Parameter(_, _));
+                        let mut known = matches!(label, Label::Parameter(_, _)) || input.index >= source.params.len();
                         for (candidate, other, _) in &inputs {
                             if candidate == input && covers(other, label) { known = true; }
                         }
@@ -1107,6 +1119,7 @@ impl Compiler<'_> {
                 // or a coincidentally equal source variable name.
                 Scope::default()
             };
+            self.slot_regions(*function_index, &mut scope);
             if let Some(body) = self.scoped_bodies.get(function_index) {
                 if let Some(owner) = body.source_scope {
                     for (long, shorts) in self.region_edges(owner) {

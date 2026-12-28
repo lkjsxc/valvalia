@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// 'y outlives 'x, and the item of I gives 'x the lifetime 'a. So J must live as long as 'a.
+fn later<'x, 'y: 'x, I: Iterator<Item = &'x usize>, J: Iterator<Item = &'y usize>>(_i: I, mut j: J) -> &'x usize { j.next().unwrap() }
+fn local<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = [7usize]; later(it, own.iter()) }
+pub fn main() -> usize { 1 }

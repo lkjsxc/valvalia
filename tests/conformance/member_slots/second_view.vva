@@ -1,0 +1,11 @@
+// expect: value 38
+// An iterator with a closure holds two views. The bound means the items, and
+// the result does not borrow what the closure looks at.
+fn first<'a, I: Iterator<Item = &'a usize>>(mut items: I) -> &'a usize { items.next().unwrap() }
+pub fn probe() -> usize {
+    let items = vec![1usize, 3, 5];
+    let mut least = 2usize;
+    let found = first(items.iter().filter(|item| **item > least));
+    least = 8;
+    *found * 10 + least
+}

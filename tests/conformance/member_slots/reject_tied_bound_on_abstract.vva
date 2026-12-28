@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// The bound stands on the abstract iterator, and the equality holds in both directions.
+fn pick<J: Iterator, I: Iterator<Item = J::Item>>(_i: I, mut j: J) -> J::Item { j.next().unwrap() }
+fn wrong<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = [1usize]; pick(it, own.iter()) }
+pub fn probe() -> usize { 1 }

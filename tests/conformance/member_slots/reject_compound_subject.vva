@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A bound on a type around J ties J to the member as well.
+fn listed<I: Iterator, J>(_i: I, j: J) -> I::Item where Vec<J>: IntoIterator<Item = I::Item> { vec![j].into_iter().next().unwrap() }
+fn local<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = 7usize; listed(it, &own) }
+pub fn main() -> usize { 1 }

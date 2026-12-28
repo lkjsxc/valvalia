@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// Both parameters give views for 'a, so the result borrows from both, whatever
+// the body returns.
+fn first<'a, I: Iterator<Item = &'a u8>>(mut items: I, _others: I) -> Option<&'a u8> { items.next() }
+pub fn probe() -> bool {
+    let (left, mut right) = (vec![1u8], vec![2u8]);
+    let found = first(left.iter(), right.iter());
+    right[0] = 7;
+    found == Some(&1)
+}

@@ -346,7 +346,7 @@ impl Compiler<'_> {
 
     /// The callees of a body with their arguments, and the closures it builds
     /// with the local that holds each one.
-    fn inner_bodies(&self, id: usize) -> Vec<(usize, Vec<usize>, bool)> {
+    pub(super) fn inner_bodies(&self, id: usize) -> Vec<(usize, Vec<usize>, bool)> {
         let mut result = Vec::new();
         let function = &self.functions[id];
         for instruction in &function.body {
@@ -548,6 +548,7 @@ impl Compiler<'_> {
             (Label::Lifetime(short), Label::Lifetime(long)) => self.declared_outlives(source, long, short),
             (Label::Parameter(left, _), Label::Parameter(right, _)) => left == right,
             (Label::Associated(left, _), Label::Associated(right, _)) => left == right,
+            (Label::Lifetime(_), _) => self.member_stores(source, &self.proven_members(source), &supplied, &stored),
             _ => false,
         }
     }

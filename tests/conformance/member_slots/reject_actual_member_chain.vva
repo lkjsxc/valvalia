@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// `chain` takes what converts to an iterator with the same item. Its bound is on
+// IntoIterator, whose item is the one of the slice iterator that converts to itself.
+fn wrong<'b, 'a, I: Iterator<Item = &'a usize>>(it: I, o: &'b [usize]) -> &'a usize { it.chain(o.iter()).last().unwrap() }
+pub fn probe() -> usize { 1 }

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// The item of the third iterator is that of the first by way of the second.
+fn pick<I: Iterator, J: Iterator<Item = I::Item>, K: Iterator<Item = J::Item>>(_i: I, _j: J, mut k: K) -> I::Item { k.next().unwrap() }
+fn wrong<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = [1usize]; pick(it, Some(&7usize).into_iter(), own.iter()) }
+pub fn probe() -> usize { 1 }

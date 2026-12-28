@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {}
+// `S: R<'x>` holds for `H<&'b usize>` only if 'b is 'x, which the items make 'a.
+trait Q<'x>{ fn q(&self)->&'x usize; }
+impl<'x> Q<'x> for &'x usize{ fn q(&self)->&'x usize{ self } }
+struct H<S>{s:S}
+trait R<'x>{ fn r(&self)->&'x usize; }
+impl<'x,S:Q<'x>> R<'x> for H<S>{ fn r(&self)->&'x usize{ self.s.q() } }
+fn pull<'x,I:Iterator<Item=&'x usize>,S:R<'x>>(_i:I,s:S)->&'x usize{ s.r() }
+fn w<'a,'b,I:Iterator<Item=&'a usize>>(it:I,o:&'b usize)->&'a usize{ pull(it,H{s:o}) }
+fn main() -> bool { true }

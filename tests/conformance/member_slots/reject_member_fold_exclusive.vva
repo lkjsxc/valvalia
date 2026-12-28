@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {}
+// The accumulator of 'a cannot become an item of 'b.
+fn w<'a,'b,I:Iterator<Item=&'a mut usize>,J:Iterator<Item=&'b mut usize>>(mut i:I,j:J)->&'a mut usize{ let s=i.next().unwrap(); j.fold(s,|_a,b| b) }
+fn main() -> bool { true }

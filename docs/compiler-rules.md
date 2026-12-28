@@ -42,6 +42,22 @@ records project decisions.
 - Retain solved generic applications by source call and callee identity. Preview referents
  from written reference shapes, then complete unresolved arguments after operand evaluation
  while preserving contextual coercions.
+- In a definition check, a view that only a bound gives comes from a hidden slot parameter:
+ one for each lifetime and referent, by value if shared, behind `&mut` if exclusive. An abstract
+ type stays a plain value. Find a member by its abstract type, its declaring trait and its name,
+ never by its type id. Use slots only where the ordinary form of a definition fails, or where it
+ lends such a view, and keep the ordinary form where a body cannot carry them, as into a closure.
+ Where a bound fixes the region that a closure returns, a returned capture must outlive that region
+ and a returned argument must have a region that does. A closure body that does not settle this
+ leaves the ordinary form.
+ A call relies on the bounds of its callee and of each implementation that proves one of them for a
+ type with an abstract one inside. Where such a bound ties a view of an actual type to a member of an
+ abstract one, by an equality, an argument of a trait or a field of the member's type, each view that
+ can be meant must outlive the member's region. Two members made equal need equal regions. An exclusive
+ view, a `dyn` type, a function pointer or an implementation that is not known leaves the ordinary form.
+ If a definition holds only with slots, check its callers with slots as well. If it holds in both
+ forms, a call with actual types names a view inside them only where no other can be meant. An
+ instance names the views inside its actual type only after the form with slots held.
 - Take advertised opaque callable origins from signature positions. Verify concrete
  containment before admitting the source program.
 - Check the callable binder with the existing fresh-input check. For a `Fn` or `FnMut`

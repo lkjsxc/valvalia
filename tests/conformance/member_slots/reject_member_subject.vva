@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A bound on the member ties J to it: `&'a usize: From<J>` holds for J = &'a usize.
+fn turned<I: Iterator, J>(_i: I, j: J) -> I::Item where I::Item: From<J> { j.into() }
+fn local<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = 7usize; turned(it, &own) }
+pub fn main() -> usize { 1 }

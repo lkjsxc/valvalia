@@ -104,6 +104,7 @@ impl Compiler<'_> {
                     self.remember_item_region(receiver, owner, binding.value);
                 }
             }
+            self.record_member(receiver, &identity, &binding.name, binding.value, substitutions);
             let key = (receiver, identity, binding.name.clone());
             let contracts = self.contracts.as_mut().unwrap();
             if !contracts.equality_sources.contains_key(&key) {

@@ -1,0 +1,13 @@
+// expect: value 34
+// Two exclusive views of a result come from one input each, although the bound
+// gives both the same lifetime.
+fn heads<'a, I: Iterator<Item = &'a mut usize>>(mut left: I, mut right: I) -> (&'a mut usize, &'a mut usize) {
+    (left.next().unwrap(), right.next().unwrap())
+}
+pub fn probe() -> usize {
+    let (mut left, mut right) = (vec![1usize], vec![2usize]);
+    let (one, two) = heads(left.iter_mut(), right.iter_mut());
+    *one += 2;
+    *two += 2;
+    left[0] * 10 + right[0]
+}

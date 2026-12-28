@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// With an actual type the view comes out of that type, here from a local.
+trait Source { type Part; fn part(&self) -> Self::Part; }
+impl<'a> Source for &'a usize { type Part = &'a usize; fn part(&self) -> &'a usize { self } }
+fn give<'a, S: Source<Part = &'a usize>>(source: S) -> &'a usize { source.part() }
+fn local<'a, S: Source<Part = &'a usize>>(_source: S) -> &'a usize { let own = 2usize; give(&own) }
+pub fn main() -> usize { 1 }

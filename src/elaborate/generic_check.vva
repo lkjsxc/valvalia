@@ -155,6 +155,24 @@ pub(super) struct Contracts {
     constants: BTreeMap<(usize, TraitIdentity, String, bool), usize>,
     pub(super) families: BTreeMap<(usize, TraitIdentity, String, Vec<usize>), usize>,
     pub(super) active_families: Vec<(usize, TraitIdentity, String, Vec<usize>)>,
+    // Every associated equality with the text that states it.
+    pub(super) written: Vec<super::member_slots::WrittenMember>,
+    // Function -> its hidden parameters, after the written ones.
+    pub(super) slots: BTreeMap<usize, Vec<super::member_slots::Slot>>,
+    // Callee with hidden parameters -> the regions that its own names stand for.
+    pub(super) slot_labels: BTreeMap<usize, Vec<(super::origins::Label, crate::check::scoped::Region)>>,
+    // Callee with hidden parameters -> what the closures in its arguments return.
+    pub(super) slot_requirements: BTreeMap<usize, Vec<crate::check::scoped::Requirement>>,
+    // Definitions that can still get slots while the slots are given.
+    pub(super) unsettled: BTreeSet<usize>,
+    // Closure body -> its result leaves; None if they are not known yet.
+    pub(super) returned: BTreeMap<usize, Option<Vec<ir::ReturnLeaf>>>,
+    // While the contract of a call with slots is computed.
+    pub(super) slotted: bool,
+    // Definitions that hold only with slots.
+    pub(super) slot_sources: BTreeSet<usize>,
+    // While its calls with actual types get the views that its bounds give.
+    pub(super) naming: Option<usize>,
 }
 
 impl Contracts {
@@ -218,27 +236,39 @@ fn validate_selected(
     validate_derives: bool,
     unit_prefix: Option<&str>,
 ) -> Result<(DefinitionEvidence, Vec<a::Diagnostic>)> {
+    compiler.member_proofs = BTreeSet::new();
     let mut roots = Vec::new();
     for index in definitions.keys() {
         let index = *index;
         if source.functions[index].body.is_some() && verified_definition(source, index) { roots.push(index); }
     }
     let (mut evidence, problems) = verify_batch(source, compiler, definitions, validate_derives,
-        unit_prefix, &roots, false)?;
+        unit_prefix, &roots, false, false)?;
     // A provisional loan can also leave a scoped result without an
     // exact storage contract. Recheck both obligations with the actual
     // returns available. A remaining unsupported operation still fails.
-    if compiler.return_inference.is_empty()
-        || !problems.iter().any(|problem| problem.code == "E_BORROW")
+    if !problems.iter().any(|problem| problem.code == "E_BORROW")
         || problems.iter().any(|problem| problem.code != "E_BORROW" && problem.code != "E_UNSUPPORTED") {
         return Ok((evidence, problems));
     }
+    // A bound can give views that no input holds. Try hidden slots for them.
+    let slots = roots.iter().any(|index: &usize| !compiler.fixed_members(*index).is_empty());
+    let infers = !compiler.return_inference.is_empty();
+    let mut problems = problems;
+    if slots {
+        let types = std::mem::replace(&mut evidence.types, BTreeMap::new());
+        let (retry, diagnostics) = verify_batch(source, compiler, types, validate_derives, unit_prefix, &roots, false, true)?;
+        evidence = retry;
+        problems = diagnostics;
+        if problems.is_empty() { return Ok((evidence, problems)); }
+    }
+    if !infers { return Ok((evidence, problems)); }
 
     // A declaration stub has no returns to observe. Retry the same roots once
     // with concrete return dependencies present before refinement. Retain the
     // original diagnostics if a dependency cannot be elaborated.
     let types = std::mem::replace(&mut evidence.types, BTreeMap::new());
-    match verify_batch(source, compiler, types, validate_derives, unit_prefix, &roots, true) {
+    match verify_batch(source, compiler, types, validate_derives, unit_prefix, &roots, true, slots) {
         Ok((retry, diagnostics)) => {
             if !diagnostics.iter().any(|problem| problem.code != "E_BORROW") {
                 return Ok((retry, diagnostics));
@@ -258,6 +288,7 @@ fn verify_batch(
     unit_prefix: Option<&str>,
     roots: &[usize],
     observe_returns: bool,
+    slots: bool,
 ) -> Result<(DefinitionEvidence, Vec<a::Diagnostic>)> {
     if roots.is_empty() && !validate_derives {
         return Ok((
@@ -295,6 +326,7 @@ fn verify_batch(
     }
     let mut checked_roots = BTreeSet::<usize>::new();
     let mut templates = Vec::new();
+    let mut bodies: Vec<(usize, usize)> = Vec::new();
     let mut problems: Vec<a::Diagnostic> = Vec::new();
     for index in roots {
         let index = *index;
@@ -328,6 +360,7 @@ fn verify_batch(
                         templates.push((function, super::qualified(&item.module, &item.name)));
                     }
                 }
+                bodies.push((index, function));
                 checked_roots.insert(function);
                 let promise = compiler.trait_authority_adapter(index, function)?;
                 checked_roots.insert(promise);
@@ -463,6 +496,11 @@ fn verify_batch(
     }
     if let Err(problem) = compiler.check_phantom_types() { problems.push(problem); }
     if let Err(problem) = compiler.check_static_arguments() { problems.push(problem); }
+    if problems.is_empty() {
+        if slots { compiler.seal_members()?; }
+        bodies.retain(|(_, function): &(usize, usize)| !templates.iter().any(|(kept, _): &(usize, String)| kept == function));
+        compiler.slot_definitions(&bodies, slots);
+    }
     let mut refinement = compiler.closures.checked_functions.clone();
     for function in &compiler.return_inference {
         refinement.insert(*function);
@@ -507,7 +545,7 @@ fn verify_batch(
         problems.push(problem);
     }
     problems.extend_from_slice(&super::static_values::problems(&program, promises));
-    problems.extend_from_slice(&super::closures::check_callable_returns(&program, &compiler.closures));
+    problems.extend_from_slice(&super::closures::check_callable_returns(&program, &compiler.closures, None));
     for problem in crate::check::scoped::check_definitions(&program, &scopes) {
         problems.push(problem);
     }

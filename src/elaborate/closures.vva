@@ -1989,10 +1989,12 @@ impl Builder<'_, '_> {
 /// A producer may narrow the actual origins, but cannot authorize loans
 /// beyond its signature. Compare after ordinary closure-body refinement.
 /// Independent checking still validates every concrete contract and body.
-pub(super) fn check_callable_returns(program: &ir::Program, catalog: &Catalog)
+/// `within` limits the check to the obligations of these functions.
+pub(super) fn check_callable_returns(program: &ir::Program, catalog: &Catalog, within: Option<&BTreeSet<usize>>)
     -> Vec<a::Diagnostic> {
     let mut problems = Vec::new();
     for obligation in &catalog.returns {
+        if within.is_some_and(|functions: &BTreeSet<usize>| !functions.contains(&obligation.function)) { continue; }
         let actual = &program.functions[obligation.function].return_source;
         if obligation.lending && matches!(actual, Some(ir::ReturnSource::Leaves(leaves))
             if leaves.iter().any(|leaf| matches!(leaf.origin, ir::LeafOrigin::Static))) {

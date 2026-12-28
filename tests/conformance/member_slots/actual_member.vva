@@ -1,0 +1,12 @@
+// expect: value 1427
+// A slice iterator can take the place of an abstract one if its views live as long.
+fn pick<I: Iterator, J: Iterator<Item = I::Item>>(_i: I, mut j: J) -> I::Item { j.next().unwrap() }
+fn same<'a, I: Iterator<Item = &'a usize>>(it: I, o: &'a [usize]) -> &'a usize { pick(it, o.iter()) }
+fn longer<'b: 'a, 'a, I: Iterator<Item = &'a usize>>(it: I, o: &'b [usize]) -> &'a usize { pick(it, o.iter()) }
+fn chained<'b: 'a, 'a, I: Iterator<Item = &'a usize>>(it: I, o: &'b [usize]) -> &'a usize { it.chain(o.iter()).last().unwrap() }
+fn beside<'b, 'a, I: Iterator<Item = &'a usize>>(it: I, o: &'b [usize]) -> &'a usize { let mut z = it.zip(o.iter()); z.next().unwrap().0 }
+pub fn probe() -> usize {
+    let v = vec![7usize, 5]; let k = [1usize, 4, 2];
+    let near = { let short = [9usize]; *beside(v.iter(), &short) };
+    1000 * *same(v.iter(), &k) + 100 * *longer(v.iter(), &k[1..]) + 10 * *chained(v.iter(), &k) + near
+}

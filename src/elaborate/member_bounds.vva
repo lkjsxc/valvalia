@@ -1,0 +1,381 @@
+//! The members that the bounds of a definition fix. `I: Iterator<Item = &'a T>`
+//! says that an `I` gives views for 'a, so an actual `I` holds them. The result
+//! and store contracts of an instance then name the views inside its `I`.
+//! A member is its type parameter, the trait that declares it and its name.
+//! These are producer claims: the checker verifies every body and every caller.
+use super::{Compiler, Inferred, a, ir};
+use super::origins::Label;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One fixed member: `subject` is a type parameter or a member of one, as
+/// `I::IntoIter`, and `value` is what the definition writes for it.
+#[derive(Clone, PartialEq)]
+pub(super) struct FixedMember {
+    pub(super) subject: String,
+    pub(super) owner: usize,
+    pub(super) member: String,
+    pub(super) value: a::TypeId,
+}
+
+/// `I::IntoIter::Item` as its subject and its last member.
+pub(super) fn split_member(name: &str) -> Option<(&str, &str)> {
+    let end = name.rfind("::")?;
+    Some((&name[..end], &name[end + 2..]))
+}
+
+impl Compiler<'_> {
+    fn bound_trait(&self, bound: a::TypeId) -> Option<usize> {
+        if self.is_callable_bound(bound) { return None; }
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return None; };
+        crate::generics::bound_identity(self.source, path).declaration()
+    }
+
+    /// The traits that a bound implies: its own and every supertrait.
+    pub(super) fn implied_traits(&self, first: usize) -> BTreeSet<usize> {
+        let mut found: BTreeSet<usize> = BTreeSet::new();
+        let mut pending = vec![first];
+        while let Some(owner) = pending.pop() {
+            if !found.insert(owner) { continue; }
+            for bound in &self.source.traits[owner].bounds {
+                if let Some(parent) = self.bound_trait(*bound) { pending.push(parent); }
+            }
+        }
+        found
+    }
+
+    /// The one trait below a bound that declares the member.
+    pub(super) fn member_owner(&self, first: usize, member: &str) -> Option<usize> {
+        let mut found: Option<usize> = None;
+        for owner in self.implied_traits(first) {
+            if !self.source.traits[owner].associated.iter().any(|item: &a::AssociatedType| item.name == member) { continue; }
+            if found.is_some() { return None; }
+            found = Some(owner);
+        }
+        found
+    }
+
+    /// The name of a type parameter or of a member of one.
+    pub(super) fn subject_name(&self, ty: a::TypeId) -> Option<String> {
+        let a::Type::Path(path) = &self.source.types[ty].kind else { return None; };
+        if let Some(qualification) = &path.qualification {
+            let receiver = self.subject_name(qualification.receiver)?;
+            return Some(format!("{receiver}::{}", path.name));
+        }
+        if path.declaration.is_some() || !path.args.is_empty() || path.name.starts_with('\'') { return None; }
+        Some(path.name.clone())
+    }
+
+    /// Every written bound that a definition may assume, with its subject.
+    pub(super) fn written_bounds(&self, function: usize) -> Vec<(String, a::TypeId)> {
+        let source = &self.source.functions[function];
+        let mut parameters: Vec<a::GenericParam> = source.generics.clone();
+        let mut predicates: Vec<a::WherePredicate> = source.predicates.clone();
+        let mut written: Vec<(String, a::TypeId)> = Vec::new();
+        match self.source.function_owner(a::FunctionId { index: function }) {
+            a::FunctionOwner::Implementation(owner) => {
+                parameters.extend_from_slice(&self.source.impls[owner.index].generics);
+                predicates.extend_from_slice(&self.source.impls[owner.index].predicates);
+            }
+            a::FunctionOwner::Trait(owner) => {
+                parameters.extend_from_slice(&self.source.traits[owner.index].generics);
+                predicates.extend_from_slice(&self.source.traits[owner.index].predicates);
+            }
+            a::FunctionOwner::Free => {}
+        }
+        for parameter in &parameters {
+            if parameter.lifetime { continue; }
+            for bound in &parameter.bounds { written.push((parameter.name.clone(), *bound)); }
+        }
+        for predicate in &predicates {
+            let Some(subject) = self.subject_name(predicate.target) else { continue; };
+            for bound in &predicate.bounds { written.push((subject.clone(), *bound)); }
+        }
+        written
+    }
+
+    /// The members that the bounds of a definition fix, directly or as
+    /// `type IntoIter: Iterator<Item = Self::Item>` does for a fixed `Item`.
+    pub(super) fn fixed_members(&self, function: usize) -> Vec<FixedMember> {
+        let mut found: Vec<FixedMember> = Vec::new();
+        let mut subjects: BTreeSet<(String, usize)> = BTreeSet::new();
+        for (subject, bound) in self.written_bounds(function) {
+            let Some(first) = self.bound_trait(bound) else { continue; };
+            for owner in self.implied_traits(first) { subjects.insert((subject.clone(), owner)); }
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            for binding in &path.bindings {
+                let Some(owner) = self.member_owner(first, &binding.name) else { continue; };
+                let known = FixedMember { subject: subject.clone(), owner, member: binding.name.clone(), value: binding.value };
+                if !found.contains(&known) { found.push(known); }
+            }
+        }
+        if found.is_empty() { return found; }
+        // A member of a member has the values of its owner. The names get
+        // longer at every step, and three steps reach what programs write.
+        for _ in 0usize..3usize {
+            let mut added: BTreeSet<(String, usize)> = BTreeSet::new();
+            for (subject, owner) in &subjects {
+                for item in &self.source.traits[*owner].associated {
+                    if !item.generics.is_empty() { continue; }
+                    for bound in &item.bounds {
+                        let Some(first) = self.bound_trait(*bound) else { continue; };
+                        let nested = format!("{subject}::{}", item.name);
+                        let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
+                        for binding in &path.bindings {
+                            let Some(declared) = self.member_owner(first, &binding.name) else { continue; };
+                            let Some(sibling) = self.subject_name(binding.value) else { continue; };
+                            let Some(sibling) = sibling.strip_prefix("Self::") else { continue; };
+                            let Some(place) = self.member_owner(*owner, sibling) else { continue; };
+                            let mut values: Vec<a::TypeId> = Vec::new();
+                            for known in &found {
+                                if known.subject == *subject && known.owner == place && known.member.as_str() == sibling { values.push(known.value); }
+                            }
+                            for value in values {
+                                let known = FixedMember { subject: nested.clone(), owner: declared, member: binding.name.clone(), value };
+                                if !found.contains(&known) { found.push(known); }
+                            }
+                        }
+                        for implied in self.implied_traits(first) { added.insert((nested.clone(), implied)); }
+                    }
+                }
+            }
+            let before = subjects.len();
+            for entry in added { subjects.insert(entry); }
+            if subjects.len() == before { break; }
+        }
+        found
+    }
+
+    /// The lifetimes that the bounds give the views of an input. `T` holds the
+    /// views of each of its members, `T::X` only those of X and of its own.
+    fn member_lifetimes(&self, members: &[FixedMember], label: &Label) -> BTreeSet<String> {
+        let mut found: BTreeSet<String> = BTreeSet::new();
+        let mut pending: Vec<String> = Vec::new();
+        match label {
+            Label::Parameter(name, _) | Label::Associated(name, _) => pending.push(name.clone()),
+            _ => return found,
+        }
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) { continue; }
+            let below = format!("{name}::");
+            for known in members {
+                let own = known.subject == name || known.subject.as_str().starts_with(&below)
+                    || split_member(&name).is_some_and(|(subject, member): (&str, &str)| -> bool {
+                        known.subject == subject && known.member == member
+                    });
+                if own { self.value_names(known.value, &mut found, &mut pending); }
+            }
+        }
+        found
+    }
+
+    /// The lifetimes, type parameters and members of them that a type names.
+    fn value_names(&self, ty: a::TypeId, lifetimes: &mut BTreeSet<String>, subjects: &mut Vec<String>) {
+        let mut pending = vec![ty];
+        while let Some(next) = pending.pop() {
+            match &self.source.types[next].kind {
+                a::Type::Ref { lifetime, inner, .. } => {
+                    if lifetime.starts_with('\'') { lifetimes.insert(lifetime.clone()); }
+                    pending.push(*inner);
+                }
+                a::Type::Path(path) => {
+                    if path.name.starts_with('\'') { lifetimes.insert(path.name.clone()); continue; }
+                    if let Some(name) = self.subject_name(next) { subjects.push(name); continue; }
+                    pending.extend_from_slice(&path.args);
+                }
+                a::Type::Tuple(items) => pending.extend_from_slice(items),
+                a::Type::Slice(inner) | a::Type::Array { inner, .. } => pending.push(*inner),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether calls name the views inside an actual type argument. In a
+    /// definition check a function that needs slots does, and one that holds with
+    /// them for its calls with actual types; others keep the contract that their
+    /// callers were always checked with.
+    fn lends_bound_views(&self, function: usize) -> bool {
+        match &self.contracts {
+            Some(contracts) => contracts.slot_sources.contains(&function) || contracts.naming == Some(function),
+            None => self.member_proofs.contains(&function),
+        }
+    }
+
+    /// The members that the contract of a call with actual types may use.
+    pub(super) fn proven_members(&self, function: usize) -> Vec<FixedMember> {
+        if self.lends_bound_views(function) { self.fixed_members(function) } else { Vec::new() }
+    }
+
+    /// The lifetimes that an input of a definition has by its bounds.
+    pub(super) fn bound_lifetimes(&self, function: usize, label: &Label) -> BTreeSet<String> {
+        if !self.member_proofs.contains(&function) || !matches!(label, Label::Parameter(..) | Label::Associated(..)) { return BTreeSet::new(); }
+        self.member_lifetimes(&self.fixed_members(function), label)
+    }
+
+    fn member_outlives(&self, function: usize, members: &[FixedMember], input: &Label, output: &Label) -> bool {
+        let Label::Lifetime(short) = output else { return false; };
+        self.member_lifetimes(members, input).iter().any(|long: &String| self.promised_outlives(function, long, short))
+    }
+
+    /// Whether an input holds views of a member that a bound gives the region of
+    /// a stored view, as `it: I` and `out: &mut Vec<&'a T>` do.
+    pub(super) fn member_stores(&self, function: usize, members: &[FixedMember], input: &Label, stored: &Label) -> bool {
+        !members.is_empty() && self.member_outlives(function, members, input, stored)
+    }
+
+    /// Add the views inside an actual type argument to the result that a bound
+    /// lets them supply. The body then shows which inputs it really returns; the
+    /// inputs that the signature named without the bounds stay as they were. So
+    /// does the only view inside a parameter: the bound can mean no other one.
+    /// Of several, as in an iterator with a closure or in one over the texts of a
+    /// Vec, only the body tells which. It also tells how two exclusive views of a
+    /// result share the inputs: naming each input for both would alias them.
+    pub(super) fn with_member_views(&self, index: usize, source: &a::Function, locals: &[ir::Local], result: usize,
+        previous: Option<ir::ReturnSource>, inferred: Option<Inferred>) -> (Option<ir::ReturnSource>, Option<Inferred>) {
+        // A definition whose slots do not hold must not lend its views further.
+        let proven = self.lends_bound_views(index) || self.contracts.is_some() && previous.is_none();
+        if !proven || !self.has_view(result) { return (previous, inferred); }
+        let members = self.fixed_members(index);
+        if members.is_empty() { return (previous, inferred); }
+        let mut inputs: Vec<(ir::InputLeaf, super::origins::RegionLeaf, bool)> = Vec::new();
+        for (at, parameter) in source.params.iter().enumerate() {
+            for leaf in self.region_leaves(index, parameter.ty, locals[at].ty) {
+                let input = ir::InputLeaf { index: at, projections: leaf.path.clone() };
+                let mutable = self.exclusive_leaf(locals[at].ty, &leaf.path);
+                inputs.push((input, leaf, mutable));
+            }
+        }
+        let known = self.restated(locals, result, &previous);
+        // A pair claim says more than any bound.
+        if known.iter().any(|leaf: &ir::ReturnLeaf| leaf.separated) { return (previous, inferred); }
+        let mut changed = false;
+        let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
+        let mut named: Vec<ir::ReturnLeaf> = Vec::new();
+        let mut tied: Vec<ir::ReturnLeaf> = Vec::new();
+        let written = self.region_leaves(index, source.result, result);
+        let mut exclusive_views = 0usize;
+        for (_, mutable) in crate::check::reference_paths(&self.types, result) { if mutable { exclusive_views += 1usize; } }
+        for (path, mutable) in crate::check::reference_paths(&self.types, result) {
+            let mut before: Option<ir::ReturnLeaf> = None;
+            for leaf in &known {
+                if leaf.projections == path { before = Some(leaf.clone()); break; }
+            }
+            let mut from: Vec<ir::InputLeaf> = Vec::new();
+            let mut slots: Vec<ir::InputLeaf> = Vec::new();
+            for output in &written {
+                if output.preserve || output.path != path { continue; }
+                for (input, leaf, exclusive) in &inputs {
+                    if !self.member_outlives(index, &members, &leaf.label, &output.label) { continue; }
+                    if !leaf.preserve && (!mutable || *exclusive) || leaf.preserve && !mutable && !*exclusive { from.push(input.clone()); }
+                    if mutable && *exclusive && leaf.preserve && leaf.mutable_storage { slots.push(input.clone()); }
+                }
+            }
+            let mut only: Vec<ir::InputLeaf> = Vec::new();
+            for input in &from {
+                let mut views = 0usize;
+                for (other, _, _) in &inputs { if other.index == input.index { views += 1usize; } }
+                if views == 1usize && !only.contains(input) && !self.leads_on(locals[input.index].ty, &input.projections) { only.push(input.clone()); }
+            }
+            if !only.is_empty() && (!mutable || exclusive_views == 1usize) {
+                tied.push(ir::ReturnLeaf { store: None, separated: false, projections: path.clone(), origin: origin_of(only) });
+            }
+            // A shared input that shares the lifetime supplies no exclusive view.
+            let before = before.filter(|leaf: &ir::ReturnLeaf| !mutable || match &leaf.origin {
+                ir::LeafOrigin::Inputs { inputs, .. } => inputs.iter().any(|input: &ir::InputLeaf|
+                    self.exclusive_leaf(locals[input.index].ty, &input.projections)),
+                _ => true,
+            });
+            let Some(before) = before else {
+                changed = true;
+                let origin = if !from.is_empty() || !mutable { origin_of(from) }
+                    else if slots.len() == 1usize && crate::check::takes(&self.types, locals, source.params.len(), &slots[0usize]) {
+                        ir::LeafOrigin::Taken(slots[0usize].clone())
+                    } else { return (previous, inferred); };
+                leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path, origin });
+                continue;
+            };
+            let mut leaf: ir::ReturnLeaf = before.clone();
+            let old: Vec<ir::InputLeaf> = match &before.origin {
+                ir::LeafOrigin::Inputs { inputs, .. } => inputs.clone(),
+                _ => Vec::new(),
+            };
+            from.retain(|input: &ir::InputLeaf| !old.contains(input));
+            if !from.is_empty() && !matches!(before.origin, ir::LeafOrigin::Taken(_)) {
+                changed = true;
+                if !old.is_empty() { named.push(before.clone()); }
+                for input in &old { from.push(input.clone()); }
+                leaf.origin = origin_of(from);
+            } else if !old.is_empty() { named.push(before.clone()); }
+            leaves.push(leaf);
+        }
+        if !changed { return (previous, inferred); }
+        // In a definition check no body tells which of several views is returned,
+        // so the call names the certain ones only.
+        if self.contracts.as_ref().is_some_and(|contracts| contracts.naming == Some(index)) {
+            let mut certain = known.clone();
+            for leaf in tied { keep_tied(&mut certain, leaf); }
+            for leaf in &leaves {
+                if !certain.iter().any(|named: &ir::ReturnLeaf| named.store.is_none() && named.projections == leaf.projections) { return (previous, inferred); }
+            }
+            return (Some(ir::ReturnSource::Leaves(certain)), inferred);
+        }
+        for leaf in &known { if leaf.store.is_some() { leaves.push(leaf.clone()); } }
+        let mut inferred = match inferred {
+            Some(known) => known,
+            None => Inferred { fallback: Vec::new(), named, declared: false },
+        };
+        for leaf in tied { keep_tied(&mut inferred.named, leaf); }
+        (Some(ir::ReturnSource::Leaves(leaves)), Some(inferred))
+    }
+
+    /// A result contract, written leaf by leaf.
+    pub(super) fn restated(&self, locals: &[ir::Local], result: usize, contract: &Option<ir::ReturnSource>) -> Vec<ir::ReturnLeaf> {
+        match contract {
+            None => Vec::new(),
+            Some(ir::ReturnSource::Leaves(leaves)) => leaves.clone(),
+            Some(ir::ReturnSource::Parameter { index, projections }) => self.parameter_leaves(locals, result, *index, projections),
+            Some(ir::ReturnSource::Static) => {
+                let mut leaves = Vec::new();
+                for (path, _) in crate::check::reference_paths(&self.types, result) {
+                    leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path, origin: ir::LeafOrigin::Static });
+                }
+                leaves
+            }
+        }
+    }
+
+    /// Whether a view leads to further views.
+    fn leads_on(&self, root: usize, path: &[ir::Projection]) -> bool {
+        crate::check::projected_type(&self.types, root, path).is_some_and(|ty: usize| -> bool {
+            let referent = match self.types[ty].kind { ir::TypeKind::Ref { inner, .. } => inner, _ => ty };
+            match self.types[referent].kind {
+                ir::TypeKind::Slice { inner, .. } => self.has_view(inner),
+                _ => referent == ty || self.has_view(referent),
+            }
+        })
+    }
+
+    pub(super) fn exclusive_leaf(&self, root: usize, path: &[ir::Projection]) -> bool {
+        crate::check::projected_type(&self.types, root, path).is_some_and(|ty: usize| -> bool {
+            matches!(self.types[ty].kind, ir::TypeKind::Ref { mutable: true, .. })
+        })
+    }
+}
+
+/// Name these inputs too for a part of the result.
+fn keep_tied(named: &mut Vec<ir::ReturnLeaf>, leaf: ir::ReturnLeaf) {
+    let Some(at) = named.iter().position(|known: &ir::ReturnLeaf| known.store == leaf.store && known.projections == leaf.projections) else { named.push(leaf); return; };
+    let mut inputs: Vec<ir::InputLeaf> = Vec::new();
+    for first in [true, false] {
+        let origin = if first { &named[at].origin } else { &leaf.origin };
+        if let ir::LeafOrigin::Inputs { inputs: found, .. } = origin {
+            for input in found { if !inputs.contains(input) { inputs.push(input.clone()); } }
+        }
+    }
+    named[at].origin = origin_of(inputs);
+}
+
+/// A bounded origin; no input means that the view is static.
+pub(super) fn origin_of(inputs: Vec<ir::InputLeaf>) -> ir::LeafOrigin {
+    if inputs.is_empty() { ir::LeafOrigin::Static } else { ir::LeafOrigin::Inputs { inputs, exact: false } }
+}

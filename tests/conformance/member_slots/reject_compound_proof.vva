@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The implementation that proves the bound on the pair makes V the item of X.
+trait Mark {}
+struct Pair<X, V> { x: X, v: V }
+impl<X: Iterator<Item = V>, V> Mark for Pair<X, V> {}
+fn marked<X: Iterator, V>(mut pair: Pair<X, V>) -> X::Item where Pair<X, V>: Mark { pair.x.next().unwrap() }
+fn local<'a, I: Iterator<Item = &'a usize>>(it: I) -> &'a usize { let own = 7usize; marked(Pair { x: it, v: &own }) }
+pub fn main() -> usize { 1 }
