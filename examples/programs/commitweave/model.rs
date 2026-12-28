@@ -295,6 +295,97 @@ fn lines(a: &[u8], b: &[u8]) {
     println!("edits {} {}", d[0][0], hex(&result));
 }
 
+fn number(n: usize) -> [u8; 4] {
+    u32::try_from(n).unwrap().to_be_bytes()
+}
+fn delta(base: &[u8], target: &[u8]) -> Vec<u8> {
+    let mut out = number(target.len()).to_vec();
+    let mut pending = Vec::<u8>::new();
+    let flush = |data: &mut Vec<u8>, out: &mut Vec<u8>| {
+        if !data.is_empty() {
+            out.push(b'I');
+            out.extend(number(data.len()));
+            out.append(data);
+        }
+    };
+    let mut rest = target;
+    while !rest.is_empty() {
+        if rest.len() >= 10 {
+            if let Some(pos) = base.windows(10).position(|w| w[..4] == rest[..4]) {
+                let length = base[pos..]
+                    .iter()
+                    .zip(rest)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                if length >= 10 {
+                    flush(&mut pending, &mut out);
+                    out.push(b'C');
+                    out.extend(number(pos));
+                    out.extend(number(length));
+                    rest = &rest[length..];
+                    continue;
+                }
+            }
+        }
+        pending.push(rest[0]);
+        rest = &rest[1..];
+    }
+    flush(&mut pending, &mut out);
+    out
+}
+fn word(bytes: &[u8], at: usize) -> Result<usize, Problem> {
+    Ok(u32::from_be_bytes(
+        bytes
+            .get(at..at + 4)
+            .ok_or(("short", at))?
+            .try_into()
+            .unwrap(),
+    ) as usize)
+}
+fn patch(base: &[u8], cmd: &[u8]) -> Result<Vec<u8>, Problem> {
+    let len = word(cmd, 0)?;
+    if len > 1 << 24 {
+        return Err(("delta-limit", 0));
+    }
+    let mut pos = 4;
+    let mut result = vec![];
+    while pos < cmd.len() {
+        let at = pos;
+        let tag = cmd[pos];
+        pos += 1;
+        let (n, bytes) = match tag {
+            b'C' => {
+                let start = word(cmd, pos)?;
+                let n = word(cmd, pos + 4)?;
+                pos += 8;
+                (n, base.get(start..start + n).ok_or(("outside", at))?)
+            }
+            b'I' => {
+                let n = word(cmd, pos)?;
+                pos += 4;
+                if n + result.len() > len {
+                    return Err(("output", at));
+                }
+                let bytes = cmd.get(pos..pos + n).ok_or(("short", pos))?;
+                pos += n;
+                (n, bytes)
+            }
+            _ => return Err(("opcode", at)),
+        };
+        if n == 0 {
+            return Err(("empty-op", at));
+        }
+        if result.len() + n > len {
+            return Err(("output", at));
+        }
+        result.extend_from_slice(bytes);
+    }
+    if result.len() != len {
+        return Err(("incomplete", pos));
+    }
+    Ok(result)
+}
+
 fn main() {
     let mut paths = Paths::new();
     let mut head = String::from("main");
@@ -390,6 +481,19 @@ fn main() {
         } else if let Some(args) = line.strip_prefix("lines ") {
             let (a, b) = args.split_once(' ').unwrap();
             lines(&store[&paths[a]][5..], &store[&paths[b]][5..]);
+        } else if let Some(args) = line.strip_prefix("delta ") {
+            let (a, b) = args.split_once(' ').unwrap();
+            let (base, target) = (&store[&paths[a]][5..], &store[&paths[b]][5..]);
+            let stream = delta(base, target);
+            let rebuilt = patch(base, &stream).unwrap();
+            assert_eq!(rebuilt, target);
+            println!("delta {} {}", hex(&stream), hex(&rebuilt));
+        } else if let Some(args) = line.strip_prefix("apply ") {
+            let (a, stream) = args.split_once(' ').unwrap();
+            match patch(&store[&paths[a]][5..], &unhex(stream)) {
+                Ok(result) => println!("apply {}", hex(&result)),
+                Err((code, pos)) => println!("error {code} {pos}"),
+            }
         } else {
             panic!("unexpected command {line}");
         }

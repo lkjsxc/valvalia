@@ -38,6 +38,75 @@ def line_script(old, new):
     return "".join(k + b.hex() + "\n" for k, b in script) + f"edits {edits} {new.hex()}\n"
 
 
+def word(n):
+    return n.to_bytes(4, "big")
+
+
+def delta(base, target):
+    from itertools import takewhile
+    from operator import eq
+    from itertools import starmap
+
+    stream = bytearray(word(len(target)))
+    i = start = 0
+    while i + 10 <= len(target):
+        offset = base.find(target[i:i+4], 0, max(0, len(base)-6))
+        if offset >= 0:
+            common = starmap(eq, zip(base[offset:], target[i:]))
+            n = sum(takewhile(bool, common))
+            if n >= 10:
+                if start < i:
+                    stream += frame(b"I", target[start:i])
+                stream += b"C" + word(offset) + word(n)
+                i += n
+                start = i
+                continue
+        i += 1
+    if start < len(target):
+        stream += frame(b"I", target[start:])
+    return stream
+
+
+def apply(base, stream):
+    from io import BytesIO
+
+    source = BytesIO(stream)
+    out = bytearray()
+
+    def take(n):
+        at = source.tell()
+        data = source.read(n)
+        if len(data) != n:
+            raise ValueError(f"short {at}")
+        return data
+
+    def size():
+        return int.from_bytes(take(4), "big")
+
+    total = size()
+    if total > 2**24:
+        raise ValueError("delta-limit 0")
+    while source.tell() < len(stream):
+        pos = source.tell()
+        op = take(1)
+        if op == b"C":
+            start, n = size(), size()
+            if start + n > len(base):
+                raise ValueError(f"outside {pos}")
+        elif op == b"I":
+            n = size()
+        else:
+            raise ValueError(f"opcode {pos}")
+        if not n:
+            raise ValueError(f"empty-op {pos}")
+        if n > total - len(out):
+            raise ValueError(f"output {pos}")
+        out.extend(take(n) if op == b"I" else base[start:start+n])
+    if len(out) != total:
+        raise ValueError(f"incomplete {len(stream)}")
+    return bytes(out)
+
+
 class Model:
     def __init__(self, store):
         self.store = store
@@ -185,6 +254,18 @@ class Model:
             return self.diff(*args.split())
         if cmd == "lines":
             return line_script(*(self.store[self.paths[p]][5:] for p in args.split()))
+        if cmd == "delta":
+            base, target = (self.store[self.paths[p]][5:] for p in args.split())
+            stream = delta(base, target)
+            assert apply(base, stream) == target
+            return f"delta {stream.hex()} {target.hex()}\n"
+        if cmd == "apply":
+            path, data = args.split()
+            base = self.store[self.paths[path]][5:]
+            try:
+                return f"apply {apply(base, bytes.fromhex(data)).hex()}\n"
+            except ValueError as error:
+                return f"error {error}\n"
         raise ValueError(line)
 
     def fixture(self, path):

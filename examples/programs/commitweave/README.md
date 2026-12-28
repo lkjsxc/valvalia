@@ -114,3 +114,24 @@ and deletion costs. Equal lines take priority, then deletion wins a tie.
 Two rows of lengths and a byte of traceback per pair of lines bound the
 table. More than 4,194,304 pairs returns `line-grid` before allocation.
 The applier checks context and source exhaustion without using the target.
+
+## Byte deltas
+
+`delta BASE_PATH TARGET_PATH` prints an encoded stream and its reconstruction
+in hex. `apply BASE_PATH HEX` decodes an arbitrary stream against a work-tree
+file. The first u32 gives the reconstructed length. Each command starts
+with an ASCII tag.
+
+* `C` carries a u32 source offset and a u32 byte count into the base.
+* `I` carries a u32 byte count followed by literal bytes.
+
+Counts must be positive. The decoder rejects out-of-range copies, short
+operands, unknown tags and disagreement with the declared total. It checks
+the remaining base length before adding an offset and count. The encoder
+limits both inputs to 16 MiB. The decoder limits the output to 16 MiB.
+It allocates incrementally as commands pass validation.
+
+For a target position, use the first occurrence of its four-byte seed in
+the base with room for at least ten bytes. Extend while equal. Emit a copy
+for ten or more bytes and coalesce adjacent literals. This greedy choice
+makes streams deterministic and does not guarantee minimum size.

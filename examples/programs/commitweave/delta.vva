@@ -1,0 +1,149 @@
+use std::collections::HashMap;
+use crate::arena::Arena;
+use crate::codec::{self, Cursor};
+use crate::digest;
+use crate::error::{bad, Fault};
+use crate::tree::{self, Work};
+
+// The index keeps only the first position of each four-byte seed. A seed
+// hit is a candidate, never a substitute for checking the actual bytes.
+const SEED: usize = 4;
+const MIN_COPY: usize = 10;
+pub const MAX_RESULT: usize = 16777216;
+
+fn key(bytes: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes([bytes[at], bytes[at+1], bytes[at+2], bytes[at+3]])
+}
+
+struct Seeds {
+    first: HashMap<u32, usize>,
+}
+
+fn index(base: &[u8]) -> Seeds {
+    let mut first = HashMap::new();
+    let mut at = 0usize;
+    while at + MIN_COPY <= base.len() {
+        let code = key(base, at);
+        if !first.contains_key(&code) {
+            first.insert(code, at);
+        }
+        at += 1;
+    }
+    Seeds { first }
+}
+
+struct Match {
+    from: usize,
+    length: usize,
+}
+
+impl Seeds {
+    fn longest(&self, base: &[u8], target: &[u8], at: usize) -> Option<Match> {
+        if target.len() - at < MIN_COPY { return None; }
+        let from = *self.first.get(&key(target, at))?;
+        let limit = (base.len() - from).min(target.len() - at);
+        let mut length = SEED;
+        while length < limit && base[from+length] == target[at+length] {
+            length += 1;
+        }
+        if length < MIN_COPY { return None; }
+        Some(Match { from, length })
+    }
+}
+
+fn literal(output: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.is_empty() { return; }
+    output.push(b'I');
+    codec::size(output, bytes.len());
+    output.extend_from_slice(bytes);
+}
+
+fn copy(output: &mut Vec<u8>, found: &Match) {
+    output.push(b'C');
+    codec::size(output, found.from);
+    codec::size(output, found.length);
+}
+
+pub fn encode(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Fault> {
+    if target.len() > MAX_RESULT || base.len() > MAX_RESULT {
+        return Err(bad("delta-limit", 0));
+    }
+    let mut output = Vec::new();
+    codec::size(&mut output, target.len());
+    if target.len() < MIN_COPY || base.len() < MIN_COPY {
+        literal(&mut output, target);
+        return Ok(output);
+    }
+    let seeds = index(base);
+    let mut at = 0usize;
+    let mut start = 0usize;
+    while at < target.len() {
+        if let Some(found) = seeds.longest(base, target, at) {
+            literal(&mut output, &target[start..at]);
+            copy(&mut output, &found);
+            at += found.length;
+            start = at;
+        } else {
+            at += 1;
+        }
+    }
+    literal(&mut output, &target[start..]);
+    Ok(output)
+}
+
+fn check_length(at: usize, length: usize, left: usize) -> Result<(), Fault> {
+    if length == 0 { return Err(bad("empty-op", at)); }
+    if length > left { return Err(bad("output", at)); }
+    Ok(())
+}
+
+pub fn apply(base: &[u8], stream: &[u8]) -> Result<Vec<u8>, Fault> {
+    let mut r = Cursor { data: stream, at: 0 };
+    let total = r.size()?;
+    if total > MAX_RESULT { return Err(bad("delta-limit", 0)); }
+    // Grow only as validated bytes arrive. An untrusted declared length
+    // alone never determines an allocation.
+    let mut out = Vec::new();
+    while r.left() > 0 {
+        let at = r.at;
+        let tag = r.byte()?;
+        if tag == b'C' {
+            let from = r.size()?;
+            let n = r.size()?;
+            if from > base.len() || n > base.len() - from {
+                return Err(bad("outside", at));
+            }
+            check_length(at, n, total-out.len())?;
+            out.extend_from_slice(&base[from..from+n]);
+        } else if tag == b'I' {
+            let n = r.size()?;
+            check_length(at, n, total-out.len())?;
+            out.extend_from_slice(r.take(n)?);
+        } else {
+            return Err(bad("opcode", at));
+        }
+    }
+    if out.len() != total { return Err(bad("incomplete", r.at)); }
+    Ok(out)
+}
+
+pub fn create(work: &Work, cache: &Arena, args: &str) -> Result<String, Fault> {
+    let (a, b) = args.split_once(' ').ok_or(bad("delta", 0))?;
+    let base = tree::contents(work, cache, a)?;
+    let target = tree::contents(work, cache, b)?;
+    let stream = encode(base, target)?;
+    let restored = apply(base, &stream)?;
+    if restored.as_slice() != target { return Err(bad("rebuild", 0)); }
+    let commands = digest::hex(&stream);
+    let result = digest::hex(&restored);
+    Ok(format!("delta {commands} {result}\n"))
+}
+
+pub fn replay(work: &Work, cache: &Arena, args: &str) -> Result<String, Fault> {
+    let (a, hex) = args.split_once(' ').ok_or(bad("apply", 0))?;
+    let base = tree::contents(work, cache, a)?;
+    let stream = codec::unhex(hex)?;
+    let restored = apply(base, &stream)?;
+    let result = digest::hex(&restored);
+    Ok(format!("apply {result}\n"))
+}

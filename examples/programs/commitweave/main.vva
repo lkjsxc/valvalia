@@ -1,3 +1,4 @@
+mod delta;
 mod lines;
 mod diff;
 mod history;
@@ -118,6 +119,12 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: 
     }
     if let Some(args) = line.strip_prefix("lines ") {
         return lines::compare(work, cache, args);
+    }
+    if let Some(args) = line.strip_prefix("delta ") {
+        return delta::create(work, cache, args);
+    }
+    if let Some(args) = line.strip_prefix("apply ") {
+        return delta::replay(work, cache, args);
     }
     Err(error::bad("command", 0))
 }
