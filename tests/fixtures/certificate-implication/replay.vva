@@ -10,8 +10,9 @@ mod interpreter { pub mod spec_value; }
 fn holds(program: &ir::Program, function: &ir::Function, clauses: &[ir::SpecClause],
     values: &[Option<u64>], post: bool) -> bool {
     let result = if post { values[function.params] } else { None };
+    let fields: Vec<interpreter::spec_value::FieldWord> = Vec::new();
     for clause in clauses {
-        if !interpreter::spec_value::evaluate(program, function, clause, values, result).unwrap() {
+        if !interpreter::spec_value::evaluate(program, function, clause, values, result, &fields).unwrap() {
             return false;
         }
     }

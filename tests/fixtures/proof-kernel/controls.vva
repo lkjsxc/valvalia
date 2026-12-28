@@ -16,10 +16,11 @@ fn verify(program: &ir::Program, at: usize, binding: usize, tree: &str) -> Resul
 fn invalid(program: &ir::Program, at: usize, x: u64, y: u64, z: u64) {
     let f = &program.functions[at];
     let args = [Some(x), Some(y), Some(z)];
+    let fields: Vec<interpreter::spec_value::FieldWord> = Vec::new();
     for clause in &f.requires {
-        assert!(interpreter::spec_value::evaluate(program, f, clause, &args, None).unwrap());
+        assert!(interpreter::spec_value::evaluate(program, f, clause, &args, None, &fields).unwrap());
     }
-    assert!(!interpreter::spec_value::evaluate(program, f, &f.ensures[0usize], &args, None).unwrap());
+    assert!(!interpreter::spec_value::evaluate(program, f, &f.ensures[0usize], &args, None, &fields).unwrap());
 }
 
 fn negative(p: &ir::Program) -> Result<(), String> {
