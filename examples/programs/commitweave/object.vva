@@ -1,0 +1,130 @@
+use crate::codec::{size, Cursor};
+use crate::error::{bad, Fault};
+
+pub struct Entry<'a> {
+    pub folder: bool,
+    pub label: &'a str,
+    pub id: &'a str,
+}
+
+pub struct Commit<'a> {
+    pub tree: &'a str,
+    pub time: u64,
+    pub parents: Vec<&'a str>,
+    pub message: &'a [u8],
+}
+
+pub enum Object<'a> {
+    Blob(&'a [u8]),
+    Tree(Vec<Entry<'a>>),
+    Revision(Commit<'a>),
+}
+
+pub fn frame(tag: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5 + body.len());
+    out.push(tag);
+    size(&mut out, body.len());
+    out.extend_from_slice(body);
+    out
+}
+
+pub fn blob(body: &[u8]) -> Vec<u8> {
+    frame(b'B', body)
+}
+
+pub fn put_entry(body: &mut Vec<u8>, folder: bool, label: &str, id: &str) {
+    body.push(if folder { b'T' } else { b'B' });
+    body.extend_from_slice(label.as_bytes());
+    body.push(0);
+    body.extend_from_slice(id.as_bytes());
+}
+
+pub fn revision(tree: &str, time: u64, parents: &[&str], message: &[u8]) -> Vec<u8> {
+    let mut body = tree.as_bytes().to_vec();
+    body.extend_from_slice(&time.to_be_bytes());
+    assert!(parents.len() <= 255);
+    body.push(parents.len() as u8);
+    for parent in parents {
+        body.extend_from_slice(parent.as_bytes());
+    }
+    body.extend_from_slice(message);
+    frame(b'C', &body)
+}
+
+pub fn key(label: &str, folder: bool) -> String {
+    let mut k = label.to_string();
+    if folder { k.push('/'); }
+    k
+}
+
+pub fn valid_label(label: &str) -> bool {
+    !label.is_empty() && label != "." && label != ".." &&
+        label.bytes().all(|b| b >= 33 && b <= 126 && b != b'/')
+}
+
+fn entries<'a>(r: &mut Cursor<'a>) -> Result<Vec<Entry<'a>>, Fault> {
+    let mut result = Vec::new();
+    let mut last = String::new();
+    while r.left() > 0 {
+        let tag = r.byte()?;
+        if tag != b'T' && tag != b'B' {
+            return Err(bad("kind", r.at-1));
+        }
+        let start = r.at;
+        while r.left() > 0 && r.data[r.at] != 0 { r.at += 1; }
+        if r.left() == 0 { return Err(bad("nul", start)); }
+        let label = match std::str::from_utf8(&r.data[start..r.at]) {
+            Ok(s) => s,
+            Err(_) => return Err(bad("label", start)),
+        };
+        if !valid_label(label) { return Err(bad("label", start)); }
+        r.at += 1;
+        let id = r.id()?;
+        let folder = tag == b'T';
+        let name = key(label, folder);
+        if name <= last { return Err(bad("order", start)); }
+        last = name;
+        result.push(Entry { folder, label, id });
+    }
+    Ok(result)
+}
+
+fn commit<'a>(r: &mut Cursor<'a>) -> Result<Commit<'a>, Fault> {
+    let tree = r.id()?;
+    let b = r.take(8)?;
+    let time = u64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+    let n = r.byte()?;
+    let mut parents = Vec::new();
+    for _ in 0..n {
+        parents.push(r.id()?);
+    }
+    let message = r.take(r.left())?;
+    Ok(Commit { tree, time, parents, message })
+}
+
+pub fn decode<'a>(raw: &'a [u8]) -> Result<Object<'a>, Fault> {
+    let mut r = Cursor { data: raw, at: 0 };
+    let tag = r.byte()?;
+    let n = r.size()?;
+    if n != r.left() { return Err(bad("length", 1)); }
+    match tag {
+        b'B' => Ok(Object::Blob(r.take(n)?)),
+        b'T' => Ok(Object::Tree(entries(&mut r)?)),
+        b'C' => Ok(Object::Revision(commit(&mut r)?)),
+        _ => Err(bad("tag", 0)),
+    }
+}
+
+pub fn encode(obj: &Object) -> Vec<u8> {
+    match obj {
+        Object::Blob(b) => blob(b),
+        Object::Tree(items) => {
+            let mut body = Vec::new();
+            for e in items {
+                put_entry(&mut body, e.folder, e.label, e.id);
+            }
+            frame(b'T', &body)
+        }
+        Object::Revision(c) => revision(c.tree, c.time, &c.parents, c.message),
+    }
+}

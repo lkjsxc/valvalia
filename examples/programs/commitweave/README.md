@@ -1,0 +1,24 @@
+# Commit Weave
+
+A byte-oriented version store with its own wire format. Use an empty scratch
+directory for each replay. Names are lowercase hexadecimal SHA-1 of complete
+records. This is an exercise in identity and sharing on trusted fixtures.
+SHA-1 is unsuitable for adversarial integrity checks.
+
+## Records
+
+Integers are unsigned big-endian. A record starts with a tag byte and a
+four-byte payload length. No trailing bytes are allowed.
+
+* `B` holds uninterpreted bytes.
+* `T` holds a concatenation of entries. Each holds a one-byte child kind
+  (`B` or `T`), a zero-terminated component and a 40-byte child name.
+  Components are nonempty printable ASCII excluding space, slash, `.` and
+  `..` as whole components. Sort by component with a trailing slash appended
+  for directories.
+* `C` holds a 40-byte tree name, eight-byte timestamp, one-byte parent count,
+  that many 40-byte commit names and the remaining bytes as the message.
+
+The input is a UTF-8 command per line. `splits TEXT` prints the digest for
+every two-part split of TEXT. `record HEX` decodes and re-encodes a record,
+printing its name and bytes or an error with a zero-based byte offset.
