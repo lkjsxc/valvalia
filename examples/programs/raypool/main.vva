@@ -1,3 +1,4 @@
+mod trace;
 mod paint;
 mod lighting;
 mod bounds;
@@ -68,6 +69,11 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
         "light" => world.paint.lamp(&mut f)?,
         "sky" => world.paint.background(&mut f)?,
         "diffuse" => lighting::diffuse(world, scene::read_ray(&mut f)?, out),
+        "trace" => {
+            let depth = f.index(4)?;
+            let ray = scene::read_ray(&mut f)?;
+            trace::write(trace::trace(world, ray, depth), out);
+        }
         _ => return Err(Report::from(Fault::Command)),
     }
     Ok(())

@@ -97,6 +97,20 @@ impl World{
     }
 }
 
+
+impl World{
+    fn trace(&self,r:Ray,depth:usize,ids:&mut Vec<usize>)->V {
+        let Some(h)=self.hit(r) else {return self.sky};
+        ids.push(h.id);
+        let mirror=self.colors.get(&h.m).map_or(0.,|x|x.1);
+        let direct=self.lamps.iter().map(|&lamp|self.lit(r,h,lamp).1).fold([0.;3],add);
+        let local=mul(direct,1.-mirror);
+        if depth==0 || mirror==0. {return local}
+        let next=Ray{o:add(r.o,mul(r.d,h.t)),d:unit(sub(r.d,mul(h.n,2.*dot(h.n,r.d)))),lo:1e-6,hi:1e8};
+        add(local,mul(self.trace(next,depth-1,ids),mirror))
+    }
+}
+
 fn main(){
     let mut input=String::new();
     io::stdin().read_to_string(&mut input).unwrap();
@@ -158,6 +172,14 @@ fn main(){
                         println!("light {} {} {}",h.id,b,rgb(c));
                     }
                 }else{println!("miss")}
+            }
+            "trace"=>{
+                let depth=a.id();
+                let mut ids=Vec::new();
+                let c=world.trace(a.ray(),depth,&mut ids);
+                print!("path {} {}",rgb(c),ids.len());
+                for id in ids {print!(" {id}")}
+                println!();
             }
             _=>error("command")
         }

@@ -55,6 +55,8 @@ def cases(stage):
         data += (HERE / "fixtures/tree.txt").read_text()
     if stage >= 6:
         data += (HERE / "fixtures/shadow.txt").read_text()
+    if stage >= 7:
+        data += (HERE / "fixtures/reflect.txt").read_text()
     return data
 
 
