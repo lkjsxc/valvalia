@@ -1,0 +1,6 @@
+mod fixed;
+mod probes;
+
+pub fn main(mut out: Stdout) {
+    probes::numbers(&mut out);
+}

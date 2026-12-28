@@ -1,0 +1,27 @@
+use crate::fixed::{Dot, Factor, Round};
+
+fn show(x: Option<i32>) -> i64 {
+    match x { Some(v) => v as i64, None => 2147483648i64 }
+}
+
+pub fn numbers(out: &mut Stdout) {
+    let values = [-2147483648i32, -98304, -96, -32, -1, 0, 1, 32, 96, 98304, 2147483647];
+    for &n in &values {
+        for &m in &values {
+            let a = Dot(n);
+            let b = Dot(m);
+            let x = Factor(n);
+            let y = Factor(m);
+            out.write(format!("{} {} {} {} {} {} {} {}\n",
+                show((a + &b).map(|v| v.0)), show((a - b).map(|v| v.0)),
+                show((a * &b).map(|v| v.0)), show((a / b).map(|v| v.0)),
+                a.round(Round::Floor), a.round(Round::Ceil),
+                a.round(Round::Truncate), a.round(Round::Even)).as_bytes());
+            out.write(format!("{} {} {} {} {} {} {} {}\n",
+                show((x + y).map(|v| v.0)), show((x - &y).map(|v| v.0)),
+                show((x * y).map(|v| v.0)), show((x / &y).map(|v| v.0)),
+                x.round(Round::Floor), x.round(Round::Ceil),
+                x.round(Round::Truncate), x.round(Round::Even)).as_bytes());
+        }
+    }
+}
