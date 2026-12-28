@@ -1,0 +1,20 @@
+diff main main
+diff left before
+diff saved main
+diff main saved
+branch prior
+add books/one 01
+add books/two 02
+add copies/one 01
+add copies/two 02
+mkdir vacant
+commit 70 - repeated subtrees
+branch shelves
+diff prior shelves
+add books/two 03
+rm vacant
+rm x
+add x/child 04
+commit 80 - change shelf
+diff shelves main
+diff main shelves

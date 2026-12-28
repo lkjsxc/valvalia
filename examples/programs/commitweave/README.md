@@ -87,3 +87,16 @@ relative to their first parent. A root compares with the empty tree.
 The stored closure matches complete path components. It compares the
 selected leaves, including explicit empty directories, on both sides
 so deletions count. An `end` line reports how many commits matched.
+
+## Tree diff
+
+`diff OLD_BRANCH NEW_BRANCH` compares the two tips. Output is sorted by
+path. A, D and M mean added, deleted and modified. A trailing slash marks
+an explicit empty directory. A file replaced by a directory is a deletion
+and one or more additions.
+
+`loaded` counts distinct tree objects fetched from the loose store into a
+fresh cache. Commit lookup uses the existing arena. Blobs are compared by
+name. Equal tree names stop descent before either side is opened. The Rust
+check walks both complete snapshots and counts unique tree names at paths
+where the two directory maps disagree.

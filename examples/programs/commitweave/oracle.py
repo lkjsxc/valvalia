@@ -71,6 +71,41 @@ class Model:
         lines.sort(reverse=True)
         return "".join(f"log {t} {k} {m}\n" for t, k, m in lines) + f"end {len(lines)}\n"
 
+    def diff(self, left, right):
+        def leaves(commit):
+            return {p if v else p + "/": v for p, v in commit["paths"].items()}
+
+        def children(key):
+            if not key:
+                return {}
+            loaded.add(key)
+            data = self.store[key]
+            assert data[:1] == b"T"
+            result = {}
+            at = 5
+            while at < len(data):
+                end = data.index(0, at)
+                if data[at] == ord("T"):
+                    result[data[at + 1:end]] = data[end + 1:end + 41].decode()
+                at = end + 41
+            return result
+
+        a, b = (self.commits[self.refs[k]] for k in (left, right))
+        old, new = leaves(a), leaves(b)
+        changes = []
+        for p in sorted(old.keys() | new.keys()):
+            if old.get(p) != new.get(p):
+                status = "M" if p in old and p in new else "A" if p in new else "D"
+                changes.append(f"{status} {p}\n")
+        loaded = set()
+        pending = [(a["tree"], b["tree"])]
+        while pending:
+            x, y = pending.pop()
+            if x != y:
+                pre, post = children(x), children(y)
+                pending.extend((pre.get(k), post.get(k)) for k in pre.keys() | post.keys())
+        return "".join(changes) + f"loaded {len(loaded)}\n"
+
     def command(self, line):
         cmd, _, args = line.partition(" ")
         if cmd == "add":
@@ -118,6 +153,8 @@ class Model:
                 f"ref {k} {v}\n" for k, v in sorted(self.refs.items()))
         if cmd == "log":
             return self.history(args)
+        if cmd == "diff":
+            return self.diff(*args.split())
         raise ValueError(line)
 
     def fixture(self, path):

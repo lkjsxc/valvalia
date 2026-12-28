@@ -193,6 +193,66 @@ fn history(store: &Store, start: &str, path: &str) {
     println!("end {}", matches.len());
 }
 
+// Independently flatten both complete graphs into path->tree name maps.
+// Unequal directory names at the same path identify the objects a cold
+// simultaneous walk must fetch. Deduplicate those names globally.
+fn tree_names(store: &Store, key: &str, prefix: &str, out: &mut Paths) {
+    out.insert(prefix.to_owned(), key.to_owned());
+    let mut body = &store[key][5..];
+    while !body.is_empty() {
+        let end = body.iter().position(|b| *b == 0).unwrap();
+        if body[0] == b'T' {
+            let label = std::str::from_utf8(&body[1..end]).unwrap();
+            let name = std::str::from_utf8(&body[end + 1..end + 41]).unwrap();
+            tree_names(store, name, &format!("{prefix}{label}/"), out);
+        }
+        body = &body[end + 41..];
+    }
+}
+fn diff_maps(store: &Store, commit: &str) -> (Paths, Paths) {
+    let root = std::str::from_utf8(&store[commit][5..45]).unwrap();
+    let mut dirs = Paths::new();
+    tree_names(store, root, "", &mut dirs);
+    let mut files = Paths::new();
+    expand(store, root, "", &mut files);
+    let leaves = files
+        .into_iter()
+        .map(|(name, id)| {
+            if id.is_empty() {
+                (format!("{name}/"), id)
+            } else {
+                (name, id)
+            }
+        })
+        .collect();
+    (dirs, leaves)
+}
+fn diff(store: &Store, a: &str, b: &str) {
+    use std::collections::BTreeSet;
+    let (a_dirs, left) = diff_maps(store, a);
+    let (b_dirs, right) = diff_maps(store, b);
+    let mut loaded = BTreeSet::new();
+    for (p, id) in &a_dirs {
+        if Some(id) != b_dirs.get(p) {
+            loaded.insert(id);
+        }
+    }
+    for (p, id) in &b_dirs {
+        if Some(id) != a_dirs.get(p) {
+            loaded.insert(id);
+        }
+    }
+    for path in left.keys().chain(right.keys()).collect::<BTreeSet<_>>() {
+        match (left.get(path), right.get(path)) {
+            (None, Some(_)) => println!("A {path}"),
+            (Some(_), None) => println!("D {path}"),
+            (Some(x), Some(y)) if x != y => println!("M {path}"),
+            _ => (),
+        }
+    }
+    println!("loaded {}", loaded.len());
+}
+
 fn main() {
     let mut paths = Paths::new();
     let mut head = String::from("main");
@@ -282,6 +342,9 @@ fn main() {
                 &refs[&head],
                 line.strip_prefix("log ").unwrap_or(""),
             );
+        } else if let Some(args) = line.strip_prefix("diff ") {
+            let (a, b) = args.split_once(' ').unwrap();
+            diff(&store, &refs[a], &refs[b]);
         } else {
             panic!("unexpected command {line}");
         }
