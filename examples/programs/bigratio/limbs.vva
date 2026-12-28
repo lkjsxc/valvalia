@@ -1,0 +1,65 @@
+// Little-endian base 10^9. The empty vector alone represents zero.
+// Each product, carry and accumulated digit fits together in u64.
+pub const BASE: u64 = 1_000_000_000;
+pub type Nat = Vec<u32>;
+
+pub fn normalize(n: &mut Nat) {
+    while n.last() == Some(&0) { n.pop(); }
+}
+
+pub fn order(a: &[u32], b: &[u32]) -> i32 {
+    if a.len() < b.len() { return -1; }
+    if a.len() > b.len() { return 1; }
+    let mut i = a.len();
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] { return if a[i] > b[i] { 1 } else { -1 }; }
+    }
+    0
+}
+
+// Fixed width accumulator. The return value is the digit beyond it.
+pub fn accumulate(dst: &mut [u32], src: &[u32]) -> u32 {
+    let mut carry = 0u64;
+    let mut i = 0;
+    while i < dst.len() {
+        if i < src.len() { carry += u64::from(src[i]); }
+        else if carry == 0 { break; }
+        carry += u64::from(dst[i]);
+        dst[i] = (carry % BASE) as u32;
+        carry /= BASE;
+        i += 1;
+    }
+    carry as u32
+}
+
+pub fn remove(dst: &mut [u32], src: &[u32]) -> u32 {
+    let mut borrow = 0u64;
+    let mut i = 0;
+    while i < dst.len() {
+        if i < src.len() { borrow += u64::from(src[i]); }
+        else if borrow == 0 { break; }
+        let value = BASE + u64::from(dst[i]) - borrow;
+        dst[i] = (value % BASE) as u32;
+        borrow = 1 - value / BASE;
+        i += 1;
+    }
+    borrow as u32
+}
+
+pub fn sum(a: &[u32], b: &[u32]) -> Nat {
+    if a.len() < b.len() { return sum(b, a); }
+    let mut result = a.to_vec();
+    let carry = accumulate(&mut result, b);
+    if carry != 0 { result.push(carry); }
+    result
+}
+
+// Precondition a >= b.
+pub fn difference(a: &[u32], b: &[u32]) -> Nat {
+    let mut result = a.to_vec();
+    let borrow = remove(&mut result, b);
+    assert!(borrow == 0);
+    normalize(&mut result);
+    result
+}
