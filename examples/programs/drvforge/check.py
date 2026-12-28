@@ -72,13 +72,30 @@ def compare(engine, through):
     equal(sorted(actual), sorted(expected))
     for path, body in expected.items():
         equal(actual[path], body)
+    if through >= 4:
+        hello = next(p for p in actual if p.endswith("-hello.drv"))
+        realise(actual, hello, b"hello\n")
+        return len(expected) + 1
     return len(expected)
+
+
+def realise(actual, drv, expected):
+    # A new container has never seen the oracle expression or its outputs.
+    data = nix(r"""
+        test ! -e "$1"
+        printf %s "$2" > "$1"
+        printf '%s\n\n0\n' "$1" | nix-store --register-validity
+        result=$(nix-store --realise "$1")
+        cat "$result"
+    """, drv, actual[drv].decode())
+    equal(data, expected)
+    print(f"realised {drv} = {data!r}")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     options = parser.parse_args()
     done = count = 0
     try:

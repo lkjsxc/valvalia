@@ -14,7 +14,7 @@ network, host mounts or added privileges.
 docker pull nixos/nix:2.24.11
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --entry texts --engine native --grant args --grant out -- foo abc
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 3
+  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 4
 done
 ```
 
@@ -32,3 +32,9 @@ checks every basename and every byte, including all output paths.
 mkdir -p target/drvs
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --engine native --grant args --grant files=target/drvs -- 3
 ```
+
+Stage 4 starts a separate container, installs the generated hello file
+with nix-store --register-validity, runs nix-store --realise on its path,
+and reads the result. Only use this trusted registration step for the
+known fixtures in a disposable container. The Nix sandbox and substitutes
+are disabled there. The image supplies /bin/sh.
