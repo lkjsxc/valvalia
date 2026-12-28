@@ -1071,10 +1071,13 @@ includes every declared source.
 When a store can copy a shared reference between variants of an enum behind
 a mutable parameter, reading the copied referent can coexist with a mutable
 loan of a field of the other variant. The referent lies outside the entire
-parameter storage. Both paths to the fields must traverse only structs and
-enums, and the loan must name exact storage. The payloads themselves can
-reuse bytes, so this rule never separates reads of their slots or writes.
-[Read](../tests/conformance/loan_ancestry/variant_view_read.vva) and
+parameter storage. A write to that field can likewise coexist with a live
+copy of the shared reference. Every overlapping source of the copy must
+name such an entry referent. Both paths to the fields must traverse only
+structs and enums, and the storage path must be exact. The payloads can
+reuse bytes, so this rule never separates their slots from each other.
+See the [read](../tests/conformance/loan_ancestry/variant_view_read.vva),
+[write](../tests/conformance/loan_ancestry/variant_view_write.vva) and
 [slot conflict](../tests/conformance/loan_ancestry/variant_view_slot.vvair).
 
 A shared view may replace a stored one without a contract when each of its

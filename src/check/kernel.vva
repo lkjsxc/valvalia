@@ -516,7 +516,8 @@ fn independent_read(
     if !classes::stored_below(state, types, function, &slot) { return false; }
     let Ok(Some(stored)) = classes::read(state, types, function, &slot, &slot, line) else { return false; };
     let none: Vec<Parent> = Vec::new();
-    !conflicts(types, function, &stored, &none, &loan.sources, true)
+    // Test the whole bound as storage, without the field access rule.
+    !loan.sources.iter().any(|source| conflicts_at(&stored, &none, source, source, true))
 }
 // What the path adds to an exclusive referent. A shared handle occupies
 // its own slot; the path cannot follow it to claim its shared payload. An
@@ -1522,9 +1523,12 @@ fn disjoint_partitions(left: &[(usize, usize)], right: &[(usize, usize)]) -> boo
     }
     false
 }
+fn bounds_overlap(a: &SourceBound, b: &SourceBound) -> bool {
+    overlaps(&a.origin, &b.origin) && !holds_reference(a, b) && !holds_reference(b, a)
+        && !disjoint_partitions(&a.partitions, &b.partitions)
+}
 fn overlaps_bound(a: &SourceBound, b: &[SourceBound]) -> bool {
-    b.iter().any(|b| overlaps(&a.origin, &b.origin) && !holds_reference(a, b) && !holds_reference(b, a)
-        && !disjoint_partitions(&a.partitions, &b.partitions))
+    b.iter().any(|b| bounds_overlap(a, b))
 }
 fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
     a.iter().any(|a| overlaps_bound(a, b))
@@ -2723,7 +2727,8 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
 // whole exclusive parameter when the caller lent it. Only the referent
 // itself gets this distinction, never the read of its slot or a path
 // through another pointer. A taken exclusive reference has a cut too.
-fn reads_outside_variant(types: &[Type], function: &Function, source: &SourceBound, loan: &Loan) -> bool {
+fn outside_variant(types: &[Type], function: &Function, source: &SourceBound, storage: &SourceBound) -> bool {
+    if !storage.exact || storage.cut != 0 || storage.origin.root != source.origin.root { return false; }
     let path = &source.origin.projections;
     if source.cut == 0 || source.cut != path.len() || path[source.cut - 1] != Projection::Deref { return false; }
     let Root::Parameter(index) = source.origin.root else { return false; };
@@ -2731,9 +2736,8 @@ fn reads_outside_variant(types: &[Type], function: &Function, source: &SourceBou
     let slot = &path[..source.cut - 1];
     let Some(ty) = payload_type(types, function, inner, slot) else { return false; };
     if !matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }) { return false; }
-    loan.sources.iter().all(|held| held.exact && held.cut == 0 && held.origin.root == source.origin.root
-        && exclusive_paths(slot, &held.origin.projections)
-        && payload_type(types, function, inner, &held.origin.projections).is_some())
+    exclusive_paths(slot, &storage.origin.projections)
+        && payload_type(types, function, inner, &storage.origin.projections).is_some()
 }
 fn payload_type(types: &[Type], function: &Function, mut ty: usize, path: &[Projection]) -> Option<usize> {
     for step in path {
@@ -2741,6 +2745,20 @@ fn payload_type(types: &[Type], function: &Function, mut ty: usize, path: &[Proj
         ty = place_step(types, function, ty, step)?;
     }
     Some(ty)
+}
+// The read can name the entry referent while the loan names storage, or
+// the write can name storage while a copied shared reference is live.
+// In the latter case one possible source is usually a sibling that did
+// not overlap to begin with. Check each overlapping source of the copy.
+fn separate_variant_access(
+    types: &[Type], function: &Function, source: &SourceBound, loan: &Loan, write: bool,
+) -> bool {
+    if write {
+        !loan.mutable && loan.sources.iter().all(|held|
+            !bounds_overlap(source, held) || outside_variant(types, function, held, source))
+    } else {
+        loan.sources.iter().all(|held| outside_variant(types, function, source, held))
+    }
 }
 // Two different fields of one ended or live holder's referent share its bound
 // and do not meet (`apart`). `sources` excludes those already excused by a live link to `loan`. A
@@ -2751,7 +2769,7 @@ fn conflicts(
     types: &[Type], function: &Function, loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool,
 ) -> bool {
     sources.iter().any(|source| (write || loan.mutable) && overlaps_loan(parents, source, loan)
-        && (write || !reads_outside_variant(types, function, source, loan))
+        && !separate_variant_access(types, function, source, loan, write)
         || retired_conflicts(loan, parents, source, source, write))
 }
 // `storage` is what the access touches for `source`: the source itself, or

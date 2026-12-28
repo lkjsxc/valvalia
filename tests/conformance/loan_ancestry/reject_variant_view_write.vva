@@ -1,0 +1,26 @@
+// expect: reject E_BORROW 14
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+enum State<'a> { Start(&'a str, String), Echo(&'a str, String) }
+
+fn step(state: &mut State) -> usize {
+    match state {
+        State::Start(label, text) => {
+            let value = std::mem::take(text);
+            *state = State::Echo(*label, value);
+            0
+        }
+        State::Echo(label, text) => {
+            let before = text.as_str();
+            text.push_str(label);
+            before.len()
+        }
+    }
+}
+
+pub fn probe() -> usize {
+    let name = String::from("abc");
+    let mut start = State::Start(name.as_str(), String::from("x"));
+    let mut echo = State::Echo("y", String::from("zz"));
+    step(&mut start) + 10 * step(&mut start) + step(&mut echo)
+}
+// diagnostic: 14:13: E_BORROW text.* conflicts with shared borrow held by before (created at 13:26)
