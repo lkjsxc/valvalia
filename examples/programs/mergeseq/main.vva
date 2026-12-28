@@ -1,10 +1,14 @@
 mod clock;
+mod identity;
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let log = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    let mut ids = vec![identity::Id { path: Vec::new() }];
     for line in log.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
-        if words.len() == 7 && words[0] == "clock" {
+        if words.len() == 5 && words[0] == "id" {
+            out.write(identity::allocate(&mut ids, &words).as_bytes());
+        } else if words.len() == 7 && words[0] == "clock" {
             out.write(clock::compare(&words).as_bytes());
         }
     }

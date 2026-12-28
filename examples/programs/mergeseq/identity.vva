@@ -1,0 +1,70 @@
+// The path is a fractional position. Its final two positive components
+// identify the allocating event, including when writers choose the same gap.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Id {
+    pub path: Vec<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Dot {
+    pub site: usize,
+    pub tick: usize,
+}
+
+const TOP: usize = 1073741824;
+
+pub fn between(left: &[usize], right: &[usize], author: Dot) -> Id {
+    let mut path = Vec::new();
+    let mut bounded = true;
+    let mut depth = 0;
+    loop {
+        let lo = if depth < left.len() { left[depth] } else { 0 };
+        let hi = if bounded && depth < right.len() { right[depth] } else { TOP };
+        if hi > lo + 1 {
+            path.push(lo + (hi - lo) / 2);
+            break;
+        }
+        // After choosing the smaller digit the entire suffix is available.
+        path.push(lo);
+        if lo < hi {
+            bounded = false;
+        }
+        depth += 1;
+    }
+    path.push(author.site + 1);
+    path.push(author.tick);
+    Id { path }
+}
+
+pub fn describe(id: &Id) -> String {
+    let mut text = String::new();
+    for i in 0..id.path.len() {
+        if i != 0 {
+            text.push('.');
+        }
+        text.push_str(&id.path[i].to_string());
+    }
+    text
+}
+
+fn neighbor<'a>(ids: &'a [Id], word: &str) -> &'a [usize] {
+    let n = word.parse::<usize>().unwrap();
+    &ids[n].path
+}
+
+pub fn allocate(ids: &mut Vec<Id>, words: &[&str]) -> String {
+    let dot = Dot {
+        site: words[1].parse::<usize>().unwrap(),
+        tick: words[2].parse::<usize>().unwrap(),
+    };
+    let id = between(neighbor(ids, words[3]), neighbor(ids, words[4]), dot);
+    let mut rank = 0;
+    for i in 1..ids.len() {
+        if ids[i] < id {
+            rank += 1;
+        }
+    }
+    let row = format!("{} {}\n", describe(&id), rank);
+    ids.push(id);
+    row
+}
