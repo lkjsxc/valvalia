@@ -1,3 +1,4 @@
+mod turns;
 mod search;
 mod serial;
 mod cuts;
@@ -7,6 +8,7 @@ use wire::{Fault, Key, Verdict};
 
 fn command(input: &mut Stdin, out: &mut Stdout, line: &str) -> Result<(), Fault> {
     let fields = wire::words(line)?;
+    if fields[0] == "duo" { return turns::alternate(input, out, &fields); }
     if fields[0] == "run" { return serial::run(input, out, &fields); }
     if fields[0] == "cuts" { return cuts::preview(out, &fields); }
     if fields.len() != 3 || (fields[0] != "probe" && fields[0] != "builtin") { return Err(Fault::Syntax); }

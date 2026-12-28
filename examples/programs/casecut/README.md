@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 5
-python3 -B examples/programs/casecut/check.py native --through 5
+python3 -B examples/programs/casecut/check.py interpreter --through 6
+python3 -B examples/programs/casecut/check.py native --through 6
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -42,3 +42,8 @@ range and verdict. The done record gives ID, final hex and original offsets.
 `both` in the unit field runs lines then bytes on the confirmed survivors.
 A completed byte pass rules out any single deletion retaining this code
 with a deterministic driver. It gives no guarantee of global minimum size.
+
+`duo ID DRIVER MODE HEX ID2 HEX2` alternates cases by query. The generic
+judge suspends on a reference to two slices in the caller. The driver must
+answer the pending ID, round and trial. Only after resume consumes the
+continuation can the owner replace the file.

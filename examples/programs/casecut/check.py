@@ -289,6 +289,34 @@ def two_pass(c):
     mutation(c)
 
 
+def alternate(a,b):
+    from itertools import zip_longest
+    def turns(log):
+        current = []
+        for row in log:
+            if row.startswith("ask ") and current:
+                yield current
+                current = []
+            current.append(row)
+        yield current
+    return [row for pair in zip_longest(turns(a), turns(b), fillvalue=[]) for group in pair for row in group]
+
+
+@stage
+def suspensions(c):
+    for a,b in [(b"A\nBC\nd", b"YB\0"), (b"B", b"AC"), (b"", b"B")]:
+        x = reference(a, "both", ident=7)[0]
+        y = reference(b, "both", ident=9)[0]
+        log = alternate(x,y)
+        for driver in ["local","pipe"]:
+            text = f"duo 7 {driver} both {encoded(a)} 9 {encoded(b)}\n"
+            c.check(text+(replies(log) if driver == "pipe" else ""), lines(log))
+    for key in ["9 1 1", "7 1 2", "7 0 1"]:
+        text = "duo 7 pipe byte 4143 9 42\nsay 7 0 0 fail X\nsay 9 0 0 fail Y\n"
+        expected = "ask 7 0 0 4143\nsay 7 0 0 fail X\nask 9 0 0 42\nsay 9 0 0 fail Y\nask 7 1 1 43\n"
+        c.check(text+f"say {key} pass\n", expected+"error identity\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])

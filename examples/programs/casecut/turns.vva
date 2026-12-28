@@ -1,0 +1,135 @@
+use crate::cuts::{self, Cut, Pieces};
+use crate::search::{self, Case, Winner};
+use crate::serial::{self, Request};
+use crate::wire::{self, Fault, Key, Verdict};
+
+// The operation borrows the caller's two slices. The continuation
+// retains only the information needed to interpret this one answer.
+trait Judge {
+    fn test(&mut self, key: Key, candidate: &Pieces) -> Verdict;
+}
+
+enum Decision {
+    Commit(Winner),
+    Continue,
+    Miss,
+}
+
+fn search_turn<'a, J: Judge>(
+    ops: &mut J,
+    key: Key,
+    candidate: &'a Pieces<'a>,
+    cut: Cut,
+    target: Verdict,
+    last: bool,
+) -> Decision {
+    let answer = ops.test(key, candidate);
+    if search::wins(target, answer) {
+        Decision::Commit(Winner { trial: key.trial, cut, verdict: answer })
+    } else if last {
+        Decision::Miss
+    } else {
+        Decision::Continue
+    }
+}
+
+struct Cursor {
+    case: Case,
+    cuts: Vec<Cut>,
+    count: usize,
+    index: usize,
+}
+
+impl Cursor {
+    fn start(case: Case) -> Cursor {
+        let mut state = Cursor { case, cuts: Vec::new(), count: 0, index: 0 };
+        state.prepare();
+        state
+    }
+
+    fn prepare(&mut self) {
+        if self.case.finished { return; }
+        let edges = cuts::boundaries(&self.case.data, self.case.unit);
+        self.count = edges.len() - 1;
+        self.case.parts = self.case.parts.min(self.count);
+        self.index = 0;
+        self.cuts.clear();
+        let mut parts = cuts::partition(&self.case.data, &edges, self.case.parts);
+        while let Some((cut, _)) = parts.next() {
+            self.cuts.push(cut);
+        }
+    }
+
+    // The turn has to disappear before advance can replace the input.
+    fn decide(&self, input: &mut Stdin, out: &mut Stdout, builtin: bool) -> Result<Decision, Fault> {
+        let cut = self.cuts[self.index];
+        let pair = cuts::split(&self.case.data, cut);
+        let key = self.case.key(self.index + 1);
+        let last = self.index + 1 == self.cuts.len();
+        drive(input, out, builtin, key, &pair, cut, self.case.target, last)
+    }
+
+    fn step(&mut self, input: &mut Stdin, out: &mut Stdout, builtin: bool) -> Result<(), Fault> {
+        match self.decide(input, out, builtin)? {
+            Decision::Continue => {
+                self.index += 1;
+                return Ok(());
+            }
+            Decision::Commit(winner) => self.case.advance(out, self.count, Some(winner)),
+            Decision::Miss => self.case.advance(out, self.count, None),
+        }
+        self.prepare();
+        Ok(())
+    }
+}
+
+fn enter(input: &mut Stdin, out: &mut Stdout, request: Request) -> Result<Option<Cursor>, Fault> {
+    if let Some(case) = serial::begin(input, out, request)? {
+        if case.finished {
+            case.result(out);
+        } else {
+            return Ok(Some(Cursor::start(case)));
+        }
+    }
+    Ok(None)
+}
+
+fn tick(slot: &mut Option<Cursor>, input: &mut Stdin, out: &mut Stdout, builtin: bool) -> Result<(), Fault> {
+    if let Some(cursor) = slot {
+        cursor.step(input, out, builtin)?;
+        if cursor.case.finished {
+            cursor.case.result(out);
+            *slot = None;
+        }
+    }
+    Ok(())
+}
+
+pub fn alternate(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+    if fields.len() != 7 { return Err(Fault::Syntax); }
+    let a = serial::parse(&fields[..5])?;
+    let b = serial::parse(&["run", fields[5], fields[2], fields[3], fields[6]])?;
+    if a.id == b.id { return Err(Fault::Identity); }
+    let builtin = a.builtin;
+    let mut left = enter(input, out, a)?;
+    let mut right = enter(input, out, b)?;
+    while left.is_some() || right.is_some() {
+        tick(&mut left, input, out, builtin)?;
+        tick(&mut right, input, out, builtin)?;
+    }
+    Ok(())
+}
+
+fn drive<'a>(input: &mut Stdin, out: &mut Stdout, builtin: bool, key: Key, pair: &'a Pieces<'a>, cut: Cut, target: Verdict, last: bool) -> Result<Decision, Fault> {
+    let mut turn = suspend search_turn(_, key, pair, cut, target, last);
+    loop {
+        turn = match turn {
+            Judge::test(pending, pair, k) => {
+                // ask validates id, round and trial before we resume.
+                let verdict = serial::ask(input, out, builtin, pending, pair)?;
+                k.resume(verdict)
+            }
+            Done(value) => return Ok(value),
+        };
+    }
+}
