@@ -1,0 +1,8 @@
+// expect: reject E_PRIVACY 6
+use std::task;
+fn main() {
+    let batch: Vec<usize> = task::phase(vec![1usize, 2], |n, tx| {
+        tx.send(n);
+        assert_eq!(tx.messages[0], n);
+    });
+}
