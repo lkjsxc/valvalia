@@ -1,0 +1,103 @@
+use crate::batch::{Plan, Round};
+use crate::tier::{Block, Fault, SIZE, fault};
+use crate::paths::DATA;
+use crate::{inode, extent, tree, volume};
+
+// A lease is derived again at each publication boundary. The one-block
+// restriction keeps the entire write set pinned in the small tier.
+pub struct Lease {
+    pub id: usize,
+    pub physical: usize,
+    pub generation: usize,
+}
+
+pub fn locate(pages: &[Block], path: &str) -> Result<Lease, Fault> {
+    let id = volume::file(pages, path)?;
+    let page = &pages[id+1];
+    let node = inode::decode(page)?;
+    let runs = extent::view(page)?;
+    if node.size() != SIZE || runs.count() != 1 {
+        return Err(fault("writer-layout", id));
+    }
+    let (logical, physical, len) = runs.get(0);
+    if logical != 0 || len != 1 || physical >= volume::DATA_COUNT {
+        return Err(fault("writer-extent", id));
+    }
+    let header = volume::header(&pages[0])?;
+    if !header.nodes.used(id) || !header.blocks.used(physical) {
+        return Err(fault("unallocated", id));
+    }
+    Ok(Lease { id, physical, generation: node.generation() })
+}
+
+pub struct Receipt {
+    pub id: usize,
+    pub generation: usize,
+    pub changes: usize,
+    pub digest: u32,
+}
+
+pub struct Observation {
+    pub epoch: usize,
+    pub signature: u32,
+    pub left: u32,
+    pub right: u32,
+}
+
+fn write(stable: &[Block], request: &Plan<'_>, destination: &mut Block) -> Result<Receipt, Fault> {
+    let target = locate(stable, request.path)?;
+    if stable[DATA+target.physical][..] != destination[..] {
+        return Err(fault("stale-frame", target.id));
+    }
+    request.execute(destination);
+    let digest = tree::update(2166136261u32, destination);
+    Ok(Receipt {
+        id: target.id,
+        generation: target.generation,
+        changes: request.changes,
+        digest,
+    })
+}
+
+fn read(stable: &[Block], requests: &Round<'_>) -> Result<Observation, Fault> {
+    let a = locate(stable, requests.a.path)?;
+    let b = locate(stable, requests.b.path)?;
+    let left = &stable[DATA+a.physical];
+    let right = &stable[DATA+b.physical];
+    let first = requests.a.observe(left, 2166136261u32);
+    let signature = requests.b.observe(right, first);
+    let epoch = volume::header(&stable[0])?.epoch;
+    Ok(Observation {
+        epoch,
+        signature,
+        left: tree::update(2166136261u32, left),
+        right: tree::update(2166136261u32, right),
+    })
+}
+
+fn writers(stable: &[Block], requests: &Round<'_>, first: &mut Block,
+           second: &mut Block) -> Result<(Receipt, Receipt), Fault> {
+    let (a, b) = par {
+        write(stable, &requests.a, first),
+        write(stable, &requests.b, second)
+    };
+    Ok((a?, b?))
+}
+
+pub struct Joined {
+    pub observed: Observation,
+    pub a: Receipt,
+    pub b: Receipt,
+}
+
+pub fn execute(stable: &[Block], requests: &Round<'_>, first: &mut Block,
+               second: &mut Block) -> Result<Joined, Fault> {
+    // All three arms borrow the same committed image. Only the writers
+    // get an exclusive loan, each of a different live cache block.
+    let (pair, snapshot) = par {
+        writers(stable, requests, first, second),
+        read(stable, requests)
+    };
+    let (a, b) = pair?;
+    Ok(Joined { observed: snapshot?, a, b })
+}

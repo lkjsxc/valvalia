@@ -22,7 +22,7 @@ pub fn open(dir: &mut Directory, mem: Memory) -> Result<Working, Fault> {
 impl Working {
     // The file contains the resident bytes. Tags, ages and pins are
     // volatile. Dirty victims spill into the uncommitted transaction.
-    fn access(&mut self, physical: usize, out: &mut String) -> Result<usize, Fault> {
+    pub fn access(&mut self, physical: usize, out: &mut String) -> Result<usize, Fault> {
         if physical >= volume::DATA_COUNT { return Err(fault("physical", physical)); }
         let id = DATA+physical;
         let hit = self.cache.slot(id).is_some();

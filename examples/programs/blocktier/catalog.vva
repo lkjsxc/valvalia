@@ -1,0 +1,83 @@
+// An immutable index of the recovered image. Borrow all entry names and
+// run descriptions directly from pages, including after grouping by parent.
+use std::fmt::Write;
+use crate::directory::{Entry, Cursor};
+use crate::tier::{Block, Fault};
+use crate::paths::{DIR, NODES};
+use crate::{inode, volume, extent};
+
+struct Row<'a> {
+    entry: Entry<'a>,
+    node: inode::Inode<'a>,
+    runs: extent::Extents<'a>,
+}
+
+struct Group<'a> {
+    parent: usize,
+    children: Vec<Row<'a>>,
+}
+
+pub struct Catalog<'a> {
+    groups: Vec<Group<'a>>,
+}
+
+fn group(pages: &[Block], id: usize) -> Result<Group<'_>, Fault> {
+    let cursor = Cursor { page: &pages[DIR+id] };
+    let mut children = Vec::new();
+    for entry in cursor.entries()? {
+        let block = &pages[entry.id+1];
+        let node = inode::decode(block)?;
+        let runs = extent::view(block)?;
+        children.push(Row { entry, node, runs });
+    }
+    Ok(Group { parent: id, children })
+}
+
+// Called only after a successful ownership walk, including bounds
+// checks on the directory's inode references.
+pub fn index(pages: &[Block]) -> Result<Catalog<'_>, Fault> {
+    let header = volume::header(&pages[0])?;
+    let mut groups = Vec::new();
+    for id in 0..NODES {
+        if !header.nodes.used(id) { continue; }
+        let node = inode::decode(&pages[id+1])?;
+        if node.directory() {
+            groups.push(group(pages, id)?);
+        }
+    }
+    Ok(Catalog { groups })
+}
+
+impl<'a> Row<'a> {
+    fn write(&self, out: &mut String) {
+        write!(out, "slot {} {} node {} generation {}",
+               self.entry.slot, self.entry.name, self.node.id(), self.node.generation()).unwrap();
+        if self.node.directory() {
+            out.push_str(" dir\n");
+            return;
+        }
+        write!(out, " bytes {}", self.node.size()).unwrap();
+        for i in 0..self.runs.count() {
+            let (logical, physical, len) = self.runs.get(i);
+            write!(out, " {}:{}+{}", logical, physical, len).unwrap();
+        }
+        out.push_str("\n");
+    }
+}
+
+impl<'a> Catalog<'a> {
+    pub fn write(&self, out: &mut String) {
+        for directory in &self.groups {
+            write!(out, "directory {}\n", directory.parent).unwrap();
+            // Stable namespace order, independent of hole reuse.
+            let mut names: Vec<&str> = directory.children.iter()
+                .map(|row| row.entry.name).collect();
+            names.sort();
+            for name in names {
+                for row in &directory.children {
+                    if row.entry.name == name { row.write(out); }
+                }
+            }
+        }
+    }
+}

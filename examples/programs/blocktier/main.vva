@@ -1,3 +1,8 @@
+mod recovery;
+mod catalog;
+mod concurrent;
+mod batch;
+mod workers;
 mod movement;
 mod workload;
 mod audit;
@@ -79,6 +84,8 @@ fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
             "paths" => paths::run(log, out)?,
             "journal" => journal::run(log, out)?,
             "cache" => cache::run(dir, log, out)?,
+            "recover" => recovery::inspect(dir, log, out)?,
+            "resume" => recovery::resume(dir, log, out)?,
             "store" => store::run(dir, log, out, false)?,
             "verify" => store::run(dir, log, out, true)?,
             "audit" => audit::run(dir, log, out)?,
@@ -110,6 +117,23 @@ pub fn benchmark(mut input: Stdin, mut clock: Clock, mut out: Stdout) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(script) => {
                 if let Err(e) = workload::measure(&mut clock, &script, &mut text) {
+                    write!(text, "error {} {}\n", e.what, e.at).unwrap();
+                }
+            }
+            Err(_) => text.push_str("error utf8\n"),
+        },
+        Err(_) => text.push_str("error stdin\n"),
+    }
+    out.write(text.as_bytes());
+}
+
+pub fn parallel(mut files: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut text = String::new();
+    match input.read_to_end() {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(script) => {
+                let result = threads.run(|| concurrent::replay(&mut files, &script, &mut text));
+                if let Err(e) = result {
                     write!(text, "error {} {}\n", e.what, e.at).unwrap();
                 }
             }

@@ -36,6 +36,7 @@ fn main() {
             "verify" => verify(log),
             "audit" => audit(log),
             "benchmark" => benchmark(log),
+            "parallel" => parallel(log),
             _ => panic!("{mode}"),
         }
     }
@@ -401,4 +402,54 @@ fn benchmark(log: &str) {
         for b in page {print!("{b:02x}");}
         println!();
     }
+}
+
+// Sequential specification. Evaluate the reader on the old map before
+// modifying either file. No cache, disk layout or concurrency machinery.
+fn parallel(log: &str) {
+    let mut lines = log.lines();
+    let pair: Vec<_> = lines.next().unwrap().split_whitespace().skip(1).collect();
+    let mut files = Tree::new();
+    for name in &pair {
+        files.insert(name.to_string(), vec![b'.';64]);
+    }
+    let mut pending = Vec::new();
+    let mut epoch = 1;
+    for line in lines {
+        let w: Vec<_> = line.split_whitespace().collect();
+        if w[0] == "patch" {
+            let nums: Vec<usize> = w[2..].iter().map(|s| s.parse().unwrap()).collect();
+            pending.push((w[1], nums[0], nums[1], nums[2]));
+            continue;
+        }
+        assert_eq!(line,"publish");
+        let mut observations=Vec::new();
+        for name in &pair {
+            for &(path, start, len, _) in &pending {
+                if *name != path {continue;}
+                let bytes = &files[path];
+                let mut offset = start;
+                for _ in 0..len {
+                    observations.push(bytes[offset]);
+                    offset=(offset+17)%64;
+                }
+            }
+        }
+        println!("snapshot {epoch} {:08x} {:08x} {:08x}",
+                 fnv(&files[pair[0]]),fnv(&files[pair[1]]),fnv(&observations));
+        for &(name, start, len, seed) in &pending {
+            let page = files.get_mut(name).unwrap();
+            for i in 0..len {
+                page[(start+17*i)%64] ^= (seed+31*i+i/64) as u8;
+            }
+        }
+        for name in &pair {
+            let changes: usize = pending.iter().filter(|p| p.0==*name).map(|p| p.2).sum();
+            println!("writer {name} {changes} {:08x}",fnv(&files[*name]));
+        }
+        epoch+=1;
+        pending.clear();
+    }
+    assert!(pending.is_empty());
+    tree(&files);
 }

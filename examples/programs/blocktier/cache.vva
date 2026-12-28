@@ -172,3 +172,20 @@ pub fn run(dir: &mut Directory, log: &str, out: &mut String) -> Result<(), Fault
     }
     cache.flush(&mut backing, out)
 }
+
+impl Cache {
+    // Only the designated owners of two independently pinned slots may
+    // acquire the pair. Once lent, neither slot can be evicted until join.
+    pub fn writers(&mut self, a: usize, b: usize) -> Result<(&mut Block, &mut Block), Fault> {
+        if a >= self.frames.len() || b >= self.frames.len() || a >= b {
+            return Err(fault("overlap", a));
+        }
+        if self.frames[a].pins != 1 || self.frames[b].pins != 1 {
+            return Err(fault("shared-pin", a));
+        }
+        self.frames[a].dirty = true;
+        self.frames[b].dirty = true;
+        let (left, right) = self.bytes.pages.split_at_mut(b);
+        Ok((&mut left[a], &mut right[0]))
+    }
+}

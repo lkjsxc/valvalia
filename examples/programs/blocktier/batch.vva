@@ -1,0 +1,116 @@
+// A writer owns a sequence of patches to one file. Publication is a
+// barrier. Patches for the same file retain their original input order.
+use crate::tier::{Block, SIZE, Fault, fault};
+use crate::directory;
+use crate::number;
+
+pub const MAX_CHANGES: usize = 1000000;
+
+pub struct Patch {
+    pub offset: usize,
+    pub count: usize,
+    pub seed: u8,
+}
+
+pub struct Plan<'a> {
+    pub path: &'a str,
+    pub patches: Vec<Patch>,
+    pub changes: usize,
+}
+
+pub struct Round<'a> {
+    pub a: Plan<'a>,
+    pub b: Plan<'a>,
+}
+
+pub struct Program<'a> {
+    pub first: &'a str,
+    pub second: &'a str,
+    pub rounds: Vec<Round<'a>>,
+}
+
+fn plan(path: &str) -> Plan<'_> {
+    Plan { path, patches: Vec::new(), changes: 0 }
+}
+
+impl<'a> Plan<'a> {
+    fn add(&mut self, offset: usize, count: usize, seed: usize, line: usize) -> Result<(), Fault> {
+        if offset >= SIZE || count == 0 || count > MAX_CHANGES - self.changes || seed > 255 {
+            return Err(fault("patch-range", line));
+        }
+        self.patches.push(Patch { offset, count, seed: seed as u8 });
+        self.changes += count;
+        Ok(())
+    }
+
+    pub fn execute(&self, page: &mut Block) {
+        for edit in &self.patches {
+            // An odd stride visits all 64 offsets. Include the lap number
+            // so two full laps do not simply undo one another.
+            for i in 0..edit.count {
+                let at = (edit.offset + 17*i) % SIZE;
+                let delta = (edit.seed as usize + i*31 + i/SIZE) as u8;
+                page[at] ^= delta;
+            }
+        }
+    }
+
+    pub fn observe(&self, page: &Block, mut signature: u32) -> u32 {
+        for edit in &self.patches {
+            for i in 0..edit.count {
+                let at = (edit.offset + 17*i) % SIZE;
+                signature = (signature ^ page[at] as u32).wrapping_mul(16777619u32);
+            }
+        }
+        signature
+    }
+}
+
+fn root_file(path: &str) -> Result<(), Fault> {
+    if !path.starts_with('/') { return Err(fault("root-name", 0)); }
+    directory::check_name(&path[1..])
+}
+
+pub fn parse(script: &str) -> Result<Program<'_>, Fault> {
+    let mut lines = script.lines();
+    let header = lines.next().ok_or(fault("pair", 0))?;
+    let paths: Vec<&str> = header.split_whitespace().collect();
+    if paths.len() != 3 || paths[0] != "pair" || paths[1] == paths[2] {
+        return Err(fault("pair", 0));
+    }
+    let first = paths[1];
+    let second = paths[2];
+    root_file(first)?;
+    root_file(second)?;
+    let mut a = plan(first);
+    let mut b = plan(second);
+    let mut rounds = Vec::new();
+    for (index, line) in lines.enumerate() {
+        let n = index+1;
+        if line == "publish" {
+            if a.changes == 0 || b.changes == 0 || rounds.len() >= 65533 {
+                return Err(fault("publish", n));
+            }
+            rounds.push(Round { a, b });
+            a = plan(first);
+            b = plan(second);
+            continue;
+        }
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.len() != 5 || w[0] != "patch" { return Err(fault("patch", n)); }
+        let offset = number(w[2])?;
+        let count = number(w[3])?;
+        let seed = number(w[4])?;
+        if w[1] == first {
+            a.add(offset, count, seed, n)?;
+        } else if w[1] == second {
+            b.add(offset, count, seed, n)?;
+        } else {
+            return Err(fault("writer", n));
+        }
+    }
+    if a.changes != 0 || b.changes != 0 || rounds.is_empty() {
+        return Err(fault("missing-publish", rounds.len()));
+    }
+    Ok(Program { first, second, rounds })
+}

@@ -1,10 +1,10 @@
 # Block Tier
 
 From the project root, set VALVALIA_COMPILER to the valvalia binary and put
-rustc on PATH. Run these cumulative checks, increasing N for later stages.
+rustc on PATH. Run these cumulative checks with N from 1 through 13.
 
 ```sh
-N=1
+N=13
 nice -n 19 ionice -c 3 python3 -B examples/programs/blocktier/check.py interpreter --through "$N"
 nice -n 19 ionice -c 3 python3 -B examples/programs/blocktier/check.py native --through "$N"
 ```
@@ -156,3 +156,65 @@ The invalid partner must fail at the named ownership check. The five
 cases cover eviction during a live borrow, overlapping mutable views,
 a returned local name, a consumed handle and a journal iterator kept
 past the image lifetime.
+
+## Two writers and a reader
+
+Stage 13 uses a separate entry. Run the first schedule from the project
+root in a fresh directory with the following commands.
+
+```sh
+mkdir -p target
+work=$(mktemp -d target/blocktier.XXXXXXXX)
+sed -n '2,10p' examples/programs/blocktier/fixtures/13 |
+  "$VALVALIA_COMPILER" run examples/programs/blocktier/main.vva --entry parallel \
+    --engine native --grant files="$work" --grant input --grant out --grant threads=4
+```
+
+`pair /FIRST /SECOND` creates two distinct files in the root, each
+containing 64 dots. The coordinator allocates them in lexical order
+and commits epoch 1. A round contains one or more
+`patch /NAME OFFSET COUNT SEED` commands per file and ends with
+`publish`. For each i from zero to COUNT exclusive, XOR byte
+(OFFSET + 17i) mod 64 with the low byte of SEED + 31i + floor(i/64).
+Offsets are 0–63 and seeds 0–255. Counts are positive and total at
+most 1,000,000 per file per round. Use 1–65,533 rounds.
+
+Two writers take exclusive views of different pinned blocks. They
+apply each file's edits in order. A reader shares the previous committed
+image with both writers. It reports the epoch, both prior file digests
+in pair order and a digest over the old bytes at all patch positions in
+that order. Each writer reports its edit count and new digest. After
+joining the workers, the coordinator checks the results and commits both
+files together. Only the coordinator accesses the file handles.
+
+The schedules in fixtures/13 change which edits precede the first
+barrier and reverse the pair. They must give different observations
+and the same final tree. The sequential Rust witness checks snapshots,
+writer results and the tree. Python also checks movement order and both
+images byte for byte. On Linux, append `--observe` to the native stage 13
+check to sample task counts via procfs during an additional long round.
+This requires seeing at least three tasks in one process after cache
+creation. Sampling can miss short runs. The interpreter checks logical
+results only.
+
+## Cold recovery
+
+With the ordinary entry and grants, `recover` followed by image
+basenames validates the recovered state before listing each directory
+by name with slot, inode, generation and logical:physical+length runs.
+It also prints the journal decision, epoch, free counts and tree.
+`resume` uses source.img as input, installs its recovered home pages in
+a fresh main.img, opens an empty cache and runs ordinary store commands.
+Keep source.img separate from both outputs, including any hard links.
+For example, after the parallel command above, run
+
+```sh
+cp "$work/main.img" "$work/source.img"
+printf 'recover\nsource.img\n\nresume\nread /east 0 4\n' |
+  "$VALVALIA_COMPILER" run examples/programs/blocktier/main.vva --engine native \
+    --grant files="$work" --grant input --grant out
+```
+
+Stage 13 restarts in fresh processes with clean, partial, committed
+and inconsistent images. It checks the recovered catalog and disk,
+a crash after an unsynced overwrite, and preservation of the sources.

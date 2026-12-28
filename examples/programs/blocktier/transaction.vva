@@ -20,6 +20,11 @@ pub fn initialize(dir: &mut Directory, verify: bool) -> Result<Device, Fault> {
     } else {
         volume::format()?
     };
+    install(dir, stable, verify)
+}
+
+pub fn install(dir: &mut Directory, stable: Memory, verify: bool) -> Result<Device, Fault> {
+    if stable.pages.len() != HOME { return Err(fault("home-size", stable.pages.len())); }
     volume::header(&stable.pages[0])?;
     let mut disk = images::create(dir, "main.img", TOTAL)?;
     for i in 0..HOME { disk.save(i, &stable.pages[i])?; }
@@ -27,13 +32,19 @@ pub fn initialize(dir: &mut Directory, verify: bool) -> Result<Device, Fault> {
     Ok(Device { disk, stable, verify })
 }
 
-pub fn restore(pages: &[Block]) -> Result<Memory, Fault> {
+pub fn log_bytes(pages: &[Block]) -> Result<Vec<u8>, Fault> {
     if pages.len() != TOTAL { return Err(fault("image-size", pages.len())); }
-    let mut home = images::duplicate(&pages[..HOME]);
+
     let mut wal = Vec::new();
     for i in HOME..TOTAL {
         wal.extend_from_slice(&pages[i]);
     }
+    Ok(wal)
+}
+
+pub fn restore(pages: &[Block]) -> Result<Memory, Fault> {
+    let wal = log_bytes(pages)?;
+    let mut home = images::duplicate(&pages[..HOME]);
     journal::replay(&mut home.pages, &wal)?;
     Ok(home)
 }

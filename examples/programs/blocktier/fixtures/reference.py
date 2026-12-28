@@ -207,6 +207,14 @@ def replay(log, images):
     return encode(trace), encode(logical), b''.join(stable.image()) + bytes(98*64), b''.join(cache.data)
 
 
+def intent(target, changed):
+    body = bytes([0x42, 1, 0, target]) + changed[62:] + changed[:62] + bytes(58)
+    checksum = 1
+    for b in body:
+        checksum = (checksum * 257 + b) % 65521
+    return body + struct.pack('<H', checksum + 1)
+
+
 def damaged(images):
     v = Volume()
     for path in ('/a', '/b'):
@@ -238,11 +246,7 @@ def damaged(images):
             else:
                 # An interrupted first record. Both inode seals are valid,
                 # but the second half of the WAL record was never written.
-                body = bytes([0x42, 1, 0, 3]) + changed[62:] + changed[:62] + bytes(58)
-                checksum = 1
-                for b in body:
-                    checksum = (checksum * 257 + b) % 65521
-                record = body + struct.pack('<H', checksum + 1)
+                record = intent(3, changed)
                 assert len(record) == 128 and any(record[64:])
                 pages[49] = record[:64]
         pages[0] = seal(bytes(header))

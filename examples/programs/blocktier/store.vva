@@ -3,7 +3,13 @@ use crate::tier::{Fault, fault};
 use crate::{images, transaction, namespace, content, tree, number, volume};
 
 pub fn run(dir: &mut Directory, log: &str, out: &mut String, verify: bool) -> Result<(), Fault> {
-    let mut device = transaction::initialize(dir, verify)?;
+    let device = transaction::initialize(dir, verify)?;
+    replay(dir, log, out, device)
+}
+
+pub fn replay(dir: &mut Directory, log: &str, out: &mut String,
+              mut device: transaction::Device) -> Result<(), Fault> {
+    let verify = device.verify;
     let mut view = content::open(dir, images::duplicate(&device.stable.pages))?;
     for (index, line) in log.lines().enumerate() {
         let w: Vec<&str> = line.split_whitespace().collect();

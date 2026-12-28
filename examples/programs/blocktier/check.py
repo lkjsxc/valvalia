@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
-from fixtures import reference, speed, ownership
+from fixtures import reference, speed, ownership, schedules
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -100,14 +100,20 @@ def check(args, work):
                       job.split(b'\n', 1)[1], expected_speed)
     if args.through >= 12:
         ownership.check(FIX, work, COMPILER, args.engine)
+    if args.through >= 13:
+        schedules.check(run, compare, COMPILER, HERE, work, model, args.engine, args.observe)
     print(f'{args.engine} through {args.through} complete, {got.count(bytes([10]))} rows')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 13), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 14), required=True)
     parser.add_argument('--mutant', action='store_true')
+    parser.add_argument('--observe', action='store_true')
+    args = parser.parse_args()
+    if args.observe and (args.engine != 'native' or args.through != 13 or args.mutant):
+        parser.error('--observe requires native --through 13')
     (ROOT / 'target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / 'target') as tmp:
-        check(parser.parse_args(), Path(tmp))
+        check(args, Path(tmp))

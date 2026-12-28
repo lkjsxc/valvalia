@@ -1,0 +1,21 @@
+parallel
+pair /east /west
+patch /east 0 711 107
+patch /west 5 1201 19
+patch /east 33 321 231
+publish
+patch /west 8 917 55
+patch /east 19 513 82
+patch /west 0 1333 9
+publish
+
+parallel
+pair /west /east
+patch /west 5 1201 19
+patch /east 0 711 107
+patch /west 8 917 55
+publish
+patch /east 33 321 231
+patch /west 0 1333 9
+patch /east 19 513 82
+publish
