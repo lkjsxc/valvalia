@@ -7,6 +7,8 @@ class Field:
         self.free = []
         self.clock = 0
         self.commands = []
+        self.queue = []
+        self.thresholds = {"damage": 1, "heal": 1}
         self.live = {}
         self.rows = {"p": [], "v": []}
         self.current = {}
@@ -89,6 +91,7 @@ class Field:
         emit("tick", self.clock)
         self.advance(emit)
         self.resolve(emit)
+        self.deliver(emit)
         for key, row in sorted(self.live.items()):
             if "l" in row:
                 row["l"] -= 1
@@ -116,6 +119,22 @@ class Field:
                     emit("stale", op, key)
         self.commands.clear()
         self.state(emit)
+
+    def deliver(self, emit):
+        ready = [item for item in self.queue if item[0] <= self.clock]
+        self.queue = [item for item in self.queue if item[0] > self.clock]
+        for _, tag, key, amount in ready:
+            row = self.live.get(key, {})
+            if amount < self.thresholds[tag]:
+                emit("filtered", tag, key)
+            elif "h" not in row:
+                emit("miss", tag, key)
+            else:
+                delta = amount if tag == "heal" else -amount
+                row["h"] = min(1000, max(0, row["h"] + delta))
+                emit(tag, key, delta, row["h"])
+        self.commands.extend(("death", [k]) for k, row in sorted(self.live.items())
+                             if row.get("h") == 0)
 
     def execute(self, op, a, emit):
         if op == "new":
@@ -180,6 +199,10 @@ class Field:
             self.state(emit)
         elif op == "tick":
             self.tick(emit)
+        elif op == "filter":
+            self.thresholds = dict(zip(("damage", "heal"), a))
+        elif op in self.thresholds:
+            self.queue.append((self.clock + 1 + a[2], op, a[0], a[1]))
         else:
             raise ValueError(op)
 

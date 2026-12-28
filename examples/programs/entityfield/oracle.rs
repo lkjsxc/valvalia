@@ -10,6 +10,8 @@ struct Field {
     health: BTreeMap<i32, i32>,
     life: BTreeMap<i32, i32>,
     pending: Vec<(&'static str, Vec<i32>)>,
+    events: Vec<(i32, i32, i32)>,
+    thresholds: [i32; 2],
     free: Vec<i32>,
     rows: [Vec<i32>; 2],
     values: [BTreeMap<i32, (i32, i32)>; 2],
@@ -138,6 +140,7 @@ impl Field {
         println!("tick {}", self.clock);
         self.advance();
         self.resolve();
+        self.deliver();
         for (&key, life) in &mut self.life {
             *life -= 1;
             if *life == 0 { self.pending.push(("expire", vec![key])); }
@@ -168,6 +171,27 @@ impl Field {
             }
         }
         self.state();
+    }
+
+    fn deliver(&mut self) {
+        for (due, id, delta) in std::mem::take(&mut self.events) {
+            if due > self.clock {
+                self.events.push((due, id, delta));
+                continue;
+            }
+            let tag = if delta < 0 { "damage" } else { "heal" };
+            if delta.abs() < self.thresholds[usize::from(delta > 0)] {
+                println!("filtered {tag} {id}");
+            } else if let Some(hp) = self.health.get_mut(&id) {
+                *hp = (*hp + delta).clamp(0, 1000);
+                println!("{tag} {id} {delta} {hp}");
+            } else {
+                println!("miss {tag} {id}");
+            }
+        }
+        for (&id, &hp) in &self.health {
+            if hp == 0 { self.pending.push(("death", vec![id])); }
+        }
     }
 
     fn execute(&mut self, op: &str, a: &[i32]) {
@@ -244,6 +268,11 @@ impl Field {
             "remove" => self.pending.push(("remove", a.to_vec())),
             "tick" => self.tick(),
             "state" => self.state(),
+            "damage" | "heal" => {
+                let delta = if op == "damage" { -a[1] } else { a[1] };
+                self.events.push((self.clock + 1 + a[2], a[0], delta));
+            }
+            "filter" => self.thresholds = [a[0], a[1]],
             _ => panic!("{op}"),
         }
     }

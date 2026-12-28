@@ -24,7 +24,12 @@ pub fn run(field: &mut Field, log: &mut String) {
         match system {
             0 => integrate(field, log),
             1 => collision::resolve(&field.pos, &mut field.vel, log),
-            2 => {}
+            2 => field.inbox.deliver(
+                field.clock,
+                &mut field.health,
+                &mut field.commands,
+                log,
+            ),
             3 => deferred::age(field),
             _ => deferred::commit(field, log),
         }

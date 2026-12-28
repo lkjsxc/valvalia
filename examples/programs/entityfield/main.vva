@@ -10,6 +10,7 @@ mod collision;
 mod deferred;
 mod tick;
 mod state;
+mod events;
 mod ids;
 use ids::Pool;
 
@@ -19,6 +20,7 @@ struct Field {
     health: Store<i32>,
     life: Store<i32>,
     commands: Vec<deferred::Command>,
+    inbox: events::Inbox,
     pool: Pool,
     pos: Store<Position>,
     vel: Store<Velocity>,
@@ -32,6 +34,7 @@ impl Field {
             health: Store::empty(),
             life: Store::empty(),
             commands: Vec::new(),
+            inbox: events::Inbox::new(),
             pool: Pool::new(),
             pos: Store::empty(),
             vel: Store::empty(),
@@ -135,6 +138,8 @@ impl Field {
             "remove" => self.commands.push(deferred::remove(a[0] as usize)),
             "tick" => tick::run(self, log),
             "state" => state::report(self, log),
+            "damage" | "heal" => self.inbox.enqueue(op, a, self.clock),
+            "filter" => self.inbox.configure(a[0], a[1]),
             _ => log.push_str("unknown\n"),
         }
     }

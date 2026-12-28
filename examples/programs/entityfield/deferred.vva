@@ -14,6 +14,7 @@ pub enum Command {
     Spawn(Seed),
     Remove(usize),
     Expire(usize),
+    Death(usize),
 }
 
 pub fn spawn(a: &[i32]) -> Command {
@@ -109,6 +110,7 @@ pub fn commit(field: &mut Field, log: &mut String) {
         match change {
             Command::Spawn(seed) => install(field, seed, log),
             Command::Remove(id) => retire(field, id, "remove", log),
+            Command::Death(id) => retire(field, id, "death", log),
             Command::Expire(id) => retire(field, id, "expire", log),
         }
     }

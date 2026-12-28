@@ -1,0 +1,139 @@
+use crate::deferred::Command;
+use crate::store::Store;
+
+// Different event payloads travel through the same queue. A delay of
+// zero means the next tick. Delivery is stable across postponements.
+#[derive(Clone, Copy)]
+pub struct Damage {
+    pub amount: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Healing {
+    pub amount: i32,
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect {
+    Hit(Damage),
+    Restore(Healing),
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub due: usize,
+    pub target: usize,
+    pub effect: Effect,
+}
+
+pub struct Queue<T> {
+    pub pending: Vec<T>,
+}
+
+impl<T> Queue<T> {
+    fn new() -> Queue<T> {
+        Queue { pending: Vec::new() }
+    }
+
+    fn send(&mut self, message: T) {
+        self.pending.push(message);
+    }
+
+    fn drain(&mut self) -> Vec<T> {
+        std::mem::take(&mut self.pending)
+    }
+}
+
+struct Filter {
+    minimum: i32,
+    accept: Box<dyn Fn(i32) -> bool>,
+}
+
+fn threshold(minimum: i32) -> Filter {
+    Filter {
+        minimum,
+        accept: Box::new(move |amount| amount >= minimum),
+    }
+}
+
+pub struct Inbox {
+    pub queue: Queue<Event>,
+    damage: Filter,
+    healing: Filter,
+}
+
+impl Inbox {
+    pub fn new() -> Inbox {
+        Inbox {
+            queue: Queue::new(),
+            damage: threshold(1),
+            healing: threshold(1),
+        }
+    }
+
+    pub fn configure(&mut self, damage: i32, healing: i32) {
+        self.damage = threshold(damage);
+        self.healing = threshold(healing);
+    }
+
+    pub fn limits(&self) -> (i32, i32) {
+        (self.damage.minimum, self.healing.minimum)
+    }
+
+    pub fn enqueue(&mut self, op: &str, args: &[i32], clock: usize) {
+        let target = args[0] as usize;
+        let amount = args[1];
+        let due = clock + 1 + args[2] as usize;
+        let effect = if op == "damage" {
+            Effect::Hit(Damage { amount })
+        } else {
+            Effect::Restore(Healing { amount })
+        };
+        self.queue.send(Event { due, target, effect });
+    }
+
+    fn apply(&self, event: Event, health: &mut Store<i32>, log: &mut String) {
+        let id = event.target;
+        let (tag, delta, accepted) = match event.effect {
+            Effect::Hit(hit) => ("damage", -hit.amount, (self.damage.accept)(hit.amount)),
+            Effect::Restore(heal) => ("heal", heal.amount, (self.healing.accept)(heal.amount)),
+        };
+        if !accepted {
+            log.push_str(&format!("filtered {tag} {id}\n"));
+            return;
+        }
+        let Some(value) = health.get_mut(id) else {
+            log.push_str(&format!("miss {tag} {id}\n"));
+            return;
+        };
+        *value = (*value + delta).clamp(0, 1000);
+        log.push_str(&format!("{tag} {id} {delta} {}\n", *value));
+    }
+
+    pub fn deliver(
+        &mut self,
+        clock: usize,
+        health: &mut Store<i32>,
+        commands: &mut Vec<Command>,
+        log: &mut String,
+    ) {
+        for event in self.queue.drain() {
+            if event.due > clock {
+                self.queue.send(event);
+            } else {
+                self.apply(event, health, log);
+            }
+        }
+        // Let healing in this batch rescue a particle before reaping.
+        let mut dead = Vec::new();
+        for (&id, &hp) in health.keys.iter().zip(health.data.iter()) {
+            if hp == 0 {
+                dead.push(id);
+            }
+        }
+        dead.sort_unstable();
+        for id in dead {
+            commands.push(Command::Death(id));
+        }
+    }
+}
