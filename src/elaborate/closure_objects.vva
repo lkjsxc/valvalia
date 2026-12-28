@@ -124,6 +124,7 @@ impl Compiler<'_> {
     /// `closure` differs from `payload` only for a consuming closure held in an `Option`.
     pub(super) fn object_method(&mut self, interface: usize, payload: usize, closure: usize, owned: bool, span: a::Span)
         -> Result<usize> {
+        self.check_item_erasure(closure, span)?;
         let required = self.object_signature(interface).unwrap();
         let Some(available) = self.callable_signature(closure) else {
             return Err(err(span, "E_TRAIT", &format!("value does not implement {}", required.kind.name())));

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type RegionBindings = BTreeMap<Label, BTreeSet<Region>>;
 
-/// Collected while checking a declaration or a direct call. These
+/// Collected while checking a declaration, a direct call or an item. These
 /// substitutions are obligations on the caller, never solver assumptions.
 #[derive(Default)]
 pub(super) struct Forwarding {
@@ -1098,6 +1098,29 @@ impl Compiler<'_> {
                 }
             }
         }
+        // A named item's forwarding entry and reference adapters take
+        // the receiver first. Shift the obligations once, from the original
+        // declaration, whichever kind of entry a call uses.
+        let mut items = BTreeSet::new();
+        if let Some(contracts) = &self.contracts {
+            let mut entries: BTreeMap<usize, usize> = BTreeMap::new();
+            for (ty, target) in &contracts.fixed_items {
+                entries.insert(self.closures.called_function(*ty).unwrap(), *target);
+            }
+            for ((ty, _), function) in &self.closures.wrappers {
+                if let Some(target) = self.fixed_item_target(*ty) {
+                    entries.insert(*function, target);
+                }
+            }
+            for (entry, target) in entries {
+                if let Some(required) = calls.get(&target) {
+                    let mut shifted = required.clone();
+                    for input in &mut shifted { input.argument += 1; }
+                    calls.insert(entry, shifted);
+                    items.insert(entry);
+                }
+            }
+        }
         for (function, ty) in &opaque {
             let requirements = self.opaque_requirements(*ty);
             if !requirements.is_empty() {
@@ -1134,6 +1157,16 @@ impl Compiler<'_> {
                         continue;
                     }
                 }
+            } else if items.contains(function_index) {
+                // This entry proves its internal call under precisely the
+                // requirements that every caller of the entry must meet.
+                let mut scope = Scope::default();
+                for input in calls.get(function_index).unwrap() {
+                    scope.parameters.insert(ir::InputLeaf {
+                        index: input.argument, projections: input.projections.clone(),
+                    }, input.region.clone());
+                }
+                scope
             } else if let Some(ty) = opaque.get(function_index) {
                 // Internal borrowed-callable wrappers forward exactly these
                 // declared arguments. Their caller must prove the same regions.

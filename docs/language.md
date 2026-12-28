@@ -2877,6 +2877,16 @@ through each call. Returning a [literal through the closure](../tests/conformanc
 does not restore its static lifetime. Forwarding requires identifiable regions for
 each result view and does not cover views behind another reference.
 
+A function item such as [`let f = read::<T>`](../tests/conformance/trait_regions/forward_item_before.vva)
+can pass on the same fixed bound. Every call through the item must supply
+arguments that live long enough, even [after a direct call](../tests/conformance/trait_regions/forward_item_after.vva)
+or [through a reference](../tests/conformance/trait_regions/forward_item_borrow.vva).
+An [unrelated input](../tests/conformance/trait_regions/reject_forward_item_borrow.vva)
+still fails. A [returned view](../tests/conformance/trait_regions/forward_item_view.vva)
+keeps the same [lifetime limit](../tests/conformance/trait_regions/reject_forward_item_view.vva).
+This form requires the enclosing generic bound. Conversion to an erased
+callable and use as an argument to a callable bound are outside this form.
+
 A [recursive call](../tests/conformance/trait_regions/recursive_fixed.vva)
 that uses its own fixed bound must respect the same lifetime. A borrow of a
 [local vector](../tests/conformance/trait_regions/reject_recursive_fixed.vva)
