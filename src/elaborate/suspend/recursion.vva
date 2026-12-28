@@ -58,12 +58,15 @@ impl Compiler<'_> {
                 || site.args.iter().any(|local| !self.frame_scalar(source.locals[*local].ty)) {
                 return Err(self.at(source, &site.location(), "a recursive suspended function needs scalar state, requests and replies"));
             }
-            if site.operation.is_none() { variants.push(variant(&format!("Caller{}", variants.len()), &saved)); }
+            if site.operation.is_none() {
+                let name = format!("Caller{}", variants.len());
+                variants.push(variant(&name, &saved));
+            }
         }
         let frame = self.stack_enum("Frame", variants);
         let vector = self.intern(String::new(), TypeKind::Vec { inner: frame });
         let receiver = self.reference(vector, true);
-        let popped = self.stack_enum("Popped", vec![variant("None", &[]), variant("Some", &[frame])]);
+        let popped = self.stack_enum("Popped", vec![variant("None", &[0usize; 0]), variant("Some", &[frame])]);
         Ok(Some(Stack { frame, vector, receiver, popped }))
     }
 }
@@ -147,7 +150,8 @@ impl Output<'_> {
 
     fn field(&mut self, local: usize, variant: usize, field: usize, dst: usize, moving: bool) {
         let place = Place { local, projections: vec![Projection::VariantField(variant, field)] };
-        self.at(&self.split.sites[0usize], Op::Read { dst, place, moving });
+        let site = &self.split.sites[0usize];
+        self.at(site, Op::Read { dst, place, moving });
     }
 
     pub(super) fn dispatch(&mut self, function: &mut Function) {
@@ -163,7 +167,8 @@ impl Output<'_> {
         self.at(site, Op::Loop);
         self.test_frame(function, driver.next, 0usize);
         for index in 1usize..split.function.params {
-            self.field(driver.next, 0usize, index - 1usize, self.map[index], false);
+            let dst = self.map[index];
+            self.field(driver.next, 0usize, index - 1usize, dst, false);
         }
         self.at(site, Op::Drop { place: Place::local(driver.next) });
         self.steps(function, split.flow.start(), None);
@@ -194,10 +199,12 @@ impl Output<'_> {
             if call.operation.is_some() { continue; }
             self.test_frame(function, frame, variant);
             for (field, local) in call.saved.iter().enumerate() {
-                self.field(frame, variant, field, self.map[*local], false);
+                let dst = self.map[*local];
+                self.field(frame, variant, field, dst, false);
             }
             self.at(call, Op::Drop { place: Place::local(frame) });
-            self.at(call, Op::Read { dst: self.map[call.reply], place: Place::local(result), moving: true });
+            let dst = self.map[call.reply];
+            self.at(call, Op::Read { dst, place: Place::local(result), moving: true });
             self.steps(function, split.flow.resume(number), Some(number));
             self.at(call, Op::End);
             variant += 1usize;

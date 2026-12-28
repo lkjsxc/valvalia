@@ -827,7 +827,10 @@ impl Compiler<'_> {
         let (source, operation) = attribute(&self.source.functions[instance.source].attrs)?;
         let split = self.suspend.split.get(&self.suspended_key(source, &instance.substitutions))?;
         let mut function = self.functions[index].clone();
-        let driver = split.stack.map(|stack| Driver::new(&mut function, stack, operation.is_some()));
+        let driver = match split.stack {
+            Some(stack) => Some(Driver::new(&mut function, stack, operation.is_some())),
+            None => None,
+        };
         let mut output = Output { driver, split, types: &self.types, turn: function.result, map: Vec::new(), body: Vec::new(),
             returned: Returned { requests: BTreeSet::new(), done: false } };
         match operation {
@@ -1245,7 +1248,8 @@ impl Output<'_> {
             let mut copy = instruction.clone();
             if let ir::Op::Return { src } = &op {
                 if self.driver.is_some() {
-                    self.transfer(&instruction, 1usize, vec![self.map[*src]], walk.exits.len());
+                    let result = self.map[*src];
+                    self.transfer(&instruction, 1usize, vec![result], walk.exits.len());
                     continue;
                 }
                 self.returned.done = true;
