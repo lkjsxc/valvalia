@@ -1,0 +1,5 @@
+fn token(input: &str) -> &str {
+    let local = String::from("abc");
+    &input[..1]
+}
+pub fn main() { let word = token("xyz"); }

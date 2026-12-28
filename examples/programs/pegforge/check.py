@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from generate import expressions, configurations
 import speed
+import refusals
 
 EXPRS = expressions()
 CONFIGS = configurations()
@@ -53,6 +54,8 @@ STAGES.append([op + body for op in "Rr" for body in (
     "A=B?A;B=z:z", "A=&A:x", "A=B+;B=(A)|x:xx(x)", "A=abcd:ab",
     "A=abcd:abcd", "A=abcde|abcde:abx")])
 
+STAGES.append([])  # Compile-only ownership fixtures.
+
 def output(cmd):
     return subprocess.check_output(cmd, timeout=40, text=True).splitlines()
 
@@ -79,6 +82,8 @@ def main():
                 raise SystemExit(f"{request!r} expected {want!r}, got {got!r}")
         if args.through >= 11:
             speed.run(COMPILER, args.engine, oracle)
+        if args.through >= 12:
+            refusals.run(COMPILER, Path(work))
         print(f"{args.engine} through {args.through} PASS {len(cases)} requests")
 
 
