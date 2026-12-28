@@ -1,0 +1,129 @@
+// Parse without mutating either endpoint. Text tokens borrow the original
+// script until dispatch. Only binary input needs an owned decode buffer.
+use crate::error::Error;
+use crate::link::Route;
+use crate::routes::Rule;
+use crate::schedule::Schedule;
+
+#[derive(Clone, Copy)]
+pub enum Side {
+    A,
+    B,
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::A => "A",
+            Side::B => "B",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Side, Error> {
+        match text {
+            "A" => Ok(Side::A),
+            "B" => Ok(Side::B),
+            _ => Err(Error::Syntax),
+        }
+    }
+}
+
+pub enum Action<'a> {
+    Open,
+    Close,
+    Send(&'a [u8]),
+    Binary(Vec<u8>),
+    Window(u16),
+    Fault(Rule),
+}
+
+pub enum Command<'a> {
+    Empty,
+    Change(Side, Action<'a>),
+    Schedule(Schedule),
+    Advance(usize),
+    Snapshot,
+    End,
+    Bulk(usize),
+}
+
+fn number(text: &str) -> Result<usize, Error> {
+    text.parse::<usize>().map_err(|_| Error::Syntax)
+}
+
+fn positive(text: &str) -> Result<usize, Error> {
+    let value = number(text)?;
+    if value == 0 { return Err(Error::Limit); }
+    Ok(value)
+}
+
+fn schedule(word: &str) -> Result<Schedule, Error> {
+    match word {
+        "serial" => Ok(Schedule::Serial),
+        "AB" => Ok(Schedule::Left),
+        "BA" => Ok(Schedule::Right),
+        _ => Err(Error::Syntax),
+    }
+}
+
+fn route(operation: &str, ticks: &str) -> Result<Route, Error> {
+    let delta = positive(ticks)?;
+    if delta > 100000 { return Err(Error::Limit); }
+    match operation {
+        "delay" => Ok(Route { delay: delta, duplicate: 0 }),
+        "duplicate" => Ok(Route { delay: 1, duplicate: delta }),
+        _ => Err(Error::Syntax),
+    }
+}
+
+fn action<'a>(operation: &str, args: &[&'a str]) -> Result<Action<'a>, Error> {
+    match operation {
+        "open" if args.is_empty() => Ok(Action::Open),
+        "close" if args.is_empty() => Ok(Action::Close),
+        "send" if args.len() == 1 => Ok(Action::Send(args[0].as_bytes())),
+        "hex" if args.len() == 1 => {
+            let bytes = crate::text::binary(args[0])?;
+            Ok(Action::Binary(bytes))
+        }
+        "window" if args.len() == 1 => {
+            let width = number(args[0])?;
+            if width > 65535 { return Err(Error::Limit); }
+            Ok(Action::Window(width as u16))
+        }
+        "drop" if args.len() == 1 => {
+            let rule = Rule {
+                ordinal: positive(args[0])?,
+                route: Route { delay: 0, duplicate: 0 },
+            };
+            Ok(Action::Fault(rule))
+        }
+        "delay" | "duplicate" if args.len() == 2 => {
+            let rule = Rule {
+                ordinal: positive(args[0])?,
+                route: route(operation, args[1])?,
+            };
+            Ok(Action::Fault(rule))
+        }
+        _ => Err(Error::Syntax),
+    }
+}
+
+pub fn parse(line: &str) -> Result<Command<'_>, Error> {
+    // A fifth word is already an error, even for fault rules.
+    let words: Vec<&str> = line.split_whitespace().take(5).collect();
+    if words.is_empty() { return Ok(Command::Empty); }
+    let op = words[0];
+    match op {
+        "end" if words.len() == 1 => Ok(Command::End),
+        "snapshot" if words.len() == 1 => Ok(Command::Snapshot),
+        "tick" if words.len() == 2 => Ok(Command::Advance(number(words[1])?)),
+        "bulk" if words.len() == 2 => Ok(Command::Bulk(positive(words[1])?)),
+        "schedule" if words.len() == 2 => Ok(Command::Schedule(schedule(words[1])?)),
+        _ if words.len() >= 2 => {
+            let side = Side::parse(words[1])?;
+            let change = action(op, &words[2..])?;
+            Ok(Command::Change(side, change))
+        }
+        _ => Err(Error::Syntax),
+    }
+}

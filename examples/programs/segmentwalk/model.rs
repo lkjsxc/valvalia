@@ -111,6 +111,7 @@ struct Node {
     mean: usize,
     variation: usize,
     inflight: Vec<Outstanding>,
+    right_edge: usize,
     window: Option<usize>,
     credit: usize,
     probe_due: usize,
@@ -153,6 +154,7 @@ impl Sim {
     fn command(&mut self, line: &str) {
         let words: Vec<_> = line.split_whitespace().collect();
         match words.as_slice() {
+            ["snapshot"] => self.snapshot(),
             ["tick", n] => {
                 for _ in 0..n.parse().unwrap() {
                     self.step();
@@ -273,7 +275,8 @@ impl Sim {
                     if p.kind == 1 {
                         let wire = |n: usize| ISN[1 - i].wrapping_add(n as u32 + 1);
                         let offset = p.seq - 1;
-                        if offset + p.data.len() > node.received.len() + node.width()
+                        if offset + p.data.len()
+                            > node.right_edge.max(node.received.len() + node.width())
                             || offset < node.received.len()
                             || node.early.contains_key(&offset)
                         {
@@ -460,6 +463,7 @@ impl Node {
         self.post(now, i, p, output);
     }
     fn post(&mut self, now: usize, i: usize, p: Packet, output: &mut Output) {
+        self.right_edge = self.right_edge.max(self.received.len() + p.win);
         self.count += 1;
         let (delay, dup) = self.rules.get(&self.count).copied().unwrap_or((1, 0));
         trace!(
@@ -533,4 +537,65 @@ fn bulk(count: usize) {
         }
     }
     panic!("bulk did not finish");
+}
+
+impl Sim {
+    fn snapshot(&self) {
+        for (i, node) in self.pair.iter().enumerate() {
+            let seq = |n: usize| ISN[i].wrapping_add(n as u32 + 1);
+            let ack = |n: usize| ISN[1 - i].wrapping_add(n as u32 + 1);
+            println!("snapshot {} {} {}", self.time, SIDE[i], node.name());
+            let credit = if node.phase <= 1 { 16 } else { node.credit };
+            println!(
+                "sendq {} {} {} {} {}",
+                seq(node.base),
+                seq(node.cursor),
+                node.queued.len() - node.base,
+                credit,
+                node.rto()
+            );
+            for r in &node.inflight {
+                println!(
+                    "pending {} {} {} {}",
+                    seq(r.start),
+                    r.end - r.start,
+                    r.time,
+                    r.time + r.interval
+                );
+            }
+            println!(
+                "recvq {} {} {}",
+                ack(node.received.len() + usize::from(node.remote)),
+                node.received.len(),
+                node.width()
+            );
+            for (offset, data) in &node.early {
+                println!("early {} {}", ack(*offset), data.len());
+            }
+            let mut pending = Vec::new();
+            for (time, batch) in &self.events {
+                for (to, p) in batch {
+                    if *to != i {
+                        pending.push((time, p));
+                    }
+                }
+            }
+            println!("channel {} {} {}", node.count, node.lost, pending.len());
+            for (time, p) in pending {
+                let next = if p.kind == SYN {
+                    0
+                } else {
+                    ISN[1 - i].wrapping_add(p.ack as u32)
+                };
+                println!(
+                    "arrival {} {} {} {} {}",
+                    time,
+                    p.kind,
+                    ISN[i].wrapping_add(p.seq as u32),
+                    next,
+                    p.data.len()
+                );
+            }
+        }
+    }
 }

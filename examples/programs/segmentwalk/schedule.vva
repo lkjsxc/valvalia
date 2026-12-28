@@ -1,0 +1,123 @@
+// One tick is one barrier. Both inboxes are detached before either
+// worker runs. This also makes a one-thread execution a useful reference.
+use crate::error::Error;
+use crate::link::{Channel, Port};
+use crate::peer::Peer;
+use crate::routes::Scripted;
+use crate::timer::Wheel;
+
+#[derive(Clone, Copy)]
+pub enum Schedule {
+    Serial,
+    Left,
+    Right,
+}
+
+pub struct Station {
+    pub peer: Peer,
+    pub link: Scripted,
+    pub output: Channel,
+}
+
+// Inputs are owned messages except for the immutable clock. Both arms
+// observe the same tick even when the first arm has no packets to send.
+struct Inbox {
+    packets: Vec<Vec<u8>>,
+    side: &'static str,
+}
+
+struct ClockFrame {
+    tick: usize,
+}
+
+impl Station {
+    pub fn new(local: u32, remote: u32) -> Station {
+        Station {
+            peer: Peer::new(local, remote),
+            link: Scripted { rules: Vec::new() },
+            output: Channel::new(),
+        }
+    }
+
+    fn drain(&mut self, now: usize, destination: &'static str) -> Inbox {
+        Inbox {
+            packets: self.output.take(now),
+            side: destination,
+        }
+    }
+}
+
+fn execute(station: &mut Station, clock: &ClockFrame, input: Inbox) -> Result<String, Error> {
+    let mut log = String::new();
+    let mut port = Port {
+        verbose: true,
+        now: clock.tick,
+        side: input.side,
+        link: &station.link,
+        output: &mut station.output,
+        log: &mut log,
+    };
+    station.peer.step(&mut port, input.packets)?;
+    Ok(log)
+}
+
+pub struct Scheduler {
+    pub mode: Schedule,
+    pub now: usize,
+    first: Wheel,
+    second: Wheel,
+}
+
+impl Scheduler {
+    pub fn new() -> Scheduler {
+        Scheduler {
+            mode: Schedule::Serial,
+            now: 0,
+            first: Wheel::new(),
+            second: Wheel::new(),
+        }
+    }
+
+    // The arm order controls which peer is the left-hand call. Reorder
+    // results at the barrier to keep the text projection in A/B order.
+    fn pair(&self, a: &mut Station, b: &mut Station, log: &mut String) -> Result<(), Error> {
+        let clock = ClockFrame { tick: self.now };
+        let to_a = b.drain(self.now, "A");
+        let to_b = a.drain(self.now, "B");
+        let (left, right) = match self.mode {
+            Schedule::Serial => {
+                let left = execute(a, &clock, to_a);
+                let right = execute(b, &clock, to_b);
+                (left, right)
+            }
+            Schedule::Left => par {
+                execute(a, &clock, to_a),
+                execute(b, &clock, to_b)
+            },
+            Schedule::Right => {
+                let (right, left) = par {
+                    execute(b, &clock, to_b),
+                    execute(a, &clock, to_a)
+                };
+                (left, right)
+            }
+        };
+        log.push_str(&left?);
+        log.push_str(&right?);
+        Ok(())
+    }
+
+    pub fn ticks(&mut self, count: usize, a: &mut Station, b: &mut Station,
+                 log: &mut String) -> Result<(), Error> {
+        if count > 100000 - self.now { return Err(Error::Limit); }
+        for _ in 0..count {
+            self.first.begin(self.now, &mut a.peer.sender.timers);
+            self.second.begin(self.now, &mut b.peer.sender.timers);
+            self.pair(a, b, log)?;
+            self.first.commit(&mut a.peer.sender.timers);
+            self.second.commit(&mut b.peer.sender.timers);
+            self.now += 1;
+        }
+        Ok(())
+    }
+}

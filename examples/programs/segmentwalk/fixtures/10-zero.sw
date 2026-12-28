@@ -5,6 +5,7 @@ drop B 3
 duplicate B 2 4
 send A held-at-zero
 tick 7
+snapshot
 window B 3
 tick 24
 close B

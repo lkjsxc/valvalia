@@ -9,6 +9,7 @@ import tempfile
 import delivery
 import speed
 import ownership
+import threads
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -34,11 +35,16 @@ def inspect(output):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     compiler = os.environ["VALVALIA_COMPILER"]
     inputs = sorted(FIX.glob("*.sw"))
     selected = [p for p in inputs if int(p.name[:2]) <= min(10, args.through)]
+    for stage in range(1, min(10, args.through) + 1):
+        count = sum(int(p.name[:2]) == stage for p in selected)
+        required = {7: 2, 8: 2, 10: 6}.get(stage, 1)
+        if count != required:
+            raise SystemExit(f"stage {stage}: expected {required} fixtures, found {count}")
     script = "".join(p.read_text() for p in selected)
     expected = "".join(p.with_suffix(".txt").read_text() for p in selected)
     target = ROOT / "target"
@@ -56,6 +62,8 @@ def main():
             delivery.arrivals(actual)
             compare(name, expected, actual)
             print(f"{name} through {min(10, args.through)} PASS {len(actual.splitlines())} lines", flush=True)
+        if args.through >= 13:
+            threads.check(HERE, Path(work), compiler, args.engine, actual, compare)
         if args.through >= 12:
             ownership.check(HERE, Path(work), compiler, args.engine)
         if args.through >= 11:

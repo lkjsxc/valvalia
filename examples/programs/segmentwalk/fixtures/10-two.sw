@@ -8,6 +8,7 @@ tick 14
 send A and-back
 send B arrives
 tick 4
+snapshot
 close A
 tick 30
 end

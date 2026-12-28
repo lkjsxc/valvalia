@@ -1,41 +1,18 @@
-use crate::link::{Channel, Port, Route};
-use crate::peer::Peer;
-use crate::routes::{Rule, Scripted};
+use crate::command::{Action, Command, Side};
 use crate::error::Error;
-
-pub struct Station {
-    peer: Peer,
-    link: Scripted,
-    output: Channel,
-}
-
-impl Station {
-    fn new(local: u32, remote: u32) -> Station {
-        Station {
-            peer: Peer::new(local, remote),
-            link: Scripted { rules: Vec::new() },
-            output: Channel::new(),
-        }
-    }
-
-    fn step(&mut self, now: usize, side: &str, input: Vec<Vec<u8>>, log: &mut String) -> Result<(), Error> {
-        let mut port = Port {
-            verbose: true,
-            now, side, link: &self.link, output: &mut self.output, log,
-        };
-        self.peer.step(&mut port, input)?;
-        Ok(())
-    }
-}
+use crate::schedule::{Scheduler, Station};
 
 pub struct WorldPair {
     a: Station,
     b: Station,
-    now: usize,
+    scheduler: Scheduler,
 }
 
-fn number(text: &str) -> Result<usize, Error> {
-    text.parse::<usize>().map_err(|_| Error::Syntax)
+fn send(station: &mut Station, bytes: &[u8]) -> Result<(), Error> {
+    if !station.peer.close.writable() { return Err(Error::Closed); }
+    if bytes.len() > station.peer.sender.remaining() { return Err(Error::Limit); }
+    if !station.peer.sender.enqueue(bytes) { return Err(Error::Full); }
+    Ok(())
 }
 
 impl WorldPair {
@@ -43,88 +20,62 @@ impl WorldPair {
         WorldPair {
             a: Station::new(4294967292, 17),
             b: Station::new(17, 4294967292),
-            now: 0,
+            scheduler: Scheduler::new(),
         }
     }
 
-    fn ticks(&mut self, count: usize, log: &mut String) -> Result<(), Error> {
-        if count > 100000 - self.now { return Err(Error::Limit); }
-        for _ in 0..count {
-            let to_a = self.b.output.take(self.now);
-            let to_b = self.a.output.take(self.now);
-            self.a.step(self.now, "A", to_a, log)?;
-            self.b.step(self.now, "B", to_b, log)?;
-            self.now += 1;
+    fn change(&mut self, side: Side, action: Action<'_>, log: &mut String) -> Result<(), Error> {
+        let station = match side {
+            Side::A => &mut self.a,
+            Side::B => &mut self.b,
+        };
+        match action {
+            Action::Open => station.peer.active = true,
+            Action::Window(width) => {
+                station.peer.receiver.window = width;
+                station.peer.advertise = station.peer.state.is_open();
+            }
+            Action::Close => {
+                let phase = station.peer.close.name();
+                station.peer.close.request();
+                station.peer.close.trace(phase, self.scheduler.now, side.name(), log);
+            }
+            Action::Send(bytes) => send(station, bytes)?,
+            Action::Binary(bytes) => send(station, &bytes)?,
+            Action::Fault(rule) => station.link.rules.push(rule),
         }
         Ok(())
     }
 
+    fn end(&mut self, log: &mut String) {
+        log.push_str(&format!("end {} {} {}\n",
+            self.scheduler.now, self.a.peer.name(), self.b.peer.name()));
+        let a = &self.a.peer.receiver.bytes;
+        let b = &self.b.peer.receiver.bytes;
+        if !a.is_empty() || !b.is_empty() {
+            log.push_str(&format!("bytes A={} B={}\n",
+                crate::receive::hex(a), crate::receive::hex(b)));
+        }
+        let mode = self.scheduler.mode;
+        *self = WorldPair::new();
+        self.scheduler.mode = mode;
+    }
+
     pub fn command(&mut self, line: &str, log: &mut String) -> Result<(), Error> {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        if words.is_empty() { return Ok(()); }
-        let cmd = words[0];
-        if cmd == "end" && words.len() == 1 {
-            log.push_str(&format!("end {} {} {}\n", self.now, self.a.peer.name(), self.b.peer.name()));
-            if !self.a.peer.receiver.bytes.is_empty() || !self.b.peer.receiver.bytes.is_empty() {
-                log.push_str(&format!("bytes A={} B={}\n",
-                    crate::receive::hex(&self.a.peer.receiver.bytes),
-                    crate::receive::hex(&self.b.peer.receiver.bytes)));
+        match crate::command::parse(line)? {
+            Command::Empty => {}
+            Command::End => self.end(log),
+            Command::Change(side, action) => self.change(side, action, log)?,
+            Command::Schedule(mode) => self.scheduler.mode = mode,
+            Command::Advance(count) => {
+                self.scheduler.ticks(count, &mut self.a, &mut self.b, log)?;
             }
-            *self = WorldPair::new();
-            return Ok(());
-        }
-        if words.len() < 2 { return Err(Error::Syntax); }
-        if cmd == "bulk" && words.len() == 2 {
-            return crate::bulk::transfer(number(words[1])?, log);
-        }
-        if cmd == "tick" && words.len() == 2 {
-            return self.ticks(number(words[1])?, log);
-        }
-        let side = match words[1] {
-            "A" => &mut self.a,
-            "B" => &mut self.b,
-            _ => return Err(Error::Syntax),
-        };
-        match cmd {
-            "window" if words.len() == 3 => {
-                let width = number(words[2])?;
-                if width > 65535 { return Err(Error::Limit); }
-                side.peer.receiver.window = width as u16;
-                side.peer.advertise = side.peer.state.name() == "open";
+            Command::Snapshot => {
+                let now = self.scheduler.now;
+                crate::snapshot::station(now, "A", &self.a.peer, &self.a.output, log)?;
+                crate::snapshot::station(now, "B", &self.b.peer, &self.b.output, log)?;
             }
-            "close" if words.len() == 2 => {
-                let phase = side.peer.close.name();
-                side.peer.close.request();
-                side.peer.close.trace(phase, self.now, words[1], log);
-            }
-            "send" | "hex" if words.len() == 3 => {
-                if !side.peer.close.writable() { return Err(Error::Closed); }
-                let accepted = if cmd == "hex" {
-                    let data = crate::text::binary(words[2])?;
-                    side.peer.sender.enqueue(&data)
-                } else {
-                    side.peer.sender.enqueue(words[2].as_bytes())
-                };
-                if !accepted { return Err(Error::Full); }
-            }
-            "open" if words.len() == 2 => side.peer.active = true,
-            "delay" | "duplicate" if words.len() == 4 => {
-                let delta = number(words[3])?;
-                if delta == 0 || delta > 100000 { return Err(Error::Limit); }
-                let route = if cmd == "delay" {
-                    Route { delay: delta, duplicate: 0 }
-                } else {
-                    Route { delay: 1, duplicate: delta }
-                };
-                side.link.rules.push(Rule { ordinal: number(words[2])?, route });
-            }
-            "drop" if words.len() == 3 => {
-                side.link.rules.push(Rule {
-                    ordinal: number(words[2])?,
-                    route: Route { delay: 0, duplicate: 0 },
-                });
-            }
-            _ => return Err(Error::Syntax),
+            Command::Bulk(count) => crate::bulk::transfer(count, log)?,
         }
         Ok(())
     }

@@ -12,6 +12,7 @@ const LIMIT: usize = 400;
 
 struct Path {
     peer: Peer,
+    wheel: crate::timer::Wheel,
     output: Channel,
     link: Lossy,
 }
@@ -26,6 +27,7 @@ impl Path {
         peer.receiver.verbose = false;
         Path {
             peer,
+            wheel: crate::timer::Wheel::new(),
             output: Channel::new(),
             link: Lossy { seed },
         }
@@ -41,7 +43,9 @@ impl Path {
             output: &mut self.output,
             log,
         };
+        self.wheel.begin(now, &mut self.peer.sender.timers);
         self.peer.step(&mut port, input)?;
+        self.wheel.commit(&mut self.peer.sender.timers);
         Ok(())
     }
 }

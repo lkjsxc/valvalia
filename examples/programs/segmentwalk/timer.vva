@@ -80,3 +80,45 @@ impl Estimate {
         (self.mean + 4 * self.deviation).max(3).min(64)
     }
 }
+
+// The scheduler owns the wheel. Only these ordinary values cross a
+// worker boundary. A callback cannot reach into an endpoint's storage.
+struct Request {
+    sequence: Seq,
+    sent: usize,
+    delay: usize,
+}
+
+pub struct Timers {
+    ready: Vec<Ticket>,
+    requests: Vec<Request>,
+}
+
+impl Timers {
+    pub fn new() -> Timers {
+        Timers {
+            ready: Vec::new(),
+            requests: Vec::new(),
+        }
+    }
+
+    pub fn arm(&mut self, sequence: Seq, sent: usize, delay: usize) {
+        self.requests.push(Request { sequence, sent, delay });
+    }
+
+    pub fn take(&mut self) -> Vec<Ticket> {
+        std::mem::take(&mut self.ready)
+    }
+}
+
+impl Wheel {
+    pub fn begin(&mut self, now: usize, timers: &mut Timers) {
+        timers.ready = self.expire(now);
+    }
+
+    pub fn commit(&mut self, timers: &mut Timers) {
+        for request in std::mem::take(&mut timers.requests) {
+            self.arm(request.sequence, request.sent, request.delay);
+        }
+    }
+}

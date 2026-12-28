@@ -32,7 +32,7 @@ impl Peer {
     }
 
     pub fn name(&self) -> &'static str {
-        if self.state.name() == "open" {
+        if self.state.is_open() {
             self.close.name()
         } else {
             self.state.name()
@@ -67,6 +67,7 @@ impl Peer {
 
     pub fn step<L: Link<Fields, Error = Fault>>(&mut self, port: &mut Port<'_, L>,
             incoming: Vec<Vec<u8>>) -> Result<(), Fault> {
+        let sent = port.output.sent;
         for bytes in incoming {
             let packet = wire::decode(&bytes)?;
             let h = packet.header.fields();
@@ -81,7 +82,7 @@ impl Peer {
             let before = old.name();
             let action = old.accept(port.now, h, self.local, self.remote);
             self.update(port, before, action)?;
-            if self.state.name() == "open" && h.kind != SYN && h.kind != SYN_ACK {
+            if self.state.is_open() && h.kind != SYN && h.kind != SYN_ACK {
                 self.sender.acknowledge(Seq(h.ack), port.now, port.side, port.log);
                 let phase = self.close.name();
                 self.close.acknowledge(Seq(h.ack));
@@ -102,7 +103,7 @@ impl Peer {
         let before = old.name();
         let action = old.alarm(port.now, self.active);
         self.update(port, before, action)?;
-        if self.state.name() == "open" {
+        if self.state.is_open() {
             if self.advertise {
                 self.control(port, wire::ACK)?;
                 self.advertise = false;
@@ -113,6 +114,9 @@ impl Peer {
                 self.close.trace(phase, port.now, port.side, port.log);
                 self.control(port, wire::FIN)?;
             }
+        }
+        if port.output.sent != sent {
+            self.receiver.advertised();
         }
         Ok(())
     }

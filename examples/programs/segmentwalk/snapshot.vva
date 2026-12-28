@@ -1,0 +1,66 @@
+// Capture the state at a barrier, including packets still in the channels.
+// All sequence numbers here are actual wire numbers. A record's due tick
+// is the first instant at which it can be retried, barring an incoming ACK.
+use crate::error::Error;
+use crate::link::Channel;
+use crate::peer::Peer;
+use crate::wire;
+
+pub fn station(now: usize, side: &str, peer: &Peer, channel: &Channel,
+               log: &mut String) -> Result<(), Error> {
+    let tx = &peer.sender;
+    let rx = &peer.receiver;
+    log.push_str(&format!("snapshot {} {} {}\n", now, side, peer.name()));
+    log.push_str(&format!("sendq {} {} {} {} {}\n",
+        tx.base().0,
+        tx.next().0,
+        tx.queued(),
+        tx.credit,
+        tx.timeout()));
+    let mut next = tx.base();
+    for record in tx.pending() {
+        if record.start != next || record.size == 0 || record.due() < now {
+            return Err(Error::Mismatch);
+        }
+        log.push_str(&format!("pending {} {} {} {}\n",
+            record.start.0, record.size, record.time, record.due()));
+        next = next + record.size;
+    }
+    if next != tx.next() || next - tx.base() > tx.queued() {
+        return Err(Error::Mismatch);
+    }
+    log.push_str(&format!("recvq {} {} {}\n",
+        rx.next.0, rx.bytes.len(), rx.window));
+    let mut offset = 0;
+    for saved in rx.buffered() {
+        let start = saved.start - rx.next;
+        if start == 0 || start < offset || saved.data.is_empty() {
+            return Err(Error::Mismatch);
+        }
+        log.push_str(&format!("early {} {}\n", saved.start.0, saved.data.len()));
+        offset = start + saved.data.len();
+    }
+    in_transit(now, channel, log)
+}
+
+fn in_transit(now: usize, channel: &Channel, log: &mut String) -> Result<(), Error> {
+    log.push_str(&format!("channel {} {} {}\n",
+        channel.sent, channel.lost, channel.pending.len()));
+    // A future arrival can be scheduled before one that is already
+    // queued. Preserve posting order at equal times, without mutating
+    // the actual schedule or copying the datagrams.
+    let mut ordered: Vec<&crate::link::Datagram> = channel.pending.iter().collect();
+    ordered.sort_by_key(|d| d.due);
+    for delivery in ordered {
+        if delivery.due < now { return Err(Error::Mismatch); }
+        let segment = wire::decode(&delivery.bytes)?;
+        let fields = segment.header.fields();
+        log.push_str(&format!("arrival {} {} {} {} {}\n",
+            delivery.due,
+            fields.kind,
+            fields.seq,
+            fields.ack,
+            segment.payload.len()));
+    }
+    Ok(())
+}

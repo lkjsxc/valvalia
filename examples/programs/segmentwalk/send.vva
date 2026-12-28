@@ -1,6 +1,6 @@
 use crate::link::{Link, Port};
 use crate::ring::Ring;
-use crate::timer::{Wheel, Estimate};
+use crate::timer::{Timers, Estimate};
 use crate::seq::Seq;
 use crate::wire::{DATA, Fields, Fault};
 
@@ -14,11 +14,14 @@ pub struct Record {
 }
 
 pub struct Sender {
-    wheel: Wheel,
+    pub timers: Timers,
     estimate: Estimate,
     base: Seq,
     ring: Ring,
     outstanding: Vec<Record>,
+    // Even the oldest delayed duplicate and both control bytes must
+    // stay within one comparable half of the sequence space.
+    accepted: usize,
     sent: usize,
     pub credit: usize,
     probe_due: usize,
@@ -28,11 +31,12 @@ pub struct Sender {
 impl Sender {
     pub fn new(base: Seq, capacity: usize, mss: usize) -> Sender {
         Sender {
-            wheel: Wheel::new(),
+            timers: Timers::new(),
             estimate: Estimate::new(),
             base,
             ring: Ring::new(capacity),
             outstanding: Vec::new(),
+            accepted: 0,
             sent: 0,
             credit: 16,
             probe_due: 0,
@@ -40,10 +44,25 @@ impl Sender {
         }
     }
 
+    pub fn remaining(&self) -> usize {
+        2147483645 - self.accepted
+    }
+
     pub fn enqueue(&mut self, data: &[u8]) -> bool {
-        if data.len() > self.ring.space() { return false; }
+        if data.len() > self.ring.space() || data.len() > self.remaining() {
+            return false;
+        }
+        self.accepted += data.len();
         self.ring.write(data);
         true
+    }
+
+    pub fn queued(&self) -> usize {
+        self.ring.len()
+    }
+
+    pub fn timeout(&self) -> usize {
+        self.estimate.timeout()
     }
 
     pub fn drained(&self) -> bool {
@@ -85,7 +104,7 @@ impl Sender {
 
     pub fn flush<L: Link<Fields, Error = Fault>>(&mut self, port: &mut Port<'_, L>,
             ack: Seq, window: u16) -> Result<(), Fault> {
-        for ticket in self.wheel.expire(port.now) {
+        for ticket in self.timers.take() {
             for record in &mut self.outstanding {
                 if record.start == ticket.start && record.time == ticket.sent {
                     record.delay = (2 * record.delay).min(64);
@@ -100,7 +119,7 @@ impl Sender {
                     port.log.push_str(&format!("retry {} {} {} {}\n",
                         port.now, port.side, record.start.0, record.delay));
                     port.transmit(fields, self.ring.peek(record.start - self.base, record.size))?;
-                    self.wheel.arm(record.start, port.now, record.delay);
+                    self.timers.arm(record.start, port.now, record.delay);
                 }
             }
         }
@@ -125,10 +144,16 @@ impl Sender {
             };
             port.transmit(fields, self.ring.peek(self.sent, size))?;
             let delay = self.estimate.timeout();
-            self.wheel.arm(start, port.now, delay);
+            self.timers.arm(start, port.now, delay);
             self.outstanding.push(Record { start, size, time: port.now, delay, retried: false });
             self.sent += size;
         }
         Ok(())
+    }
+}
+
+impl Record {
+    pub fn due(&self) -> usize {
+        self.time + self.delay
     }
 }

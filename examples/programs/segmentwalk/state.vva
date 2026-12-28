@@ -11,6 +11,10 @@ pub enum State {
 }
 
 impl State {
+    pub fn is_open(&self) -> bool {
+        matches!(self, State::Open)
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             State::Listen => "listen",

@@ -5,8 +5,8 @@ The program reads commands from standard input and writes a text trace to standa
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine interpreter --grant input --grant out < examples/programs/segmentwalk/fixtures/01.sw
-python3 -B examples/programs/segmentwalk/check.py interpreter --through 12
-python3 -B examples/programs/segmentwalk/check.py native --through 12
+python3 -B examples/programs/segmentwalk/check.py interpreter --through 13
+python3 -B examples/programs/segmentwalk/check.py native --through 13
 ```
 
 The header command prints one encoded packet, decoded fields and an x for
@@ -74,8 +74,9 @@ unchanged delivery oracle must reject AAAACCCC in place of AAAABBBBCCCC.
 inside the span. The sender subtracts outstanding bytes before sending
 new data. An open receiver sends changes in an ACK. A blocked sender
 probes every four ticks, so loss of the reopening ACK is recoverable.
-An in-flight segment outside a shrunken span must wait for enough space
-for that whole segment. Fixture 08 drops the reopening update.
+The receiver honors the right edge of an earlier advertisement for data
+already in flight. Fixture 08 drops the reopening update and 08-shrink
+cuts the window to two bytes while four-byte segments are outstanding.
 
 `close A` stops accepting writes for A. Once all its bytes are acknowledged
 A sends FIN and retries every four ticks until acknowledged. The other end
@@ -128,3 +129,58 @@ send returns. Keeping a payload loan across that advance fails in both
 languages. The returned iterator in send.vva needs an explicit + '_
 bound in valvalia. The generic Link fixes its associated error at the
 call site using static dispatch. A generic dyn Link is unsupported.
+
+## Concurrent endpoints and snapshots
+
+The default schedule is serial. Use `schedule AB` or `schedule BA`
+before the first tick for opposite orders of the two arms of a paired
+call. `schedule serial` restores sequential execution. The setting
+persists across end. For example, from the repository root run
+
+```sh
+{ echo 'schedule BA'; cat examples/programs/segmentwalk/fixtures/10-binary.sw; } |
+  "$VALVALIA_COMPILER" run examples/programs/segmentwalk/main.vva --engine native --grant input --grant out --grant threads=2
+```
+
+Each direction has its own message queue. Workers borrow a shared clock
+and disjoint endpoints. They receive owned inboxes and post packets
+to their respective output channels. The scheduler uses the join as
+a barrier and merges logs in A, B order. The timer wheel retains the
+boxed callbacks because erased values cannot cross a par boundary.
+The scheduler hands each worker its expired tickets, processed after
+arrivals, and collects new alarm requests after the join. This uses
+valvalia's fork/join threads, with no persistent background workers.
+
+Stage 13 compares the two schedules to serial execution on all six
+mixed scripts. On Linux x86-64 the native check also samples the
+freshly built child's /proc/PID/task during both schedules and fails
+if no second task is observed. The interpreter checks logical ordering.
+The program needs no filesystem, network or clock capabilities. Only
+the parallel runs request threads=2. The scripts and logs reside in
+memory. The harness uses temporary files under the repository's target
+directory and runs one engine at a time.
+
+`snapshot` prints both stations at the current barrier. Each snapshot
+gives the tick, side and phase followed by these records.
+
+| Record | Fields |
+| --- | --- |
+| sendq | Cumulative base, next data sequence, queued bytes including unacknowledged bytes, peer window, current timeout |
+| pending | Start, length, latest send tick, absolute deadline |
+| recvq | Next expected sequence, delivered byte count, local window |
+| early | Start and length in reassembly order |
+| channel | Transmissions, losses and number of queued arrivals |
+| arrival | Due tick, kind, sequence, ACK and payload length in delivery order |
+
+Trace snapshots borrow the live queues. They decode the pending wire
+buffers again and verify that pending ranges partition the sent prefix.
+They do not fire timers, acknowledge data or consume packets.
+
+Scripts specify exactly how much time to simulate. Ending a case early
+can leave an open connection and undelivered data. The checks supply
+enough ticks for their finite fault schedules. The simulator assumes
+only its two endpoints produce packets, with fixed starting numbers,
+no corruption or injection by the link and no reuse of a connection
+within a case. Each direction accepts at most 2147483645 application
+bytes per case so SYN, data and FIN stay within half the sequence
+space under the case and transfer limits.

@@ -19,6 +19,26 @@ rx 3 B 1 9 18 16 4
 held 3 B 4294967293 1+4 9+4
 tx 3 B 3 4 18 4294967293 16 0 1 0
 tx 3 B 4 1 18 4294967293 16 4 1 0
+snapshot 4 A open
+sendq 4294967293 13 20 16 4
+pending 4294967293 4 2 6
+pending 1 4 2 6
+pending 5 4 2 6
+pending 9 4 2 6
+recvq 18 0 16
+channel 6 1 2
+arrival 5 1 1 18 4
+arrival 9 1 4294967293 18 4
+snapshot 4 B open
+sendq 18 22 4 16 4
+pending 18 4 3 7
+recvq 4294967293 0 16
+early 1 4
+early 9 4
+channel 4 0 3
+arrival 4 4 18 4294967293 0
+arrival 4 4 18 4294967293 0
+arrival 4 1 18 4294967293 4
 rx 4 A 4 18 4294967293 16 0
 rx 4 A 4 18 4294967293 16 0
 rx 4 A 1 18 4294967293 16 4
@@ -38,6 +58,25 @@ retry 6 A 5 8
 tx 6 A 10 1 5 22 16 4 1 0
 retry 6 A 9 8
 tx 6 A 11 1 9 22 16 4 1 0
+snapshot 7 A open
+sendq 4294967293 13 20 16 4
+pending 4294967293 4 6 14
+pending 1 4 6 14
+pending 5 4 6 14
+pending 9 4 6 14
+recvq 22 4 16
+channel 11 1 5
+arrival 7 1 4294967293 22 4
+arrival 7 1 1 22 4
+arrival 7 1 5 22 4
+arrival 7 1 9 22 4
+arrival 9 1 4294967293 18 4
+snapshot 7 B open
+sendq 22 22 0 16 6
+recvq 4294967293 0 16
+early 1 4
+early 9 4
+channel 5 0 0
 rx 7 B 1 4294967293 22 16 4
 deliver 7 B 4294967293 00010203
 deliver 7 B 1 ff00fe80

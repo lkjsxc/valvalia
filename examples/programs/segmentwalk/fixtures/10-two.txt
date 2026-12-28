@@ -74,6 +74,14 @@ rx 16 B 4 17 34 16 0
 rtt 16 B 2 3
 rx 16 B 4 17 37 16 0
 rtt 16 B 2 3
+snapshot 18 A open
+sendq 17 17 0 16 3
+recvq 37 19 16
+channel 13 0 0
+snapshot 18 B open
+sendq 37 37 0 16 3
+recvq 17 20 16
+channel 13 1 0
 state 18 A draining
 state 18 A fin-wait
 tx 18 A 14 6 17 37 16 0 1 0
