@@ -115,6 +115,8 @@
 - [Suspended functions](language.md#suspended-functions) pause at each call of an
   operation and go on with its reply. A turn is an owned value with a type.
   [Two uploads in one thread](../tests/conformance/suspend/uploads.vva)
+  · [a recursive parser](../tests/conformance/suspend/parser.vva)
+  · [all 1,365 tapes of up to five tokens over 0–3](../tests/conformance/suspend/parser_tapes.vva)
   · [helpers that take the operations](../tests/conformance/suspend/helpers.vva)
   · [turns of several functions in one list](../tests/conformance/suspend/common.vva)
   · [turns as keys of visited states](../examples/programs/explore.vva)

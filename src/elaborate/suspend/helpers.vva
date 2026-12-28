@@ -367,9 +367,11 @@ impl Compiler<'_> {
             let target = *target;
             if !args.iter().any(|argument| operations[*argument]) || self.asked_operation(target).is_some() { continue; }
             let instruction = function.body[position].clone();
+            // The root's direct self calls are split at their return sites.
+            if chain.len() == 1usize && target == chain[0usize] { continue; }
             if chain.contains(&target) {
                 return Err(self.at(&function, &instruction,
-                    "a suspended function cannot call itself with its operations, directly or through a helper; use a loop"));
+                    "a suspended function cannot recurse through a helper that takes its operations"));
             }
             let mut helper: Option<ir::Function> = known.get(&target).cloned();
             if helper.is_none() {

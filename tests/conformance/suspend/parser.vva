@@ -1,0 +1,20 @@
+// expect: value 123
+trait Tape { fn take(&mut self) -> i32; }
+fn tree<T: Tape>(t: &mut T) -> i32 {
+    let tag = t.take();
+    if tag != 0 { return tag; }
+    let left = tree(t);
+    let right = tree(t);
+    left * 10 + right
+}
+fn probe() -> i32 {
+    let data = [0i32, 0, 1, 2, 3];
+    let mut at = 0usize;
+    let mut turn = suspend tree(_);
+    loop {
+        turn = match turn {
+            Tape::take(k) => { let v = data[at]; at += 1; k.resume(v) }
+            Done(n) => { assert_eq!(at, 5); return n; }
+        };
+    }
+}

@@ -1,0 +1,72 @@
+// expect: value 1365
+// The root is 1. Its children are 2 and 3, and so on.
+// A missing token reads as a leaf so every finite tape has a result.
+trait Tape { fn take(&mut self, node: usize) -> i32; }
+fn tree<T: Tape>(t: &mut T, node: usize) -> i32 {
+    let tag = t.take(node);
+    if tag != 0 { return tag; }
+    let left = tree(t, node * 2);
+    let right = tree(t, node * 2 + 1);
+    left * 10 + right
+}
+
+struct Script { digits: usize, len: usize, seen: Vec<usize> }
+impl Tape for Script {
+    fn take(&mut self, node: usize) -> i32 {
+        self.seen.push(node);
+        if self.seen.len() > self.len { return 9; }
+        let n = self.digits % 4;
+        self.digits /= 4;
+        n as i32
+    }
+}
+
+fn compare(digits: usize, len: usize) {
+    let mut direct = Script { digits, len, seen: Vec::new() };
+    let expected = tree(&mut direct, 1);
+    let mut script = Script { digits, len, seen: Vec::new() };
+    let mut turn = suspend tree(_, 1);
+    loop {
+        turn = match turn {
+            Tape::take(node, k) => {
+                assert_eq!(node, direct.seen[script.seen.len()]);
+                k.resume(script.take(node))
+            }
+            Done(n) => {
+                assert_eq!(n, expected);
+                assert_eq!(script.seen, direct.seen);
+                return;
+            }
+        };
+    }
+}
+
+fn cancel(stop: usize) {
+    let data = [0i32, 0, 1, 2, 3];
+    let order = [1usize, 2, 4, 5, 3];
+    let mut turn = suspend tree(_, 1);
+    let mut at = 0usize;
+    loop {
+        turn = match turn {
+            Tape::take(node, k) => {
+                assert_eq!(node, order[at]);
+                if at == stop { drop(k); return; }
+                let tag = data[at];
+                at += 1;
+                k.resume(tag)
+            }
+            Done(_) => panic!("finished before cancellation"),
+        };
+    }
+}
+
+fn main() -> usize {
+    for stop in 0..5usize { cancel(stop); }
+    let mut count = 0usize;
+    let mut size = 1usize;
+    for len in 0..6usize {
+        for digits in 0..size { compare(digits, len); count += 1; }
+        size *= 4;
+    }
+    count
+}

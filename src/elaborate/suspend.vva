@@ -5,6 +5,8 @@
 mod flow;
 mod helpers;
 mod obstacle;
+mod recursion;
+use recursion::{Driver, Stack};
 use super::{Builder, Compiler, Instance, PendingFunction, Result, a, err, ir};
 use crate::optimizer::{reads, remap};
 use flow::{Flow, Step};
@@ -22,8 +24,8 @@ pub(super) struct Catalog {
 }
 
 struct Site {
-    /// Position of the operation in its trait.
-    operation: usize,
+    /// Position in the trait, or None for a direct recursive call.
+    operation: Option<usize>,
     /// What the request carries, without the operations themselves.
     args: Vec<usize>,
     reply: usize,
@@ -80,7 +82,7 @@ struct Returned { requests: BTreeSet<(usize, usize)>, done: bool }
 /// body that holds it. Several continuation variants can hold the same one.
 struct Lent { local: usize, rest: Vec<ir::Projection>, inner: usize, inputs: Vec<ir::InputLeaf> }
 
-struct Split { function: ir::Function, flow: Flow, sites: Vec<Site> }
+struct Split { function: ir::Function, flow: Flow, sites: Vec<Site>, stack: Option<Stack> }
 
 /// Ownership of one local: absent, present, or present on some paths.
 const ABSENT: u8 = 0u8;
@@ -442,7 +444,7 @@ fn held_local(split: &Split, operation: usize, step: Option<&ir::Projection>) ->
     let ir::Projection::VariantField(variant, field) = step? else { return None; };
     let mut seen = 0usize;
     for site in &split.sites {
-        if site.operation != operation { continue; }
+        if site.operation != Some(operation) { continue; }
         if seen == *variant { return site.saved.get(*field).copied(); }
         seen += 1usize;
     }
@@ -511,10 +513,13 @@ impl Compiler<'_> {
         let split = self.suspend.split.get(&key).unwrap();
         let mut variants = Vec::new();
         for site in &split.sites {
-            if site.operation != operation { continue; }
+            if site.operation != Some(operation) { continue; }
             let mut fields = Vec::new();
             for local in &site.saved {
                 fields.push(ir::Field { name: format!("{}", fields.len()), ty: split.function.locals[*local].ty });
+            }
+            if let Some(stack) = split.stack {
+                fields.push(ir::Field { name: format!("{}", fields.len()), ty: stack.vector });
             }
             variants.push(ir::Variant { name: format!("At{}", variants.len()), fields });
         }
@@ -555,7 +560,7 @@ impl Compiler<'_> {
                 return Err(err(span, "E_SUSPEND", "a suspended function cannot hold its own turn"));
             }
         }
-        self.split_body(function, asked)
+        self.split_body(function, asked, index)
     }
 
     fn reaches_active(&self, root: usize) -> bool {
@@ -693,21 +698,22 @@ impl Compiler<'_> {
         None
     }
 
-    fn split_body(&self, function: ir::Function, asked: usize) -> Result<Split> {
+    fn split_body(&mut self, function: ir::Function, asked: usize, root: usize) -> Result<Split> {
         let mut operations: Vec<bool> = Vec::new();
         for local in &function.locals { operations.push(self.holds_operations(local.ty, asked)); }
         let mut sites: Vec<Site> = Vec::new();
         let mut requests: Vec<usize> = Vec::new();
-        let body = self.requests(&function, &operations, &mut sites, &mut requests)?;
+        let body = self.requests(&function, root, &operations, &mut sites, &mut requests)?;
         let flow = Flow::new(&body, &requests);
-        let mut split = Split { function, flow, sites };
+        let mut split = Split { function, flow, sites, stack: None };
         split.function.body = body;
         self.divide_locals(&mut split, &requests, &operations)?;
+        split.stack = self.recursive_stack(&split)?;
         Ok(split)
     }
 
     /// The body without the operations; each call of one is a request.
-    fn requests(&self, function: &ir::Function, operations: &[bool], sites: &mut Vec<Site>,
+    fn requests(&self, function: &ir::Function, root: usize, operations: &[bool], sites: &mut Vec<Site>,
         requests: &mut Vec<usize>) -> Result<Vec<ir::Instruction>> {
         let mut body: Vec<ir::Instruction> = Vec::new();
         for instruction in &function.body {
@@ -718,7 +724,9 @@ impl Compiler<'_> {
                 Use::Escaped => { return Err(self.escaped(function, instruction)); }
             }
             let ir::Op::Call { dst, function: target, args } = instruction.op.clone() else { continue; };
-            let Some(operation) = self.asked_operation(target) else { return Err(self.escaped(function, instruction)); };
+            let operation = if target == root { None } else {
+                Some(self.asked_operation(target).ok_or_else(|| self.escaped(function, instruction))?)
+            };
             let given: Vec<usize> = args[1usize..].to_vec();
             let mut request = instruction.clone();
             request.op = ir::Op::Call { dst, function: target, args: given.clone() };
@@ -819,7 +827,11 @@ impl Compiler<'_> {
         let (source, operation) = attribute(&self.source.functions[instance.source].attrs)?;
         let split = self.suspend.split.get(&self.suspended_key(source, &instance.substitutions))?;
         let mut function = self.functions[index].clone();
-        let mut output = Output { split, types: &self.types, turn: function.result, map: Vec::new(), body: Vec::new(),
+        let driver = match split.stack {
+            Some(stack) => Some(Driver::new(&mut function, stack, operation.is_some())),
+            None => None,
+        };
+        let mut output = Output { driver, split, types: &self.types, turn: function.result, map: Vec::new(), body: Vec::new(),
             returned: Returned { requests: BTreeSet::new(), done: false } };
         match operation {
             None => {
@@ -835,6 +847,7 @@ impl Compiler<'_> {
                     file: Some(span.file), line: span.line, column: span.column });
             }
         }
+        if output.driver.is_some() { output.dispatch(&mut function); }
         let body = std::mem::replace(&mut output.body, Vec::new());
         function.body = body;
         if function.return_source.is_some() {
@@ -1117,6 +1130,7 @@ impl Builder<'_, '_> {
 }
 
 struct Output<'a> {
+    driver: Option<Driver>,
     split: &'a Split,
     types: &'a Vec<ir::Type>,
     turn: usize,
@@ -1138,6 +1152,10 @@ impl Output<'_> {
 
     fn start(&mut self, function: &mut ir::Function) {
         let source = &self.split.function;
+        if self.driver.is_some() {
+            self.begin(function);
+            return;
+        }
         // An empty slot stands where the operations were, so locals keep their places.
         for local in 0usize..source.locals.len() {
             self.map.push(local);
@@ -1154,9 +1172,10 @@ impl Output<'_> {
             self.map.push(function.locals.len());
             function.locals.push(local.clone());
         }
+        if self.driver.is_some() { self.at(&split.sites[0usize], ir::Op::Loop); }
         let mut variant = 0usize;
         for (number, site) in split.sites.iter().enumerate() {
-            if site.operation != operation { continue; }
+            if site.operation != Some(operation) { continue; }
             let test = self.local(function, ir::BOOL);
             self.at(site, ir::Op::TagTest { dst: test, place: ir::Place::local(0usize), variant });
             self.at(site, ir::Op::If { condition: test });
@@ -1165,6 +1184,10 @@ impl Output<'_> {
                 let place = ir::Place { local: 0usize, projections: vec![ir::Projection::VariantField(variant, field)] };
                 let dst = self.map[*local];
                 self.at(site, ir::Op::Read { dst, place, moving });
+            }
+            if let Some(driver) = self.driver {
+                let place = ir::Place { local: 0usize, projections: vec![ir::Projection::VariantField(variant, site.saved.len())] };
+                self.at(site, ir::Op::Read { dst: driver.stack, place, moving: true });
             }
             self.at(site, ir::Op::Drop { place: ir::Place::local(0usize) });
             let dst = self.map[site.reply];
@@ -1224,6 +1247,11 @@ impl Output<'_> {
             walk.step(&op);
             let mut copy = instruction.clone();
             if let ir::Op::Return { src } = &op {
+                if self.driver.is_some() {
+                    let result = self.map[*src];
+                    self.transfer(&instruction, 1usize, vec![result], walk.exits.len());
+                    continue;
+                }
                 self.returned.done = true;
                 let turn = self.local(function, self.turn);
                 copy.op = ir::Op::Variant { dst: turn, variant: 1usize, fields: vec![self.map[*src]] };
@@ -1243,19 +1271,24 @@ impl Output<'_> {
             if state.locals[*local] == PRESENT { self.at(site, ir::Op::Drop { place }); }
             else if state.locals[*local] == PERHAPS { self.at(site, ir::Op::DropIf { place }); }
         }
-        let (request, continuation) = self.request_types(site.operation);
+        let Some(operation) = site.operation else {
+            self.recur(function, number, walk.exits.len());
+            return;
+        };
+        let (request, continuation) = self.request_types(operation);
         let mut variant = 0usize;
         for earlier in &split.sites[..number] { if earlier.operation == site.operation { variant += 1usize; } }
-        self.returned.requests.insert((site.operation, variant));
+        self.returned.requests.insert((operation, variant));
         let held = self.local(function, continuation);
         let mut fields = Vec::new();
         for local in &site.saved { fields.push(self.map[*local]); }
+        if let Some(driver) = self.driver { fields.push(driver.stack); }
         self.at(site, ir::Op::Variant { dst: held, variant, fields });
         let asked = self.local(function, request);
         let mut fields = Vec::new();
         for local in &site.args { fields.push(self.map[*local]); }
         fields.push(held);
-        self.at(site, ir::Op::Variant { dst: asked, variant: site.operation, fields });
+        self.at(site, ir::Op::Variant { dst: asked, variant: operation, fields });
         let turn = self.local(function, self.turn);
         self.at(site, ir::Op::Variant { dst: turn, variant: 0usize, fields: vec![asked] });
         self.at(site, ir::Op::Return { src: turn });
