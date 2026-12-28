@@ -1,0 +1,71 @@
+use crate::arena::Arena;
+use crate::digest;
+use crate::error::{bad, Fault};
+use crate::loose::{Loose, LooseReader};
+use crate::packed::{self, Packed, PackedReader};
+use crate::source::{self, ObjectSource, ReadObject};
+
+pub struct Layered<'a> {
+    loose: &'a mut Loose,
+    pack: Packed,
+}
+
+pub enum Reader {
+    File(LooseReader),
+    Memory(PackedReader),
+}
+
+impl ReadObject for Reader {
+    fn bytes(self) -> Result<Vec<u8>, Fault> {
+        match self {
+            Reader::File(r) => r.bytes(),
+            Reader::Memory(r) => r.bytes(),
+        }
+    }
+}
+
+impl<'a> ObjectSource<str> for Layered<'a> {
+    type Reader = Reader;
+    fn open(&mut self, id: &str) -> Result<Reader, Fault> {
+        // Only a missing name can fall through. A damaged pack is an error.
+        if self.pack.find(id).is_some() {
+            return Ok(Reader::Memory(self.pack.open(id)?));
+        }
+        Ok(Reader::File(self.loose.open(id)?))
+    }
+}
+
+pub fn get(store: &mut Loose, id: &str) -> Result<String, Fault> {
+    let pack = packed::open(store)?;
+    let mut source = Layered { loose: store, pack };
+    let bytes = source::read(&mut source, id)?;
+    let hex = digest::hex(&bytes);
+    Ok(format!("get {id} {hex}\n"))
+}
+
+pub fn verify(store: &mut Loose, cache: &Arena) -> Result<String, Fault> {
+    let mut packed = packed::open(store)?;
+    let count = packed.index.len();
+    if count != cache.items.len() { return Err(bad("count", 4)); }
+    let mut output = String::new();
+    let mut deltas = 0usize;
+    let mut longest = 0usize;
+    for rank in 0..count {
+        let id = packed.index[rank].id.clone();
+        let raw = source::read(&mut packed, &id)?;
+        let loose = source::read(store, &id)?;
+        let slot = cache.find(&id)?;
+        if raw != loose || raw != cache.items[slot].raw {
+            return Err(bad("mismatch", rank));
+        }
+        let row = &packed.index[rank];
+        let offset = row.offset;
+        let length = row.length;
+        let depth = row.depth;
+        if depth != 0 { deltas += 1; }
+        longest = longest.max(depth);
+        output.push_str(&format!("index {id} {offset} {length} {depth}\n"));
+    }
+    output.push_str(&format!("pack {count} {deltas} {longest}\n"));
+    Ok(output)
+}

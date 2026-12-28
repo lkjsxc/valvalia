@@ -1,0 +1,108 @@
+use crate::codec::Cursor;
+use crate::delta;
+use crate::digest;
+use crate::error::{bad, Fault};
+use crate::loose::Loose;
+use crate::pack::{FULL, GROUP, INDEX_ROW, MAGIC};
+use crate::source::{ObjectSource, ReadObject};
+
+pub struct Row {
+    pub id: String,
+    pub offset: usize,
+    pub length: usize,
+    pub base: usize,
+    pub depth: usize,
+}
+
+pub struct Packed {
+    data: Vec<u8>,
+    pub index: Vec<Row>,
+}
+
+pub fn open(store: &mut Loose) -> Result<Packed, Fault> {
+    let mut file = store.root.open("objects.cwp")?;
+    parse(file.read_to_end()?)
+}
+
+pub fn parse(data: Vec<u8>) -> Result<Packed, Fault> {
+    if data.len() > FULL { return Err(bad("pack-limit", 0)); }
+    let mut r = Cursor { data: &data, at: 0 };
+    if r.take(4)? != MAGIC { return Err(bad("magic", 0)); }
+    let count = r.size()?;
+    if count > r.left() / INDEX_ROW { return Err(bad("index", 4)); }
+    let mut end = 8 + count * INDEX_ROW;
+    let mut index: Vec<Row> = Vec::with_capacity(count);
+    for rank in 0..count {
+        let at = r.at;
+        let id = r.id()?.to_string();
+        if rank > 0 && index[rank-1].id >= id {
+            return Err(bad("order", at));
+        }
+        let offset = r.size()?;
+        let length = r.size()?;
+        let base = r.size()?;
+        if offset != end { return Err(bad("offset", at+40)); }
+        if length == 0 || length > data.len() - end {
+            return Err(bad("extent", at+44));
+        }
+        let mut depth = 0usize;
+        if base != FULL {
+            if base >= rank { return Err(bad("base", at+48)); }
+            depth = index[base].depth + 1;
+            if depth >= GROUP { return Err(bad("chain", at+48)); }
+        }
+        index.push(Row { id, offset, length, base, depth });
+        end += length;
+    }
+    if end != data.len() { return Err(bad("trailing", end)); }
+    Ok(Packed { data, index })
+}
+
+pub struct PackedReader {
+    bytes: Vec<u8>,
+}
+
+impl ReadObject for PackedReader {
+    fn bytes(self) -> Result<Vec<u8>, Fault> {
+        Ok(self.bytes)
+    }
+}
+
+impl Packed {
+    pub fn find(&self, id: &str) -> Option<usize> {
+        let mut lo = 0usize;
+        let mut hi = self.index.len();
+        while lo < hi {
+            let mid = lo + (hi-lo)/2;
+            let key = self.index[mid].id.as_str();
+            if key == id { return Some(mid); }
+            if key < id {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        None
+    }
+
+    fn expand(&self, rank: usize) -> Result<Vec<u8>, Fault> {
+        let row = &self.index[rank];
+        let body = &self.data[row.offset..row.offset+row.length];
+        if row.base == FULL { return Ok(body.to_vec()); }
+        let raw = self.expand(row.base)?;
+        // Validate the intermediate base before interpreting any copy.
+        if digest::name(&raw) != self.index[row.base].id {
+            return Err(bad("identity", self.index[row.base].offset));
+        }
+        delta::apply(&raw, body)
+    }
+}
+
+impl ObjectSource<str> for Packed {
+    type Reader = PackedReader;
+    fn open(&mut self, id: &str) -> Result<PackedReader, Fault> {
+        let rank = self.find(id).ok_or(bad("missing", 0))?;
+        let bytes = self.expand(rank)?;
+        Ok(PackedReader { bytes })
+    }
+}

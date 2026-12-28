@@ -1,0 +1,167 @@
+mod timing;
+mod pack;
+mod packed;
+mod layered;
+mod delta;
+mod lines;
+mod diff;
+mod history;
+mod refs;
+mod tree;
+mod source;
+mod loose;
+mod arena;
+mod error;
+mod codec;
+mod object;
+mod digest;
+
+fn splits(text: &str, out: &mut Stdout) {
+    let data = text.as_bytes();
+    for i in 0..=data.len() {
+        let mut h = digest::start();
+        h.update(&data[..i]);
+        h.update(&data[i..]);
+        let id = h.finish();
+        out.write(format!("{i} {id}\n").as_bytes());
+    }
+}
+
+pub fn inspect(mut input: Stdin, mut out: Stdout) {
+    let script = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for line in script.lines() {
+        if !inspect_line(line, &mut out) { out.write(b"error command 0\n"); }
+    }
+}
+
+fn inspect_line(line: &str, out: &mut Stdout) -> bool {
+    if let Some(text) = line.strip_prefix("splits ") {
+        splits(text, out);
+    } else if let Some(text) = line.strip_prefix("record ") {
+        match record(text) {
+            Ok(s) => out.write(s.as_bytes()),
+            Err(e) => out.write(error::message(&e).as_bytes()),
+        }
+    } else {
+        return false;
+    }
+    true
+}
+
+fn record(text: &str) -> Result<String, error::Fault> {
+    let raw = codec::unhex(text)?;
+    let obj = object::decode(&raw)?;
+    let encoded = object::encode(&obj);
+    let id = digest::name(&encoded);
+    let bytes = digest::hex(&encoded);
+    Ok(format!("record {id} {bytes}\n"))
+}
+
+fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: &mut tree::Work, refs: &mut refs::Refs) -> Result<String, error::Fault> {
+    if let Some(text) = line.strip_prefix("put ") {
+        let raw = codec::unhex(text)?;
+        object::decode(&raw)?;
+        let id = cache.write(store, raw)?;
+        return Ok(format!("put {id}\n"));
+    }
+    if let Some(id) = line.strip_prefix("read ") {
+        let mut fresh = arena::new();
+        let slot = fresh.load(store, id)?;
+        let bytes = digest::hex(&fresh.items[slot].raw);
+        return Ok(format!("read {id} {bytes}\n"));
+    }
+    if line == "list" {
+        let mut output = String::new();
+        for id in store.listing()? {
+            output.push_str(&format!("loose {id}\n"));
+        }
+        return Ok(output);
+    }
+    if let Some(rest) = line.strip_prefix("add ") {
+        let (path, bytes) = rest.split_once(' ').unwrap_or((rest, ""));
+        tree::check_path(path)?;
+        let raw = object::blob(&codec::unhex(bytes)?);
+        let id = cache.write(store, raw)?;
+        work.set(path, id.clone())?;
+        return Ok(format!("add {path} {id}\n"));
+    }
+    if let Some(path) = line.strip_prefix("mkdir ") {
+        work.set(path, String::new())?;
+        return Ok(format!("mkdir {path}\n"));
+    }
+    if let Some(path) = line.strip_prefix("rm ") {
+        work.remove(path)?;
+        return Ok(format!("rm {path}\n"));
+    }
+    if line == "tree" {
+        let id = work.snapshot(store, cache)?;
+        return Ok(format!("tree {id}\n"));
+    }
+    if let Some(id) = line.strip_prefix("walk ") {
+        let mut fresh = arena::new();
+        let restored = tree::restore(store, &mut fresh, id)?;
+        return Ok(tree::listing(&restored));
+    }
+    if let Some(args) = line.strip_prefix("commit ") {
+        return refs.record(args, work, store, cache);
+    }
+    if let Some(name) = line.strip_prefix("branch ") {
+        return refs.branch(name);
+    }
+    if let Some(name) = line.strip_prefix("checkout ") {
+        return refs.checkout(name, work, store, cache);
+    }
+    if line == "refs" { return Ok(refs.listing()); }
+    if line == "log" || line.starts_with("log ") {
+        let path = line.strip_prefix("log ").unwrap_or("");
+        if !path.is_empty() { tree::check_path(path)?; }
+        let start = refs.resolve(&refs.head)?;
+        return history::log(cache, &start, path);
+    }
+    if let Some(args) = line.strip_prefix("diff ") {
+        return diff::trees(args, store, cache, refs);
+    }
+    if let Some(args) = line.strip_prefix("lines ") {
+        return lines::compare(work, cache, args);
+    }
+    if let Some(args) = line.strip_prefix("delta ") {
+        return delta::create(work, cache, args);
+    }
+    if let Some(args) = line.strip_prefix("apply ") {
+        return delta::replay(work, cache, args);
+    }
+    if line == "pack" || line.starts_with("pack ") {
+        let data = match line {
+            "pack" => pack::sequential(cache)?,
+            "pack forward" => pack::parallel(cache, false)?,
+            "pack reverse" => pack::parallel(cache, true)?,
+            _ => return Err(error::bad("order", 5)),
+        };
+        pack::write(store, &data)?;
+        return layered::verify(store, cache);
+    }
+    if let Some(id) = line.strip_prefix("get ") {
+        return layered::get(store, id);
+    }
+    Err(error::bad("command", 0))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, files: Directory, threads: Threads) {
+    let script = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    let mut store = loose::Loose { root: files };
+    let mut cache = arena::new();
+    let mut work = tree::empty();
+    let mut refs = refs::new();
+    for line in script.lines() {
+        if inspect_line(line, &mut out) { continue; }
+        match replay(line, &mut store, &mut cache, &mut work, &mut refs) {
+            Ok(s) => out.write(s.as_bytes()),
+            Err(e) => out.write(error::message(&e).as_bytes()),
+        }
+    }
+}
+
+pub fn speed(mut input: Stdin, mut out: Stdout, files: Directory, mut clock: Clock) {
+    let script = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    timing::run(&script, files, &mut clock, &mut out);
+}

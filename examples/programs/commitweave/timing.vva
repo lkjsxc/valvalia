@@ -1,0 +1,47 @@
+// Measure work inside each engine. Keep command creation, the final log
+// write and external verification outside all three intervals.
+use crate::arena;
+use crate::error::{self, Fault};
+use crate::history;
+use crate::loose::Loose;
+use crate::pack;
+use crate::refs;
+use crate::tree;
+
+fn measure(script: &str, store: &mut Loose, clock: &mut Clock,
+           out: &mut Stdout) -> Result<(), Fault> {
+    let mut cache = arena::new();
+    let mut work = tree::empty();
+    let mut refs = refs::new();
+
+    let start = clock.nanoseconds()?;
+    for line in script.lines() {
+        if !line.starts_with("add ") && !line.starts_with("commit ") {
+            return Err(error::bad("workload", 0));
+        }
+        crate::replay(line, store, &mut cache, &mut work, &mut refs)?;
+    }
+    let tip = refs.resolve(&refs.head)?;
+    let commits = clock.nanoseconds()? - start;
+    out.write(format!("commits {commits}\n").as_bytes());
+
+    let start = clock.nanoseconds()?;
+    let report = history::log(&cache, &tip, "")?;
+    let log = clock.nanoseconds()? - start;
+    out.write(format!("history {log}\n").as_bytes());
+
+    let start = clock.nanoseconds()?;
+    let bytes = pack::sequential(&cache)?;
+    pack::write(store, &bytes)?;
+    let repack = clock.nanoseconds()? - start;
+    out.write(format!("repack {repack}\n").as_bytes());
+    out.write(report.as_bytes());
+    Ok(())
+}
+
+pub fn run(script: &str, files: Directory, clock: &mut Clock, out: &mut Stdout) {
+    let mut store = Loose { root: files };
+    if let Err(e) = measure(script, &mut store, clock, out) {
+        out.write(error::message(&e).as_bytes());
+    }
+}

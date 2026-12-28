@@ -1,0 +1,115 @@
+use std::collections::BTreeMap;
+use crate::arena::{self, Arena};
+use crate::error::{bad, Fault};
+use crate::loose::Loose;
+use crate::object::{self, Object};
+use crate::refs::{self, Refs};
+
+// Each comparison has a cold cache independent of the replay cache. Names
+// are copied out before recursion because loading the next pair may grow it.
+struct DirectoryView {
+    children: BTreeMap<String, String>,
+    present: bool,
+}
+
+fn load(store: &mut Loose, cache: &mut Arena, name: &str) -> Result<DirectoryView, Fault> {
+    let mut children = BTreeMap::new();
+    if name.is_empty() {
+        return Ok(DirectoryView { children, present: false });
+    }
+    let slot = cache.load(store, name)?;
+    match object::decode(&cache.items[slot].raw)? {
+        Object::Tree(entries) => {
+            for e in entries {
+                let label = object::key(e.label, e.folder);
+                children.insert(label, e.id.to_string());
+            }
+        }
+        _ => return Err(bad("tree", slot)),
+    }
+    Ok(DirectoryView { children, present: true })
+}
+
+struct Changes {
+    cache: Arena,
+    paths: BTreeMap<String, String>,
+}
+
+impl Changes {
+    fn file(&mut self, path: &str, old: &str, new: &str) {
+        if old == new { return; }
+        let status = if old.is_empty() {
+            "A"
+        } else if new.is_empty() {
+            "D"
+        } else {
+            "M"
+        };
+        self.paths.insert(path.to_string(), status.to_string());
+    }
+
+    fn child(&mut self, store: &mut Loose, prefix: &str, label: &str,
+             old: &str, new: &str) -> Result<(), Fault> {
+        if old == new { return Ok(()); }
+        let path = format!("{prefix}{label}");
+        if label.ends_with('/') {
+            self.compare(store, &path, old, new)?;
+        } else {
+            self.file(&path, old, new);
+        }
+        Ok(())
+    }
+
+    fn compare(&mut self, store: &mut Loose, prefix: &str,
+               old: &str, new: &str) -> Result<(), Fault> {
+        // Compare identities before opening either tree, even at the root.
+        if old == new { return Ok(()); }
+        let left = load(store, &mut self.cache, old)?;
+        let right = load(store, &mut self.cache, new)?;
+        if !prefix.is_empty() {
+            let was_empty = left.present && left.children.is_empty();
+            let now_empty = right.present && right.children.is_empty();
+            if was_empty != now_empty {
+                self.file(prefix, if was_empty { old } else { "" },
+                                  if now_empty { new } else { "" });
+            }
+        }
+        for (label, before) in &left.children {
+            match right.children.get(label) {
+                Some(after) => self.child(store, prefix, label, before, after)?,
+                None => self.child(store, prefix, label, before, "")?,
+            }
+        }
+        for (label, after) in &right.children {
+            if !left.children.contains_key(label) {
+                self.child(store, prefix, label, "", after)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn report(&self) -> String {
+        let mut output = String::new();
+        for (path, status) in &self.paths {
+            output.push_str(&format!("{status} {path}\n"));
+        }
+        let count = self.cache.items.len();
+        output.push_str(&format!("loaded {count}\n"));
+        output
+    }
+}
+
+fn root(cache: &Arena, refs: &Refs, name: &str) -> Result<String, Fault> {
+    let id = refs.resolve(name)?;
+    let slot = cache.find(&id)?;
+    Ok(refs::commit(cache, slot)?.tree.to_string())
+}
+
+pub fn trees(args: &str, store: &mut Loose, cache: &Arena, refs: &Refs) -> Result<String, Fault> {
+    let (left, right) = args.split_once(' ').ok_or(bad("diff", 0))?;
+    let before = root(cache, refs, left)?;
+    let after = root(cache, refs, right)?;
+    let mut changes = Changes { cache: arena::new(), paths: BTreeMap::new() };
+    changes.compare(store, "", &before, &after)?;
+    Ok(changes.report())
+}

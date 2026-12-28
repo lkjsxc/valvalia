@@ -1,0 +1,72 @@
+use crate::error::{bad, Fault};
+
+fn nibble(c: u8, at: usize) -> Result<u8, Fault> {
+    if c >= b'0' && c <= b'9' {
+        return Ok(c - b'0');
+    }
+    if c >= b'a' && c <= b'f' {
+        return Ok(c - b'a' + 10);
+    }
+    Err(bad("hex", at))
+}
+
+pub fn unhex(text: &str) -> Result<Vec<u8>, Fault> {
+    let bytes = text.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return Err(bad("odd", bytes.len()));
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let high = nibble(bytes[at], at)?;
+        let low = nibble(bytes[at+1], at+1)?;
+        out.push(high * 16 + low);
+        at += 2;
+    }
+    Ok(out)
+}
+
+// All offsets are relative to the first byte of the enclosing record.
+pub struct Cursor<'a> {
+    pub data: &'a [u8],
+    pub at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub fn left(&self) -> usize {
+        self.data.len() - self.at
+    }
+
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8], Fault> {
+        if n > self.left() {
+            return Err(bad("short", self.at));
+        }
+        let start = self.at;
+        self.at += n;
+        Ok(&self.data[start..self.at])
+    }
+
+    pub fn byte(&mut self) -> Result<u8, Fault> {
+        let b = self.take(1)?;
+        Ok(b[0])
+    }
+
+    pub fn size(&mut self) -> Result<usize, Fault> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    }
+
+    pub fn id(&mut self) -> Result<&'a str, Fault> {
+        let start = self.at;
+        let b = self.take(40)?;
+        for i in 0..40 {
+            nibble(b[i], start + i)?;
+        }
+        Ok(std::str::from_utf8(b).unwrap())
+    }
+}
+
+pub fn size(out: &mut Vec<u8>, n: usize) {
+    assert!(n <= u32::MAX as usize);
+    out.extend_from_slice(&(n as u32).to_be_bytes());
+}

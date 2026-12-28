@@ -1,0 +1,19 @@
+use crate::digest;
+use crate::error::{bad, Fault};
+
+pub trait ReadObject {
+    fn bytes(self) -> Result<Vec<u8>, Fault>;
+}
+
+pub trait ObjectSource<K: ?Sized> {
+    type Reader: ReadObject;
+    fn open(&mut self, key: &K) -> Result<Self::Reader, Fault>;
+}
+
+// Every source crosses the same identity check before admission.
+pub fn read<S: ObjectSource<str>>(source: &mut S, id: &str) -> Result<Vec<u8>, Fault> {
+    let reader = source.open(id)?;
+    let raw = reader.bytes()?;
+    if digest::name(&raw) != id { return Err(bad("identity", 0)); }
+    Ok(raw)
+}

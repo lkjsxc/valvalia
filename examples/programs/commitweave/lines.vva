@@ -1,0 +1,142 @@
+use crate::arena::Arena;
+use crate::digest;
+use crate::error::{bad, Fault};
+use crate::tree::{self, Work};
+
+// A line retains its terminator. In particular, "a" and "a\n" differ.
+// Spans are borrowed from the two original blobs throughout the edit.
+fn split<'a>(bytes: &'a [u8]) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == 10 {
+            out.push(&bytes[start..i+1]);
+            start = i + 1;
+        }
+    }
+    if start < bytes.len() { out.push(&bytes[start..]); }
+    out
+}
+
+enum Step<'a> {
+    Keep(&'a [u8]),
+    Delete(&'a [u8]),
+    Insert(&'a [u8]),
+}
+
+// Store only the traceback direction at each interior cell. Two rows
+// suffice for the longest common subsequence length of every suffix pair.
+const MATCH: u8 = 0;
+const DELETE: u8 = 1;
+const INSERT: u8 = 2;
+const MAX_CELLS: usize = 4194304;
+
+fn directions(old: &[&[u8]], new: &[&[u8]]) -> Result<Vec<u8>, Fault> {
+    let n = old.len();
+    let m = new.len();
+    if n == 0 || m == 0 { return Ok(Vec::new()); }
+    if n > MAX_CELLS / m { return Err(bad("line-grid", n)); }
+    let mut choices = vec![MATCH; n*m];
+    let mut below = vec![0usize; m+1];
+    let mut row = vec![0usize; m+1];
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        let mut j = m;
+        while j > 0 {
+            j -= 1;
+            if old[i] == new[j] {
+                row[j] = below[j+1] + 1;
+            } else if below[j] >= row[j+1] {
+                row[j] = below[j];
+                choices[i*m+j] = DELETE;
+            } else {
+                row[j] = row[j+1];
+                choices[i*m+j] = INSERT;
+            }
+        }
+        std::mem::swap(&mut below, &mut row);
+    }
+    Ok(choices)
+}
+
+fn shortest<'a>(before: &'a [u8], after: &'a [u8]) -> Result<Vec<Step<'a>>, Fault> {
+    let old = split(before);
+    let new = split(after);
+    let choices = directions(&old, &new)?;
+    let mut script = Vec::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < old.len() || j < new.len() {
+        let direction = if i == old.len() {
+            INSERT
+        } else if j == new.len() {
+            DELETE
+        } else {
+            choices[i*new.len()+j]
+        };
+        if direction == DELETE {
+            script.push(Step::Delete(old[i]));
+            i += 1;
+        } else if direction == INSERT {
+            script.push(Step::Insert(new[j]));
+            j += 1;
+        } else {
+            script.push(Step::Keep(old[i]));
+            i += 1;
+            j += 1;
+        }
+    }
+    Ok(script)
+}
+
+fn consume(source: &[u8], at: usize, expected: &[u8]) -> Result<usize, Fault> {
+    if !source[at..].starts_with(expected) { return Err(bad("context", at)); }
+    Ok(at + expected.len())
+}
+
+// Apply without consulting the target. Check even the deleted bytes.
+fn apply(source: &[u8], script: &[Step]) -> Result<Vec<u8>, Fault> {
+    let mut at = 0usize;
+    let mut output = Vec::new();
+    for step in script {
+        match step {
+            Step::Keep(line) => {
+                at = consume(source, at, line)?;
+                output.extend_from_slice(line);
+            }
+            Step::Delete(line) => at = consume(source, at, line)?,
+            Step::Insert(line) => output.extend_from_slice(line),
+        }
+    }
+    if at != source.len() { return Err(bad("trailing", at)); }
+    Ok(output)
+}
+
+fn show(script: &[Step], target: &[u8]) -> String {
+    let mut output = String::new();
+    let mut edits = 0usize;
+    for step in script {
+        let (marker, bytes) = match step {
+            Step::Keep(line) => ("=", *line),
+            Step::Delete(line) => ("-", *line),
+            Step::Insert(line) => ("+", *line),
+        };
+        if marker != "=" { edits += 1; }
+        let hex = digest::hex(bytes);
+        output.push_str(&format!("{marker}{hex}\n"));
+    }
+    let result = digest::hex(target);
+    output.push_str(&format!("edits {edits} {result}\n"));
+    output
+}
+
+pub fn compare(work: &Work, cache: &Arena, args: &str) -> Result<String, Fault> {
+    let (a, b) = args.split_once(' ').ok_or(bad("lines", 0))?;
+    let old = tree::contents(work, cache, a)?;
+    let new = tree::contents(work, cache, b)?;
+    let script = shortest(old, new)?;
+    let result = apply(old, &script)?;
+    if result.as_slice() != new { return Err(bad("rebuild", 0)); }
+    Ok(show(&script, &result))
+}

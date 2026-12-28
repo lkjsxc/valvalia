@@ -1,0 +1,136 @@
+use std::collections::{BinaryHeap, HashSet};
+use crate::arena::Arena;
+use crate::error::{bad, Fault};
+use crate::object::{self, Object};
+use crate::refs;
+
+struct Filter {
+    accepts: Box<dyn Fn(&str) -> bool>,
+}
+
+fn under(path: &str) -> Filter {
+    let exact = path.to_string();
+    let prefix = format!("{path}/");
+    Filter {
+        accepts: Box::new(move |candidate| {
+            candidate == exact.as_str() || candidate.starts_with(&prefix)
+        }),
+    }
+}
+
+// A path filter describes a projection of a snapshot. Include removals
+// and empty directories by comparing the projection to the first parent.
+fn project(cache: &Arena, tree: &str, prefix: &str, filter: &Filter,
+           selected: &mut Vec<(String, String)>) -> Result<(), Fault> {
+    let slot = cache.find(tree)?;
+    let raw = &cache.items[slot].raw;
+    let items = match object::decode(raw)? {
+        Object::Tree(entries) => entries,
+        _ => return Err(bad("tree", slot)),
+    };
+    for e in items {
+        let mut name = prefix.to_string();
+        name.push_str(e.label);
+        if e.folder {
+            let sub = cache.find(e.id)?;
+            if cache.items[sub].raw.len() > 5 {
+                name.push('/');
+                project(cache, e.id, &name, filter, selected)?;
+                continue;
+            }
+        }
+        if (filter.accepts)(&name) {
+            selected.push((name, e.id.to_string()));
+        }
+    }
+    Ok(())
+}
+
+fn changed(cache: &Arena, slot: usize, filter: &Filter) -> Result<bool, Fault> {
+    let c = refs::commit(cache, slot)?;
+    let mut old = Vec::new();
+    if !c.parents.is_empty() {
+        let parent = cache.find(c.parents[0])?;
+        let before = refs::commit(cache, parent)?;
+        if before.tree == c.tree { return Ok(false); }
+        project(cache, before.tree, "", filter, &mut old)?;
+    }
+    let mut new = Vec::new();
+    project(cache, c.tree, "", filter, &mut new)?;
+    Ok(old != new)
+}
+
+// One queue record per reachable commit. The slot is stable even when
+// commits from unrelated branches were inserted between parent and child.
+struct Frontier {
+    queued: HashSet<usize>,
+    heap: BinaryHeap<(u64, String, usize)>,
+}
+
+impl Frontier {
+    fn offer(&mut self, cache: &Arena, id: &str) -> Result<(), Fault> {
+        let slot = cache.find(id)?;
+        if self.queued.insert(slot) {
+            let time = refs::commit(cache, slot)?.time;
+            self.heap.push((time, id.to_string(), slot));
+        }
+        Ok(())
+    }
+}
+
+pub struct History<'a> {
+    cache: &'a Arena,
+    frontier: Frontier,
+    filter: Option<Filter>,
+}
+
+pub fn walk<'a>(cache: &'a Arena, start: &str, path: &str) -> Result<History<'a>, Fault> {
+    let mut frontier = Frontier { queued: HashSet::new(), heap: BinaryHeap::new() };
+    frontier.offer(cache, start)?;
+    let filter = if path.is_empty() { None } else { Some(under(path)) };
+    Ok(History { cache, frontier, filter })
+}
+
+impl<'a> History<'a> {
+    fn visit(&mut self, slot: usize) -> Result<bool, Fault> {
+        let current = refs::commit(self.cache, slot)?;
+        for id in current.parents {
+            self.frontier.offer(self.cache, id)?;
+        }
+        match &self.filter {
+            Some(filter) => changed(self.cache, slot, filter),
+            None => Ok(true),
+        }
+    }
+}
+
+impl<'a> Iterator for History<'a> {
+    type Item = Result<usize, Fault>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some((_, _, slot)) = self.frontier.heap.pop() {
+            match self.visit(slot) {
+                Ok(true) => return Some(Ok(slot)),
+                Ok(false) => (),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        None
+    }
+}
+
+pub fn log(cache: &Arena, start: &str, path: &str) -> Result<String, Fault> {
+    let mut text = String::new();
+    let mut count = 0usize;
+    for result in walk(cache, start, path)? {
+        let slot = result?;
+        let id = &cache.items[slot].id;
+        let c = refs::commit(cache, slot)?;
+        let stamp = c.time;
+        let message = std::str::from_utf8(c.message).map_err(|_| bad("message", slot))?;
+        text.push_str(&format!("log {stamp} {id} {message}\n"));
+        count += 1;
+    }
+    text.push_str(&format!("end {count}\n"));
+    Ok(text)
+}

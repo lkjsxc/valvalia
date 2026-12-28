@@ -1,0 +1,51 @@
+use std::collections::HashMap;
+use crate::error::{bad, Fault};
+use crate::loose::Loose;
+use crate::source::{read, ObjectSource};
+
+pub struct Stored {
+    pub id: String,
+    pub raw: Vec<u8>,
+}
+
+// Only append. Reallocation invalidates pointers, never a slot number.
+pub struct Arena {
+    pub items: Vec<Stored>,
+    slots: HashMap<String, usize>,
+}
+
+pub fn new() -> Arena {
+    Arena { items: Vec::new(), slots: HashMap::new() }
+}
+
+impl Arena {
+    pub fn find(&self, id: &str) -> Result<usize, Fault> {
+        match self.slots.get(id) {
+            Some(slot) => Ok(*slot),
+            None => Err(bad("missing", 0)),
+        }
+    }
+
+    fn admit(&mut self, id: String, raw: Vec<u8>) -> Result<usize, Fault> {
+        if let Some(slot) = self.slots.get(&id) {
+            if self.items[*slot].raw != raw { return Err(bad("collision", *slot)); }
+            return Ok(*slot);
+        }
+        let at = self.items.len();
+        self.slots.insert(id.clone(), at);
+        self.items.push(Stored { id, raw });
+        Ok(at)
+    }
+
+    pub fn write(&mut self, store: &mut Loose, raw: Vec<u8>) -> Result<String, Fault> {
+        let id = store.put(&raw)?;
+        let slot = self.admit(id, raw)?;
+        Ok(self.items[slot].id.clone())
+    }
+
+    pub fn load<S: ObjectSource<str>>(&mut self, store: &mut S, id: &str) -> Result<usize, Fault> {
+        if let Some(slot) = self.slots.get(id) { return Ok(*slot); }
+        let raw = read(store, id)?;
+        self.admit(id.to_string(), raw)
+    }
+}

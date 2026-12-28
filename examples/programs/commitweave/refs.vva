@@ -1,0 +1,92 @@
+use std::collections::BTreeMap;
+use crate::arena::Arena;
+use crate::error::{bad, Fault};
+use crate::loose::Loose;
+use crate::object::{self, Commit, Object};
+use crate::tree::{self, Work};
+
+// Branch tips and HEAD live for one replay. A name never refers to a
+// partially written commit. An empty table means main is still unborn.
+pub struct Refs {
+    pub head: String,
+    pub tips: BTreeMap<String, String>,
+}
+
+pub fn new() -> Refs {
+    Refs { head: "main".to_string(), tips: BTreeMap::new() }
+}
+
+pub fn commit<'a>(cache: &'a Arena, slot: usize) -> Result<Commit<'a>, Fault> {
+    match object::decode(&cache.items[slot].raw)? {
+        Object::Revision(c) => Ok(c),
+        _ => Err(bad("commit", slot)),
+    }
+}
+
+impl Refs {
+    pub fn resolve(&self, name: &str) -> Result<String, Fault> {
+        match self.tips.get(name) {
+            Some(id) => Ok(id.clone()),
+            None => Err(bad("branch", 0)),
+        }
+    }
+
+    pub fn branch(&mut self, name: &str) -> Result<String, Fault> {
+        if !object::valid_label(name) || name == "-" || self.tips.contains_key(name) {
+            return Err(bad("branch", 0));
+        }
+        let id = self.resolve(&self.head)?;
+        self.tips.insert(name.to_string(), id.clone());
+        Ok(format!("branch {name} {id}\n"))
+    }
+
+    pub fn listing(&self) -> String {
+        let head = &self.head;
+        let mut result = format!("head {head}\n");
+        for (name, id) in &self.tips {
+            result.push_str(&format!("ref {name} {id}\n"));
+        }
+        result
+    }
+
+    pub fn checkout(&mut self, name: &str, work: &mut Work, store: &mut Loose,
+                    cache: &mut Arena) -> Result<String, Fault> {
+        let id = self.resolve(name)?;
+        let slot = cache.load(store, &id)?;
+        let root = commit(cache, slot)?.tree.to_string();
+        let next = tree::restore(store, cache, &root)?;
+        *work = next;
+        self.head = name.to_string();
+        Ok(format!("checkout {name} {id} {root}\n"))
+    }
+
+    pub fn record(&mut self, args: &str, work: &Work, store: &mut Loose,
+                  cache: &mut Arena) -> Result<String, Fault> {
+        let (stamp, rest) = args.split_once(' ').ok_or(bad("time", 0))?;
+        let time = stamp.parse::<u64>().map_err(|_| bad("time", 0))?;
+        let (second, message) = rest.split_once(' ').ok_or(bad("message", 0))?;
+        let mut parents = Vec::new();
+        if let Some(previous) = self.tips.get(&self.head) {
+            parents.push(previous.as_str());
+        }
+        if second != "-" {
+            let other = self.tips.get(second).ok_or(bad("branch", 0))?;
+            if parents.is_empty() || parents[0] == other.as_str() {
+                return Err(bad("merge", 0));
+            }
+            parents.push(other.as_str());
+        }
+        // A max-heap walk can only guarantee global time order when each
+        // edge leads to an older commit. Siblings may have the same time.
+        for parent in &parents {
+            let slot = cache.load(store, parent)?;
+            if commit(cache, slot)?.time >= time { return Err(bad("time", 0)); }
+        }
+        let tree = work.snapshot(store, cache)?;
+        let raw = object::revision(&tree, time, &parents, message.as_bytes());
+        let id = cache.write(store, raw)?;
+        self.tips.insert(self.head.clone(), id.clone());
+        let head = &self.head;
+        Ok(format!("commit {head} {id} {tree}\n"))
+    }
+}

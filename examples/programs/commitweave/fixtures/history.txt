@@ -1,0 +1,22 @@
+branch left
+add a/y 74687265650a
+commit 40 - edit
+checkout left
+add x 610a
+commit 40 - sibling
+checkout main
+add x 610a
+commit 50 left second merge
+branch before
+checkout side
+rm a/y
+commit 55 - remove
+checkout main
+rm a/y
+commit 60 side third merge
+log
+log a
+log a/y
+log x
+log absent
+refs

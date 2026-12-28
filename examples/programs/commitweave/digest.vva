@@ -1,0 +1,120 @@
+// SHA-1, FIPS 180-4 sections 5 and 6.1. Only the compression
+// arithmetic wraps. Count message bytes separately from the padding.
+pub struct Sha1 {
+    state: [u32; 5],
+    block: [u8; 64],
+    used: usize,
+    length: u64,
+}
+
+pub fn start() -> Sha1 {
+    Sha1 {
+        state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0],
+        block: [0; 64],
+        used: 0,
+        length: 0,
+    }
+}
+
+// Each 20-round phase has a constant and Boolean function of its own.
+// Expand the loop with both fixed, keeping the round transition in one place.
+macro_rules! phase {
+    ($i:ident, $words:ident, $a:ident, $b:ident, $c:ident, $d:ident, $e:ident,
+     $end:expr, $k:expr, $f:expr) => {{
+        while $i < $end {
+            let t = (($a << 5) | ($a >> 27)).wrapping_add($f)
+                .wrapping_add($e).wrapping_add($k).wrapping_add($words[$i]);
+            $e = $d;
+            $d = $c;
+            $c = ($b << 30) | ($b >> 2);
+            $b = $a;
+            $a = t;
+            $i += 1;
+        }
+    }};
+}
+
+fn compress(state: &mut [u32; 5], bytes: &[u8]) {
+    let mut words = [0u32; 80];
+    let mut i = 0usize;
+    while i < 16 {
+        let j = i * 4;
+        words[i] = ((bytes[j] as u32) << 24) | ((bytes[j+1] as u32) << 16)
+            | ((bytes[j+2] as u32) << 8) | (bytes[j+3] as u32);
+        i += 1;
+    }
+    // These three rotation distances are fixed by SHA-1. Use their
+    // complementary shifts directly to avoid per-round count handling.
+    while i < 80 {
+        let x = words[i-3] ^ words[i-8] ^ words[i-14] ^ words[i-16];
+        words[i] = (x << 1) | (x >> 31);
+        i += 1;
+    }
+    let mut a = state[0];
+    let mut b = state[1];
+    let mut c = state[2];
+    let mut d = state[3];
+    let mut e = state[4];
+    i = 0;
+    phase!(i, words, a, b, c, d, e, 20, 0x5a827999u32, (b & c) | (!b & d));
+    phase!(i, words, a, b, c, d, e, 40, 0x6ed9eba1u32, b ^ c ^ d);
+    phase!(i, words, a, b, c, d, e, 60, 0x8f1bbcdcu32, (b & c) | (c & d) | (b & d));
+    phase!(i, words, a, b, c, d, e, 80, 0xca62c1d6u32, b ^ c ^ d);
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
+    state[4] = state[4].wrapping_add(e);
+}
+
+impl Sha1 {
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.length += bytes.len() as u64;
+        let mut at = 0usize;
+        while at < bytes.len() {
+            if self.used == 0 && bytes.len() - at >= 64 {
+                compress(&mut self.state, &bytes[at..at+64]);
+                at += 64;
+            } else {
+                let n = (64 - self.used).min(bytes.len() - at);
+                self.block[self.used..self.used+n].copy_from_slice(&bytes[at..at+n]);
+                self.used += n;
+                at += n;
+                if self.used == 64 {
+                    compress(&mut self.state, &self.block);
+                    self.used = 0;
+                }
+            }
+        }
+    }
+
+    pub fn finish(mut self) -> String {
+        let bits = (self.length * 8).to_be_bytes();
+        let mut padding = [0u8; 64];
+        padding[0] = 128;
+        let size = if self.used < 56 { 56 } else { 120 };
+        self.update(&padding[..size-self.used]);
+        self.update(&bits);
+        let mut raw = Vec::new();
+        for word in self.state {
+            raw.extend_from_slice(&word.to_be_bytes());
+        }
+        hex(&raw)
+    }
+}
+
+pub fn name(bytes: &[u8]) -> String {
+    let mut h = start();
+    h.update(bytes);
+    h.finish()
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    let digits = b"0123456789abcdef";
+    let mut out = Vec::with_capacity(2 * bytes.len());
+    for &b in bytes {
+        out.push(digits[(b >> 4) as usize]);
+        out.push(digits[(b & 15) as usize]);
+    }
+    String::from_utf8(out).unwrap()
+}

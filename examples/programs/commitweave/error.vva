@@ -1,0 +1,20 @@
+pub struct Fault {
+    pub code: String,
+    pub at: usize,
+}
+
+pub fn bad(code: &str, at: usize) -> Fault {
+    Fault { code: code.to_string(), at }
+}
+
+impl From<i64> for Fault {
+    fn from(errno: i64) -> Fault {
+        bad(&format!("io-{errno}"), 0)
+    }
+}
+
+pub fn message(f: &Fault) -> String {
+    let at = f.at;
+    let code = &f.code;
+    format!("error {code} {at}\n")
+}
