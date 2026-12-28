@@ -386,6 +386,55 @@ fn patch(base: &[u8], cmd: &[u8]) -> Result<Vec<u8>, Problem> {
     Ok(result)
 }
 
+fn pack(store: &Store) -> (Vec<u8>, String) {
+    use std::fmt::Write;
+    let mut index = b"CWP1".to_vec();
+    let mut payloads = Vec::new();
+    index.extend(number(store.len()));
+    let mut reports = String::new();
+    let mut depths = Vec::<usize>::new();
+    let mut previous = None;
+    let mut count = 0;
+    for (rank, (name, bytes)) in store.iter().enumerate() {
+        assert_eq!(sha(bytes), *name);
+        let (mut base, mut depth) = (u32::MAX as usize, 0);
+        let mut payload = bytes.clone();
+        if bytes[0] == b'B' {
+            if let Some((prev, old)) = previous {
+                if count % 5 != 0 && bytes.len() > 13 {
+                    let candidate = delta(old, bytes);
+                    if candidate.len() < bytes.len() {
+                        assert_eq!(patch(old, &candidate).unwrap(), *bytes);
+                        payload = candidate;
+                        base = prev;
+                        depth = depths[prev] + 1;
+                    }
+                }
+            }
+            previous = Some((rank, bytes.as_slice()));
+            count += 1;
+        }
+        let offset = 8 + 52 * store.len() + payloads.len();
+        index.extend(name.as_bytes());
+        index.extend(number(offset));
+        index.extend(number(payload.len()));
+        index.extend(number(base));
+        writeln!(reports, "index {name} {offset} {} {depth}", payload.len()).unwrap();
+        payloads.extend(payload);
+        depths.push(depth);
+    }
+    writeln!(
+        reports,
+        "pack {} {} {}",
+        store.len(),
+        depths.iter().filter(|d| **d > 0).count(),
+        depths.iter().max().unwrap_or(&0)
+    )
+    .unwrap();
+    index.extend(payloads);
+    (index, reports)
+}
+
 fn main() {
     let mut paths = Paths::new();
     let mut head = String::from("main");
@@ -494,6 +543,11 @@ fn main() {
                 Ok(result) => println!("apply {}", hex(&result)),
                 Err((code, pos)) => println!("error {code} {pos}"),
             }
+        } else if line == "pack" {
+            let (_, report) = pack(&store);
+            print!("{report}");
+        } else if let Some(key) = line.strip_prefix("get ") {
+            println!("get {key} {}", hex(&store[key]));
         } else {
             panic!("unexpected command {line}");
         }

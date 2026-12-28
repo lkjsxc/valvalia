@@ -1,3 +1,6 @@
+mod pack;
+mod packed;
+mod layered;
 mod delta;
 mod lines;
 mod diff;
@@ -125,6 +128,14 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: 
     }
     if let Some(args) = line.strip_prefix("apply ") {
         return delta::replay(work, cache, args);
+    }
+    if line == "pack" {
+        let data = pack::sequential(cache)?;
+        pack::write(store, &data)?;
+        return layered::verify(store, cache);
+    }
+    if let Some(id) = line.strip_prefix("get ") {
+        return layered::get(store, id);
     }
     Err(error::bad("command", 0))
 }

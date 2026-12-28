@@ -135,3 +135,29 @@ For a target position, use the first occurrence of its four-byte seed in
 the base with room for at least ten bytes. Extend while equal. Emit a copy
 for ten or more bytes and coalesce adjacent literals. This greedy choice
 makes streams deterministic and does not guarantee minimum size.
+
+## Pack and layered reads
+
+`pack` writes `objects.cwp` from the replay arena, reopens it and checks
+every reconstructed record against both the arena and its loose file.
+It prints the index in name order, then the object count, delta count and
+maximum depth. Repacking replaces the previous file. `get ID` consults this
+file first and falls back to a loose read only for an absent name. Both
+sources verify the complete record name before returning the bytes.
+
+The file starts with `CWP1` and a u32 object count. Each 52-byte index row
+holds a 40-byte name, absolute u32 offset, u32 payload length and u32 base
+rank. Names increase strictly. Payloads immediately follow the index in
+the same order, with no gaps, overlaps or trailing bytes. The maximum file
+length is 4,294,967,295 bytes. The reader holds the whole file in memory.
+
+Base 0xffffffff means a complete framed record. Other bases are earlier
+zero-based ranks and the payload is a byte delta over the complete base
+record. Blob candidates form groups of five in name order, ignoring trees
+and commits. Each group begins with a full record. Try the previous blob
+for the others and keep a delta only if smaller. Depth is at most four.
+Names of intermediate bases are checked during expansion.
+
+The fixture uses `get @PATH` as shorthand for a name calculated by the
+driver. It exercises a packed hit and a later loose addition, then the
+driver separately corrupts a record, a base rank and the final extent.

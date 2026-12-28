@@ -107,6 +107,55 @@ def apply(base, stream):
     return bytes(out)
 
 
+def make_pack(store):
+    keys = sorted(store)
+    index = bytearray(b"CWP1" + word(len(keys)))
+    data = bytearray()
+    depths = []
+    blobs = []
+    lines = []
+    for rank, key in enumerate(keys):
+        raw = store[key]
+        payload, base, depth = raw, 0xffffffff, 0
+        if raw[0:1] == b"B":
+            if len(blobs) % 5 and len(raw) > 13:
+                prior = blobs[-1]
+                stream = delta(store[keys[prior]], raw)
+                if len(stream) < len(raw):
+                    payload, base, depth = stream, prior, depths[prior] + 1
+            blobs.append(rank)
+        depths.append(depth)
+        pos = 8 + 52 * len(keys) + len(data)
+        index += key.encode() + word(pos) + word(len(payload)) + word(base)
+        data += payload
+        lines.append(f"index {key} {pos} {len(payload)} {depth}\n")
+    lines.append(f"pack {len(keys)} {sum(d > 0 for d in depths)} {max(depths, default=0)}\n")
+    return bytes(index + data), "".join(lines)
+
+
+def unpack(data):
+    import struct
+
+    magic, count = struct.unpack_from(">4sI", data)
+    assert magic == b"CWP1"
+    objects = {}
+    values = []
+    expected = 8 + 52 * count
+    for rank in range(count):
+        key, pos, n, base = struct.unpack_from(">40sIII", data, 8 + 52 * rank)
+        assert pos == expected and n and pos + n <= len(data)
+        expected += n
+        raw = data[pos:pos+n]
+        if base != 0xffffffff:
+            assert base < rank
+            raw = apply(values[base], raw)
+        assert sha(raw) == key.decode()
+        values.append(raw)
+        objects[key.decode()] = raw
+    assert expected == len(data) and len(objects) == count
+    return objects
+
+
 class Model:
     def __init__(self, store):
         self.store = store
@@ -266,6 +315,13 @@ class Model:
                 return f"apply {apply(base, bytes.fromhex(data)).hex()}\n"
             except ValueError as error:
                 return f"error {error}\n"
+        if cmd == "pack":
+            self.packed = self.store.copy()
+            self.pack_bytes, trace = make_pack(self.packed)
+            assert unpack(self.pack_bytes) == self.packed
+            return trace
+        if cmd == "get":
+            return f"get {args} {self.store[args].hex()}\n"
         raise ValueError(line)
 
     def fixture(self, path):
@@ -273,6 +329,8 @@ class Model:
         for line in path.read_text().splitlines():
             if line == "walk @":
                 line = f"walk {self.last}"
+            if line.startswith("get @"):
+                line = "get " + self.paths[line[5:]]
             commands.append(line + "\n")
             expected.append(self.command(line))
         return "".join(commands).encode(), "".join(expected).encode()

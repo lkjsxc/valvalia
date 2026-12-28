@@ -1,6 +1,6 @@
 """Cumulative, byte-exact Commit Weave checks. Run from the repository root."""
 import argparse
-from oracle import Model, frame, sha
+from oracle import Model, frame, sha, unpack
 import os
 from pathlib import Path
 import subprocess
@@ -67,7 +67,7 @@ def loose_cases(store):
 def verify_folder(root, store):
     want = {f"{k[:2]}/{k[2:]}": b for k, b in store.items()}
     got = {str(f.relative_to(root)): f.read_bytes()
-           for f in root.rglob("*") if f.is_file()}
+           for f in root.rglob("*") if f.is_file() and f != root / "objects.cwp"}
     if got.keys() != want.keys():
         raise AssertionError(f"unexpected or absent loose objects: {got.keys() ^ want.keys()}")
     for path, raw in want.items():
@@ -130,10 +130,38 @@ def ordering_control(engine, work):
                 raise AssertionError("tree ordering control escaped")
 
 
+def check_pack(engine, root, model):
+    path = root / "objects.cwp"
+    data = path.read_bytes()
+    compare("pack bytes", data, model.pack_bytes)
+    contents = unpack(data)
+    assert list(contents) == sorted(model.packed)
+    print(f"verified {len(contents)} packed objects, {len(data)} bytes")
+    for name, record in contents.items():
+        compare(name, record, (root / name[:2] / name[2:]).read_bytes())
+    first = min(contents)
+    offset = int.from_bytes(data[48:52], "big")
+    broken = bytearray(data)
+    broken[offset] ^= 1
+    cmd = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
+           "--grant", "input", "--grant", "out", "--grant", f"files={root}"]
+    try:
+        # A loose copy still exists. Corruption must never select it.
+        for edit, expected in [(broken, b"error identity 0\n"),
+                               (data[:56] + bytes(4) + data[60:], b"error base 56\n"),
+                               (data[:-1], f"error extent {52 * len(contents)}\n".encode())]:
+            path.write_bytes(edit)
+            got = subprocess.run(cmd, input=f"get {first}\n".encode(), check=True,
+                                 stdout=subprocess.PIPE, timeout=60).stdout
+            compare("damaged pack", got, expected)
+    finally:
+        path.write_bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     start = time.monotonic()
     Path("target").mkdir(exist_ok=True)
@@ -149,7 +177,7 @@ def main():
             other += more
             oracle += records
         model = Model(store)
-        for n, name in enumerate(["trees", "refs", "history", "diff", "lines", "delta"], start=4):
+        for n, name in enumerate(["trees", "refs", "history", "diff", "lines", "delta", "pack"], start=4):
             if args.through >= n:
                 more, records = model.fixture(HERE / "fixtures" / f"{name}.txt")
                 other += more
@@ -165,10 +193,12 @@ def main():
         else:
             cmd.extend(["--entry", "inspect"])
         got = subprocess.run(cmd, input=script, stdout=subprocess.PIPE, check=True,
-                             timeout=120).stdout
+                             timeout=240).stdout
         compare("trace", got, (work / "expected").read_bytes())
         if args.through >= 3:
             verify_folder(root, store)
+        if args.through >= 10:
+            check_pack(args.engine, root, model)
         if args.through == 4:
             ordering_control(args.engine, work)
         print(f"PASS {args.engine} through {args.through}, {len(got.splitlines())} lines, "

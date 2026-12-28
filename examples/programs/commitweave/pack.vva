@@ -1,0 +1,142 @@
+use crate::arena::{Arena, Stored};
+use crate::codec;
+use crate::delta;
+use crate::digest;
+use crate::error::{bad, Fault};
+use crate::loose::Loose;
+
+pub const MAGIC: &[u8] = b"CWP1";
+pub const INDEX_ROW: usize = 52;
+pub const FULL: usize = 4294967295;
+pub const GROUP: usize = 5;
+
+// Each job reads immutable arena slots. The rank of its base is fixed
+// before compression, so scheduling cannot change a chain or a byte offset.
+pub struct Job {
+    pub slot: usize,
+    pub base: usize,
+}
+
+pub struct Plan {
+    pub jobs: Vec<Job>,
+}
+
+pub fn plan(cache: &Arena) -> Result<Plan, Fault> {
+    let n = cache.items.len();
+    if n > (FULL - 8) / INDEX_ROW { return Err(bad("index-limit", n)); }
+    let mut slots: Vec<usize> = (0..n).collect();
+    slots.sort_by(|a, b| cache.items[*a].id.cmp(&cache.items[*b].id));
+    let mut jobs = Vec::with_capacity(n);
+    let mut previous = FULL;
+    let mut blobs = 0usize;
+    for slot in slots {
+        let mut base = FULL;
+        let raw = &cache.items[slot].raw;
+        if raw[0] == b'B' {
+            if blobs % GROUP != 0 { base = previous; }
+            previous = jobs.len();
+            blobs += 1;
+        }
+        jobs.push(Job { slot, base });
+    }
+    Ok(Plan { jobs })
+}
+
+pub struct Encoded {
+    pub id: String,
+    pub base: usize,
+    pub payload: Vec<u8>,
+}
+
+fn compress(base: &Stored, item: &Stored) -> Result<Option<Vec<u8>>, Fault> {
+    if item.raw.len() > delta::MAX_RESULT || base.raw.len() > delta::MAX_RESULT {
+        return Ok(None);
+    }
+    if item.raw.len() <= 13 { return Ok(None); }
+    let stream = delta::encode(&base.raw, &item.raw)?;
+    if stream.len() < item.raw.len() {
+        Ok(Some(stream))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn encode(cache: &Arena, order: &Plan, rank: usize) -> Result<Encoded, Fault> {
+    let job = &order.jobs[rank];
+    let item = &cache.items[job.slot];
+    let id = digest::name(&item.raw);
+    if id != item.id { return Err(bad("identity", rank)); }
+    if job.base != FULL {
+        let prior = &cache.items[order.jobs[job.base].slot];
+        if let Some(payload) = compress(prior, item)? {
+            return Ok(Encoded { id, base: job.base, payload });
+        }
+    }
+    Ok(Encoded { id, base: FULL, payload: item.raw.clone() })
+}
+
+// Keep the fixed-width index separate until the absolute offsets are
+// known. Consuming finish makes a second publication impossible.
+pub struct Writer {
+    index: Vec<u8>,
+    data: Vec<u8>,
+    start: usize,
+    count: usize,
+    last: String,
+}
+
+pub fn writer(order: &Plan) -> Writer {
+    let count = order.jobs.len();
+    let start = 8 + INDEX_ROW * count;
+    let mut index = Vec::with_capacity(start);
+    index.extend_from_slice(MAGIC);
+    codec::size(&mut index, count);
+    Writer { index, data: Vec::new(), start, count, last: String::new() }
+}
+
+impl Writer {
+    pub fn append(&mut self, record: Encoded) -> Result<(), Fault> {
+        let rank = (self.index.len() - 8) / INDEX_ROW;
+        if rank >= self.count || record.id <= self.last {
+            return Err(bad("order", rank));
+        }
+        if record.base != FULL && record.base >= rank {
+            return Err(bad("base", rank));
+        }
+        let offset = self.start + self.data.len();
+        if record.payload.len() > FULL - offset {
+            return Err(bad("pack-limit", rank));
+        }
+        self.index.extend_from_slice(record.id.as_bytes());
+        codec::size(&mut self.index, offset);
+        codec::size(&mut self.index, record.payload.len());
+        codec::size(&mut self.index, record.base);
+        self.data.extend_from_slice(&record.payload);
+        self.last = record.id;
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<Vec<u8>, Fault> {
+        if self.index.len() != self.start {
+            return Err(bad("count", self.index.len()));
+        }
+        self.index.extend_from_slice(&self.data);
+        Ok(self.index)
+    }
+}
+
+pub fn sequential(cache: &Arena) -> Result<Vec<u8>, Fault> {
+    let order = plan(cache)?;
+    let mut output = writer(&order);
+    for rank in 0..order.jobs.len() {
+        let record = encode(cache, &order, rank)?;
+        output.append(record)?;
+    }
+    output.finish()
+}
+
+pub fn write(store: &mut Loose, bytes: &[u8]) -> Result<(), Fault> {
+    let mut file = store.root.create("objects.cwp")?;
+    file.write_all(bytes)?;
+    Ok(())
+}
