@@ -1,0 +1,26 @@
+// Appended to slots.vva by check.py. Each pair of digits records (a, b).
+impl Slot {
+    fn joined(a: &mut Slot, b: &mut Slot, first: bool) -> i64 {
+        if first {
+            prepare(&mut b.phase);
+        } else {
+            prepare(&mut a.phase);
+        }
+        let before = (a.phase as i64) * 10 + (b.phase as i64);
+        let p = choose(&mut a.phase, &mut b.phase, first);
+        prepare(p);
+        before * 100 + (a.phase as i64) * 10 + (b.phase as i64)
+    }
+}
+
+fn observe_join(first: bool) -> i64 {
+    let mut x = Slot::new(0u8);
+    let mut y = Slot::new(0u8);
+    let seen = Slot::joined(&mut x, &mut y, first);
+    x.resume();
+    y.resume();
+    seen * 100 + x.value() * 10 + y.value()
+}
+
+pub fn when_true() -> i64 { observe_join(true) }
+pub fn when_false() -> i64 { observe_join(false) }

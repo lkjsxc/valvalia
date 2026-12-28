@@ -15,8 +15,8 @@ Use Python 3.10+ on Linux x86-64 with the compiler built from
 python3 -B experiments/step-writes/check.py target/valvalia
 ```
 
-[The test](check.py) emits four source programs, alters six copies of
-their IR, checks all ten IR files and runs 57 entry selections with
+[The test](check.py) emits six source programs, alters six copies of
+their IR, checks all twelve IR files and runs 61 entry selections with
 both `--engine interpreter` and `--engine native`. The two outputs must each
 match an independent expectation. For each entry it also builds, hashes
 and runs a separate standalone ELF, which returns status zero without
@@ -75,6 +75,38 @@ programs pass ordinary checking. On the second the old summary must
 fail and a fresh one must reverse the choices. The test also rejects
 missing, overlapping and incorrect guards, a false result leaf and
 an incorrect origin on the unselected arm.
+
+## Which phase is still zero at the join?
+
+The test appends [a caller](join.vva) to [slots.vva](slots.vva). Both
+slots start at zero. The caller prepares b on true and a on false. It
+then passes the same Boolean to `choose` and prepares the returned byte.
+In the second version only the true arm changes, to prepare a.
+
+```sh
+python3 -B experiments/step-writes/join.py "$D/join.vvair" 33
+python3 -B experiments/step-writes/join.py "$D/repeat.vvair" 33
+```
+
+The [analysis](join.py) reads the method once without an entry choice.
+It checks the two copies of the Boolean, the branch, the setter body,
+the verified helper summary and the reborrow. It keeps a phase pair per
+guard through the join. Forgetting the guard leaves two possible targets
+for the second store and gives `unknown` in every row.
+
+| Program | first | After first prepare | After second prepare | After resume | With guard |
+|---|---|---|---|---|---|
+| join | true | 01 | 11 | 22 | accepted |
+| join | false | 10 | 11 | 22 | accepted |
+| repeat | true | 10 | 10 | 22 | refused on a, 1 → 1 |
+| repeat | false | 10 | 11 | 22 | accepted |
+
+Both engines return these six digits as one integer, omitting a leading
+zero. The unchanged pair in the third row alone cannot distinguish a
+repeated write from no write. The assignment in `prepare` supplies that
+evidence. The test checks both predicted writes against concrete replay.
+The two `resume` calls run in the driver outside the analyzed method.
+Only the emitted one-join shape with these two distinct slots is covered.
 
 ## Scope
 
