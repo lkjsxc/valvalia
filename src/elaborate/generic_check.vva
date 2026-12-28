@@ -162,6 +162,10 @@ pub(super) struct Contracts {
     pub(super) written: Vec<super::member_slots::WrittenMember>,
     // Function -> its hidden parameters, after the written ones.
     pub(super) slots: BTreeMap<usize, Vec<super::member_slots::Slot>>,
+    // A consumed receiver carries its own exclusive slot into a closure.
+    pub(super) owned_slots: BTreeMap<usize, (usize, crate::check::scoped::Region)>,
+    // A closure with no other origin must get a checked slot or report this error.
+    pub(super) pending_origins: BTreeMap<usize, a::Diagnostic>,
     // Callee with hidden parameters -> the regions that its own names stand for.
     pub(super) slot_labels: BTreeMap<usize, Vec<(super::origins::Label, crate::check::scoped::Region)>>,
     // Fixed input equalities hold in both forms of a definition.
@@ -536,6 +540,9 @@ fn verify_batch(
         if slots { compiler.seal_members()?; }
         bodies.retain(|(_, function): &(usize, usize)| !templates.iter().any(|(kept, _): &(usize, String)| kept == function));
         compiler.slot_definitions(&bodies, slots);
+    }
+    for (id, problem) in &compiler.contracts.as_ref().unwrap().pending_origins {
+        if compiler.functions[*id].return_source.is_none() { problems.push(problem.clone()); }
     }
     let mut refinement = compiler.closures.checked_functions.clone();
     for function in &compiler.return_inference {

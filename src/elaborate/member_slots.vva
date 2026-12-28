@@ -4,12 +4,12 @@
 //! parameter for each such view: `&'a U` for a shared one, `&mut &'a mut [U]`
 //! for an exclusive one, from which every call takes another part. The calls in
 //! its body hand the slot on, and the contracts name it under the lifetime of
-//! the member. T stays a plain value.
+//! the member. A receiver consumed inside a closure instead carries the slot
+//! by value through the actual moves into and out of the environment.
 //!
 //! Only the verification program has slots. A definition gets them only if its
 //! form with slots is accepted, and if it lends such a view or its ordinary form
-//! is refused; where a slot cannot be carried, as into a closure, the ordinary
-//! form stays.
+//! is refused. Where a slot cannot be carried the ordinary form stays.
 use super::{Compiler, Instance, PendingFunction, a, ir};
 use super::member_bounds::{origin_of, split_member};
 use super::origins::Label;
@@ -1304,6 +1304,10 @@ impl Compiler<'_> {
 
     /// The regions of the hidden parameters of a definition.
     pub(super) fn slot_regions(&self, function: usize, scope: &mut Scope) {
+        if let Some((index, region)) = self.contracts.as_ref().and_then(|contracts| contracts.owned_slots.get(&function)) {
+            let leaf = ir::InputLeaf { index: *index, projections: vec![ir::Projection::Field(0usize)] };
+            scope.parameters.insert(leaf, region.clone());
+        }
         let Some(slots) = self.contracts.as_ref().and_then(|contracts| contracts.slots.get(&function)) else { return; };
         let first = self.functions[function].params - slots.len();
         for (at, slot) in slots.iter().enumerate() {
@@ -1491,12 +1495,89 @@ impl Compiler<'_> {
             };
             for at in group {
                 let (id, source) = (candidates[at].id, candidates[at].instance.source);
-                if !given.contains(&id) { continue; }
+                if !given.contains(&id) && !self.try_owned_capture(&candidates[at], instances) { continue; }
                 candidates[at].form = Form::Slots;
                 if ordinary.contains(&id) { self.name_actual_views(source, instances); } else { self.need_slots(source, instances); }
                 self.member_proofs.insert(source);
             }
         }
+    }
+
+    /// A borrowed slot cannot follow a move into a separate closure body.
+    /// When the receiver itself is consumed, put its unique fixed member in
+    /// a private field in this verification program. The ordinary move and
+    /// call checks then follow the field, even when another argument can
+    /// supply the very same result. No argument is added at a call site.
+    fn try_owned_capture(&mut self, candidate: &Candidate, instances: &BTreeMap<usize, Instance>) -> bool {
+        let root = candidate.id;
+        let source = candidate.instance.source;
+        let fixed = self.fixed_members(source);
+        if fixed.len() != 1usize { return false; }
+        let member = &fixed[0usize];
+        let Some(receiver) = candidate.instance.substitutions.get(&member.subject).copied() else { return false; };
+        if !self.contracts.as_ref().unwrap().parameters.contains(&receiver)
+            || !matches!(&self.types[receiver].kind, ir::TypeKind::Struct { fields, copy: false, .. } if fields.is_empty()) { return false; }
+        let key = (receiver, member.owner, member.member.clone());
+        let Some(views) = candidate.members.get(&key) else { return false; };
+        if views.len() != 1usize || !views[0usize].mutable || !views[0usize].path.is_empty() { return false; }
+        let Some(region) = views[0usize].region.clone() else { return false; };
+        let Some(ty) = self.rigid_member(receiver, member.owner, &member.member) else { return false; };
+        let mut input = None;
+        for (at, local) in self.functions[root].locals[..self.functions[root].params].iter().enumerate() {
+            if local.ty != receiver { continue; }
+            if input.is_some() { return false; }
+            input = Some(at);
+        }
+        let Some(index) = input else { return false; };
+        let mut captures: Vec<usize> = Vec::new();
+        let mut calls: BTreeSet<usize> = BTreeSet::new();
+        for id in self.definition_bodies(root) {
+            let body = &self.functions[id];
+            let capture = self.closures.checked_functions.contains(&id) && body.params > 0usize
+                && matches!(&self.types[body.locals[0usize].ty].kind, ir::TypeKind::Struct { fields, .. }
+                    if fields.iter().any(|field: &ir::Field| field.ty == receiver));
+            if capture { captures.push(id); }
+            for op in &body.body {
+                let ir::Op::Call { function, .. } = &op.op else { continue; };
+                let Some(instance) = instances.get(function) else { continue; };
+                if !self.reached_types(&instance.substitutions).contains(&receiver) { continue; }
+                let declared = &self.functions[*function];
+                if !capture || !declared.locals[..declared.params].iter().any(|local: &ir::Local| local.ty == receiver) { return false; }
+                let result = self.source.functions[instance.source].result;
+                let leaves = self.region_leaves(instance.source, result, declared.result);
+                if leaves.len() != 1usize || !matches!(leaves[0usize].label, Label::Associated(..)) { return false; }
+                let found = self.named_views(instance.source, &instance.substitutions, &candidate.members,
+                    &BTreeMap::new(), &leaves[0usize].label, declared.result, &leaves[0usize].path);
+                if !found.is_some_and(|set: BTreeSet<View>| set.len() == 1usize && set.contains(&views[0usize])) { return false; }
+                calls.insert(*function);
+            }
+        }
+        if calls.is_empty() { return false; }
+        let before = self.slot_state();
+        let original = self.types[receiver].clone();
+        if let ir::TypeKind::Struct { fields, .. } = &mut self.types[receiver].kind {
+            fields.push(ir::Field { name: "$owned".to_string(), ty });
+        }
+        self.contracts.as_mut().unwrap().owned_slots.insert(root, (index, region));
+        let mut ready = true;
+        for id in calls {
+            let instance = instances.get(&id).unwrap();
+            let declaration = self.source.functions[instance.source].clone();
+            self.renew_contract(id, instance, &declaration);
+        }
+        let declaration = self.source.functions[source].clone();
+        for id in captures {
+            let Ok(contract) = self.callable_return_source(&self.functions[id], declaration.span) else { ready = false; break; };
+            self.functions[id].return_source = contract;
+        }
+        self.contracts.as_mut().unwrap().naming = Some(source);
+        self.renew_contract(root, &candidate.instance, &declaration);
+        self.contracts.as_mut().unwrap().naming = None;
+        if ready && self.verified(&[root]) { return true; }
+        self.types[receiver] = original;
+        self.contracts.as_mut().unwrap().owned_slots.remove(&root);
+        self.restore_slots(before);
+        false
     }
 
     /// The definitions that now have slots and hold with them. None means that

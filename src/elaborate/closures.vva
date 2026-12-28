@@ -1067,7 +1067,7 @@ impl Compiler<'_> {
         Ok(true)
     }
 
-    fn callable_return_source(
+    pub(super) fn callable_return_source(
         &self,
         function: &ir::Function,
         span: a::Span,
@@ -1909,10 +1909,23 @@ impl Builder<'_, '_> {
         // A written static result excludes every captured or argument
         // origin, even if the caller would use the result only briefly.
         let fixed = declared_result.is_some_and(|ty| super::static_values::declared(self.compiler.source, ty));
+        let mut pending = None;
         function.return_source = if fixed { Some(ir::ReturnSource::Static) } else {
-            self.compiler.callable_return_source(&function, span)?
+            match self.compiler.callable_return_source(&function, span) {
+                Ok(source) => source,
+                Err(problem) => {
+                    // The verifier has not yet tried the slot of an owned capture.
+                    if kind != Kind::Once || self.compiler.contracts.is_none()
+                        || self.compiler.fixed_members(entry.source_function).is_empty() { return Err(problem); }
+                    pending = Some(problem);
+                    None
+                }
+            }
         };
         let index = self.compiler.register_closure_function(function, span)?;
+        if let Some(problem) = pending {
+            self.compiler.contracts.as_mut().unwrap().pending_origins.insert(index, problem);
+        }
         self.compiler.scoped_bodies.insert(index, scoped_body);
         self.compiler.closures.checked_functions.insert(index);
         let prepared = self.compiler.closures.entries.get_mut(&ty).unwrap();
