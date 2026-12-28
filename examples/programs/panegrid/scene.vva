@@ -20,7 +20,7 @@ pub fn replay(log: &[Vec<usize>], out: &mut String) {
                 frame::dump(&grid, out);
             }
             11 => panes.push(pane::create(a)),
-            12..=17 => {
+            12..=17 | 20 => {
                 for p in &mut panes {
                     if p.id == a[1] {
                         pane::edit(p, a, &rules, out);

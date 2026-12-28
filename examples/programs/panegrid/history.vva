@@ -52,3 +52,9 @@ pub fn dump<const N: usize>(h: &History<N>, width: usize, out: &mut String) {
     }
     out.push('\n');
 }
+
+pub fn resize<const N: usize>(h: &mut History<N>, width: usize, old: usize) {
+    for line in &mut h.slots {
+        crate::resize::truncate(line, width, old);
+    }
+}

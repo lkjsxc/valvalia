@@ -62,6 +62,7 @@ pub fn edit(p: &mut Pane, a: &[usize], rules: &[glyph::Width], out: &mut String)
         12 => row::position(&mut p.screen, a[2], a[3]),
         13 => write(p, a, rules, out),
         14 => history::scroll(&mut p.screen, &mut p.history, a[2], a[3], a[4]),
+        20 => crate::resize::resize(p, a[2], a[3]),
         16 => p.visible = a[2] != 0,
         17 => { p.left = a[2]; p.top = a[3]; }
         15 => {

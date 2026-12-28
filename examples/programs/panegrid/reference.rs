@@ -133,12 +133,13 @@ fn replay(log:&[Vec<usize>]){
                 println!();
             }
             11=>panes.push(Pane{id:a[1],left:a[2],top:a[3],visible:true,width:a[4],rows:vec![vec![0;a[4]];a[5]],limit:a[6],..Default::default()}),
-            12..=17=>{
+            12..=17|20=>{
                 let p=panes.iter_mut().find(|p|p.id==a[1]).unwrap();
                 match a[0] {
                     12=>p.position(a[2],a[3]),
                     13=>p.write(a),
                     14=>p.scroll(a[2],a[3],a[4]),
+                    20=>p.resize(a[2],a[3]),
                     16=>p.visible=a[2]!=0,
                     17=>{p.left=a[2];p.top=a[3];}
                     _=>p.dump()
@@ -158,4 +159,15 @@ fn compose(panes:&[Pane],w:usize,h:usize,(left,top,cw,ch):(usize,usize,usize,usi
             Some(*row.get(x.checked_sub(p.left)?)?+((p.id as u64)<<56))
         }).unwrap_or(0)
     }).collect()
+}
+impl Pane {
+    fn resize(&mut self,w:usize,h:usize) {
+        self.rows.resize(h,vec![0;w]);
+        for row in self.rows.iter_mut().chain(&mut self.past) {
+            row.resize(w,0);
+            if row[w-1]&HEAD!=0 {row[w-1]=0;}
+        }
+        self.width=w;
+        self.position(self.x,self.y);
+    }
 }
