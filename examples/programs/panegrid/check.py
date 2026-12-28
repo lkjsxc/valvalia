@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+from replay import verify
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parents[2] / "target" / "panegrid"
@@ -32,12 +33,17 @@ def check(engine, stage):
         data += (HERE/"fixtures/resize.log").read_bytes()
     if stage >= 7:
         data += (HERE/"fixtures/dirty.log").read_bytes()
+    if stage >= 8:
+        scenes = (HERE/"fixtures/runs.log").read_bytes()
+        data += scenes
     expected = run([WORK/"reference"], data)
     (WORK/"expected").write_bytes(expected)
     cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE/"main.vva",
            "--engine", engine, "--grant", "input", "--grant", "out"]
     actual = run(cmd, data)
     (WORK/"actual").write_bytes(actual)
+    if stage >= 8:
+        verify(scenes, actual)
     if actual != expected or not expected:
         for i, (a, b) in enumerate(zip(actual.splitlines(), expected.splitlines()), 1):
             if a != b:
@@ -48,6 +54,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     check(args.engine, args.through)

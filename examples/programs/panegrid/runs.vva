@@ -1,0 +1,104 @@
+use crate::dirty::{self, Damage};
+use crate::frame::Frame;
+
+pub struct Run<'a, T> {
+    pub x: usize,
+    pub y: usize,
+    pub cells: &'a [T],
+}
+
+pub trait Sink<T> {
+    type Error;
+    fn send(&mut self, value: Run<T>) -> Result<(), Self::Error>;
+}
+
+#[derive(Clone, Copy)]
+struct Span {
+    row: usize,
+    start: usize,
+    end: usize,
+}
+
+// The old frame is borrowed only during discovery. Neither the iterator
+// nor the runs it yields retain it.
+pub struct Runs<'a> {
+    current: &'a [u64],
+    width: usize,
+    spans: Vec<Span>,
+    front: usize,
+    back: usize,
+}
+
+pub fn scan<'a>(damage: &Damage, now: &'a Frame, old: &Frame) -> Runs<'a> {
+    let mut spans = Vec::new();
+    for y in 0..damage.rows.len() {
+        let row = damage.rows[y];
+        let base = y * now.width;
+        let mut x = row.start;
+        while x < row.end {
+            if dirty::changed(now.cells[base + x], old.cells[base + x]) {
+                let start = x;
+                x += 1;
+                while x < row.end && dirty::changed(now.cells[base + x], old.cells[base + x]) {
+                    x += 1;
+                }
+                spans.push(Span { row: y, start, end: x });
+            } else {
+                x += 1;
+            }
+        }
+    }
+    let back = spans.len();
+    Runs { current: &now.cells, width: now.width, spans, front: 0, back }
+}
+
+fn view<'a>(cells: &'a [u64], width: usize, span: Span) -> Run<'a, u64> {
+    let base = span.row * width;
+    Run {
+        x: span.start,
+        y: span.row,
+        cells: &cells[base + span.start..base + span.end],
+    }
+}
+
+impl<'a> Iterator for Runs<'a> {
+    type Item = Run<'a, u64>;
+    fn next(&mut self) -> Option<Run<'a, u64>> {
+        if self.front == self.back {
+            return None;
+        }
+        let i = self.front;
+        self.front += 1;
+        Some(view(self.current, self.width, self.spans[i]))
+    }
+}
+
+impl<'a> DoubleEndedIterator for Runs<'a> {
+    fn next_back(&mut self) -> Option<Run<'a, u64>> {
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        Some(view(self.current, self.width, self.spans[self.back]))
+    }
+}
+
+pub fn paint(old: &mut Frame, run: &Run<u64>) {
+    let offset = old.width * run.y + run.x;
+    old.cells[offset..offset + run.cells.len()].copy_from_slice(run.cells);
+}
+
+pub fn visit<'a, S: Sink<u64>>(mut it: Runs<'a>, reverse: bool, sink: &mut S, old: &mut Frame)
+    -> Result<(), S::Error>
+{
+    loop {
+        let next = if reverse { it.next_back() } else { it.next() };
+        match next {
+            Some(run) => {
+                paint(old, &run);
+                sink.send(run)?;
+            }
+            None => return Ok(()),
+        }
+    }
+}

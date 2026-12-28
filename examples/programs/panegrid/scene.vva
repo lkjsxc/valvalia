@@ -24,6 +24,12 @@ pub fn replay(log: &[Vec<usize>], out: &mut String) {
                 clip = geometry::rect(a[1], a[2], a[3], a[4]);
                 dirty::mark(&mut damage, clip);
             }
+            22 => {
+                frame::compose(&mut grid, &panes, clip);
+                let it = crate::runs::scan(&damage, &grid, &old);
+                crate::trace::dispatch(it, a[1] != 0, &mut old, out);
+                dirty::clear(&mut damage);
+            }
             21 => {
                 frame::compose(&mut grid, &panes, clip);
                 dirty::trace(&damage, &grid, &mut old, out);

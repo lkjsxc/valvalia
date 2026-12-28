@@ -127,6 +127,11 @@ fn replay(log:&[Vec<usize>]){
         match a[0] {
             10=>{panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);old=vec![0;w*h];}
             18=>clip=(a[1],a[2],a[3],a[4]),
+            22=>{
+                let grid=compose(&panes,w,h,clip);
+                print!("F\n{}.\n",runs(&grid,&old,w,a[1]!=0));
+                old=grid;
+            }
             21=>{
                 let grid=compose(&panes,w,h,clip);
                 print!("M");
@@ -179,4 +184,19 @@ impl Pane {
         self.width=w;
         self.position(self.x,self.y);
     }
+}
+fn runs(grid:&[u64],old:&[u64],w:usize,reverse:bool)->String{
+    let mut records=vec![];
+    for (y,row) in grid.chunks(w).enumerate(){
+        let mut changes=(0..w).filter(|&x|row[x]!=old[y*w+x]).peekable();
+        while let Some(start)=changes.next(){
+            let mut end=start+1;
+            while changes.peek()==Some(&end){changes.next();end+=1;}
+            let mut line=format!("R {y} {start} {end}");
+            for v in &row[start..end]{line+=&format!(" {v}");}
+            records.push(line+"\n");
+        }
+    }
+    if reverse{records.reverse();}
+    records.concat()
 }
