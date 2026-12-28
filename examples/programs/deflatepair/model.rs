@@ -74,6 +74,10 @@ fn reference(w:&[&str])->String {
             hex(&out)
         }
         "codes"=>exercise(&d,&bytes(w[2])),
+        "fixed"=>fixed(&tokens(&d)),
+        "fixed-trace"=>fixed(&d.chunks_exact(4).map(|r|
+            (r[0] as usize+256*r[1] as usize,r[2] as usize+256*r[3] as usize)).collect::<Vec<_>>()),
+        "inflate"=>hex(&inflate(&d).0),
         _=>panic!()
     }
 }
@@ -152,4 +156,85 @@ fn exercise(lengths:&[u8],syms:&[u8])->String{
     let mut pos=0;
     let decoded=syms.iter().map(|_|root.read(&bits,&mut pos) as u8).collect::<Vec<_>>();
     format!("{} {pos} {}",hex(&pack(&bits)),hex(&decoded))
+}
+
+fn classes(dist:bool)->Vec<(usize,usize)>{
+    let mut base=if dist {1}else{3};
+    (0..if dist{30}else{29}).map(|i:usize|{
+        let extra=if dist{(i/2).saturating_sub(1)}else{(i/4).saturating_sub(1)};
+        if !dist && i==28{return (258,0)}
+        let b=base;
+        base+=1<<extra;
+        (b,extra)
+    }).collect()
+}
+fn put(b:&mut Vec<u8>,v:usize,n:usize){
+    b.extend((0..n).map(|i|((v>>i)&1)as u8));
+}
+fn fixed_lens()->Vec<u8>{
+    (0..288).map(|s|match s {0..=143=>8,144..=255=>9,256..=279=>7,_=>8}).collect()
+}
+fn fixed(ts:&[(usize,usize)])->String{
+    let mut b=vec![1,1,0];
+    let (_,lit)=tree(&fixed_lens()).unwrap();
+    let (_,dist)=tree(&[5;32]).unwrap();
+    for &(v,d) in ts {
+        if d==0 {b.extend(&lit[v]);continue}
+        for (value,is_dist) in [(v,false),(d,true)]{
+            let (i,(base,width))=classes(is_dist).into_iter().enumerate().rev().find(|(_,x)|x.0<=value).unwrap();
+            b.extend(if is_dist{&dist[i]}else{&lit[257+i]});
+            put(&mut b,value-base,width);
+        }
+    }
+    b.extend(&lit[256]);
+    format!("{} {}",hex(&pack(&b)),b.len())
+}
+fn get(bits:&[u8],pos:&mut usize,n:usize)->usize{
+    *pos+=n;
+    bits[*pos-n..*pos].iter().rev().fold(0,|v,&bit|2*v+bit as usize)
+}
+fn inflate(data:&[u8])->(Vec<u8>,Vec<(usize,usize)>,Vec<u8>){
+    let mut b=vec![];
+    for byte in data {put(&mut b,*byte as usize,8)}
+    let mut p=0;
+    let mut out=vec![];
+    let mut ts=vec![];
+    let mut lengths=vec![];
+    let l=classes(false);
+    let d=classes(true);
+    loop{
+        let last=get(&b,&mut p,1);
+        let kind=get(&b,&mut p,2);
+        if kind==0 {
+            p=p.div_ceil(8)*8;
+            let n=get(&b,&mut p,16);
+            assert_eq!(get(&b,&mut p,16),65535-n);
+            for _ in 0..n {out.push(get(&b,&mut p,8)as u8)}
+        }else{
+            let (ll,dd)=match kind{
+                1=>(fixed_lens(),vec![5;32]),
+                _=>panic!("type")
+            };
+            lengths.extend(&ll);
+            lengths.extend(&dd);
+            let lit=tree(&ll).unwrap().0;
+            let dist=tree(&dd).unwrap().0;
+            loop {
+                match lit.read(&b,&mut p){
+                    256=>break,
+                    v@0..=255=>{out.push(v as u8);ts.push((v,0));},
+                    s=>{
+                        let (base,n)=l[s-257];
+                        let len=base+get(&b,&mut p,n);
+                        let (base,n)=d[dist.read(&b,&mut p)];
+                        let distance=base+get(&b,&mut p,n);
+                        ts.push((len,distance));
+                        for _ in 0..len{out.push(out[out.len()-distance])}
+                    }
+                }
+            }
+        }
+        if last==1{break}
+    }
+    (out,ts,lengths)
 }

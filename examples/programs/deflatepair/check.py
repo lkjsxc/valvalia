@@ -6,6 +6,7 @@ import struct
 from pathlib import Path
 import subprocess
 import tempfile
+import zlib
 
 HERE = Path(__file__).resolve().parent
 COMPILER = os.environ["VALVALIA_COMPILER"]
@@ -18,6 +19,10 @@ def hx(data):
 def run(command, data, timeout=480):
     return subprocess.run(command, input=data, stdout=subprocess.PIPE, check=True,
                           timeout=timeout).stdout
+
+
+def trace(tokens):
+    return b"".join(struct.pack("<HH", *t) for t in tokens).hex()
 
 
 def cases(stage):
@@ -56,6 +61,22 @@ def cases(stage):
             syms = bytes(i for i, n in enumerate(lens) if n)
             yield f"codes {hx(bytes(lens))} {hx(syms*3)}", None
         yield "codes 0001 00", None
+    if stage >= 6:
+        for raw in (b"", bytes(range(256)), b"aaabbb"*95, b"A"*7):
+            yield "fixed " + hx(raw), None
+        yield "fixed-trace " + trace([(65, 0), (6, 1)]), None
+        # Establish a full, nonconstant history with a short trace.
+        initial = [(65, 0), (66, 0)] + [(258, 2)]*127
+        lengths = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+                   35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 259]
+        distances = [1, 2, 3, 4] + [1 + (k << n) for n in range(1, 14)
+                                      for k in (2, 3)] + [32769]
+        def edges(seq):
+            return sorted(set(seq[:-1] + [n-1 for n in seq[1:]]))
+        pairs = [(n, 2) for n in edges(lengths)] + [(3, n) for n in edges(distances)]
+        yield "fixed-trace " + trace(initial + pairs), None
+        yield "inflate 07", "err type 1"
+        yield "inflate 0300aa", "err trailing 10"
 
 
 def compact(q):
@@ -88,12 +109,24 @@ def main():
         refs = "".join(q + "\n" for q, a in tests if a is None).encode()
         rust = iter(run([model], refs).decode().splitlines())
         expected = [next(rust) if a is None else a for _, a in tests]
+        if args.through >= 6:
+            reads = []
+            for (q, _), response in zip(tests, expected):
+                if q.split()[0] in ("fixed", "fixed-trace"):
+                    reads.append("inflate " + response.split()[0])
+            more = "".join(q + "\n" for q in reads).encode()
+            answers = run([model], more).decode().splitlines()
+            for q, a in zip(reads, answers):
+                assert hx(zlib.decompress(bytes.fromhex(q.split()[1]), -15)) == a
+                tests.append((q, a))
+            data += more
+            expected.extend(answers)
         cmd = [COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
                "--grant", "input", "--grant", "out"]
         actual = run(cmd, data).decode().splitlines()
         assert len(actual) == len(expected), (len(actual), len(expected))
         for (q, _), got, want in zip(tests, actual, expected):
-            if q.startswith(("store ", "unstore ", "expand ")):
+            if q.startswith(("store ", "unstore ", "expand ", "inflate ")):
                 got = expand(got)
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))

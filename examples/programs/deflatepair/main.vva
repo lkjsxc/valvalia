@@ -2,6 +2,9 @@ mod stored;
 mod lz;
 mod history;
 mod codes;
+mod classes;
+mod block;
+mod inflate;
 mod error;
 mod bits;
 
@@ -109,7 +112,7 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             stored::write(&mut w, &data);
             Ok(compact(&w.data))
         }
-        "unstore" => Ok(compact(&stored::read(&data, 131072)?)),
+        "unstore" => Ok(compact(&inflate::raw(&data, 131072, lz::WINDOW, true)?)),
         "pack" => {
             let (w, rest) = bits::fields::<Word>(&data)?;
             Ok(format!("{} {} {}", hex(&w.data), w.pos, hex(rest)))
@@ -131,6 +134,18 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             Ok(compact(&h.out))
         }
         "codes" if words.len() == 3 => codes::exercise(&data, &unhex(words[2])?),
+        "fixed" => {
+            let mut w = bits::start();
+            block::fixed_block(&mut w, &lz::parse(&data))?;
+            Ok(format!("{} {}", hex(&w.data), w.pos))
+        }
+        "fixed-trace" => {
+            let mut w = bits::start();
+            let tokens = block::from_trace(&data, 131072)?;
+            block::fixed_block(&mut w, &tokens)?;
+            Ok(format!("{} {}", hex(&w.data), w.pos))
+        }
+        "inflate" => Ok(compact(&inflate::raw(&data, 131072, lz::WINDOW, false)?)),
         _ => Err(fail("record", 0)),
     }
 }

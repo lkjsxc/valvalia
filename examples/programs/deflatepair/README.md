@@ -36,3 +36,16 @@ the large stored-block tests.
   returns the full output with compact runs. This and `unstore` limit
   output to 131072 bytes. Limit and distance errors give output byte offsets.
 - `codes LENGTHS SYMBOLS` returns packed bytes, bit count and decoded symbols. Trees must fill the code space or assign one symbol a one-bit code.
+- `fixed DATA` emits a final fixed block and its unpadded bit count.
+  `fixed-trace TOKENS` uses validated tokens in the format from `matches`.
+  `inflate DATA` decodes raw DEFLATE with the same output cap as `unstore`.
+
+The overlap control uses a literal A followed by length six at distance
+one. It compares the same request and Rust oracle against the normal
+decoder and a scratch copy that zeros the source past the old end.
+
+```sh
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$p/overlap.py" "$engine"
+done
+```

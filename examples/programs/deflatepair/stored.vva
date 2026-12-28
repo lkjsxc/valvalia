@@ -38,19 +38,3 @@ pub fn block(r: &mut Reader, out: &mut Vec<u8>, limit: usize) -> Result<(), Erro
     r.pos += 8 * len;
     Ok(())
 }
-
-pub fn read(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
-    let mut out = Vec::new();
-    let mut r = Reader { data, pos: 0 };
-    loop {
-        let last = r.take(1)?;
-        if r.take(2)? != 0 {
-            return Err(fail("type", r.pos - 2));
-        }
-        block(&mut r, &mut out, limit)?;
-        if last == 1 {
-            if r.pos != data.len() * 8 { return Err(fail("trailing", r.pos)); }
-            return Ok(out);
-        }
-    }
-}
