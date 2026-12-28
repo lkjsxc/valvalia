@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import fixtures
 
+MAX = 3
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = ROOT / "target/glyphscan"
@@ -29,24 +30,35 @@ def run(cmd, **kw):
                           timeout=50, **kw).stdout
 
 
+def subset(name, stage):
+    lines = (HERE / name).read_text().splitlines(True)
+    dest = WORK / name
+    dest.write_text("".join(line for line in lines if "// stage " not in line
+                            or int(line.split("// stage ")[1]) <= stage))
+    return dest
+
+
 def check(engine, stage):
     WORK.mkdir(parents=True, exist_ok=True)
     expected = ("\n".join(numbers())+"\n").encode()
     grants = ["--grant", "out"]
     source = HERE / "main.vva"
+    for module in HERE.glob("*.vva"):
+        if module != source:
+            (WORK / module.name).write_bytes(module.read_bytes())
+    if stage < MAX:
+        source = subset("main.vva", stage)
     data = b""
     if stage >= 2:
         grants += ["--grant", "input"]
         data = fixtures.envelope()
         model = WORK / "model"
-        run(["rustc", HERE / "model.rs", "-o", model])
+        run(["rustc", "-Awarnings", subset("model.rs", stage), "-o", model])
         expected += run([model], input=data)
     else:
         source = WORK / "main.vva"
-        for name in ("fixed.vva", "probes.vva", "errors.vva", "font.vva"):
-            (WORK / name).write_bytes((HERE / name).read_bytes())
-        source.write_text("mod fixed; mod probes; mod errors; mod font;\n"
-                          "pub fn main(mut out: Stdout) { probes::numbers(&mut out); }\n")
+        modules = source.read_text().split("pub fn main")[0]
+        source.write_text(modules + "pub fn main(mut out: Stdout) { probes::numbers(&mut out); }\n")
     (WORK / "expected").write_bytes(expected)
     actual = run([COMPILER, "run", source.relative_to(ROOT), "--engine", engine, *grants], input=data)
     (WORK / "actual").write_bytes(actual)
@@ -60,6 +72,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, MAX+1))
     args = parser.parse_args()
     check(args.engine, args.through)

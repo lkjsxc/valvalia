@@ -40,3 +40,11 @@ pub fn fields(face: &crate::font::Font<'_>, out: &mut Stdout) {
         out.write(format!("pair {} {} {}\n", l, r, face.kern(l, r)).as_bytes());
     }
 }
+
+pub fn lines(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    for glyph in &face.glyphs {
+        for s in crate::outline::flatten(glyph) {
+            out.write(format!("L {} {} {} {}\n", s.a.x, s.a.y, s.b.x, s.b.y).as_bytes());
+        }
+    }
+}

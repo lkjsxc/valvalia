@@ -111,9 +111,50 @@ fn main() {
         match parse(&b[2..2 + n]) {
             Ok(f) => {
                 fields(&f);
+                lines(&f); // stage 3
             }
             Err((c, i)) => println!("error {c} {i}"),
         }
         b = &b[2 + n..];
+    }
+}
+type P = (i32, i32);
+type Line = (P, P);
+fn flatten(bytes: &[u8]) -> Vec<Line> {
+    let mut result = Vec::new();
+    let mut b = bytes.iter().copied();
+    let mut start = (0, 0);
+    let mut a = start;
+    while let Some(tag) = b.next() {
+        let mut point = || (b.next().unwrap() as i32 * 64, b.next().unwrap() as i32 * 64);
+        let c = if tag == 2 { Some(point()) } else { None };
+        let z = if tag == 3 { start } else { point() };
+        if tag == 0 {
+            start = z
+        } else if let Some(c) = c {
+            let half = |t: i32| t / 2 + if t % 4 == 3 { 1 } else { 0 };
+            let avg = |p: P, q: P| (half(p.0 + q.0), half(p.1 + q.1));
+            let mut stack = vec![(a, c, z)];
+            while let Some((x, y, z)) = stack.pop() {
+                if (x.0 + z.0 - 2 * y.0).abs().max((x.1 + z.1 - 2 * y.1).abs()) <= 16 {
+                    result.push((x, z));
+                } else {
+                    let (l, r) = (avg(x, y), avg(y, z));
+                    let center = avg(l, r);
+                    stack.extend([(center, r, z), (x, l, center)]);
+                }
+            }
+        } else {
+            result.push((a, z))
+        }
+        a = z;
+    }
+    result
+}
+fn lines(f: &Face) {
+    for (_, g) in &f.shapes {
+        for ((x, y), (u, v)) in flatten(g) {
+            println!("L {x} {y} {u} {v}")
+        }
     }
 }

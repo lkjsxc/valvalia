@@ -1,0 +1,112 @@
+use crate::font::Glyph;
+use crate::fixed::{quotient, Round};
+
+// Coordinates are raw 26.6 values. Pre-transform inputs in [0,2048]
+// leave room for the second difference and all midpoint sums.
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Segment {
+    pub a: Point,
+    pub b: Point,
+}
+
+#[derive(Clone, Copy)]
+pub enum Edge {
+    Line(Segment),
+    Quad(Segment, Point),
+}
+
+pub struct Edges<'a> {
+    data: &'a [u8],
+    at: usize,
+    pen: Point,
+    start: Point,
+}
+
+pub fn edges<'a>(glyph: &'a Glyph<'_>) -> Edges<'a> {
+    let origin = Point { x: 0, y: 0 };
+    Edges {
+        data: glyph.commands,
+        at: 0,
+        pen: origin,
+        start: origin,
+    }
+}
+
+impl<'a> Edges<'a> {
+    fn next_point(&mut self) -> Point {
+        let i = self.at;
+        self.at += 2;
+        Point {
+            x: self.data[i] as i32 * 64,
+            y: self.data[i + 1] as i32 * 64,
+        }
+    }
+}
+
+// The font reader has checked command sizes and contour boundaries.
+impl<'a> Iterator for Edges<'a> {
+    type Item = Edge;
+    fn next(&mut self) -> Option<Edge> {
+        while self.at < self.data.len() {
+            let tag = self.data[self.at];
+            self.at += 1;
+            let a = self.pen;
+            if tag == 0 {
+                self.start = self.next_point();
+                self.pen = self.start;
+            } else if tag == 2 {
+                let control = self.next_point();
+                let b = self.next_point();
+                self.pen = b;
+                return Some(Edge::Quad(Segment { a, b }, control));
+            } else {
+                let b = if tag == 3 { self.start } else { self.next_point() };
+                self.pen = b;
+                return Some(Edge::Line(Segment { a, b }));
+            }
+        }
+        None
+    }
+}
+
+fn middle(a: Point, b: Point) -> Point {
+    Point {
+        x: quotient((a.x + b.x) as i64, 2, Round::Even) as i32,
+        y: quotient((a.y + b.y) as i64, 2, Round::Even) as i32,
+    }
+}
+
+fn split(chord: Segment, c: Point, lines: &mut Vec<Segment>) {
+    let a = chord.a;
+    let b = chord.b;
+    // At t=1/2 the distance from the parametric chord is maximal,
+    // one quarter of the second difference. Tolerance is 4/64 per axis.
+    let dx = a.x + b.x - 2 * c.x;
+    let dy = a.y + b.y - 2 * c.y;
+    if dx.abs() <= 16 && dy.abs() <= 16 {
+        lines.push(chord);
+        return;
+    }
+    let l = middle(a, c);
+    let r = middle(c, b);
+    let m = middle(l, r);
+    split(Segment { a, b: m }, l, lines);
+    split(Segment { a: m, b }, r, lines);
+}
+
+pub fn flatten(glyph: &Glyph<'_>) -> Vec<Segment> {
+    let mut result = Vec::new();
+    for edge in edges(glyph) {
+        match edge {
+            Edge::Line(line) => result.push(line),
+            Edge::Quad(line, control) => split(line, control, &mut result),
+        }
+    }
+    result
+}

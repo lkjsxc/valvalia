@@ -1,3 +1,4 @@
+mod outline;
 mod errors;
 mod font;
 mod fixed;
@@ -14,6 +15,7 @@ pub fn main(mut out: Stdout, mut input: Stdin) {
         match font::read(&data[at..at + len]) {
             Ok(face) => {
                 probes::fields(&face, &mut out);
+                probes::lines(&face, &mut out); // stage 3
             }
             Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
         }
