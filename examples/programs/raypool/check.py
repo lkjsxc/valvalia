@@ -24,6 +24,9 @@ def compare(got, want):
     for n, (a, b) in enumerate(zip(rows, expected), 1):
         if a == b:
             continue
+        if b.startswith("beam ") and a.split()[:2] == b.split()[:2] and len(a.split()) == 3:
+            if math.isclose(int(a.split()[2]), float(b.split()[2]), rel_tol=1e-9, abs_tol=1):
+                continue
         if b.startswith("hit ") and a.split()[:2] == b.split()[:2] and len(a.split()) == 3:
             if math.isclose(float(a.split()[2]), float(b.split()[2]), rel_tol=1e-9, abs_tol=1e-9):
                 continue
@@ -47,6 +50,8 @@ def cases(stage):
         data += (HERE / "fixtures/sphere.txt").read_text()
     if stage >= 4:
         data += (HERE / "fixtures/triangle.txt").read_text()
+    if stage >= 5:
+        data += (HERE / "fixtures/tree.txt").read_text()
     return data
 
 

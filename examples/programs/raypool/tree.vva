@@ -1,0 +1,109 @@
+// Nodes are stored in postorder. Median splits cap depth at six edges.
+use crate::bounds::{Bounds, enclose};
+use crate::camera::Ray;
+use crate::scene::{Hit, Object};
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Leaf(usize),
+    Branch(usize, usize),
+}
+
+#[derive(Clone, Copy)]
+struct Node {
+    box3: Bounds,
+    kind: Kind,
+}
+
+pub struct Tree {
+    nodes: Vec<Node>,
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    index: usize,
+    bounds: Bounds,
+}
+
+pub fn empty() -> Tree {
+    Tree { nodes: Vec::new() }
+}
+
+fn sort(entries: &mut [Entry], axis: usize) {
+    for i in 1..entries.len() {
+        let next = entries[i];
+        let key = next.bounds.key(axis);
+        let mut j = i;
+        while j > 0 && entries[j - 1].bounds.key(axis) > key {
+            entries[j] = entries[j - 1];
+            j -= 1;
+        }
+        entries[j] = next;
+    }
+}
+
+fn build(entries: &mut [Entry], nodes: &mut Vec<Node>) -> usize {
+    let mut box3 = entries[0].bounds;
+    for i in 1..entries.len() {
+        box3 = box3.union(entries[i].bounds);
+    }
+    let kind = if entries.len() == 1 {
+        Kind::Leaf(entries[0].index)
+    } else {
+        sort(entries, box3.longest());
+        let mid = entries.len() / 2;
+        let left = build(&mut entries[..mid], nodes);
+        let right = build(&mut entries[mid..], nodes);
+        Kind::Branch(left, right)
+    };
+    let index = nodes.len();
+    nodes.push(Node { box3, kind });
+    index
+}
+
+impl Tree {
+    pub fn rebuild(&mut self, objects: &[Object]) {
+        self.nodes.clear();
+        if objects.is_empty() { return; }
+        let mut entries = Vec::with_capacity(objects.len());
+        for index in 0..objects.len() {
+            entries.push(Entry { index, bounds: enclose(objects[index].body) });
+        }
+        build(&mut entries, &mut self.nodes);
+    }
+
+    fn search(&self, index: usize, objects: &[Object], ray: Ray) -> Option<Hit> {
+        let node = self.nodes[index];
+        if !node.box3.admits(ray) { return None; }
+        match node.kind {
+            Kind::Leaf(i) => {
+                let object = objects[i];
+                let (distance, normal) = object.body.contact(ray)?;
+                Some(Hit {
+                    id: object.id,
+                    material: object.material,
+                    distance,
+                    normal,
+                })
+            }
+            Kind::Branch(left, right) => {
+                let first = self.search(left, objects, ray);
+                let mut limited = ray;
+                if let Some(a) = first { limited.high = a.distance; }
+                let second = self.search(right, objects, limited);
+                match (first, second) {
+                    (Some(a), Some(b)) => {
+                        if a.distance == b.distance && a.id < b.id { Some(a) } else { Some(b) }
+                    }
+                    (Some(a), None) => Some(a),
+                    (_, b) => b,
+                }
+            }
+        }
+    }
+
+    pub fn closest(&self, objects: &[Object], ray: Ray) -> Option<Hit> {
+        if self.nodes.is_empty() { return None; }
+        self.search(self.nodes.len() - 1, objects, ray)
+    }
+}

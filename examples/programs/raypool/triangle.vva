@@ -30,10 +30,10 @@ impl Surface for Triangle {
         if determinant.abs() < 0.000000000001 { return None; }
         let s = ray.origin - self.a;
         let u = s.dot(p) / determinant;
-        if u < 0.0 || u > 1.0 { return None; }
+        if u < -0.000000000001 || u > 1.000000000001 { return None; }
         let q = s.cross(self.ab);
         let v = ray.dir.dot(q) / determinant;
-        if v < 0.0 || u + v > 1.0 { return None; }
+        if v < -0.000000000001 || u + v > 1.000000000001 { return None; }
         let t = self.ac.dot(q) / determinant;
         if t < ray.low || t > ray.high { return None; }
         Some((t, self.normal))

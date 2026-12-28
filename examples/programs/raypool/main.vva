@@ -1,3 +1,6 @@
+mod bounds;
+mod tree;
+mod scan;
 mod vector;
 mod algebra;
 use crate::vector::{v, V};
@@ -52,6 +55,12 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
                 Some(h) => out.write(format!("hit {} {}\n", h.id, h.distance).as_bytes()),
                 None => out.write(b"miss\n"),
             };
+        }
+        "scan" => {
+            let count = f.index(4096)?;
+            let seed = f.index(2147483646)?;
+            f.end()?;
+            scan::survey(world, count, seed, out);
         }
         _ => return Err(Report::from(Fault::Command)),
     }

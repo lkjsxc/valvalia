@@ -56,7 +56,7 @@ impl World {
                     let t=dot(sub(a,r.o),n)/denom;
                     if t<r.lo || t>r.hi {continue}
                     let p=add(r.o,mul(r.d,t));
-                    if [(a,b),(b,c),(c,a)].iter().any(|&(u,v)|dot(n,cross(sub(v,u),sub(p,u)))<0.){continue}
+                    if [(a,b),(b,c),(c,a)].iter().any(|&(u,v)|dot(n,cross(sub(v,u),sub(p,u))) < -1e-12 * dot(n,n)){continue}
                     (t,unit(n))
                 }
                 Shape::Ball(c,radius)=>{
@@ -109,6 +109,22 @@ fn main(){
                 Some(h)=>println!("hit {} {}",h.id,h.t),
                 None=>println!("miss"),
             },
+            "scan"=>{
+                let count=a.id();
+                let mut seed=a.id();
+                let mut draw=|radius:usize|{
+                    seed=seed*48271%2147483647;
+                    (seed%(2*radius+1)) as f64-radius as f64
+                };
+                for i in 0..count {
+                    let o=[draw(6),draw(5),0.];
+                    let d=unit([if i%3==0{0.}else{draw(4)},if i%5==0{0.}else{draw(4)},9.]);
+                    match world.hit(Ray{o,d,lo:0.,hi:50.}){
+                        Some(h)=>println!("beam {} {}",h.id,h.t*1e9),
+                        None=>println!("miss")
+                    }
+                }
+            }
             _=>error("command")
         }
     }
