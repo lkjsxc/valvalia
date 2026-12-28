@@ -301,7 +301,14 @@ aliasing. The concrete vector type has the checked `Vec { inner }` IR kind.
 An owned text is a non-Copy struct whose one field has the kind `text`, as the
 library's String is. Neither its name nor its field's name counts, and a bare
 `text` has no owned length. Both IR checker and raw interpreter validate that
-descriptor independently.
+descriptor independently. Reading this length observes field zero. If the
+wrapper is sealed, only a [declared member](../tests/conformance/owned_text/sealed_length_member.vvair)
+may use the owned-length term, including through a
+[parameter loan](../tests/conformance/owned_text/sealed_length_loan.vvair).
+This applies to entry counts in both clause kinds and to result counts in
+postconditions. A [forwarder](../tests/fixtures/sealed-units/text_relay.vvair)
+can still have clauses that do not observe the wrapper.
+
 This bound is an IR representation contract, not a call to a potentially
 user-defined `len` method. Counts are vector element counts (including ZST) or
 String byte counts; no element bytes are inspected.

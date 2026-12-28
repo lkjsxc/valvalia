@@ -3877,6 +3877,28 @@ fn seal_problem(f: &Function, mut problem: Diagnostic) -> Diagnostic {
 // store may hold, the borrow check proves it against this body, and a body without
 // access can meet it only through members. Every row that opens a value is checked.
 fn check_sealed_function(program: &Program, f: &Function, denied: &[bool]) -> Result<(), Diagnostic> {
+    // An owned text length reads field zero of its wrapper. The definition
+    // making that observation needs the same access as a field read.
+    for clause in f.requires.iter().chain(f.ensures.iter()) {
+        for node in &clause.nodes {
+            let owner = match node {
+                SpecOp::ParamOwnedLen(index) => {
+                    let ty = local_type(f, *index, clause.line)?;
+                    match program.types[ty].kind {
+                        TypeKind::Ref { inner, .. } => inner,
+                        _ => ty,
+                    }
+                }
+                SpecOp::ResultOwnedLen => f.result,
+                _ => continue,
+            };
+            if let Err(mut problem) = require_seal_access(&program.types, denied, owner, clause.line) {
+                problem.file = clause.file;
+                problem.column = clause.column;
+                return Err(seal_problem(f, problem));
+            }
+        }
+    }
     for inst in &f.body {
         if let Err(mut problem) = seal_instruction(program, f, denied, inst) {
             problem.file = inst.file.unwrap_or(f.file);
