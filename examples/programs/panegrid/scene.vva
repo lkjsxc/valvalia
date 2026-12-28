@@ -25,24 +25,24 @@ pub fn replay(log: &[Vec<usize>], out: &mut String) {
                 dirty::mark(&mut damage, clip);
             }
             24 => {
-                frame::compose(&mut grid, &panes, clip);
+                frame::redraw(&mut grid, &panes, clip, &damage);
                 crate::transaction::attempt(&mut damage, &grid, &mut old, a[1], a[2], out);
             }
             23 => {
-                frame::compose(&mut grid, &panes, clip);
+                frame::redraw(&mut grid, &panes, clip, &damage);
                 let it = crate::runs::scan(&damage, &grid, &old);
                 let mut packet = crate::transport::packet(a[1], a[2]);
                 let result = crate::transport::transfer(it, &mut packet);
                 crate::transport::report(&packet, result, out);
             }
             22 => {
-                frame::compose(&mut grid, &panes, clip);
+                frame::redraw(&mut grid, &panes, clip, &damage);
                 let it = crate::runs::scan(&damage, &grid, &old);
                 crate::trace::dispatch(it, a[1] != 0, &mut old, out);
                 dirty::clear(&mut damage);
             }
             21 => {
-                frame::compose(&mut grid, &panes, clip);
+                frame::redraw(&mut grid, &panes, clip, &damage);
                 dirty::trace(&damage, &grid, &mut old, out);
                 dirty::clear(&mut damage);
             }

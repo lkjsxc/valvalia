@@ -7,8 +7,9 @@ pub struct Text {
 
 pub fn encode(run: &Run<u64>, data: &mut String) {
     data.push_str(&format!("R {} {} {}", run.y, run.x, run.x + run.cells.len()));
+    let mut cache = crate::decimal::fresh();
     for &cell in run.cells {
-        data.push_str(&format!(" {}", cell));
+        crate::decimal::append(&mut cache, cell, data);
     }
     data.push('\n');
 }

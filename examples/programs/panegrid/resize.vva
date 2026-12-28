@@ -9,6 +9,7 @@ pub fn truncate<const N: usize>(line: &mut Row<N>, width: usize, old: usize) {
     if width >= old {
         return;
     }
+    line.used = line.used.min(width);
     if glyph::wide(line.cells[width - 1]) {
         line.cells[width - 1] = 0;
     }

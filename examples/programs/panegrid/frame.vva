@@ -42,8 +42,42 @@ pub fn compose(f: &mut Frame, panes: &[Pane], clip: Rect) {
 
 pub fn dump(f: &Frame, out: &mut String) {
     out.push_str("G");
+    let mut cache = crate::decimal::fresh();
     for cell in &f.cells {
-        out.push_str(&format!(" {}", *cell));
+        crate::decimal::append(&mut cache, *cell, out);
     }
     out.push('\n');
+}
+// The current frame survives across presents. Rebuild each candidate
+// interval bottom to top and leave the other intervals undisturbed.
+pub fn redraw(f: &mut Frame, panes: &[Pane], clip: Rect, damage: &crate::dirty::Damage) {
+    for y in 0..f.height {
+        let band = damage.rows[y];
+        if band.start >= band.end {
+            continue;
+        }
+        let offset = y * f.width;
+        let x0 = band.start + 80;
+        let x1 = band.end + 80;
+        let row = &mut f.cells[offset..offset + f.width];
+        row[band.start..band.end].fill(0);
+        if y + 24 < clip.y || y + 24 >= clip.end_y {
+            continue;
+        }
+        for p in panes {
+            if !p.visible || y + 24 < p.top || y + 24 >= p.top + p.screen.rows.len() {
+                continue;
+            }
+            let left = x0.max(clip.x).max(p.left);
+            let right = x1.min(clip.end_x).min(p.left + p.screen.width);
+            if right <= left {
+                continue;
+            }
+            let owner = (p.id as u64) << 56;
+            let src = &p.screen.rows[y + 24 - p.top].cells;
+            for x in left..right {
+                row[x - 80] = owner | src[x - p.left];
+            }
+        }
+    }
 }

@@ -4,12 +4,13 @@ import os
 from pathlib import Path
 import subprocess
 from replay import verify
+from speed import suite
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parents[2] / "target" / "panegrid"
 
-def run(args, data=b""):
-    p = subprocess.run(args, input=data, stdout=subprocess.PIPE, timeout=45)
+def run(args, data=b"", timeout=45):
+    p = subprocess.run(args, input=data, stdout=subprocess.PIPE, timeout=timeout)
     if p.returncode:
         raise SystemExit(p.returncode)
     return p.stdout
@@ -55,11 +56,26 @@ def check(engine, stage):
             if a != b:
                 raise SystemExit(f"line {i} got {a[:160]!r} expected {b[:160]!r}")
         raise SystemExit(f"length {len(actual)} expected {len(expected)}")
+    if stage >= 11:
+        benchmark(engine, cmd, 120)
     print(engine, "complete", stage, "of", stage, len(expected.splitlines()), "records")
+
+def benchmark(engine, cmd, n):
+    import time
+    log = suite(n)
+    start = time.monotonic()
+    expected = run([WORK/"reference"], log)
+    rust = time.monotonic()-start
+    result = run(cmd + ["--entry", "timed", "--grant", "clock"], log, timeout=480)
+    elapsed = [int(row[2:]) for row in result.splitlines() if row.startswith(b"T ")]
+    actual = b"".join(row for row in result.splitlines(True) if not row.startswith(b"T "))
+    assert len(elapsed) == 3 and expected == actual
+    verify(log, actual)
+    print(engine, "frames/path", n, "sparse/scroll/move ns", *elapsed, "Rust process s", round(rust, 4))
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     check(args.engine, args.through)

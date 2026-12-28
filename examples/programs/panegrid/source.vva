@@ -1,0 +1,93 @@
+// Bound the log at the input boundary. No pane mutates until every
+// record has passed both syntax and state-dependent validation.
+use crate::protocol;
+
+const MAX_BYTES: usize = 1048576;
+const MAX_COMMANDS: usize = 8192;
+const MAX_FIELDS: usize = 4099;
+
+pub struct Problem {
+    pub line: usize,
+    pub field: usize,
+    pub reason: &'static str,
+}
+
+pub fn describe(problem: &Problem) -> String {
+    format!("ERROR {} {} {}\n", problem.line, problem.field, problem.reason)
+}
+
+fn fault(line: usize, field: usize, reason: &'static str) -> Problem {
+    Problem { line, field, reason }
+}
+
+fn collect(input: &mut Stdin) -> Result<Vec<u8>, Problem> {
+    let mut chunk = [0u8; 4096];
+    let mut bytes = Vec::new();
+    loop {
+        match input.read(&mut chunk) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) => {
+                if bytes.len() + n > MAX_BYTES {
+                    return Err(fault(0, 0, "log too large"));
+                }
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            Err(_) => return Err(fault(0, 0, "read failed")),
+        }
+    }
+}
+
+fn number(word: &str, line: usize, field: usize) -> Result<usize, Problem> {
+    let mut n = 0usize;
+    for &b in word.as_bytes() {
+        if b < 48 || b > 57 {
+            return Err(fault(line, field, "expected decimal"));
+        }
+        n = n * 10 + (b - 48) as usize;
+        if n > 1000000000 {
+            return Err(fault(line, field, "number too large"));
+        }
+    }
+    Ok(n)
+}
+
+fn record(text: &str, line: usize) -> Result<Vec<usize>, Problem> {
+    let mut words = Vec::new();
+    for token in text.split_whitespace() {
+        let field = words.len() + 1;
+        if field > MAX_FIELDS {
+            return Err(fault(line, field, "record too long"));
+        }
+        words.push(number(token, line, field)?);
+    }
+    Ok(words)
+}
+
+pub fn parse(text: &str) -> Result<Vec<Vec<usize>>, Problem> {
+    let mut state = protocol::start();
+    let mut log = Vec::new();
+    let mut line = 0usize;
+    for raw in text.lines() {
+        line += 1;
+        let words = record(raw, line)?;
+        if words.is_empty() {
+            continue;
+        }
+        if log.len() >= MAX_COMMANDS {
+            return Err(fault(line, 0, "too many commands"));
+        }
+        match protocol::check(&mut state, &words) {
+            Ok(()) => log.push(words),
+            Err(e) => return Err(fault(line, e.index + 1, e.reason)),
+        }
+    }
+    Ok(log)
+}
+
+pub fn read(input: &mut Stdin) -> Result<Vec<Vec<usize>>, Problem> {
+    let bytes = collect(input)?;
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => parse(text),
+        Err(_) => Err(fault(0, 0, "log is not UTF-8")),
+    }
+}

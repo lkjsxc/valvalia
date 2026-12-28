@@ -60,7 +60,15 @@ pub fn before(d: &mut Damage, p: &Pane, a: &[usize]) {
                 mark(d, frame::bounds(p));
             }
         }
-        14 => mark(d, geometry::rect(p.left, p.top + a[2], s.width, a[3] - a[2])),
+        14 => {
+            // Scrolling preserves ownership. No cell beyond the union
+            // of the displaced contents can change.
+            let mut used = 0usize;
+            for y in a[2]..a[3] {
+                used = used.max(s.rows[y].used);
+            }
+            mark(d, geometry::rect(p.left, p.top + a[2], used, a[3] - a[2]));
+        }
         16 | 17 | 20 => mark(d, frame::bounds(p)),
         25 => {
             let x = (p.left + s.x).saturating_sub(1);

@@ -3,10 +3,12 @@ use crate::glyph;
 #[derive(Clone, Copy)]
 pub struct Row<const N: usize> {
     pub cells: [u64; N],
+    // Exclusive upper bound on nonblank cells. Erase may leave it loose.
+    pub used: usize,
 }
 
 pub fn empty<const N: usize>() -> Row<N> {
-    Row { cells: [0u64; N] }
+    Row { cells: [0u64; N], used: 0 }
 }
 
 pub struct Screen<const N: usize> {
@@ -48,6 +50,8 @@ pub fn put<const N: usize>(s: &mut Screen<N>, scalar: usize, style: usize, width
         return;
     }
     glyph::replace(&mut s.rows[s.y].cells, s.x, scalar, style, width);
+    let line = &mut s.rows[s.y];
+    line.used = line.used.max(s.x + width);
     s.after_edge = s.x + width == s.width;
     s.x = (s.x + width).min(s.width - 1);
 }
