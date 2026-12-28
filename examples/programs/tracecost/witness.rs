@@ -155,6 +155,7 @@ fn symbol(table: &Symbols, pc: u32) -> String {
 
 fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
     let mut out = String::new();
+    let mut paths = std::collections::BTreeMap::<String, u64>::new();
     let mut table = Symbols::new();
     let mut version = 0;
     for event in events {
@@ -175,6 +176,10 @@ fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
             Event::Hit(seq, id, weight, stack) => {
                 if mode != "maps" {
                     let names: Vec<_> = stack.iter().map(|&pc| symbol(&table, pc)).collect();
+                    if mode == "folded" {
+                        *paths.entry(names.join(";")).or_default() += u64::from(weight);
+                        continue;
+                    }
                     writeln!(out, "frame {seq} {version} {id} {weight} {}", names.join(" ")).unwrap();
                     continue;
                 }
@@ -182,5 +187,6 @@ fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
             }
         }
     }
+    for (name, n) in paths { writeln!(out, "{name} {n}").unwrap(); }
     Ok(out)
 }

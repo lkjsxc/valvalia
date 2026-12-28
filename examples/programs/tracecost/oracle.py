@@ -68,3 +68,15 @@ def immediate(body):
 def frames(records):
     return "".join(f"frame {i} {v} {t} {w} {' '.join(names)}\n"
                    for i, v, t, w, names in records)
+
+
+def weights(records):
+    result = {}
+    for _, _, _, weight, names in records:
+        path = ";".join(names)
+        result[path] = result.get(path, 0) + weight
+    return result
+
+
+def folded(records):
+    return "".join(f"{path} {n}\n" for path, n in sorted(weights(records).items()))

@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 3
-python3 -B "$T/check.py" native --through 3
+python3 -B "$T/check.py" interpreter --through 4
+python3 -B "$T/check.py" native --through 4
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -44,3 +44,7 @@ An unknown address prints as `@` followed by its decimal value.
 `frames` emits `frame SEQ VERSION THREAD WEIGHT NAME...`. It resolves samples
 in event order with the version stamped at the sample. Unlike `maps`, analysis
 reports stop at a rejected publication.
+
+`folded` sums the weights of identical paths. It emits `root;caller;leaf WEIGHT`
+in byte order of the whole path. Repeated frames stay in place. Neither `;`
+nor `@` can appear in a declared name, so splitting and unknowns are unambiguous.
