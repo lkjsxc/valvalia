@@ -2764,6 +2764,8 @@ fn access(
             if !state.live.at(*index) {
                 return Err(error(line, "E_MOVE", "index is uninitialized or moved"));
             }
+            // Even a write through the place only reads its index. The local has no projections.
+            access(state, types, function, &Place::local(*index), false, 0, line)?;
         }
         if let Projection::VariantField(variant, _) = projection {
             if tag_at(state, &origin(state, &prefix).0, &prefix) != Some(*variant) {

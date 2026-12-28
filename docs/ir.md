@@ -491,7 +491,7 @@ A place is `LOCAL` followed by zero or more projections:
 | `deref` | Referent of a reference or owned box, the payload of an rc block, or the payload of the refcell a guard holds. |
 | `field INDEX` | Struct field or statically bounded fixed-array slot. |
 | `variant TAG FIELD` | Enum payload field, requiring a checked active-tag fact. |
-| `index LOCAL` | Sequence element at the initialized index local. |
+| `index LOCAL` | Sequence element selected by a shared read of the initialized index local, even when writing the element. |
 
 Projection types, mutability and index types are checked. A fixed-array
 `field K` requires K < the declared length and selects the element type.
