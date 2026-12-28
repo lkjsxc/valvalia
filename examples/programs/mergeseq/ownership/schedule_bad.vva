@@ -1,0 +1,8 @@
+fn main() {
+    let deliver = {
+        let log = vec![3usize];
+        let source = &log;
+        move || source[0]
+    };
+    assert!(deliver() == 3);
+}

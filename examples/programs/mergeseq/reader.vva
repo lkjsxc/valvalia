@@ -1,0 +1,115 @@
+// A page may lend elements to its caller. Only the last identity crosses
+// an edit. Reopening the cursor visits new elements beyond that identity,
+// even if the original anchor has been deleted and physically reclaimed.
+use crate::arena::{Arena, Cursor};
+use crate::edit::{Entry, EditError};
+use crate::identity::{Id, describe};
+
+#[derive(Clone)]
+pub struct Bookmark {
+    after: Option<Id>,
+}
+
+pub fn beginning() -> Bookmark {
+    Bookmark { after: None }
+}
+
+pub struct Page<'a> {
+    pub entries: Vec<&'a Entry>,
+    more: bool,
+}
+
+impl<'a> Page<'a> {
+    pub fn describe(&self) -> String {
+        let mut text = String::new();
+        for entry in &self.entries {
+            text.push(entry.value);
+        }
+        let state = if self.more { "more" } else { "end" };
+        format!("page [{}] {}\n", text, state)
+    }
+}
+
+pub struct Resume<'a> {
+    inner: Cursor<'a>,
+    after: Option<Id>,
+}
+
+impl<'a> Iterator for Resume<'a> {
+    type Item = &'a Entry;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(entry) = self.inner.next() {
+            if let Some(id) = &self.after {
+                if entry.key <= *id {
+                    continue;
+                }
+                self.after = None;
+            }
+            return Some(entry);
+        }
+        None
+    }
+}
+
+impl Bookmark {
+    pub fn follow(&mut self, entry: &Entry) {
+        self.after = Some(entry.key.clone());
+    }
+
+    pub fn resume<'a>(&self, arena: &'a Arena) -> Resume<'a> {
+        Resume { inner: arena.cursor(), after: self.after.clone() }
+    }
+
+    pub fn page<'a>(&mut self, arena: &'a Arena, count: usize) -> Page<'a> {
+        let mut cursor = self.resume(arena);
+        let mut entries = Vec::new();
+        while entries.len() < count {
+            let Some(entry) = cursor.next() else { break; };
+            entries.push(entry);
+        }
+        let more = cursor.next().is_some();
+        if let Some(last) = entries.last() {
+            self.follow(last);
+        }
+        Page { entries, more }
+    }
+
+    // Seek to a visible gap. Failure leaves the bookmark unchanged.
+    pub fn seek(&mut self, arena: &Arena, position: usize) -> Result<(), EditError> {
+        if position == 0 {
+            self.after = None;
+            return Ok(());
+        }
+        let mut cursor = arena.cursor();
+        let mut skipped = 0;
+        while let Some(entry) = cursor.next() {
+            skipped += 1;
+            if skipped == position {
+                self.follow(entry);
+                return Ok(());
+            }
+        }
+        Err(EditError::Position)
+    }
+
+    pub fn locate(&self, arena: &Arena) -> String {
+        let Some(id) = &self.after else {
+            return "gap 0 start\n".to_string();
+        };
+        let mut count = 0;
+        let mut found = false;
+        for entry in arena.cursor() {
+            if entry.key > *id {
+                break;
+            }
+            count += 1;
+            if entry.key == *id {
+                found = true;
+                break;
+            }
+        }
+        let state = if found { "live" } else { "deleted" };
+        format!("gap {} {} {}\n", count, state, describe(id))
+    }
+}

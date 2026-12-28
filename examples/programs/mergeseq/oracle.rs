@@ -44,6 +44,7 @@ struct Op {
 }
 #[derive(Default,Clone)]
 struct Doc {
+    marker:Key,
     ignored: usize,
     pending: Vec<usize>,
     released: Vec<usize>,
@@ -194,7 +195,7 @@ fn main() {
                 let d=&saved[k].2;
                 if w[0]=="join" && (docs[i].clock!=[0;8] || !docs[i].pending.is_empty()) {println!("error occupied")}
                 else if docs[i].clock[i]!=d.clock[i] {println!("error reuse")}
-                else {docs[i]=d.clone();println!("loaded {i} {k}")}
+                else {docs[i]=d.clone(); docs[i].marker.clear();println!("loaded {i} {k}")}
             }
             "delta" | "pull" => {
                 let i:usize=w[1].parse().unwrap();
@@ -305,6 +306,29 @@ fn main() {
                 println!("agree {} {}",d.render(),d.render());
             }
             "all" => for (i,d) in docs.iter().enumerate(){println!("{i} {}",d.render());},
+            "seek" | "read" | "locate" => {
+                let d=&mut docs[w[1].parse::<usize>().unwrap()];
+                let mut view=d.rows.iter().filter(|(_,v)|v.1.is_none());
+                let n=w.get(2).map(|v|v.parse::<usize>().unwrap()).unwrap_or(0);
+                if w[0]=="seek" {
+                    if n==0 {d.marker.clear()}
+                    else if let Some((k,_))=view.nth(n-1){d.marker=k.clone()}
+                    else {println!("error position")}
+                } else if w[0]=="read" {
+                    let mut iter=view.filter(|(k,_)|**k>d.marker);
+                    let mut text=String::new();
+                    let mut last=None;
+                    for (k,v) in iter.by_ref().take(n) {text.push(v.0);last=Some(k.clone());}
+                    println!("page [{text}] {}",if iter.next().is_some() {"more"}else{"end"});
+                    if let Some(k)=last {d.marker=k}
+                } else if d.marker.is_empty(){println!("gap 0 start")}
+                else{
+                    let pos=view.take_while(|(k,_)|**k<=d.marker).count();
+                    let state=if d.rows.get(&d.marker).is_some_and(|v|v.1.is_none()){"live"}else{"deleted"};
+                    let key=d.marker.iter().map(usize::to_string).collect::<Vec<_>>().join(".");
+                    println!("gap {pos} {state} {key}");
+                }
+            }
             "audit" => {
                 let i:usize=w[1].parse().unwrap();
                 println!("audit {i} ok {}",docs[i].journal_text().chars().count());

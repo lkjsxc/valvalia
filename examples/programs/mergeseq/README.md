@@ -50,6 +50,9 @@ messages that can be delivered are operations it has already issued.
 | `why S N` | Report seen, ready or missing writer ticks. A star means the dependency is waiting in S's queue. |
 | `delta S T` | List missing operations T can supply to S. Count those already buffered or in transit separately. |
 | `pull S T` | Print and execute that plan over the link from T to S. |
+| `seek S P` | Set S's reader after the first P visible scalars. Zero rewinds. |
+| `read S N` | Read at most N scalars after the bookmark and report whether more remain. |
+| `locate S` | Print the current gap and the last identity, including whether that element was deleted. |
 | `show S`, `all` | Print one or every replica with its checksum. |
 | `both S` | Compare identities, values and clocks in the two implementations and print both texts. |
 | `audit S` | Check the links, ordering, clock, queue, tombstones and visible inserts against the journal. |
@@ -134,10 +137,20 @@ in seconds, default 1800.
 ```sh
 d=examples/programs/mergeseq
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$d/check.py" "$engine" --through 11
+    nice -n 19 ionice -c 3 python3 -B "$d/check.py" "$engine" --through 12
     nice -n 19 ionice -c 3 python3 -B "$d/mutation.py" "$engine"
 done
 ```
+
+Stage 12 compiles the five [ownership pairs](ownership/) as Rust and
+valvalia, checks the specific refusal on each side and runs the good cases.
+The [arena probe](cursor_probe.vva) delivers an operation that releases a
+second, buffered insert. Keeping the old cursor live across this call
+conflicts with its shared borrow. A reader instead copies the last identity
+and opens a fresh cursor at the first greater identity. Earlier insertions
+are skipped, and even compacting the anchor leaves its position well defined.
+Loading a snapshot rewinds the reader. It is local to the reader, outside
+the replicated state.
 
 Through 10 skips the large timing run. The mutation script changes only
 the arena's ordering of equal first digits in a temporary copy. The

@@ -29,6 +29,7 @@ pub struct Replay {
     docs: Vec<Rc<State>>,
     journal: crate::delta::Journal,
     saved: Catalog,
+    readers: Vec<crate::reader::Bookmark>,
     link: crate::network::Link,
     delayed: Vec<(usize, usize)>,
 }
@@ -42,6 +43,7 @@ pub fn start() -> Replay {
         docs,
         journal: crate::delta::new(),
         saved: catalog(),
+        readers: vec![crate::reader::beginning(); WIDTH],
         link: crate::network::open(),
         delayed: Vec::new(),
     }
@@ -131,6 +133,19 @@ impl Replay {
         if site >= WIDTH {
             return Err(Error::Syntax);
         }
+        if w[0] == "seek" && w.len() == 3 {
+            let position = number(w[2])?;
+            self.readers[site].seek(&self.docs[site].doc.linked, position)?;
+            return Ok(String::new());
+        }
+        if w[0] == "read" && w.len() == 3 {
+            let length = number(w[2])?;
+            let page = self.readers[site].page(&self.docs[site].doc.linked, length);
+            return Ok(page.describe());
+        }
+        if w[0] == "locate" && w.len() == 2 {
+            return Ok(self.readers[site].locate(&self.docs[site].doc.linked));
+        }
         if w[0] == "audit" && w.len() == 2 {
             return Ok(crate::audit::report(site, &self.docs[site], &self.journal));
         }
@@ -164,6 +179,7 @@ impl Replay {
         if (w[0] == "load" || w[0] == "join") && w.len() == 3 {
             let slot = number(w[2])?;
             self.saved.load(slot, site, &mut self.docs[site], w[0] == "join")?;
+            self.readers[site] = crate::reader::beginning();
             return Ok(format!("loaded {} {}\n", site, slot));
         }
         if w[0] == "both" && w.len() == 2 {

@@ -40,7 +40,7 @@ def verify(name, expected, actual, timed):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['native', 'interpreter'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 12))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 13))
     args = parser.parse_args()
     log = expected = ''
     speed_log = speed_expected = ''
@@ -65,6 +65,9 @@ def main():
                '--engine', args.engine, '--grant', 'input', '--grant', 'out']
         start = time.monotonic()
         compare(args.engine, expected, run(cmd, log))
+        if args.through >= 12:
+            import ownership
+            ownership.check(cmd[0], args.engine, tmp)
         if speed_log:
             bench = cmd.copy()
             bench[2] = HERE / 'benchmark.vva'

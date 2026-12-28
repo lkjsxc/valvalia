@@ -16,6 +16,7 @@ def between(left, right, site, tick):
 
 class Doc:
     def __init__(self):
+        self.marker = ()
         self.ignored = 0
         self.pending, self.released = [], []
         self.rows = []
@@ -138,6 +139,7 @@ def predict(log):
                 yield 'error reuse'
             else:
                 docs[i] = deepcopy(image)
+                docs[i].marker = ()
                 yield f'loaded {i} {slot}'
         elif cmd in ('compact', 'size', 'sweep'):
             d = docs[int(args[0])]
@@ -243,6 +245,28 @@ def predict(log):
         elif cmd == 'all':
             for i, d in enumerate(docs):
                 yield f'{i} {d.render()}'
+        elif cmd in ('seek', 'read', 'locate'):
+            d = docs[int(args[0])]
+            view = d.visible()
+            prefix = [k for k, _ in view if k <= d.marker]
+            if cmd == 'seek':
+                at = int(args[1])
+                if at > len(view):
+                    yield 'error position'
+                else:
+                    d.marker = view[at - 1][0] if at else ()
+            elif cmd == 'read':
+                page = view[len(prefix):len(prefix) + int(args[1])]
+                if page:
+                    d.marker = page[-1][0]
+                text = ''.join(c for _, c in page)
+                state = 'more' if len(page) + len(prefix) < len(view) else 'end'
+                yield f'page [{text}] {state}'
+            elif d.marker:
+                state = 'live' if d.marker in prefix else 'deleted'
+                yield f'gap {len(prefix)} {state} ' + '.'.join(map(str, d.marker))
+            else:
+                yield 'gap 0 start'
         elif cmd == 'audit':
             d = docs[int(args[0])]
             yield f'audit {args[0]} ok {len(d.visible())}'

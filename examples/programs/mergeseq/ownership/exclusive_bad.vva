@@ -1,0 +1,7 @@
+fn main() {
+    let mut replica = vec!['a'];
+    let left = &mut replica;
+    let right = &mut replica;
+    left.push('b');
+    right.push('c');
+}

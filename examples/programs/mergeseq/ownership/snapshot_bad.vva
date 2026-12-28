@@ -1,0 +1,11 @@
+fn snapshot(replica: &[char]) -> &[char] {
+    replica
+}
+
+fn main() {
+    let view = {
+        let replica = vec!['a'];
+        snapshot(&replica)
+    };
+    assert!(view[0] == 'a');
+}

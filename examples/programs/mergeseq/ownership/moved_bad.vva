@@ -1,0 +1,8 @@
+struct Operation { path: Vec<usize> }
+
+fn main() {
+    let op = Operation { path: vec![1usize] };
+    let mut pending = Vec::new();
+    pending.push(op);
+    assert!(op.path[0] == 1);
+}
