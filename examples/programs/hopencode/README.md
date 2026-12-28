@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 10
-python3 -B examples/programs/hopencode/check.py native --through 10
+python3 -B examples/programs/hopencode/check.py interpreter --through 11
+python3 -B examples/programs/hopencode/check.py native --through 11
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -67,3 +67,12 @@ conditional jump followed by jmp LABEL. Use direct edges and position-independen
 bodies without calls, RIP references or embedded data. The command prints the
 order, bytes saved and taken transfers saved. Both layouts run on the emulator
 and must agree on registers and flags. Savings apply to that execution.
+
+Stage 11 times the whole CLI, including source compilation for valvalia and
+startup of a precompiled Rust witness. It uses 20,000 dense labels with
+identical ten-instruction bodies, and a countdown of 50 million logical steps.
+The streaming assembler copies a previous block only after exact source equality
+including the delimiter and proof that no operand requires relocation. A
+symbolic reference switches back to ordinary linking. These workloads measure
+block reuse and countdown acceleration. They do not measure arbitrary distinct
+instructions or 50 million decoder calls.

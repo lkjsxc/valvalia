@@ -157,7 +157,7 @@ fn main() {
 }
 """)
     exe = tmp / "model"
-    subprocess.run(["rustc", "--edition=2021", "-Adead_code", tmp / "main.rs",
+    subprocess.run(["rustc", "--edition=2021", "-Adead_code", "-O", tmp / "main.rs",
                     "-o", exe], check=True, timeout=40)
     return [exe]
 
@@ -179,7 +179,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), default=10)
+    parser.add_argument("--through", type=int, choices=range(1, 12), default=11)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -202,12 +202,21 @@ def main():
         sample = [corpus[(i * 113 + 37) % len(corpus)] for i in range(5000)]
         case("roundtrip " + "|".join(x for x, _ in sample), "".join(y for _, y in sample))
     if args.through >= 10: layout()
+    if args.through >= 11:
+        case("asm L0:|ret|L1:|ret|L2:|push rax|ret", "1 c3c350c3")
+        case("asm L0:|ret|L1:|ret|L0:|ret", "error 5:1 duplicate | L0:")
+        case("asm L0:|push 1|L1:|push 11|L2:|push 111", "1 6a016a0b6a6f")
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:
-        compare(rust_model(Path(directory)), "rust")
-        compare([os.environ["VALVALIA_COMPILER"], "run", HERE / "main.vva", "--no-store",
-                 "--engine", args.engine, "--grant", "input", "--grant", "out"], args.engine)
+        model = rust_model(Path(directory))
+        engine = [os.environ["VALVALIA_COMPILER"], "run", HERE / "main.vva", "--no-store",
+                  "--engine", args.engine, "--grant", "input", "--grant", "out"]
+        if args.through >= 11:
+            import benchmark
+            benchmark.speed(model, engine, args.engine, ROOT)
+        compare(model, "rust")
+        compare(engine, args.engine)
     print(f"complete through {args.through}, {len(CASES)}/{len(CASES)} cases")
 
 

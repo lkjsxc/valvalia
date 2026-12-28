@@ -26,15 +26,97 @@ impl<'a> Iterator for Statements<'a> {
     }
 }
 
+// Dense local labels L0, L1, ... need no tree of names. We still reject
+// collisions with the sparse set. Actual relocations use the full linker.
+struct Names<'a> {
+    dense: usize,
+    others: HashMap<&'a str, usize>,
+}
+
+fn local(name: &str) -> Option<usize> {
+    let raw = name.as_bytes();
+    if raw.len() < 2 || raw.len() > 10 || raw[0] != b'L' { return None; }
+    if raw.len() > 2 && raw[1] == b'0' { return None; }
+    let mut n = 0;
+    for i in 1..raw.len() {
+        if raw[i] < b'0' || raw[i] > b'9' { return None; }
+        n = n * 10 + (raw[i] - b'0') as usize;
+    }
+    Some(n)
+}
+
+impl<'a> Names<'a> {
+    fn add(&mut self, name: &'a str, number: usize) -> Result<(), Problem> {
+        if let Some(i) = local(name) {
+            if i < self.dense {
+                return Err(issue(number, crate::types::fault(1, "duplicate")));
+            }
+            if i == self.dense && self.others.is_empty() {
+                self.dense += 1;
+                return Ok(());
+            }
+        }
+        if !crate::operand::ident(name) || crate::operand::register(name).is_some() {
+            return Err(issue(number, crate::types::fault(1, "label")));
+        }
+        if self.others.insert(name, number).is_some() {
+            return Err(issue(number, crate::types::fault(1, "duplicate")));
+        }
+        Ok(())
+    }
+}
+
+// A block can be copied only after every statement was emitted without
+// relocation. Include its delimiter in the comparison so a trailing digit
+// cannot change a literal without invalidating the match.
+struct Template<'a> {
+    body: &'a [u8],
+    code: Vec<u8>,
+    statements: usize,
+}
+
+impl<'a> Template<'a> {
+    fn skip(&self, input: &mut Statements<'_>, output: &mut Vec<u8>) -> bool {
+        if self.body.is_empty() { return false; }
+        let src = input.source.as_bytes();
+        let end = input.start + self.body.len();
+        if end > src.len() || &src[input.start..end] != self.body { return false; }
+        input.start = end;
+        output.extend_from_slice(&self.code);
+        true
+    }
+}
+
 pub fn stream(rows: &[Row], source: &str) -> Result<Option<Image>, Problem> {
     let mut bytes = Vec::new();
     let mut seen: HashMap<&str, (usize, usize)> = HashMap::new();
+    let mut names = Names { dense: 0, others: HashMap::new() };
+    let mut template = Template { body: &[], code: Vec::new(), statements: 0 };
+    let mut input = statements(source);
     let mut number = 0;
-    for text in statements(source) {
+    let mut body_at = 0;
+    let mut byte_at = 0;
+    let mut line_at = 0;
+    loop {
+        let start = input.start;
+        let text = match input.next() { Some(s) => s, None => break };
         number += 1;
         if text.is_empty() { continue; }
-        if text.ends_with(':') { return Ok(None); }
-        if let Some(&(begin, end)) = seen.get(text) {
+        if text.ends_with(':') {
+            names.add(&text[..text.len()-1], number)?;
+            if start > body_at {
+                template.body = &source.as_bytes()[body_at..start];
+                template.code.clear();
+                template.code.extend_from_slice(&bytes[byte_at..]);
+                template.statements = number - line_at - 1;
+            }
+            if template.skip(&mut input, &mut bytes) {
+                number += template.statements;
+            }
+            body_at = input.start;
+            byte_at = bytes.len();
+            line_at = number;
+        } else if let Some(&(begin, end)) = seen.get(text) {
             for pos in begin..end {
                 let b = bytes[pos];
                 bytes.push(b);
