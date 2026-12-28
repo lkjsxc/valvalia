@@ -1,0 +1,71 @@
+//! Numeric names index independent block and value arenas.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BlockId(pub usize);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Value(pub usize);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Input,
+    Literal,
+    Copy,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Less,
+    Equal,
+}
+
+#[derive(Clone, Copy)]
+pub struct Inst {
+    pub op: Op,
+    pub dst: Value,
+    pub x: Value,
+    pub y: Value,
+    pub imm: i32,
+}
+
+#[derive(Clone, Copy)]
+pub enum Exit {
+    Go(BlockId),
+    Branch(Value, BlockId, BlockId),
+    Return(Value, Value),
+}
+
+pub struct Block {
+    pub code: Vec<Inst>,
+    pub exit: Exit,
+}
+
+pub struct Function {
+    pub first: i32,
+    pub second: i32,
+    pub blocks: Vec<Block>,
+    pub size: usize,
+}
+
+impl Op {
+    pub fn name(self) -> &'static str {
+        match self {
+            Op::Input => "in",
+            Op::Literal => "lit",
+            Op::Copy => "mov",
+            Op::Add => "add",
+            Op::Sub => "sub",
+            Op::Mul => "mul",
+            Op::Div => "div",
+            Op::Less => "lt",
+            Op::Equal => "eq",
+        }
+    }
+
+    pub fn arity(self) -> usize {
+        match self {
+            Op::Input | Op::Literal => 0,
+            Op::Copy => 1,
+            _ => 2,
+        }
+    }
+}

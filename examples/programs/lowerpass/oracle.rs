@@ -1,0 +1,142 @@
+// Independent source model. Keep instructions as token strings.
+use std::fmt::Write;
+use std::io::{self, Read};
+
+type Line = Vec<String>;
+type Block = Vec<Line>;
+
+struct Program {
+    args: [i32; 2],
+    blocks: Vec<Block>,
+}
+
+fn fail(line: usize, col: usize, what: &str) -> String {
+    format!("error {line} {col} {what}\n")
+}
+
+fn parse(s: &str) -> Result<Vec<Program>, String> {
+    let mut functions = vec![];
+    let mut current: Option<Program> = None;
+    let mut code: Option<Block> = None;
+    let mut edges = vec![];
+    let (mut start, mut label) = (0, 0);
+    for (i, line) in s.lines().enumerate() {
+        let n = i + 1;
+        let mut tokens = line.split_ascii_whitespace();
+        let Some(op) = tokens.next() else { continue };
+        let args: Vec<_> = tokens.collect();
+        let shape = match (&current, &code, op) {
+            (None, _, "fn") => "ii",
+            (None, _, _) => return Err(fail(n, 1, "fn")),
+            (_, None, "block") => "l",
+            (_, None, "end") => "",
+            (_, None, _) => return Err(fail(n, 1, "block")),
+            (_, _, "block" | "end") => return Err(fail(n, 1, "exit")),
+            (_, _, "in") => "va",
+            (_, _, "lit") => "vi",
+            (_, _, "mov" | "ret") => "vv",
+            (_, _, "go") => "b",
+            (_, _, "br") => "vbb",
+            (_, _, "add" | "sub" | "mul" | "lt" | "eq" | "div") => "vvv",
+            _ => return Err(fail(n, 1, "opcode")),
+        };
+        if shape.len() != args.len() {
+            return Err(fail(n, 1, "arity"));
+        }
+        let mut words = vec![op.to_owned()];
+        for (k, kind) in shape.chars().enumerate() {
+            let x = args[k]
+                .parse::<i32>()
+                .map_err(|_| fail(n, k + 2, "integer"))?;
+            match kind {
+                'v' if !(0..32).contains(&x) => return Err(fail(n, k + 2, "value")),
+                'a' if !(0..2).contains(&x) => return Err(fail(n, k + 2, "input")),
+                'b' if !(1..512).contains(&x) => return Err(fail(n, k + 2, "target")),
+                'b' => edges.push((n, k + 2, x as usize)),
+                'l' if x >= 512 || x as usize != current.as_ref().unwrap().blocks.len() => {
+                    return Err(fail(n, k + 2, "label"))
+                }
+                _ => {}
+            }
+            words.push(x.to_string());
+        }
+        match op {
+            "fn" => {
+                start = n;
+                current = Some(Program {
+                    args: [args[0].parse().unwrap(), args[1].parse().unwrap()],
+                    blocks: vec![],
+                });
+            }
+            "block" => {
+                label = n;
+                code = Some(vec![]);
+            }
+            "end" => {
+                let f = current.take().unwrap();
+                if f.blocks.is_empty() {
+                    return Err(fail(start, 1, "empty"));
+                }
+                for (row, col, dst) in edges.drain(..) {
+                    if dst >= f.blocks.len() {
+                        return Err(fail(row, col, "target"));
+                    }
+                }
+                functions.push(f);
+            }
+            _ => {
+                code.as_mut().unwrap().push(words);
+                if matches!(op, "br" | "go" | "ret") {
+                    current.as_mut().unwrap().blocks.push(code.take().unwrap());
+                }
+            }
+        }
+    }
+    if code.is_some() {
+        return Err(fail(label, 1, "exit"));
+    }
+    if let Some(f) = current {
+        return Err(fail(
+            start,
+            1,
+            if f.blocks.is_empty() { "empty" } else { "end" },
+        ));
+    }
+    if functions.is_empty() {
+        return Err(fail(1, 1, "fn"));
+    }
+    Ok(functions)
+}
+
+fn print_source(f: &Program, out: &mut String) {
+    writeln!(out, "fn {} {}", f.args[0], f.args[1]).unwrap();
+    for (i, block) in f.blocks.iter().enumerate() {
+        writeln!(out, "block {i}").unwrap();
+        for words in block {
+            writeln!(out, "{}", words.join(" ")).unwrap();
+        }
+    }
+    out.push_str("end\n");
+}
+
+fn reference(s: &str, stage: usize) -> String {
+    let mut out = String::new();
+    match parse(s) {
+        Ok(fs) => {
+            for f in fs {
+                print_source(&f, &mut out);
+            }
+        }
+        Err(e) => out.push_str(&e),
+    }
+    out
+}
+
+fn main() {
+    let mut source = String::new();
+    io::stdin().read_to_string(&mut source).unwrap();
+    let (n, s) = source.split_once('\n').unwrap();
+    for p in s.split('%') {
+        print!("{}%\n", reference(p, n.parse().unwrap()));
+    }
+}

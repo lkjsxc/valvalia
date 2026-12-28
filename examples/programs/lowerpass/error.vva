@@ -1,0 +1,20 @@
+pub struct Error {
+    pub line: usize,
+    pub field: usize,
+    pub kind: String,
+}
+
+pub struct BadInteger {
+    pub line: usize,
+    pub field: usize,
+}
+
+impl From<BadInteger> for Error {
+    fn from(e: BadInteger) -> Error {
+        fail(e.line, e.field, "integer")
+    }
+}
+
+pub fn fail(line: usize, field: usize, reason: &str) -> Error {
+    Error { line, field, kind: String::from(reason) }
+}

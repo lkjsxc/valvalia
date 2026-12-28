@@ -1,0 +1,43 @@
+mod model;
+mod error;
+mod reader;
+mod display;
+
+fn process(f: &mut model::Function, stage: usize, text: &mut String) {
+    display::write(f, text);
+}
+
+fn batch(source: &str, stage: usize) -> String {
+    let mut text = String::new();
+    match reader::parse(source) {
+        Err(e) => text.push_str(&format!("error {} {} {}\n", e.line, e.field, e.kind)),
+        Ok(mut functions) => {
+            for f in &mut functions {
+                process(f, stage, &mut text);
+            }
+        }
+    }
+    text
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut buffer) else { return };
+        if n == 0 { break; }
+        if bytes.len() + n > 4194304 {
+            out.write(b"error input limit\n");
+            return;
+        }
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+    let Ok(source) = String::from_utf8(bytes) else { return };
+    let Some((header, body)) = source.split_once('\n') else { return };
+    let Ok(stage) = header.parse::<usize>() else { return };
+    for program in body.split('%') {
+        let text = batch(program, stage);
+        out.write(text.as_bytes());
+        out.write(b"%\n");
+    }
+}
