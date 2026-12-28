@@ -1,0 +1,106 @@
+//! Construct length-limited codes. Two queues hold the sorted leaves and
+//! internal nodes, with leaves taking precedence on equal weights.
+//! If depth exceeds the format bound, halve positive weights rounding up.
+//! This converges to equal weights, which fit both DEFLATE alphabets.
+use crate::block::Books;
+use crate::classes::classify;
+use crate::codes;
+use crate::error::Error;
+use crate::lz::Token;
+
+struct Node {
+    weight: usize,
+    symbol: usize,
+    parent: usize,
+}
+
+fn pop(nodes: &[Node], leaf: &mut usize, inner: &mut usize, total: usize) -> usize {
+    if *leaf < total && (*inner == nodes.len() || nodes[*leaf].weight <= nodes[*inner].weight) {
+        *leaf += 1;
+        *leaf - 1
+    } else {
+        *inner += 1;
+        *inner - 1
+    }
+}
+
+fn attempt(freq: &[usize], bound: u8) -> Option<Vec<u8>> {
+    let mut nodes = Vec::new();
+    for sym in 0..freq.len() {
+        if freq[sym] > 0 {
+            nodes.push(Node { weight: freq[sym], symbol: sym, parent: 0 });
+        }
+    }
+    nodes.sort_by_key(|node| node.weight);
+    let total = nodes.len();
+    let mut lengths = vec![0u8; freq.len()];
+    if total == 1 {
+        lengths[nodes[0].symbol] = 1;
+        return Some(lengths);
+    }
+    let mut leaf = 0;
+    let mut inner = total;
+    for _ in 1..total {
+        let a = pop(&nodes, &mut leaf, &mut inner, total);
+        let b = pop(&nodes, &mut leaf, &mut inner, total);
+        let parent = nodes.len();
+        let weight = nodes[a].weight + nodes[b].weight;
+        nodes[a].parent = parent;
+        nodes[b].parent = parent;
+        nodes.push(Node { weight, symbol: 0, parent: 0 });
+    }
+    let mut depths = vec![0u8; nodes.len()];
+    for i in (0..nodes.len()-1).rev() {
+        let n = depths[nodes[i].parent] + 1;
+        if n > bound {
+            return None;
+        }
+        depths[i] = n;
+        if i < total {
+            lengths[nodes[i].symbol] = n;
+        }
+    }
+    Some(lengths)
+}
+
+pub fn limited(freq: &mut [usize], bound: u8) -> Vec<u8> {
+    loop {
+        if let Some(lengths) = attempt(freq, bound) {
+            return lengths;
+        }
+        for weight in freq.iter_mut() {
+            *weight = (*weight + 1) / 2;
+        }
+    }
+}
+
+fn trim(freq: &mut Vec<usize>, minimum: usize) {
+    while freq.len() > minimum && freq[freq.len() - 1] == 0 {
+        freq.pop();
+    }
+}
+
+pub fn payload(tokens: &[Token]) -> Result<Books, Error> {
+    let mut lit = vec![0usize; 286];
+    let mut dist = vec![0usize; 30];
+    lit[256] = 1;
+    let mut matched = false;
+    for token in tokens {
+        if token.distance == 0 {
+            lit[token.value] += 1;
+        } else {
+            let pair = classify(token);
+            lit[257 + pair.len] += 1;
+            dist[pair.dist] += 1;
+            matched = true;
+        }
+    }
+    if !matched {
+        dist[0] = 1;
+    }
+    trim(&mut lit, 257);
+    trim(&mut dist, 1);
+    let a = codes::build(&limited(&mut lit, 15), 15, true)?;
+    let b = codes::build(&limited(&mut dist, 15), 15, true)?;
+    Ok(Books { lit: a, dist: Some(b) })
+}

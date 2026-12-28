@@ -78,6 +78,14 @@ fn reference(w:&[&str])->String {
         "fixed-trace"=>fixed(&d.chunks_exact(4).map(|r|
             (r[0] as usize+256*r[1] as usize,r[2] as usize+256*r[3] as usize)).collect::<Vec<_>>()),
         "inflate"=>hex(&inflate(&d).0),
+        "inspect"=>inspect(&d),
+        "dynamic"=>{
+            let ts=tokens(&d);
+            let (mut lit,dst)=weights(&ts);
+            lit.extend(dst);
+            format!("{} {}",hex(&lit),hex(&trace(&ts)))
+        }
+        "limit-tree"=>hex(&huffman(d.chunks_exact(2).map(|r|u16::from_le_bytes([r[0],r[1]]) as usize).collect(),15)),
         _=>panic!()
     }
 }
@@ -213,6 +221,7 @@ fn inflate(data:&[u8])->(Vec<u8>,Vec<(usize,usize)>,Vec<u8>){
         }else{
             let (ll,dd)=match kind{
                 1=>(fixed_lens(),vec![5;32]),
+                2=>read_lengths(&b,&mut p),
                 _=>panic!("type")
             };
             lengths.extend(&ll);
@@ -237,4 +246,70 @@ fn inflate(data:&[u8])->(Vec<u8>,Vec<(usize,usize)>,Vec<u8>){
         if last==1{break}
     }
     (out,ts,lengths)
+}
+
+fn read_lengths(bits:&[u8],p:&mut usize)->(Vec<u8>,Vec<u8>){
+    let a=get(bits,p,5)+257;
+    let b=get(bits,p,5)+1;
+    let c=get(bits,p,4)+4;
+    let mut header=[0u8;19];
+    for &i in [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15].iter().take(c){
+        header[i]=get(bits,p,3) as u8;
+    }
+    let root=tree(&header).unwrap().0;
+    let mut vec=vec![];
+    while vec.len()<a+b{
+        let (n,v)=match root.read(bits,p){
+            16=>(get(bits,p,2)+3,*vec.last().unwrap()),
+            17=>(get(bits,p,3)+3,0),
+            18=>(get(bits,p,7)+11,0),
+            x=>(1,x as u8)
+        };
+        vec.resize(vec.len()+n,v);
+    }
+    assert_eq!(vec.len(),a+b);
+    let dist=vec.split_off(a);
+    (vec,dist)
+}
+fn huffman(mut freq:Vec<usize>,bound:u8)->Vec<u8>{
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    loop {
+        let mut heap=BinaryHeap::new();
+        let mut lengths=vec![0u8;freq.len()];
+        for (s,&n) in freq.iter().enumerate().filter(|x|*x.1>0){
+            heap.push(Reverse((n,s,vec![s])));
+        }
+        if heap.len()==1 {lengths[heap.pop().unwrap().0.1]=1;return lengths}
+        let mut serial=freq.len();
+        while heap.len()>1 {
+            let Reverse((x,_,mut a))=heap.pop().unwrap();
+            let Reverse((y,_,b))=heap.pop().unwrap();
+            a.extend(b);
+            for &s in &a{lengths[s]+=1}
+            heap.push(Reverse((x+y,serial,a)));
+            serial+=1;
+        }
+        if *lengths.iter().max().unwrap()<=bound{return lengths}
+        for n in &mut freq{*n=n.div_ceil(2)}
+    }
+}
+fn weights(ts:&[(usize,usize)])->(Vec<u8>,Vec<u8>){
+    let mut lit=vec![0;286];
+    let mut dst=vec![0;30];
+    lit[256]=1;
+    for &(v,d) in ts {
+        if d==0{lit[v]+=1}else{
+            lit[257+classes(false).iter().rposition(|&(b,_)|b<=v).unwrap()]+=1;
+            dst[classes(true).iter().rposition(|&(b,_)|b<=d).unwrap()]+=1;
+        }
+    }
+    if dst.iter().sum::<usize>()==0 {dst[0]=1}
+    while lit.last()==Some(&0){lit.pop();}
+    while dst.last()==Some(&0){dst.pop();}
+    (huffman(lit,15),huffman(dst,15))
+}
+fn inspect(d:&[u8])->String{
+    let (out,ts,lens)=inflate(d);
+    format!("{} {} {}",hex(&out),hex(&lens),hex(&trace(&ts)))
 }

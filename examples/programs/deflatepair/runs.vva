@@ -1,0 +1,79 @@
+//! The repeat stream crosses the boundary between literal and distance lengths.
+use crate::bits::Reader;
+use crate::codes::Book;
+use crate::error::{Error, fail};
+
+pub const ORDER: [usize; 19] = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
+
+pub struct Run {
+    pub sym: usize,
+    pub extra: usize,
+    pub width: usize,
+}
+
+fn literal(sym: usize) -> Run {
+    Run { sym, extra: 0, width: 0 }
+}
+
+pub fn encode(lengths: &[u8]) -> Vec<Run> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    while start < lengths.len() {
+        let value = lengths[start] as usize;
+        let mut end = start + 1;
+        while end < lengths.len() && lengths[end] as usize == value {
+            end += 1;
+        }
+        let mut left = end - start;
+        if value != 0 {
+            runs.push(literal(value));
+            left -= 1;
+        }
+        while left >= 3 {
+            if value != 0 {
+                let n = left.min(6);
+                runs.push(Run { sym: 16, extra: n - 3, width: 2 });
+                left -= n;
+            } else if left < 11 {
+                runs.push(Run { sym: 17, extra: left - 3, width: 3 });
+                left = 0;
+            } else {
+                let n = left.min(138);
+                runs.push(Run { sym: 18, extra: n - 11, width: 7 });
+                left -= n;
+            }
+        }
+        for _ in 0..left {
+            runs.push(literal(value));
+        }
+        start = end;
+    }
+    runs
+}
+
+pub fn decode(r: &mut Reader, book: &Book, total: usize) -> Result<Vec<u8>, Error> {
+    let mut lens = Vec::new();
+    while lens.len() < total {
+        let sym = book.symbol(r)?;
+        let (value, count) = match sym {
+            16 => {
+                if lens.is_empty() {
+                    return Err(fail("no-previous", r.pos));
+                }
+                (lens[lens.len() - 1], 3 + r.take(2)?)
+            }
+            17 => (0, 3 + r.take(3)?),
+            18 => (0, 11 + r.take(7)?),
+            _ => (sym as u8, 1),
+        };
+        if count > total - lens.len() {
+            return Err(fail("repeat", r.pos));
+        }
+        for _ in 0..count {
+            lens.push(value);
+        }
+    }
+    Ok(lens)
+}

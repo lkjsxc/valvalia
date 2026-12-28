@@ -24,6 +24,10 @@ pub fn raw(data: &[u8], limit: usize, window: usize, stored_only: bool)
                 let books = block::fixed()?;
                 block::receive(&mut r, &books, &mut h)?;
             }
+            2 => {
+                let books = crate::dynamic::read(&mut r)?;
+                block::receive(&mut r, &books, &mut h)?;
+            }
             _ => return Err(fail("type", r.pos - 2)),
         }
         if last == 1 {

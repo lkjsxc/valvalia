@@ -49,3 +49,23 @@ for engine in interpreter native; do
     nice -n 19 ionice -c 3 python3 -B "$p/overlap.py" "$engine"
 done
 ```
+
+## Dynamic trees
+
+`dynamic DATA` emits a single final dynamic block, unpadded bit count,
+the concatenated literal and distance code lengths (one byte each) and
+the token trace. HLIT and HDIST in the stream determine the split.
+`limit-tree FREQ` accepts one to 286 little-endian u16 weights, at
+least one positive, and returns the corresponding code lengths.
+
+Sorted leaves and a queue of merged nodes give the shortest unconstrained
+tree. Equal weights use leaf order first, then merge order. When a depth
+exceeds the bound, round positive weights up after halving and rebuild.
+Equal weights eventually fit. This trades optimality for a simple bound
+of 15 bits for the payload and 7 for the header. Runs cross the split
+between payload alphabets. Use 18 for 11–138 zeros, 17 for 3–10 zeros
+and 16 for 3–6 copies following a nonzero length. Emit shorter residues
+literally. The decoder also accepts 16 after zero. Empty payloads still
+get an end marker. The encoder assigns a dummy distance code when there
+are no matches. The decoder accepts an empty distance alphabet only if
+the block never calls for a distance.

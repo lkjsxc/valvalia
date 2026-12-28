@@ -77,6 +77,19 @@ def cases(stage):
         yield "fixed-trace " + trace(initial + pairs), None
         yield "inflate 07", "err type 1"
         yield "inflate 0300aa", "err trailing 10"
+    if stage >= 7:
+        fib = [1, 1]
+        for _ in range(20):
+            fib.append(sum(fib[-2:]))
+        yield "limit-tree " + struct.pack("<22H", *fib).hex(), None
+        for raw in (b"", b"Q", b"Q"*800, bytes(range(64)), b"abracadabra"*55,
+                    bytes([0, 6, 7, 8, 20, 21, 80, 95, 99, 101, 110, 255])):
+            yield "dynamic " + hx(raw), None
+        source = (b"often repeated lines in long streams\n" * 150 + bytes(range(32)))
+        stream = zlib.compress(source, 9)[2:-4]
+        assert stream[0] & 6 == 4
+        yield "inflate " + stream.hex(), None
+        yield "inflate fdff01", "err alphabet 17"
 
 
 def compact(q):
@@ -126,6 +139,13 @@ def main():
         actual = run(cmd, data).decode().splitlines()
         assert len(actual) == len(expected), (len(actual), len(expected))
         for (q, _), got, want in zip(tests, actual, expected):
+            if q.startswith("dynamic "):
+                wire, count, lens, ts = got.split()
+                assert (int(count)+7)//8 == len(wire)//2
+                decoded = run([model], f"inspect {wire}\n".encode()).decode().strip()
+                assert decoded == q.split()[1] + " " + want, (decoded[:90], want[:90])
+                assert hx(zlib.decompress(bytes.fromhex(wire), -15)) == q.split()[1]
+                got = lens + " " + ts
             if q.startswith(("store ", "unstore ", "expand ", "inflate ")):
                 got = expand(got)
             if got != want:

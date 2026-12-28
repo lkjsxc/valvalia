@@ -5,6 +5,9 @@ mod codes;
 mod classes;
 mod block;
 mod inflate;
+mod dynamic;
+mod weights;
+mod runs;
 mod error;
 mod bits;
 
@@ -146,6 +149,25 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             Ok(format!("{} {}", hex(&w.data), w.pos))
         }
         "inflate" => Ok(compact(&inflate::raw(&data, 131072, lz::WINDOW, false)?)),
+        "dynamic" => {
+            let mut w = bits::start();
+            let tokens = lz::parse(&data);
+            let plan = dynamic::plan(&tokens)?;
+            plan.write(&mut w, &tokens);
+            Ok(format!("{} {} {} {}", hex(&w.data), w.pos,
+                       hex(&plan.lengths), hex(&lz::trace(&tokens))))
+        }
+        "limit-tree" => {
+            if data.is_empty() || data.len() > 572 || data.len() % 2 != 0 {
+                return Err(fail("alphabet", 0));
+            }
+            let mut freq = Vec::new();
+            for row in data.chunks(2) {
+                freq.push(u16::from_le_bytes([row[0], row[1]]) as usize);
+            }
+            if freq.iter().all(|v| *v == 0) { return Err(fail("empty", 0)); }
+            Ok(hex(&weights::limited(&mut freq, 15)))
+        }
         _ => Err(fail("record", 0)),
     }
 }
