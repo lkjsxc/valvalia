@@ -83,3 +83,48 @@ impl<P: Recognize> Recognize for Ahead<P> {
         Err(Failure { at: start, expected: expected.to_string() })
     }
 }
+
+pub enum Quantifier {
+    Optional,
+    Star,
+    Plus,
+}
+
+pub struct Repeat<P> {
+    pub body: P,
+    pub quantifier: Quantifier,
+}
+
+impl<P: Recognize> Repeat<P> {
+    pub fn count(&self, text: &str, start: usize) -> Result<(usize, usize), Failure> {
+        let mut at = start;
+        let mut count = 0usize;
+        loop {
+            match self.body.scan(text, at) {
+                Ok(next) => {
+                    count += 1;
+                    if matches!(self.quantifier, Quantifier::Optional) {
+                        return Ok((count, next));
+                    }
+                    if next == at {
+                        return Err(Failure { at, expected: String::from("progress") });
+                    }
+                    at = next;
+                }
+                Err(error) => {
+                    if count == 0 && matches!(self.quantifier, Quantifier::Plus) {
+                        return Err(error);
+                    }
+                    return Ok((count, at));
+                }
+            }
+        }
+    }
+}
+
+impl<P: Recognize> Recognize for Repeat<P> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let (_, end) = self.count(text, start)?;
+        Ok(end)
+    }
+}

@@ -1,5 +1,5 @@
 mod peg;
-use peg::{Ahead, Recognize, Choice, Sequence, word};
+use peg::{Repeat, Quantifier, Ahead, Recognize, Choice, Sequence, word};
 mod combine;
 mod parser;
 mod terminal;
@@ -23,6 +23,19 @@ fn run(request: &str) -> String {
     let s = &request[1..];
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
+        b'?' | b'*' | b'+' => {
+            let quantifier = match request.as_bytes()[0] {
+                b'?' => Quantifier::Optional,
+                b'*' => Quantifier::Star,
+                _ => Quantifier::Plus,
+            };
+            let body = if s.starts_with("~") { word("") } else { word("a") };
+            let repeat = Repeat { body, quantifier };
+            match repeat.count(s, 0) {
+                Ok((count, n)) => format!("{count} {n} [{}]", &s[n..]),
+                Err(e) => format!("err {} {}", e.at, e.expected),
+            }
+        }
         b'P' | b'N' | b'B' => {
             let inner = Ahead {
                 inner: Sequence { left: word("a"), right: word("b") },

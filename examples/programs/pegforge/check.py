@@ -12,6 +12,7 @@ STAGES = [
     ["S", "Sa", "Sab", "Sabc", "Sab7", "Sab0tail"],
     ["Cac", "Cab", "Ca", "Cx", "C", "Cacz", "Fabc"],
     [op + s for op in "PNB" for s in ("", "a", "ab", "ac", "abc")],
+    [op + s for op in "?*+" for s in ("", "a", "aaa!", "bb", "~tail")],
 ]
 
 

@@ -1,5 +1,14 @@
 fn answer(cmd: u8, s: &str) -> String {
     match cmd {
+        b'?' | b'*' | b'+' => {
+            if s.starts_with("~") {
+                return if cmd == b'?' { format!("1 0 [{s}]") } else { "err 0 progress".into() };
+            }
+            let n = s.bytes().take_while(|b| *b == b'a').count();
+            if n == 0 && cmd == b'+' { return "err 0 a".into(); }
+            let n = if cmd == b'?' { n.min(1) } else { n };
+            format!("{n} {n} [{}]", &s[n..])
+        },
         b'P' | b'N' | b'B' => {
             if s.starts_with("ab") != (cmd == b'N') { "ok 0" } else { "err 0" }.into()
         },
