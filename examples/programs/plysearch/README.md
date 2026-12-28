@@ -107,3 +107,16 @@ For the smallest stale-result example, use `fixtures/replacement.in`.
 Submitting handle 0 must print `discard 2 1 obsolete` before handle 1
 publishes h7h8q. The harness removes only the identity guard from a copy
 under `target/`. It requires the exact wrong transcript, including a7a8q.
+
+## Timing
+
+Run `python3 -B examples/programs/plysearch/check.py interpreter --speed-only`
+and the same with `native` for matching Rust and valvalia process times.
+The opening case counts depth three. The cold case runs ten depth-three
+table searches, resetting the table before each one. The warm script
+first primes two endgames, then runs ten more searches in the same
+process and requires ten root hits. The times include priming, startup,
+IR loading, native emission when selected, stdin and output. They exclude
+source compilation to IR, rustc -O and Python verification. Small Rust
+times include substantial process overhead. The cumulative check verifies
+the same answers with no timing threshold.

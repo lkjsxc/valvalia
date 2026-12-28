@@ -1,6 +1,6 @@
 use crate::board::*;
 use crate::geometry::attacked;
-use crate::generate::{candidates, order};
+use crate::generate::{candidates, order, piece_moves};
 use crate::play::{make, undo};
 
 pub fn in_check(b: &Board, side: i32) -> bool {
@@ -14,7 +14,7 @@ fn castles(b: &mut Board, out: &mut Vec<Move>) {
     let side = b.side;
     let from = if side == WHITE { 25 } else { 95 };
     let rights = if side == WHITE { b.rights } else { b.rights >> 2 };
-    if rights & 3 == 0 || b.cells[from] != KING * side || in_check(b, side) {
+    if rights & 3 == 0 || b.cells[from] != KING * side {
         return;
     }
     for short in [true, false] {
@@ -26,6 +26,9 @@ fn castles(b: &mut Board, out: &mut Vec<Move>) {
             || b.cells[cross] != 0 || b.cells[to] != 0
             || (!short && b.cells[from - 3] != 0) {
             continue;
+        }
+        if in_check(b, side) {
+            return;
         }
         let step = Move { from, to: cross, promotion: 0 };
         if safe(b, step) {
@@ -60,11 +63,22 @@ pub fn moves(b: &mut Board) -> Vec<Move> {
 }
 
 pub fn has_move(b: &mut Board) -> bool {
-    for m in options(b) {
-        if safe(b, m) {
-            return true;
+    let mut moves = Vec::new();
+    let mut at = 21usize;
+    while at < 99 {
+        let p = b.cells[at];
+        if p != WALL && p * b.side > 0 {
+            piece_moves(b, at, &mut moves);
+            while let Some(m) = moves.pop() {
+                if safe(b, m) {
+                    return true;
+                }
+            }
         }
+        at += 1;
     }
+    // A legal castle requires a safe ordinary king step to its
+    // transit square. With no ordinary legal move it cannot help.
     false
 }
 

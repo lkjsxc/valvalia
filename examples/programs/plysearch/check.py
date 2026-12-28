@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import speed
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -35,7 +36,7 @@ fn main() {
 """
         (work / path.with_suffix(".rs").name).write_text(src)
     exe = work / "rust"
-    run([RUST, "--edition=2021", "-Awarnings", work / "main.rs", "-o", exe])
+    run([RUST, "--edition=2021", "-Awarnings", "-O", work / "main.rs", "-o", exe])
     return exe
 
 
@@ -161,6 +162,13 @@ def fixtures(stage):
                     data += "go 1\ngo 1\nstats\n"
                     expected += (report(b, 1) + "\n") * 2
                     expected += "nodes 2 cutoffs 0 hits 1 collisions 0\n"
+    if stage >= 11:
+        # The opening divide is already in stage 5. Also check all twenty
+        # endgame answers and require every post-prime root hit.
+        for label, commands, answers in speed.cases():
+            if label != "opening":
+                data += commands
+                expected += answers
     return data, expected
 
 
@@ -212,6 +220,8 @@ def check(args, work):
     ir = emit(HERE / "main.vva", work / "main.vvair")
     cmd = runner(ir, args.engine)
     total = 0
+    if args.speed_only:
+        return speed.measure(run, verify, cmd, rust, args.engine)
     if args.through >= 10:
         for case in ["replacement", "deliveries"]:
             script = (HERE / f"fixtures/{case}.in").read_text()
@@ -232,7 +242,8 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 11), default=10)
+    parser.add_argument("--through", type=int, choices=range(1, 12), default=11)
+    parser.add_argument("--speed-only", action="store_true")
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
@@ -242,4 +253,5 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"failed {args.engine} through {args.through}, 0 complete runs, {e}")
         raise
-    print(f"complete {args.engine} + Rust, stages 1..{args.through}, {count} output rows")
+    scope = "three speed cases" if args.speed_only else f"stages 1..{args.through}"
+    print(f"complete {args.engine} + Rust, {scope}, {count} output rows")

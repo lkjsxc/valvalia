@@ -35,38 +35,44 @@ fn pawn(b: &Board, from: usize, moves: &mut Vec<Move>) {
     }
 }
 
-fn ray(b: &Board, from: usize, step: i32, slide: bool, moves: &mut Vec<Move>) {
-    let mut to = shift(from, step);
-    loop {
-        let p = b.cells[to];
-        if p == WALL || p * b.side > 0 || p == -b.side * KING {
-            break;
+// Generate one piece at a time so horizon tests may stop at the
+// first movable piece. Iterate only the directions used by its type.
+pub fn piece_moves(b: &Board, from: usize, moves: &mut Vec<Move>) {
+    let kind = b.cells[from] * b.side;
+    if kind == PAWN {
+        pawn(b, from, moves);
+        return;
+    }
+    let slide = kind != KING && kind != KNIGHT;
+    let mut i = if kind == BISHOP { 4usize } else { 0usize };
+    let limit = if kind == ROOK { 4usize } else { 8usize };
+    while i < limit {
+        let step = if kind == KNIGHT { JUMPS[i] } else { STEPS[i] };
+        let mut to = (from as i32 + step) as usize;
+        loop {
+            let p = b.cells[to];
+            if p == WALL || p * b.side > 0 || p == -b.side * KING {
+                break;
+            }
+            push(moves, from, to);
+            if p != 0 || !slide {
+                break;
+            }
+            to = (to as i32 + step) as usize;
         }
-        push(moves, from, to);
-        if p != 0 || !slide {
-            break;
-        }
-        to = shift(to, step);
+        i += 1;
     }
 }
 
 pub fn candidates(b: &Board) -> Vec<Move> {
     let mut moves = Vec::new();
-    for from in occupied(b) {
-        let kind = b.cells[from] * b.side;
-        if kind == PAWN {
-            pawn(b, from, &mut moves);
-        } else if kind == KNIGHT {
-            for step in JUMPS {
-                ray(b, from, step, false, &mut moves);
-            }
-        } else {
-            for i in 0..8 {
-                if (kind != BISHOP || i >= 4) && (kind != ROOK || i < 4) {
-                    ray(b, from, STEPS[i], kind != KING, &mut moves);
-                }
-            }
+    let mut from = 21usize;
+    while from < 99 {
+        let p = b.cells[from];
+        if p != WALL && p * b.side > 0 {
+            piece_moves(b, from, &mut moves);
         }
+        from += 1;
     }
     moves
 }
