@@ -1,4 +1,67 @@
+// A selected output has no public raw path. Adding one to shell text
+// adds the producing derivation and its selected output in the same step.
 use std::collections::BTreeMap;
+use crate::path::StorePath;
+
+pub struct Output {
+    path: StorePath,
+    drv: String,
+    modulo: String,
+    bit: u8,
+}
+
+pub struct Single { pub out: Output }
+pub struct Pair { pub out: Output, pub dev: Output }
+
+pub struct Context {
+    text: String,
+    paths: BTreeMap<String, u8>,
+    hashes: BTreeMap<String, u8>,
+}
+
+pub fn literal(s: &str) -> Context {
+    Context { text: s.to_string(), paths: BTreeMap::new(), hashes: BTreeMap::new() }
+}
+
+fn include(set: &mut BTreeMap<String, u8>, key: &String, bit: u8) {
+    let old = set.get(key).copied().unwrap_or(0);
+    set.insert(key.clone(), old | bit);
+}
+
+impl Context {
+    pub fn push(&mut self, s: &str) { self.text.push_str(s); }
+
+    pub fn use_output(&mut self, input: &Output) {
+        self.text.push_str(input.path.as_str());
+        include(&mut self.paths, &input.drv, input.bit);
+        include(&mut self.hashes, &input.modulo, input.bit);
+    }
+
+    fn inputs(&self, modulo: bool) -> String {
+        let keys = if modulo { &self.hashes } else { &self.paths };
+        let mut list = String::new();
+        for (key, bits) in keys {
+            if !list.is_empty() { list.push(','); }
+            let labels = match *bits {
+                1 => "\"out\"",
+                2 => "\"dev\"",
+                _ => "\"dev\",\"out\"",
+            };
+            list.push_str(&format!("(\"{}\",[{}])", key, labels));
+        }
+        list
+    }
+
+    fn text_kind(&self) -> String {
+        let mut kind = String::from("text");
+        for (key, _) in &self.paths {
+            kind.push(':');
+            kind.push_str(key);
+        }
+        kind
+    }
+}
+
 
 pub enum System { Linux64 }
 pub enum Builder { Shell }
@@ -6,19 +69,17 @@ pub enum Builder { Shell }
 use crate::path;
 
 pub struct Recipe {
-    split: bool,
     pub name: String,
     pub system: System,
     pub builder: Builder,
-    pub script: String,
+    script: Context,
     pub env: BTreeMap<String, String>,
 }
 
 pub fn shell(name: &str, script: &str) -> Recipe {
     Recipe {
-        split: false,
         name: name.to_string(), system: System::Linux64, builder: Builder::Shell,
-        script: script.to_string(), env: BTreeMap::new(),
+        script: literal(script), env: BTreeMap::new(),
     }
 }
 
@@ -39,12 +100,12 @@ fn quoted(s: &str) -> String {
 }
 
 impl Recipe {
-    pub fn with_dev(mut self) -> Recipe {
-        self.split = true;
+    pub fn script(mut self, script: Context) -> Recipe {
+        self.script = script;
         self
     }
 
-    fn aterm(&self, out: &str, dev: &str) -> String {
+    fn aterm(&self, out: &str, dev: Option<&str>, modulo: bool) -> String {
         let system = match self.system { System::Linux64 => "x86_64-linux" };
         let builder = match self.builder { Builder::Shell => "/bin/sh" };
         let mut fields = self.env.clone();
@@ -53,13 +114,13 @@ impl Recipe {
         fields.insert("system".to_string(), system.to_string());
         fields.insert("out".to_string(), out.to_string());
         let mut body = String::from("Derive([");
-        if self.split {
+        if let Some(dev) = dev {
             fields.insert("outputs".to_string(), "out dev".to_string());
             fields.insert("dev".to_string(), dev.to_string());
             body.push_str(&format!("(\"dev\",{},\"\",\"\"),", quoted(dev)));
         }
-        body.push_str(&format!("(\"out\",{},\"\",\"\")],[],[],{},{},[\"-c\",{}],[",
-                              quoted(out), quoted(system), quoted(builder), quoted(&self.script)));
+        body.push_str(&format!("(\"out\",{},\"\",\"\")],[{}],[],{},{},[\"-c\",{}],[",
+                              quoted(out), self.script.inputs(modulo), quoted(system), quoted(builder), quoted(&self.script.text)));
         for (key, value) in &fields {
             if !body.ends_with("[") { body.push(','); }
             body.push_str(&format!("({},{})", quoted(key), quoted(value)));
@@ -70,19 +131,48 @@ impl Recipe {
 }
 
 impl Recipe {
-    pub fn write(&self, dir: &mut Directory) {
-        // Mask both the output tuples and corresponding environment entries.
-        let masked = self.aterm("", "");
+    fn output(&self, split: bool, modulo: bool) -> ([u8; 32], StorePath) {
+        let dev = if split { Some("") } else { None };
+        let masked = self.aterm("", dev, modulo);
         let hash = std::sha256::digest(masked.as_bytes());
         let out = path::make("output:out", &self.name, &hash);
-        let dev = if self.split {
-            let name = format!("{}-dev", self.name);
-            path::make("output:dev", &name, &hash).as_str().to_string()
-        } else { String::new() };
-        let body = self.aterm(out.as_str(), &dev);
+        (hash, out)
+    }
+
+    fn install(&self, dir: &mut Directory, out: StorePath, dev: Option<&str>) -> Output {
+        let body = self.aterm(out.as_str(), dev, false);
         let name = format!("{}.drv", self.name);
-        let drv = path::text(&name, body.as_bytes());
+        let digest = std::sha256::digest(body.as_bytes());
+        let drv = path::make(&self.script.text_kind(), &name, &digest);
         let mut file = dir.create_new(&drv.as_str()[11..]).unwrap();
         file.write_all(body.as_bytes()).unwrap();
+
+        // A consumer substitutes this *unmasked* hash, recursively.
+        let modulo = if self.script.paths.is_empty() { digest } else {
+            std::sha256::digest(self.aterm(out.as_str(), dev, true).as_bytes())
+        };
+        Output { path: out, drv: drv.as_str().to_string(), modulo: path::hex(&modulo), bit: 1 }
+    }
+
+    pub fn write(&self, dir: &mut Directory) -> Single {
+        let (_, out) = self.output(false, true);
+        Single { out: self.install(dir, out, None) }
+    }
+
+    pub fn write_pair(&self, dir: &mut Directory) -> Pair {
+        let (hash, out) = self.output(true, true);
+        let name = format!("{}-dev", self.name);
+        let dev = path::make("output:dev", &name, &hash);
+        let first = self.install(dir, out, Some(dev.as_str()));
+        let second = Output { path: dev, drv: first.drv.clone(), modulo: first.modulo.clone(), bit: 2 };
+        Pair { out: first, dev: second }
+    }
+
+    // Negative control. Keep actual input drv paths in the masked ATerm.
+    pub fn control(&self, dir: &mut Directory) {
+        let (_, right) = self.output(false, true);
+        let (_, wrong) = self.output(false, false);
+        let mut file = dir.create_new("control.txt").unwrap();
+        file.write_all(format!("{}\n{}\n", right.as_str(), wrong.as_str()).as_bytes()).unwrap();
     }
 }

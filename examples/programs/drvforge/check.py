@@ -66,36 +66,66 @@ def compare(engine, through):
     root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as folder:
         program(engine, str(through), entry="main", grants=[f"files={folder}"])
+        if through >= 5:
+            control = Path(folder) / "control.txt"
+            right, wrong = control.read_bytes().splitlines()
+            control.unlink()
         actual = {"/nix/store/" + p.name: p.read_bytes() for p in Path(folder).iterdir()}
     expected = oracle(f'({(HERE / "fixtures.nix").read_text()}) {through}')
-    equal(len(expected), 5 + (through >= 3))
+    equal(len(expected), 5 + (through >= 3) + 3 * (through >= 5))
     equal(sorted(actual), sorted(expected))
     for path, body in expected.items():
         equal(actual[path], body)
+    count = len(expected)
+    jobs = {}
     if through >= 4:
-        hello = next(p for p in actual if p.endswith("-hello.drv"))
-        realise(actual, hello, b"hello\n")
-        return len(expected) + 1
-    return len(expected)
+        jobs["hello"] = b"hello\n"
+    if through >= 5:
+        leaf = next(b for p, b in expected.items() if p.endswith("-leaf.drv"))
+        equal(right, leaf.split(b'"')[3])
+        if right == wrong:
+            raise AssertionError("paths-only control survived")
+        print(f"leaf Nix = modulo = {right.decode()}, paths-only = {wrong.decode()}")
+        jobs["leaf"] = b"red green blue\n"
+        count += 1
+    if jobs:
+        realise(actual, jobs)
+    return count + len(jobs)
 
 
-def realise(actual, drv, expected):
+def realise(actual, jobs):
     # A new container has never seen the oracle expression or its outputs.
+    # Supply only generated files. Register their references in one batch.
+    targets = [next(p for p in actual if p.endswith(f"-{key}.drv")) for key in jobs]
+    files = []
+    for path, body in actual.items():
+        refs = [p for p in actual if p.encode() in body]
+        record = "\n".join([path, "", str(len(refs)), *refs, ""])
+        files.extend([path, body.decode(), record])
     data = nix(r"""
-        test ! -e "$1"
-        printf %s "$2" > "$1"
-        printf '%s\n\n0\n' "$1" | nix-store --register-validity
-        result=$(nix-store --realise "$1")
-        cat "$result"
-    """, drv, actual[drv].decode())
-    equal(data, expected)
-    print(f"realised {drv} = {data!r}")
+        while test "$1" != --; do
+            test ! -e "$1"
+            printf %s "$2" > "$1"
+            printf %s "$3" >> /tmp/records
+            shift 3
+        done
+        shift
+        nix-store --register-validity < /tmp/records
+        for drv do
+            result=$(nix-store --realise "$drv")
+            cat "$result"
+            printf '\000'
+        done
+    """, *files, "--", *targets)
+    equal(data.split(b"\0"), [*jobs.values(), b""])
+    for path, content in zip(targets, jobs.values()):
+        print(f"realised {path} = {content!r}")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     options = parser.parse_args()
     done = count = 0
     try:

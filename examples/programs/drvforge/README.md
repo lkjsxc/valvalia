@@ -14,7 +14,7 @@ network, host mounts or added privileges.
 docker pull nixos/nix:2.24.11
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --entry texts --engine native --grant args --grant out -- foo abc
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 4
+  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 5
 done
 ```
 
@@ -38,3 +38,10 @@ with nix-store --register-validity, runs nix-store --realise on its path,
 and reads the result. Only use this trusted registration step for the
 known fixtures in a disposable container. The Nix sandbox and substitutes
 are disabled there. The image supplies /bin/sh.
+
+Stage 5 builds a chain of three. Context.use_output appends the selected
+path and records the input in both sorted maps. One map is keyed by drv
+path for serialization and references, the other by unmasked dependency
+hash for hashing. The control file shows what happens if only that
+substitution is omitted when computing the leaf output. Raw shell literals
+are trusted. The type tracks output interpolation, not arbitrary shell code.
