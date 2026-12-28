@@ -1,0 +1,12 @@
+fn attempt(log: &Cell<i32>, stop: bool) -> Option<Frame<'_>> {
+    Some(Frame {
+        key: piece(log, 2),
+        data: if stop { return None; } else { piece(log, 3) },
+        tail: piece(log, 4),
+    })
+}
+fn partial() -> i32 {
+    let log = Cell::new(0i32);
+    drop(attempt(&log, true));
+    log.get()
+}

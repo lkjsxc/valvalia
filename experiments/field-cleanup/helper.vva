@@ -1,0 +1,3 @@
+fn record(f: &Frame<'_>) {
+    f.key.log.set(f.key.log.get() * 10 + (f.key.id - 1));
+}

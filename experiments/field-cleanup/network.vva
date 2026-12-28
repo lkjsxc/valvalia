@@ -1,0 +1,17 @@
+#[may_take(sleeper)]
+#[cleanup_with(broker)]
+struct Network<'a> {
+    broker: Option<Piece<'a>>,
+    sleeper: Option<Piece<'a>>,
+    last_operation: u64,
+}
+
+impl Drop for Network<'_> {
+    fn drop(&mut self) { self.broker = None; }
+}
+
+fn network<'a>(
+    broker: Option<Piece<'a>>, sleeper: Option<Piece<'a>>, last_operation: u64,
+) -> Network<'a> {
+    Network { broker, sleeper, last_operation }
+}

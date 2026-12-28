@@ -1,0 +1,39 @@
+// The whole provider uses both key and tail. Grouping the two fields
+// silently schedules tail ahead of data, even when no move was requested.
+struct Ends<'a> { key: Piece<'a>, tail: Piece<'a> }
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.key.log.set(self.key.log.get() * 10 + (self.tail.id - self.key.id - 1));
+    }
+}
+struct Regrouped<'a> { cleanup: Ends<'a>, data: Piece<'a> }
+fn regroup<'a>(key: Piece<'a>, data: Piece<'a>, tail: Piece<'a>) -> Regrouped<'a> {
+    Regrouped { cleanup: Ends { key, tail }, data }
+}
+fn send_regrouped<'a>(f: Regrouped<'a>, take: bool) -> Option<Piece<'a>> {
+    if take { return Some(f.data); }
+    None
+}
+fn test_regrouped(take: bool) -> i32 {
+    let log = Cell::new(0i32);
+    let f = regroup(piece(&log, 2), piece(&log, 3), piece(&log, 4));
+    observe(&log, send_regrouped(f, take))
+}
+fn regroup_keep() -> i32 { test_regrouped(false) }
+fn regroup_take() -> i32 { test_regrouped(true) }
+
+// The outer owner alone still lets this compile.
+fn send_tail<'a>(f: Frame<'a>, take: bool) -> Option<Piece<'a>> {
+    if take { return Some(f.tail); }
+    None
+}
+fn tail_take() -> i32 {
+    let log = Cell::new(0i32);
+    let f = frame(piece(&log, 2), piece(&log, 3), piece(&log, 4));
+    observe(&log, send_tail(f, true))
+}
+fn whole_keep() -> i32 {
+    let log = Cell::new(0i32);
+    drop(whole(piece(&log, 2), piece(&log, 3), piece(&log, 4)));
+    log.get()
+}

@@ -1,0 +1,49 @@
+fn send<'a>(f: Frame<'a>, take: bool) -> Option<Piece<'a>> {
+    if take { return Some(f.data); }
+    None
+}
+
+fn detach<'a>(net: Network<'a>, take: bool) -> Option<Piece<'a>> {
+    if take { return net.sleeper; }
+    None
+}
+
+fn recover<'a, 'b>(s: ExtractIf<'b, 'a>, take: bool) -> Option<Piece<'a>> {
+    if take { return Some(s.predicate); }
+    None
+}
+
+// Encode the journal at the caller boundary and after it drops the result.
+fn observe(log: &Cell<i32>, item: Option<Piece<'_>>) -> i32 {
+    let before = log.get();
+    drop(item);
+    before * 10000 + log.get()
+}
+
+fn test_frame(take: bool) -> i32 {
+    let log = Cell::new(0i32);
+    let f = frame(piece(&log, 2), piece(&log, 3), piece(&log, 4));
+    observe(&log, send(f, take))
+}
+
+fn test_network(take: bool) -> i32 {
+    let log = Cell::new(0i32);
+    let n = network(Some(piece(&log, 5)), Some(piece(&log, 6)), 42u64);
+    observe(&log, detach(n, take))
+}
+
+fn test_scan(take: bool, count: usize) -> i32 {
+    let log = Cell::new(0i32);
+    let mut slots = Slots { count, length: 2 };
+    let s = scan(&mut slots, 3, 1, piece(&log, 7));
+    let trace = observe(&log, recover(s, take));
+    (slots.count as i32) * 100000 + trace
+}
+
+fn frame_keep() -> i32 { test_frame(false) }
+fn frame_take() -> i32 { test_frame(true) }
+fn net_keep() -> i32 { test_network(false) }
+fn net_take() -> i32 { test_network(true) }
+fn scan_keep() -> i32 { test_scan(false, 5) }
+fn scan_take() -> i32 { test_scan(true, 5) }
+fn scan_tie() -> i32 { test_scan(true, 4) }

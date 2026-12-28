@@ -1,0 +1,7 @@
+fn lend<'a>(f: &'a Frame<'a>) -> &'a Piece<'a> { &f.data }
+fn alias() -> i32 {
+    let log = Cell::new(0i32);
+    let f = frame(piece(&log, 2), piece(&log, 3), piece(&log, 4));
+    let item = lend(&f);
+    item.id
+}

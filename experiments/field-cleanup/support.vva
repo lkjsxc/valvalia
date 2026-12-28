@@ -1,0 +1,17 @@
+use std::cell::Cell;
+
+struct Piece<'a> { id: i32, log: &'a Cell<i32> }
+impl Drop for Piece<'_> {
+    fn drop(&mut self) { self.log.set(10 * self.log.get() + self.id); }
+}
+
+fn piece(log: &Cell<i32>, id: i32) -> Piece<'_> { Piece { id, log } }
+
+// Keep the hole threshold and model compaction by its resulting slot count.
+struct Slots { count: usize, length: usize }
+impl Slots {
+    fn release_holes(&mut self) {
+        if self.length == 0 { self.count = 0; }
+        else if self.count - self.length > self.length { self.count = self.length; }
+    }
+}

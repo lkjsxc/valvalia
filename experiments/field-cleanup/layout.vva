@@ -1,0 +1,8 @@
+fn width<comptime T: type>() -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() {
+        if f.name == "key" { n += 1; }
+    }
+    n
+}
+fn layout() -> usize { width::<Frame<'_>>() }

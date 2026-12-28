@@ -1,0 +1,18 @@
+#[may_take(predicate)]
+#[cleanup_with(map, index, left)]
+struct ExtractIf<'a, 'b> {
+    map: &'a mut Slots,
+    index: usize,
+    left: usize,
+    predicate: Piece<'b>,
+}
+
+impl Drop for ExtractIf<'_, '_> {
+    fn drop(&mut self) { self.map.release_holes(); }
+}
+
+fn scan<'a, 'b>(
+    map: &'a mut Slots, index: usize, left: usize, predicate: Piece<'b>,
+) -> ExtractIf<'a, 'b> {
+    ExtractIf { map, index, left, predicate }
+}

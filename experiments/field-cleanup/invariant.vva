@@ -1,0 +1,10 @@
+#[may_take(data)]
+#[cleanup_with(low, high)]
+sealed struct Bounds { low: i32, high: i32, data: Box<i32> }
+impl Invariant for Bounds { fn holds(&self) -> bool { self.low <= self.high } }
+impl Drop for Bounds { fn drop(&mut self) { let _ = self.low; } }
+impl Bounds {
+    fn span(low: i32, high: i32) -> Self { Self { low, high, data: Box::new(3) } }
+    fn width(&self) -> i32 { self.high - self.low }
+}
+fn invariant() -> i32 { Bounds::span(2, 5).width() }

@@ -1,0 +1,19 @@
+// The original providers under distinct names, with no partial moves.
+fn flat_frame() -> i32 {
+    let log = Cell::new(0i32);
+    drop(flat_frame_new(piece(&log, 2), piece(&log, 3), piece(&log, 4)));
+    log.get()
+}
+
+fn flat_net() -> i32 {
+    let log = Cell::new(0i32);
+    drop(flat_network_new(Some(piece(&log, 5)), Some(piece(&log, 6)), 42u64));
+    log.get()
+}
+
+fn flat_scan() -> i32 {
+    let log = Cell::new(0i32);
+    let mut slots = Slots { count: 5, length: 2 };
+    drop(flat_scan_new(&mut slots, 3, 1, piece(&log, 7)));
+    (slots.count as i32) * 10 + log.get()
+}

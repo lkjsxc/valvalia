@@ -1,0 +1,13 @@
+#[may_take(data)]
+#[cleanup_with(key)]
+struct Frame<'a> { key: Piece<'a>, data: Piece<'a>, tail: Piece<'a> }
+
+impl Drop for Frame<'_> {
+    fn drop(&mut self) {
+        self.key.log.set(self.key.log.get() * 10 + (self.key.id - 1));
+    }
+}
+
+fn frame<'a>(key: Piece<'a>, data: Piece<'a>, tail: Piece<'a>) -> Frame<'a> {
+    Frame { key, data, tail }
+}
