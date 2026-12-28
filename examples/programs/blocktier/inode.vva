@@ -1,0 +1,85 @@
+use std::fmt::Write;
+use crate::tier::{Block, Fault, fault};
+
+pub fn word(bytes: &[u8], pos: usize) -> usize {
+    bytes[pos] as usize + 256 * bytes[pos + 1] as usize
+}
+
+pub fn put(bytes: &mut [u8], pos: usize, value: usize) {
+    bytes[pos] = value as u8;
+    bytes[pos + 1] = (value / 256) as u8;
+}
+
+pub fn checksum(bytes: &[u8]) -> usize {
+    let mut sum = 1usize;
+    for byte in bytes {
+        sum = (sum * 257 + *byte as usize) % 65521;
+    }
+    sum
+}
+
+pub fn seal(block: &mut Block) {
+    let sum = checksum(&block[..62]);
+    put(block, 62, sum);
+}
+
+pub fn valid(block: &Block) -> bool {
+    word(block, 62) == checksum(&block[..62])
+}
+
+pub struct Inode<'a> {
+    pub raw: &'a Block,
+}
+
+pub fn decode(block: &Block) -> Result<Inode<'_>, Fault> {
+    if !valid(block) { return Err(fault("checksum", 0)); }
+    if block[0] != 1 && block[0] != 2 { return Err(fault("kind", 0)); }
+    if block[3] > 18 { return Err(fault("runs", 3)); }
+    Ok(Inode { raw: block })
+}
+
+impl<'a> Inode<'a> {
+    pub fn id(&self) -> usize { self.raw[1] as usize }
+    pub fn parent(&self) -> usize { self.raw[2] as usize }
+    pub fn directory(&self) -> bool { self.raw[0] == 2 }
+    pub fn size(&self) -> usize { word(self.raw, 4) }
+    pub fn generation(&self) -> usize { word(self.raw, 6) }
+}
+
+pub fn encode(id: usize, parent: usize, directory: bool, size: usize,
+              generation: usize) -> Result<Block, Fault> {
+    if id > 255 || parent > 255 || size > 65535 || generation > 65535 {
+        return Err(fault("inode-range", id));
+    }
+    let mut page = [0u8; 64];
+    page[0] = if directory { 2 } else { 1 };
+    page[1] = id as u8;
+    page[2] = parent as u8;
+    put(&mut page, 4, size);
+    put(&mut page, 6, generation);
+    seal(&mut page);
+    Ok(page)
+}
+
+pub fn run(log: &str, out: &mut String) -> Result<(), Fault> {
+    for line in log.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.len() != 5 { return Err(fault("inode", 0)); }
+        let page = encode(crate::number(w[0])?, crate::number(w[1])?,
+                          w[2] == "dir", crate::number(w[3])?, crate::number(w[4])?)?;
+        let value = decode(&page)?;
+        write!(out, "{} {} {} {} {} {}\n", value.id(), value.parent(),
+               value.directory(), value.size(), value.generation(), word(&page, 62)).unwrap();
+        for bit in 0..512 {
+            let mut damaged = page;
+            damaged[bit / 8] ^= 1u8 << (bit % 8);
+            if decode(&damaged).is_ok() {
+                out.push_str("1");
+            } else {
+                out.push_str("0");
+            }
+        }
+        out.push_str("\n");
+    }
+    Ok(())
+}

@@ -27,6 +27,7 @@ fn main() {
         match mode {
             "blocks" => blocks(log),
             "bitmap" => bitmap(log),
+            "inode" => inode(log),
             _ => panic!("{mode}"),
         }
     }
@@ -50,5 +51,30 @@ fn bitmap(log: &str) {
             else { print!("unused "); }
         }
         println!("{} {}", b.len(), i.len());
+    }
+}
+
+fn checksum(bytes: &[u8]) -> usize {
+    bytes.iter().fold(1, |s,b| (257*s + usize::from(*b)) % 65521)
+}
+fn inode(log: &str) {
+    for line in log.lines() {
+        let w: Vec<_> = line.split_whitespace().collect();
+        let mut b = [0u8;64];
+        b[0] = if w[2]=="dir" {2} else {1};
+        b[1] = w[0].parse().unwrap();
+        b[2] = w[1].parse().unwrap();
+        for i in [3,4] {
+            b[2*i-2..2*i].copy_from_slice(&w[i].parse::<u16>().unwrap().to_le_bytes());
+        }
+        let sum = checksum(&b[..62]);
+        b[62..].copy_from_slice(&(sum as u16).to_le_bytes());
+        println!("{} {} {} {} {} {}", w[0],w[1],b[0]==2,w[3],w[4],sum);
+        for bit in 0..512 {
+            let mut bad = b;
+            bad[bit/8] ^= 1<<(bit%8);
+            print!("{}", (checksum(&bad[..62]) == u16::from_le_bytes([bad[62],bad[63]]) as usize) as u8);
+        }
+        println!();
     }
 }
