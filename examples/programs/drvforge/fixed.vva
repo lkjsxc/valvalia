@@ -1,0 +1,48 @@
+use crate::path::{self, StorePath};
+
+pub struct Sha256(pub [u8; 32]);
+pub enum Mode { Flat, Recursive }
+pub struct Fixed { pub hash: Sha256, pub mode: Mode }
+
+fn field(nar: &mut Vec<u8>, data: &[u8]) {
+    nar.extend_from_slice(&(data.len() as u64).to_le_bytes());
+    nar.extend_from_slice(data);
+    while nar.len() % 8 != 0 { nar.push(0); }
+}
+
+impl Fixed {
+    // The recursive fixture is a non-executable regular file.
+    pub fn regular(data: &[u8]) -> Fixed {
+        let mut nar = Vec::new();
+        for label in ["nix-archive-1", "(", "type", "regular", "contents"] {
+            field(&mut nar, label.as_bytes());
+        }
+        field(&mut nar, data);
+        field(&mut nar, b")");
+        Fixed { hash: Sha256(std::sha256::digest(&nar)), mode: Mode::Recursive }
+    }
+
+    pub fn flat(data: &[u8]) -> Fixed {
+        Fixed { hash: Sha256(std::sha256::digest(data)), mode: Mode::Flat }
+    }
+
+    pub fn method(&self) -> &'static str {
+        match self.mode { Mode::Flat => "sha256", Mode::Recursive => "r:sha256" }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self.mode { Mode::Flat => "flat", Mode::Recursive => "recursive" }
+    }
+
+    pub fn modulo(&self, output: &str) -> [u8; 32] {
+        let key = format!("fixed:out:{}:{}:{}", self.method(), path::hex(&self.hash.0), output);
+        std::sha256::digest(key.as_bytes())
+    }
+
+    pub fn output(&self, name: &str) -> StorePath {
+        match self.mode {
+            Mode::Flat => path::make("output:out", name, &self.modulo("")),
+            Mode::Recursive => path::make("source", name, &self.hash.0),
+        }
+    }
+}

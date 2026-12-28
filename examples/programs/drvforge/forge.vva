@@ -67,6 +67,7 @@ pub enum System { Linux64 }
 pub enum Builder { Shell }
 
 use crate::path;
+use crate::fixed::Fixed;
 
 pub struct Recipe {
     pub name: String,
@@ -105,7 +106,7 @@ impl Recipe {
         self
     }
 
-    fn aterm(&self, out: &str, dev: Option<&str>, modulo: bool) -> String {
+    fn aterm(&self, out: &str, dev: Option<&str>, fixed: Option<&Fixed>, modulo: bool) -> String {
         let system = match self.system { System::Linux64 => "x86_64-linux" };
         let builder = match self.builder { Builder::Shell => "/bin/sh" };
         let mut fields = self.env.clone();
@@ -119,8 +120,16 @@ impl Recipe {
             fields.insert("dev".to_string(), dev.to_string());
             body.push_str(&format!("(\"dev\",{},\"\",\"\"),", quoted(dev)));
         }
-        body.push_str(&format!("(\"out\",{},\"\",\"\")],[{}],[],{},{},[\"-c\",{}],[",
-                              quoted(out), self.script.inputs(modulo), quoted(system), quoted(builder), quoted(&self.script.text)));
+        let (method, hash) = if let Some(pin) = fixed {
+            let hash = path::hex(&pin.hash.0);
+            fields.insert("outputHash".to_string(), hash.clone());
+            fields.insert("outputHashMode".to_string(), pin.name().to_string());
+            fields.insert("outputHashAlgo".to_string(), "sha256".to_string());
+            (pin.method(), hash)
+        } else { ("", String::new()) };
+        body.push_str(&format!("(\"out\",{},{},{})],[{}],[],{},{},[\"-c\",{}],[",
+            quoted(out), quoted(method), quoted(&hash), self.script.inputs(modulo),
+            quoted(system), quoted(builder), quoted(&self.script.text)));
         for (key, value) in &fields {
             if !body.ends_with("[") { body.push(','); }
             body.push_str(&format!("({},{})", quoted(key), quoted(value)));
@@ -133,14 +142,14 @@ impl Recipe {
 impl Recipe {
     fn output(&self, split: bool, modulo: bool) -> ([u8; 32], StorePath) {
         let dev = if split { Some("") } else { None };
-        let masked = self.aterm("", dev, modulo);
+        let masked = self.aterm("", dev, None, modulo);
         let hash = std::sha256::digest(masked.as_bytes());
         let out = path::make("output:out", &self.name, &hash);
         (hash, out)
     }
 
-    fn install(&self, dir: &mut Directory, out: StorePath, dev: Option<&str>) -> Output {
-        let body = self.aterm(out.as_str(), dev, false);
+    fn install(&self, dir: &mut Directory, out: StorePath, dev: Option<&str>, fixed: Option<&Fixed>) -> Output {
+        let body = self.aterm(out.as_str(), dev, fixed, false);
         let name = format!("{}.drv", self.name);
         let digest = std::sha256::digest(body.as_bytes());
         let drv = path::make(&self.script.text_kind(), &name, &digest);
@@ -148,22 +157,28 @@ impl Recipe {
         file.write_all(body.as_bytes()).unwrap();
 
         // A consumer substitutes this *unmasked* hash, recursively.
-        let modulo = if self.script.paths.is_empty() { digest } else {
-            std::sha256::digest(self.aterm(out.as_str(), dev, true).as_bytes())
+        let modulo = if let Some(pin) = fixed { pin.modulo(out.as_str()) }
+        else if self.script.paths.is_empty() { digest } else {
+            std::sha256::digest(self.aterm(out.as_str(), dev, None, true).as_bytes())
         };
         Output { path: out, drv: drv.as_str().to_string(), modulo: path::hex(&modulo), bit: 1 }
     }
 
     pub fn write(&self, dir: &mut Directory) -> Single {
         let (_, out) = self.output(false, true);
-        Single { out: self.install(dir, out, None) }
+        Single { out: self.install(dir, out, None, None) }
+    }
+
+    pub fn write_fixed(&self, dir: &mut Directory, pin: Fixed) -> Single {
+        let out = pin.output(&self.name);
+        Single { out: self.install(dir, out, None, Some(&pin)) }
     }
 
     pub fn write_pair(&self, dir: &mut Directory) -> Pair {
         let (hash, out) = self.output(true, true);
         let name = format!("{}-dev", self.name);
         let dev = path::make("output:dev", &name, &hash);
-        let first = self.install(dir, out, Some(dev.as_str()));
+        let first = self.install(dir, out, Some(dev.as_str()), None);
         let second = Output { path: dev, drv: first.drv.clone(), modulo: first.modulo.clone(), bit: 2 };
         Pair { out: first, dev: second }
     }

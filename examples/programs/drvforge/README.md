@@ -14,7 +14,7 @@ network, host mounts or added privileges.
 docker pull nixos/nix:2.24.11
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --entry texts --engine native --grant args --grant out -- foo abc
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 5
+  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 6
 done
 ```
 
@@ -45,3 +45,9 @@ path for serialization and references, the other by unmasked dependency
 hash for hashing. The control file shows what happens if only that
 substitution is omitted when computing the leaf output. Raw shell literals
 are trusted. The type tracks output interpolation, not arbitrary shell code.
+
+Stage 6 fetches a local file URL with the image's curl and a flat SHA-256
+pin. A second fixed output uses the recursive hash of a non-executable
+regular file. See the [NAR format](https://nix.dev/manual/nix/latest/protocols/nix-archive).
+A third recipe consumes the recursive output. Only SHA-256 and these two
+ingestion modes are represented.

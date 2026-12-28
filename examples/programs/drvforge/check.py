@@ -72,7 +72,7 @@ def compare(engine, through):
             control.unlink()
         actual = {"/nix/store/" + p.name: p.read_bytes() for p in Path(folder).iterdir()}
     expected = oracle(f'({(HERE / "fixtures.nix").read_text()}) {through}')
-    equal(len(expected), 5 + (through >= 3) + 3 * (through >= 5))
+    equal(len(expected), 5 + (through >= 3) + 3 * (through >= 5) + 3 * (through >= 6))
     equal(sorted(actual), sorted(expected))
     for path, body in expected.items():
         equal(actual[path], body)
@@ -88,6 +88,8 @@ def compare(engine, through):
         print(f"leaf Nix = modulo = {right.decode()}, paths-only = {wrong.decode()}")
         jobs["leaf"] = b"red green blue\n"
         count += 1
+    if through >= 6:
+        jobs["check-pin"] = b"violet ok\n"
     if jobs:
         realise(actual, jobs)
     return count + len(jobs)
@@ -103,6 +105,7 @@ def realise(actual, jobs):
         record = "\n".join([path, "", str(len(refs)), *refs, ""])
         files.extend([path, body.decode(), record])
     data = nix(r"""
+        echo violet > /tmp/forge.txt
         while test "$1" != --; do
             test ! -e "$1"
             printf %s "$2" > "$1"
@@ -125,7 +128,7 @@ def realise(actual, jobs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     options = parser.parse_args()
     done = count = 0
     try:

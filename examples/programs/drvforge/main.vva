@@ -1,3 +1,4 @@
+mod fixed;
 mod forge;
 mod path;
 
@@ -39,6 +40,13 @@ pub fn main(mut args: Arguments, mut files: Directory) {
         let last = extend("leaf", &middle.out, "blue");
         last.control(&mut files);
         last.write(&mut files);
+    }
+    if through >= 6 {
+        let fetch = forge::shell("fetch", "/root/.nix-profile/bin/curl -fsS file:///tmp/forge.txt -o $out")
+            .write_fixed(&mut files, fixed::Fixed::flat(b"violet\n"));
+        let packed = extend("packed", &fetch.out, "");
+        let archive = packed.write_fixed(&mut files, fixed::Fixed::regular(b"violet\n"));
+        extend("check-pin", &archive.out, "ok").write(&mut files);
     }
 }
 
