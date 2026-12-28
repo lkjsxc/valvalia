@@ -1,3 +1,5 @@
+mod publish;
+mod analysis;
 mod batch;
 mod worker;
 mod rounds;
@@ -42,11 +44,12 @@ fn depth(s: &str) -> Result<usize, Error> {
     }
 }
 
-fn command(board: &mut Board, stats: &mut frames::Frame, table: &mut table::Table, team: &mut rounds::Team, line: &str) -> Result<String, Error> {
+fn command(board: &mut Board, s: &mut analysis::Session, line: &str) -> Result<String, Error> {
     let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
     match op {
         "position" => {
             *board = fen::parse(arg)?;
+            publish::restart(&mut s.cursor);
             Ok(fen::write(board))
         }
         "move" => Ok(coordinate(parse_move(arg)?)),
@@ -67,38 +70,55 @@ fn command(board: &mut Board, stats: &mut frames::Frame, table: &mut table::Tabl
             let d = depth(arg)?;
             let mut nodes = 0u64;
             let line = reference::search(board, d, &material::Material {}, &mut nodes);
-            *stats = frames::fresh();
-            stats.nodes = nodes;
+            s.stats = frames::fresh();
+            s.stats.nodes = nodes;
             Ok(score::write(&line, d))
         }
-        "stats" if arg.is_empty() => Ok(frames::write(stats)),
+        "stats" if arg.is_empty() => Ok(frames::write(&s.stats)),
         "schedule" if arg == "normal" || arg == "reverse" => {
-            team.reverse = arg == "reverse";
+            s.team.reverse = arg == "reverse";
             Ok(format!("schedule {}", arg))
         }
+        "hold" => {
+            let d = depth(arg)?;
+            if d == 0 {
+                return Err(Error { at: 0, reason: "depth" });
+            }
+            if s.cursor.cancelled {
+                return Err(Error { at: 0, reason: "cancelled" });
+            }
+            Ok(analysis::hold(s, board, d))
+        }
+        "submit" => {
+            match arg.parse::<usize>() {
+                Ok(i) if i < s.held.len() => Ok(analysis::deliver(s, i)),
+                _ => Err(Error { at: 0, reason: "handle" }),
+            }
+        }
+        "cancel" if arg.is_empty() => Ok(analysis::cancel(s)),
         "go" => {
             let d = depth(arg)?;
             if d == 0 {
                 return Err(Error { at: 0, reason: "depth" });
             }
-            Ok(rounds::deepen(team, board, d, stats))
+            Ok(analysis::deepen(s, board, d))
         }
         "table" => {
             let size = match arg.parse::<usize>() {
                 Ok(n) if n <= 4096 => n,
                 _ => return Err(Error { at: 0, reason: "capacity" }),
             };
-            *table = table::new(size);
-            Ok(format!("table {}", table.capacity()))
+            s.table = table::new(size);
+            Ok(format!("table {}", s.table.capacity()))
         }
         "cached" => {
             let d = depth(arg)?;
-            let line = prune::search(board, d, &material::Material {}, stats, table);
+            let line = prune::search(board, d, &material::Material {}, &mut s.stats, &mut s.table);
             Ok(score::write(&line, d))
         }
         "prune" => {
             let d = depth(arg)?;
-            let line = prune::search(board, d, &material::Material {}, stats, &mut table::new(0));
+            let line = prune::search(board, d, &material::Material {}, &mut s.stats, &mut table::new(0));
             Ok(score::write(&line, d))
         }
         "count" => Ok(divide::print(&divide::divide(board, depth(arg)?))),
@@ -112,12 +132,10 @@ const INITIAL: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
 fn script(text: &str) -> String {
     let mut board = fen::parse(INITIAL).ok().unwrap();
-    let mut stats = frames::fresh();
-    let mut table = table::new(128);
-    let mut team = rounds::team(128);
+    let mut session = analysis::session();
     let mut out = String::new();
     for line in text.lines() {
-        match command(&mut board, &mut stats, &mut table, &mut team, line) {
+        match command(&mut board, &mut session, line) {
             Ok(s) => out.push_str(&s),
             Err(e) => out.push_str(&format!("error {} {}", e.at, e.reason)),
         }

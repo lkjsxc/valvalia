@@ -80,3 +80,30 @@ changes. A worker with no root moves returns an empty proposal. The
 owner checks that every expected index and root is represented once,
 then compares by score and root index. `stats` includes one root visit
 and both workers' totals for the last completed depth.
+
+## Publication
+
+A script starts on search 1. Each successful `position` and each `go`
+starts a new search, even on an unchanged board. Depth one is expected
+first. Only a complete batch for the active search and the next depth
+advances this cursor. The serial `go` command publishes immediately
+after each join. Its depth rows are the publication log.
+
+To control the interval between join and collection use these commands.
+
+| Command | Result |
+| --- | --- |
+| `hold D` | Compute one positive depth, then print `held HANDLE ID D`. |
+| `submit HANDLE` | Print `publish ID D` followed by the selected line or `discard ID D REASON`. |
+| `cancel` | Print `cancel ID` and stop accepting replies and computing holds for this ID. |
+
+Handles start at 0 and remain addressable for the script, so duplicate
+delivery and retries of early submissions are observable. Rejection
+never rolls back table writes. The owner checks cancellation, identity,
+depth and proposal completeness before publishing. A linear move token
+cannot certify that an owned proposal still describes the current search.
+
+For the smallest stale-result example, use `fixtures/replacement.in`.
+Submitting handle 0 must print `discard 2 1 obsolete` before handle 1
+publishes h7h8q. The harness removes only the identity guard from a copy
+under `target/`. It requires the exact wrong transcript, including a7a8q.

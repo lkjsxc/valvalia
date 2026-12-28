@@ -1,6 +1,5 @@
-use crate::batch::{self, Batch, Request};
+use crate::batch::{Batch, Request};
 use crate::board::Board;
-use crate::frames::Frame;
 use crate::legal;
 use crate::score;
 use crate::worker::{self, Worker};
@@ -37,18 +36,4 @@ pub fn round(team: &mut Team, root: &mut Board, request: Request) -> Batch {
     replies.push(worker::take(&mut team.left));
     replies.push(worker::take(&mut team.right));
     Batch { request, roots: plan.roots, replies, terminal }
-}
-
-pub fn deepen(team: &mut Team, b: &mut Board, limit: usize, stats: &mut Frame) -> String {
-    let mut text = String::new();
-    for depth in 1..limit + 1 {
-        let batch = round(team, b, Request { id: 1, depth });
-        assert!(batch::complete(&batch));
-        *stats = batch::totals(&batch);
-        if depth > 1 {
-            text.push('\n');
-        }
-        text.push_str(&score::write(batch::winner(&batch), depth));
-    }
-    text
 }

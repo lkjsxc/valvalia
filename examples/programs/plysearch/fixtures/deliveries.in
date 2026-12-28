@@ -1,0 +1,19 @@
+position 7k/8/6K1/8/8/8/8/8 b - - 0 1
+hold 2
+submit 0
+hold 1
+submit 1
+submit 1
+submit 0
+submit 0
+position 7k/8/6K1/8/8/8/8/8 b - - 0 1
+hold 1
+cancel
+submit 2
+hold 1
+submit 99
+position 7k/8/6K1/8/8/8/8/8 b - - 0 1
+hold 1
+submit 2
+submit 3
+stats

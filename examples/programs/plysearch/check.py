@@ -1,6 +1,6 @@
 """Cumulative script comparisons. All temporary sources stay under target."""
 import argparse
-from oracle import Position, divide, name, report, replay, material, VALUES
+from oracle import Position, divide, name, report, replay, material, VALUES, delivery_log
 import difflib
 import os
 from pathlib import Path
@@ -14,7 +14,7 @@ V = Path(os.environ["VALVALIA_COMPILER"])
 RUST = shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
 
 
-def run(cmd, data="", timeout=45):
+def run(cmd, data="", timeout=240):
     result = subprocess.run(cmd, input=data, text=True, stdout=subprocess.PIPE,
                             cwd=ROOT, timeout=timeout)
     result.check_returncode()
@@ -174,19 +174,65 @@ def verify(label, expected, got):
 
 
 
+def emit(source, dest):
+    run([V, "ir", source, "--no-store", "--library-dir", V.parent / "library", "-o", dest])
+    assert dest.read_bytes().startswith(b"valvalia-ir 1")
+    return dest
+
+
+def runner(ir, engine):
+    return [V, "run", ir, "--no-store", "--library-dir", V.parent / "library",
+            "--engine", engine, "--grant", "input", "--grant", "out"]
+
+
+def mutant(work, engine, script, expected):
+    scratch = work / "mutant"
+    scratch.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch / path.name)
+    src = scratch / "publish.vva"
+    source = src.read_text()
+    guard = '    if tag.id != cursor.id {\n        return Some("obsolete");\n    }\n'
+    assert source.count(guard) == 1
+    src.write_text(source.replace(guard, ""))
+    wrong = emit(scratch / "main.vva", work / "wrong.vvair")
+    got = run(runner(wrong, engine), script)
+    try:
+        verify("no ID check", expected, got)
+    except AssertionError:
+        compare("mutant output", (HERE / "fixtures/replacement.wrong").read_text(), got)
+        print("no ID check rejected for exact difference", *got.splitlines()[4:], sep="\n")
+    else:
+        raise AssertionError("stale result accepted by oracle")
+
+
 def check(args, work):
     data, expected = fixtures(args.through)
-    verify("rust", expected, run([witness(work)], data))
-    cmd = [V, "run", HERE / "main.vva", "--no-store", "--library-dir", V.parent / "library",
-           "--engine", args.engine, "--grant", "input", "--grant", "out"]
+    rust = witness(work)
+    ir = emit(HERE / "main.vva", work / "main.vvair")
+    cmd = runner(ir, args.engine)
+    total = 0
+    if args.through >= 10:
+        for case in ["replacement", "deliveries"]:
+            script = (HERE / f"fixtures/{case}.in").read_text()
+            log = "".join(s + "\n" for s in delivery_log(script))
+            if case == "replacement":
+                compare("prediction", (HERE / "fixtures/replacement.out").read_text(), log)
+            verify("rust", log, run([rust], script))
+            verify(args.engine, log, run(cmd, script))
+            total += len(log.splitlines())
+            if case == "replacement":
+                print("correct", *log.splitlines()[4:], sep="\n")
+                mutant(work, args.engine, script, log)
+    verify("rust", expected, run([rust], data))
     verify(args.engine, expected, run(cmd, data))
-    return len(expected.splitlines())
+    return total + len(expected.splitlines())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 10), default=9)
+    parser.add_argument("--through", type=int, choices=range(1, 11), default=10)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

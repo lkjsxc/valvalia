@@ -208,3 +208,48 @@ def replay(b, row):
         b = b.child(step)
     assert len(moves) == depth or not b.legal()
     assert score == (-1)**len(moves) * search(b, 0)[0]
+
+
+def delivery_log(script):
+    """Predict from the command stream. Held work captures a position copy."""
+    current, next_depth, cancelled = 1, 1, False
+    held = []
+    for command in script.splitlines():
+        op, _, arg = command.partition(" ")
+        if op == "position":
+            current += 1
+            next_depth, cancelled = 1, False
+            b = Position.parse(arg)
+            yield b.fen()
+        elif op == "cancel":
+            cancelled = True
+            yield f"cancel {current}"
+        elif op == "hold":
+            if cancelled:
+                yield "error 0 cancelled"
+                continue
+            yield f"held {len(held)} {current} {arg}"
+            held.append((current, int(arg), Position.parse(b.fen())))
+        elif op == "submit":
+            if int(arg) >= len(held):
+                yield "error 0 handle"
+                continue
+            ident, depth, position = held[int(arg)]
+            prefix = f"discard {ident} {depth} "
+            if cancelled:
+                yield prefix + "cancelled"
+            elif current != ident:
+                yield prefix + "obsolete"
+            elif depth != next_depth:
+                yield prefix + ("duplicate" if depth < next_depth else "early")
+            else:
+                next_depth += 1
+                yield f"publish {ident} {depth}"
+                yield report(position, depth)
+        elif op == "stats":
+            # This fixture has one legal move. The held depth-one
+            # child was evaluated by the same worker before cancellation.
+            assert len(b.legal()) == 1
+            yield "nodes 2 cutoffs 0 hits 1 collisions 0"
+        else:
+            raise AssertionError(op)

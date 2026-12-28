@@ -1,0 +1,62 @@
+use crate::batch::{self, Batch, Request};
+use crate::board::Board;
+use crate::frames::{self, Frame};
+use crate::publish::{self, Cursor};
+use crate::rounds::{self, Team};
+use crate::table::{self, Table};
+
+pub struct Session {
+    pub cursor: Cursor,
+    pub team: Team,
+    pub stats: Frame,
+    pub table: Table,
+    pub held: Vec<Batch>,
+}
+
+pub fn session() -> Session {
+    Session {
+        cursor: publish::initial(),
+        team: rounds::team(128),
+        stats: frames::fresh(),
+        table: table::new(128),
+        held: Vec::new(),
+    }
+}
+
+fn compute(s: &mut Session, b: &mut Board, depth: usize) -> Batch {
+    let request = Request { id: s.cursor.id, depth };
+    let result = rounds::round(&mut s.team, b, request);
+    s.stats = batch::totals(&result);
+    result
+}
+
+pub fn deepen(s: &mut Session, b: &mut Board, limit: usize) -> String {
+    publish::restart(&mut s.cursor);
+    let mut text = String::new();
+    for depth in 1..limit + 1 {
+        let batch = compute(s, b, depth);
+        if depth > 1 {
+            text.push('\n');
+        }
+        text.push_str(&publish::submit(&mut s.cursor, &batch, false));
+    }
+    text
+}
+
+// Retain joined replies, including after delivery. The script can
+// redeliver a handle to exercise idempotence without forging a payload.
+pub fn hold(s: &mut Session, b: &mut Board, depth: usize) -> String {
+    let batch = compute(s, b, depth);
+    let index = s.held.len();
+    s.held.push(batch);
+    format!("held {} {} {}", index, s.cursor.id, depth)
+}
+
+pub fn deliver(s: &mut Session, index: usize) -> String {
+    publish::submit(&mut s.cursor, &s.held[index], true)
+}
+
+pub fn cancel(s: &mut Session) -> String {
+    s.cursor.cancelled = true;
+    format!("cancel {}", s.cursor.id)
+}
