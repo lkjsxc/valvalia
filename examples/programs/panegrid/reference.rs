@@ -22,7 +22,9 @@ fn main() {
     let log: Vec<Vec<usize>> = text.lines().map(|l|l.split_whitespace().map(|s|s.parse().unwrap()).collect()).collect();
     cells::<8>(&log);
     cells::<16>(&log);
+    // Each following scene starts afresh.
     for a in &log { if a[0] == 4 { decode(a); } }
+    replay(&log);
 }
 fn decode(a: &[usize]) {
     let bytes: Vec<_> = a[2..].iter().map(|&n| n as u8).collect();
@@ -67,6 +69,71 @@ fn write_cell(row: &mut [u64], w:usize, cursor:&mut usize, last:&mut Option<usiz
             }
             *last=Some(end);
             *cursor=if end%w==w-1 {end} else {end+1};
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pane {
+    id: usize, left: usize, top: usize, visible: bool,
+    width: usize, rows: Vec<Vec<u64>>, limit: usize, past: Vec<Vec<u64>>,
+    x: usize, y: usize, last: Option<usize>
+}
+impl Pane {
+    fn position(&mut self,x:usize,y:usize) {
+        self.x=x.min(self.width-1);
+        self.y=y.min(self.rows.len()-1);
+        self.last=self.x.checked_sub(1);
+    }
+    fn scroll(&mut self,t:usize,b:usize,n:usize) {
+        for _ in 0..n {
+            self.past.push(self.rows.remove(t));
+            if self.past.len()>self.limit { self.past.remove(0); }
+            self.rows.insert(b-1,vec![0;self.width]);
+        }
+    }
+    fn write(&mut self,a:&[usize]) {
+        let bytes:Vec<u8>=a[3..].iter().map(|&v|v as u8).collect();
+        match std::str::from_utf8(&bytes) {
+            Err(e)=>println!("E {} {}",self.id,e.valid_up_to()),
+            Ok(text)=>for c in text.chars(){
+                match c {
+                    '\r'=>self.position(0,self.y),
+                    '\t'=>self.position((self.x/4+1)*4,self.y),
+                    '\n'=>{
+                        let h=self.rows.len();
+                        if self.y==h-1 {self.scroll(0,h,1);} else {self.y+=1;}
+                        self.last=self.x.checked_sub(1);
+                    }
+                    _=>write_cell(&mut self.rows[self.y],self.width,&mut self.x,&mut self.last,c as usize,a[2])
+                }
+            }
+        }
+    }
+    fn dump(&self) {
+        print!("C {} {}",self.x,self.y);
+        for cell in self.rows.iter().flatten(){print!(" {cell}");}
+        print!("\nH {}",self.past.len());
+        for cell in self.past.iter().flatten(){print!(" {cell}");}
+        println!();
+    }
+}
+fn replay(log:&[Vec<usize>]){
+    let mut panes:Vec<Pane>=vec![];
+    for a in log {
+        match a[0] {
+            10=>panes.clear(),
+            11=>panes.push(Pane{id:a[1],left:a[2],top:a[3],visible:true,width:a[4],rows:vec![vec![0;a[4]];a[5]],limit:a[6],..Default::default()}),
+            12..=15=>{
+                let p=panes.iter_mut().find(|p|p.id==a[1]).unwrap();
+                match a[0] {
+                    12=>p.position(a[2],a[3]),
+                    13=>p.write(a),
+                    14=>p.scroll(a[2],a[3],a[4]),
+                    _=>p.dump()
+                }
+            }
+            _=>()
         }
     }
 }

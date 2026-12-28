@@ -1,0 +1,71 @@
+use crate::decode::Event;
+use crate::glyph;
+use crate::history::{self, History};
+use crate::input;
+use crate::row::{self, Screen};
+
+pub struct Pane {
+    pub id: usize,
+    pub screen: Screen<80>,
+    pub history: History<80>,
+    pub left: usize,
+    pub top: usize,
+    pub visible: bool,
+}
+
+pub fn create(a: &[usize]) -> Pane {
+    Pane {
+        id: a[1],
+        left: a[2],
+        top: a[3],
+        screen: row::screen::<80>(a[4], a[5]),
+        history: history::ring::<80>(a[6]),
+        visible: true,
+    }
+}
+
+fn apply(p: &mut Pane, e: Event, style: usize, rules: &[glyph::Width]) {
+    let s = &mut p.screen;
+    let x = s.x;
+    let y = s.y;
+    match e {
+        Event::Cr => row::position(s, 0, y),
+        Event::Tab => row::position(s, (x / 4 + 1) * 4, y),
+        Event::Lf => {
+            s.after_edge = false;
+            let height = s.rows.len();
+            if s.y + 1 == height {
+                history::scroll(s, &mut p.history, 0, height, 1);
+            } else {
+                s.y += 1;
+            }
+        }
+        Event::Glyph(n) => row::put(s, n, style, glyph::columns(rules, n)),
+    }
+}
+
+fn write(p: &mut Pane, a: &[usize], rules: &[glyph::Width], out: &mut String) {
+    let bytes: Vec<u8> = a[3..].iter().map(|n| *n as u8).collect();
+    let mut events = Vec::new();
+    match input::split(&bytes, bytes.len(), &mut events) {
+        Ok(()) => {
+            for e in events {
+                apply(p, e, a[2], rules);
+            }
+        }
+        Err(e) => out.push_str(&format!("E {} {}\n", p.id, e.offset)),
+    }
+}
+
+pub fn edit(p: &mut Pane, a: &[usize], rules: &[glyph::Width], out: &mut String) {
+    match a[0] {
+        12 => row::position(&mut p.screen, a[2], a[3]),
+        13 => write(p, a, rules, out),
+        14 => history::scroll(&mut p.screen, &mut p.history, a[2], a[3], a[4]),
+        15 => {
+            crate::dump(&p.screen, out);
+            history::dump(&p.history, p.screen.width, out);
+        }
+        _ => {}
+    }
+}

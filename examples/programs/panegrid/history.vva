@@ -1,0 +1,54 @@
+use crate::row::{self, Row, Screen};
+
+pub struct History<const N: usize> {
+    slots: Vec<Row<N>>,
+    head: usize,
+    limit: usize,
+}
+
+pub fn ring<const N: usize>(limit: usize) -> History<N> {
+    History { slots: Vec::new(), head: 0, limit }
+}
+
+fn keep<const N: usize>(h: &mut History<N>, line: Row<N>) {
+    if h.limit == 0 {
+        return;
+    }
+    if h.slots.len() < h.limit {
+        h.slots.push(line);
+    } else {
+        h.slots[h.head] = line;
+        h.head = (h.head + 1) % h.limit;
+    }
+}
+
+pub fn scroll<const N: usize>(
+    s: &mut Screen<N>,
+    h: &mut History<N>,
+    top: usize,
+    bottom: usize,
+    count: usize,
+) {
+    // Only lines in the half-open region take part. Blank rows pushed
+    // off the top count as history too.
+    for _ in 0..count {
+        keep(h, s.rows[top]);
+        let region = &mut s.rows[top..bottom];
+        for y in 1..region.len() {
+            let (before, after) = region.split_at_mut(y);
+            before[y - 1] = after[0];
+        }
+        region[bottom - top - 1] = row::empty::<N>();
+    }
+}
+
+pub fn dump<const N: usize>(h: &History<N>, width: usize, out: &mut String) {
+    out.push_str(&format!("H {}", h.slots.len()));
+    for index in 0..h.slots.len() {
+        let row = (h.head + index) % h.slots.len();
+        for x in 0..width {
+            out.push_str(&format!(" {}", h.slots[row].cells[x]));
+        }
+    }
+    out.push('\n');
+}
