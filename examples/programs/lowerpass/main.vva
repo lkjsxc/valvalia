@@ -1,3 +1,4 @@
+mod execute;
 mod model;
 mod error;
 mod reader;
@@ -5,6 +6,7 @@ mod display;
 
 fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     display::write(f, text);
+    if stage >= 2 { text.push_str(&format!("source {}\n", execute::run(f).show())); }
 }
 
 fn batch(source: &str, stage: usize) -> String {

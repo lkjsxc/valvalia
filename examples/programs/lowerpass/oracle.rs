@@ -125,6 +125,9 @@ fn reference(s: &str, stage: usize) -> String {
         Ok(fs) => {
             for f in fs {
                 print_source(&f, &mut out);
+                if stage >= 2 {
+                    writeln!(out, "source {}", run(&f)).unwrap();
+                }
             }
         }
         Err(e) => out.push_str(&e),
@@ -139,4 +142,39 @@ fn main() {
     for p in s.split('%') {
         print!("{}%\n", reference(p, n.parse().unwrap()));
     }
+}
+
+fn run(f: &Program) -> String {
+    let mut regs = [0i32; 32];
+    let mut pc = 0;
+    for _ in 0..10000 {
+        for w in &f.blocks[pc] {
+            let arg = |i: usize| w[i].parse::<usize>().unwrap();
+            let val = |i| regs[arg(i)];
+            let dest = arg(1);
+            regs[dest] = match w[0].as_str() {
+                "go" => {
+                    pc = dest;
+                    break;
+                }
+                "br" => {
+                    pc = arg(if val(1) != 0 { 2 } else { 3 });
+                    break;
+                }
+                "ret" => return format!("{} {}", val(1), val(2)),
+                "in" => f.args[arg(2)],
+                "lit" => w[2].parse().unwrap(),
+                "mov" => val(2),
+                "add" => val(2).wrapping_add(val(3)),
+                "sub" => val(2).wrapping_sub(val(3)),
+                "mul" => val(2).wrapping_mul(val(3)),
+                "eq" => (val(2) == val(3)) as i32,
+                "lt" => (val(2) < val(3)) as i32,
+                "div" if val(3) == 0 => return "division-by-zero".into(),
+                "div" => val(2).wrapping_div(val(3)),
+                _ => unreachable!(),
+            };
+        }
+    }
+    "fuel".into()
 }

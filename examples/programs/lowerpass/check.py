@@ -2,6 +2,7 @@
 import argparse
 import difflib
 import os
+import random
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,6 +22,23 @@ def cases():
     yield "spacing", "  fn  001 -8\n\nblock 0\n lit 7 -2147483648\nret 7 0\nend"
     for path in sorted((HERE / "fixtures").glob("*.lp")):
         yield path.stem, path.read_text()
+    rng = random.Random(4288)
+    for n in range(16):
+        lines = [f"fn {rng.randint(-25, 25)} {rng.randint(-25, 25)}",
+                 "block 0", "in 0 0", "in 1 1", "lt 2 0 1", "br 2 1 2"]
+        for b in range(1, 4):
+            lines.append(f"block {b}")
+            for _ in range(6):
+                op = rng.choice(["mul", "add", "eq", "div", "sub", "mov", "lit"])
+                d, x, y = rng.choices(range(6), k=3)
+                if op == "lit":
+                    lines.append(f"lit {d} {rng.randrange(-50, 50)}")
+                elif op == "mov":
+                    lines.append(f"mov {d} {x}")
+                else:
+                    lines.append(f"{op} {d} {x} {y}")
+            lines.append("go 3" if b < 3 else "ret 3 4")
+        yield f"seed-{n}", "\n".join(lines + ["end"])
     for i, bad in enumerate([
         "", "fun 2", "fn a 7", "fn 2 1\nend", "fn 0 0\nblock 1",
         "fn 7 -1\nblock 0\nret 1 1", "fn 0 1\nret 0 1",
@@ -58,7 +76,7 @@ def check(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:
         check(args.engine, args.through, Path(path))
