@@ -1,3 +1,4 @@
+mod manual;
 mod cleanup;
 mod retry;
 mod race;
@@ -21,4 +22,5 @@ fn main() {
     if stage >= 6 { print!("{}", race::demo()); }
     if stage >= 7 { print!("{}", retry::demo()); }
     if stage >= 8 { print!("{}", cleanup::demo()); }
+    if stage >= 9 { print!("{}", manual::demo()); }
 }

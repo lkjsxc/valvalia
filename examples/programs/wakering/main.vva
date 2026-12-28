@@ -1,3 +1,5 @@
+mod straight;
+mod manual;
 mod cleanup;
 mod retry;
 mod race;
@@ -21,4 +23,9 @@ pub fn main(mut args: Arguments, mut out: Stdout) {
     if stage >= 6 { out.write(race::demo().as_bytes()); }
     if stage >= 7 { out.write(retry::demo().as_bytes()); }
     if stage >= 8 { out.write(cleanup::demo().as_bytes()); }
+    if stage >= 9 {
+        let trace = manual::demo();
+        assert_eq!(trace, straight::demo());
+        out.write(trace.as_bytes());
+    }
 }

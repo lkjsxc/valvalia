@@ -48,13 +48,33 @@ impl Context {
     }
 
     fn submit(&mut self, job: Box<dyn Runnable>) -> usize {
+        let id = self.register();
+        self.incoming.push_back(job);
+        id
+    }
+
+    pub fn register(&mut self) -> usize {
         let id = self.handles.len();
         self.tree.register();
         self.handles.push(Waker::new(id));
         self.queued.push(false);
-        self.incoming.push_back(job);
         self.schedule(id);
         id
+    }
+
+    pub fn next(&mut self) -> Option<usize> {
+        if self.ready.is_empty() {
+            if !self.clock.advance() {
+                return None;
+            }
+            while let Some(target) = self.clock.due() {
+                self.wake(&target);
+            }
+        }
+        let id = self.ready.pop_front()?;
+        self.current = id;
+        self.queued[id] = false;
+        Some(id)
     }
 
     pub fn again(&mut self) {
@@ -128,15 +148,7 @@ impl Pool {
                     self.cx.event("cancelled", gone);
                 }
             }
-            if self.cx.ready.is_empty() {
-                if !self.cx.clock.advance() { break; }
-                while let Some(target) = self.cx.clock.due() {
-                    self.cx.wake(&target);
-                }
-            }
-            let id = self.cx.ready.pop_front().unwrap();
-            self.cx.current = id;
-            self.cx.queued[id] = false;
+            let Some(id) = self.cx.next() else { break; };
             if self.cx.tree.cancelling(id) { continue; }
             if self.results[id].is_some() {
                 self.cx.event("poll-completed", id);

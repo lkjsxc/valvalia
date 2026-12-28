@@ -65,13 +65,15 @@ def expected(stage):
         answer += (HERE / "retry.txt").read_bytes()
     if stage >= 8:
         answer += (HERE / "cleanup.txt").read_bytes()
+    if stage >= 9:
+        answer += (HERE / "manual.txt").read_bytes()
     return answer
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     if args.mutant and args.through != 6:
@@ -80,7 +82,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         dest = Path(tmp)
         for path in HERE.glob("*.vva"):
-            if path.name != "main.vva":
+            if path.name not in {"main.vva", "straight.vva"}:
                 (dest / path.with_suffix(".rs").name).write_bytes(path.read_bytes())
         (dest / "witness.rs").write_bytes((HERE / "witness.rs").read_bytes())
         rust = dest / "witness"

@@ -1,0 +1,85 @@
+//! A scoped queue can borrow from its caller. A pause returns the time
+//! of resumption, which may be used to compute the next deadline.
+use crate::executor::{Context, Pool, Task};
+
+pub fn pause(cx: &mut Context, delay: usize) {
+    cx.event("wait", delay);
+    let target = cx.handle(cx.current);
+    cx.clock.arm(cx.clock.now + delay, target);
+}
+
+pub fn scoped<T: Task<Context, Output = usize>>(mut jobs: Vec<T>) -> String {
+    let mut pool = Pool::new();
+    let cx = &mut pool.cx;
+    let mut done = 0;
+    for _ in 0..jobs.len() {
+        cx.register();
+    }
+    while let Some(id) = cx.next() {
+        cx.event("poll", cx.clock.now);
+        if let Some(value) = jobs[id].poll(cx) {
+            cx.event("return", value);
+            done += 1;
+        }
+    }
+    assert_eq!(done, jobs.len());
+    std::mem::take(&mut cx.log)
+}
+
+enum Machine<'a> {
+    Echo(&'a str, String),
+    EchoResume(&'a str, String),
+    Pulse(usize),
+    Measure,
+    Second(usize),
+    Finish(usize),
+}
+
+impl<'a> Task<Context> for Machine<'a> {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if let Machine::EchoResume(input, suffix) = &*self {
+            return Some(input.len() + suffix.len() + cx.clock.now);
+        }
+        match self {
+            Machine::Echo(input, suffix) => {
+                let owned = std::mem::take(suffix);
+                *self = Machine::EchoResume(*input, owned);
+                pause(cx, 3);
+                None
+            }
+            Machine::EchoResume(_, _) => None,
+            Machine::Pulse(left) => {
+                if *left == 0 {
+                    return Some(cx.clock.now);
+                }
+                *left -= 1;
+                pause(cx, 1);
+                None
+            }
+            Machine::Measure => {
+                *self = Machine::Second(cx.clock.now);
+                pause(cx, 2);
+                None
+            }
+            Machine::Second(start) => {
+                let delta = cx.clock.now - *start;
+                *self = Machine::Finish(delta);
+                pause(cx, delta + 1);
+                None
+            }
+            Machine::Finish(delta) => Some(cx.clock.now - *delta),
+        }
+    }
+}
+
+pub fn demo() -> String {
+    let text = String::from("ring");
+    let jobs = vec![
+        Machine::Echo(&text, String::from("!")),
+        Machine::Pulse(3),
+        Machine::Measure,
+    ];
+    scoped(jobs)
+}

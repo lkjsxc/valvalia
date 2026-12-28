@@ -1,0 +1,67 @@
+use crate::executor::{Context, Task};
+use crate::manual::{pause, scoped};
+
+trait Pause {
+    fn wait(&mut self, delay: usize) -> usize;
+}
+
+fn echo<P: Pause>(ops: &mut P, input: &str, suffix: String) -> usize {
+    let now = ops.wait(3);
+    input.len() + suffix.len() + now
+}
+
+fn pulse<P: Pause>(ops: &mut P) -> usize {
+    let mut now = 0;
+    for _ in 0..3 {
+        now = ops.wait(1);
+    }
+    now
+}
+
+fn measure<P: Pause>(ops: &mut P) -> usize {
+    let first = ops.wait(2);
+    let last = ops.wait(first + 1);
+    last - first
+}
+
+struct Driver<'a> {
+    turn: Option<suspend Pause<'a> -> usize>,
+    parked: bool,
+}
+
+impl<'a> Task<Context> for Driver<'a> {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        let mut turn = self.turn.take().unwrap();
+        if self.parked {
+            turn = match turn {
+                Pause::wait(_, k) => k.resume(cx.clock.now),
+                Done(n) => return Some(n),
+            };
+        }
+        match turn {
+            Done(n) => Some(n),
+            Pause::wait(delay, _) => {
+                pause(cx, delay);
+                self.parked = true;
+                self.turn = Some(turn);
+                None
+            }
+        }
+    }
+}
+
+pub fn demo() -> String {
+    let text = String::from("ring");
+    let turns: Vec<suspend Pause -> usize> = vec![
+        suspend echo(_, &text, String::from("!")),
+        suspend pulse(_),
+        suspend measure(_),
+    ];
+    let mut jobs = Vec::new();
+    for turn in turns {
+        jobs.push(Driver { turn: Some(turn), parked: false });
+    }
+    scoped(jobs)
+}
