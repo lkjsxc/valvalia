@@ -1,3 +1,5 @@
+mod disk;
+mod cache;
 mod image;
 mod audit;
 mod tree;
@@ -6,39 +8,43 @@ mod wire;
 use tree::Tree;
 use wire::{decode, hex};
 
-fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Option<()> {
+fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Result<(), i64> {
     let w: Vec<&str> = line.split_whitespace().collect();
-    if w.is_empty() { return Some(()); }
+    if w.is_empty() { return Ok(()); }
     if w.len() == 1 && w[0] == "image" {
-        let bytes = image::pack(t);
+        let bytes = image::pack(t)?;
         hex(out, &bytes);
         out.push(10);
-        return Some(());
+        return Ok(());
     }
-    if w.len() == 1 && w[0] == "reload" {
-        let bytes = image::pack(t);
-        *t = image::unpack(&bytes)?;
-        return Some(());
+    if w.len() == 1 && w[0] == "evicted" {
+        if t.cache.evictions == 0 || t.cache.writes == 0 { return Err(22); }
+        return Ok(());
     }
-    if w.len() < 2 { return None; }
-    let k = decode(w[1], 23)?;
+    if w.len() == 1 && w[0] == "reload" && !t.cache.persistent() {
+        let bytes = image::pack(t)?;
+        *t = image::unpack(&bytes).ok_or(22i64)?;
+        return Ok(());
+    }
+    if w.len() < 2 { return Err(22); }
+    let k = decode(w[1], 23).ok_or(22i64)?;
     if w[0] == "put" && w.len() == 3 {
-        let v = decode(w[2], 24)?;
-        t.put(&k, &v);
+        let v = decode(w[2], 24).ok_or(22i64)?;
+        t.put(&k, &v)?;
     } else if w[0] == "delete" && w.len() == 2 {
-        t.delete(&k);
+        t.delete(&k)?;
     } else if w[0] == "get" && w.len() == 2 {
-        match t.get(&k) {
+        match t.get(&k)? {
             Some(v) => hex(out, v),
             None => out.push(63),
         }
         out.push(10);
     } else if w[0] == "scan" && w.len() == 3 {
         let all = w[2] == "*";
-        let end = if all { Vec::new() } else { decode(w[2], 23)? };
-        let mut id = t.find(&k);
+        let end = if all { Vec::new() } else { decode(w[2], 23).ok_or(22i64)? };
+        let mut id = t.find(&k)?;
         while id != 0 {
-            let p = t.page(id).as_leaf();
+            let p = t.page(id)?.as_leaf();
             for i in p.lower(&k)..p.len() {
                 let row = p.row(i);
                 if !all && row.key >= end.as_slice() { break; }
@@ -51,22 +57,48 @@ fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Option<()> {
         }
         out.extend_from_slice(b".\n");
     } else {
-        return None;
+        return Err(22);
     }
-    Some(())
+    Ok(())
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let mut t = tree::new();
-    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+fn execute(t: &mut Tree, input: &mut Stdin) -> Result<Vec<u8>, i64> {
+    let text = String::from_utf8(input.read_to_end()?).map_err(|_| 22i64)?;
     let mut reply = Vec::new();
     let mut checking = false;
     for line in text.lines() {
         if line == "audit" { checking = true; continue; }
-        if command(&mut t, line, &mut reply).is_none() {
-            reply.extend_from_slice(b"error\n");
-        }
-        if checking { assert!(audit::valid(&t)); }
+        command(t, line, &mut reply)?;
+        if checking { audit::check(t)?; }
     }
-    out.write(&reply);
+    Ok(reply)
+}
+
+fn respond(out: &mut Stdout, result: Result<Vec<u8>, i64>) {
+    match result {
+        Ok(reply) => out.write(&reply),
+        Err(errno) => out.write(format!("error {}\n", errno).as_bytes()),
+    }
+}
+
+fn session(work: &mut Directory, input: &mut Stdin, width: usize) -> Result<Vec<u8>, i64> {
+    let guard = disk::lock(work)?;
+    let mut t = disk::open(work, width)?;
+    let reply = execute(&mut t, input)?;
+    disk::publish(work, &mut t)?;
+    drop(guard);
+    Ok(reply)
+}
+
+pub fn memory(mut input: Stdin, mut out: Stdout) {
+    let mut t = tree::new();
+    respond(&mut out, execute(&mut t, &mut input));
+}
+
+pub fn small(mut work: Directory, mut input: Stdin, mut out: Stdout) {
+    respond(&mut out, session(&mut work, &mut input, 4));
+}
+
+pub fn main(mut work: Directory, mut input: Stdin, mut out: Stdout) {
+    respond(&mut out, session(&mut work, &mut input, 16));
 }

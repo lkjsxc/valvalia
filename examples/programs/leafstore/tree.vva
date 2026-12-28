@@ -1,7 +1,8 @@
-use crate::page::{Page, blank, split, balance, MAX, MIN};
+use crate::page::{Page, blank, MAX, MIN};
+use crate::cache::{self, Cache};
 
 pub struct Tree {
-    pub pages: Vec<Page>,
+    pub cache: Cache,
     pub root: usize,
 }
 
@@ -9,156 +10,137 @@ pub fn new() -> Tree {
     let mut pages = Vec::new();
     pages.push(blank(false));
     pages.push(blank(true));
-    Tree { pages, root: 1 }
+    Tree { cache: cache::memory(pages), root: 1 }
 }
 
 impl Tree {
-    pub fn page(&self, id: usize) -> &Page {
-        &self.pages[id]
+    pub fn page(&mut self, id: usize) -> Result<&Page, i64> {
+        self.cache.read(id)
     }
 
-    fn edit(&mut self, id: usize) -> &mut Page {
-        &mut self.pages[id]
-    }
-
-    fn allocate(&mut self, leaf: bool) -> usize {
-        let id = self.pages.len();
-        assert!(id < 4294967295usize);
-        self.pages.push(blank(leaf));
-        id
-    }
-
-    pub fn find(&self, k: &[u8]) -> usize {
+    pub fn find(&mut self, k: &[u8]) -> Result<usize, i64> {
         let mut id = self.root;
-        while !self.page(id).leaf() {
-            let p = self.page(id).interior();
+        loop {
+            let page = self.page(id)?;
+            if page.leaf() { return Ok(id); }
+            let p = page.interior();
             id = p.child(p.route(k));
         }
-        id
     }
 
-    pub fn get(&self, k: &[u8]) -> Option<&[u8]> {
-        let p = self.page(self.find(k)).as_leaf();
+    pub fn get(&mut self, k: &[u8]) -> Result<Option<&[u8]>, i64> {
+        let id = self.find(k)?;
+        let p = self.page(id)?.as_leaf();
         let i = p.lower(k);
         if i < p.len() && p.row(i).key == k {
-            return Some(p.row(i).value);
+            return Ok(Some(p.row(i).value));
         }
-        None
+        Ok(None)
     }
 
-    fn point(&mut self, parent: usize, i: usize, id: usize, fresh: bool) {
+    fn point(&mut self, parent: usize, i: usize, id: usize, fresh: bool) -> Result<(), i64> {
         let mut min = [0u8; 23];
-        let k = self.page(id).key(0);
+        let k = self.page(id)?.key(0);
         let n = k.len();
         min[..n].copy_from_slice(k);
         let address = (id as u32).to_le_bytes();
+        let p = self.cache.edit(parent)?;
         if fresh {
-            self.edit(parent).insert(i, &min[..n], &address);
+            p.insert(i, &min[..n], &address);
         } else {
-            self.edit(parent).set(i, &min[..n], &address);
+            p.set(i, &min[..n], &address);
         }
+        Ok(())
     }
 
     // A nonzero return asks the parent to install a right sibling.
-    fn add(&mut self, id: usize, k: &[u8], v: &[u8]) -> usize {
-        let leaf = self.page(id).leaf();
+    fn add(&mut self, id: usize, k: &[u8], v: &[u8]) -> Result<usize, i64> {
+        let p = self.page(id)?;
+        let leaf = p.leaf();
         if leaf {
-            let p = self.edit(id);
             let i = p.as_leaf().lower(k);
-            if i < p.len() && p.key(i) == k {
-                p.set(i, k, v);
-                return 0;
+            let replace = i < p.len() && p.key(i) == k;
+            let dest = self.cache.edit(id)?;
+            if replace {
+                dest.set(i, k, v);
+                return Ok(0);
             }
-            p.insert(i, k, v);
+            dest.insert(i, k, v);
         } else {
-            let p = self.page(id);
             let i = p.interior().route(k);
             let child = p.interior().child(i);
             let smaller = k < p.key(i);
-            let sibling = self.add(child, k, v);
+            let sibling = self.add(child, k, v)?;
             if smaller {
-                self.point(id, i, child, false);
+                self.point(id, i, child, false)?;
             }
-            if sibling != 0 {
-                self.point(id, i + 1, sibling, true);
-            }
+            if sibling == 0 { return Ok(0); }
+            self.point(id, i + 1, sibling, true)?;
         }
-        if self.page(id).len() <= MAX {
-            return 0;
-        }
-        let other = self.allocate(leaf);
-        let (a, b) = self.pages.as_mut_slice().split_at_mut(other);
-        split(&mut a[id], &mut b[0], other);
-        other
+        if self.page(id)?.len() <= MAX { return Ok(0); }
+        let other = self.cache.allocate(leaf)?;
+        self.cache.pair(id, other, true)?;
+        Ok(other)
     }
 
-    pub fn put(&mut self, k: &[u8], v: &[u8]) {
-        assert!(k.len() <= 23 && v.len() <= 24);
+    pub fn put(&mut self, k: &[u8], v: &[u8]) -> Result<(), i64> {
+        if k.len() > 23 || v.len() > 24 { return Err(22); }
         let root = self.root;
-        let sibling = self.add(root, k, v);
+        let sibling = self.add(root, k, v)?;
         if sibling != 0 {
-            let parent = self.allocate(false);
-            self.point(parent, 0, root, true);
-            self.point(parent, 1, sibling, true);
+            let parent = self.cache.allocate(false)?;
+            self.point(parent, 0, root, true)?;
+            self.point(parent, 1, sibling, true)?;
             self.root = parent;
         }
+        Ok(())
     }
-}
 
-impl Tree {
-    fn repair(&mut self, parent: usize, index: usize) {
+    fn repair(&mut self, parent: usize, index: usize) -> Result<(), i64> {
         let i = if index == 0 { 0 } else { index - 1 };
-        let left = self.page(parent).interior().child(i);
-        let right = self.page(parent).interior().child(i + 1);
-        // Numeric page order need not agree with key order.
-        let merged = if left < right {
-            let (a, b) = self.pages.as_mut_slice().split_at_mut(right);
-            balance(&mut a[left], &mut b[0])
-        } else {
-            let (a, b) = self.pages.as_mut_slice().split_at_mut(left);
-            balance(&mut b[0], &mut a[right])
-        };
-        self.point(parent, i, left, false);
+        let p = self.page(parent)?.interior();
+        let left = p.child(i);
+        let right = p.child(i + 1);
+        let merged = self.cache.pair(left, right, false)?;
+        self.point(parent, i, left, false)?;
         if merged {
-            self.edit(parent).remove(i + 1);
+            self.cache.edit(parent)?.remove(i + 1);
         } else {
-            self.point(parent, i + 1, right, false);
+            self.point(parent, i + 1, right, false)?;
         }
+        Ok(())
     }
 
-    fn erase(&mut self, id: usize, k: &[u8]) -> bool {
-        let p = self.page(id);
+    fn erase(&mut self, id: usize, k: &[u8]) -> Result<bool, i64> {
+        let p = self.page(id)?;
         if p.leaf() {
             let i = p.as_leaf().lower(k);
             if i == p.len() || p.key(i) != k {
-                return false;
+                return Ok(false);
             }
-            self.edit(id).remove(i);
-            return true;
+            self.cache.edit(id)?.remove(i);
+            return Ok(true);
         }
         let i = p.interior().route(k);
         let child = p.interior().child(i);
-        if !self.erase(child, k) {
-            return false;
+        let minimum = p.key(i) == k;
+        if !self.erase(child, k)? { return Ok(false); }
+        if self.page(child)?.len() < MIN {
+            self.repair(id, i)?;
+        } else if minimum {
+            self.point(id, i, child, false)?;
         }
-        if self.page(child).len() < MIN {
-            self.repair(id, i);
-        } else if self.page(id).key(i) == k {
-            self.point(id, i, child, false);
-        }
-        true
+        Ok(true)
     }
 
-    pub fn delete(&mut self, k: &[u8]) -> bool {
+    pub fn delete(&mut self, k: &[u8]) -> Result<bool, i64> {
         let root = self.root;
-        if !self.erase(root, k) {
-            return false;
-        }
-        let p = self.page(root);
+        if !self.erase(root, k)? { return Ok(false); }
+        let p = self.page(root)?;
         if !p.leaf() && p.len() == 1 {
             self.root = p.interior().child(0);
-            self.edit(root).bytes = [0u8; 512];
+            self.cache.edit(root)?.bytes = [0u8; 512];
         }
-        true
+        Ok(true)
     }
 }

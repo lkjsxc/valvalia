@@ -11,14 +11,17 @@ a key and value separated by one space. A single dot ends the scan.
 From the repository root, set VALVALIA_COMPILER to the valvalia executable.
 
 ```sh
+mkdir -p target/leaf-demo
 printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
-  "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine native --grant input --grant out
+  "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine native --grant input --grant out --grant work=target/leaf-demo
+printf 'get 00\nscan - *\n' |
+  "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 3
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 4
 done
 ```
 
-Expected command output
+Each invocation on the initially empty demo directory prints
 
 ```text
 61
@@ -27,7 +30,7 @@ Expected command output
 .
 ```
 
-The in-memory tree lasts one invocation. Page zero is reserved. A branch
+Page zero is reserved. A branch
 points to each child by its exact minimum key. Descent takes the greatest
 minimum at or below the search key, defaulting to the first child. A split
 divides ten slots equally and propagates the new right minimum up the path.
@@ -47,7 +50,7 @@ mixed writes and deletes to the original workload.
 ## Page image
 
 `image` writes the entire image on one line in hexadecimal. `reload` replaces
-the tree with one decoded from those bytes in memory, checking its structure
+the tree with one decoded from those bytes in memory (memory entry only), checking its structure
 before use. Both commands need enough memory for a complete copy.
 
 Page numbers are zero-based, each 512 bytes. All multi-byte integers use
@@ -67,3 +70,38 @@ padding, a split at a prefix key, both child numbers, and a value shortened
 to zero. It compares the bytes before and after reloading and checks all
 lookups and a scan. The random workload reloads after insertion and again
 after deletion and reinsertion.
+
+
+## Files and cache
+
+Give the program a dedicated directory. The default entry uses 16 frames.
+Use `--entry small` with the same grants for four frames. The `memory`
+entry takes only `--grant input --grant out` and keeps the tree for one
+invocation. All entries use the same search, split, balance and audit code.
+
+The disk entries lock the stable file `lock` exclusively and keep the lock
+through directory sync. Each invocation checks and copies `tree` to a private
+working image named `tree.next`, or initializes a new image when `tree` is
+absent. The holder discards any previous working image first. The working
+file allows indexed writes, including eviction of dirty frames. Closing a
+successful session flushes the frames, writes page zero, syncs the file,
+renames it to `tree` and syncs the directory before returning output.
+A failure before rename leaves the old data file in place. After rename,
+a failed directory sync leaves durability uncertain. An error prints
+`error NUMBER` and ends the session. Only cooperating users of this lock
+in a trusted directory are supported.
+
+The clock hand skips pinned frames and clears a recent bit on first visit.
+For two-page mutations, pinning the first frame protects it during the
+second lookup. Once both are resident, splitting the frame slice gives
+disjoint mutable views. Pins are released after use and also on a failed
+second lookup. Single-page views borrow the cache exclusively. The
+`evicted` diagnostic requires both an eviction and a dirty write-back.
+A file has at most 4,294,967,295 pages including the header. An audit uses
+a visited bit or flag per page and a bounded stack of separator keys.
+Opening and publishing take linear file I/O and space for a second image.
+
+The check emits fresh valvalia IR under `target/` and uses the requested
+engine for every invocation. It compares the same mutations and scans in
+memory and at both cache widths, verifies dirty eviction and identical
+files, then opens each file in another invocation for all gets and scans.

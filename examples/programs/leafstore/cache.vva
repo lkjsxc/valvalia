@@ -1,0 +1,179 @@
+// A file-backed pool has a fixed number of frames. The in-memory variant
+// keeps one frame per page, indexed directly, for the same tree algorithms.
+use crate::page::{Page, blank, split, balance};
+use crate::image::SIZE;
+
+struct Tag {
+    id: usize,
+    pins: usize,
+    recent: bool,
+    dirty: bool,
+}
+
+pub struct Cache {
+    pages: Vec<Page>,
+    tags: Vec<Tag>,
+    file: Option<File>,
+    pub count: usize,
+    hand: usize,
+    pub evictions: usize,
+    pub writes: usize,
+}
+
+pub fn memory(pages: Vec<Page>) -> Cache {
+    let count = pages.len();
+    Cache { pages, tags: Vec::new(), file: None, count, hand: 0, evictions: 0, writes: 0 }
+}
+
+pub fn disk(file: File, count: usize, width: usize) -> Cache {
+    assert!(width == 4 || width == 16);
+    let mut pages = Vec::new();
+    let mut tags = Vec::new();
+    for _ in 0..width {
+        pages.push(blank(false));
+        tags.push(Tag { id: 0, pins: 0, recent: false, dirty: false });
+    }
+    Cache { pages, tags, file: Some(file), count, hand: 0, evictions: 0, writes: 0 }
+}
+
+pub fn read_page(file: &mut File, id: usize, dest: &mut [u8]) -> Result<(), i64> {
+    file.seek((id * SIZE) as i64, 0)?;
+    let mut offset = 0usize;
+    while offset < SIZE {
+        let n = file.read(&mut dest[offset..])?;
+        if n == 0 { return Err(5); }
+        offset += n;
+    }
+    Ok(())
+}
+
+impl Cache {
+    pub fn persistent(&self) -> bool {
+        !self.tags.is_empty()
+    }
+
+    fn write_back(&mut self, slot: usize) -> Result<(), i64> {
+        if self.tags[slot].dirty {
+            let id = self.tags[slot].id;
+            let file = self.file.as_mut().unwrap();
+            file.seek((id * SIZE) as i64, 0)?;
+            file.write_all(&self.pages[slot].bytes)?;
+            self.tags[slot].dirty = false;
+            self.writes += 1;
+        }
+        Ok(())
+    }
+
+    fn victim(&mut self) -> Result<usize, i64> {
+        // One complete revolution removes second chances. The next must
+        // either find an unpinned frame or report a full pool.
+        let width = self.tags.len();
+        for _ in 0..2 * width {
+            let i = self.hand;
+            self.hand = (i + 1) % width;
+            if self.tags[i].pins != 0 { continue; }
+            if self.tags[i].recent {
+                self.tags[i].recent = false;
+                continue;
+            }
+            self.write_back(i)?;
+            if self.tags[i].id != 0 { self.evictions += 1; }
+            self.tags[i].id = 0;
+            return Ok(i);
+        }
+        Err(16)
+    }
+
+    fn locate(&mut self, id: usize, dirty: bool) -> Result<usize, i64> {
+        if id == 0 || id >= self.count { return Err(22); }
+        if !self.persistent() { return Ok(id); }
+        for i in 0..self.tags.len() {
+            if self.tags[i].id == id {
+                self.tags[i].recent = true;
+                if dirty { self.tags[i].dirty = true; }
+                return Ok(i);
+            }
+        }
+        let i = self.victim()?;
+        read_page(self.file.as_mut().unwrap(), id, &mut self.pages[i].bytes)?;
+        self.tags[i] = Tag { id, pins: 0, recent: true, dirty };
+        Ok(i)
+    }
+
+    pub fn allocate(&mut self, leaf: bool) -> Result<usize, i64> {
+        let id = self.count;
+        if id >= 4294967295usize { return Err(27); }
+        if self.persistent() {
+            let i = self.victim()?;
+            self.pages[i] = blank(leaf);
+            self.tags[i] = Tag { id, pins: 0, recent: true, dirty: true };
+        } else {
+            self.pages.push(blank(leaf));
+        }
+        self.count += 1;
+        Ok(id)
+    }
+
+    pub fn read(&mut self, id: usize) -> Result<&Page, i64> {
+        let i = self.locate(id, false)?;
+        Ok(&self.pages[i])
+    }
+
+    pub fn edit(&mut self, id: usize) -> Result<&mut Page, i64> {
+        let i = self.locate(id, true)?;
+        Ok(&mut self.pages[i])
+    }
+
+    // A single view excludes refill statically. For a pair we pin the
+    // first frame while fetching the second and release both after use.
+    fn pin(&mut self, id: usize) -> Result<usize, i64> {
+        let i = self.locate(id, true)?;
+        if self.persistent() { self.tags[i].pins += 1; }
+        Ok(i)
+    }
+
+    fn unpin(&mut self, i: usize) {
+        if self.persistent() { self.tags[i].pins -= 1; }
+    }
+
+    pub fn pair(&mut self, left: usize, right: usize, divide: bool) -> Result<bool, i64> {
+        if left == right { return Err(22); }
+        let i = self.pin(left)?;
+        let j = match self.pin(right) {
+            Ok(slot) => slot,
+            Err(e) => {
+                self.unpin(i);
+                return Err(e);
+            }
+        };
+        let merged = if i < j {
+            let (a, b) = self.pages.as_mut_slice().split_at_mut(j);
+            change(&mut a[i], &mut b[0], right, divide)
+        } else {
+            let (a, b) = self.pages.as_mut_slice().split_at_mut(i);
+            change(&mut b[0], &mut a[j], right, divide)
+        };
+        self.unpin(j);
+        self.unpin(i);
+        Ok(merged)
+    }
+
+    pub fn flush(&mut self, header: &Page) -> Result<(), i64> {
+        for i in 0..self.tags.len() {
+            if self.tags[i].pins != 0 { return Err(16); }
+            self.write_back(i)?;
+        }
+        let file = self.file.as_mut().unwrap();
+        file.rewind()?;
+        file.write_all(&header.bytes)?;
+        file.sync()
+    }
+}
+
+fn change(a: &mut Page, b: &mut Page, right: usize, divide: bool) -> bool {
+    if divide {
+        split(a, b, right);
+        return false;
+    }
+    balance(a, b)
+}

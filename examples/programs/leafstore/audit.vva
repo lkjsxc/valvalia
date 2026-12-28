@@ -2,69 +2,75 @@ use crate::page::{MIN, MAX, slot};
 use crate::tree::Tree;
 
 // Walk child edges and check the leaf chain against that independent
-// traversal. An empty leaf is legal only at the root.
+// traversal. Retain the previous leaf's boundary, never a cache frame.
 struct Walk {
     seen: Vec<bool>,
     depth: usize,
-    previous: usize,
+    next: usize,
+    last: [u8; 23],
+    length: usize,
 }
 
-fn visit(tree: &Tree, walk: &mut Walk, id: usize, depth: usize) -> bool {
+fn visit(tree: &mut Tree, walk: &mut Walk, id: usize, depth: usize, minimum: &[u8])
+    -> Result<(), i64> {
     if id == 0 || id >= walk.seen.len() || walk.seen[id] || depth > 32 {
-        return false;
+        return Err(22);
     }
     walk.seen[id] = true;
-    let p = tree.page(id);
+    let p = tree.page(id)?;
     let n = p.len();
     let leaf = p.leaf();
-    if !leaf && p.bytes[0] != 2 {
-        return false;
-    }
-    if n > MAX || (id != tree.root && n < MIN) || (!leaf && n < 2) {
-        return false;
+    if !leaf && p.bytes[0] != 2 { return Err(22); }
+    if n > MAX || (depth != 0 && n < MIN) || (!leaf && n < 2) {
+        return Err(22);
     }
     for i in 0..n {
         let s = slot(i);
         let length = p.bytes[s + 24];
         if p.bytes[s] > 23 || length > 24 || (!leaf && length != 4) {
-            return false;
+            return Err(22);
         }
         if i > 0 && p.key(i - 1) >= p.key(i) {
-            return false;
+            return Err(22);
         }
     }
+    if depth != 0 && p.key(0) != minimum { return Err(22); }
     if leaf {
-        if walk.previous == 0 {
-            walk.depth = depth;
-        } else {
-            let prev = tree.page(walk.previous);
-            if walk.depth != depth || prev.next() != id || prev.key(prev.len() - 1) >= p.key(0) {
-                return false;
+        if walk.depth != 0 {
+            if walk.depth != depth || walk.next != id || &walk.last[..walk.length] >= p.key(0) {
+                return Err(22);
             }
         }
-        walk.previous = id;
-        return true;
-    }
-    for i in 0..n {
-        let child = p.interior().child(i);
-        if !visit(tree, walk, child, depth + 1) || tree.page(child).key(0) != p.key(i) {
-            return false;
+        if n != 0 {
+            let last = p.key(n - 1);
+            walk.length = last.len();
+            walk.last[..last.len()].copy_from_slice(last);
         }
+        walk.next = p.next();
+        walk.depth = depth;
+        return Ok(());
     }
-    true
+    let mut key = [0u8; 23];
+    for i in 0..n {
+        let parent = tree.page(id)?;
+        let child = parent.interior().child(i);
+        let k = parent.key(i);
+        let len = k.len();
+        key[..len].copy_from_slice(k);
+        visit(tree, walk, child, depth + 1, &key[..len])?;
+    }
+    Ok(())
 }
 
-pub fn valid(tree: &Tree) -> bool {
+pub fn check(tree: &mut Tree) -> Result<(), i64> {
     let mut seen = Vec::new();
-    seen.resize(tree.pages.len(), false);
-    let mut walk = Walk { seen, depth: 0, previous: 0 };
-    if !visit(tree, &mut walk, tree.root, 0) || tree.page(walk.previous).next() != 0 {
-        return false;
+    seen.resize(tree.cache.count, false);
+    let mut walk = Walk { seen, depth: 0, next: 0, last: [0u8; 23], length: 0 };
+    let root = tree.root;
+    visit(tree, &mut walk, root, 0, b"")?;
+    if walk.next != 0 { return Err(22); }
+    for id in 1..tree.cache.count {
+        if !walk.seen[id] && tree.page(id)?.bytes[0] != 0 { return Err(22); }
     }
-    for id in 1..tree.pages.len() {
-        if !walk.seen[id] && tree.page(id).bytes[0] != 0 {
-            return false;
-        }
-    }
-    true
+    Ok(())
 }

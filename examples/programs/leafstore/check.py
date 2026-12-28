@@ -5,6 +5,7 @@ from pathlib import Path
 import random
 import struct
 import subprocess
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -134,9 +135,11 @@ def split_image():
     return m
 
 
-def run(engine, model):
-    command = [COMPILER, "run", str(MAIN), "--engine", engine,
+def run(engine, program, model, entry="memory", work=None):
+    command = [COMPILER, "run", program, "--engine", engine, "--entry", entry,
                "--grant", "input", "--grant", "out"]
+    if work is not None:
+        command.extend(["--grant", f"work={work}"])
     data = "".join(c + "\n" for c in model.commands).encode()
     expected = "".join(c + "\n" for c in model.expected).encode()
     p = subprocess.run(command, cwd=ROOT, input=data, stdout=subprocess.PIPE, timeout=3600)
@@ -148,16 +151,68 @@ def run(engine, model):
     return len(model.expected)
 
 
+def disk_runs(engine, program, root):
+    # Grow past both cache capacities, force dirty eviction and later
+    # merge across frames. Compare the same script with direct memory.
+    m = Model()
+    m.commands.append("audit")
+    keys = [i.to_bytes(2, "big") for i in range(100)]
+    for i, key in enumerate(keys):
+        m.put(key, bytes([i, 255 - i]))
+    m.scan()
+    for k in keys[::3]:
+        m.delete(k)
+    for k in keys[1::11]:
+        m.put(k, b"")
+    m.scan(keys[9], keys[70])
+    m.scan()
+    matched = run(engine, program, m)
+    m.commands.append("evicted")
+
+    opened = Model()
+    opened.commands.append("audit")
+    opened.rows = m.rows.copy()
+    for k in keys:
+        opened.get(k)
+    opened.scan()
+    opened.scan(keys[11], keys[99])
+
+    previous = None
+    for entry in ("small", "main"):
+        work = root / entry
+        work.mkdir()
+        matched += run(engine, program, m, entry, work)
+        image = (work / "tree").read_bytes()
+        if len(image) % 512 or len(image) <= 17 * 512:
+            raise AssertionError(("page count", len(image)))
+        if previous is not None and previous != image:
+            raise AssertionError("file differs by cache width")
+        previous = image
+        matched += run(engine, program, opened, entry, work)
+        if (work / "tree").read_bytes() != image or (work / "tree.next").exists():
+            raise AssertionError("unexpected rewrite or leftover working image")
+    return matched
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 4))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 5))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
-    if args.through >= 3:
-        n += run(args.engine, split_image())
-    n += run(args.engine, workload(args.through))
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target, prefix="leafstore-") as temp:
+        root = Path(temp)
+        program = root / "store.vvair"
+        subprocess.run([COMPILER, "ir", MAIN, "-o", program], cwd=ROOT,
+                       check=True, timeout=120)
+        if args.through >= 3:
+            n += run(args.engine, program, split_image())
+        if args.through >= 4:
+            n += disk_runs(args.engine, program, root)
+        n += run(args.engine, program, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s")
 
