@@ -1,0 +1,8 @@
+// expect: value 123
+// The intrinsic can use the destination or the explicit type to settle its literals.
+pub fn main() -> i64 {
+    let mut value = 1i64;
+    let first = std::mem::replace(&mut value, 2);
+    let second = std::mem::replace::<i64>(&mut value, 3);
+    first * 100 + second * 10 + value
+}

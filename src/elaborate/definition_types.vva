@@ -2867,8 +2867,17 @@ impl Infer<'_, '_, '_> {
                         self.call_signature(None, function, &path.args, &values, span)?
                     } else if path.declaration.is_none() && matches!(path.name.as_str(), "std::mem::replace" | "mem::replace")
                         && values.len() == 2usize {
-                        let function = self.names.library_function("mem", "replace", span)?;
-                        self.call_signature(None, function, &path.args, &values, span)?
+                        // The intrinsic is available without the source library.
+                        // Its arguments and result share one T, even for open literals.
+                        let environment = self.environment.clone();
+                        let inner = match path.args.first() {
+                            Some(ty) => self.source_type(*ty, &environment)?,
+                            None => self.unknown(),
+                        };
+                        let destination = self.shaped(Shape::Ref(true, inner));
+                        self.coerce(values[0], destination, span)?;
+                        self.coerce(values[1], inner, span)?;
+                        inner
                     } else if path.declaration.is_none()
                         && matches!(path.name.as_str(), "char::from_u32" | "std::char::from_u32")
                     {
