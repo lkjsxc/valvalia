@@ -1,0 +1,6 @@
+use crate::owner::Frame;
+
+pub fn main(k: Stdout, d: Stdout, t: Stdout, mut out: Stdout) {
+    drop(Frame::make(k, d, t));
+    out.write(b"|\n");
+}
