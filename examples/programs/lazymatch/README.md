@@ -85,3 +85,20 @@ When the first step reaches a state that loops back to itself on the same
 byte class, a failed walk can eliminate an entire run of candidate starts.
 The optimization stops at a flush, start or end assertion boundary, a change
 of column, or a different destination.
+
+## Prefix search
+
+The compiler extracts up to 64 mandatory leading bytes. It appends a
+following literal only when the preceding subexpression has a single
+complete byte string. Alternation takes the common prefix, counted repeats
+contribute their minimum and folding uses ASCII lowercase. The prefix
+may produce false positives. Every candidate still runs the automaton at
+its absolute offset. A live simulation frontier continues byte by byte,
+even if the next prefix occurrence would be further ahead.
+
+The [timing driver](speed.py) compares five spans on both matchers.
+On the development host before the prefix search, the failed-run
+optimization changed the DFA time for `a+b` from 13.86 s to 1.68 s
+on the interpreter, and from 353 µs to 38 µs natively. These are
+wall-clock observations on a shared host. Timing is outside the pass
+criteria.

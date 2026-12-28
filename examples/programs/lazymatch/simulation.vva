@@ -4,7 +4,12 @@ pub fn is_match(p: &Program, text: &[u8]) -> bool {
     let mut current = Vec::new();
     let mut next = Vec::new();
     let mut seen = vec![0; p.ops.len()];
-    for pos in 0..=text.len() {
+    let mut pos = 0;
+    while pos <= text.len() {
+        if current.is_empty() {
+            let Some(at) = p.prefix.candidate(text, pos) else { return false; };
+            pos = at;
+        }
         current.push(p.start);
         while let Some(pc) = current.pop() {
             if seen[pc] == pos + 1 { continue; }
@@ -29,6 +34,7 @@ pub fn is_match(p: &Program, text: &[u8]) -> bool {
             }
         }
         std::mem::swap(&mut current, &mut next);
+        pos += 1;
     }
     false
 }
@@ -40,7 +46,12 @@ pub fn search(p: &Program, text: &[u8], from: usize, longest: bool) -> Option<(u
     let mut stack = Vec::new();
     let mut seen = vec![0; p.ops.len()];
     let mut best = None;
-    for pos in from..=text.len() {
+    let mut pos = from;
+    while pos <= text.len() {
+        // Skip only when there is no live path from an earlier position.
+        if seeds.is_empty() && best.is_none() {
+            pos = p.prefix.candidate(text, pos)?;
+        }
         if best.is_none() { stack.push((p.start, pos)); }
         while let Some(seed) = seeds.pop() { stack.push(seed); }
         while let Some((pc, at)) = stack.pop() {
@@ -75,6 +86,7 @@ pub fn search(p: &Program, text: &[u8], from: usize, longest: bool) -> Option<(u
             }
         }
         if seeds.is_empty() && best.is_some() { break; }
+        pos += 1;
     }
     best
 }

@@ -116,6 +116,7 @@ impl Cache {
     pub fn search(&mut self, p: &Program, text: &[u8], from: usize, longest: bool) -> Option<(usize, usize)> {
         let mut start = from;
         while start <= text.len() {
+            start = p.prefix.candidate(text, start)?;
             let mut retry = start + 1;
             let mut pos = start;
             let mut id = self.start(p, pos == 0, pos == text.len());

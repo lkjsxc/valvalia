@@ -8,6 +8,7 @@ mod find;
 mod capture;
 mod syntax;
 mod parser;
+mod prefix;
 mod nfa;
 mod simulation;
 
@@ -16,6 +17,9 @@ fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
         Ok(program) => program,
         Err(e) => return e.message(),
     };
+    if mode == b"prefix" {
+        return std::str::from_utf8(&program.prefix.bytes).unwrap().to_string();
+    }
     if mode == b"dfa" || mode == b"dfa-long" || mode == b"reuse-dfa" {
         return probe(&program, dfa::Lazy { limit: 8 }, mode, text);
     }

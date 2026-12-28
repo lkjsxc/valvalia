@@ -1,4 +1,5 @@
 //! Compile backwards, giving each fragment a known continuation.
+use crate::prefix::{self, Prefix};
 use crate::syntax::{Node, Tree, lower};
 
 #[derive(Clone, Copy)]
@@ -12,13 +13,15 @@ pub enum Op {
 
 pub struct Program {
     pub tree: Tree,
+    pub prefix: Prefix,
     pub ops: Vec<Op>,
     pub start: usize,
 }
 
 pub fn compile(tree: Tree) -> Program {
     let root = tree.root;
-    let mut p = Program { tree, ops: vec![Op::Accept], start: 0 };
+    let prefix = prefix::extract(&tree);
+    let mut p = Program { tree, prefix, ops: vec![Op::Accept], start: 0 };
     let first = p.emit(root, 0);
     p.start = first;
     p

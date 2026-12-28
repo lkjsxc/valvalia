@@ -120,6 +120,36 @@ def cases(stage):
                 yield [mode, p, t], span(longest(p, t))
 
 
+    if stage >= 12:
+        for p, prefix, t in [
+            ("(ticket-|tickled)", "tick", "tick!ticket-"),
+            ("(cat|cat)nap", "catnap", "cat catnap"),
+            ("(hello|hell)oworld", "hell", "hellooworld"),
+            ("(abc)?de", "", "zzzde"),
+            ("(abc){0}de", "de", "de"),
+            ("(xy){2}z", "xyxyz", "xyxyxyz"),
+            ("(xy){2,4}z", "xyxy", "xyxyxyz"),
+            ("[x][y]x{2,}z", "xyxx", "xyxxz"),
+            ("(?i)(ABC|abC)D", "abcd", "ABAbcD"),
+            ("(?i)[^x]YZ", "", "xYzaYZ"),
+            ("^token", "token", "xxxtoken"),
+            ("ticket$", "ticket", "ticket!ticket"),
+            ("aab", "aab", "aaaab"),
+            ("aa[bc]x", "aa", "aaaabx"),
+            ("a*?b", "", "xyzb"),
+            ("a{65}b", "a" * 64, "a" * 64 + "b"),
+            ("(a|)b", "", "zzb"),
+            ("(x|xyz)+", "x", "zxyz"),
+            ("a{0,1}a", "", ""),
+        ]:
+            yield ["prefix", p, t], prefix
+            for mode in ("long", "dfa-long"):
+                yield [mode, p, t], span(longest(p, t))
+            for mode in ("bool", "dfa"):
+                yield [mode, p, t], str(bool(re.search(p, t))).lower()
+            yield ["span", p, t], span(re.search(p, t))
+
+
 def grep_cases():
     for engine in ["--sim", "--dfa"]:
         for flags, p, files in [

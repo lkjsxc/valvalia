@@ -29,7 +29,12 @@ pub fn captures<'t>(p: &Program, text: &'t [u8], from: usize) -> Option<Groups<'
     let mut stack: Vec<Thread> = Vec::new();
     let mut seen = vec![0; p.ops.len()];
     let mut best = None;
-    for pos in from..=text.len() {
+    let mut pos = from;
+    while pos <= text.len() {
+        // Skip only when there is no live path from an earlier position.
+        if seeds.is_empty() && best.is_none() {
+            pos = p.prefix.candidate(text, pos)?;
+        }
         if best.is_none() {
             let mut slots = vec![text.len() + 1; 2 * (p.tree.groups + 1)];
             slots[0] = pos;
@@ -72,6 +77,7 @@ pub fn captures<'t>(p: &Program, text: &'t [u8], from: usize) -> Option<Groups<'
             }
         }
         if seeds.is_empty() && best.is_some() { break; }
+        pos += 1;
     }
     best
 }
