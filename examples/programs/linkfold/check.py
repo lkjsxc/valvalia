@@ -115,6 +115,13 @@ def cases(stage):
     yield link(5, obj(parts[0], [("zero", 1, 0, 0)], errors)), (
         "overflow zero 0 0 0\noverflow zero 0 0 2\noverflow zero 0 0 4\n")
 
+    if stage < 6:
+        return
+    graph = obj([("t", 0, bytes(2))] * 4,
+                [("_start", 3, 0, 0), ("end", 1, 1, 0), ("a", 1, 2, 0), ("b", 1, 3, 0)],
+                [(s, 0, 0, j, 0) for s, j in enumerate([1, 0, 3, 2])])
+    yield link(6, graph), "keep 0 0\nkeep 0 1\ndrop 0 2\ndrop 0 3\n"
+
 
 def run(argv, data):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,

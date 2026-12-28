@@ -26,11 +26,12 @@ pub fn put16(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at + 1] = (value >> 8) as u8;
 }
 
-pub fn patch(objects: &[Object], table: &Table, image: &mut Layout,
+pub fn patch(objects: &[Object], marks: &crate::live::Marks, table: &Table, image: &mut Layout,
              out: &mut String) -> Result<bool, Fault> {
     let mut clean = true;
     for (file, obj) in objects.iter().enumerate() {
         for r in &obj.fixes {
+            if !marks[file][r.section] { continue; }
             let name = &obj.symbols[r.symbol];
             let Some(id) = target(table, name, file, r.symbol) else {
                 return Err(Fault { kind: "undefined", at: r.at });

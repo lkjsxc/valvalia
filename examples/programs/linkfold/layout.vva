@@ -17,12 +17,13 @@ fn aligned(start: usize, align: usize) -> usize {
 }
 
 // Group equal names without perturbing input order inside each group.
-pub fn build(objects: &[Object], trace: bool, out: &mut String) -> Result<Layout, Fault> {
+pub fn build(objects: &[Object], marks: &crate::live::Marks, trace: bool, out: &mut String) -> Result<Layout, Fault> {
     let mut groups: BTreeMap<&str, Vec<Piece>> = BTreeMap::new();
     let mut bases = Vec::new();
     for (file, obj) in objects.iter().enumerate() {
         bases.push(vec![0usize; obj.sections.len()]);
         for (section, part) in obj.sections.iter().enumerate() {
+            if !marks[file][section] { continue; }
             groups.entry(part.name).or_default().push(Piece { file, section });
         }
     }

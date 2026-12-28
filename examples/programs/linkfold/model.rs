@@ -132,22 +132,6 @@ fn solve(data: &[u8]) -> R<String> {
             ix+=1;
         }
         if data[0]==3{return Ok(out)}
-        let mut groups=Vec::new();
-        let mut base=vec![];
-        let mut image=vec![];
-        for (f,o) in files.iter().enumerate(){
-            base.push(vec![0;o.sec.len()]);
-            for (s,(name,_,_)) in o.sec.iter().enumerate(){groups.push((name,f,s))}
-        }
-        groups.sort();
-        for (name,f,s) in groups{
-            let (_,align,bytes)=&files[f].sec[s];
-            image.resize(image.len().next_multiple_of(*align),0u8);
-            base[f][s]=image.len();
-            if data[0]==4{writeln!(out,"map {name} {f} {s} {} {}",image.len(),bytes.len()).unwrap()}
-            image.extend(bytes);
-        }
-        if data[0]==4{return Ok(out)}
         let mut winners=std::collections::BTreeMap::new();
         for (f,o) in files.iter().enumerate(){
             for (j,(n,k,_,_)) in o.sym.iter().enumerate(){
@@ -157,9 +141,50 @@ fn solve(data: &[u8]) -> R<String> {
                 }
             }
         }
+        let mut live=std::collections::BTreeSet::new();
+        if data[0]==6 || data[0]>=9 {
+            let (_,f,j)=winners[&"_start".to_string()];
+            live.insert((f,files[f].sym[j].2));
+            loop {
+                let n=live.len();
+                for (f,o) in files.iter().enumerate(){
+                    for &(s,_,_,j,_) in &o.rel {
+                        if live.contains(&(f,s)){
+                            let (name,k,_,_)=&o.sym[j];
+                            let (_,a,b)=if *k==1{(1,f,j)}else{winners[name]};
+                            if files[a].sym[b].1!=4{live.insert((a,files[a].sym[b].2));}
+                        }
+                    }
+                }
+                if n==live.len(){break}
+            }
+        }else{
+            for (f,o) in files.iter().enumerate(){for s in 0..o.sec.len(){live.insert((f,s));}}
+        }
+        let mut groups=Vec::new();
+        let mut base=vec![];
+        let mut image=vec![];
+        for (f,o) in files.iter().enumerate(){
+            base.push(vec![0;o.sec.len()]);
+            for (s,(name,_,_)) in o.sec.iter().enumerate(){
+                let active=live.contains(&(f,s));
+                if data[0]==6{writeln!(out,"{} {f} {s}",if active{"keep"}else{"drop"}).unwrap()}
+                if active{groups.push((name,f,s))}
+            }
+        }
+        groups.sort();
+        for (name,f,s) in groups{
+            let (_,align,bytes)=&files[f].sec[s];
+            image.resize(image.len().next_multiple_of(*align),0u8);
+            base[f][s]=image.len();
+            if data[0]==4{writeln!(out,"map {name} {f} {s} {} {}",image.len(),bytes.len()).unwrap()}
+            image.extend(bytes);
+        }
+        if data[0]==4 || data[0]==6{return Ok(out)}
         if data[0]>=5 {
             for (f,o) in files.iter().enumerate(){
                 for &(s,x,k,j,add) in &o.rel{
+                    if !live.contains(&(f,s)){continue}
                     let (name,bind,_,_)=&o.sym[j];
                     let (_,a,b)=if *bind==1{(1,f,j)}else{winners[name]};
                     let (_,_,sec,off)=files[a].sym[b];

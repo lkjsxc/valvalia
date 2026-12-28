@@ -1,3 +1,4 @@
+mod live;
 mod reloc;
 mod absolute;
 mod relative;
@@ -32,9 +33,14 @@ fn request(data: &[u8], out: &mut String) -> Result<(), object::Fault> {
             symbols::report(&objects, &table, out);
             return Ok(());
         }
-        let mut image = layout::build(&objects, mode == 4, out)?;
+        let marks = live::select(&objects, &table, mode == 6 || mode >= 9)?;
+        if mode == 6 {
+            live::report(&marks, out);
+            return Ok(());
+        }
+        let mut image = layout::build(&objects, &marks, mode == 4, out)?;
         if mode == 4 { return Ok(()); }
-        if reloc::patch(&objects, &table, &mut image, out)? {
+        if reloc::patch(&objects, &marks, &table, &mut image, out)? {
             out.push_str(&format!("bytes {:?}\n", image.bytes));
         }
     }

@@ -45,3 +45,6 @@ Request 5 patches and prints the payload. Kind 0 stores the unsigned
 and stores a signed 16-bit displacement. Kind 2 divides an unsigned 24-bit
 value across the low 12 bits of successive words, least significant first.
 Overflow reports name, input, section and offset.
+
+Request 6 follows relocations from the global _start definition. It prints
+keep or drop for every section in file order.
