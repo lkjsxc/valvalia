@@ -1,0 +1,95 @@
+// Each successful branch returns the slot of its final primitive step.
+use crate::kernel::{fail, Failure, Kernel};
+use crate::logic::Formula;
+use crate::print::show;
+
+fn from_contradiction(k: &mut Kernel, negative: usize, positive: usize, discharge: &str)
+    -> Result<usize, Failure>
+{
+    let bottom = k.step("note", vec![negative, positive], "")?;
+    k.step("noti", vec![bottom], discharge)
+}
+
+fn modus_tollens(k: &mut Kernel, implication: usize, denial: usize) -> Result<usize, Failure> {
+    let antecedent = match k.get(implication).claim() {
+        Formula::Binary(crate::logic::Op::Imp, a, _) => show(a),
+        _ => return fail("expected implication"),
+    };
+    let a = k.step("assume", Vec::new(), &antecedent)?;
+    let b = k.step("impe", vec![implication, a], "")?;
+    from_contradiction(k, denial, b, &antecedent)
+}
+
+fn double(k: &mut Kernel, id: usize) -> Result<usize, Failure> {
+    let denial = format!("!({})", show(k.get(id).claim()));
+    let n = k.step("assume", Vec::new(), &denial)?;
+    from_contradiction(k, n, id, &denial)
+}
+
+// Constructively, a negative proposition is stable. General !!A -> A
+// would need an additional principle.
+fn stable(k: &mut Kernel, id: usize) -> Result<usize, Failure> {
+    let mut current = k.get(id).claim();
+    for _ in 0..3 {
+        if let Formula::Not(inner) = current {
+            current = inner;
+        } else {
+            return fail("expected triple negation");
+        }
+    }
+    let proposition = show(current);
+    let a = k.step("assume", Vec::new(), &proposition)?;
+    let nn = double(k, a)?;
+    from_contradiction(k, id, nn, &proposition)
+}
+
+fn equation(k: &Kernel, id: usize) -> Result<(String, String), Failure> {
+    if let Formula::Equal(a, b) = k.get(id).claim() {
+        Ok((a.key.clone(), b.key.clone()))
+    } else {
+        fail("expected equality")
+    }
+}
+
+fn pattern(fixed: &str, first: bool) -> String {
+    let mut hole = String::from("u");
+    while fixed.contains(hole.as_str()) { hole.push('u'); }
+    if first {
+        format!("{hole};{hole} = {fixed}")
+    } else {
+        format!("{hole};{fixed} = {hole}")
+    }
+}
+
+fn symmetry(k: &mut Kernel, id: usize) -> Result<usize, Failure> {
+    let (left, _) = equation(k, id)?;
+    let refl = k.step("refl", Vec::new(), &left)?;
+    k.step("eqe", vec![id, refl], &pattern(&left, true))
+}
+
+fn transitivity(k: &mut Kernel, first: usize, second: usize) -> Result<usize, Failure> {
+    let (left, middle) = equation(k, first)?;
+    let (other, _) = equation(k, second)?;
+    if middle != other { return fail("middle terms differ"); }
+    k.step("eqe", vec![second, first], &pattern(&left, false))
+}
+
+pub fn apply(k: &mut Kernel, name: &str, ids: Vec<usize>, arg: &str) -> Result<usize, Failure> {
+    for i in &ids {
+        if *i >= k.len() { return fail("missing premise"); }
+    }
+    let n = match name {
+        "mt" | "trans" => 2,
+        "double" | "stable" | "sym" => 1,
+        _ => return k.step(name, ids, arg),
+    };
+    if !arg.is_empty() { return fail("unexpected argument"); }
+    if ids.len() != n { return fail("wrong premise count"); }
+    match name {
+        "mt" => modus_tollens(k, ids[0], ids[1]),
+        "double" => double(k, ids[0]),
+        "stable" => stable(k, ids[0]),
+        "sym" => symmetry(k, ids[0]),
+        _ => transitivity(k, ids[0], ids[1]),
+    }
+}

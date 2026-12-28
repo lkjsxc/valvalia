@@ -1,3 +1,4 @@
+mod derived;
 mod rule;
 mod kernel;
 mod session;
@@ -13,6 +14,7 @@ fn run(input: &str) -> String {
         let answer = match line {
             "terms" => term::sample(),
             "subst" => logic::sample(),
+            "reset" => { k = kernel::Kernel::new(); String::new() }
             _ if line.starts_with("step ") => session::primitive(&mut k, &line[5..]),
             _ if line.starts_with("parse ") => print::roundtrip(&line[6..]),
             _ => String::from("unknown command\n"),

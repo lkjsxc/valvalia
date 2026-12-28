@@ -1,0 +1,12 @@
+reset
+step assume : A -> B
+step assume : !B
+step mt 0 1
+step double 5
+step stable 8
+step stable 5
+step assume : f(u) = v
+step sym 15
+step assume : v = g(w)
+step trans 15 18
+step trans 18 15

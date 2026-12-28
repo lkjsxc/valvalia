@@ -11,7 +11,7 @@ fn step(k: &mut Kernel, text: &str) -> Result<usize, Failure> {
             Err(_) => return fail("expected index"),
         }
     }
-    k.step(rule, ids, arg.trim())
+    crate::derived::apply(k, rule, ids, arg.trim())
 }
 
 pub fn primitive(k: &mut Kernel, text: &str) -> String {
