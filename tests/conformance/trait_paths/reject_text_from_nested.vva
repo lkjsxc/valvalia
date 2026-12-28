@@ -1,0 +1,3 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+pub fn probe() -> u64 { let text = "abc"; let view: &&str = &text; String::from(view).len() as u64 }

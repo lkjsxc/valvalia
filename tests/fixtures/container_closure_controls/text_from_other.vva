@@ -1,0 +1,2 @@
+fn probe() -> String { String::from('x') }
+mod opaque { unknown_provider!(); }

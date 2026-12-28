@@ -526,7 +526,7 @@ cmp "$work/named-generic-off.check" "$work/named-generic-on.check" || fail 'name
 printf 'ok named generic owner: %s independent String inventories\n' "$named_generic_inventories"
 
 for mode in off on; do
-    for name in text_receiver text_receiver_competing text_receiver_drop; do
+    for name in text_receiver text_receiver_competing text_receiver_drop text_from_competitor text_from_other; do
         source="$work/cases/$name.vva"
         cp "tests/fixtures/container_closure_controls/$name.vva" "$source"
         status=0
@@ -540,7 +540,7 @@ for mode in off on; do
         if [[ $mode == on ]]; then cmp "$work/$name-off.check" "$work/$name-on.check" || fail "$name text receiver catalog drift"; fi
     done
 done
-printf 'ok text receiver: six inventories of fixed conversion, competing constructor and owned cleanup\n'
+printf 'ok text conversion: ten inventories of fixed conversion, competing providers, other inputs and owned cleanup\n'
 
 if [[ -n $witness ]]; then
     for mode in off on; do

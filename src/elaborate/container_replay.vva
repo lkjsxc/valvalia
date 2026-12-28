@@ -142,6 +142,27 @@ fn source_type(
     Ok(())
 }
 
+/// The loaded conversion has one concrete input. Its trait scope is checked
+/// during source replay. The ordinary call, body and cleanup still need proof.
+fn text_constructor(source: &a::Program, function: &a::Function, owner: usize, bound: usize) -> bool {
+    if source.declarations[owner].name != "$std::string::String"
+        || function.module != "$std::string" || function.name != "from" { return false; }
+    let a::Type::Path(path) = &source.types[bound].kind else { return false; };
+    let Some(id) = path.declaration else { return false; };
+    let declaration = &source.declarations[id];
+    if !matches!(declaration.item, a::Item::Trait(_)) || declaration.name != "$std::convert::From"
+        || path.name != declaration.name || path.qualification.is_some() || !path.bindings.is_empty()
+        || path.args.len() != 1usize { return false; }
+    shared_str(source, path.args[0usize])
+}
+
+fn shared_str(source: &a::Program, ty: usize) -> bool {
+    matches!(source.types[ty].kind, a::Type::Ref { inner, mutable: false, .. }
+        if matches!(&source.types[inner].kind, a::Type::Path(text)
+            if text.name == "str" && text.declaration.is_none() && text.qualification.is_none()
+                && text.args.is_empty() && text.bindings.is_empty()))
+}
+
 /// This inspects declaration requirements, not body typing or method lookup.
 fn source_owner(source: &a::Program, index: usize) -> Result<Option<usize>, a::Diagnostic> {
     let function = &source.functions[index];
@@ -161,7 +182,7 @@ fn source_owner(source: &a::Program, index: usize) -> Result<Option<usize>, a::D
         a::FunctionOwner::Free => Ok(None),
         a::FunctionOwner::Implementation(owner) => {
             let implementation = &source.impls[owner.index];
-            if implementation.trait_ty.is_some() || !implementation.generics.is_empty()
+            if !implementation.generics.is_empty()
                 || !implementation.predicates.is_empty() || !implementation.associated.is_empty() {
                 return Err(refusal(span, "container dependency selects a trait or generic implementation"));
             }
@@ -175,6 +196,11 @@ fn source_owner(source: &a::Program, index: usize) -> Result<Option<usize>, a::D
                 .filter(|declaration| plain_nominal(source, *declaration)
                     && path.name == source.declarations[*declaration].name)
                 .ok_or_else(|| refusal(span, "container method target is not a complete nongeneric nominal"))?;
+            if let Some(bound) = implementation.trait_ty {
+                if !text_constructor(source, function, declaration, bound) {
+                    return Err(refusal(span, "container dependency selects a trait or generic implementation"));
+                }
+            }
             Ok(Some(declaration))
         }
         a::FunctionOwner::Trait(_) =>
@@ -285,10 +311,7 @@ fn literal_text_path(source: &a::Program, evidence: &Evidence, owner: usize, exp
     let constant = &source.constants[index];
     path.name == declaration.name && constant.owner.is_none()
         && matches!(source.exprs[constant.value].kind, a::Expr::String(_))
-        && matches!(source.types[constant.ty].kind, a::Type::Ref { inner, mutable: false, .. }
-            if matches!(&source.types[inner].kind, a::Type::Path(path)
-                if path.name == "str" && path.declaration.is_none() && path.args.is_empty()
-                    && path.qualification.is_none() && path.bindings.is_empty()))
+        && shared_str(source, constant.ty)
 }
 
 fn primitive_type(program: &ir::Program, evidence: &Evidence, ty: usize) -> bool {

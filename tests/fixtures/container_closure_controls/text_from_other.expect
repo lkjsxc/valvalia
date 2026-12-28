@@ -1,0 +1,1 @@
+[{"name":"probe","line":1,"column":1,"start":0,"end":42,"status":"blocked","reason_any":["container dependency selects a trait or generic implementation"],"cause":[2,14,"E_UNSUPPORTED_MACRO","unsupported macro: unknown_provider!; no visible declarative definition"],"dependencies":[]}]

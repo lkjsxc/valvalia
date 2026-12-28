@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0034"}
+trait Other { fn from(text: &str) -> Self; }
+impl Other for String { fn from(_: &str) -> Self { String::new() } }
+pub fn probe() -> u64 { String::from("ok").len() as u64 }

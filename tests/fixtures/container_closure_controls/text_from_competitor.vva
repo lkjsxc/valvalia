@@ -1,0 +1,3 @@
+trait Other { fn from(text: &str) -> Self; }
+fn probe() -> String { String::from("ok") }
+mod opaque { unknown_provider!(); }

@@ -1,0 +1,1 @@
+[{"name":"probe","line":2,"column":1,"start":45,"end":88,"status":"blocked","reason_any":["container member has a possible competing trait in scope"],"cause":[3,14,"E_UNSUPPORTED_MACRO","unsupported macro: unknown_provider!; no visible declarative definition"],"dependencies":[]}]

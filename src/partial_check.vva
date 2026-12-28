@@ -1532,7 +1532,7 @@ impl<'a> Inspector<'a> {
             if !supplies { continue; }
             if plan.library_support && library_scope(self.program, implementation.span.file) {
                 if let Some(TraitIdentity::Declared(owner)) = implementation.trait_ty.and_then(|ty| self.trait_head(ty)) {
-                    self.container_trait_scope(owner, scope, span, plan)?;
+                    self.container_trait_scope(owner, name, scope, span, plan)?;
                 }
                 selected = true;
                 continue;
@@ -1542,6 +1542,12 @@ impl<'a> Inspector<'a> {
             // alone can change ordinary ambiguity or precedence.
             if implementation.trait_ty.is_some_and(|ty| matches!(self.trait_head(ty), Some(TraitIdentity::Declared(_)))) {
                 return Err(self.boundary("concrete method competes with a declared trait contract"));
+            }
+            // A source inherent candidate for a library receiver must pass
+            // the provider check before nominal_implementation records it as
+            // complete. Keep unresolved aliases and blanket targets visible.
+            if plan.library_support && implementation.trait_ty.is_none() && derives::library_item(self.program, item) {
+                self.container_known_providers(plan)?;
             }
             if self.nominal_type_item(implementation.target, plan, &mut Vec::new()) != Some(item) {
                 return Err(self.boundary("concrete method has a generic or unproved competing receiver"));

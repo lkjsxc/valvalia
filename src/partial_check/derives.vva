@@ -181,7 +181,7 @@ impl<'a> Inspector<'a> {
         Ok(())
     }
 
-    pub(super) fn container_trait_scope(&self, owner: usize, scope: usize, span: a::Span, plan: &mut Plan) -> Result<(), Failure> {
+    pub(super) fn container_trait_scope(&self, owner: usize, name: &str, scope: usize, span: a::Span, plan: &mut Plan) -> Result<(), Failure> {
         // An incomplete lexical namespace can introduce an anonymous trait
         // import or hide a prelude trait without touching the nominal spelling.
         for failure in self.failures {
@@ -200,6 +200,16 @@ impl<'a> Inspector<'a> {
             if affected {
                 return Err(Failure { nominal: true, cause: located(self.program, failure.diagnostic.clone()),
                     reason: "container member trait scope depends on refused source".to_string() });
+            }
+        }
+        // An omitted implementation can make a visible source trait compete
+        // even when none of its implementations was recovered.
+        if self.derive_support_coherence(plan).is_err() {
+            for (index, other) in self.program.traits.iter().enumerate() {
+                if index != owner && other.methods.iter().any(|method| self.program.functions[*method].name == name)
+                    && self.resolver.diagnostic_trait_in_scope(scope, index, span) != Some(false) {
+                    return Err(self.boundary("container member has a possible competing trait in scope"));
+                }
             }
         }
         let available = self.resolver.diagnostic_trait_in_scope(scope, owner, span)

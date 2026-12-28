@@ -315,7 +315,12 @@ but changes rounding, so a wider implementation must preserve this order.
 
 `std::convert::{From<T>, Into<T>}` are ordinary source traits. Identity `From<T>`
 and the blanket `Into<U> for T where U: From<T>` retain the exact applied input
-type. Every lossless conversion Rust declares between the fixed-width integers,
+type. [`String::from`](../tests/conformance/trait_paths/text_from.vva) uses those
+implementations for `&str`, `&String`, `char` and `String`. A function with an
+`&str` parameter accepts `&&str` by coercion. For
+[a nested reference](../tests/conformance/trait_paths/reject_text_from_nested.vva)
+write `String::from(*view)` to pass the inner reference.
+Every lossless conversion Rust declares between the fixed-width integers,
 bool and the floats is available, with `char` to u32/u64/u128 and `u8` to char
 ([cases](../tests/conformance/library_slice4/conversions.vva)).
 `From<f32> for f64` widens exactly for finite values.
