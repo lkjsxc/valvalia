@@ -90,6 +90,9 @@ def cases(stage):
         assert stream[0] & 6 == 4
         yield "inflate " + stream.hex(), None
         yield "inflate fdff01", "err alphabet 17"
+    if stage >= 8:
+        for raw in (bytes(range(144, 256)), b"", b"A"*6000, bytes(range(144, 234, 3))):
+            yield "cost " + hx(raw), None
 
 
 def compact(q):
@@ -138,7 +141,15 @@ def main():
                "--grant", "input", "--grant", "out"]
         actual = run(cmd, data).decode().splitlines()
         assert len(actual) == len(expected), (len(actual), len(expected))
+        winners = set()
         for (q, _), got, want in zip(tests, actual, expected):
+            if q.startswith("cost "):
+                got, wire = got.rsplit(" ", 1)
+                mode = int(got.split()[-1])
+                winners.add(mode)
+                stream = bytes.fromhex(wire)
+                assert stream[0] >> 1 & 3 == mode
+                assert hx(zlib.decompress(stream, -15)) == q.split()[1]
             if q.startswith("dynamic "):
                 wire, count, lens, ts = got.split()
                 assert (int(count)+7)//8 == len(wire)//2
@@ -150,6 +161,8 @@ def main():
                 got = expand(got)
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))
+        if args.through >= 8:
+            assert winners == {0, 1, 2}, winners
         print(f"PASS {args.engine} through {args.through} ({len(actual)} records)")
 
 

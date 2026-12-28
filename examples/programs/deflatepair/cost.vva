@@ -1,0 +1,113 @@
+//! Marginal bit costs starting at a byte boundary. Count the stored
+//! alignment but leave final transport padding out of the comparison.
+use crate::block::Books;
+use crate::classes::{classify, length_bits, distance_bits};
+use crate::dynamic::Plan;
+use crate::lz::Token;
+
+pub struct Cost {
+    pub header: usize,
+    pub body: usize,
+}
+
+impl Cost {
+    pub fn bits(&self) -> usize {
+        self.header + self.body
+    }
+}
+
+pub fn stored(size: usize) -> Cost {
+    let blocks = if size == 0 { 1 } else { (size + 65534) / 65535 };
+    Cost { header: 40 * blocks, body: size * 8 }
+}
+
+pub trait Rates {
+    fn literal(&self, sym: usize) -> usize;
+    fn distance(&self, sym: usize) -> usize;
+}
+
+pub struct Fixed {}
+
+impl Rates for Fixed {
+    fn literal(&self, sym: usize) -> usize {
+        match sym {
+            0..=143 => 8,
+            144..=255 => 9,
+            256..=279 => 7,
+            _ => 8,
+        }
+    }
+
+    fn distance(&self, sym: usize) -> usize {
+        5
+    }
+}
+
+impl Rates for Books {
+    fn literal(&self, sym: usize) -> usize {
+        self.lit.lengths[sym] as usize
+    }
+
+    fn distance(&self, sym: usize) -> usize {
+        match &self.dist {
+            Some(book) => book.lengths[sym] as usize,
+            None => 0,
+        }
+    }
+}
+
+fn payload(tokens: &[Token], rates: &dyn Rates) -> usize {
+    let mut total = rates.literal(256);
+    for t in tokens {
+        if t.distance == 0 {
+            total += rates.literal(t.value);
+        } else {
+            let pair = classify(t);
+            total += rates.literal(257 + pair.len) + length_bits(pair.len);
+            total += rates.distance(pair.dist) + distance_bits(pair.dist);
+        }
+    }
+    total
+}
+
+pub fn fixed(tokens: &[Token]) -> Cost {
+    Cost { header: 3, body: payload(tokens, &Fixed {}) }
+}
+
+pub fn dynamic(plan: &Plan, tokens: &[Token]) -> Cost {
+    let mut header = 17 + plan.count * 3;
+    for run in &plan.runs {
+        header += plan.header.lengths[run.sym] as usize + run.width;
+    }
+    Cost { header, body: payload(tokens, &plan.books) }
+}
+
+pub struct Quote {
+    pub plain: Cost,
+    pub fixed: Cost,
+    pub dynamic: Cost,
+}
+
+impl Quote {
+    pub fn winner(&self) -> usize {
+        let a = self.plain.bits();
+        let b = self.fixed.bits();
+        let c = self.dynamic.bits();
+        if a <= b && a <= c {
+            0
+        } else if b <= c {
+            1
+        } else {
+            2
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        format!("{} {} {} {}", self.plain.bits(), self.fixed.bits(),
+                self.dynamic.bits(), self.winner())
+    }
+}
+
+pub fn quote(size: usize, tokens: &[Token], plan: &Plan) -> Quote {
+    Quote { plain: stored(size), fixed: fixed(tokens), dynamic: dynamic(plan, tokens) }
+}

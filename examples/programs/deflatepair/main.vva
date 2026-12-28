@@ -8,6 +8,8 @@ mod inflate;
 mod dynamic;
 mod weights;
 mod runs;
+mod cost;
+mod encode;
 mod error;
 mod bits;
 
@@ -168,6 +170,11 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             if freq.iter().all(|v| *v == 0) { return Err(fail("empty", 0)); }
             Ok(hex(&weights::limited(&mut freq, 15)))
         }
+        "cost" => {
+            let (quote, w) = encode::choose(&data)?;
+            Ok(format!("{} {}", quote.describe(), hex(&w.data)))
+        }
+        "raw" if words.len() == 3 => Ok(hex(&encode::raw(&data, words[2])?.data)),
         _ => Err(fail("record", 0)),
     }
 }

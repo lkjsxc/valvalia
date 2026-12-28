@@ -86,6 +86,7 @@ fn reference(w:&[&str])->String {
             format!("{} {}",hex(&lit),hex(&trace(&ts)))
         }
         "limit-tree"=>hex(&huffman(d.chunks_exact(2).map(|r|u16::from_le_bytes([r[0],r[1]]) as usize).collect(),15)),
+        "cost"=>costs(&d),
         _=>panic!()
     }
 }
@@ -312,4 +313,41 @@ fn weights(ts:&[(usize,usize)])->(Vec<u8>,Vec<u8>){
 fn inspect(d:&[u8])->String{
     let (out,ts,lens)=inflate(d);
     format!("{} {} {}",hex(&out),hex(&lens),hex(&trace(&ts)))
+}
+
+fn dynamic_cost(ts:&[(usize,usize)])->usize{
+    let (lit,dist)=weights(ts);
+    let mut bits=17+lit[256] as usize;
+    for &(v,d) in ts {
+        if d==0 {bits+=lit[v] as usize;continue}
+        for (x,is_dist) in [(v,false),(d,true)]{
+            let (i,(_,extra))=classes(is_dist).into_iter().enumerate().rev().find(|(_,x0)|x0.0<=x).unwrap();
+            bits+=extra+if is_dist {dist[i]}else{lit[257+i]} as usize;
+        }
+    }
+    let lens=[lit,dist].concat();
+    let mut freq=vec![0;19];
+    for group in lens.chunk_by(|a,b|a==b){
+        let code=group[0] as usize;
+        let mut n=group.len();
+        if code==0{
+            while n>=11{freq[18]+=1;bits+=7;n=n.saturating_sub(138)}
+            if n>=3{freq[17]+=1;bits+=3;n=0}
+        }else{
+            n-=1;freq[code]+=1;
+            while n>=3{freq[16]+=1;bits+=2;n=n.saturating_sub(6)}
+        }
+        freq[code]+=n;
+    }
+    let h=huffman(freq.clone(),7);
+    let used=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15].iter().rposition(|&i|h[i]!=0).unwrap()+1;
+    bits+3*used.max(4)+freq.iter().zip(h).map(|(n,w)|n*w as usize).sum::<usize>()
+}
+fn costs(d:&[u8])->String{
+    let ts=tokens(d);
+    let a=40*d.len().div_ceil(65535).max(1)+8*d.len();
+    let b=fixed(&ts).split_whitespace().nth(1).unwrap().parse::<usize>().unwrap();
+    let c=dynamic_cost(&ts);
+    let (_,win)=[(a,0),(b,1),(c,2)].into_iter().min().unwrap();
+    format!("{a} {b} {c} {win}")
 }

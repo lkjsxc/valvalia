@@ -69,3 +69,15 @@ literally. The decoder also accepts 16 after zero. Empty payloads still
 get an end marker. The encoder assigns a dummy distance code when there
 are no matches. The decoder accepts an empty distance alphabet only if
 the block never calls for a distance.
+
+## Block choice
+
+`raw DATA MODE` accepts up to 131072 bytes and returns DEFLATE bytes.
+MODE is `stored`, `fixed`, `dynamic` or `auto`. Auto uses one greedy
+parse for both coded alternatives. `cost DATA` reports stored, fixed and
+dynamic bits, the chosen type (0, 1 or 2), then its bytes. Costs start
+at bit zero and include headers, repeat extras, alignment before LEN,
+match extras and the end code. Padding after the final coded block is
+excluded. A tie goes to the smaller type number. Stored payloads split
+every 65535 bytes, each with its own 40-bit overhead. There is no search
+for a globally optimal parse or block partition.
