@@ -1,0 +1,51 @@
+// Register IDs follow the architectural encoding, including REX extension.
+pub const NONE: u8 = 16;
+pub const RIP: u8 = 17;
+
+#[derive(Clone, Copy)]
+pub struct Reg {
+    pub id: u8,
+    pub bits: u8,
+}
+
+#[derive(Clone, Copy)]
+pub struct Address<'a> {
+    pub bits: u8,
+    pub base: u8,
+    pub index: u8,
+    pub scale: u8,
+    pub disp: i64,
+    pub symbol: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub enum Arg<'a> {
+    Register(Reg),
+    Immediate(i64),
+    Memory(Address<'a>),
+    Label(&'a str),
+    Empty,
+}
+
+pub trait Operand<T> {
+    type Width;
+    fn field(&self) -> T;
+    fn width(&self) -> Self::Width;
+}
+
+pub struct Error {
+    pub col: usize,
+    pub reason: &'static str,
+}
+
+pub fn fault(col: usize, reason: &'static str) -> Error {
+    Error { col, reason }
+}
+
+pub struct Syntax {
+    pub col: usize,
+}
+
+impl From<Syntax> for Error {
+    fn from(s: Syntax) -> Self { fault(s.col, "syntax") }
+}
