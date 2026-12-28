@@ -1,3 +1,5 @@
+mod join;
+mod parent;
 mod channel;
 mod timer;
 mod executor;
@@ -11,4 +13,5 @@ pub fn main(mut args: Arguments, mut out: Stdout) {
     if stage >= 2 { out.write(wake::demo().as_bytes()); }
     if stage >= 3 { out.write(timer::demo().as_bytes()); }
     if stage >= 4 { out.write(channel::demo().as_bytes()); }
+    if stage >= 5 { out.write(join::demo().as_bytes()); }
 }

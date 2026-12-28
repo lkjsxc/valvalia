@@ -1,0 +1,52 @@
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::join::{ChildError, Join, Reply};
+
+enum RequestError {
+    InvalidDivisor(usize),
+}
+
+impl From<ChildError> for RequestError {
+    fn from(cause: ChildError) -> RequestError {
+        RequestError::InvalidDivisor(cause.divisor)
+    }
+}
+
+fn finish(reply: Reply) -> Result<usize, RequestError> {
+    let quotient = reply?;
+    Ok(quotient + 1)
+}
+
+enum Parent {
+    Start(usize),
+    Waiting(Join),
+}
+
+impl Task<Context> for Parent {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if let Parent::Start(divisor) = self {
+            *self = Parent::Waiting(Join::start(cx, *divisor));
+        }
+        match self {
+            Parent::Waiting(join) => {
+                let reply = join.poll(cx)?;
+                match finish(reply) {
+                    Ok(value) => {
+                        cx.event("joined", value);
+                        Some(value)
+                    }
+                    Err(RequestError::InvalidDivisor(bad)) => {
+                        cx.event("invalid", bad);
+                        Some(0)
+                    }
+                }
+            }
+            Parent::Start(_) => None,
+        }
+    }
+}
+
+pub fn submit(pool: &mut Pool, divisor: usize) {
+    pool.spawn(Box::new(Erase { inner: Parent::Start(divisor) }));
+}

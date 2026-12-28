@@ -1,3 +1,5 @@
+mod join;
+mod parent;
 mod channel;
 mod timer;
 // Compile the shared executor and task source with Rust's ownership and dispatch rules.
@@ -11,4 +13,5 @@ fn main() {
     if stage >= 2 { print!("{}", wake::demo()); }
     if stage >= 3 { print!("{}", timer::demo()); }
     if stage >= 4 { print!("{}", channel::demo()); }
+    if stage >= 5 { print!("{}", join::demo()); }
 }

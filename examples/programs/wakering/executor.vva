@@ -1,4 +1,5 @@
 //! One slot per task. Only the executor may invoke a slot's poll method.
+use crate::join::{Mailbox, Reply};
 use crate::wake::Waker;
 use crate::timer::Clock;
 use crate::channel::Channel;
@@ -30,12 +31,23 @@ pub struct Context {
     pub clock: Clock,
     pub ports: Vec<Channel>,
     pub log: String,
+    pub mail: Vec<Mailbox<Reply>>,
+    incoming: VecDeque<Box<dyn Runnable>>,
     ready: VecDeque<usize>,
     queued: Vec<bool>,
     handles: Vec<Rc<Waker>>,
 }
 
 impl Context {
+    pub fn launch(&mut self, job: Box<dyn Runnable>) -> usize {
+        let id = self.handles.len();
+        self.handles.push(Waker::new(id));
+        self.queued.push(false);
+        self.incoming.push_back(job);
+        self.schedule(id);
+        id
+    }
+
     pub fn again(&mut self) {
         self.schedule(self.current);
     }
@@ -74,6 +86,8 @@ impl Pool {
                 clock: Clock::new(),
                 ports: Vec::new(),
                 log: String::new(),
+                mail: Vec::new(),
+                incoming: VecDeque::new(),
                 ready: VecDeque::new(),
                 queued: Vec::new(),
                 handles: Vec::new(),
@@ -84,17 +98,15 @@ impl Pool {
     }
 
     pub fn spawn(&mut self, job: Box<dyn Runnable>) -> usize {
-        let id = self.slots.len();
-        self.slots.push(job);
-        self.results.push(None);
-        self.cx.handles.push(Waker::new(id));
-        self.cx.queued.push(false);
-        self.cx.schedule(id);
-        id
+        self.cx.launch(job)
     }
 
     pub fn run(&mut self) {
         loop {
+            while let Some(job) = self.cx.incoming.pop_front() {
+                self.slots.push(job);
+                self.results.push(None);
+            }
             if self.cx.ready.is_empty() {
                 if !self.cx.clock.advance() { break; }
                 while let Some(target) = self.cx.clock.due() {
