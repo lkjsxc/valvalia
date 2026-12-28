@@ -244,11 +244,18 @@ impl Compiler<'_> {
             }
         }
         // `<Zip<I, J> as Iterator>::Item` is what the implementation defines.
-        if !self.contracts.as_ref()?.rigid.contains_key(&receiver) {
+        // The library's blanket conversion also supplies IntoIterator::Item
+        // for a rigid Iterator. An explicit IntoIterator premise keeps its own item.
+        let contracts = self.contracts.as_ref()?;
+        let rigid = contracts.rigid.contains_key(&receiver);
+        let converted = owners.iter().any(|owner: &usize| self.implementations.converts(*owner)
+            && !contracts.has_trait_assumption(receiver, &TraitIdentity::Declared(*owner)));
+        if !rigid || converted {
             if fuel == 0usize || owners.len() != 1usize { return None; }
             let owner = owners.pop_first()?;
             let witness = crate::generics::select_implementation(self.source, &self.implementations, &self.types,
                 &self.applications, receiver, &TraitIdentity::Declared(owner))?;
+            if rigid && !self.implementations.is_conversion(witness.implementation) { return None; }
             let value = self.associated_definition(witness.implementation, member)?.value?;
             let method = *self.source.impls[witness.implementation].methods.first()?;
             let ty = crate::check::projected_type(&self.types, root, &path[..path.len() - relative.len()])?;

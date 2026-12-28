@@ -733,6 +733,7 @@ impl Compiler<'_> {
         if let Some(contracts) = &self.contracts {
             if let Some(returned) = contracts.slot_requirements.get(&target) { requirements.extend_from_slice(returned); }
         }
+        let members = if bindings.is_empty() { Vec::new() } else { self.fixed_members(instance.source) };
         let mut supplied: BTreeSet<String> = BTreeSet::new();
         for (argument, parameter) in self.source.functions[instance.source]
             .params
@@ -766,6 +767,16 @@ impl Compiler<'_> {
                 if let Label::Parameter(name, _) = &leaf.label {
                     if let Some(required) = type_regions.get(name) {
                         for region in required { regions.insert(region.clone()); }
+                    }
+                }
+                // A trait argument can fix the lifetime of an associated
+                // type on another parameter. A concrete iterator such as
+                // Vec::IntoIter carries that obligation in its stored views.
+                if !members.is_empty() {
+                    for lifetime in self.member_lifetimes(&members, &leaf.label) {
+                        if let Some(required) = bindings.get(&Label::Lifetime(lifetime)) {
+                            for region in required { regions.insert(region.clone()); }
+                        }
                     }
                 }
                 for region in regions {

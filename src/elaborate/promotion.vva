@@ -8,12 +8,16 @@ impl Builder<'_, '_> {
     /// Note the explicitly or implicitly borrowed constants that the value of an expression may refer to.
     pub(super) fn note_constants(&mut self, value: a::ExprId) {
         let source = self.compiler.source;
+        // An item equality can constrain a borrow inside a call whose
+        // result has no views, for example a sum over chained iterators.
+        let fixed = self.compiler.contracts.as_ref().is_some_and(|contracts|
+            contracts.iterable_regions.values().any(|regions| regions.iter().any(|region| region.scope == contracts.active_scope)));
         let mut todo = vec![value];
         while let Some(id) = todo.pop() {
             if let Some(ty) = self.inferred.expressions.get(&id).copied() {
                 // A rigid collection has no fields in the verifier. A fixed
                 // item lifetime can still require static inputs to its constructor.
-                if !self.compiler.has_view(ty) && !self.compiler.contracts.as_ref().is_some_and(|contracts|
+                if !fixed && !self.compiler.has_view(ty) && !self.compiler.contracts.as_ref().is_some_and(|contracts|
                     contracts.item_regions.keys().any(|(receiver, _): &(usize, usize)| *receiver == ty)) {
                     continue;
                 }
