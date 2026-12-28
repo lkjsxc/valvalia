@@ -1,0 +1,36 @@
+# Key Keep
+
+The replay entry reads a binary script from stdin and writes raw replies to stdout.
+Run the checks from the repository root with Python 3 and rustc on PATH.
+
+```sh
+export VALVALIA_COMPILER=/path/to/valvalia
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 1
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 1
+"$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
+```
+
+## Replay format
+
+Each packet consists of one channel byte, a four-byte unsigned big-endian
+length and that many data bytes. The envelope is trusted fixture input.
+Packets can split a client stream anywhere, even between CR and LF.
+A zero-length packet marks EOF on that channel and resets its decoder.
+Each packet emits the replies it completes, in order, without an outer wrapper.
+The first protocol error emits `-WIRE offset\r\n` at the offending byte
+(zero-based, or EOF for truncation) and skips to that channel's EOF.
+
+* Channel 0 reads RESP-style replies. A simple line starts with + or -,
+  a signed decimal integer with :, a bulk string with $ and a byte length,
+  an array with * and an element count. Lines and bulk payloads end in CRLF.
+  A length or count of -1 means null. Each event emits its start offset
+  as an integer followed by the exact frame as a bulk string.
+* Channel 9 reads requests and emits canonical bulk arrays. A request is
+  a nonempty array of non-null bulk strings or a CRLF line of space-separated
+  arguments. Use bulk strings for empty arguments or arbitrary bytes.
+
+The event decoder accepts up to 16 nested levels below the root and 65,536
+elements per array. Requests allow 1 to 1,024 arguments. Incoming bulk strings
+are limited to 1 MiB each. Integers are signed 64-bit decimal without a plus.
+The script and the reply to each packet must fit in memory. An incomplete
+frame is retained and reparsed on the next packet.

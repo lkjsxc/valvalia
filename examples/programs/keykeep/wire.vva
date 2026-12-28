@@ -1,0 +1,157 @@
+// Frames borrow the connection's receive buffer up to the next compaction.
+pub struct Frame<'a> {
+    pub args: Vec<&'a [u8]>,
+    pub end: usize,
+}
+
+pub enum Fault {
+    Short,
+    Invalid(usize),
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn byte(&mut self) -> Result<u8, Fault> {
+        if self.at == self.bytes.len() {
+            return Err(Fault::Short);
+        }
+        let value = self.bytes[self.at];
+        self.at += 1;
+        Ok(value)
+    }
+
+    fn expect(&mut self, want: u8) -> Result<(), Fault> {
+        if self.byte()? != want {
+            return Err(Fault::Invalid(self.at - 1));
+        }
+        Ok(())
+    }
+
+    fn line(&mut self) -> Result<&'a [u8], Fault> {
+        let start = self.at;
+        loop {
+            let ch = self.byte()?;
+            if ch == b'\n' {
+                return Err(Fault::Invalid(self.at - 1));
+            }
+            if ch == b'\r' {
+                self.expect(b'\n')?;
+                return Ok(&self.bytes[start..self.at - 2]);
+            }
+        }
+    }
+
+    fn size(&mut self, limit: usize) -> Result<Option<usize>, Fault> {
+        let start = self.at;
+        let digits = self.line()?;
+        if digits == b"-1" {
+            return Ok(None);
+        }
+        if digits.is_empty() {
+            return Err(Fault::Invalid(start));
+        }
+        let mut n = 0usize;
+        for (i, &ch) in digits.iter().enumerate() {
+            if ch < b'0' || ch > b'9' {
+                return Err(Fault::Invalid(start + i));
+            }
+            n = n * 10 + (ch - b'0') as usize;
+            if n > limit {
+                return Err(Fault::Invalid(start + i));
+            }
+        }
+        Ok(Some(n))
+    }
+
+    fn bulk(&mut self) -> Result<Option<&'a [u8]>, Fault> {
+        if let Some(n) = self.size(1048576)? {
+            let start = self.at;
+            if n > self.bytes.len() - start {
+                return Err(Fault::Short);
+            }
+            self.at += n;
+            self.expect(b'\r')?;
+            self.expect(b'\n')?;
+            return Ok(Some(&self.bytes[start..start + n]));
+        }
+        Ok(None)
+    }
+
+    // Only the event decoder accepts reply scalars and nested arrays.
+    fn event(&mut self, depth: usize) -> Result<(), Fault> {
+        if depth > 16 {
+            return Err(Fault::Invalid(self.at));
+        }
+        match self.byte()? {
+            b'+' | b'-' => { self.line()?; }
+            b':' => {
+                let start = self.at;
+                let digits = self.line()?;
+                if crate::number::parse(digits).is_err() {
+                    return Err(Fault::Invalid(start));
+                }
+            }
+            b'$' => { self.bulk()?; }
+            b'*' => {
+                if let Some(n) = self.size(65536)? {
+                    for _ in 0..n {
+                        self.event(depth + 1)?;
+                    }
+                }
+            }
+            _ => return Err(Fault::Invalid(self.at - 1)),
+        }
+        Ok(())
+    }
+}
+
+pub fn scan(bytes: &[u8]) -> Result<usize, Fault> {
+    let mut reader = Reader { bytes, at: 0 };
+    reader.event(0)?;
+    Ok(reader.at)
+}
+
+pub fn request(bytes: &[u8]) -> Result<Frame<'_>, Fault> {
+    let mut reader = Reader { bytes, at: 0 };
+    let mut args = Vec::new();
+    if bytes.is_empty() {
+        return Err(Fault::Short);
+    }
+    if bytes[0] == b'*' {
+        reader.at = 1;
+        let n = reader.size(1024)?.unwrap_or(0);
+        if n == 0 {
+            return Err(Fault::Invalid(1));
+        }
+        for _ in 0..n {
+            reader.expect(b'$')?;
+            let start = reader.at;
+            match reader.bulk()? {
+                Some(arg) => args.push(arg),
+                None => return Err(Fault::Invalid(start)),
+            }
+        }
+    } else {
+        let line = reader.line()?;
+        let mut i = 0usize;
+        while i < line.len() {
+            if line[i] == b' ' {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < line.len() && line[i] != b' ' {
+                i += 1;
+            }
+            args.push(&line[start..i]);
+        }
+        if args.is_empty() || args.len() > 1024 {
+            return Err(Fault::Invalid(0));
+        }
+    }
+    Ok(Frame { args, end: reader.at })
+}

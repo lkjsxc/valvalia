@@ -1,0 +1,17 @@
+pub fn bulk(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(format!("${}\r\n", bytes.len()).as_bytes());
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(b"\r\n");
+}
+
+pub fn array(out: &mut Vec<u8>, len: usize) {
+    out.extend_from_slice(format!("*{len}\r\n").as_bytes());
+}
+
+pub fn integer(out: &mut Vec<u8>, n: i64) {
+    out.extend_from_slice(format!(":{n}\r\n").as_bytes());
+}
+
+pub fn error(out: &mut Vec<u8>, offset: usize) {
+    out.extend_from_slice(format!("-WIRE {offset}\r\n").as_bytes());
+}

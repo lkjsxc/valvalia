@@ -1,0 +1,30 @@
+mod number;
+mod wire;
+mod reply;
+mod connection;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let script = input.read_to_end().unwrap();
+    let mut clients = Vec::new();
+    for _ in 0..10usize {
+        clients.push(connection::Connection::new());
+    }
+    let mut i = 0usize;
+    while i < script.len() {
+        let id = script[i] as usize;
+        assert!(id < clients.len() && script.len() - i >= 5);
+        let mut n = 0usize;
+        for &byte in &script[i + 1..i + 5] {
+            n = n * 256 + byte as usize;
+        }
+        i += 5;
+        assert!(n <= script.len() - i);
+        let client = &mut clients[id];
+        client.feed(&script[i..i + n], id == 0);
+        if !client.write.is_empty() {
+            out.write(&client.write);
+            client.write.clear();
+        }
+        i += n;
+    }
+}

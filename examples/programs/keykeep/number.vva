@@ -1,0 +1,22 @@
+pub struct BadNumber {}
+
+// Accumulate negative digits so that MIN never needs a positive magnitude.
+pub fn parse(bytes: &[u8]) -> Result<i64, BadNumber> {
+    let negative = !bytes.is_empty() && bytes[0] == b'-';
+    let mut i = if negative { 1usize } else { 0usize };
+    if i == bytes.len() {
+        return Err(BadNumber {});
+    }
+    let mut n = 0i64;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch < b'0' || ch > b'9' {
+            return Err(BadNumber {});
+        }
+        let digit = (ch - b'0') as i64;
+        n = n.checked_mul(10).ok_or(BadNumber {})?;
+        n = n.checked_sub(digit).ok_or(BadNumber {})?;
+        i += 1;
+    }
+    if negative { Ok(n) } else { n.checked_neg().ok_or(BadNumber {}) }
+}
