@@ -14,7 +14,7 @@ network, host mounts or added privileges.
 docker pull nixos/nix:2.24.11
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --entry texts --engine native --grant args --grant out -- foo abc
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 8
+  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 9
 done
 ```
 
@@ -66,3 +66,8 @@ pass a typed Recipe transformation to configure. A bootstrap recipe
 makes an executable shell wrapper, then nine recipes use its output as
 their builder. The wrapper still uses the image's /bin/sh. The test checks
 the bytes of all ten outputs, including the overridden red pigment.
+
+Stage 9 also compares the complete JSON values from nix derivation show
+for each of the ten paths, once after nix-instantiate on palette.nix and
+once after registration of the generated files. No path normalization,
+whitespace adjustment or environment fields are skipped.

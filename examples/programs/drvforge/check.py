@@ -50,16 +50,23 @@ def texts(engine):
     return len(pairs)
 
 
-def oracle(expr):
-    rows = nix("""
+def oracle(expr, inspect=False):
+    data = nix(r"""
         paths=$(nix-instantiate -E "$1")
         for drv in $paths; do
             echo "$drv"
             cat "$drv"
             echo
         done
-    """, expr).splitlines()
-    return {p.decode(): b for p, b in zip(rows[::2], rows[1::2], strict=True)}
+        printf '\000'
+        if test "$2" = yes; then
+            nix --extra-experimental-features nix-command derivation show $paths
+        fi
+    """, expr, "yes" if inspect else "no")
+    raw, details = data.split(b"\0")
+    rows = raw.splitlines()
+    files = {p.decode(): b for p, b in zip(rows[::2], rows[1::2], strict=True)}
+    return files, json.loads(details) if inspect else {}
 
 
 def compare(engine, through):
@@ -72,10 +79,13 @@ def compare(engine, through):
             right, wrong = control.read_bytes().splitlines()
             control.unlink()
         actual = {"/nix/store/" + p.name: p.read_bytes() for p in Path(folder).iterdir()}
-    expected = oracle(f'({(HERE / "fixtures.nix").read_text()}) {through}')
+    expected, _ = oracle(f'({(HERE / "fixtures.nix").read_text()}) {through}')
     equal(len(expected), 5 + (through >= 3) + 3 * (through >= 5) + 3 * (through >= 6))
+    descriptions = {}
     if through >= 8:
-        packages = oracle((HERE / "palette.nix").read_text())
+        packages, descriptions = oracle((HERE / "palette.nix").read_text(), through >= 9)
+        if through >= 9:
+            equal(sorted(descriptions), sorted(packages))
         equal(len(packages), 10)
         expected.update(packages)
     equal(sorted(actual), sorted(expected))
@@ -109,11 +119,12 @@ def compare(engine, through):
             "swatch": b"lemon+ruby+ruby+ruby+azure+azure+lemon\n",
         })
     if jobs:
-        realise(actual, jobs)
+        realise(actual, jobs, descriptions)
+        count += len(descriptions)
     return count + len(jobs)
 
 
-def realise(actual, jobs):
+def realise(actual, jobs, descriptions):
     # A new container has never seen the oracle expression or its outputs.
     # Supply only generated files. Register their references in one batch.
     targets = [next(p for p in actual if p.endswith(f"-{key}.drv")) for key in jobs]
@@ -123,6 +134,8 @@ def realise(actual, jobs):
         record = "\n".join([path, "", str(len(refs)), *refs, ""])
         files.extend([path, body.decode(), record])
     data = nix(r"""
+        inspect=$1
+        shift
         echo violet > /tmp/forge.txt
         while test "$1" != --; do
             test ! -e "$1"
@@ -137,8 +150,17 @@ def realise(actual, jobs):
             cat "$result"
             printf '\000'
         done
-    """, *files, "--", *targets)
-    equal(data.split(b"\0"), [*jobs.values(), b""])
+        if test "$inspect" = yes; then
+            nix --extra-experimental-features nix-command derivation show "$@"
+        fi
+    """, "yes" if descriptions else "no", *files, "--", *targets)
+    *contents, details = data.split(b"\0")
+    equal(contents, list(jobs.values()))
+    if descriptions:
+        registered = json.loads(details)
+        for path, description in descriptions.items():
+            equal(registered[path], description)
+        print(f"{len(descriptions)} package paths, raw ATerms and Nix descriptions, 0 differences")
     for path, content in zip(targets, jobs.values()):
         print(f"realised {path} = {content!r}")
 
@@ -146,7 +168,7 @@ def realise(actual, jobs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     options = parser.parse_args()
     done = count = 0
     try:
@@ -157,7 +179,7 @@ def main():
             done = min(options.through, 6)
         if options.through >= 7:
             count += mistakes.check(nix)
-            done = min(options.through, 8)
+            done = min(options.through, 9)
     finally:
         state = "complete" if done == options.through else "failed (see exception)"
         print(f"{options.engine} stages {done}/{options.through}, {count} results, {state}")
