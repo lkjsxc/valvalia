@@ -1,0 +1,47 @@
+use crate::tree::Tree;
+use crate::peg::Failure;
+
+pub trait Grammar {
+    fn apply(&self, session: &mut Session, rule: usize, at: usize) -> Result<usize, Failure>;
+}
+
+// All rules in one session read the same immutable source. Rules take an
+// explicit position, so a failed call cannot move its caller's cursor.
+pub struct Session<'a> {
+    pub text: &'a str,
+    pub tree: Tree,
+    depth: usize,
+}
+
+pub fn new(text: &str) -> Session {
+    Session {
+        text,
+        tree: Tree { nodes: Vec::new() },
+        depth: 0,
+    }
+}
+
+pub fn error(at: usize, expected: &str) -> Failure {
+    Failure { at, expected: expected.to_string() }
+}
+
+impl<'a> Session<'a> {
+    pub fn call<G: Grammar>(&mut self, grammar: &G, rule: usize, at: usize) -> Result<usize, Failure> {
+        if self.depth >= 512 {
+            return Err(error(at, "depth"));
+        }
+        self.depth += 1;
+        let result = grammar.apply(self, rule, at);
+        self.depth -= 1;
+        result
+    }
+
+    pub fn whole<G: Grammar>(&mut self, grammar: &G) -> Result<usize, Failure> {
+        let root = self.call(grammar, 0, 0)?;
+        let end = self.tree.end(root);
+        if end != self.text.len() {
+            return Err(error(end, "end"));
+        }
+        Ok(root)
+    }
+}

@@ -1,0 +1,43 @@
+// Nodes are immutable after insertion. A failed branch can leave unreachable
+// nodes here. That keeps successful child IDs valid for later alternatives.
+pub struct Node {
+    pub tag: String,
+    pub start: usize,
+    pub end: usize,
+    pub children: Vec<usize>,
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>,
+}
+
+impl Tree {
+    pub fn add(&mut self, tag: String, start: usize, end: usize, children: Vec<usize>) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(Node { tag, start, end, children });
+        id
+    }
+
+    pub fn end(&self, id: usize) -> usize {
+        self.nodes[id].end
+    }
+
+    fn write(&self, id: usize, output: &mut String) {
+        let node = &self.nodes[id];
+        output.push_str(&format!("{}@{}:{}", node.tag, node.start, node.end));
+        if !node.children.is_empty() {
+            output.push('(');
+            for (i, child) in node.children.iter().enumerate() {
+                if i != 0 { output.push(','); }
+                self.write(*child, output);
+            }
+            output.push(')');
+        }
+    }
+
+    pub fn render(&self, id: usize) -> String {
+        let mut output = String::new();
+        self.write(id, &mut output);
+        output
+    }
+}

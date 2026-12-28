@@ -13,6 +13,9 @@ STAGES = [
     ["Cac", "Cab", "Ca", "Cx", "C", "Cacz", "Fabc"],
     [op + s for op in "PNB" for s in ("", "a", "ab", "ac", "abc")],
     [op + s for op in "?*+" for s in ("", "a", "aaa!", "bb", "~tail")],
+    ["RA=(A)|x:((x))", "RA=(A)|x:(x", "RA=Ax|y:y", "RA=B;B=C;C=A:",
+     "RA=BA;B=:b", "RA=x;B=C:x", "RA=BB;B=x:xx", "RA=x;A=a:x",
+     "RA=aA|:aaa", "RA=x:xy", "RA=x;B=C;C=B:x"],
 ]
 
 

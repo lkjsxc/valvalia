@@ -1,5 +1,7 @@
+mod named;
 fn answer(cmd: u8, s: &str) -> String {
     match cmd {
+        b'R' => named::answer(s),
         b'?' | b'*' | b'+' => {
             if s.starts_with("~") {
                 return if cmd == b'?' { format!("1 0 [{s}]") } else { "err 0 progress".into() };

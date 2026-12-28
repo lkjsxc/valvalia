@@ -1,3 +1,6 @@
+mod tree;
+mod engine;
+mod rules;
 mod peg;
 use peg::{Repeat, Quantifier, Ahead, Recognize, Choice, Sequence, word};
 mod combine;
@@ -23,6 +26,7 @@ fn run(request: &str) -> String {
     let s = &request[1..];
     let ab = Literal { text: "ab" };
     match request.as_bytes()[0] {
+        b'R' => rules::run(s),
         b'?' | b'*' | b'+' => {
             let quantifier = match request.as_bytes()[0] {
                 b'?' => Quantifier::Optional,

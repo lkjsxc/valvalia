@@ -1,0 +1,187 @@
+// Compact named grammar. A capital letter calls a rule. Other ASCII
+// characters in an alternative consume themselves.
+use crate::engine::{self, Grammar, Session};
+use crate::peg::Failure;
+
+struct Rule {
+    name: u8,
+    choices: Vec<Vec<u8>>,
+}
+
+pub struct Rules {
+    entries: Vec<Rule>,
+}
+
+fn capital(b: u8) -> bool {
+    b >= b'A' && b <= b'Z'
+}
+
+fn split_body(body: &str) -> Vec<Vec<u8>> {
+    let mut choices = Vec::new();
+    for arm in body.split('|') {
+        choices.push(arm.as_bytes().to_vec());
+    }
+    choices
+}
+
+pub fn compile(source: &str) -> Result<Rules, String> {
+    let mut grammar = Rules { entries: Vec::new() };
+    for line in source.split(';') {
+        let bytes = line.as_bytes();
+        if bytes.len() < 2 || !capital(bytes[0]) || bytes[1] != b'=' {
+            return Err(String::from("syntax"));
+        }
+        for byte in bytes {
+            if *byte >= 128 {
+                return Err(String::from("syntax"));
+            }
+        }
+        let name = bytes[0];
+        if grammar.find(name).is_some() {
+            return Err(format!("duplicate {}", name as char));
+        }
+        grammar.entries.push(Rule { name, choices: split_body(&line[2..]) });
+    }
+    grammar.validate()?;
+    Ok(grammar)
+}
+
+impl Rules {
+    fn find(&self, name: u8) -> Option<usize> {
+        for (id, rule) in self.entries.iter().enumerate() {
+            if rule.name == name {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    // Compute nullability to a fixed point. A call can be on the left
+    // edge even after a sequence of calls that all admit the empty word.
+    fn nullable(&self) -> Vec<bool> {
+        let mut empty = vec![false; self.entries.len()];
+        loop {
+            let mut changed = false;
+            for (id, rule) in self.entries.iter().enumerate() {
+                if empty[id] { continue; }
+                for arm in &rule.choices {
+                    let mut possible = true;
+                    for symbol in arm {
+                        if !capital(*symbol) || !empty[self.find(*symbol).unwrap()] {
+                            possible = false;
+                            break;
+                        }
+                    }
+                    if possible {
+                        empty[id] = true;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if !changed { return empty; }
+        }
+    }
+
+    fn cycle(&self, stack: &[usize], id: usize) -> String {
+        let mut path = String::from("cycle ");
+        let mut include = false;
+        for item in stack {
+            if *item == id { include = true; }
+            if include {
+                path.push(self.entries[*item].name as char);
+                path.push('>');
+            }
+        }
+        path.push(self.entries[id].name as char);
+        path
+    }
+
+    fn visit(&self, id: usize, nullable: &[bool], stack: &mut Vec<usize>, done: &mut [bool]) -> Result<(), String> {
+        if done[id] { return Ok(()); }
+        if stack.contains(&id) {
+            return Err(self.cycle(stack, id));
+        }
+        stack.push(id);
+        for arm in &self.entries[id].choices {
+            for symbol in arm {
+                if !capital(*symbol) { break; }
+                let next = self.find(*symbol).unwrap();
+                self.visit(next, nullable, stack, done)?;
+                if !nullable[next] { break; }
+            }
+        }
+        stack.pop();
+        done[id] = true;
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for rule in &self.entries {
+            for arm in &rule.choices {
+                for symbol in arm {
+                    if capital(*symbol) && self.find(*symbol).is_none() {
+                        return Err(format!("unknown {}", *symbol as char));
+                    }
+                }
+            }
+        }
+        let empty = self.nullable();
+        let mut done = vec![false; self.entries.len()];
+        let mut stack = Vec::new();
+        for id in 0..self.entries.len() {
+            self.visit(id, &empty, &mut stack, &mut done)?;
+        }
+        Ok(())
+    }
+
+    fn sequence(&self, state: &mut Session, rule: &Rule, arm: &[u8], start: usize) -> Result<usize, Failure> {
+        let mut children = Vec::new();
+        let mut at = start;
+        for symbol in arm {
+            if capital(*symbol) {
+                let child = state.call(self, self.find(*symbol).unwrap(), at)?;
+                at = state.tree.end(child);
+                children.push(child);
+            } else {
+                if at == state.text.len() || state.text.as_bytes()[at] != *symbol {
+                    return Err(engine::error(at, &format!("{}", *symbol as char)));
+                }
+                at += 1;
+            }
+        }
+        Ok(state.tree.add(format!("{}", rule.name as char), start, at, children))
+    }
+}
+
+impl Grammar for Rules {
+    fn apply(&self, state: &mut Session, id: usize, at: usize) -> Result<usize, Failure> {
+        let rule = &self.entries[id];
+        let mut best = engine::error(at, "rule");
+        for arm in &rule.choices {
+            match self.sequence(state, rule, arm, at) {
+                Ok(node) => return Ok(node),
+                Err(e) => {
+                    if e.at >= best.at { best = e; }
+                }
+            }
+        }
+        Err(best)
+    }
+}
+
+pub fn run(request: &str) -> String {
+    let (grammar, text) = match request.split_once(':') {
+        Some(pair) => pair,
+        None => return String::from("syntax"),
+    };
+    let rules = match compile(grammar) {
+        Ok(rules) => rules,
+        Err(e) => return e,
+    };
+    let mut state = engine::new(text);
+    match state.whole(&rules) {
+        Ok(root) => state.tree.render(root),
+        Err(e) => format!("err {} {}", e.at, e.expected),
+    }
+}
