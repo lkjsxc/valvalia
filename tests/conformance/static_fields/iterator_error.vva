@@ -1,0 +1,18 @@
+// expect: value 4
+// witness: {}
+struct Failure { op: &'static str }
+trait Decode { type Key; }
+struct Bytes;
+impl Decode for Bytes { type Key = u8; }
+struct Items<'a, T: Decode> { text: &'a T }
+impl<'a, T: Decode> Iterator for Items<'a,T> {
+    type Item = Result<T::Key, Failure>;
+    fn next(&mut self) -> Option<Self::Item> { Some(Err(Failure { op: "read" })) }
+}
+fn run<T: Decode>(text: &T) -> Result<(), Failure> {
+    for row in (Items { text }) { let _value = row?; }
+    Ok(())
+}
+pub fn probe() -> usize {
+    match run(&Bytes) { Ok(()) => 0, Err(e) => e.op.len() }
+}

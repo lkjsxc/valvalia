@@ -287,6 +287,34 @@ fn validate_selected(
     Ok((evidence, problems))
 }
 
+/// A declaration has no body from which to refine a provisional input loan.
+/// A nominal field still carries the promise checked at every construction
+/// and write, even when an associated type hides it in the signature.
+/// Only the discarded definition check uses this fact. Concrete bodies
+/// must prove their own origins, including any static inputs they forward.
+fn declared_static_fields(compiler: &mut Compiler<'_>, checked: &BTreeSet<usize>) -> Result<()> {
+    for index in &compiler.return_inference {
+        if checked.contains(index) { continue; }
+        let result = compiler.functions[*index].result;
+        let Some(ir::ReturnSource::Leaves(mut leaves)) = compiler.functions[*index].return_source.clone() else { continue; };
+        for at in 0..leaves.len() {
+            if leaves[at].store.is_some() || leaves[at].separated
+                || !matches!(leaves[at].origin, ir::LeafOrigin::Inputs { exact: false, .. }) { continue; }
+            let mut named = false;
+            if let Some(inputs) = compiler.return_named.get(index) {
+                for input in inputs {
+                    if input.projections == leaves[at].projections { named = true; }
+                }
+            }
+            if !named && compiler.intrinsic_static_field(result, &leaves[at].projections)? {
+                leaves[at].origin = ir::LeafOrigin::Static;
+            }
+        }
+        compiler.functions[*index].return_source = Some(ir::ReturnSource::Leaves(leaves));
+    }
+    Ok(())
+}
+
 fn verify_batch(
     source: &a::Program,
     compiler: &mut Compiler<'_>,
@@ -435,6 +463,7 @@ fn verify_batch(
     for (index, function) in compiler.functions.iter().enumerate() {
         if super::authority_contracts::adapter(function) { checked_roots.insert(index); }
     }
+    declared_static_fields(compiler, &checked_roots)?;
     let mut unknown_authority = BTreeSet::<usize>::new();
     let contracts = compiler.contracts.as_ref().unwrap();
     for index in 0..compiler.functions.len() {

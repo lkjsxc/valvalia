@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Failure<'a> { op: &'static str, detail: &'a str }
+trait Decode { type Key; }
+struct Bytes;
+impl Decode for Bytes { type Key = u8; }
+struct Items<'a, T: Decode> { text: &'a T, op: &'a str }
+impl<'a, T: Decode> Iterator for Items<'a,T> {
+    type Item = Result<T::Key, Failure<'a>>;
+    fn next(&mut self) -> Option<Self::Item> { Some(Err(Failure { op: "read", detail: self.op })) }
+}
+fn run<T: Decode>(text: &T) -> Result<(), Failure<'static>> {
+    let owned = String::from("read");
+    for row in (Items { text, op: &owned[..] }) { let _value = row?; }
+    Ok(())
+}
+pub fn probe() -> usize {
+    match run(&Bytes) { Ok(()) => 0, Err(e) => e.detail.len() }
+}
