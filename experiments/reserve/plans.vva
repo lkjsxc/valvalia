@@ -1,0 +1,225 @@
+// An initially empty logical pool. The caller chooses its capacity.
+// The reader follows the comparison and the stores, including in helpers.
+struct Pool { cap: usize, live: usize, peak: usize }
+
+impl Pool {
+    fn push(&mut self, n: usize) -> bool {
+        let next = self.live + n;
+        if next > self.cap { return false; }
+        self.live = next;
+        if next > self.peak { self.peak = next; }
+        true
+    }
+
+    fn pop(&mut self, n: usize) { self.live -= n; }
+}
+
+fn recipe(a: bool) -> (usize, usize) {
+    if a { (4, 3) } else { (1, 0) }
+}
+
+linear struct Held { kind: bool }
+
+impl Held {
+    fn acquire(pool: &mut Pool, a: bool) -> Self {
+        let (n, _) = recipe(a);
+        if !pool.push(n) {
+            if a { panic!("hold A"); }
+            panic!("hold B");
+        }
+        Held { kind: a }
+    }
+
+    fn finish(self, pool: &mut Pool, cancel: bool) {
+        let Held { kind } = self;
+        let (n, extra) = recipe(kind);
+        if cancel {
+            if extra > 0 {
+                if !pool.push(extra) { panic!("undo A"); }
+                save(pool);
+                pool.pop(extra);
+            }
+        }
+        pool.pop(n);
+    }
+}
+
+#[reserve(pool, cancel_after_each, slots = 7)]
+fn package(pool: &mut Pool, stop: usize) {
+    let a = Held::acquire(pool, true);
+    if stop == 1 { a.finish(pool, true); return; }
+    let b = Held::acquire(pool, false);
+    b.finish(pool, stop == 2);
+    a.finish(pool, stop == 2);
+}
+
+// The author also permits this order, with the same proposed budget.
+#[reserve(pool, cancel_after_each, slots = 7)]
+fn reversed(pool: &mut Pool, stop: usize) {
+    let b = Held::acquire(pool, false);
+    if stop == 1 { b.finish(pool, true); return; }
+    let a = Held::acquire(pool, true);
+    a.finish(pool, stop == 2);
+    b.finish(pool, stop == 2);
+}
+
+// All owners are settled, but A is told to commit on the second cancellation.
+#[reserve(pool, cancel_after_each, slots = 7)]
+fn wrong_exit(pool: &mut Pool, stop: usize) {
+    let a = Held::acquire(pool, true);
+    if stop == 1 { a.finish(pool, true); return; }
+    let b = Held::acquire(pool, false);
+    b.finish(pool, stop == 2);
+    a.finish(pool, false);
+}
+
+// A counter alone cannot tell that A is still underneath B.
+#[reserve(pool, cancel_after_each, slots = 8)]
+fn wrong_order(pool: &mut Pool, stop: usize) {
+    let a = Held::acquire(pool, true);
+    if stop == 1 { a.finish(pool, true); return; }
+    let b = Held::acquire(pool, false);
+    a.finish(pool, stop == 2);
+    b.finish(pool, stop == 2);
+}
+
+mod tree {
+    // examples/programs/treeimage/inodes.vva
+    pub const BLOCK: usize = 256;
+    pub fn blocks(length: usize) -> usize {
+        (length + BLOCK - 1) / BLOCK
+    }
+}
+
+// Three staged extensions. Count whole page buffers. To undo a partial
+// tail, keep the zero fill alive through the replacement copy as in
+// treeimage/pages.vva. Assume the retained tail is allocated.
+struct Extension { n: usize, old: usize }
+linear struct Pages { sizes: Extension }
+impl Pages {
+    fn grow(pool: &mut Pool, length: usize, old: usize) -> Self {
+        let n = tree::blocks(length);
+        if !pool.push(n) { panic!("stage pages"); }
+        Pages { sizes: Extension { n, old } }
+    }
+
+    fn finish(self, pool: &mut Pool, cancel: bool) {
+        let Pages { sizes } = self;
+        let Extension { n, old } = sizes;
+        if cancel {
+            let tail = old % tree::BLOCK;
+            if tail > 0 {
+                let zeros = tree::blocks(tree::BLOCK - tail);
+                if !pool.push(zeros) { panic!("zero tail"); }
+                replace_page(pool);
+                pool.pop(zeros);
+            }
+        }
+        pool.pop(n);
+    }
+}
+
+fn replace_page(pool: &mut Pool) {
+    let copy = tree::blocks(tree::BLOCK);
+    if !pool.push(copy) { panic!("copy page"); }
+    pool.pop(copy);
+}
+
+// The replay inserts a second temporary here, while the first is live.
+fn save(pool: &mut Pool) {
+    // nested save
+}
+
+#[reserve(pool, cancel_after_each, slots = 8)]
+fn extend_files(pool: &mut Pool, stop: usize) {
+    let x = Pages::grow(pool, 257, 256);
+    if stop == 1 { x.finish(pool, true); return; }
+    let y = Pages::grow(pool, 256, 0);
+    if stop == 2 {
+        y.finish(pool, true);
+        x.finish(pool, true);
+        return;
+    }
+    let z = Pages::grow(pool, 513, 511);
+    z.finish(pool, stop == 3);
+    y.finish(pool, stop == 3);
+    x.finish(pool, stop == 3);
+}
+
+mod png {
+    // examples/programs/pngstream/zlib.vva
+    const BLOCK: usize = 65535;
+    pub fn stored_size(length: usize) -> usize {
+        let blocks = if length == 0 { 1 } else { 1 + (length - 1) / BLOCK };
+        2 + 5 * blocks + length + 4
+    }
+}
+
+// The stream is still borrowed while building its container. Charge
+// output bytes as in pngstream/encode.vva, without optional chunks.
+linear struct Bytes { size: usize }
+impl Bytes {
+    fn stream(pool: &mut Pool, size: usize) -> Self {
+        if !pool.push(size) { panic!("zlib stream"); }
+        Bytes { size }
+    }
+
+    fn container(pool: &mut Pool, stream: usize, split: usize) -> Self {
+        let count = 1 + (stream - 1) / split;
+        let total = 45 + stream + 12 * count;
+        if !pool.push(total) { panic!("PNG container"); }
+        Bytes { size: total }
+    }
+
+    fn finish(self, pool: &mut Pool, cancel: bool) {
+        let Bytes { size } = self;
+        pool.pop(size);
+    }
+}
+
+#[reserve(pool, cancel_after_each)]
+fn encode(pool: &mut Pool, stop: usize) {
+    let size = png::stored_size(65536);
+    let stream = Bytes::stream(pool, size);
+    if stop == 1 { stream.finish(pool, true); return; }
+    let file = Bytes::container(pool, size, 32768);
+    file.finish(pool, stop == 2);
+    stream.finish(pool, stop == 2);
+}
+
+// This estimate counts two full IDATs and overlooks the final partial one.
+#[reserve(pool, cancel_after_each, slots = 131173)]
+fn short_png(pool: &mut Pool, stop: usize) {
+    let size = png::stored_size(65536);
+    let stream = Bytes::stream(pool, size);
+    if stop == 1 { stream.finish(pool, true); return; }
+    let file = Bytes::container(pool, size, 32768);
+    file.finish(pool, stop == 2);
+    stream.finish(pool, stop == 2);
+}
+
+linear struct Batch { count: usize }
+impl Batch {
+    fn open(pool: &mut Pool, count: usize) -> Self {
+        if !pool.push(count) { panic!("batch"); }
+        Batch { count }
+    }
+    fn finish(self, pool: &mut Pool, cancel: bool) {
+        let Batch { count } = self;
+        if cancel {
+            let mut left = count;
+            while left > 0 {
+                if !pool.push(1) { panic!("undo item"); }
+                pool.pop(1);
+                left -= 1;
+            }
+        }
+        pool.pop(count);
+    }
+}
+
+#[reserve(pool, cancel_after_each, slots = 2)]
+fn repeated(pool: &mut Pool, stop: usize) {
+    let batch = Batch::open(pool, 2);
+    batch.finish(pool, stop == 1);
+}
