@@ -1,0 +1,8 @@
+pub fn main() {
+    let mut row = [1u64, 2];
+    let (a, b) = row.split_at_mut(1);
+    let first = &mut a[0];
+    let second = &mut b[0];
+    *first = 3;
+    *second = 4;
+}

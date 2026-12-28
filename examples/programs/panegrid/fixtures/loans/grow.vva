@@ -1,0 +1,6 @@
+pub fn main() {
+    let mut row = vec![1u64, 2];
+    let run = &row[..];
+    row.push(3);
+    assert_eq!(run[0], 1);
+}

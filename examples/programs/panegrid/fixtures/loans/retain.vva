@@ -1,0 +1,10 @@
+struct Sink<'a> { held: &'a [u8] }
+pub fn main() {
+    let initial = [0u8];
+    let mut sink = Sink { held: &initial };
+    {
+        let encoded = [65u8];
+        sink.held = &encoded;
+    }
+    assert_eq!(sink.held[0], 65);
+}

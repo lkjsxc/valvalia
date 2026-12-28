@@ -58,6 +58,9 @@ def check(engine, stage):
         raise SystemExit(f"length {len(actual)} expected {len(expected)}")
     if stage >= 11:
         benchmark(engine, cmd, 120)
+    if stage >= 12:
+        import verdicts
+        verdicts.compare(HERE, WORK)
     print(engine, "complete", stage, "of", stage, len(expected.splitlines()), "records")
 
 def benchmark(engine, cmd, n):
@@ -76,6 +79,6 @@ def benchmark(engine, cmd, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     check(args.engine, args.through)
