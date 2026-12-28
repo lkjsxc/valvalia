@@ -127,3 +127,15 @@ impl<'a> Font<'a> {
         0
     }
 }
+
+impl<'a> crate::run::Metrics for Font<'a> {
+    fn index(&self, ch: u8) -> usize {
+        self.lookup(ch)
+    }
+    fn advance(&self, id: usize) -> i32 {
+        self.glyphs[id].advance
+    }
+    fn pair(&self, left: usize, right: usize) -> i32 {
+        self.kern(left, right)
+    }
+}

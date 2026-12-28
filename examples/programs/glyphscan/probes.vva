@@ -91,3 +91,15 @@ pub fn trace(face: &crate::font::Font<'_>, out: &mut Stdout) {
         out.write(&image.pixels);
     }
 }
+
+pub fn pens(face: &crate::font::Font<'_>, out: &mut Stdout) {
+    for size in [7, 10, 13] {
+        let style = crate::run::style(size, 3).unwrap();
+        let run = crate::run::shape(face, &style, b"AVAO V?B").unwrap();
+        for glyph in &run.glyphs {
+            let (x, key) = glyph.locate(size, Dot(-13)).unwrap();
+            out.write(format!("P {} {} {} {} {}\n",
+                glyph.id, glyph.x.0, glyph.end.0, x, key.phase).as_bytes());
+        }
+    }
+}

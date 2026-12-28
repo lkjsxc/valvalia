@@ -115,6 +115,7 @@ fn main() {
                 transforms(&f); // stage 4
                 areas(&f); // stage 5
                 trace(&f); // stage 6
+                pens(&f); // stage 7
             }
             Err((c, i)) => println!("error {c} {i}"),
         }
@@ -331,5 +332,40 @@ fn trace(f: &Face) {
         std::io::stdout()
             .write_all(&actual(f, k.0, k.1, k.2).2)
             .unwrap();
+    }
+}
+fn shape(f: &Face, size: i32, track: i32, text: &[u8]) -> Vec<(usize, i32, i32)> {
+    let mut prev = None;
+    let mut pen = 0;
+    text.iter()
+        .map(|&ch| {
+            let g = f
+                .chars
+                .chunks(2)
+                .find(|p| p[0] == ch)
+                .map_or(0, |p| p[1] as usize);
+            if let Some(pair) = f
+                .kern
+                .chunks(3)
+                .find(|p| Some(p[0]) == prev && p[1] as usize == g)
+            {
+                pen += (pair[2] as i32 - 16) * size * 8;
+            }
+            let x = pen;
+            pen += f.shapes[g].0 * size * 8 + if ch == 32 { 0 } else { track };
+            prev = Some(g as u8);
+            (g, x, pen)
+        })
+        .collect()
+}
+fn pens(f: &Face) {
+    for size in [7, 10, 13] {
+        for (id, x, end) in shape(f, size, 3, b"AVAO V?B") {
+            println!(
+                "P {id} {x} {end} {} {}",
+                (x - 13).div_euclid(64),
+                (x - 13).rem_euclid(64)
+            )
+        }
     }
 }
