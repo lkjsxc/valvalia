@@ -1,3 +1,6 @@
+mod receipt;
+mod scanner;
+mod audit;
 mod resolve;
 mod escape;
 mod fragment;
@@ -31,6 +34,11 @@ fn execute(req: &Request) -> Result<String, Error> {
             let found = frontier::search(&base.lines, &side.lines, false);
             return Ok(format!("D {}", found.distance));
         }
+    }
+    if req.fields.len() == 4 && req.op == b'V' {
+        let left = lines::split(&req.fields[1])?;
+        let right = lines::split(&req.fields[2])?;
+        return audit::run(&req.fields[3], &base, &left, &right);
     }
     if req.fields.len() == 3 {
         let left = lines::split(&req.fields[1])?;

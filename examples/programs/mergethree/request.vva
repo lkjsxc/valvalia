@@ -43,9 +43,13 @@ pub fn parse(line: &[u8]) -> Result<Request, Error> {
     }
     let mut fields = Vec::new();
     let decoder = Hex;
-    for field in line[2..].split(|b| *b == b' ') {
+    for field in line[2..].splitn(4, |b| *b == b' ') {
         if fields.len() == 3 {
-            return Err(Error::Syntax);
+            if line[0] != b'V' {
+                return Err(Error::Syntax);
+            }
+            fields.push(field.to_vec());
+            break;
         }
         fields.push(decoder.decode(field)?);
     }

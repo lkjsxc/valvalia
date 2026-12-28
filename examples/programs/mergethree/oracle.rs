@@ -232,7 +232,11 @@ fn resolve(op: &str, fields: &[Vec<u8>]) -> String {
     let regions = layout(&rows);
     let mut output = vec![];
     let mut conflicts = 0;
-    for r in &regions {
+    let mut details = String::new();
+    let mut pieces = Vec::new();
+    for (id,r) in regions.iter().enumerate() {
+        write!(details, " {}",r.kind).unwrap();
+        for span in &r.spans { write!(details,":{}-{}",span.start,span.end).unwrap(); }
         let data = |i:usize| rows[i][r.spans[i].clone()].concat();
         let selection = match r.kind {
             'L'|'A' => "L", 'R' => "R", 'K' => "B",
@@ -243,16 +247,35 @@ fn resolve(op: &str, fields: &[Vec<u8>]) -> String {
         };
         for part in selection.chars() {
             if let Some(i) = "BLR".find(part) {
+                pieces.push((id,part,output.len()));
                 output.extend(data(i));
             } else {
-                if !output.is_empty() && !output.ends_with(b"\n") {output.push(10);}
+                if !output.is_empty() && !output.ends_with(b"\n") {pieces.push((id,'N',output.len()));output.push(10);}
                 let label = match part {
                     '<'=>"<<<<<<< LEFT\n",'|'=>"||||||| BASE\n",'='=>"=======\n",
                     '>'=>">>>>>>> RIGHT\n",_=>unreachable!(),
                 };
+                pieces.push((id,part,output.len()));
                 output.extend(label.as_bytes());
             }
         }
     }
-    format!("{op} {conflicts} {} {}",ending(&output),quote(&output))
+    let mut links = String::new();
+    let mut rebuilt = vec![];
+    for (i,&(id,src,lo)) in pieces.iter().enumerate() {
+        let hi = pieces.get(i+1).map(|p| p.2).unwrap_or(output.len());
+        assert_eq!(rebuilt.len(),lo);
+        if let Some(k) = "BLR".find(src) {
+            rebuilt.extend(rows[k][regions[id].spans[k].clone()].concat());
+        } else {
+            rebuilt.extend(match src {
+                'N'=>"\n", '<'=>"<<<<<<< LEFT\n", '|'=>"||||||| BASE\n",
+                '='=>"=======\n", '>'=>">>>>>>> RIGHT\n", _=>unreachable!()
+            }.as_bytes());
+        }
+        assert_eq!(rebuilt.len(),hi);
+        write!(links, " {id}:{src}:{lo}-{hi}").unwrap();
+    }
+    assert_eq!(rebuilt,output);
+    format!("{op} {conflicts} {} {} |{details} |{links}",ending(&rebuilt),quote(&rebuilt))
 }

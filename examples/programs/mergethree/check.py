@@ -1,5 +1,6 @@
 """Batch comparisons against independent Rust and Python witnesses."""
 import argparse
+import ast
 from itertools import product
 import os
 from pathlib import Path
@@ -154,10 +155,47 @@ def verify(case, answer):
         assert recovered == fields[0]
 
 
-def compare(engine, oracle, requests, source=HERE):
+def audit_cases(requests, answers):
+    for case, answer in zip(requests, answers, strict=True):
+        if case[0] in 'blrm':
+            header, regions, pieces = answer.rsplit(' |', 2)
+            data = ast.literal_eval('b' + header.split(' ', 3)[3])
+            yield ('V' + case[1:] + ' ' + answer,
+                   f'V {len(regions.split())} {len(pieces.split())} {len(data)}')
+    prefix = 'V 61 61 61 '
+    correct = 'm 0 open "a" | K:0-1:0-1:0-1 | 0:B:0-1'
+    for old, new, expected in [
+            ('K:0-1', 'K:0-2', 'base 0'),
+            ('K:0-1:0-1', 'K:0-1:0-3', 'left 0'),
+            ('0-1 |', '0-0 |', 'right 0'),
+            ('K:', 'A:', 'kind 0'),
+            ('0:B:', '1:B:', 'origin 0'),
+            ('0:B:', '0:R:', 'source 0'),
+            ('B:0-1', 'B:1-1', 'offset 0'),
+            ('B:0-1', 'B:0-2', 'length 0'),
+            ('"a"', '"b"', 'byte 0'),
+            ('open', 'lf', 'ending'),
+            ('m 0', 'm 1', 'conflicts'),
+            ('m 0', 'z 0', 'policy'),
+            (' 0:B:0-1', '', 'piece 0'),
+            (' K:0-1:0-1:0-1', '', 'region 0'),
+            ('K:0-1', 'K:2-1', 'reversed 17'),
+            ('K:0-1', 'K:10000000-1', 'number 17'),
+            ('"a"', r'"\q"', 'escape 11'),
+    ]:
+        assert old in correct
+        yield prefix + correct.replace(old, new, 1), 'error ' + expected
+
+
+def compare(engine, oracle, requests, source=HERE, audit=False):
     data = ('\n'.join(requests) + '\n').encode()
     expected = call([oracle], data).decode().splitlines()
     assert len(expected) == len(requests) > 0
+    if audit:
+        extra = list(audit_cases(requests, expected))
+        requests.extend(case for case, _ in extra)
+        expected.extend(want for _, want in extra)
+        data = ('\n'.join(requests) + '\n').encode()
     command = [COMPILER, 'run', source / 'main.vva', '--engine', engine,
                '--grant', 'input', '--grant', 'out']
     start = time.monotonic()
@@ -166,7 +204,8 @@ def compare(engine, oracle, requests, source=HERE):
     for case, want, got in zip(requests, expected, observed, strict=True):
         if want != got:
             raise AssertionError(f'{case[:200]}\nwant {want[:500]}\n got {got[:500]}')
-        verify(case, got)
+        if not case.startswith('V '):
+            verify(case, got)
     return elapsed
 
 
@@ -196,7 +235,7 @@ def mutation(engine, oracle, work):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 10), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
     parser.add_argument('--mutation', action='store_true')
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
@@ -207,7 +246,7 @@ def main():
         if args.mutation:
             mutation(args.engine, oracle, work)
             return
-        elapsed = compare(args.engine, oracle, requests)
+        elapsed = compare(args.engine, oracle, requests, audit=args.through >= 10)
         print(f'{args.engine} through {args.through} complete {len(requests)}/{len(requests)} {elapsed:.3f}s')
 
 

@@ -50,3 +50,28 @@ Marked conflicts use LF-terminated lines <<<<<<< LEFT, ||||||| BASE,
 the separator ======= and >>>>>>> RIGHT in that order, with left, base and right between
 them. If a marker would start in the middle of a line, insert an LF first.
 The decoded result is limited to 4 MiB.
+
+### Provenance and verification
+
+Each lowercase response continues after the quoted output with two tables
+delimited by spaces and vertical bars. Parse the quote first or split from
+the right on the last two occurrences of space followed by a vertical bar.
+
+* The region table uses the M line ranges without the hex suffix.
+* Each piece has the form REGION:SOURCE:START-END. REGION is the zero-based
+  region index. START-END is a half-open byte range in the decoded output.
+  B, L and R copy the corresponding region span. A uses L. The four marker
+  lines have codes <, |, = and >. N identifies an inserted LF. A deletion
+  retains its empty output range.
+
+For example, a clean one-byte result is
+
+    m 0 open "a" | K:0-1:0-1:0-1 | 0:B:0-1
+
+V BASE LEFT RIGHT followed by a space and a complete lowercase response
+recomputes the alignment and verifies the tables and decoded result. It
+reports region count, piece count and byte count or the first failure.
+Locations are zero-based. Syntax, number, escape, limit and reversed refer
+to receipt byte offsets. Base, left, right, kind and region refer to region
+indices. Origin, source, offset, length and piece refer to piece indices.
+Byte refers to a decoded offset. Decimal fields have at most seven digits.
