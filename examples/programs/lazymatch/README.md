@@ -102,3 +102,24 @@ optimization changed the DFA time for `a+b` from 13.86 s to 1.68 s
 on the interpreter, and from 353 µs to 38 µs natively. These are
 wall-clock observations on a shared host. Timing is outside the pass
 criteria.
+
+## Borrowing checks
+
+The [ownership fixtures](fixtures/ownership) compile against the same
+library sources as the command. Each contains one edit directive.
+[The driver](ownership.py) builds both versions in a temporary directory,
+checks the fault location, code and reason, and requires the passing
+version to print `cat`. The six probes cover a span after dropping its text,
+a capture escaping a local vector, an iterator after dropping the program,
+mutation while a cached state is borrowed, two parallel arms borrowing one
+cache exclusively, and a missing repeat arm in a syntax tree traversal.
+
+`capture::captures_iter` yields a sequence of borrowed group sets. The
+table checks that a nested collection of their fields remains usable after
+the program drops, provided the text still lives.
+
+With prefix search enabled, the same host found `ERR|ERROR` at byte 8192
+in 112 ms by simulation and 125 ms by DFA on the interpreter. Native
+medians were 6.5 and 10.9 µs. Before prefix search these were 8.80 s and
+3.23 s on the interpreter and 643 and 190 µs natively. Patterns without
+a mandatory prefix still take the original search path.

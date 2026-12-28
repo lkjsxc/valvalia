@@ -54,6 +54,13 @@ impl Cache {
         }
     }
 
+    /// Inspect a state without exposing its transitions. Indices and
+    /// membership are valid only until the cache is mutated again.
+    pub fn state_set(&self, index: usize) -> Option<&[usize]> {
+        if index >= self.states.len() { return None; }
+        Some(&self.states[index].pcs)
+    }
+
     fn intern(&mut self, p: &Program, mut pcs: Vec<usize>) -> usize {
         pcs.sort_unstable();
         for (i, state) in self.states.iter().enumerate() {

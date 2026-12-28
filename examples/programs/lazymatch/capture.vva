@@ -81,3 +81,26 @@ pub fn captures<'t>(p: &Program, text: &'t [u8], from: usize) -> Option<Groups<'
     }
     best
 }
+
+/// Iterate capture sets without retaining a borrow of the previous result.
+/// The input owns every returned field. The program is needed only by next.
+pub struct CaptureIter<'p, 't> {
+    program: &'p Program,
+    text: &'t [u8],
+    cursor: usize,
+}
+
+pub fn captures_iter<'p, 't>(program: &'p Program, text: &'t [u8]) -> CaptureIter<'p, 't> {
+    CaptureIter { program, text, cursor: 0 }
+}
+
+impl<'p, 't> Iterator for CaptureIter<'p, 't> {
+    type Item = Groups<'t>;
+
+    fn next(&mut self) -> Option<Groups<'t>> {
+        if self.cursor > self.text.len() { return None; }
+        let groups = captures(self.program, self.text, self.cursor)?;
+        self.cursor = if groups.start == groups.end { groups.end + 1 } else { groups.end };
+        Some(groups)
+    }
+}

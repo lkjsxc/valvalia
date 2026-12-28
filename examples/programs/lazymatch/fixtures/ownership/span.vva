@@ -1,0 +1,7 @@
+pub fn main(mut out: Stdout) {
+    let p = program();
+    let text = b"cat".to_vec();
+    let span = find::find_iter(&p, &text).next().unwrap();
+    // reject: drop(text);
+    out.write(span.bytes);
+}

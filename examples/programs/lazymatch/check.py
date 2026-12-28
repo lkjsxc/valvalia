@@ -150,6 +150,14 @@ def cases(stage):
             yield ["span", p, t], span(re.search(p, t))
 
 
+    if stage >= 13:
+        for p, t in [("(a)(b)?", "ab-a"), ("([A-Z])([0-9]+)", "A2-B345"),
+                     ("(a)|(b)", "abba"), ("(x*)", "xxy")]:
+            rows = [[m[0], *m.groups()] for m in re.finditer(p, t)]
+            expected = "".join("|" + "".join((cell or "") + "," for cell in row) for row in rows)
+            yield ["collected", p, t], expected
+
+
 def grep_cases():
     for engine in ["--sim", "--dfa"]:
         for flags, p, files in [
@@ -220,6 +228,9 @@ def run(engine, stage):
         if stage >= 11:
             from speed import measure
             count += measure(engine, HERE / "bench.vva", root)
+        if stage >= 13:
+            from ownership import checks
+            count += checks(cc, engine, Path(temp))
     print(f"{engine} through {stage} complete {count}/{count}")
 
 

@@ -1,0 +1,18 @@
+use crate::syntax::Node;
+
+fn arity(node: Node) -> usize {
+    match node {
+        Node::Literal(_) | Node::Empty | Node::Start | Node::End => 0,
+        Node::Any | Node::Class(_) => 0,
+        Node::Pair(_, _) | Node::Either(_, _) => 2,
+        Node::Group(_, _) => 1,
+        Node::Repeat(_, _, _, _) => 1, // omit
+    }
+}
+
+pub fn main(mut out: Stdout) {
+    let p = program();
+    assert_eq!(arity(p.tree.nodes[p.tree.root]), 1);
+    assert_eq!(arity(Node::Repeat(0, 1, None, false)), 1);
+    out.write(b"cat");
+}

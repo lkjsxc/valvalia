@@ -1,4 +1,4 @@
-use crate::capture::{Groups, captures};
+use crate::capture::{Groups, captures_iter};
 use crate::nfa::Program;
 
 pub trait Replacement {
@@ -50,13 +50,10 @@ impl Replacement for Template {
 pub fn replace_all(p: &Program, text: &[u8], rule: &dyn Replacement) -> Vec<u8> {
     let mut output = Vec::new();
     let mut copied = 0;
-    let mut cursor = 0;
-    while cursor <= text.len() {
-        let Some(groups) = captures(p, text, cursor) else { break; };
+    for groups in captures_iter(p, text) {
         output.extend_from_slice(&text[copied..groups.start]);
         output.extend_from_slice(&rule.expand(&groups));
         copied = groups.end;
-        cursor = if groups.start == groups.end { copied + 1 } else { copied };
     }
     output.extend_from_slice(&text[copied..]);
     output
