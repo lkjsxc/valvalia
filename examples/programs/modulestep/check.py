@@ -20,7 +20,7 @@ def run(command, data=b''):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, required=True, choices=range(1, 6))
+    parser.add_argument('--through', type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     compiler = os.environ['VALVALIA_COMPILER']
     OUT.mkdir(parents=True, exist_ok=True)
@@ -32,6 +32,8 @@ def main():
     (OUT / 'expected.txt').write_bytes(expected)
     assert len(expected.splitlines()) == len(rows)
     for (name, _, _, answer), line in zip(rows, expected.splitlines()):
+        if answer == "reject" and line.startswith(b"! "):
+            continue
         if answer is not None and answer.encode() != line:
             raise SystemExit(f'{name} Python {answer!r}, Rust {line!r}')
     actual = run([compiler, 'run', HERE / 'main.vva', '--engine', args.engine,

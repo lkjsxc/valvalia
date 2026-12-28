@@ -116,9 +116,11 @@ fn invoke(m: &Module, program: &[Vec<Op>], f: usize, mut locals: Vec<u64>) -> Re
     Err(fail(Reason::End, body.start + body.code.len()))
 }
 
-pub fn run(bytes: &[u8]) -> Result<String, Error> {
+pub fn run(bytes: &[u8], only_validate: bool) -> Result<String, Error> {
     let m = decode(bytes)?;
     let program = compile(&m)?;
+    crate::validate::check(&m, &program)?;
+    if only_validate { return Ok(String::from("valid")); }
     for export in &m.exports {
         if export.name == "run" {
             let result = invoke(&m, &program, export.function, Vec::new())?;

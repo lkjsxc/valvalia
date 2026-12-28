@@ -1,0 +1,169 @@
+// Control heights fence off the enclosing stack. Void on the operand stack
+// means an unknown value produced in unreachable code, never a real value.
+use crate::module::{Module, Ty};
+use crate::instructions::Op;
+use crate::reader::{Error, Reason, fail};
+use crate::integer;
+
+struct Control {
+    tag: u8,
+    height: usize,
+    result: Ty,
+    dead: bool,
+}
+
+struct State {
+    stack: Vec<Ty>,
+    frames: Vec<Control>,
+    at: usize,
+}
+
+impl State {
+    fn enter(&mut self, tag: u8, result: Ty) {
+        self.frames.push(Control {
+            tag,
+            height: self.stack.len(),
+            result,
+            dead: false,
+        });
+    }
+
+    fn push(&mut self, t: Ty) {
+        if t != Ty::Void { self.stack.push(t); }
+    }
+
+    fn take(&mut self, wanted: Ty) -> Result<Ty, Error> {
+        let top = &self.frames[self.frames.len() - 1];
+        if self.stack.len() == top.height {
+            if top.dead { return Ok(wanted); }
+            return Err(fail(Reason::Stack, self.at));
+        }
+        let t = self.stack.pop().unwrap();
+        if t == Ty::Void { return Ok(wanted); }
+        if wanted != Ty::Void && wanted != t {
+            return Err(fail(Reason::Type, self.at));
+        }
+        Ok(t)
+    }
+
+    fn consume(&mut self, t: Ty) -> Result<(), Error> {
+        if t != Ty::Void { self.take(t)?; }
+        Ok(())
+    }
+
+    fn exit(&mut self) -> Result<Control, Error> {
+        let result = self.frames[self.frames.len() - 1].result;
+        self.consume(result)?;
+        let frame = self.frames.pop().unwrap();
+        if self.stack.len() != frame.height {
+            return Err(fail(Reason::Stack, self.at));
+        }
+        Ok(frame)
+    }
+
+    fn unreachable(&mut self) {
+        let index = self.frames.len() - 1;
+        self.stack.truncate(self.frames[index].height);
+        self.frames[index].dead = true;
+    }
+
+    fn target(&self, depth: usize) -> Result<Ty, Error> {
+        if depth >= self.frames.len() {
+            return Err(fail(Reason::Label, self.at));
+        }
+        let label = &self.frames[self.frames.len() - depth - 1];
+        if label.tag == 3 { return Ok(Ty::Void); }
+        Ok(label.result)
+    }
+
+    fn branch(&mut self, op: &Op) -> Result<(), Error> {
+        let depth = if op.tag == 15 { self.frames.len() - 1 } else { op.arg as usize };
+        let result = self.target(depth)?;
+        if op.tag == 13 || op.tag == 14 {
+            self.take(Ty::I32)?;
+        }
+        for d in &op.labels {
+            if self.target(*d)? != result {
+                return Err(fail(Reason::Type, self.at));
+            }
+        }
+        self.consume(result)?;
+        if op.tag == 13 {
+            self.push(result);
+        } else {
+            self.unreachable();
+        }
+        Ok(())
+    }
+
+    fn number(&mut self, tag: u8) -> Result<(), Error> {
+        let input = match tag {
+            69..=79 | 103..=120 | 172 | 173 => Ty::I32,
+            _ => Ty::I64,
+        };
+        let output = match tag {
+            69..=90 | 103..=120 | 167 => Ty::I32,
+            _ => Ty::I64,
+        };
+        self.take(input)?;
+        if !integer::unary(tag) { self.take(input)?; }
+        self.push(output);
+        Ok(())
+    }
+
+    fn step(&mut self, op: &Op, locals: &[Ty]) -> Result<(), Error> {
+        self.at = op.at;
+        let index = op.arg as usize;
+        match op.tag {
+            0 => self.unreachable(),
+            1 => {}
+            2..=4 => {
+                if op.tag == 4 { self.take(Ty::I32)?; }
+                self.enter(op.tag, op.result);
+            }
+            5 => {
+                let frame = self.exit()?;
+                self.enter(5, frame.result);
+            }
+            11 => {
+                let frame = self.exit()?;
+                if frame.tag == 4 && frame.result != Ty::Void {
+                    return Err(fail(Reason::Else, op.at));
+                }
+                self.push(frame.result);
+            }
+            12..=15 => self.branch(op)?,
+            26 => { self.take(Ty::Void)?; }
+            27 => {
+                self.take(Ty::I32)?;
+                let right = self.take(Ty::Void)?;
+                let left = self.take(right)?;
+                self.stack.push(left);
+            }
+            32..=34 => {
+                if index >= locals.len() { return Err(fail(Reason::Index, op.at)); }
+                if op.tag != 32 { self.take(locals[index])?; }
+                if op.tag != 33 { self.push(locals[index]); }
+            }
+            65 => self.push(Ty::I32),
+            66 => self.push(Ty::I64),
+            _ => self.number(op.tag)?,
+        }
+        Ok(())
+    }
+}
+
+pub fn check(m: &Module, program: &[Vec<Op>]) -> Result<(), Error> {
+    for i in 0..program.len() {
+        let signature = &m.types[m.functions[i + m.imports.len()]];
+        let mut locals = Vec::new();
+        for t in &signature.args { locals.push(*t); }
+        for t in &m.bodies[i].locals { locals.push(*t); }
+        let mut state = State { stack: Vec::new(), frames: Vec::new(), at: 0 };
+        state.enter(0, signature.result);
+        for op in &program[i] {
+            state.step(op, &locals)?;
+        }
+    }
+    Ok(())
+}

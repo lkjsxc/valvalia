@@ -45,6 +45,7 @@ fn request(tag: u8, data: &[u8]) -> Answer<String> {
             format!("{s} {id}@{}+{}", r.offset, r.data.len()))),
         5 => Ok(parse(data)?.describe()),
         6 => execute(data),
+        7 => { validate(&parse(data)?)?; Ok("valid".into()) },
         _ => Err(("Request", 0)),
     }
 }
@@ -334,6 +335,77 @@ fn call(w: &Wasm, f: usize, mut vars: Vec<u64>) -> Answer<u64> {
 }
 fn execute(data: &[u8]) -> Answer<String> {
     let w = parse(data)?;
+    validate(&w)?;
     let f = w.exports.iter().find(|(k,_)| k=="run").ok_or(("Export",0))?.1;
     Ok(format!("= {}", call(&w, f, vec![])?))
+}
+
+fn require(stack:&mut Vec<T>, dead:bool, t:T, at:usize) -> Answer<T> {
+    match stack.pop() {
+        None if !dead => Err(("Stack",at)),
+        Some(x) if x!=Void && t!=Void && x!=t => Err(("Type",at)),
+        None|Some(Void) => Ok(t),
+        Some(x) => Ok(x),
+    }
+}
+
+fn verify(ops:&[Instr], end:usize, result:T, locals:&[T], labels:&mut Vec<T>) -> Answer<()> {
+    // Each recursive arm gets a private stack. Its parent is inaccessible.
+    let mut s = vec![];
+    let mut dead=false;
+    for i in ops {
+        let (n,p)=(i.arg as usize,i.pos);
+        let mut pop=|t| require(&mut s,dead,t,p);
+        match i.op {
+            0 => { dead=true; s.clear(); }
+            1 => (),
+            2..=4 => {
+                if i.op==4 { pop(I32)?; }
+                labels.push(if i.op==3 { Void } else { i.result });
+                verify(&i.yes,i.alt.unwrap_or(i.end),i.result,locals,labels)?;
+                if i.alt.is_some() { verify(&i.no,i.end,i.result,locals,labels)?; }
+                else if i.op==4 && i.result!=Void { return Err(("Else",i.end)); }
+                labels.pop();
+                if i.result!=Void { s.push(i.result); }
+            }
+            12..=15 => {
+                let target=|d| labels.iter().rev().nth(d).copied().ok_or(("Label",p));
+                let expected=if i.op==15 { labels[0] } else { target(n)? };
+                if matches!(i.op,13|14) { pop(I32)?; }
+                for &d in &i.targets {
+                    if target(d)?!=expected { return Err(("Type",p)); }
+                }
+                if expected!=Void { pop(expected)?; }
+                if i.op!=13 { s.clear(); dead=true; }
+                else if expected!=Void { s.push(expected); }
+            }
+            26 => { pop(Void)?; }
+            27 => { pop(I32)?; let a=pop(Void)?; let b=pop(a)?; s.push(b); }
+            32..=34 => {
+                let t=*locals.get(n).ok_or(("Index",p))?;
+                if i.op!=32 { pop(t)?; }
+                if i.op!=33 { s.push(t); }
+            }
+            65 => s.push(I32),
+            66 => s.push(I64),
+            op => {
+                let t=if matches!(op,80..=90|121..=138|167) { I64 } else { I32 };
+                if matches!(op,70..=79|81..=90|106..=120|124..=138) { pop(t)?; }
+                pop(t)?;
+                s.push(if matches!(op,121..=138|172|173) { I64 } else { I32 });
+            }
+        }
+    }
+    if result!=Void { require(&mut s,dead,result,end)?; }
+    if s.is_empty() { Ok(()) } else { Err(("Stack",end)) }
+}
+fn validate(w:&Wasm) -> Answer<()> {
+    for f in w.imports.len()..w.funcs.len() {
+        let (ops,end)=function(w,f)?;
+        let (params,t)=&w.types[w.funcs[f]];
+        let mut vars=params.clone();
+        vars.extend(&w.code[f-w.imports.len()].0);
+        verify(&ops,end,*t,&vars,&mut vec![*t])?;
+    }
+    Ok(())
 }

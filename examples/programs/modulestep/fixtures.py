@@ -48,6 +48,10 @@ def cases(stage):
     for i, (data, v) in enumerate(control()):
         yield f"control/{i}", 6, data, None if v is None else f"= {v}"
 
+    if stage < 6:
+        return
+    yield from validation()
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -160,3 +164,21 @@ def control():
                     '20 00 41 01 6b 21 00 0c 00 0b 0b 20 01'), locals_='ii'), 15
     yield simple(hx('41 01 22 00 1a 20 00'), locals_='i'), 1
     yield simple(hx('00')), None
+
+
+def validation():
+    valid = ['41 00', '00', '00 6a', '00 1a 41 02', '41 02 0f',
+             '02 7f 41 01 0b', '02 40 0c 00 0b 41 02', '03 7f 0c 00 0b',
+             '41 00 04 7f 41 02 05 41 01 0b', '41 00 04 40 01 0b 41 00',
+             '42 02 a7', '42 00 50', '41 00 ac 50', '41 01 41 02 6a',
+             '41 01 41 00 0d 00', '41 01 41 00 0e 00 00', '41 00 0c 00',
+             '41 00 41 01 41 00 1b', '00 1b', '41 00 1a 41 02']
+    invalid = ['', '42 01', '41 00 41 01', '6a', '41 00 42 00 6a',
+               '20 00', '0c 01', '41 01 04 7f 41 02 0b', '05', '02 40',
+               '41 00 02 40 1a 0b', '42 00 04 40 0b', '41 00 41 00 42 00 1b',
+               '02 40 41 00 0e 01 00 01 0b 41 00', '00 42 00', '00 41 00 41 00',
+               '41 00 04 7f 41 02 05 42 01 0b', 'ff', '41 01 0b', '0f']
+    assert len(valid) == len(invalid) == 20
+    for ok, group in [(True, valid), (False, invalid)]:
+        for i, text in enumerate(group):
+            yield f'verify/{ok}/{i}', 7, simple(hx(text)), 'valid' if ok else 'reject'

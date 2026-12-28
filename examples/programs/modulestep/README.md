@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 6
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -33,9 +33,15 @@ Tag 6 invokes the nullary export `run`. Results are unsigned decimal bits
 prefixed by `= ` (zero for void). Trap offsets locate the opcode. Integer
 constants, comparisons, counts, arithmetic, shifts, rotates, i32.wrap_i64,
 i64.extend_i32_s/u, drop and locals are supported. Bodies are limited to
-4096 instructions. Use well-typed code for execution.
+4096 instructions. All functions are validated before execution.
 
 Blocks, loops and if/else have no inputs and at most one result. Branch
 depths include the implicit function label. br, br_if, br_table, return,
 select, nop and unreachable are supported. Maximum nesting and br_table
 entry count are 128 each. Execution has a 100,000 instruction fuel limit.
+
+Tag 7 checks the module and prints `valid` or a located error. Unreachable
+code can consume unknown operands at its frame height. Concrete operands
+above that height must still type-check. The 40 validation fixtures use
+20 expected accepts and 20 expected refusals. Rust checks each nested arm
+in isolation and supplies the exact reason and offset.

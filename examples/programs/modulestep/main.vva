@@ -1,3 +1,4 @@
+mod validate;
 mod instructions;
 mod integer;
 mod execute;
@@ -20,7 +21,7 @@ fn request(tag: u8, bytes: &[u8]) -> Result<String, Error> {
     }
     if tag == 4 { return sections::describe(bytes); }
     if tag == 5 { return module::describe(bytes); }
-    if tag == 6 { return execute::run(bytes); }
+    if tag == 6 || tag == 7 { return execute::run(bytes, tag == 7); }
     Err(fail(Reason::Request, 0))
 }
 
