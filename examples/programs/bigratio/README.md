@@ -5,8 +5,8 @@ From the repository root with a valvalia compiler in `VALVALIA_COMPILER`
 ```sh
 printf 'x = 13/7\ndouble(x)\ndecimal 30 x\n' |
   "$VALVALIA_COMPILER" run examples/programs/bigratio/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 10
 ```
 
 Input is a batch of UTF-8 lines on stdin. Each nonblank line produces one
@@ -79,3 +79,24 @@ Missing inverses print `none`. `:power A B E` with nonzero B exercises
 the same generic code on integers and fractions. It prints the sum and product
 of A and B, then of A/B and B, then A and A/B each raised to E. A negative
 exponent on zero in the fraction field prints `zero`.
+
+## Constant series
+
+`:e K` and `:pi K` truncate to K places, from 0 to 4000. The cap keeps
+the grouped coefficients and a base 10^18 digit together inside u128.
+A working value has two extra blocks (at least 36 guard digits). The
+affine steps retain redundant digits, carrying once after the last step.
+Each step discards less than one unit in the last place. All slopes
+have magnitude at most one, so the errors add to at most the number of
+steps in those units before final scaling by the Machin coefficients.
+
+- Sum the reciprocal factorials backwards for e, grouping four terms.
+  If F(k) = (1 + F(k+1))/(k+1), the answer is 1 + F(0).
+- For pi use 16 atan(1/5) − 4 atan(1/239). For each q evaluate the
+  alternating odd-power series S(k) = 1 − (2k+1) S(k+1) / ((2k+3) q²)
+  in pairs. Then atan(1/q) = S(0)/q.
+
+The error margin alone does not certify a decimal boundary. For 2000
+places the checker compares every digit with stored references, regenerated
+in memory using Decimal.exp and Chudnovsky with 55 extra digits. Run
+`python3 -B examples/programs/bigratio/constants.py` to rewrite both files.

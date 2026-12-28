@@ -1,3 +1,4 @@
+mod series;
 mod environment;
 mod lexer;
 mod calculator;
@@ -79,6 +80,8 @@ fn command(line: &str, env: &mut environment::Environment) -> String {
     }
     if op == "mod" { return residue::report(x, y, fields.next().unwrap()); }
     if op == "power" { return residue::ordinary(x, y, fields.next().unwrap()); }
+    if op == "e" { return series::e(x.parse().unwrap()); }
+    if op == "pi" { return series::pi(x.parse().unwrap()); }
     String::from("unknown")
 }
 

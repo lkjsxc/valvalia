@@ -1,6 +1,7 @@
 """Deterministic batch oracle. Keep both sides under target for replay."""
 import argparse
 from fractions import Fraction
+from constants import references
 import math
 import os
 from pathlib import Path
@@ -146,6 +147,14 @@ def cases(stage):
         yield before + after, f"error {error} {len(before.encode())}"
     yield "x", str(x*x)
     yield "y", str(x)
+    if stage < 10:
+        return
+    for name, expected in references(2000).items():
+        fixture = (HERE / "fixtures" / (name+".txt")).read_text()
+        assert fixture == expected+"\n"
+        for k in [0, 9, 36, 2000]:
+            yield f":{name} {k}", expected[:k+2] if k else expected[0]
+        yield f":{name} 4001", "precision"
 
 
 def batch(engine, stage):
@@ -171,6 +180,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), default=9)
+    parser.add_argument("--through", type=int, choices=range(1, 11), default=10)
     args = parser.parse_args()
     batch(args.engine, args.through)
