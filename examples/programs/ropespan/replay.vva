@@ -1,3 +1,4 @@
+use crate::edit;
 use crate::cut;
 use crate::leaf;
 use crate::rope;
@@ -46,6 +47,15 @@ pub fn run(log: &str) -> String {
     let mut text = rope::from_text("");
     for line in log.lines() {
         let (op, arg) = line.split_once(' ').unwrap();
+        if op == "insert" || op == "delete" || op == "replace" {
+            let change = edit::parse(op, arg).unwrap();
+            match edit::apply(&text, &change) {
+                Ok(next) => text = next,
+                Err(e) => output.push_str(&format!("{} ", edit::message(e))),
+            }
+            output.push_str(&show(&rope::checked(&text), text.size));
+            continue;
+        }
         if op == "split" {
             let at = arg.parse::<usize>().unwrap();
             match cut::split(&text, at) {

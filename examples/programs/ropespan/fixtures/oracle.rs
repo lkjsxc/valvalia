@@ -41,6 +41,24 @@ fn main() {
                     print!("parts {} {} |{}|{} ", l.len(), r.len(), escape(l), escape(r));
                 }
             }
+            "insert" | "delete" | "replace" => {
+                let (x, rest) = arg.split_once(' ').unwrap();
+                let a: usize = x.parse().unwrap();
+                let (b, val) = match op {
+                    "insert" => (a, decode(rest)),
+                    "delete" => (rest.parse().unwrap(), String::new()),
+                    _ => {
+                        let (y, chunk) = rest.split_once(' ').unwrap();
+                        (y.parse().unwrap(), decode(chunk))
+                    }
+                };
+                if a > b { print!("reversed "); }
+                else if a > s.len() { print!("outside "); }
+                else if !s.is_char_boundary(a) { print!("continuation "); }
+                else if b > s.len() { print!("outside "); }
+                else if !s.is_char_boundary(b) { print!("continuation "); }
+                else { s.replace_range(a..b, &val); }
+            }
             "set" => s = t,
             "left" => s.insert_str(0, &t),
             "right" => s.push_str(&t),

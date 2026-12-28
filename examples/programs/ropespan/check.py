@@ -34,6 +34,27 @@ class Cases:
         self.add("set " + esc(s), show(s))
 
 
+    def edit(self, a, b, val, op="replace"):
+        raw = self.text.encode()
+        error = ""
+        if a > b:
+            error = "reversed "
+        else:
+            for at in (a, b):
+                if at > len(raw):
+                    error = "outside "
+                    break
+                if at < len(raw) and raw[at] & 192 == 128:
+                    error = "continuation "
+                    break
+        if not error:
+            self.text = raw[:a].decode() + val + raw[b:].decode()
+        command = {"insert": f"insert {a} {esc(val)}",
+                   "delete": f"delete {a} {b}",
+                   "replace": f"replace {a} {b} {esc(val)}"}[op]
+        self.add(command, error + show(self.text))
+
+
 def fixtures(n):
     c = Cases()
     for text in ["", "é🌱字", "a\nb\r\n\\", "a" * 63 + "🍎", "βα"*1025]:
@@ -58,6 +79,17 @@ def fixtures(n):
                 except UnicodeDecodeError:
                     result = "continuation"
                 c.add(f"split {at}", result + " " + show(s))
+    if n >= 4:
+        c.reset("aé水" + "x" * 130)
+        c.edit(2, 2, "!", "insert")
+        c.edit(1, 4, "", "delete")
+        c.edit(6, 3, "")
+        c.edit(0, 137, "past")
+        c.edit(1, 1, "🍏 ", "insert")
+        c.edit(6, 128, "new\nline")
+        c.edit(0, 5, "", "delete")
+        c.edit(0, len(c.text.encode()), "")
+        c.edit(0, 0, "🐟", "insert")
     return c
 
 
@@ -88,7 +120,7 @@ def verify(c, engine, witness):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 4))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 5))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"
