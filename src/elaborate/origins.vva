@@ -1430,7 +1430,7 @@ impl Compiler<'_> {
             for output in self.signature_leaves(source, source_index, source.result, result, false) {
                 if output.mutable || !leaves.iter().any(|leaf| leaf.projections == output.path
                     && matches!(leaf.origin, ir::LeafOrigin::Static)) { continue; }
-                if !matches!(self.defined_label(source_index, source, result, &output), Label::Lifetime(_)) { continue; }
+                if !matches!(self.defined_label(source_index, source, result, &output.path, &output.label), Label::Lifetime(_)) { continue; }
                 let Some(slot) = self.taken_slot(source_index, source, locals, result, &output) else { continue; };
                 fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: output.path,
                     origin: ir::LeafOrigin::Taken(slot) });
