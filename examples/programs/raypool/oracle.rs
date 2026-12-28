@@ -111,6 +111,26 @@ impl World{
     }
 }
 
+
+fn offset(p:usize,i:usize,seed:usize)->(u32,u32){
+    let mut h=((p<<4|i)^seed) as u32;
+    for (shift,factor) in [(16,0x7feb352d),(15,0x846ca68b)] {
+        h=(h^(h>>shift)).wrapping_mul(factor);
+    }
+    h^=h>>16;
+    (h%65536,h/65536)
+}
+impl World {
+    fn sample(&self,cam:Camera,x:usize,y:usize,depth:usize,count:usize,seed:usize)->String{
+        let total=(0..count).map(|i|{
+            let (u,v)=offset(y*cam.w+x,i,seed);
+            let d=cam.ray(x,y,(u as f64+0.5)/65536.,(v as f64+0.5)/65536.);
+            self.trace(Ray{o:cam.eye,d,lo:1e-6,hi:1e8},depth,&mut vec![])
+        }).fold([0.;3],add);
+        rgb(mul(total,1./count as f64))
+    }
+}
+
 fn main(){
     let mut input=String::new();
     io::stdin().read_to_string(&mut input).unwrap();
@@ -180,6 +200,15 @@ fn main(){
                 print!("path {} {}",rgb(c),ids.len());
                 for id in ids {print!(" {id}")}
                 println!();
+            }
+            "sample"=>{
+                let (x,y,depth,count,seed)=(a.id(),a.id(),a.id(),a.id(),a.id());
+                let p=y*cam.w+x;
+                for i in 0..count {
+                    let (dx,dy)=offset(p,i,seed);
+                    println!("offset {p} {i} {dx} {dy}");
+                }
+                println!("sample {p} {}",world.sample(cam,x,y,depth,count,seed));
             }
             _=>error("command")
         }

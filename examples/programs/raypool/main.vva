@@ -1,3 +1,4 @@
+mod sampling;
 mod trace;
 mod paint;
 mod lighting;
@@ -73,6 +74,12 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
             let depth = f.index(4)?;
             let ray = scene::read_ray(&mut f)?;
             trace::write(trace::trace(world, ray, depth), out);
+        }
+        "sample" => {
+            let (x, y) = cam.pixel(&mut f)?;
+            let settings = sampling::read(&mut f)?;
+            f.end()?;
+            sampling::report(world, cam, x, y, settings, out);
         }
         _ => return Err(Report::from(Fault::Command)),
     }
