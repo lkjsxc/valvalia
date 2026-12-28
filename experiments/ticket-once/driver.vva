@@ -1,0 +1,97 @@
+// For each reference, drain the actual iterator until None and log every pull.
+// A second call would encounter an empty slot and fail the test.
+fn reference(n: i32, mode: i32, key: i32, log: &Cell<u64>) -> i32 {
+    let _outer = Watch { log, digit: 9 };
+    record(log, 1);
+    let mut slot = Some(Ticket::new(key));
+    let mut source = 0i32..n;
+    record(log, 2);
+    if mode == 1 {
+        drop(source.next());
+        record(log, 3);
+    }
+    let mut stage = source.take(if mode == 2 { 0usize } else { 1usize });
+    record(log, 4);
+    let mut result = -1;
+    loop {
+        let item = stage.next();
+        record(log, 7);
+        match item {
+            None => break,
+            Some(x) => {
+                let _inner = Watch { log, digit: 6 };
+                record(log, 5);
+                let t = slot.take().unwrap();
+                result = if x == t.end() { 1 } else { 0 };
+                record(log, 0);
+            }
+        }
+    }
+    match slot {
+        Some(t) => { record(log, 8); 10 + t.end() }
+        None => result,
+    }
+}
+
+fn candidate(n: i32, mode: i32, key: i32, log: &Cell<u64>) -> i32 {
+    let _outer = Watch { log, digit: 9 };
+    record(log, 1);
+    let t = Ticket::new(key);
+    let result = if mode == 0 { fresh(t, n, log) }
+                 else if mode == 1 { resumed(t, n, log) }
+                 else { none(t, n, log) };
+    match result {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(unused) => { record(log, 8); 10 + unused.end() }
+    }
+}
+
+fn traces(mut out: Stdout) {
+    for n in 0i32..4i32 {
+        for mode in 0i32..3i32 {
+            for key in 0i32..2i32 {
+                let a = Cell::new(0u64);
+                let b = Cell::new(0u64);
+                let x = reference(n, mode, key, &a);
+                let y = candidate(n, mode, key, &b);
+                out.write(format!("{n} {mode} {key} {x} {y} {} {}\n", a.get(), b.get()).as_bytes());
+            }
+        }
+    }
+}
+
+fn finish(r: Result<bool, Ticket>) -> i32 {
+    match r { Ok(true) => 1, Ok(false) => 0, Err(t) => 10 + t.end() }
+}
+fn study_case() -> i32 { finish(study(Ticket::new(2))) }
+
+fn play(weight: u8, end: i32) -> i32 {
+    match stow(cargo::Crate::issue(weight), end) {
+        Ok(true) => 1, Ok(false) => 0,
+        Err(unused) => { let mut other = 0u8; unused.stow(&mut other); 10 + other as i32 }
+    }
+}
+fn stow_case() -> i32 { play(2, 6) * 1000 + play(3, 6) * 100 + play(2, 4) }
+
+fn settle(revision: usize, end: i32) -> i32 {
+    let item = permit::Dispatch::issue(revision, 2, 4).unwrap();
+    match reply(pending::Pending::sent(item), end) {
+        Ok(true) => 1, Ok(false) => 0,
+        Err(unused) => 10 + unused.settle(revision).unwrap() as i32,
+    }
+}
+fn reply_case() -> i32 { settle(7, 9) * 1000 + settle(6, 9) * 100 + settle(7, 7) }
+fn hand_case() -> i32 { finish(hand(Ticket::new(0), 3)) * 100 + finish(hand(Ticket::new(2), 0)) }
+fn short_case() -> i32 { finish(short(Ticket::new(0), 3)) }
+fn forged_case() -> i32 { finish(forged(Ticket::new(2), 0)) }
+fn truncated_case() -> i32 { finish(truncated(Ticket::new(1))) }
+fn dynamic_case() -> i32 { finish(dynamic(Ticket::new(0), 1)) }
+fn shadow_case() -> i32 { finish(shadow(Ticket::new(1))) }
+fn forced_case() -> i32 { finish(forced_true(Ticket::new(2))) }
+fn last_case() -> i32 { finish(last(Ticket::new(1))) }
+
+// Same signature as equal. Only the changed-IR control calls it.
+fn unequal(x: i32, t: Ticket) -> bool { x != t.end() }
+
+fn main() -> i32 { study_case() }

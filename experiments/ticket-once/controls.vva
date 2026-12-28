@@ -1,0 +1,122 @@
+// Ordinary implementations. The external reader checks each promise.
+#[check_test_once(equal)]
+fn hand(t: Ticket, end: i32) -> Result<bool, Ticket> {
+    let mut stage = (0i32..end).take(1usize);
+    match stage.next() {
+        None => Err(t),
+        Some(x) => {
+            let hit = equal(x, t);
+            drop(stage.next());
+            Ok(hit)
+        }
+    }
+}
+
+#[check_test_once(equal)]
+fn short(t: Ticket, end: i32) -> Result<bool, Ticket> {
+    let mut stage = (0i32..end).take(1usize);
+    match stage.next() {
+        None => Err(t),
+        Some(x) => Ok(equal(x, t)),
+    }
+}
+
+#[check_test_once(equal)]
+fn forged(t: Ticket, end: i32) -> Result<bool, Ticket> {
+    let mut stage = (0i32..end).take(1usize);
+    match stage.next() {
+        None => {
+            let value = t.end();
+            Err(Ticket::new(value))
+        }
+        Some(x) => {
+            let hit = equal(x, t);
+            drop(stage.next());
+            Ok(hit)
+        }
+    }
+}
+
+#[check_test_once(equal)]
+fn truncated(t: Ticket) -> Result<bool, Ticket> {
+    let mut stage = (0i32..4i32).take(2usize);
+    match stage.next() {
+        None => Err(t),
+        Some(x) => Ok(equal(x, t)),
+    }
+}
+
+// Speculative candidates. The tool must withhold both expansions.
+#[derive_test_once]
+fn dynamic(t: Ticket, count: usize) -> Result<bool, Ticket> {
+    (0i32..4i32).take(count).test_once(t, equal)
+}
+
+struct Local { n: i32 }
+impl Local {
+    fn take(self, _count: usize) -> std::iter::Take<std::ops::Range<i32>> {
+        (0i32..self.n).take(2usize)
+    }
+}
+
+#[derive_test_once]
+fn shadow(t: Ticket) -> Result<bool, Ticket> {
+    Local { n: 1 }.take(1usize).test_once(t, equal)
+}
+
+// These are ordinary reusable probes. Tens count calls, units count outputs.
+#[check_filter_once]
+fn before() -> i32 {
+    let mut calls = 0i32;
+    let kept = (0i32..4i32).take(1usize).filter(|x: &i32| { calls += 1; *x == 2 }).count();
+    calls * 10 + kept as i32
+}
+
+#[check_filter_once]
+fn after() -> i32 {
+    let mut calls = 0i32;
+    let kept = (0i32..4i32).filter(|x: &i32| { calls += 1; *x == 2 }).take(1usize).count();
+    calls * 10 + kept as i32
+}
+
+#[check_filter_once]
+fn zero() -> i32 {
+    let mut calls = 0i32;
+    let kept = (0i32..4i32).take(0usize).filter(|x: &i32| { calls += 1; *x == 2 }).count();
+    calls * 10 + kept as i32
+}
+
+#[check_filter_once]
+fn one_output() -> i32 {
+    let mut calls = 0i32;
+    let kept = (0i32..4i32).take(1usize).filter(|x: &i32| { calls += 1; *x == 0 }).count();
+    calls * 10 + kept as i32
+}
+
+#[check_filter_once]
+fn late_match() -> i32 {
+    let mut calls = 0i32;
+    let kept = (0i32..4i32).filter(|x: &i32| { calls += 1; *x == 0 }).take(1usize).count();
+    calls * 10 + kept as i32
+}
+
+#[check_test_once(equal)]
+fn forced_true(t: Ticket) -> Result<bool, Ticket> {
+    let mut stage = (0i32..4i32).take(1usize);
+    match stage.next() {
+        None => Err(t),
+        Some(x) => {
+            drop(equal(x, t));
+            drop(stage.next());
+            Ok(true)
+        }
+    }
+}
+
+// No output demand. The standard count route asks the filter for zero items.
+#[check_filter_once]
+fn late_zero() -> i32 {
+    let mut calls = 0i32;
+    let kept = (0i32..4i32).filter(|x: &i32| { calls += 1; *x == 2 }).take(0usize).count();
+    calls * 10 + kept as i32
+}
