@@ -124,6 +124,16 @@ def diagnostics():
         case("asm here:|" + text, f"error {location} {reason} | {text}")
 
 
+def execution():
+    from oracle import PROGRAMS, simulate
+    for source in PROGRAMS + [fixture("cascade.asm")]:
+        case("run " + source, simulate(source))
+    case("emulate b82a000000c3", simulate("mov eax, 42|ret"))
+    case("run mov rax, [rip+v]|ret|v:|.quad 0x1234", simulate("mov rax, 4660|ret"))
+    case("run pop rax|ret", "error 1 stack")
+    case("run mov eax, [65535]|ret", "error 7 memory")
+
+
 def rust_model(tmp):
     source = (HERE / "main.vva").read_text().split("pub fn main(")[0]
     for path in HERE.glob("*.vva"):
@@ -158,7 +168,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), default=7)
+    parser.add_argument("--through", type=int, choices=range(1, 9), default=8)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -175,6 +185,7 @@ def main():
         case("asm v:|.byte 1, 2, 255|lea r10, [rip+v+1]", "1 0102ff4c8d15f7ffffff")
         case("asm mov dword [rip+dest], 42|dest:|.long -1", "1 c705000000002a000000ffffffff")
     if args.through >= 7: diagnostics()
+    if args.through >= 8: execution()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:
