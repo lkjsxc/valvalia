@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+struct Row { left: usize, right: usize }
+fn split(rows: &mut Vec<Row>) -> (&mut usize, &mut usize) {
+    let p = rows.get_mut(0).unwrap();
+    (&mut p.left, &mut p.left)
+}
+pub fn probe() -> usize {
+    let mut rows = vec![Row { left: 1, right: 2 }];
+    let (a, b) = split(&mut rows);
+    *a += 1;
+    *b
+}

@@ -1075,15 +1075,23 @@ upkeep of the index to the kernel.
 A call's result has a bound for its source, which names no field of the
 referent. A link to an exclusive holder with such a bound therefore also keeps
 the path taken from the holder's referent, where that path passes only fields,
-variant fields and boxes and the value at its end holds no reference and nothing
-shared. An index ends the recorded path early. Two uses do not conflict where
+variant fields and boxes and the value at its end contains no view, including
+hidden views. A cell or a counted handle can occupy such a field. This separates
+the [handle slots](../tests/conformance/loan_ancestry/fields_below_handles.vva)
+even if their payload is shared. The path cannot follow a counted handle.
+An index ends the recorded path early. Two uses do not conflict where
 both have a proven link to the same loan, live or ended, and their paths part at
 two fields of one value: `&mut p.x` and `&mut p.y` are apart
 [when `p` came from a call](../tests/conformance/loan_ancestry/fields_below_vec_elem.vva).
 Joins and loop headers keep the common part of two paths, and none where the holder
 has [no loan on one edge](../tests/conformance/loan_ancestry/reject_fields_below_join_without_holder.vva). A holder in a class
-records no path. A path through a stored reference is not recorded, because the
-slot may [hold a view of its sibling](../tests/conformance/loan_ancestry/reject_fields_below_sibling_stored.vva).
+records no path. A shared read may end at a stored reference or its direct
+referent if that referent carries no views. The path stops at the slot. This
+requires the copy rule to find the possible stored loans and prove that none,
+including declared stores and retained footprints, overlap the exclusive bound.
+Otherwise the slot may [hold a view of its sibling](../tests/conformance/loan_ancestry/reject_fields_below_view_alias.vva).
+The read keeps the full bound for conflicts outside this comparison. A write
+or an exclusive borrow never gains this proof.
 The footprint of any other ended loan still restricts both uses. The Lean model
 above does not have these paths.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
@@ -1120,11 +1128,18 @@ reference holders join the loop entry as they join after a branch, in four parts
   first other step, as in a container class, so a cursor can walk an owned
   [list](../tests/conformance/loan_ancestry/loop_list_walk.vva) or
   [tree](../tests/conformance/loan_ancestry/loop_tree_walk.vva). There are finitely
-  many such origins. A path through a guard is not widened.
+  many such origins. A path through a guard is not widened. A
+  [guarded cursor](../tests/conformance/taken/guarded_loop.vva) can forget
+  a suffix of its partitions when that restores a known header source with
+  the same origin, cut and exactness. This keeps the guard borrowed
+  [until the item dies](../tests/conformance/taken/reject_guarded_loop.vva).
 - **Links.** Links to live holders, and footprints of copied references, join as
   after a branch. A link to a loan that ended names its instruction, which would
-  mean another loan in the next iteration. It must already be in the entry loan, or
-  the joined origins must cover its footprint, which makes the link redundant.
+  mean another loan in the next iteration. Only the entry can supply that
+  identity. The joined origins can make the link redundant by covering its
+  footprint at least as strongly. A [shared part](#taken-views) can retain a
+  stronger exclusive footprint without a path or identity on the same header
+  part. Such a link restricts access and grants none.
   An exclusive view reached through a loan that ended takes that loan's origins
   where they cover its own. An [exclusive cursor](../tests/conformance/loan_ancestry/cursor_update.vva)
   therefore replaces the loan it moves on through and claims the same storage:
@@ -1800,11 +1815,20 @@ or [a part](../tests/conformance/taken/kept_split.vva) beside the rest,
 [one arm may advance](../tests/conformance/taken/one_arm_advances.vva) an iterator, and
 holders may exchange [parts of two owners](../tests/conformance/taken/two_owners.vva).
 A holder in a local takes part only if it may name, in either state, a local, parameter
-or static of which some part is already divided. The content of a slot behind an
+or static of which some part is already divided, or of which two holders exchange a
+place: one has it in the first state and the other in the second, and at least one of
+them is exclusive. Then the place itself is the bound, so the two arms of
+`if f { (&mut p.l, &mut p.r) } else { (&mut p.r, &mut p.l) }` leave
+[two separate references](../tests/conformance/exchanged_places/arms.vva), and a loop may
+exchange them in turn. `p.l` by its own name has no side and overlaps both. An exact
+place stays exact, so a view stored in it is still found by its path. The places
+must be equal: `p.l` in one arm and `p.l.x` or all of `p` in the other are not divided
+([refusal](../tests/conformance/exchanged_places/reject_uneven.vva), which rustc accepts).
+The content of a slot behind an
 exclusive input takes part whenever either state has changed it. A slot that neither
 has changed holds its whole entry view, which no other live holder can name. The new
 division may then be of any storage that
-two of them share. Without any earlier division, an exchange of two owners is refused.
+two of them share.
 A [reborrow in one arm](../tests/conformance/taken/reject_joined_reborrow.vva) keeps
 its side with its lender.
 
@@ -1849,8 +1873,8 @@ temporary reference carrier cannot become an escaping view's origin.
 
 ### Taken views
 
-`taken` says that an exclusive result leaf is part of the exclusive view that
-its input selected on entry, and that the input no longer holds that part. The
+`taken` says that a result leaf is part of the exclusive view that its input
+selected on entry, and that the input no longer holds that part. The
 caller can then use the result beside the input:
 
 ```text
@@ -1870,6 +1894,17 @@ type in a box counts here too: its payload may own such a part. The elements of 
 selected slots are equal, or neither is a prefix of the other. The leaf is no store and no
 `disjoint` leaf. Binary origin tag 5 precedes the parameter index and selector.
 
+Taken leaves are exclusive except in a [pair](../tests/conformance/taken/mixed_taken.vvair)
+from one slot. A shared leaf may accompany an exclusive sibling at the same
+struct or the same enum variant. Their common path contains only struct and
+variant fields. There are no further leaves or declared stores. A shared leaf
+[alone](../tests/conformance/taken/shared_leaf_forged.vvair), a
+[second shared leaf](../tests/conformance/taken/mixed_taken_pair_forged.vvair),
+[different variants](../tests/conformance/taken/mixed_taken_variants_forged.vvair)
+and [different slots](../tests/conformance/taken/mixed_taken_slots_forged.vvair)
+all fail contract validation. A body returning a [different origin](../tests/conformance/taken/mixed_taken_input_forged.vvair)
+fails at its return.
+
 The slot has no holder in the body, so the checker records its content. At entry
 this is the referent named by the slot, with the cut after its last dereference.
 
@@ -1882,9 +1917,20 @@ this is the referent named by the slot, with the cut after its last dereference.
   loan that a later use of such a view would meet.
 - **Return.** Each taken leaf is part of its slot's entry referent, has no live
   parent, and is separate from the slot's content and from other taken leaves.
+  The checker requires a loan or proof of absence. With no declared stores,
+  [writing the key through the value](../tests/conformance/taken/mixed_store_key.vvair)
+  fails at the write. The body can [store `None`](../tests/conformance/taken/mixed_clear_value.vvair) through the same value.
 - **Call.** The input must resolve to one exact holder: a local leaf or a slot of
   the caller. The holder's loan is divided at the call's instruction position.
-  The holder keeps side zero, and each taken leaf gets a side of its own. This
+  The holder keeps side zero, and each taken leaf gets a side of its own. For
+  a shared leaf the checker retires the exclusive loan of that side and gives
+  the caller only shared access. Copies keep the retired loan. If a loop
+  [keeps one such item](../tests/conformance/taken/mixed_best.vva) and both
+  edges rename the shared side and its entire exclusive footprint to the same
+  header part, the checker may keep the footprint without identifying the
+  retiring call. It grants no access through that link, even on a later
+  iteration of the same call. A link that names a path cannot lose its
+  identity this way. The split
   happens before any other leaf of the contract is resolved. A holder that names a
   whole view and an earlier part of it, as after a loop, first drops the part: what
   overlaps the part overlaps the whole.
@@ -1917,29 +1963,32 @@ return-leaf 0 variant 1 0 field 0 disjoint 0
 return-leaf 0 variant 1 0 field 1 disjoint 0
 ```
 
-The group covers every leaf of the result. Each output must be a mutable
-reference leaf, reached only through struct fields and enum payloads. At least
+The group covers every reference leaf of the result. At most one may be shared.
+The paths go only through struct fields and enum payloads. At least
 two of them must be able to exist together: leaves of different variants of one
 enum place cannot. All must select the same single exclusive input reference
-leaf. The mode is bounded, not exact. Duplicate/missing leaves, mixed modes,
-shared inputs or outputs and incompatible owners refuse `E_SEPARATION` or the
+leaf. Each origin is a bound. Duplicate or missing leaves, mixed modes,
+shared inputs, multiple shared outputs and incompatible owners refuse `E_SEPARATION` or the
 ordinary origin/type diagnostic.
 
 `ReturnLeaf.separated` is untrusted interface data. At each reachable `return`,
 the checker requires the actual loan of every leaf, or the fact that the payload
 which holds it is absent. For every two leaves that can exist together it
 verifies that each cross-product of their possible source bounds is disjoint
-under the existing origin/partition comparison.
-Distinct ordinary fields and different private partition edges of one operation
-can establish that fact. Ordinary return-origin checks independently bind all leaves to the
+under the same comparison used when assembling a view. Distinct fields,
+including [fields below one proven exclusive loan](../tests/conformance/loan_ancestry/fields_below_return.vva),
+and different private partition edges of one operation can establish that fact.
+The field paths stay local to this proof. Ordinary return-origin checks independently bind all leaves to the
 same selected input. The checker does not infer this relation from a union of observations
 across returns. Missing branch correlation can therefore cause a conservative
 refusal, while distinct return instructions are checked separately.
 
-At a direct call, mapped input provenance keeps its existing partition prefixes,
-owner, parent loans and scoped permissions. Only then does the checker append
-one edge per leaf at the caller's instruction position, before validating the output
-view. That position cannot be reused while a live loan or retained source-region
+At a direct or dynamic call, mapped input provenance keeps its existing partition
+prefixes, owner, parent loans and scoped permissions. The checker appends one
+edge per leaf at the caller's instruction position. A shared leaf retains the
+exclusive footprint of its own part. This excludes access through the original
+owner while permitting access through a sibling from that call.
+That position cannot be reused while a live loan or retained source-region
 effect still contains it. Whole-input exclusivity and loop-state checks remain
 mandatory. Recursive calls cannot refresh an owner borrowed by an earlier pair.
 
@@ -1948,8 +1997,11 @@ the separation bit without changing existing unmarked encodings. Checked unit
 headers, canonical interface identity and reuse equality include the complete
 return-source value. An imported header must match the authenticated current
 interface. An implementation edit may reuse a caller only if the checked relation
-is unchanged; a changed body must prove its advertised contract again. Dynamic
-slots carrying this mode currently refuse `E_SEPARATION`.
+is unchanged. A changed body must prove its advertised contract again. A
+dynamic slot must declare a [complete group](../tests/conformance/transport/raw_slot_partial.vvair)
+on the erased signature. Every witness must provide the promised separation
+at the same result paths. A [weaker witness](../tests/conformance/transport/raw_slot_unproved.vvair)
+refuses `E_DYN` even if its body reads distinct fields.
 
 This adds a static checker rule and no new execution operation. The independent
 interpreter continues to enforce actual cells and loan ancestry; native code

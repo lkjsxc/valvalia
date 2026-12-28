@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+use std::collections::BTreeMap;
+fn table() -> BTreeMap<usize, usize> { let mut m = BTreeMap::new(); m.insert(1, 2); m.insert(2, 4); m.insert(3, 1); m }
+pub fn probe() -> usize {
+    let mut m = table(); let (k, v) = m.iter_mut().last().unwrap(); *v += 1;
+    m.clear();
+    *k
+}

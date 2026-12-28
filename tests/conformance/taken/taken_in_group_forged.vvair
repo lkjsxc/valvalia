@@ -24,4 +24,4 @@ local "r" 4 let
 @1 int 0 1
 @2 return 0
 endfn
-# diagnostic: 1:1: E_SEPARATION invalid disjoint return contract: expected mutable leaves that can exist together, from one exclusive input
+# diagnostic: 1:1: E_SEPARATION invalid disjoint return contract: expected simultaneous leaves from one exclusive input, at most one shared

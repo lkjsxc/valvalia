@@ -1,0 +1,22 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A copy of the shared key still keeps its part of the owner borrowed.
+struct Row { key: usize, value: usize }
+fn parts(row: &mut Row) -> (&usize, &mut usize) { (&row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Rows<'a> {
+    fn step(&mut self) -> (&'a usize, &'a mut usize) {
+        parts(self.rest.next().unwrap())
+    }
+}
+pub fn probe() -> usize {
+    let mut data = [Row { key: 4, value: 10 }];
+    let mut rows = Rows { rest: data.iter_mut() };
+    let (a, x) = rows.step();
+    let copy = a;
+    *x += 1;
+    drop(rows);
+    data[0].key = 7;
+    *copy
+}
+// diagnostic: 19:5: E_BORROW data[$].key conflicts with shared borrow held by copy (created at 15:18)

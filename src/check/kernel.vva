@@ -69,6 +69,9 @@ impl Selection {
     }
     #[authority()]
     pub fn original(&self) -> &Checked { &self.original }
+    /// A second policy must admit the raw program again, without keys or proofs.
+    #[authority()]
+    pub(super) fn into_original_program(self) -> Program { self.original.checked.program }
     #[authority()]
     pub fn native(&self) -> &Checked {
         match &self.optimized { Some(checked) => checked, None => &self.original }
@@ -446,7 +449,8 @@ fn holds_reference(storage: &SourceBound, referent: &SourceBound) -> bool {
 // link is named by the leaf and the footprint alone. It only restricts:
 // `conflicts` never takes it as an excuse. Two borrows that share the name
 // therefore share nothing but the restriction it states, whichever loan the
-// leaf held when each of them read it.
+// leaf held when each of them read it. At a loop header a shared part can
+// likewise keep its exclusive predecessor as a restriction alone (loop_view).
 #[derive(Clone, PartialEq, Eq)]
 struct RetiredLoan {
     instruction: Option<usize>,
@@ -464,9 +468,9 @@ struct Parent {
     definite: bool,
     only: Vec<SourceBound>,
     // Where a call's bound names the holder's referent, a field of it has no
-    // source of its own. This path from that referent then includes all that
-    // the carrier reaches for the sources the link is proven for. It is known
-    // only for plain owned storage (`owned_path`) below an exclusive holder.
+    // source of its own. This path includes everything the carrier reaches
+    // inside that bound for the sources the link is proven for. A shared
+    // read may reach outside the bound as well (`independent_read`).
     below: Option<Vec<Projection>>,
 }
 impl Parent {
@@ -499,46 +503,51 @@ fn common_path(a: &Parent, b: &Parent) -> Option<Vec<Projection>> {
     while length < left.len() && length < right.len() && left[length] == right[length] { length += 1; }
     if length == 0usize { None } else { Some(left[..length].to_vec()) }
 }
-// What `place` adds to the referent of `holder`, if the value there holds no
-// reference and nothing shared, and the path passes only fields and boxes. A
-// stored reference may view a sibling of its own slot, so a path through one
-// says nothing about where its referent lies. An index ends the path early: the
-// storage before it includes the element.
-fn owned_path(types: &[Type], function: &Function, holder: &Place, path: &[Projection]) -> Option<Vec<Projection>> {
+// A stored reference may point into a sibling. Only stop at its slot when
+// every possible copy points outside the exclusive bound. Read the same
+// classes, including declared stores, as a copy would. A read through an
+// unknown reference also includes the whole bound and fails this test.
+fn independent_read(
+    state: &State, types: &[Type], function: &Function, loan: &Loan, path: &[Projection], line: usize,
+) -> bool {
+    let mut slot = loan.holder.clone();
+    slot.projections.push(Projection::Deref);
+    slot.projections.extend_from_slice(path);
+    if !classes::stored_below(state, types, function, &slot) { return false; }
+    let Ok(Some(stored)) = classes::read(state, types, function, &slot, &slot, line) else { return false; };
+    let none: Vec<Parent> = Vec::new();
+    !conflicts(&stored, &none, &loan.sources, true)
+}
+// What the path adds to an exclusive referent. A shared handle occupies
+// its own slot; the path cannot follow it to claim its shared payload. An
+// index ends the path early: the storage before it includes the element.
+fn owned_path(
+    state: &State, types: &[Type], function: &Function, loan: &Loan, path: &[Projection], read: Option<usize>,
+) -> Option<Vec<Projection>> {
+    let holder = &loan.holder;
     if holder.projections.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _))) { return None; }
     let reference = projected_type(types, function.locals[holder.local].ty, &holder.projections)?;
     let TypeKind::Ref { inner, mutable: true } = types[reference].kind else { return None; };
     let mut ty = inner;
     let mut result: Vec<Projection> = Vec::new();
     let mut whole = true;
-    for step in path {
+    for (index, step) in path.iter().enumerate() {
         match step {
             Projection::Field(_) | Projection::VariantField(_, _) => {}
             Projection::Deref if matches!(types[ty].kind, TypeKind::Box { .. }) => {}
+            Projection::Deref if index + 1 == path.len() && matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }) => break,
             Projection::Index(_) => whole = false,
             _ => return None,
         }
         ty = place_step(types, function, ty, step)?;
         if whole { result.push(step.clone()); }
     }
-    if !result.is_empty() && plain_storage(types, ty) { Some(result) } else { None }
-}
-// Every kind not listed counts as shared or as a reference.
-fn plain_storage(types: &[Type], ty: usize) -> bool {
-    let mut seen: BTreeSet<usize> = BTreeSet::new();
-    let mut pending = vec![ty];
-    while let Some(ty) = pending.pop() {
-        if !seen.insert(ty) { continue; }
-        match &types[ty].kind {
-            TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
-                | TypeKind::Text => {}
-            TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. } =>
-                pending.extend_from_slice(&direct_children(&types[ty].kind)),
-            TypeKind::Vec { inner } | TypeKind::Box { inner } => pending.push(*inner),
-            _ => return false,
-        }
+    if result.is_empty() { return None; }
+    if let TypeKind::Ref { mutable: false, inner } = types[ty].kind {
+        if !whole || !independent_read(state, types, function, loan, &result, read?) { return None; }
+        ty = inner;
     }
-    true
+    if state.views.at(ty) || classes::unnamed_views(types, ty) { None } else { Some(result) }
 }
 // Whether `source`, reached with the links `parents`, and all that `loan`
 // reaches descend from one exclusive loan through different fields of its
@@ -551,6 +560,11 @@ fn apart(parents: &[Parent], source: &SourceBound, loan: &Loan) -> bool {
             && apart_from(path, &other.below)
             && loan.sources.iter().all(|held| other.covers(held)))
     })
+}
+// Use the same evidence for an access, two leaves held together and the
+// disjointness promised by a return. Check every possible source separately.
+fn overlaps_loan(parents: &[Parent], source: &SourceBound, loan: &Loan) -> bool {
+    overlaps_bound(source, &loan.sources) && !apart(parents, source, loan)
 }
 fn apart_from(path: &[Projection], held: &Option<Vec<Projection>>) -> bool {
     match held { Some(held) => different_fields(path, held), None => false }
@@ -960,7 +974,8 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
 // A link follows a live holder or states the footprint of a copied reference.
 // A link to a loan that ended keeps the instruction that ended it, which would
 // name another loan in the next iteration. Only the entry may supply one. Any
-// other must be covered by the sources of the joined loan (`prune_covered`). An
+// other must be covered by the sources of the joined loan (`prune_covered`)
+// or lose its identity and keep its entire restriction on a header part. An
 // exclusive view reached through a loan that ended is named by that loan's
 // storage, so a cursor may replace the loan it moves on through.
 fn loop_view(
@@ -989,9 +1004,22 @@ fn loop_view(
         let mut parent: Parent = parent.clone();
         if parent.retired.as_ref().is_some_and(|old| old.instruction.is_some()) {
             if covered_retired(&joined, &parent) { continue; }
-            if !links_to(entry?, &parent) { return None; }
+            if !entry.is_some_and(|first| links_to(first, &parent)) {
+                // The shared side of a split can replace a previous one. Both
+                // edges renamed its whole exclusive footprint with it. Keep
+                // that restriction but no path or permission, even for two
+                // views from the same instruction on different iterations.
+                let old = parent.retired.as_mut()?;
+                if loan.mutable || !old.mutable || parent.below.is_some()
+                    || old.sources.is_empty() || old.sources != loan.sources
+                    || !old.sources.iter().all(|source| parts.contains(source)) { return None; }
+                old.instruction = None;
+                parent.definite = false;
+                parent.only = Vec::new();
+            }
         } else if let Some(old) = parent.retired.as_mut() {
-            finite &= loop_bounds(&mut old.sources, &none, &none);
+            if old.mutable { finite &= loop_bounds(&mut old.sources, &none, known); }
+            else { finite &= loop_bounds(&mut old.sources, &none, &none); }
         }
         if parent.definite && !parent.only.is_empty() {
             // Name the proven sources as the view does.
@@ -1029,9 +1057,12 @@ fn links_to(loan: &Loan, link: &Parent) -> bool {
 // Names each source by the widest of `outer` that covers it, or by itself. What
 // the body split off a view of the entry, `known`, is still a part of that view
 // and takes its name, with the splits that made the view.
-// Returns whether every source was kept.
+// A guard needs the same storage path, cut and exactness. Forgetting a
+// suffix of partitions only withdraws a disjointness proof. It keeps the
+// path, but the larger part may now subsume a sibling in the same loan.
 fn loop_bounds(sources: &mut Vec<SourceBound>, outer: &[SourceBound], known: &[SourceBound]) -> bool {
     let mut kept = true;
+    let mut renamed = false;
     for index in 0..sources.len() {
         for wide in outer {
             if wide.origin != sources[index].origin && bound_covers(wide, &sources[index]) {
@@ -1043,14 +1074,15 @@ fn loop_bounds(sources: &mut Vec<SourceBound>, outer: &[SourceBound], known: &[S
         let part = sources[index].clone();
         if let Some(view) = known.iter().find(|view: &&SourceBound| !part.partitions.is_empty()
             && view.origin == part.origin && bound_covers(*view, &part)) {
-            kept &= *view == part;
+            renamed |= *view != part;
             sources[index].partitions = view.partitions.clone();
+            kept &= *view == sources[index];
         } else if !loop_source(&sources[index]) {
             classes::bound(&mut sources[index]);
             kept = false;
         }
     }
-    if !kept { normalize_sources(sources); }
+    if renamed || !kept { normalize_sources(sources); }
     kept
 }
 fn loop_source(source: &SourceBound) -> bool {
@@ -1447,13 +1479,13 @@ fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
 // rows), which treat a referent as part of the storage that holds its
 // reference. A loan or an access takes its sources from `resolve_place`.
 fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, None, None, false).0
+    walk_origin(state, place, None, Walk::Place).0
 }
 // The sources of an access, an exclusive borrow or a moved exclusive
 // reference: each source in parameter storage carries its cut, and `crossed`
 // lists the stored references this place read on the way.
 fn resolve_place(state: &State, types: &[Type], function: &Function, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, Some((types, function)), None, false).0
+    walk_origin(state, place, Some((types, function)), Walk::Place).0
 }
 // The loan of a shared reference copied out of storage that is not one exact
 // local place. `place` is the reference's referent, `<reference>.*`. On each
@@ -1468,7 +1500,7 @@ fn resolve_place(state: &State, types: &[Type], function: &Function, place: &Pla
 // in parameter storage is the exception: its referent has a root of its own
 // (`SourceBound::cut`), and the copy takes that source with no links.
 fn resolve_copied_reference(state: &State, types: &[Type], function: &Function, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, Some((types, function)), None, true).0
+    walk_origin(state, place, Some((types, function)), Walk::Stored).0
 }
 // The loan a shared borrow, slice borrow or view range records. Where the
 // borrow dereferences a shared reference it wrote, it copies that reference,
@@ -1483,7 +1515,7 @@ fn resolve_copied_reference(state: &State, types: &[Type], function: &Function, 
 fn resolve_shared_borrow(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
 ) -> Result<ResolvedOrigin, Diagnostic> {
-    let (resolved, uncopied) = walk_origin(state, place, Some((types, function)), Some(line), false);
+    let (resolved, uncopied) = walk_origin(state, place, Some((types, function)), Walk::Borrow(line));
     match uncopied {
         Some(loan) => Err(error(line, "E_BORROW", &format!(
             "{} cannot copy the {}",
@@ -1582,13 +1614,18 @@ fn finish_path(
     }
     sources.push(source);
 }
+// Only reads and shared borrows can use the slot of an independent shared
+// reference. Looking up a stored loan never asks for that proof again.
+#[derive(Clone, Copy)]
+enum Walk { Place, Read(usize), Borrow(usize), Stored }
 // Also returns the first shared loan that a shared borrow form stepped
-// without copying its reference. `borrow` is the line of a shared borrow
-// form. `stored` resolves the referent of a copied shared reference
-// (`resolve_copied_reference`). Both need `typed`.
+// without copying its reference.
 fn walk_origin(
-    state: &State, place: &Place, typed: Option<(&[Type], &Function)>, borrow: Option<usize>, stored: bool,
+    state: &State, place: &Place, typed: Option<(&[Type], &Function)>, walk: Walk,
 ) -> (ResolvedOrigin, Option<Loan>) {
+    let borrow = match walk { Walk::Borrow(line) => Some(line), _ => None };
+    let read = match walk { Walk::Read(line) => Some(line), _ => borrow };
+    let stored = matches!(walk, Walk::Stored);
     let initial = SourceBound {
         partitions: Vec::new(),
         origin: holder_origin(place),
@@ -1684,7 +1721,7 @@ fn walk_origin(
                 }
                 let below = match typed {
                     Some((types, function)) if loan.mutable && loan.sources.iter().any(|bound| !bound.exact) =>
-                        owned_path(types, function, &loan.holder, &source.origin.projections[index + 1..]),
+                        owned_path(state, types, function, loan, &source.origin.projections[index + 1..], read),
                     _ => None,
                 };
                 inherit_parent(&mut visited, &Parent {
@@ -2145,7 +2182,7 @@ fn validate_view(loans: &[Loan], line: usize) -> Result<(), Diagnostic> {
                 let b = &loans[*index];
                 if a.holder != b.holder
                     && !exclusive_variants(&a.holder, &b.holder)
-                    && overlaps_sources(&a.sources, &b.sources)
+                    && overlaps_loan(&a.parents, source, b)
                 {
                     return Err(error(
                         line,
@@ -2287,7 +2324,7 @@ fn mapped_call_provenance(
         unreachable!()
     };
     let mut result = taken;
-    for leaf in leaves {
+    for (side, leaf) in leaves.iter().enumerate() {
         if leaf.store.is_some() || matches!(leaf.origin, LeafOrigin::Taken(_)) { continue; }
         let ty = projected_type(types, callee.result, &leaf.projections).unwrap();
         let TypeKind::Ref { mutable, .. } = types[ty].kind else {
@@ -2316,6 +2353,7 @@ fn mapped_call_provenance(
                 let value = carried_provenance(state, types, function, &input, &holder, line)?;
                 absent |= !value.absent.is_empty();
                 for mut loan in value.loans {
+                    if leaf.separated { separation::instantiate(&mut loan, instruction, side); }
                     if !mutable { retire_exclusive(&mut loan, &input, instruction); }
                     selected.push(loan);
                 }
@@ -2404,7 +2442,6 @@ fn mapped_call_provenance(
             });
         }
     }
-    separation::instantiate(callee, &mut result, instruction);
     validate_view(&result.loans, line)?;
     Ok(result)
 }
@@ -2622,7 +2659,7 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
 // The footprint of a copied shared reference names no ended loan and
 // excuses nothing.
 fn conflicts(loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool) -> bool {
-    sources.iter().any(|source| (write || loan.mutable) && overlaps_bound(source, &loan.sources) && !apart(parents, source, loan)
+    sources.iter().any(|source| (write || loan.mutable) && overlaps_loan(parents, source, loan)
         || retired_conflicts(loan, parents, source, source, write))
 }
 // `storage` is what the access touches for `source`: the source itself, or
@@ -2776,7 +2813,8 @@ fn access(
         }
         prefix.projections.push(projection.clone());
     }
-    let resolved = resolve_place(state, types, function, place);
+    let walk = if write { Walk::Place } else { Walk::Read(line) };
+    let resolved = walk_origin(state, place, Some((types, function)), walk).0;
     let mut touched = resolved.sources.clone();
     for (_, storage) in &resolved.crossed {
         touched.push(storage.clone());
@@ -3200,6 +3238,15 @@ fn merge(mut a: State, mut b: State, linear: bool, site: usize) -> State {
         a.loans.remove(&holder);
         a.absent_references.push(holder);
     }
+    // Such a template exchanges no place with the holder that took its view.
+    let mut absent: Vec<Place> = Vec::new();
+    for loan in b.loans.values.values() {
+        if a.loans.get(&loan.holder).is_none() && !loan_active(&b, loan) { absent.push(loan.holder.clone()); }
+    }
+    for holder in absent {
+        b.loans.remove(&holder);
+        a.absent_references.push(holder);
+    }
     let _ = redivide::join(&mut a, &mut b, site);
     let mut active_a: BTreeSet<Place> = BTreeSet::new();
     for loan in a.loans.values.values() {
@@ -3214,10 +3261,6 @@ fn merge(mut a: State, mut b: State, linear: bool, site: usize) -> State {
         }
     }
     for loan in b.loans.values.values() {
-        if a.loans.get(&loan.holder).is_none() && !loan_active(&b, loan) {
-            a.absent_references.push(loan.holder.clone());
-            continue;
-        }
         let mut prior: Option<Vec<SourceBound>> = None;
         if let Some(previous) = a.loans.get(&loan.holder) {
             prior = Some(previous.sources.clone());
@@ -4539,7 +4582,7 @@ struct ReturnObservation {
     outputs: BTreeMap<Vec<Projection>, Vec<SourceBound>>,
     // Whether the body returns at all.
     returned: bool,
-    // Exclusive leaves are not held to their declared origin. `slots` then names
+    // While proposing slots, defer origin checks to the full recheck. `slots` names
     // the one slot that every return takes each leaf from, if there is one.
     open: bool,
     slots: BTreeMap<Vec<Projection>, Option<InputLeaf>>,
@@ -5739,7 +5782,7 @@ fn check_function_body(
                             .find(|leaf| leaf.store.is_none() && leaf.projections == loan.holder.projections),
                         _ => None,
                     };
-                    if open && loan.mutable {
+                    if open {
                         let observation = observation.as_mut().unwrap();
                         let path = loan.holder.projections.clone();
                         let slot = slots::taken_from(types, function, loan);
@@ -6592,7 +6635,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
         }
         if let Some(ReturnSource::Leaves(leaves)) = &function.return_source {
             if !separation::valid(&program.types, function, leaves) {
-                return Err(error(1, "E_SEPARATION", "invalid disjoint return contract: expected mutable leaves that can exist together, from one exclusive input"));
+                return Err(error(1, "E_SEPARATION", "invalid disjoint return contract: expected simultaneous leaves from one exclusive input, at most one shared"));
             }
         }
         if let Some(source) = &function.return_source {
@@ -6764,6 +6807,22 @@ fn with_taken_slots(program: &Program, index: usize, facts: &TypeFacts, leaves: 
     if changed && slots::valid(&program.types, function, &taken) { Some(taken) } else { None }
 }
 
+/// A by-value argument can carry the one exclusive input in a field. Offer
+/// separation before narrowing any selector. An alternative through a stored
+/// view or a fallback keeps the ordinary contract. The same independent body
+/// check as for a direct input must prove every simultaneous result.
+fn carried_parts(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> Option<Vec<ReturnLeaf>> {
+    if leaves.len() < 2usize || leaves.iter().any(|leaf|
+        leaf.store.is_some() || leaf.separated || leaf.origin != leaves[0].origin) { return None; }
+    let LeafOrigin::Inputs { inputs, exact: false } = &leaves[0].origin else { return None; };
+    if inputs.len() != 1usize || inputs[0].projections.is_empty()
+        || inputs[0].projections.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _)))
+        || with_stored_views(types, function, leaves, false, false).is_some() { return None; }
+    let mut claim = leaves.to_vec();
+    for index in 0usize..claim.len() { claim[index].separated = true; }
+    if valid_leaf_contract(types, function, &claim) { Some(claim) } else { None }
+}
+
 /// Observe a body against its contract with the stored views offered. The
 /// program keeps the declared contract; only the returned one can name them.
 /// A store that receives such a view has to name it too: the first claim that
@@ -6783,6 +6842,14 @@ fn refined_return_contract(
     };
     // An erased slot admits only the selectors that it declares.
     if erased.contains(&index) { return observed_return_contract(program, index, facts, &leaves); }
+    if fallback.is_none() && !bound.contains(&index) {
+        if let Some(claim) = carried_parts(&program.types, &program.functions[index], &leaves) {
+            program.functions[index].return_source = Some(ReturnSource::Leaves(claim.clone()));
+            let proved = observed_return_contract(program, index, facts, &claim);
+            program.functions[index].return_source = declared.clone();
+            if proved.is_ok() { return proved; }
+        }
+    }
     let taken = match fallback {
         Some(fallback) if !bound.contains(&index) => with_taken_slots(program, index, facts, &leaves, fallback),
         _ => None,

@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// One arm takes the same field twice.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+fn go(p:&mut P,f:bool)->i64{ let (s,t)=if f {(&mut p.l,&mut p.l)} else {(&mut p.r,&mut p.l)}; *t+=*s; *s+=1; *t }
+pub fn probe()->i64{ let mut p=P{l:1,r:20,m:300}; let x=go(&mut p,true); let y=go(&mut p,false); x*7+y*3+p.l+p.r*10+p.m*100 }

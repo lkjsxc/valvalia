@@ -1,0 +1,17 @@
+// expect: value 42
+// HashMap visits live slots in insertion order, including after compaction.
+use std::collections::HashMap;
+pub fn probe() -> usize {
+    let mut map = HashMap::new();
+    for i in 0usize..80 { map.insert(i, i); }
+    for i in 0usize..78 { map.remove(&i); }
+    map.insert(78, 0);
+    map.remove(&78);
+    map.insert(78, 3);
+    let mut iter = map.iter_mut();
+    let (first, a) = iter.next().unwrap();
+    let (last, b) = iter.next().unwrap();
+    assert_eq!((*first, *last), (79, 78));
+    *a -= 40;
+    *b + *a
+}

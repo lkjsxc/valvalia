@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// rustc accepts this: the exchanged fields of a local struct hold exclusive references themselves.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+struct S<'a>{v:&'a mut i64,n:i64}
+struct D<'a>{a:S<'a>,b:S<'a>}
+fn e(d:&mut D<'_>,f:bool){ let (a,b)=if f{(&mut d.a,&mut d.b)}else{(&mut d.b,&mut d.a)}; *a.v+=b.n; *b.v+=*a.v; a.n+=1; b.n+=2; *a.v+=1; }
+pub fn probe()->i64{ let mut x=5; let mut y=6; { let mut d=D{a:S{v:&mut x,n:1},b:S{v:&mut y,n:2}}; e(&mut d,true); e(&mut d,false); let (a,b)=if d.a.n>3 {(&mut d.a,&mut d.b)} else {(&mut d.b,&mut d.a)}; *a.v+=*b.v; *b.v+=a.n; } x*1000+y }

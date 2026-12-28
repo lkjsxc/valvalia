@@ -1129,6 +1129,48 @@ impl Compiler<'_> {
         }
     }
 
+    /// A shared argument can never be the origin of an exclusive result.
+    /// Its lifetime can still bound the result. Record this separately, so
+    /// the borrow ends with the result without granting it write access.
+    /// Track whole holders only when all their views name the same region.
+    pub(super) fn record_shared_ties(&mut self, id: usize, index: usize, locals: &[ir::Local], result: usize) {
+        if locals.len() < 2usize || !self.has_view(result)
+            || !locals.iter().any(|local| matches!(self.types[local.ty].kind, ir::TypeKind::Ref { mutable: false, .. })) {
+            return;
+        }
+        let paths = crate::check::reference_paths(&self.types, result);
+        if !paths.iter().any(|(_, mutable)| *mutable) { return; }
+        let source = &self.source.functions[index];
+        let outputs = self.region_leaves(index, source.result, result);
+        let mut name: Option<String> = None;
+        for (path, _) in paths {
+            let mut named = false;
+            for leaf in &outputs {
+                if leaf.path != path { continue; }
+                let Label::Lifetime(region) = &leaf.label else { return; };
+                if let Some(previous) = &name {
+                    if previous != region { return; }
+                }
+                name = Some(region.clone());
+                named = true;
+            }
+            if !named { return; }
+        }
+        let Some(region) = name else { return; };
+        let mut tied = Vec::new();
+        for (position, parameter) in source.params.iter().enumerate() {
+            let ty = locals[position].ty;
+            if !matches!(self.types[ty].kind, ir::TypeKind::Ref { mutable: false, .. }) { continue; }
+            for leaf in self.region_leaves(index, parameter.ty, ty) {
+                if !leaf.path.is_empty() { continue; }
+                if let Label::Lifetime(other) = leaf.label {
+                    if other == region { tied.push(position); }
+                }
+            }
+        }
+        if !tied.is_empty() { self.shared_ties.insert(id, tied); }
+    }
+
     /// Whether a body can show that it hands on the whole of one `&mut T`, so that a
     /// caller still knows what that `T` holds. The signature says only that the result
     /// is part of it. Every leaf has one exclusive source, so no source is dropped. A
@@ -1275,24 +1317,23 @@ impl Compiler<'_> {
         Some(leaves)
     }
 
-    /// Exclusive result leaves that can exist together and have one
-    /// lifetime-selected input state the relational claim already. Only
-    /// independent body checking proves it.
+    /// The signature can promise disjoint parts of one exclusive input,
+    /// including through a trait slot. Two shared leaves could alias, so
+    /// do not promise their separation. Each body must prove the claim.
     pub(super) fn disjoint_return_contract(
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize,
     ) -> Result<Option<Vec<ir::ReturnLeaf>>> {
-        let supported = match self.source.function_owner(a::FunctionId { index: source_index }) {
-            a::FunctionOwner::Free => true,
-            a::FunctionOwner::Implementation(owner) => self.source.impls[owner.index].trait_ty.is_none(),
-            a::FunctionOwner::Trait(_) => false,
-        };
-        if !supported { return Ok(None); }
         let outputs = self.signature_leaves(source, source_index, source.result, result, false);
         if outputs.len() < 2usize || outputs.len() != crate::check::reference_paths(&self.types, result).len()
-            || outputs.iter().any(|output| !output.mutable || output.path.iter().any(|projection|
+            || outputs.iter().any(|output| output.path.iter().any(|projection|
                 !matches!(projection, ir::Projection::Field(_) | ir::Projection::VariantField(_, _)))) { return Ok(None); }
+        let mut shared = false;
         let mut together = false;
         for right in 0usize..outputs.len() {
+            if !outputs[right].mutable {
+                if shared { return Ok(None); }
+                shared = true;
+            }
             for left in 0usize..right { together |= !crate::check::exclusive_paths(&outputs[left].path, &outputs[right].path); }
         }
         if !together { return Ok(None); }
@@ -1312,7 +1353,7 @@ impl Compiler<'_> {
             for index in 0usize..source.params.len() {
                 for input in self.signature_leaves(source, source_index,
                     source.params[index].ty, locals[index].ty, true) {
-                    if input.mutable && (!exact || input.transport)
+                    if (!output.mutable || input.mutable) && (!exact || input.transport)
                         && self.return_label_matches(source_index, &input.label, label) {
                         count += 1usize;
                         if input.path.is_empty() && matches!(self.types[locals[index].ty].kind,
@@ -1369,15 +1410,41 @@ impl Compiler<'_> {
     /// it out of a slot. Such a call proves a part of the input, even when
     /// it returned the whole. Try exact transport first. The fallback keeps
     /// the same selectors and must pass ordinary body checking.
-    pub(super) fn transport_inference(&self, result: usize, leaves: &[ir::ReturnLeaf],
+    pub(super) fn transport_inference(&self, source_index: usize, source: &a::Function, locals: &[ir::Local],
+        result: usize, leaves: &[ir::ReturnLeaf],
         inferred: Option<super::Inferred>) -> Option<super::Inferred> {
         let mut fallback = Vec::new();
+        // A named shared result with no direct input can be static, or it can
+        // leave the same slot as its exclusive sibling. A static result stays
+        // possible even when the signature would permit taking a pair.
+        if leaves.len() == 2usize && leaves.iter().any(|leaf| matches!(leaf.origin, ir::LeafOrigin::Taken(_))) {
+            for output in self.signature_leaves(source, source_index, source.result, result, false) {
+                if output.mutable || !leaves.iter().any(|leaf| leaf.projections == output.path
+                    && matches!(leaf.origin, ir::LeafOrigin::Static)) { continue; }
+                if !matches!(self.defined_label(source_index, source, result, &output), Label::Lifetime(_)) { continue; }
+                let Some(slot) = self.taken_slot(source_index, source, locals, result, &output) else { continue; };
+                fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: output.path,
+                    origin: ir::LeafOrigin::Taken(slot) });
+            }
+        }
         for leaf in leaves {
             let ir::LeafOrigin::Inputs { inputs, exact: true } = &leaf.origin else { continue; };
             let Some(ty) = self.leaf_type(result, &leaf.projections) else { continue; };
             if !matches!(self.types[ty].kind, ir::TypeKind::Ref { mutable: true, .. }) { continue; }
             fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.projections.clone(),
                 origin: ir::LeafOrigin::Inputs { inputs: inputs.clone(), exact: false } });
+        }
+        // A named signature can carry one exclusive input by value. Keep
+        // the complete signature even if the body cannot prove separation.
+        if inferred.is_none() && fallback.is_empty() && leaves.len() >= 2usize {
+            if let ir::LeafOrigin::Inputs { inputs, exact: false } = &leaves[0].origin {
+                if inputs.len() == 1usize && !inputs[0].projections.is_empty()
+                    && leaves.iter().all(|leaf| leaf.origin == leaves[0].origin)
+                    && leaves.iter().any(|leaf| self.leaf_type(result, &leaf.projections)
+                        .is_some_and(|ty| matches!(self.types[ty].kind, ir::TypeKind::Ref { mutable: true, .. }))) {
+                    return Some(super::Inferred { fallback, named: leaves.to_vec(), declared: false });
+                }
+            }
         }
         if fallback.is_empty() { return inferred; }
         if let Some(mut proof) = inferred {
@@ -1723,6 +1790,7 @@ impl Compiler<'_> {
         let mut mappings = Vec::new();
         let mut fallback: Vec<ir::ReturnLeaf> = Vec::new();
         let mut named_inputs: Vec<ir::ReturnLeaf> = Vec::new();
+        let pair = outputs.len() == 2usize && outputs[0].mutable != outputs[1].mutable;
         for leaf in outputs {
             let mut tied: BTreeSet<ir::InputLeaf> = BTreeSet::new();
             let origin = if matches!(leaf.label, Label::Static) {
@@ -1757,7 +1825,7 @@ impl Compiler<'_> {
                     }
                 }
                 let elided = matches!(leaf.label, Label::Elided { .. });
-                if leaf.mutable {
+                if leaf.mutable || pair && family && tied.is_empty() {
                     let made = produced.contains(&leaf.label);
                     for slot in self.family_slots(source_index, source, locals, result, &leaf, made) {
                         fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.path.clone(),

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 4
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+struct Row { key: usize, value: usize }
+fn parts(row: &mut Row) -> (&usize, &mut usize) { (&row.value, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> {
+    type Item = (&'a usize, &'a mut usize);
+    fn next(&mut self) -> Option<(&'a usize, &'a mut usize)> { Some(parts(self.rest.next()?)) }
+}
+fn table() -> [Row; 3] { [Row { key: 2, value: 30 }, Row { key: 12, value: 31 }, Row { key: 3, value: 8 }] }
+pub fn probe() -> usize { let mut d = table(); let mut r = Rows { rest: d.iter_mut() }; let (k, v) = r.next().unwrap(); *v += 1; *k }
+// diagnostic: 4:64: E_BORROW row.*.value conflicts with shared borrow held by $ (created at 4:52)

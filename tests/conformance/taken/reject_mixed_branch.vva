@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 5
+// witness: {"rustAccept":false}
+struct Row { key: usize, value: usize }
+struct Two<'a> { rest: std::slice::IterMut<'a, Row>, own: &'a mut usize }
+impl<'a> Two<'a> { fn step(&mut self, c: bool) -> (&'a usize, &'a mut usize) {
+    let r = self.rest.next().unwrap(); if c { (&r.key, &mut r.value) } else { (&*self.own, &mut r.value) } } }
+pub fn probe() -> usize { let mut d = [Row { key: 1, value: 2 }]; let mut o = 5; let mut t = Two { rest: d.iter_mut(), own: &mut o };
+    let (k, v) = t.step(false); *v += 1; *t.own = 9; *k }
+// diagnostic: 5:20: E_BORROW returned view differs from its declared source

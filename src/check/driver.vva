@@ -1869,10 +1869,7 @@ fn batch_row(
             }
         } else { compile(world, &request, stats, memo) };
         let checked = match result {
-            Ok(checked) => {
-                if first { shared = Some(Ok(checked.original().program().clone())); }
-                checked
-            }
+            Ok(checked) => checked,
             Err(problem) => {
                 let outcome = Outcome {
                     status: 1,
@@ -2045,6 +2042,7 @@ fn batch_row(
         if completed {
             memo.remember(&request, "test", &encode_outcomes(true, &outcomes));
         }
+        if first { shared = Some(Ok(checked.into_original_program())); }
     }
     Ok(())
 }

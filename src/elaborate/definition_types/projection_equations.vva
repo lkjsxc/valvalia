@@ -1028,10 +1028,9 @@ impl Infer<'_, '_, '_> {
         }
     }
 
-    /// A `for` over `&mut` Vec, slice, array or map, or over a map's `iter_mut` or
-    /// `values_mut`, lends each element for one round, so no implementation
-    /// describes it. Only its item type enters inference here. Any other use still
-    /// needs an implementation when the body is constructed.
+    /// Identify the iterator of a mutable map and the items of direct
+    /// loops over sequences, map values and bounded map ranges. Both
+    /// maps use their library implementations for full entry traversal.
     fn exclusive_iteration(&mut self, id: usize, receiver: Variable, trait_index: usize,
         result: Variable, span: a::Span) -> Result<bool> {
         let owner = &self.source.traits[trait_index];

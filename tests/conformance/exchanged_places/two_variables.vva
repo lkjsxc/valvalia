@@ -1,0 +1,7 @@
+// expect: value 21057
+// The exchanged places are parameters and variables.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+fn go(x:&mut i64,y:&mut i64,f:bool){ let (a,b)=if f{(y,x)}else{(x,y)}; *a+=7; *b+=9; *a+=*b; }
+pub fn probe()->i64{ let mut a=5; let mut b=6; go(&mut a,&mut b,true); go(&mut a,&mut b,false); let (s,t)=if a>b {(&mut a,&mut b)} else {(&mut b,&mut a)}; *s-=*t; *t+=*s; a*1000+b }

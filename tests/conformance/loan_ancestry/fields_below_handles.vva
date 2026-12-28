@@ -1,0 +1,27 @@
+// expect: value 75
+// witness: {}
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+struct Part { count: Cell<usize>, log: Rc<RefCell<usize>> }
+struct Row { left: Part, right: Part }
+fn select(row: &mut Row) -> &mut Row { row }
+
+pub fn probe() -> usize {
+    let log = Rc::new(RefCell::new(1));
+    let mut row = Row {
+        left: Part { count: Cell::new(2), log: log.clone() },
+        right: Part { count: Cell::new(3), log },
+    };
+    let p = select(&mut row);
+    let a = &mut p.left;
+    let b = &mut p.right;
+    a.count.set(a.count.get() + b.count.get());
+    // Distinct slots can still hold handles to the same borrow word.
+    let mut guard = a.log.borrow_mut();
+    assert!(b.log.try_borrow_mut().is_err());
+    *guard += 6;
+    drop(guard);
+    let seen = *b.log.borrow();
+    seen * 10 + a.count.get()
+}

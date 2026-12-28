@@ -1,0 +1,19 @@
+// expect: value 28
+// witness: {}
+struct Row { key: usize, value: usize }
+fn parts(row: &mut Row) -> (&usize, &mut usize) { (&row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> {
+    type Item = (&'a usize, &'a mut usize);
+    fn next(&mut self) -> Option<(&'a usize, &'a mut usize)> { Some(parts(self.rest.next()?)) }
+}
+fn table() -> [Row; 3] { [Row { key: 2, value: 30 }, Row { key: 12, value: 31 }, Row { key: 3, value: 8 }] }
+pub fn probe() -> usize {
+    let mut d = table(); let mut held: Option<&usize> = None; let mut s = 0;
+    for _ in 0..2 {
+        held = None;
+        let mut it = Rows { rest: d.iter_mut() };
+        while let Some((k, v)) = it.next() { if let Some(h) = held { s += *h; } *v += 1; held = Some(k); }
+    }
+    s
+}

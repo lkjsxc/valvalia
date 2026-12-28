@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+struct Row<'a> { label: &'a str, count: usize }
+pub fn probe() -> usize {
+    let mut rows = vec![Row { label: "é", count: 4 }];
+    let mut sum = 0usize;
+    for p in rows.iter_mut() {
+        let label = &mut p.label;
+        sum += p.label.len();
+        *label = "abc";
+    }
+    sum
+}

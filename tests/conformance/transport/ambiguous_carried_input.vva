@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// The declared lifetime permits both fields. Observing the left one is
+// insufficient to promise that there is only one possible input.
+struct Row { key: usize, value: usize }
+struct Holder<'a> { left: &'a mut Row, right: &'a mut Row }
+fn split<'a>(holder: Holder<'a>) -> (&'a usize, &'a mut usize) {
+    (&holder.left.key, &mut holder.left.value)
+}
+pub fn probe() -> usize {
+    let mut left = Row { key: 12, value: 30 };
+    let mut right = Row { key: 1, value: 2 };
+    let (key, value) = split(Holder { left: &mut left, right: &mut right });
+    *key + *value
+}
