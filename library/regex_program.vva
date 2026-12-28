@@ -270,7 +270,10 @@ fn bracketed(tokens: &[Token], from: usize) -> (Vec<Range>, usize) {
         } else {
             at += 1;
             if kind == RANGE { current.push(Range { low: token.a, high: token.b }); continue; }
-            if kind == POSIX { item = ascii_class(token.a); }
+            if kind == POSIX {
+                item = ascii_class(token.a);
+                if caseless { item = fold(item, unicode); }
+            }
             else if kind == PERL { item = perl_class(token.a as usize, unicode); }
             else if kind == PROPERTY {
                 item = unicode_class(token.a as usize);

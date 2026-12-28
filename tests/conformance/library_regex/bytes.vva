@@ -7,8 +7,21 @@ fn spans(pattern: &str, text: &[u8]) -> String {
     out
 }
 fn differs(got: String, want: &str) -> usize { if got.as_str() == want { 0 } else { 1 } }
+// The first match from each place in the text on.
+fn resumed(pattern: &str, text: &[u8]) -> String {
+    let regex = Regex::new(pattern).unwrap();
+    let mut out = String::new();
+    let mut at = 0usize;
+    while at <= text.len() {
+        match regex.captures_at(text, at) { Some(c) => { out.push_str(&format!("{} ", c.get(0).unwrap().start())); } None => { out.push_str("- "); } }
+        match regex.find_at(text, at) { Some(m) => { out.push_str(&format!("{}-{} ", m.start(), m.end())); } None => {} }
+        at += 1;
+    }
+    out
+}
 pub fn probe() -> usize {
-    differs(spans("(?s).", b"a\xff\xc3\xa9\xed\xa0\x80"), "0-1 2-4 ")
+    differs(resumed("é?b", b"\xc3\xa9b"), "0 0-3 2 2-3 2 2-3 - ") + differs(resumed("\\bb", b"\xc3\xa9b"), "- - - - ")
+        + differs(spans("(?s).", b"a\xff\xc3\xa9\xed\xa0\x80"), "0-1 2-4 ")
         + differs(spans("(?s-u).", b"\xff\xc3\xa9"), "0-1 1-2 2-3 ")
         + differs(spans("[^a]", b"a\xe2\x82\xac\x80b"), "1-4 5-6 ")
         + differs(spans("(?-u:\\xff)é", b"\xc3\xa9\xff\xc3\xa9"), "2-5 ")

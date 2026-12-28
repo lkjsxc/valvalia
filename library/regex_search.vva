@@ -41,6 +41,16 @@ fn decode_before(text: &[u8], end: usize) -> (u32, usize) {
     if found == length { (scalar, length) } else { (UNKNOWN, 1) }
 }
 
+/// Where a search from `from` may first match. Scalars match only whole, so inside one
+/// that is after it.
+fn whole(alphabet: &Alphabet, text: &[u8], from: usize) -> usize {
+    if alphabet.bytes || from >= text.len() { return from; }
+    let mut start = from;
+    while start > 0 && from - start < 3 && text[start] & 0xc0u8 == 0x80u8 { start -= 1; }
+    let (_, length) = decode(text, start);
+    if start + length > from && start < from { start + length } else { from }
+}
+
 /// Symbols of scalars outside ASCII, sixty-four at a time as the text needs them.
 struct Pages { index: Vec<u32>, symbols: Vec<u32> }
 impl Pages {
@@ -370,7 +380,7 @@ impl Memory {
     pub(crate) fn matches(&mut self, plan: &Plan, text: &[u8], from: usize) -> bool {
         if plan.bound && from > 0 { return false; }
         if plan.words && plan.alphabet.bytes { return self.threads(plan, text, from, false, true); }
-        self.end(plan, text, from, true).is_some()
+        self.end(plan, text, whole(&plan.alphabet, text, from), true).is_some()
     }
     /// The best match from `from` on.
     pub(crate) fn find(&mut self, plan: &Plan, text: &[u8], from: usize) -> Option<(usize, usize)> {
@@ -379,6 +389,7 @@ impl Memory {
             if self.threads(plan, text, from, false, false) { return Some((self.found[0], self.found[1])); }
             return None;
         }
+        let from = whole(&plan.alphabet, text, from);
         let end = match self.end(plan, text, from, false) { Some(end) => end, None => { return None; } };
         let start = if plan.bound { 0usize } else { self.start(plan, text, from, end) };
         Some((start, end))
