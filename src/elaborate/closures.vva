@@ -1915,8 +1915,9 @@ impl Builder<'_, '_> {
                 Ok(source) => source,
                 Err(problem) => {
                     // The verifier has not yet tried the slot of an owned capture.
-                    if kind != Kind::Once || self.compiler.contracts.is_none()
-                        || self.compiler.fixed_members(entry.source_function).is_empty() { return Err(problem); }
+                    if kind != Kind::Once || !self.compiler.captures_member(&function, entry.source_function, &entry.substitutions) {
+                        return Err(problem);
+                    }
                     pending = Some(problem);
                     None
                 }

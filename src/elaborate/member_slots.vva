@@ -1503,6 +1503,18 @@ impl Compiler<'_> {
         }
     }
 
+    /// Only an environment taking the receiver itself by value can carry
+    /// its slot. A reference to the receiver cannot give it away.
+    pub(super) fn captures_member(&self, body: &ir::Function, source: usize, substitutions: &BTreeMap<String, usize>) -> bool {
+        let Some(contracts) = &self.contracts else { return false; };
+        let fixed = self.fixed_members(source);
+        if fixed.len() != 1usize || body.params == 0usize { return false; }
+        let Some(receiver) = substitutions.get(&fixed[0usize].subject).copied() else { return false; };
+        contracts.parameters.contains(&receiver)
+            && matches!(&self.types[body.locals[0usize].ty].kind, ir::TypeKind::Struct { fields, .. }
+                if fields.iter().any(|field: &ir::Field| field.ty == receiver))
+    }
+
     /// A borrowed slot cannot follow a move into a separate closure body.
     /// When the receiver itself is consumed, put its unique fixed member in
     /// a private field in this verification program. The ordinary move and
@@ -1515,8 +1527,7 @@ impl Compiler<'_> {
         if fixed.len() != 1usize { return false; }
         let member = &fixed[0usize];
         let Some(receiver) = candidate.instance.substitutions.get(&member.subject).copied() else { return false; };
-        if !self.contracts.as_ref().unwrap().parameters.contains(&receiver)
-            || !matches!(&self.types[receiver].kind, ir::TypeKind::Struct { fields, copy: false, .. } if fields.is_empty()) { return false; }
+        if !matches!(&self.types[receiver].kind, ir::TypeKind::Struct { fields, copy: false, .. } if fields.is_empty()) { return false; }
         let key = (receiver, member.owner, member.member.clone());
         let Some(views) = candidate.members.get(&key) else { return false; };
         if views.len() != 1usize || !views[0usize].mutable || !views[0usize].path.is_empty() { return false; }
@@ -1530,22 +1541,32 @@ impl Compiler<'_> {
         }
         let Some(index) = input else { return false; };
         let mut captures: Vec<usize> = Vec::new();
+        let bodies = self.definition_bodies(root);
+        for id in &bodies {
+            let body = &self.functions[*id];
+            if self.closures.checked_functions.contains(id)
+                && self.captures_member(body, source, &candidate.instance.substitutions)
+                && self.closures.body(body.locals[0usize].ty) == Some(*id)
+                && !matches!(body.return_source, Some(ir::ReturnSource::Static)) { captures.push(*id); }
+        }
+        if captures.is_empty() { return false; }
         let mut calls: BTreeSet<usize> = BTreeSet::new();
-        for id in self.definition_bodies(root) {
-            let body = &self.functions[id];
-            let capture = self.closures.checked_functions.contains(&id) && body.params > 0usize
-                && matches!(&self.types[body.locals[0usize].ty].kind, ir::TypeKind::Struct { fields, .. }
-                    if fields.iter().any(|field: &ir::Field| field.ty == receiver));
-            if capture { captures.push(id); }
-            for op in &body.body {
-                let ir::Op::Call { function, .. } = &op.op else { continue; };
+        for id in bodies {
+            for instruction in &self.functions[id].body {
+                let ir::Op::Call { function, .. } = &instruction.op else { continue; };
                 let Some(instance) = instances.get(function) else { continue; };
                 if !self.reached_types(&instance.substitutions).contains(&receiver) { continue; }
                 let declared = &self.functions[*function];
-                if !capture || !declared.locals[..declared.params].iter().any(|local: &ir::Local| local.ty == receiver) { return false; }
+                if !captures.contains(&id) || !declared.locals[..declared.params].iter().any(|local: &ir::Local| local.ty == receiver) { return false; }
                 let result = self.source.functions[instance.source].result;
                 let leaves = self.region_leaves(instance.source, result, declared.result);
-                if leaves.len() != 1usize || !matches!(leaves[0usize].label, Label::Associated(..)) { return false; }
+                if leaves.len() != 1usize { return false; }
+                let Label::Associated(name, path) = &leaves[0usize].label else { return false; };
+                let Some((subject, item)) = split_member(name) else { return false; };
+                if !path.is_empty() || item != member.member.as_str()
+                    || self.subject_type(&instance.substitutions, subject) != Some(receiver) { return false; }
+                // Resolve the declaring trait too. Two traits may give their
+                // identically named members the same reference type.
                 let found = self.named_views(instance.source, &instance.substitutions, &candidate.members,
                     &BTreeMap::new(), &leaves[0usize].label, declared.result, &leaves[0usize].path);
                 if !found.is_some_and(|set: BTreeSet<View>| set.len() == 1usize && set.contains(&views[0usize])) { return false; }
@@ -1563,17 +1584,20 @@ impl Compiler<'_> {
         for id in calls {
             let instance = instances.get(&id).unwrap();
             let declaration = self.source.functions[instance.source].clone();
-            self.renew_contract(id, instance, &declaration);
+            if !self.renew_contract(id, instance, &declaration) { ready = false; break; }
         }
         let declaration = self.source.functions[source].clone();
-        for id in captures {
-            let Ok(contract) = self.callable_return_source(&self.functions[id], declaration.span) else { ready = false; break; };
-            self.functions[id].return_source = contract;
+        for id in &captures {
+            let Ok(contract) = self.callable_return_source(&self.functions[*id], declaration.span) else { ready = false; break; };
+            self.functions[*id].return_source = contract;
         }
         self.contracts.as_mut().unwrap().naming = Some(source);
-        self.renew_contract(root, &candidate.instance, &declaration);
+        if !self.renew_contract(root, &candidate.instance, &declaration) { ready = false; }
         self.contracts.as_mut().unwrap().naming = None;
-        if ready && self.verified(&[root]) { return true; }
+        if ready && self.verified(&[root]) {
+            for id in &captures { self.contracts.as_mut().unwrap().pending_origins.remove(id); }
+            return true;
+        }
         self.types[receiver] = original;
         self.contracts.as_mut().unwrap().owned_slots.remove(&root);
         self.restore_slots(before);
@@ -1638,12 +1662,13 @@ impl Compiler<'_> {
         self.contracts.as_mut().unwrap().naming = None;
     }
 
-    fn renew_contract(&mut self, id: usize, instance: &Instance, declaration: &a::Function) {
+    fn renew_contract(&mut self, id: usize, instance: &Instance, declaration: &a::Function) -> bool {
         let locals: Vec<ir::Local> = self.functions[id].locals[..self.functions[id].params].to_vec();
         let result = self.functions[id].result;
-        let Ok((contract, inferred)) = self.return_source(instance.source, declaration, &locals, result, &instance.substitutions) else { return; };
+        let Ok((contract, inferred)) = self.return_source(instance.source, declaration, &locals, result, &instance.substitutions) else { return false; };
         self.functions[id].return_source = contract;
         self.infer_returns(id, inferred);
+        true
     }
 
     /// Whether a definition now has slots, and whether it holds with them. If it

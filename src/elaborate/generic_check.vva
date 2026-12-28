@@ -541,9 +541,7 @@ fn verify_batch(
         bodies.retain(|(_, function): &(usize, usize)| !templates.iter().any(|(kept, _): &(usize, String)| kept == function));
         compiler.slot_definitions(&bodies, slots);
     }
-    for (id, problem) in &compiler.contracts.as_ref().unwrap().pending_origins {
-        if compiler.functions[*id].return_source.is_none() { problems.push(problem.clone()); }
-    }
+    for problem in compiler.contracts.as_ref().unwrap().pending_origins.values() { problems.push(problem.clone()); }
     let mut refinement = compiler.closures.checked_functions.clone();
     for function in &compiler.return_inference {
         refinement.insert(*function);
