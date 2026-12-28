@@ -1,0 +1,24 @@
+// expect: value true
+// Only the first iterator is required to provide a view for the trait lifetime.
+trait Pull<'q> {
+    fn pull(self) -> &'q i64;
+}
+struct Pair<X, Y> {
+    first: X,
+    second: Y,
+}
+impl<'q, 'r, X: Iterator<Item = &'q i64>, Y: Iterator<Item = &'r i64>> Pull<'q> for Pair<X, Y> {
+    fn pull(mut self) -> &'q i64 {
+        self.first.next().unwrap()
+    }
+}
+fn read<'a, I: Iterator<Item = &'a i64>, M: Pull<'a>>(i: I, source: M) -> &'a i64 {
+    let v: Vec<&'a i64> = i.collect();
+    let _ = v;
+    source.pull()
+}
+pub fn main() -> bool {
+    let a = [1i64, 3];
+    let b = [2i64, 4];
+    *read(a.iter(), Pair { first: b.iter(), second: a.iter() }) == 2
+}

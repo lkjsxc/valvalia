@@ -237,7 +237,10 @@ impl Compiler<'_> {
             let views = self.member_views(instance.source, &parameter.name);
             if !views.is_empty() { bindings.insert(parameter.name, views); }
         }
-        let members: Option<super::implementation_regions::MemberRegions> = if bindings.is_empty() { None } else {
+        let applications = crate::generics::trait_lifetimes::applications(self.source, instance.source);
+        let members: Option<super::implementation_regions::MemberRegions> = if bindings.is_empty() && applications.is_empty() {
+            None
+        } else {
             let outputs: Vec<Label> = Vec::new();
             self.member_regions(instance.source, source, &outputs, &instance.substitutions)
         };
@@ -292,6 +295,17 @@ impl Compiler<'_> {
                             if supplied {
                                 insert_outlives(&mut scope.outlives, region.clone(),
                                     super::type_outlives::region(instance.source, lifetime));
+                            }
+                        }
+                    }
+                    // A trait argument by itself says nothing about an input
+                    // field. Follow only the paths that the selected implementation
+                    // proves live for that lifetime.
+                    if let Some(proof) = &members {
+                        for lifetime in crate::generics::trait_lifetimes::regions(&applications, name.as_str()) {
+                            if proof.outlives_named(name, path, &lifetime) {
+                                insert_outlives(&mut scope.outlives, region.clone(),
+                                    super::type_outlives::region(instance.source, &lifetime));
                             }
                         }
                     }
