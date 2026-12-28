@@ -1,0 +1,15 @@
+mod wire;
+mod samples;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let script = std::str::from_utf8(&bytes).unwrap();
+    let mut log = String::new();
+    for line in script.lines() {
+        match line {
+            "header" => samples::header(&mut log),
+            _ => log.push_str("error\n"),
+        }
+    }
+    out.write(log.as_bytes());
+}

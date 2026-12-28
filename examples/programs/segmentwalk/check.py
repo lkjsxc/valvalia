@@ -1,0 +1,57 @@
+"""Compare one cumulative replay with checked-in traces and an independent model."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+FIX = HERE / "fixtures"
+
+
+def compare(name, expected, actual):
+    if expected != actual:
+        diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
+                                    fromfile="expected", tofile=name)
+        raise SystemExit("".join(diff)[:2000])
+
+
+def inspect(output):
+    prefix = struct.pack("<BBIIHH", 1, 1, 2**32 - 2, 42, 256, 3)
+    check = struct.pack("<H", sum(prefix + b"abc") % 65536)
+    lines = output.splitlines()
+    packet = bytes(map(int, lines[0].split("|")[0].split()))
+    if packet != prefix + check + b"abc" or lines[1] != "x" * (8 * len(packet)):
+        raise SystemExit("bad header or missed corruption")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    compiler = os.environ["VALVALIA_COMPILER"]
+    inputs = sorted(FIX.glob("*.sw"))
+    selected = [p for p in inputs if int(p.name[:2]) <= args.through]
+    script = "".join(p.read_text() for p in selected)
+    expected = "".join(p.with_suffix(".txt").read_text() for p in selected)
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target) as work:
+        model = Path(work) / "model"
+        subprocess.run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model],
+                       check=True, timeout=30)
+        for name, cmd in [("Rust", [model]), (args.engine, [
+                compiler, "run", HERE / "main.vva", "--engine", args.engine,
+                "--grant", "input", "--grant", "out"])]:
+            actual = subprocess.check_output(cmd, text=True, input=script, timeout=45)
+            inspect(actual)
+            compare(name, expected, actual)
+            print(f"{name} through {args.through} PASS {len(actual.splitlines())} lines")
+
+
+if __name__ == "__main__":
+    main()

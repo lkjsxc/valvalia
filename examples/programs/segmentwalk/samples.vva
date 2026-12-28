@@ -1,0 +1,24 @@
+use crate::wire;
+
+pub fn header(log: &mut String) {
+    let fields = wire::Fields { kind: wire::DATA, seq: 4294967294, ack: 42, window: 256 };
+    let mut packet = wire::encode(fields, b"ab", b"c").ok().unwrap();
+    for byte in &packet {
+        log.push_str(&format!("{} ", byte));
+    }
+    let data = wire::decode(&packet).ok().unwrap();
+    let h = data.header.fields();
+    log.push_str(&format!("| {} {} {} {} {}\n", h.kind, h.seq, h.ack, h.window, data.payload.len()));
+    for i in 0..packet.len() {
+        for bit in 0..8 {
+            packet[i] ^= 1u8 << bit;
+            if wire::decode(&packet).is_err() {
+                log.push('x');
+            } else {
+                log.push('!');
+            }
+            packet[i] ^= 1u8 << bit;
+        }
+    }
+    log.push('\n');
+}
