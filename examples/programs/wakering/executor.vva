@@ -1,4 +1,5 @@
-//! One slot per task. Only the executor may invoke a slot's poll method.
+use crate::cleanup::Tree;
+// One slot per task. Only the executor may invoke a slot's poll method.
 use crate::join::{Mailbox, Reply};
 use crate::wake::Waker;
 use crate::timer::Clock;
@@ -31,6 +32,7 @@ pub struct Context {
     pub clock: Clock,
     pub ports: Vec<Channel>,
     pub log: String,
+    pub tree: Tree,
     pub mail: Vec<Mailbox<Reply>>,
     incoming: VecDeque<Box<dyn Runnable>>,
     ready: VecDeque<usize>,
@@ -40,7 +42,14 @@ pub struct Context {
 
 impl Context {
     pub fn launch(&mut self, job: Box<dyn Runnable>) -> usize {
+        let id = self.submit(job);
+        self.tree.link(self.current, id);
+        id
+    }
+
+    fn submit(&mut self, job: Box<dyn Runnable>) -> usize {
         let id = self.handles.len();
+        self.tree.register();
         self.handles.push(Waker::new(id));
         self.queued.push(false);
         self.incoming.push_back(job);
@@ -86,6 +95,7 @@ impl Pool {
                 clock: Clock::new(),
                 ports: Vec::new(),
                 log: String::new(),
+                tree: Tree::new(),
                 mail: Vec::new(),
                 incoming: VecDeque::new(),
                 ready: VecDeque::new(),
@@ -98,7 +108,7 @@ impl Pool {
     }
 
     pub fn spawn(&mut self, job: Box<dyn Runnable>) -> usize {
-        self.cx.launch(job)
+        self.cx.submit(job)
     }
 
     pub fn run(&mut self) {
@@ -106,6 +116,17 @@ impl Pool {
             while let Some(job) = self.cx.incoming.pop_front() {
                 self.slots.push(job);
                 self.results.push(None);
+            }
+            for gone in self.cx.tree.drain(&mut self.cx.log) {
+                if self.results[gone].is_none() {
+                    self.cx.clock.forget(gone);
+                    for port in 0..self.cx.ports.len() {
+                        self.cx.withdraw(port, gone);
+                    }
+                    self.results[gone] = Some(0);
+                    self.cx.current = gone;
+                    self.cx.event("cancelled", gone);
+                }
             }
             if self.cx.ready.is_empty() {
                 if !self.cx.clock.advance() { break; }
@@ -116,6 +137,7 @@ impl Pool {
             let id = self.cx.ready.pop_front().unwrap();
             self.cx.current = id;
             self.cx.queued[id] = false;
+            if self.cx.tree.cancelling(id) { continue; }
             if self.results[id].is_some() {
                 self.cx.event("poll-completed", id);
                 for port in 0..self.cx.ports.len() { self.cx.withdraw(port, id); }
@@ -123,6 +145,9 @@ impl Pool {
             }
             self.cx.event("poll", id);
             self.results[id] = self.slots[id].step(&mut self.cx);
+            if self.results[id].is_some() {
+                self.cx.tree.finish(id, &mut self.cx.log);
+            }
         }
         for id in 0..self.results.len() {
             self.cx.current = id;

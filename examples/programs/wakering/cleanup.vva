@@ -1,0 +1,181 @@
+//! A resource is represented by the right to run its release exactly once.
+//! Pop that right before invoking user code. A callback can expand the set
+//! of owners being unwound without revisiting its own resource.
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::select::Sleep;
+
+pub struct Action {
+    pub name: String,
+    pub cancel: Option<usize>,
+}
+
+struct Release {
+    stamp: usize,
+    run: Box<dyn FnOnce() -> Action>,
+}
+
+struct Owner {
+    children: Vec<usize>,
+    held: Vec<Release>,
+    tearing_down: bool,
+}
+
+pub struct Tree {
+    nodes: Vec<Owner>,
+    next: usize,
+    pending: Vec<usize>,
+}
+
+impl Tree {
+    pub fn new() -> Tree {
+        Tree { nodes: Vec::new(), next: 0, pending: Vec::new() }
+    }
+
+    pub fn register(&mut self) {
+        self.nodes.push(Owner {
+            children: Vec::new(),
+            held: Vec::new(),
+            tearing_down: false,
+        });
+    }
+
+    pub fn link(&mut self, parent: usize, child: usize) {
+        assert!(parent < child);
+        self.nodes[parent].children.push(child);
+    }
+
+    pub fn hold(&mut self, id: usize, run: Box<dyn FnOnce() -> Action>) {
+        let stamp = self.next;
+        self.next += 1;
+        self.nodes[id].held.push(Release { stamp, run });
+    }
+
+    pub fn cancel(&mut self, root: usize) {
+        let mut visit = vec![root];
+        while let Some(id) = visit.pop() {
+            if !self.nodes[id].tearing_down {
+                self.nodes[id].tearing_down = true;
+                self.pending.push(id);
+                for child in &self.nodes[id].children {
+                    visit.push(*child);
+                }
+            }
+        }
+    }
+
+    pub fn cancelling(&self, id: usize) -> bool {
+        self.nodes[id].tearing_down
+    }
+
+    // Merge the owners' release stacks in decreasing acquisition order.
+    fn newest(&self) -> Option<usize> {
+        let mut stamp = 0;
+        let mut who = None;
+        for id in &self.pending {
+            if let Some(top) = self.nodes[*id].held.last() {
+                if who.is_none() || top.stamp > stamp {
+                    stamp = top.stamp;
+                    who = Some(*id);
+                }
+            }
+        }
+        who
+    }
+
+    fn release(&mut self, id: usize, log: &mut String) {
+        let resource = self.nodes[id].held.pop().unwrap();
+        let action = (resource.run)();
+        log.push_str(&format!("{} release {}\n", id, action.name));
+        if let Some(root) = action.cancel {
+            log.push_str(&format!("{} cancel {}\n", id, root));
+            self.cancel(root);
+        }
+    }
+
+    pub fn finish(&mut self, id: usize, log: &mut String) {
+        while !self.nodes[id].held.is_empty() && !self.cancelling(id) {
+            self.release(id, log);
+        }
+    }
+
+    pub fn drain(&mut self, log: &mut String) -> Vec<usize> {
+        while let Some(id) = self.newest() {
+            self.release(id, log);
+        }
+        std::mem::take(&mut self.pending)
+    }
+}
+
+fn acquire(cx: &mut Context, label: usize, cancel: Option<usize>) {
+    let name = format!("lease-{}", label);
+    cx.event("acquire", label);
+    cx.tree.hold(cx.current, Box::new(move || Action { name, cancel }));
+}
+
+struct Branch {
+    depth: usize,
+    alarm: Sleep,
+    entered: bool,
+}
+
+impl Task<Context> for Branch {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if !self.entered {
+            self.entered = true;
+            acquire(cx, 10 * cx.current, None);
+            acquire(cx, 10 * cx.current + 1, None);
+            if self.depth > 0 {
+                let branch = Branch {
+                    depth: self.depth - 1,
+                    alarm: Sleep::until(100),
+                    entered: false,
+                };
+                let child = cx.launch(Box::new(Erase { inner: branch }));
+                cx.event("link", child);
+            }
+        }
+        self.alarm.poll(cx)?;
+        Some(100)
+    }
+}
+
+struct Breaker {
+    start: Sleep,
+    target: usize,
+    reentrant: bool,
+}
+
+impl Task<Context> for Breaker {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        self.start.poll(cx)?;
+        if self.reentrant {
+            acquire(cx, 90, None);
+            acquire(cx, 91, Some(self.target));
+            cx.event("failure", 1);
+        } else {
+            cx.event("cancel", self.target);
+            cx.tree.cancel(self.target);
+            cx.tree.cancel(self.target);
+        }
+        Some(1)
+    }
+}
+
+pub fn demo() -> String {
+    let mut trace = String::new();
+    for mode in 0..2usize {
+        let mut pool = Pool::new();
+        let root = Branch { depth: 2, alarm: Sleep::until(100), entered: false };
+        let target = pool.spawn(Box::new(Erase { inner: root }));
+        let breaker = Breaker { start: Sleep::until(3), target, reentrant: mode == 1 };
+        pool.spawn(Box::new(Erase { inner: breaker }));
+        pool.run();
+        assert_eq!(pool.cx.clock.now, 3);
+        trace.push_str(&pool.cx.log);
+    }
+    trace
+}

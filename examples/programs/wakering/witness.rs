@@ -1,3 +1,4 @@
+mod cleanup;
 mod retry;
 mod race;
 mod select;
@@ -19,4 +20,5 @@ fn main() {
     if stage >= 5 { print!("{}", join::demo()); }
     if stage >= 6 { print!("{}", race::demo()); }
     if stage >= 7 { print!("{}", retry::demo()); }
+    if stage >= 8 { print!("{}", cleanup::demo()); }
 }

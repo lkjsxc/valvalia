@@ -92,6 +92,18 @@ impl Clock {
         }
     }
 
+    pub fn forget(&mut self, id: usize) {
+        let mut tickets = Vec::new();
+        for entry in &self.heap {
+            if entry.target.id == id {
+                tickets.push(entry.ticket);
+            }
+        }
+        for ticket in tickets {
+            self.cancel(ticket);
+        }
+    }
+
     pub fn advance(&mut self) -> bool {
         if self.heap.is_empty() {
             return false;
