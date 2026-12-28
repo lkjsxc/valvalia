@@ -127,6 +127,11 @@ fn replay(log:&[Vec<usize>]){
         match a[0] {
             10=>{panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);old=vec![0;w*h];}
             18=>clip=(a[1],a[2],a[3],a[4]),
+            23=>{
+                let grid=compose(&panes,w,h,clip);
+                let msg=runs(&grid,&old,w,false);
+                packet(&msg,a[1],a[2]);
+            }
             22=>{
                 let grid=compose(&panes,w,h,clip);
                 print!("F\n{}.\n",runs(&grid,&old,w,a[1]!=0));
@@ -199,4 +204,13 @@ fn runs(grid:&[u64],old:&[u64],w:usize,reverse:bool)->String{
     }
     if reverse{records.reverse();}
     records.concat()
+}
+fn packet(msg:&str,limit:usize,stop:usize){
+    let n=stop.min(msg.len());
+    let accepted=&msg[..n];
+    let failed=n<msg.len();
+    let calls:usize=accepted.split_inclusive('\n').map(|r|r.len().div_ceil(limit)).sum();
+    print!("W {} {}",calls+usize::from(failed),if failed{format!("!{n}")}else{"ok".into()});
+    for byte in accepted.bytes(){print!(" {byte}");}
+    println!();
 }
