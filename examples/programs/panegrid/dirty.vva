@@ -1,0 +1,97 @@
+use crate::frame::{self, Frame};
+use crate::geometry::{self, Rect};
+use crate::pane::Pane;
+
+#[derive(Clone, Copy)]
+pub struct Band {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub struct Damage {
+    pub rows: Vec<Band>,
+    pub width: usize,
+}
+
+fn clean(width: usize) -> Band {
+    Band { start: width, end: 0 }
+}
+
+pub fn empty(width: usize, height: usize) -> Damage {
+    let mut rows = Vec::new();
+    for _ in 0..height {
+        rows.push(clean(width));
+    }
+    Damage { rows, width }
+}
+
+pub fn clear(d: &mut Damage) {
+    for y in 0..d.rows.len() {
+        d.rows[y] = clean(d.width);
+    }
+}
+
+pub fn mark(d: &mut Damage, area: Rect) {
+    let viewport = geometry::viewport(d.width, d.rows.len());
+    let hit = geometry::intersect(viewport, area);
+    if hit.x >= hit.end_x {
+        return;
+    }
+    for y in hit.y..hit.end_y {
+        let row = &mut d.rows[y - 24];
+        row.start = row.start.min(hit.x - 80);
+        row.end = row.end.max(hit.end_x - 80);
+    }
+}
+
+// Mark the old bounds before geometry changes and the new bounds after.
+// A single ASCII glyph can clear the other half of an existing pair.
+pub fn before(d: &mut Damage, p: &Pane, a: &[usize]) {
+    if !p.visible {
+        return;
+    }
+    let s = &p.screen;
+    match a[0] {
+        13 => {
+            if a.len() == 4 && a[3] >= 32 && a[3] < 127 {
+                let x = p.left + s.x;
+                mark(d, geometry::rect(x.saturating_sub(1), p.top + s.y, 3, 1));
+            } else {
+                mark(d, frame::bounds(p));
+            }
+        }
+        14 => mark(d, geometry::rect(p.left, p.top + a[2], s.width, a[3] - a[2])),
+        16 | 17 | 20 => mark(d, frame::bounds(p)),
+        25 => {
+            let x = (p.left + s.x).saturating_sub(1);
+            mark(d, geometry::rect(x, p.top + s.y, a[2] + 2, 1));
+        }
+        _ => {}
+    }
+}
+
+pub fn after(d: &mut Damage, p: &Pane, op: usize) {
+    if p.visible && (op == 16 || op == 17 || op == 20) {
+        mark(d, frame::bounds(p));
+    }
+}
+
+pub fn changed(now: u64, old: u64) -> bool {
+    now != old
+}
+
+pub fn trace(d: &Damage, now: &Frame, old: &mut Frame, out: &mut String) {
+    out.push_str("M");
+    for y in 0..d.rows.len() {
+        let row = d.rows[y];
+        let base = y * now.width;
+        for x in row.start..row.end {
+            let i = base + x;
+            if changed(now.cells[i], old.cells[i]) {
+                out.push_str(&format!(" {} {}", i, now.cells[i]));
+                old.cells[i] = now.cells[i];
+            }
+        }
+    }
+    out.push('\n');
+}

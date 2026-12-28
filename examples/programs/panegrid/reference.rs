@@ -121,11 +121,19 @@ impl Pane {
 fn replay(log:&[Vec<usize>]){
     let (mut w,mut h)=(1,1);
     let mut clip=(80,24,1,1);
+    let mut old=vec![0];
     let mut panes:Vec<Pane>=vec![];
     for a in log {
         match a[0] {
-            10=>{panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);}
+            10=>{panes.clear();w=a[1];h=a[2];clip=(80,24,w,h);old=vec![0;w*h];}
             18=>clip=(a[1],a[2],a[3],a[4]),
+            21=>{
+                let grid=compose(&panes,w,h,clip);
+                print!("M");
+                for (i,&c) in grid.iter().enumerate(){if c!=old[i]{print!(" {i} {c}");}}
+                println!();
+                old=grid;
+            }
             19=>{
                 let grid=compose(&panes,w,h,clip);
                 print!("G");
@@ -133,12 +141,13 @@ fn replay(log:&[Vec<usize>]){
                 println!();
             }
             11=>panes.push(Pane{id:a[1],left:a[2],top:a[3],visible:true,width:a[4],rows:vec![vec![0;a[4]];a[5]],limit:a[6],..Default::default()}),
-            12..=17|20=>{
+            12..=17|20|25=>{
                 let p=panes.iter_mut().find(|p|p.id==a[1]).unwrap();
                 match a[0] {
                     12=>p.position(a[2],a[3]),
                     13=>p.write(a),
                     14=>p.scroll(a[2],a[3],a[4]),
+                    25=>for x in p.x..p.width.min(p.x+a[2]) {remove(&mut p.rows[p.y],x);},
                     20=>p.resize(a[2],a[3]),
                     16=>p.visible=a[2]!=0,
                     17=>{p.left=a[2];p.top=a[3];}

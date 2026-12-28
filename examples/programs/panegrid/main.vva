@@ -1,3 +1,4 @@
+mod dirty;
 mod resize;
 mod geometry;
 mod frame;
