@@ -74,3 +74,16 @@ objects=$(mktemp -d target/commitweave.XXXXXXXX)
 The fixture driver needs Python 3, Rust 2021 (`RUSTC` defaults to
 `$HOME/.cargo/bin/rustc`) and system libcrypto for the independent Rust
 SHA-1 witness. Python uses hashlib and constructs its own record bytes.
+
+## History
+
+`log` starts at the current branch. A max-heap orders reachable commits by
+descending timestamp, breaking ties by descending name. The strict parent
+time check ensures no later commit is hidden behind an earlier child.
+The walk marks each arena slot on enqueue, so shared ancestors appear once.
+
+`log PATH` selects commits that changed the file or subtree under PATH
+relative to their first parent. A root compares with the empty tree.
+The stored closure matches complete path components. It compares the
+selected leaves, including explicit empty directories, on both sides
+so deletions count. An `end` line reports how many commits matched.

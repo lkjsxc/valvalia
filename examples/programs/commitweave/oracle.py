@@ -48,6 +48,29 @@ class Model:
         self.last = self.subtree(root)
         return self.last
 
+    def history(self, path):
+        pending = {self.refs[self.head]}
+        visited = set()
+        lines = []
+
+        def selected(key):
+            if key is None:
+                return {}
+            return {p: v for p, v in self.commits[key]["paths"].items()
+                    if p == path or p.startswith(path + "/")}
+
+        while pending:
+            key = pending.pop()
+            record = self.commits[key]
+            parents = record["parents"]
+            visited.add(key)
+            pending.update(set(parents) - visited)
+            if path and selected(key) == selected(parents[0] if parents else None):
+                continue
+            lines.append((record["time"], key, record["message"]))
+        lines.sort(reverse=True)
+        return "".join(f"log {t} {k} {m}\n" for t, k, m in lines) + f"end {len(lines)}\n"
+
     def command(self, line):
         cmd, _, args = line.partition(" ")
         if cmd == "add":
@@ -93,6 +116,8 @@ class Model:
         if cmd == "refs":
             return f"head {self.head}\n" + "".join(
                 f"ref {k} {v}\n" for k, v in sorted(self.refs.items()))
+        if cmd == "log":
+            return self.history(args)
         raise ValueError(line)
 
     def fixture(self, path):

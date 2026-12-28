@@ -149,6 +149,50 @@ fn expand(store: &Store, key: &str, prefix: &str, out: &mut Paths) {
     }
 }
 
+fn fields(raw: &[u8]) -> (u64, Vec<&str>, &str) {
+    assert_eq!(raw[0], b'C');
+    let stamp = u64::from_be_bytes(raw[45..53].try_into().unwrap());
+    let end = 54 + raw[53] as usize * 40;
+    let parents = raw[54..end]
+        .chunks_exact(40)
+        .map(|s| std::str::from_utf8(s).unwrap())
+        .collect();
+    (stamp, parents, std::str::from_utf8(&raw[end..]).unwrap())
+}
+fn selected(store: &Store, id: &str, path: &str) -> Paths {
+    let root = std::str::from_utf8(&store[id][5..45]).unwrap();
+    let mut leaves = Paths::new();
+    expand(store, root, "", &mut leaves);
+    leaves.retain(|p, _| p == path || p.starts_with(&format!("{path}/")));
+    leaves
+}
+fn history(store: &Store, start: &str, path: &str) {
+    let mut pending = vec![start];
+    let mut reachable = std::collections::BTreeSet::new();
+    let mut matches = vec![];
+    while let Some(id) = pending.pop() {
+        if !reachable.insert(id) {
+            continue;
+        }
+        let (ts, parents, message) = fields(&store[id]);
+        if path.is_empty()
+            || selected(store, id, path)
+                != parents
+                    .first()
+                    .map(|p| selected(store, p, path))
+                    .unwrap_or_default()
+        {
+            matches.push((ts, id, message));
+        }
+        pending.extend(parents);
+    }
+    matches.sort_unstable();
+    for (ts, name, message) in matches.iter().rev() {
+        println!("log {ts} {name} {message}");
+    }
+    println!("end {}", matches.len());
+}
+
 fn main() {
     let mut paths = Paths::new();
     let mut head = String::from("main");
@@ -232,6 +276,12 @@ fn main() {
             let key = save(&mut store, b'C', &body);
             println!("commit {head} {key} {root}");
             refs.insert(head.clone(), key);
+        } else if line == "log" || line.starts_with("log ") {
+            history(
+                &store,
+                &refs[&head],
+                line.strip_prefix("log ").unwrap_or(""),
+            );
         } else {
             panic!("unexpected command {line}");
         }

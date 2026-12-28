@@ -1,3 +1,4 @@
+mod history;
 mod refs;
 mod tree;
 mod source;
@@ -104,6 +105,12 @@ fn replay(line: &str, store: &mut loose::Loose, cache: &mut arena::Arena, work: 
         return refs.checkout(name, work, store, cache);
     }
     if line == "refs" { return Ok(refs.listing()); }
+    if line == "log" || line.starts_with("log ") {
+        let path = line.strip_prefix("log ").unwrap_or("");
+        if !path.is_empty() { tree::check_path(path)?; }
+        let start = refs.resolve(&refs.head)?;
+        return history::log(cache, &start, path);
+    }
     Err(error::bad("command", 0))
 }
 

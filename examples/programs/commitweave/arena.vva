@@ -19,6 +19,13 @@ pub fn new() -> Arena {
 }
 
 impl Arena {
+    pub fn find(&self, id: &str) -> Result<usize, Fault> {
+        match self.slots.get(id) {
+            Some(slot) => Ok(*slot),
+            None => Err(bad("missing", 0)),
+        }
+    }
+
     fn admit(&mut self, id: String, raw: Vec<u8>) -> Result<usize, Fault> {
         if let Some(slot) = self.slots.get(&id) {
             if self.items[*slot].raw != raw { return Err(bad("collision", *slot)); }
