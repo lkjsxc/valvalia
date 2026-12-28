@@ -1,0 +1,88 @@
+use std::rc::Rc;
+
+use crate::snapshot::State;
+use crate::clock::{Vector, WIDTH};
+use crate::edit::Replica;
+use crate::identity::Dot;
+use crate::paired::Pair;
+
+// A replica acknowledges an event by actually integrating it. A message
+// waiting in a causal queue or in the transport is not an acknowledgement.
+pub fn stable(states: &[Rc<State>]) -> Vector {
+    let mut floor = states[0].doc.clock();
+    for i in 1..states.len() {
+        let clock = states[i].doc.clock();
+        for k in 0..WIDTH {
+            if clock.seen[k] < floor.seen[k] {
+                floor.seen[k] = clock.seen[k];
+            }
+        }
+    }
+    floor
+}
+
+pub fn known(floor: &Vector, deletion: Dot) -> bool {
+    floor.seen[deletion.site] >= deletion.tick
+}
+
+pub struct Counts {
+    pub slots: usize,
+    pub dead: usize,
+    pub blocked: usize,
+    pub components: usize,
+}
+
+pub fn counts() -> Counts {
+    Counts { slots: 0, dead: 0, blocked: 0, components: 0 }
+}
+
+impl Counts {
+    pub fn visit(&mut self, floor: &Vector, entry: &crate::edit::Entry) {
+        self.slots += 1;
+        self.components += entry.key.path.len();
+        if let Some(dot) = entry.erased {
+            self.dead += 1;
+            if !known(floor, dot) {
+                self.blocked += 1;
+            }
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        format!("slots {} dead {} blocked {} digits {}\n",
+                self.slots, self.dead, self.blocked, self.components)
+    }
+
+    pub fn same(&self, other: &Counts) -> bool {
+        self.slots == other.slots && self.dead == other.dead &&
+            self.blocked == other.blocked && self.components == other.components
+    }
+}
+
+pub fn inspect(pair: &Pair, floor: &Vector) -> Counts {
+    let a = pair.linked.counts(floor);
+    let b = pair.sorted.counts(floor);
+    assert!(a.same(&b));
+    a
+}
+
+pub fn run(states: &mut [Rc<State>], site: usize, strict: bool) -> String {
+    let floor = stable(states);
+    let before = inspect(&states[site].doc, &floor);
+    if strict && before.blocked > 0 {
+        return format!("error unstable {}\n", before.blocked);
+    }
+    let removed = before.dead - before.blocked;
+    if removed > 0 {
+        let state = Rc::make_mut(&mut states[site]);
+        let clock = state.doc.clock();
+        state.doc.linked.compact(&floor);
+        state.doc.sorted.compact(&floor);
+        let after = inspect(&state.doc, &floor);
+        assert!(after.slots + removed == before.slots);
+        assert!(after.dead == before.blocked);
+        assert!(state.doc.agrees());
+        assert!(clock.relation(&state.doc.clock()) == "equal");
+    }
+    format!("removed {} retained {}\n", removed, before.blocked)
+}

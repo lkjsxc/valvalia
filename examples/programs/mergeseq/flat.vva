@@ -15,6 +15,23 @@ pub fn empty() -> Flat {
 }
 
 impl Flat {
+    pub fn counts(&self, floor: &Vector) -> crate::compact::Counts {
+        let mut report = crate::compact::counts();
+        for entry in &self.entries {
+            report.visit(floor, entry);
+        }
+        report
+    }
+
+    pub fn compact(&mut self, floor: &Vector) {
+        self.entries.retain(|entry| {
+            match entry.erased {
+                Some(dot) => !crate::compact::known(floor, dot),
+                None => true,
+            }
+        });
+    }
+
     fn lower_bound(&self, key: &Id) -> usize {
         let mut start = 0;
         let mut end = self.entries.len();
@@ -52,7 +69,7 @@ impl Replica<Entry> for Flat {
             }
             None => {
                 if at < self.entries.len() && self.entries[at].key == op.key {
-                    self.entries[at].erased = Some(op.stamp);
+                    self.entries[at].erase(op.stamp);
                 }
             }
         }

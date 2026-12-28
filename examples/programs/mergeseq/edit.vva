@@ -27,6 +27,17 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn erase(&mut self, dot: Dot) {
+        // Concurrent deletes have the same effect. Select a deterministic
+        // witness for the stability calculation regardless of arrival order.
+        if let Some(old) = self.erased {
+            if old <= dot {
+                return;
+            }
+        }
+        self.erased = Some(dot);
+    }
+
     pub fn live(&self) -> bool {
         self.erased.is_none()
     }

@@ -48,6 +48,37 @@ impl Arena {
         Cursor { doc: self, next: self.head }
     }
 
+    pub fn counts(&self, floor: &Vector) -> crate::compact::Counts {
+        let mut report = crate::compact::counts();
+        for node in &self.nodes {
+            report.visit(floor, &node.entry);
+        }
+        report
+    }
+
+    pub fn compact(&mut self, floor: &Vector) {
+        // Traverse the old links in order. Links in the packed arena point
+        // forward by one, independently of the original insertion order.
+        let mut packed: Vec<Node> = Vec::new();
+        let mut next = self.head;
+        while let Some(i) = next {
+            let entry = &self.nodes[i].entry;
+            next = self.nodes[i].next;
+            if let Some(dot) = entry.erased {
+                if crate::compact::known(floor, dot) {
+                    continue;
+                }
+            }
+            let at = packed.len();
+            if at > 0 {
+                packed[at - 1].next = Some(at);
+            }
+            packed.push(Node { entry: entry.clone(), next: None });
+        }
+        self.head = if packed.is_empty() { None } else { Some(0) };
+        self.nodes = packed;
+    }
+
     fn insert(&mut self, key: Id, value: char) {
         let mut next = self.head;
         let mut prev: Option<usize> = None;
@@ -87,7 +118,7 @@ impl Replica<Entry> for Arena {
             None => {
                 for i in 0..self.nodes.len() {
                     if self.nodes[i].entry.key == op.key {
-                        self.nodes[i].entry.erased = Some(op.stamp);
+                        self.nodes[i].entry.erase(op.stamp);
                         break;
                     }
                 }

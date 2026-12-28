@@ -1,0 +1,56 @@
+reset
+ins 0 0 P
+ins 0 1 Q
+ins 0 2 R
+del 0 1
+size 0
+compact 0
+size 0
+save 0
+sync 1
+sync 2
+sync 3
+sync 4
+sync 5
+sync 6
+compact 0
+sync 7
+del 0 0
+compact 0
+sweep 0
+size 0
+show 0
+inspect 0
+sync 1
+sync 2
+sync 3
+sync 4
+sync 5
+sync 6
+sync 7
+compact 0
+size 0
+send 0 0
+both 0
+size 7
+compact 7
+both 7
+reset
+ins 0 0 S
+send 1 0
+del 1 0
+del 0 0
+sync 0
+sync 1
+sync 2
+sync 3
+sync 4
+sync 5
+sync 6
+sync 7
+compact 0
+compact 1
+size 1
+ins 0 0 T
+sync 1
+both 1

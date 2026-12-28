@@ -47,7 +47,7 @@ class Doc:
         else:
             for item in self.rows:
                 if item[0] == key:
-                    item[2] = site, tick
+                    item[2] = min(item[2] or (site, tick), (site, tick))
 
     def edit(self, site, at, char):
         view = self.visible()
@@ -104,6 +104,27 @@ def predict(log):
             else:
                 docs[i] = deepcopy(image)
                 yield f'loaded {i} {slot}'
+        elif cmd in ('compact', 'size', 'sweep'):
+            d = docs[int(args[0])]
+            dead = [row for row in d.rows if row[2]]
+            remove = [r for r in dead if all(x.clock[r[2][0]] >= r[2][1] for x in docs)]
+            blocked = len(dead) - len(remove)
+            if cmd == 'size':
+                digits = sum(len(r[0]) for r in d.rows)
+                yield f'slots {len(d.rows)} dead {len(dead)} blocked {blocked} digits {digits}'
+            elif cmd == 'compact' and blocked:
+                yield f'error unstable {blocked}'
+            else:
+                for row in remove:
+                    d.rows.remove(row)
+                yield f'removed {len(remove)} retained {blocked}'
+        elif cmd == 'sync':
+            site = int(args[0])
+            for n, op in enumerate(ops):
+                if (site == cut) != (op[0] == cut):
+                    delayed.append((site, n))
+                else:
+                    docs[site].send(n, op)
         elif cmd == 'send':
             site, n = map(int, args)
             if (site == cut) != (ops[n][0] == cut):

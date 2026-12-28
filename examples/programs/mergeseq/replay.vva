@@ -53,6 +53,14 @@ impl Replay {
         Rc::make_mut(&mut self.docs[site]).receive(n, op);
     }
 
+    fn send(&mut self, site: usize, n: usize) {
+        if self.link.allows(self.log[n].stamp.site, site) {
+            self.deliver(site, n);
+        } else {
+            self.delayed.push((site, n));
+        }
+    }
+
     pub fn step(&mut self, w: &[&str]) -> Result<String, Error> {
         if w.len() == 1 && w[0] == "reset" {
             *self = start();
@@ -87,6 +95,19 @@ impl Replay {
         if site >= WIDTH {
             return Err(Error::Syntax);
         }
+        if w[0] == "sync" && w.len() == 2 {
+            for n in 0..self.log.len() {
+                self.send(site, n);
+            }
+            return Ok(String::new());
+        }
+        if w[0] == "size" && w.len() == 2 {
+            let floor = crate::compact::stable(&self.docs);
+            return Ok(crate::compact::inspect(&self.docs[site].doc, &floor).describe());
+        }
+        if (w[0] == "compact" || w[0] == "sweep") && w.len() == 2 {
+            return Ok(crate::compact::run(&mut self.docs, site, w[0] == "compact"));
+        }
         if w[0] == "save" && w.len() == 2 {
             return Ok(self.saved.save(site, &self.docs[site], self.log.len()));
         }
@@ -106,11 +127,7 @@ impl Replay {
             if n >= self.log.len() {
                 return Err(Error::Syntax);
             }
-            if self.link.allows(self.log[n].stamp.site, site) {
-                self.deliver(site, n);
-            } else {
-                self.delayed.push((site, n));
-            }
+            self.send(site, n);
             return Ok(String::new());
         }
         if w[0] == "ignored" && w.len() == 2 {

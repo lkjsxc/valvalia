@@ -72,7 +72,10 @@ impl Doc {
         self.clock[op.site] = op.tick;
         match op.value {
             Some(c) => { self.rows.insert(op.key.clone(),(c,None)); }
-            None => self.rows.get_mut(&op.key).unwrap().1 = Some((op.site,op.tick)),
+            None => if let Some(row) = self.rows.get_mut(&op.key) {
+                let dot=(op.site,op.tick);
+                row.1=Some(row.1.unwrap_or(dot).min(dot));
+            },
         }
     }
     fn journal_text(&self) -> String {
@@ -143,6 +146,30 @@ fn main() {
                 if w[0]=="join" && (docs[i].clock!=[0;8] || !docs[i].pending.is_empty()) {println!("error occupied")}
                 else if docs[i].clock[i]!=d.clock[i] {println!("error reuse")}
                 else {docs[i]=d.clone();println!("loaded {i} {k}")}
+            }
+            "sync" => {
+                let s:usize=w[1].parse().unwrap();
+                for (n,op) in ops.iter().enumerate() {
+                    if (Some(s)==cut)!=(Some(op.site)==cut) {delayed.push((s,n))}
+                    else {docs[s].send(n,&ops)}
+                }
+            }
+            "compact" | "sweep" | "size" => {
+                let s:usize=w[1].parse().unwrap();
+                let mut min=[usize::MAX;8];
+                for d in &docs {for (m,t) in min.iter_mut().zip(d.clock) {*m=(*m).min(t);}}
+                let rows=&mut docs[s].rows;
+                let dead=rows.values().filter(|r|r.1.is_some()).count();
+                let keep=|dot:Option<(usize,usize)>|dot.map_or(true,|(i,t)|min[i]<t);
+                let blocked=rows.values().filter(|r|r.1.is_some()&&keep(r.1)).count();
+                if w[0]=="size" {
+                    let digits:usize=rows.keys().map(Vec::len).sum();
+                    println!("slots {} dead {dead} blocked {blocked} digits {digits}",rows.len());
+                } else if w[0]=="compact" && blocked!=0 {println!("error unstable {blocked}")}
+                else {
+                    rows.retain(|_,v|keep(v.1));
+                    println!("removed {} retained {blocked}",dead-blocked);
+                }
             }
             "send" => {
                 let s:usize=w[1].parse().unwrap();
