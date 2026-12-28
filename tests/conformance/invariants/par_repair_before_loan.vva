@@ -1,0 +1,21 @@
+// expect: value 17177
+// Two unrelated calls may run before the repair. Guard before lending cue.
+use std::marker::Invariant;
+sealed struct Reel { head: usize, end: usize, cue: usize }
+impl Invariant for Reel { fn holds(&self) -> bool { self.head <= self.end } }
+impl Reel {
+    fn load(end: usize) -> Self { Self { head: end, end, cue: 0usize } }
+    fn total(&self) -> usize { self.head * 1000usize + self.end * 10usize + self.cue }
+    fn split(&mut self, end: usize) -> &mut usize {
+        self.end = end;
+        let (a, b) = par { same(end), same(1usize) };
+        if self.head > a * b { self.head = a * b; }
+        &mut self.cue
+    }
+}
+fn same(n: usize) -> usize { n }
+pub fn main() -> usize {
+    let mut reel = Reel::load(50usize);
+    { let cue = reel.split(17usize); *cue = 7usize; }
+    reel.total()
+}
