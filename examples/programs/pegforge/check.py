@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from generate import expressions
+
+GENERATED = expressions()
 
 HERE = Path(__file__).resolve().parent
 COMPILER = os.environ["VALVALIA_COMPILER"]
@@ -16,6 +19,11 @@ STAGES = [
     ["RA=(A)|x:((x))", "RA=(A)|x:(x", "RA=Ax|y:y", "RA=B;B=C;C=A:",
      "RA=BA;B=:b", "RA=x;B=C:x", "RA=BB;B=x:xx", "RA=x;A=a:x",
      "RA=aA|:aaa", "RA=x:xy", "RA=x;B=C;C=B:x"],
+    list(GENERATED) + ["X" + s for s in (
+        "1+2*3", "  10 - 3 - 2 ", "7/-3", "-(-4)", "42/0", "1+2/0",
+        "9223372036854775807", "9223372036854775808", "9223372036854775807+1",
+        "(-9223372036854775807-1)/-1", "-(-9223372036854775807-1)",
+        "9999999999*9999999999", "8/4/2", "0-3*--2", "001", "2-(3+4)")],
 ]
 
 
@@ -39,6 +47,8 @@ def main():
         actual = output([COMPILER, "run", HERE / "main.vva", "--engine", args.engine,
                          "--grant", "args", "--grant", "out", "--", *cases])
         for request, want, got in zip(cases, expected, actual, strict=True):
+            if request in GENERATED and want != GENERATED[request]:
+                raise SystemExit(f"{request!r} constructed {GENERATED[request]!r}, Rust {want!r}")
             if want != got:
                 raise SystemExit(f"{request!r} expected {want!r}, got {got!r}")
         print(f"{args.engine} through {args.through} PASS {len(cases)} requests")

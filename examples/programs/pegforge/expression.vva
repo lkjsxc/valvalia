@@ -1,0 +1,119 @@
+use crate::arithmetic::{self, Fault, Kind};
+use crate::engine::{self, Grammar, Session, error};
+use crate::lex::{byte, digits, document, skip};
+use crate::peg::Failure;
+
+pub struct Expression {}
+
+const SUM: usize = 0;
+const PRODUCT: usize = 1;
+const FACTOR: usize = 2;
+
+fn operator(level: usize, symbol: u8) -> bool {
+    if level == SUM {
+        symbol == b'+' || symbol == b'-'
+    } else {
+        symbol == b'*' || symbol == b'/'
+    }
+}
+
+impl Expression {
+    // A run of operators at one priority folds from the left. The
+    // recursive call always parses at the next tighter priority.
+    fn chain(&self, state: &mut Session, level: usize, start: usize) -> Result<usize, Failure> {
+        let mut left = state.call(self, level + 1, start)?;
+        loop {
+            let at = skip(state.text, state.tree.end(left));
+            let symbol = match byte(state.text, at) {
+                Some(b) => b,
+                None => break,
+            };
+            if !operator(level, symbol) {
+                break;
+            }
+            let right_start = skip(state.text, at + 1);
+            let right = state.call(self, level + 1, right_start)?;
+            let end = state.tree.end(right);
+            let tag = format!("{}", symbol as char);
+            left = state.tree.add(tag, start, end, vec![left, right]);
+        }
+        Ok(left)
+    }
+
+    fn group(&self, state: &mut Session, at: usize) -> Result<usize, Failure> {
+        let start = skip(state.text, at + 1);
+        let inner = state.call(self, SUM, start)?;
+        let close = skip(state.text, state.tree.end(inner));
+        if byte(state.text, close) != Some(b')') {
+            return Err(error(close, ")"));
+        }
+        Ok(state.tree.add(String::from("group"), at, close + 1, vec![inner]))
+    }
+
+    fn factor(&self, state: &mut Session, at: usize) -> Result<usize, Failure> {
+        match byte(state.text, at) {
+            Some(b'-') => {
+                let start = skip(state.text, at + 1);
+                let child = state.call(self, FACTOR, start)?;
+                let end = state.tree.end(child);
+                Ok(state.tree.add(String::from("neg"), at, end, vec![child]))
+            }
+            Some(b'(') => self.group(state, at),
+            _ => {
+                let end = digits(state.text, at);
+                if end == at {
+                    return Err(error(at, "factor"));
+                }
+                Ok(state.tree.add(String::from("int"), at, end, Vec::new()))
+            }
+        }
+    }
+}
+
+impl Grammar for Expression {
+    fn apply(&self, state: &mut Session, rule: usize, at: usize) -> Result<usize, Failure> {
+        if rule == FACTOR {
+            self.factor(state, at)
+        } else {
+            self.chain(state, rule, at)
+        }
+    }
+}
+
+enum Problem {
+    Syntax(Failure),
+    Arithmetic(Fault),
+}
+
+impl From<Failure> for Problem {
+    fn from(e: Failure) -> Problem {
+        Problem::Syntax(e)
+    }
+}
+
+impl From<Fault> for Problem {
+    fn from(e: Fault) -> Problem {
+        Problem::Arithmetic(e)
+    }
+}
+
+fn solve(state: &mut Session, grammar: &Expression) -> Result<(usize, i64), Problem> {
+    let root = document(state, grammar)?;
+    let value = arithmetic::evaluate(&state.tree, state.text, root)?;
+    Ok((root, value))
+}
+
+pub fn run(text: &str) -> String {
+    let mut state = engine::new(text);
+    match solve(&mut state, &Expression {}) {
+        Ok((root, value)) => format!("{} = {value}", state.tree.render(root)),
+        Err(Problem::Syntax(e)) => format!("err {} {}", e.at, e.expected),
+        Err(Problem::Arithmetic(fault)) => {
+            let reason = match fault.kind {
+                Kind::Overflow => "overflow",
+                Kind::DivisionByZero => "zero",
+            };
+            format!("fault {} {reason}", fault.at)
+        }
+    }
+}

@@ -1,6 +1,8 @@
+mod math;
 mod named;
 fn answer(cmd: u8, s: &str) -> String {
     match cmd {
+        b'X' => math::answer(s),
         b'R' => named::answer(s),
         b'?' | b'*' | b'+' => {
             if s.starts_with("~") {
