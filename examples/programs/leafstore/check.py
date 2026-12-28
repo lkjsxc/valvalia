@@ -36,6 +36,14 @@ class Model:
         self.commands.append(f"get {hx(k)}")
         self.expected.append(hx(self.rows[k]) if k in self.rows else "?")
 
+    def select(self, lo=b"", hi=None, minimum=0, limit=1000):
+        upper = hx(hi) if hi is not None else "*"
+        self.commands.append(f"select {hx(lo)} {upper} {minimum} {limit}")
+        matches = [hx(k) for k, v in sorted(self.rows.items())
+                   if k >= lo and (hi is None or k < hi) and len(v) >= minimum]
+        self.expected.extend(matches[:limit])
+        self.expected.append(".")
+
     def scan(self, lo=b"", hi=None):
         self.commands.append(f"scan {hx(lo)} {hx(hi) if hi is not None else '*'}")
         self.expected.extend(f"{hx(k)} {hx(v)}" for k, v in sorted(self.rows.items())
@@ -80,6 +88,9 @@ def deletions(m):
 
 def workload(through):
     m = Model()
+    if through >= 5:
+        m.select()
+        m.select(b"", b"")
     r = random.Random(812)
     keys = [b"", b"\xff" * 23, b"\0", b"\0\0"]
     keys += [r.randbytes(r.randint(1, 12)) for _ in range(300)]
@@ -95,6 +106,10 @@ def workload(through):
     if through >= 3:
         m.commands.append("reload")
     m.scan()
+    if through >= 5:
+        m.select(b"", b"\x00\x00", 0)
+        m.select(b"\x00", b"\xff", 11, 29)
+        m.select(b"\xff" * 23)
     if through >= 2:
         m.commands.insert(0, "audit")
         deletions(m)
@@ -151,7 +166,7 @@ def run(engine, program, model, entry="memory", work=None):
     return len(model.expected)
 
 
-def disk_runs(engine, program, root):
+def disk_runs(engine, program, root, through):
     # Grow past both cache capacities, force dirty eviction and later
     # merge across frames. Compare the same script with direct memory.
     m = Model()
@@ -160,12 +175,22 @@ def disk_runs(engine, program, root):
     for i, key in enumerate(keys):
         m.put(key, bytes([i, 255 - i]))
     m.scan()
+    if through >= 5:
+        m.select()
+        m.select(keys[4], keys[95], 1, 60)
     for k in keys[::3]:
         m.delete(k)
     for k in keys[1::11]:
         m.put(k, b"")
     m.scan(keys[9], keys[70])
     m.scan()
+    if through >= 5:
+        m.select(keys[9], keys[70], 2, 15)
+        m.select(keys[1], keys[99], 0, 0)
+        m.select(keys[70], keys[9])
+        m.select(keys[40], keys[40])
+        m.select(keys[17], None, 3)
+        m.select(b"\xff", None)
     matched = run(engine, program, m)
     m.commands.append("evicted")
 
@@ -176,6 +201,10 @@ def disk_runs(engine, program, root):
         opened.get(k)
     opened.scan()
     opened.scan(keys[11], keys[99])
+
+    if through >= 5:
+        opened.select(keys[13], None, 1, 80)
+        opened.select(keys[21], keys[37], 0, 40)
 
     previous = None
     for entry in ("small", "main"):
@@ -197,7 +226,7 @@ def disk_runs(engine, program, root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 5))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 6))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -211,7 +240,7 @@ def main():
         if args.through >= 3:
             n += run(args.engine, program, split_image())
         if args.through >= 4:
-            n += disk_runs(args.engine, program, root)
+            n += disk_runs(args.engine, program, root, args.through)
         n += run(args.engine, program, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s")

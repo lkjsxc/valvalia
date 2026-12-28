@@ -1,3 +1,4 @@
+mod cursor;
 mod disk;
 mod cache;
 mod image;
@@ -39,23 +40,17 @@ fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Result<(), i64> {
             None => out.push(63),
         }
         out.push(10);
-    } else if w[0] == "scan" && w.len() == 3 {
+    } else if (w[0] == "scan" && w.len() == 3) || (w[0] == "select" && w.len() == 5) {
         let all = w[2] == "*";
         let end = if all { Vec::new() } else { decode(w[2], 23).ok_or(22i64)? };
-        let mut id = t.find(&k)?;
-        while id != 0 {
-            let p = t.page(id)?.as_leaf();
-            for i in p.lower(&k)..p.len() {
-                let row = p.row(i);
-                if !all && row.key >= end.as_slice() { break; }
-                hex(out, row.key);
-                out.push(32);
-                hex(out, row.value);
-                out.push(10);
-            }
-            id = p.next();
+        let to = if all { None } else { Some(end.as_slice()) };
+        if w[0] == "scan" {
+            cursor::scan(t, &k, to, out)?;
+        } else {
+            let minimum = w[3].parse::<usize>().map_err(|_| 22i64)?;
+            let limit = w[4].parse::<usize>().map_err(|_| 22i64)?;
+            cursor::select(t, &k, to, minimum, limit, out)?;
         }
-        out.extend_from_slice(b".\n");
     } else {
         return Err(22);
     }

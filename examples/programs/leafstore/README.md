@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 4
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 5
 done
 ```
 
@@ -105,3 +105,25 @@ The check emits fresh valvalia IR under `target/` and uses the requested
 engine for every invocation. It compares the same mutations and scans in
 memory and at both cache widths, verifies dirty eviction and identical
 files, then opens each file in another invocation for all gets and scans.
+
+## Borrowed ranges
+
+`select FROM TO MINIMUM LIMIT` prints up to LIMIT keys whose values occupy
+at least MINIMUM bytes. Both numbers are decimal. Bounds and the closing
+dot follow `scan`. For example, `select - * 1 10` lists the first ten keys
+with nonempty values.
+
+`Tree::range` returns an iterator over borrowed key and value slices. It
+locates both ends before yielding the first row. The selection predicate
+captures the minimum in a boxed closure held by a record. The caller
+filters, takes the requested count, maps rows to keys, then uses the
+borrowed keys after the iterator has been consumed.
+
+In memory the cursor follows links in the original tree. A mutable cache
+refill cannot coexist with references to rows in a frame it could evict.
+The disk cursor therefore saves the leaves between the bounds in a stable
+buffer owned by the tree. The live frame pool stays at four or sixteen
+frames. The extra buffer can grow to 512 bytes per leaf in the largest
+selection, even with a small limit. The next disk range reuses that space.
+For `scan` on disk, the caller finishes one leaf before requesting another.
+That path requires no extra leaf buffer. Both commands buffer text output.

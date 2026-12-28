@@ -12,6 +12,7 @@ struct Tag {
 
 pub struct Cache {
     pages: Vec<Page>,
+    saved: Vec<Page>,
     tags: Vec<Tag>,
     file: Option<File>,
     pub count: usize,
@@ -22,7 +23,7 @@ pub struct Cache {
 
 pub fn memory(pages: Vec<Page>) -> Cache {
     let count = pages.len();
-    Cache { pages, tags: Vec::new(), file: None, count, hand: 0, evictions: 0, writes: 0 }
+    Cache { pages, saved: Vec::new(), tags: Vec::new(), file: None, count, hand: 0, evictions: 0, writes: 0 }
 }
 
 pub fn disk(file: File, count: usize, width: usize) -> Cache {
@@ -33,7 +34,7 @@ pub fn disk(file: File, count: usize, width: usize) -> Cache {
         pages.push(blank(false));
         tags.push(Tag { id: 0, pins: 0, recent: false, dirty: false });
     }
-    Cache { pages, tags, file: Some(file), count, hand: 0, evictions: 0, writes: 0 }
+    Cache { pages, saved: Vec::new(), tags, file: Some(file), count, hand: 0, evictions: 0, writes: 0 }
 }
 
 pub fn read_page(file: &mut File, id: usize, dest: &mut [u8]) -> Result<(), i64> {
@@ -156,6 +157,24 @@ impl Cache {
         self.unpin(j);
         self.unpin(i);
         Ok(merged)
+    }
+
+    // A normal Iterator lets the caller retain every yielded reference.
+    // Memory pages are already stable. For a file-backed range, preserve
+    // just its leaf chain in key order before lending out any rows.
+    pub fn stable(&mut self, first: usize, last: usize) -> Result<&[Page], i64> {
+        if !self.persistent() { return Ok(self.pages.as_slice()); }
+        self.saved.clear();
+        let mut id = first;
+        while id != 0 {
+            let page = self.read(id)?;
+            let next = page.next();
+            let copy = Page { bytes: page.bytes };
+            self.saved.push(copy);
+            if id == last { break; }
+            id = next;
+        }
+        Ok(self.saved.as_slice())
     }
 
     pub fn flush(&mut self, header: &Page) -> Result<(), i64> {
