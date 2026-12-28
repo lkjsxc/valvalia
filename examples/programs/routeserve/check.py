@@ -66,6 +66,18 @@ def fixtures(through):
     for bad, answer in [(b"-1", b"400"), (b"2049", b"413"), (b"1\r\nContent-Length: 1", b"400")]:
         case(3, good+host+b"Content-Length: "+bad+b"\r\n\r\nx", answer)
 
+    if through < 4:
+        return
+    transfer = good+host+b"Transfer-Encoding: Chunked\r\n"
+    prefix = transfer+b"Connection: keep-alive, Close\r\n\r\n"
+    wire = prefix+b"2\r\nxy\r\n3\r\nabc\r\n0\r\nX-End: yes\r\n\r\n"
+    case(4, wire+good, b"%d true 5\nxyabc"%len(wire)+good,
+         splits=[*range(len(prefix), len(wire)+1), 65535])
+    case(4, transfer+b"Content-Length: 0\r\n\r\n0\r\n\r\n", b"400")
+    for invalid in (b"g\r\n", b"0\r\n", b"2\r\nx\r\n0\r\n\r\n", b"0\r\nHost:x\r\n\r\n"):
+        case(4, prefix+invalid, b"400")
+    case(4, prefix+b"801\r\n", b"413")
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=45).stdout
@@ -89,7 +101,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=3)
+    parser.add_argument("--through", type=int, default=4)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)

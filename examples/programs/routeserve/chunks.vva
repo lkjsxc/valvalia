@@ -1,0 +1,78 @@
+use crate::body::Body;
+use crate::headers;
+use crate::line;
+
+// No extensions in this profile. Reject an oversized declaration before
+// waiting for payload octets, even if the peer never sends them.
+fn size(line: &[u8], remaining: usize) -> Result<usize, u16> {
+    if line.is_empty() {
+        return Err(400);
+    }
+    let mut n = 0usize;
+    for &byte in line {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'A'..=b'F' => byte - b'A' + 10,
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => return Err(400),
+        };
+        n = n * 16 + digit as usize;
+        if n > remaining {
+            return Err(413);
+        }
+    }
+    Ok(n)
+}
+
+fn trailers(data: &[u8], start: usize) -> Result<usize, u16> {
+    let mut offset = start;
+    let mut count = 0;
+    loop {
+        let end = line::boundary(data, offset, 128, 431)?;
+        if end - start > 512 {
+            return Err(431);
+        }
+        if end == offset + 2 {
+            return Ok(end);
+        }
+        count += 1;
+        if count > 8 {
+            return Err(431);
+        }
+        let field = headers::field(&data[offset..end - 2])?;
+        if field.name.eq_ignore_ascii_case("host")
+            || field.name.eq_ignore_ascii_case("connection")
+            || field.name.eq_ignore_ascii_case("transfer-encoding")
+            || field.name.eq_ignore_ascii_case("content-length") {
+            return Err(400);
+        }
+        offset = end;
+    }
+}
+
+pub fn decode(data: &[u8], start: usize, close: bool) -> Result<Body, u16> {
+    let mut bytes = Vec::new();
+    let mut offset = start;
+    let mut count = 0;
+    loop {
+        let begin = line::boundary(data, offset, 16, 400)?;
+        let n = size(&data[offset..begin - 2], 2048 - bytes.len())?;
+        if n == 0 {
+            let end = trailers(data, begin)?;
+            return Ok(Body { bytes, end, close });
+        }
+        count += 1;
+        if count > 128 {
+            return Err(413);
+        }
+        let stop = begin + n;
+        if data.len() < stop + 2 {
+            return Err(0);
+        }
+        if &data[stop..stop + 2] != b"\r\n" {
+            return Err(400);
+        }
+        bytes.extend_from_slice(&data[begin..stop]);
+        offset = stop + 2;
+    }
+}

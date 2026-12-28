@@ -32,7 +32,40 @@ fn inspect(stage:u8, option:u8, data:&[u8])->Answer {
             let vals=|name:&str|headers.iter().filter(|(k,_)|k==name).map(|p|p.1).collect::<Vec<_>>();
             let lengths=vals("content-length");
             let close=vals("connection").iter().flat_map(|v|v.split(',')).any(|t|t.trim().eq_ignore_ascii_case("close"));
-            if lengths.len()>1 || !vals("transfer-encoding").is_empty(){return Err(400)}
+            let enc=vals("transfer-encoding");
+            if lengths.len()>1 {return Err(400)}
+            if !enc.is_empty(){
+                if enc.len()!=1 || !enc[0].eq_ignore_ascii_case("chunked") || !lengths.is_empty(){return Err(400)}
+                let mut body=Vec::<u8>::new();
+                let mut count=0;
+                loop{
+                    let i=rest.windows(2).position(|p|p==b"\r\n").ok_or(400u16)?;
+                    let digits=std::str::from_utf8(&rest[..i]).map_err(|_|400u16)?;
+                    if i>16 || i==0 || !digits.bytes().all(|x|x.is_ascii_hexdigit()){return Err(400)}
+                    let n=usize::from_str_radix(digits,16).map_err(|_|413u16)?;
+                    rest=&rest[i+2..];
+                    if n==0{break}
+                    count+=1;
+                    if n>2048-body.len() || count>128{return Err(413)}
+                    if rest.get(n..n+2)!=Some(b"\r\n"){return Err(400)}
+                    body.extend(&rest[..n]);
+                    rest=&rest[n+2..];
+                }
+                let start=rest.len();
+                for k in 0.. {
+                    let i=rest.windows(2).position(|p|p==b"\r\n").ok_or(400u16)?;
+                    let field=std::str::from_utf8(&rest[..i]).map_err(|_|400u16)?;
+                    rest=&rest[i+2..];
+                    if i>128 || start-rest.len()>512 || (i>0 && k>=8){return Err(431)}
+                    if i==0{break}
+                    let (name,_)=field.split_once(':').ok_or(400u16)?;
+                    if matches!(name.to_ascii_lowercase().as_str(),"host"|"content-length"|"transfer-encoding"|"connection"){return Err(400)}
+                }
+                let mut result=format!("{} {close} {}\n",data.len()-rest.len(),body.len()).into_bytes();
+                result.extend(body);
+                result.extend(rest);
+                return Ok(result)
+            }
             let number=lengths.first().copied().unwrap_or("0");
             if number.is_empty() || !number.bytes().all(|x|x.is_ascii_digit()){return Err(400)}
             let size=number.parse::<usize>().unwrap_or(2049);
