@@ -186,3 +186,37 @@ def recovery_rows():
         ('INCR', 'n'),
     ]
     return base, batch, reads, prefix, record(*changes)
+
+
+def rewrite_streams():
+    # An unswept key is already due at capture. A backwards clock jump
+    # after restart makes it readable again. A swept key stays gone.
+    setup = commands(
+        ('TIME', 1), ('SET', 'slot', 'obsolete'), ('DEL', 'slot'),
+        *(('SET', 'over', f'obsolete-{i}') for i in range(48)),
+        ('SET', 'over', 'live'), ('SET', 'gone', 'v'), ('EXPIRE', 'gone', 2),
+        ('SET', 'lazy', 'v'), ('EXPIRE', 'lazy', 2),
+        ('SET', 'due', 'available'), ('EXPIRE', 'due', 5),
+        ('SET', 'counter', 8), ('EXPIRE', 'counter', 15),
+        ('RPUSH', 'list', 'tail'), ('LPUSH', 'list', b'\0\xff'),
+        ('HSET', 'hash', 'z', 1), ('HSET', 'hash', 'a', 2),
+        ('ZADD', 'sorted', 3, 'b', 3, 'a', 4, 'c'),
+        ('TIME', 3), ('GET', 'lazy'), ('SWEEP',), ('TIME', 7))
+    setup += packet(1, b'WATCH counter\r\nMULTI\r\nINCR counter\r\n')
+    # These packets are interleaved with writes of individual frozen records.
+    during = b''.join([
+        packet(2, b'INCR counter\r\n'), packet(1, b'EXEC\r\n'),
+        packet(2, b'MULTI\r\nHINCRBY hash z 7\r\nRPUSH list after\r\n'),
+        packet(3, b'ZADD sorted 0 c\r\n'), packet(2, b'EXEC\r\n'),
+        packet(4, b'SET slot first\r\nEXPIRE slot 9\r\n'),
+        packet(3, b'SET new during\r\n'),
+        packet(5, b'SET partial split'),
+    ])
+    after_publish = packet(5, b'-value\r\n') + commands(('APPEND', 'new', '-after'))
+    reads = commands(
+        ('TTL', 'counter'), ('GET', 'counter'), ('GET', 'over'), ('GET', 'gone'),
+        ('TIME', 2), ('GET', 'due'), ('TTL', 'due'), ('GET', 'new'),
+        ('GET', 'partial'), ('LRANGE', 'list', 0, -1), ('HGETALL', 'hash'),
+        ('ZRANGE', 'sorted', 0, -1), ('ZRANK', 'sorted', 'c'), ('TRACE',),
+        ('TIME', 16), ('SWEEP',), ('TRACE',), ('GET', 'slot'), ('GET', 'counter'))
+    return setup, during, after_publish, reads

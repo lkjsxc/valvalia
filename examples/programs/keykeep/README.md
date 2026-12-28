@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 10
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -35,7 +35,7 @@ are limited to 1 MiB each. Integers are signed 64-bit decimal without a plus.
 The script and the reply to each packet must fit in memory. An incomplete
 frame is retained and reparsed on the next packet.
 
-Channels 1 through 9 share a store. Commands are uppercase. SET key bytes
+Channels 1 through 10 share a store. Commands are uppercase. SET key bytes
 replaces the value. GET key returns a bulk string or null. APPEND key bytes
 returns the new byte count. INCR and DECR take a key, INCRBY and DECRBY
 also take an amount. Missing counters start at zero. Failed parsing and
@@ -120,3 +120,22 @@ in the persistent entry takes a nonnegative decimal slot number and reopens
 and channel 11 emits the raw log and ends recording. The recovery check uses
 both entries, checks every byte cut of the last transaction against Rust, then
 checks each repaired file after another append.
+
+## Rewrite
+
+In the persistent script, an empty packet on channel 12 captures the current
+state. Each subsequent client packet writes one frozen record to
+`.keykeep-rewrite`. Meanwhile each append still syncs to the original file,
+and a buffer retains those new records in order. An empty packet on channel
+13 finishes the draft, appends the buffer, syncs, renames over the original,
+syncs the directory and reopens the new file for append. A restart before
+rename uses the original. A new rewrite discards any unpublished draft.
+
+Capture and publication run synchronously. File writes between them
+interleave with client requests. The frozen records and buffered changes
+must fit in memory. Rebuilding at tick zero preserves absolute deadlines,
+including a due value that was never accessed before a backwards clock
+jump. The snapshot records vacant slots as TTL reads to retain sweep order.
+The internal `@REMOVED tick mode key` form restores pending trace entries.
+Live connections keep their partial input, watches and queues across the
+rename. Restart always drops these connection-local details.

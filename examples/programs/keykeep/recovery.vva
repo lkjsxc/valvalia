@@ -41,6 +41,13 @@ pub fn load(db: &mut Store, table: &Table, bytes: &[u8]) -> Result<usize, Failur
                 Ok(frame) => frame,
                 Err(_) => return Err(Failure::Corrupt(pos)),
             };
+            if frame.args[0] == b"@REMOVED" {
+                if !crate::snapshot::restore_trace(db, &frame.args) {
+                    return Err(Failure::Corrupt(pos));
+                }
+                pos += frame.end;
+                continue;
+            }
             let command = match table.lookup(&frame.args) {
                 Ok(command) => command,
                 Err(_) => return Err(Failure::Corrupt(pos)),

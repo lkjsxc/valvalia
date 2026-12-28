@@ -40,6 +40,8 @@ def check(options, work):
     compare('replies', expected.read_bytes(), actual)
     if options.through >= 9:
         recovery(command, model, work)
+    if options.through >= 10:
+        rewrite(command, model, work)
     if options.mutation:
         mutation(command, model, work)
     print(f'{options.engine} through {options.through}, {len(cases)} cases, '
@@ -110,6 +112,41 @@ def recovery(command, model, work):
           'intact files checked after append, corruption refused')
 
 
+def rewrite(command, model, work):
+    setup, during, later, reads = fixtures.rewrite_streams()
+    begin, publish = fixtures.packet(12), fixtures.packet(13)
+    # First exit with an incomplete draft. All acknowledged changes should
+    # still be available from the primary log, including the successful EXEC.
+    interrupted = work / 'interrupted'
+    disk = disk_command(command, interrupted)
+    prior = setup + during
+    compare('interruption', run([model], prior), run(disk, setup + begin + during))
+    draft = interrupted / '.keykeep-rewrite'
+    if not draft.exists() or not draft.stat().st_size:
+        raise ValueError('expected incremental draft writes before publication')
+    old_size = (interrupted / '0.aof').stat().st_size
+    compare('restart with stale draft', after(model, prior, reads),
+            run(disk, begin + publish + reads))
+    if draft.exists():
+        raise ValueError('published rewrite left its draft behind')
+
+    root = work / 'rewritten'
+    disk = disk_command(command, root)
+    history = prior + later
+    actual = run(disk, setup + begin + during + publish + later)
+    compare('commands during rewrite', run([model], history), actual)
+    live = (root / '0.aof').read_bytes()
+    if len(live) >= old_size or b'obsolete-' in live or b'@REMOVED' not in live:
+        raise ValueError('expected compact live state and retained removal trace')
+    if not live.endswith(fixtures.record(('APPEND', 'new', '-after'))):
+        raise ValueError('post-publication write missing from new file')
+    want = work / 'rewrite.expected'
+    want.write_bytes(after(model, history, reads))
+    compare('rewritten file after restart', want.read_bytes(), run(disk, reads))
+    print(f'rewrite interrupted and published, old {old_size} bytes, '
+          f'published with later writes {len(live)} bytes, {want.stat().st_size} reply bytes')
+
+
 def mutation(command, model, work):
     data = fixtures.ties()
     want = run([model], data)
@@ -134,7 +171,7 @@ def mutation(command, model, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 10), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
     parser.add_argument('--mutation', action='store_true')
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)

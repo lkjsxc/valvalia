@@ -1,3 +1,4 @@
+use crate::rewrite::Draft;
 use crate::journal::Log;
 use crate::recovery::{self, Failure};
 use crate::replay::Server;
@@ -5,6 +6,7 @@ use crate::replay::Server;
 pub struct Disk {
     pub file: File,
     pub name: String,
+    draft: Option<Draft>,
 }
 
 impl Log for Disk {
@@ -13,6 +15,9 @@ impl Log for Disk {
     fn append(&mut self, bytes: &[u8]) -> Result<(), Failure> {
         self.file.write_all(bytes)?;
         self.file.sync()?;
+        if let Some(draft) = &mut self.draft {
+            draft.include(bytes);
+        }
         Ok(())
     }
 }
@@ -41,5 +46,32 @@ pub fn open(root: &mut Directory, server: &mut Server, slot: i64) -> Result<Disk
         file.sync()?;
     }
     server.db.journal.enabled = true;
-    Ok(Disk { file, name })
+    Ok(Disk { file, name, draft: None })
+}
+
+impl Disk {
+    pub fn begin(&mut self, root: &mut Directory, db: &crate::store::Store) -> Result<(), Failure> {
+        if self.draft.is_some() {
+            return Err(Failure::Control);
+        }
+        self.draft = Some(Draft::begin(root, db)?);
+        Ok(())
+    }
+
+    pub fn advance(&mut self) -> Result<(), Failure> {
+        if let Some(draft) = &mut self.draft {
+            draft.step()?;
+        }
+        Ok(())
+    }
+
+    pub fn publish(&mut self, root: &mut Directory) -> Result<(), Failure> {
+        match self.draft.take() {
+            Some(draft) => {
+                self.file = draft.publish(root, &self.name)?;
+                Ok(())
+            }
+            None => Err(Failure::Control),
+        }
+    }
 }

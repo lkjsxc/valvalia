@@ -1,3 +1,5 @@
+mod snapshot;
+mod rewrite;
 mod journal;
 mod replay;
 mod transaction;
@@ -40,8 +42,15 @@ fn serve(root: &mut Directory, bytes: &[u8], out: &mut Stdout) -> Result<(), Fai
             };
             server = Server::new();
             log = disk::open(root, &mut server, slot)?;
-        } else {
+        } else if packet.id == 12 && packet.data.is_empty() {
+            log.begin(root, &server.db)?;
+        } else if packet.id == 13 && packet.data.is_empty() {
+            log.publish(root)?;
+        } else if packet.id < 10 {
             server.feed(packet, &mut log, out)?;
+            log.advance()?;
+        } else {
+            return Err(Failure::Control);
         }
     }
     Ok(())
@@ -53,6 +62,6 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut files: Directory) {
         Ok(()) => {}
         Err(Failure::Io(errno)) => out.write(format!("-IO {errno}\r\n").as_bytes()),
         Err(Failure::Corrupt(offset)) => out.write(format!("-CORRUPT {offset}\r\n").as_bytes()),
-        Err(Failure::Control) => out.write(b"-ERR invalid log slot\r\n"),
+        Err(Failure::Control) => out.write(b"-ERR invalid log control\r\n"),
     }
 }

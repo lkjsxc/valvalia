@@ -1,0 +1,99 @@
+// The fresh store starts at tick zero. Recreate deadlines at that origin,
+// then advance the clock once, without touching any newly due key.
+use crate::expiry::Removal;
+use crate::journal;
+use crate::number;
+use crate::store::{Entry, Store, Value};
+
+fn row(body: &mut Vec<u8>, args: &[&[u8]]) {
+    journal::encode(body, args);
+}
+
+fn text(body: &mut Vec<u8>, key: &[u8], bytes: &[u8]) {
+    // Many small APPENDs can form a string larger than one wire argument.
+    let first = bytes.len().min(1048576);
+    row(body, &[b"SET", key, &bytes[..first]]);
+    let mut start = first;
+    while start < bytes.len() {
+        let count = (bytes.len() - start).min(1048576);
+        row(body, &[b"APPEND", key, &bytes[start..start + count]]);
+        start += count;
+    }
+}
+
+fn entry_body(entry: &Entry) -> Vec<u8> {
+    let mut body = Vec::new();
+    let key = &entry.key[..];
+    match &entry.value {
+        // Slot order governs future sweep traces, even after reinsertion.
+        Value::Vacant => row(&mut body, &[b"TTL", key]),
+        Value::Text(bytes) => text(&mut body, key, bytes),
+        Value::List(items) => {
+            for item in items {
+                row(&mut body, &[b"RPUSH", key, &item[..]]);
+            }
+        }
+        Value::Hash(fields) => {
+            for field in fields {
+                row(&mut body, &[b"HSET", key, &field.name[..], &field.value[..]]);
+            }
+        }
+        Value::Sorted(set) => {
+            for member in &set.members {
+                let score = member.score.to_string();
+                row(&mut body, &[b"ZADD", key, score.as_bytes(), &member.name[..]]);
+            }
+        }
+    }
+    if let Some(deadline) = entry.deadline {
+        let digits = deadline.to_string();
+        row(&mut body, &[b"EXPIRE", key, digits.as_bytes()]);
+    }
+    body
+}
+
+fn encoded(body: &[u8]) -> Vec<u8> {
+    let mut record = Vec::new();
+    journal::envelope(&mut record, body);
+    record
+}
+
+fn trace_record(removal: &Removal) -> Vec<u8> {
+    let mut body = Vec::new();
+    let tick = removal.at.to_string();
+    let mode: &[u8] = if removal.swept { &b"sweep"[..] } else { &b"lazy"[..] };
+    row(&mut body, &[b"@REMOVED", tick.as_bytes(), mode, &removal.key[..]]);
+    encoded(&body)
+}
+
+pub fn capture(db: &Store) -> Vec<Vec<u8>> {
+    let mut records = Vec::new();
+    for entry in &db.entries {
+        records.push(encoded(&entry_body(entry)));
+    }
+    for removal in &db.removals {
+        records.push(trace_record(removal));
+    }
+    let mut clock = Vec::new();
+    let tick = db.now.to_string();
+    row(&mut clock, &[b"TIME", tick.as_bytes()]);
+    records.push(encoded(&clock));
+    records
+}
+
+// This is an internal log item, never a command in the client table.
+pub fn restore_trace(db: &mut Store, args: &[&[u8]]) -> bool {
+    if args.len() != 4 || (args[2] != b"sweep" && args[2] != b"lazy") {
+        return false;
+    }
+    let at = match number::parse(args[1]) {
+        Ok(n) if n >= 0 => n,
+        _ => return false,
+    };
+    db.removals.push(Removal {
+        at,
+        swept: args[2] == b"sweep",
+        key: args[3].to_vec(),
+    });
+    true
+}
