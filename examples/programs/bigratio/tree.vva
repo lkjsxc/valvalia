@@ -1,0 +1,129 @@
+// The interval of leaf indices is half open. Ranges occupy one slot in
+// the plan regardless of their length, so a factorial needs no table of
+// individual factors.
+use crate::integer::{self, Int};
+
+enum Source<'a> {
+    Literal(&'a str),
+    Range(u32),
+}
+
+struct Span<'a> {
+    first: usize,
+    end: usize,
+    source: Source<'a>,
+}
+
+struct Plan<'a> {
+    spans: Vec<Span<'a>>,
+    length: usize,
+}
+
+struct BadFactor {
+    at: usize,
+}
+
+fn rows(text: &str) -> Vec<Vec<&str>> {
+    text.split_whitespace()
+        .map(|row| row.split(',').collect::<Vec<&str>>())
+        .collect()
+}
+
+fn plan(text: &str) -> Result<Plan<'_>, BadFactor> {
+    let groups = rows(text);
+    let mut spans = Vec::new();
+    let mut first = 0usize;
+    for group in &groups {
+        for word in group {
+            let (source, count) = if let Some((lo, hi)) = word.split_once("..=") {
+                let a = lo.parse::<u32>().map_err(|_| BadFactor { at: first })?;
+                let b = hi.parse::<u32>().map_err(|_| BadFactor { at: first })?;
+                if b < a { return Err(BadFactor { at: first }); }
+                (Source::Range(a), (b - a) as usize + 1)
+            } else {
+                (Source::Literal(*word), 1)
+            };
+            let end = first.checked_add(count).ok_or(BadFactor { at: first })?;
+            spans.push(Span { first, end, source });
+            first = end;
+        }
+    }
+    Ok(Plan { spans, length: first })
+}
+
+impl<'a> Plan<'a> {
+    // Search only at the leaves. A split may fall inside a single range.
+    fn factor(&self, index: usize) -> Result<Int, BadFactor> {
+        let mut lo = 0usize;
+        let mut hi = self.spans.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.spans[mid].end <= index { lo = mid + 1; }
+            else { hi = mid; }
+        }
+        let span = &self.spans[lo];
+        match &span.source {
+            Source::Literal(word) => {
+                integer::parse(word).map_err(|_| BadFactor { at: index })
+            }
+            Source::Range(base) => {
+                let offset = (index - span.first) as u32;
+                Ok(Int::from(*base + offset))
+            }
+        }
+    }
+
+    fn product(&self, begin: usize, end: usize) -> Result<Int, BadFactor> {
+        if begin == end { return Ok(Int::from(1u32)); }
+        if end - begin == 1 { return self.factor(begin); }
+        let mid = begin + (end - begin) / 2;
+        let a = self.product(begin, mid)?;
+        let b = self.product(mid, end)?;
+        Ok(a * b)
+    }
+}
+
+fn compute(plan: &Plan, start: usize, end: usize, slot: &mut [Int]) -> Result<(), BadFactor> {
+    slot[0] = plan.product(start, end)?;
+    Ok(())
+}
+
+fn joined(plan: &Plan) -> Result<Int, BadFactor> {
+    let mid = plan.length / 2;
+    let mut parts = [Int::from(1u32), Int::from(1u32)];
+    {
+        let (left, right) = parts.split_at_mut(1);
+        // Both arms borrow the same plan. Each owns a separate output
+        // slot until the join, including on the error paths.
+        let (a, b) = par {
+            compute(plan, 0, mid, left),
+            compute(plan, mid, plan.length, right)
+        };
+        a?;
+        b?;
+    }
+    Ok(&parts[0] * &parts[1])
+}
+
+fn evaluate(text: &str, parallel: bool) -> Result<Int, BadFactor> {
+    let p = plan(text)?;
+    if parallel { joined(&p) } else { p.product(0, p.length) }
+}
+
+pub fn run(text: &str, parallel: bool) -> String {
+    match evaluate(text, parallel) {
+        Ok(value) => value.decimal(),
+        Err(error) => format!("factor {}", error.at),
+    }
+}
+
+// A calculator call already has typed bounds. It can enter the tree
+// directly without formatting and reparsing them as a command.
+pub fn interval(low: u32, high: u32) -> Int {
+    if high < low { return Int::from(1u32); }
+    let count = (high - low) as usize + 1;
+    let span = Span { first: 0, end: count, source: Source::Range(low) };
+    let plan = Plan { spans: vec![span], length: count };
+    // Only a literal could fail while decoding a leaf.
+    joined(&plan).ok().unwrap()
+}

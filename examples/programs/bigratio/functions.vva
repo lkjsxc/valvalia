@@ -1,0 +1,140 @@
+// Built-in operations on exact numbers. Arguments retain their source
+// offsets after evaluation, including inside nested calls.
+use crate::environment::Environment;
+use crate::integer::{self, Int};
+use crate::ratio::{self, Ratio};
+use crate::numeric::Numeric;
+use crate::{gcd, residue, tree};
+
+pub struct Argument {
+    pub value: Ratio,
+    pub offset: usize,
+}
+
+pub enum Kind {
+    Arity,
+    Unknown,
+    Integer,
+    Width,
+    Zero,
+    Modulus,
+    NonUnit,
+}
+
+pub struct Invalid {
+    pub kind: Kind,
+    pub offset: usize,
+}
+
+impl Invalid {
+    pub fn name(&self) -> &'static str {
+        match self.kind {
+            Kind::Arity => "arity",
+            Kind::Unknown => "function",
+            Kind::Integer => "integer",
+            Kind::Width => "width",
+            Kind::Zero => "zero",
+            Kind::Modulus => "modulus",
+            Kind::NonUnit => "nonunit",
+        }
+    }
+}
+
+impl Argument {
+    fn error(&self, kind: Kind) -> Invalid {
+        Invalid { kind, offset: self.offset }
+    }
+
+    fn integer(&self) -> Result<&Int, Invalid> {
+        if self.value.den.compare(&Int::from(1u32)) != 0 {
+            return Err(self.error(Kind::Integer));
+        }
+        Ok(&self.value.num)
+    }
+
+    fn count(&self) -> Result<u32, Invalid> {
+        let value = self.integer()?;
+        u32::try_from(value).map_err(|_| self.error(Kind::Width))
+    }
+
+    fn modulus(&self) -> Result<&Int, Invalid> {
+        let value = self.integer()?;
+        if value.negative || value.is_zero() { return Err(self.error(Kind::Modulus)); }
+        Ok(value)
+    }
+}
+
+fn arity(name: &str) -> Option<usize> {
+    match name {
+        "double" | "triple" | "floor" | "ceil" | "trunc" | "abs" |
+        "numerator" | "denominator" | "factorial" => Some(1),
+        "gcd" | "lcm" | "invmod" | "product" | "quot" | "rem" |
+        "shl" | "shr" | "compare" => Some(2),
+        "powmod" => Some(3),
+        _ => None,
+    }
+}
+
+fn unary(env: &Environment, name: &str, a: &Argument) -> Result<Ratio, Invalid> {
+    let x = &a.value;
+    let result = match name {
+        "ceil" => ratio::whole(-(-x).floor()),
+        "trunc" => ratio::whole(x.num.quotient_pair(&x.den, false).0),
+        "abs" => if x.num.negative { -x } else { x.clone() },
+        "numerator" => ratio::whole(x.num.clone()),
+        "denominator" => ratio::whole(x.den.clone()),
+        "factorial" => ratio::whole(tree::interval(1, a.count()?)),
+        _ => env.call(name, x).ok_or(a.error(Kind::Unknown))?,
+    };
+    Ok(result)
+}
+
+fn common(a: &Int, b: &Int, multiple: bool) -> Int {
+    let g = integer::signed(false, gcd::binary(&a.mag, &b.mag));
+    if !multiple || g.is_zero() { return g; }
+    // Divide first to avoid the larger intermediate |a*b|.
+    let value = (a / g) * b;
+    integer::signed(false, value.mag)
+}
+
+fn binary(name: &str, a: &Argument, b: &Argument) -> Result<Int, Invalid> {
+    if name == "compare" {
+        let cmp = a.value.compare(&b.value);
+        return Ok(if cmp < 0 { -Int::from(1u32) } else { Int::from(cmp as u32) });
+    }
+    if name == "product" { return Ok(tree::interval(a.count()?, b.count()?)); }
+    let x = a.integer()?;
+    match name {
+        "shl" => return Ok(x << b.count()?),
+        "shr" => return Ok(x >> b.count()?),
+        "invmod" => {
+            let n = residue::modulo(x, b.modulus()?);
+            let inverse = n.inverse().map_err(|_| a.error(Kind::NonUnit))?;
+            return Ok(inverse.value);
+        }
+        _ => {}
+    }
+    let y = b.integer()?;
+    if name == "gcd" || name == "lcm" {
+        return Ok(common(x, y, name == "lcm"));
+    }
+    if y.is_zero() { return Err(b.error(Kind::Zero)); }
+    let (q, r) = x.quotient_pair(y, false);
+    Ok(if name == "quot" { q } else { r })
+}
+
+fn power(a: &Argument, b: &Argument, c: &Argument) -> Result<Int, Invalid> {
+    let x = a.integer()?;
+    let e = b.integer()?;
+    let base = residue::modulo(x, c.modulus()?);
+    let result = base.exponent(e).map_err(|_| a.error(Kind::NonUnit))?;
+    Ok(result.value)
+}
+
+pub fn call(env: &Environment, name: &str, at: usize, args: &[Argument]) -> Result<Ratio, Invalid> {
+    let required = arity(name).ok_or(Invalid { kind: Kind::Unknown, offset: at })?;
+    if args.len() != required { return Err(Invalid { kind: Kind::Arity, offset: at }); }
+    if required == 1 { return unary(env, name, &args[0]); }
+    if required == 2 { return Ok(ratio::whole(binary(name, &args[0], &args[1])?)); }
+    Ok(ratio::whole(power(&args[0], &args[1], &args[2])?))
+}

@@ -1,0 +1,83 @@
+use crate::integer::{Int, signed};
+use crate::limbs::{self, Nat};
+
+// BASE is a multiple of 512. Looking at one low digit is enough to
+// discover up to nine factors of two, even when that digit is zero.
+fn strip(n: &mut Nat) -> usize {
+    let mut shift = 0usize;
+    while !n.is_empty() && n[0] % 2 == 0 {
+        let bits = n[0].trailing_zeros().min(9);
+        limbs::divide_small(n, 1u32 << bits);
+        shift += bits as usize;
+    }
+    shift
+}
+
+pub fn binary(a: &[u32], b: &[u32]) -> Nat {
+    if a.is_empty() { return b.to_vec(); }
+    if b.is_empty() { return a.to_vec(); }
+    let mut u = a.to_vec();
+    let mut v = b.to_vec();
+    let mut common = strip(&mut u).min(strip(&mut v));
+    loop {
+        let cmp = limbs::order(&u, &v);
+        if cmp == 0 { break; }
+        if cmp < 0 {
+            v = limbs::difference(&v, &u);
+            strip(&mut v);
+        } else {
+            u = limbs::difference(&u, &v);
+            strip(&mut u);
+        }
+    }
+    while common > 0 {
+        let bits = common.min(29);
+        limbs::scale(&mut u, 1u32 << bits, 0);
+        common -= bits;
+    }
+    u
+}
+
+pub struct Bezout {
+    pub divisor: Int,
+    pub x: Int,
+    pub y: Int,
+}
+
+// Preserve divisor = a*x + b*y for both adjacent Euclidean remainders.
+fn advance(prev: Bezout, next: &Bezout) -> Bezout {
+    let (q, r) = prev.divisor.quotient_pair(&next.divisor, false);
+    Bezout {
+        divisor: r,
+        x: prev.x - &q * &next.x,
+        y: prev.y - q * &next.y,
+    }
+}
+
+pub fn extended(a: &Int, b: &Int) -> Bezout {
+    let mut left = Bezout {
+        divisor: signed(false, a.mag.clone()),
+        x: signed(a.negative, vec![1]),
+        y: Int::from(0u32),
+    };
+    let mut right = Bezout {
+        divisor: signed(false, b.mag.clone()),
+        x: Int::from(0u32),
+        y: signed(b.negative, vec![1]),
+    };
+    while !right.divisor.is_zero() {
+        let next = advance(left, &right);
+        left = right;
+        right = next;
+    }
+    left
+}
+
+pub fn report(a: &Int, b: &Int) -> String {
+    let g = binary(&a.mag, &b.mag);
+    let triple = extended(a, b);
+    assert!(limbs::order(&g, &triple.divisor.mag) == 0);
+    let check = a * &triple.x + b * &triple.y;
+    assert!(check.compare(&triple.divisor) == 0);
+    format!("{} {} {}", triple.divisor.decimal(), triple.x.decimal(), triple.y.decimal())
+}

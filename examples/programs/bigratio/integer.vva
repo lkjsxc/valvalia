@@ -1,0 +1,142 @@
+use crate::limbs::{self, Nat, BASE};
+use crate::{text, product, division};
+use std::ops::Neg;
+use std::convert::{From, TryFrom};
+
+#[derive(Clone)]
+pub struct Int {
+    pub negative: bool,
+    pub mag: Nat,
+}
+
+pub fn signed(negative: bool, mag: Nat) -> Int {
+    Int { negative: negative && !mag.is_empty(), mag }
+}
+
+impl From<u32> for Int {
+    fn from(x: u32) -> Int {
+        if (x as u64) < BASE { return signed(false, division::word(x)); }
+        signed(false, vec![(x as u64 % BASE) as u32, (x as u64 / BASE) as u32])
+    }
+}
+
+pub struct WidthError;
+
+impl TryFrom<&Int> for u32 {
+    type Error = WidthError;
+    fn try_from(x: &Int) -> Result<u32, WidthError> {
+        if x.negative || x.mag.len() > 2 { return Err(WidthError); }
+        let mut value = 0u64;
+        for d in text::digits(&x.mag) { value = value * BASE + *d as u64; }
+        u32::try_from(value).map_err(|_| WidthError)
+    }
+}
+
+pub fn parse(s: &str) -> Result<Int, text::BadDigit> {
+    let negative = s.starts_with('-');
+    let skip = if negative || s.starts_with('+') { 1 } else { 0 };
+    let mag = text::parse(&s[skip..]).map_err(|e| text::BadDigit { offset: skip + e.offset })?;
+    Ok(signed(negative, mag))
+}
+
+impl Int {
+    pub fn is_zero(&self) -> bool {
+        self.mag.is_empty()
+    }
+
+    pub fn decimal(&self) -> String {
+        let s = text::decimal(&self.mag);
+        if self.negative { format!("-{s}") } else { s }
+    }
+
+    pub fn compare(&self, other: &Int) -> i32 {
+        if self.negative != other.negative {
+            return if self.negative { -1 } else { 1 };
+        }
+        let cmp = limbs::order(&self.mag, &other.mag);
+        if self.negative { -cmp } else { cmp }
+    }
+
+    fn combine(&self, other: &Int, subtract: bool) -> Int {
+        if self.negative == (other.negative != subtract) {
+            return signed(self.negative, limbs::sum(&self.mag, &other.mag));
+        }
+        if limbs::order(&self.mag, &other.mag) < 0 {
+            signed(!self.negative, limbs::difference(&other.mag, &self.mag))
+        } else {
+            signed(self.negative, limbs::difference(&self.mag, &other.mag))
+        }
+    }
+
+    pub(crate) fn plus(&self, b: &Int) -> Int { self.combine(b, false) }
+    pub(crate) fn minus(&self, b: &Int) -> Int { self.combine(b, true) }
+
+    pub(crate) fn times(&self, b: &Int) -> Int {
+        signed(self.negative != b.negative, product::multiply(&self.mag, &b.mag))
+    }
+
+    pub fn quotient_pair(&self, b: &Int, floor: bool) -> (Int, Int) {
+        let (mut q, mut r) = division::div_rem(&self.mag, &b.mag);
+        let negative = self.negative != b.negative;
+        if floor && negative && !r.is_empty() {
+            q = limbs::sum(&q, &[1]);
+            r = limbs::difference(&b.mag, &r);
+        }
+        let sign = if floor { b.negative } else { self.negative };
+        (signed(negative, q), signed(sign, r))
+    }
+
+    pub(crate) fn quotient(&self, b: &Int) -> Int { self.quotient_pair(b, true).0 }
+    pub(crate) fn remainder(&self, b: &Int) -> Int { self.quotient_pair(b, true).1 }
+
+    pub(crate) fn left(&self, bits: &u32) -> Int {
+        let mut n = self.mag.clone();
+        let mut k = *bits;
+        while k > 0 && !n.is_empty() {
+            let take = k.min(29);
+            limbs::scale(&mut n, 1u32 << take, 0);
+            k -= take;
+        }
+        signed(self.negative, n)
+    }
+
+    pub(crate) fn right(&self, bits: &u32) -> Int {
+        let mut n = self.mag.clone();
+        let mut k = *bits;
+        let mut lost = false;
+        while k > 0 && !n.is_empty() {
+            let take = k.min(29);
+            let r = limbs::divide_small(&mut n, 1u32 << take);
+            lost = lost || r != 0;
+            k -= take;
+        }
+        if self.negative && lost { n = limbs::sum(&n, &[1]); }
+        signed(self.negative, n)
+    }
+}
+
+impl Neg for Int {
+    type Output = Int;
+    fn neg(self) -> Int { signed(!self.negative, self.mag) }
+}
+
+impl Neg for &Int {
+    type Output = Int;
+    fn neg(self) -> Int { signed(!self.negative, self.mag.clone()) }
+}
+
+use crate::numeric::{self, Numeric};
+
+impl numeric::Domain for Int { const FIELD: bool = false; }
+pub struct NotUnit;
+impl Numeric<Int> for Int {
+    type Error = NotUnit;
+    fn identity(&self) -> Int { Int::from(1u32) }
+    fn inverse(&self) -> Result<Int, NotUnit> {
+        if self.mag.len() == 1 && self.mag[0] == 1 { Ok(self.clone()) }
+        else { Err(NotUnit) }
+    }
+    fn exponent(&self, exponent: &Int) -> Result<Int, NotUnit> {
+        numeric::power(self, exponent)
+    }
+}

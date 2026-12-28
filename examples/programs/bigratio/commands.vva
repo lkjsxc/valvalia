@@ -1,0 +1,132 @@
+// Diagnostic commands are kept separate from the expression grammar.
+// Parse arguments before entering operations with nonzero preconditions.
+use crate::integer::{self, Int};
+use crate::{limbs, text, division, product, matrix, gcd, ratio, residue, series, tree};
+
+enum Invalid {
+    Unknown,
+    Arity,
+    Argument(usize),
+}
+
+struct Fields<'a> {
+    words: Vec<&'a str>,
+}
+
+impl<'a> Fields<'a> {
+    fn require(&self, size: usize) -> Result<(), Invalid> {
+        if self.words.len() == size { Ok(()) } else { Err(Invalid::Arity) }
+    }
+
+    fn count(&self, i: usize) -> Result<usize, Invalid> {
+        self.words[i].parse().map_err(|_| Invalid::Argument(i))
+    }
+
+    fn integer(&self, i: usize) -> Result<Int, Invalid> {
+        integer::parse(self.words[i]).map_err(|_| Invalid::Argument(i))
+    }
+
+    fn natural(&self, i: usize) -> Result<limbs::Nat, Invalid> {
+        text::parse(self.words[i]).map_err(|_| Invalid::Argument(i))
+    }
+
+    fn raw(&self, i: usize) -> Result<limbs::Nat, Invalid> {
+        let mut n = Vec::new();
+        for part in self.words[i].split(',') {
+            let digit: u32 = part.parse().map_err(|_| Invalid::Argument(i))?;
+            if u64::from(digit) >= limbs::BASE { return Err(Invalid::Argument(i)); }
+            n.push(digit);
+        }
+        limbs::normalize(&mut n);
+        Ok(n)
+    }
+
+    fn limbs(&self) -> Result<String, Invalid> {
+        self.require(3)?;
+        let a = self.raw(1)?;
+        let b = self.raw(2)?;
+        let plus = limbs::sum(&a, &b);
+        let minus = if limbs::order(&a, &b) < 0 {
+            limbs::difference(&b, &a)
+        } else { limbs::difference(&a, &b) };
+        Ok(format!("{} {}", csv(&plus), csv(&minus)))
+    }
+
+    fn unsigned(&self, op: &str) -> Result<String, Invalid> {
+        self.require(3)?;
+        let a = self.natural(1)?;
+        let b = self.natural(2)?;
+        if op == "mul" { return Ok(text::decimal(&product::multiply(&a, &b))); }
+        if op == "school" { return Ok(text::decimal(&product::school(&a, &b))); }
+        if b.is_empty() { return Ok(String::from("zero")); }
+        let (q, r) = division::div_rem(&a, &b);
+        Ok(format!("{} {}", text::decimal(&q), text::decimal(&r)))
+    }
+
+    fn signed(&self, op: &str) -> Result<String, Invalid> {
+        self.require(4)?;
+        let a = self.integer(1)?;
+        let b = self.integer(2)?;
+        let c = self.integer(3)?;
+        if op == "int" { return Ok(matrix::run(a, b, c)); }
+        if op == "power" { return Ok(residue::ordinary(a, b, c)); }
+        Ok(residue::report(a, b, c))
+    }
+}
+
+fn csv(n: &[u32]) -> String {
+    if n.is_empty() { return String::from("0"); }
+    let mut s = String::new();
+    for x in n {
+        if !s.is_empty() { s.push(','); }
+        s.push_str(&x.to_string());
+    }
+    s
+}
+
+fn dispatch(request: &str) -> Result<String, Invalid> {
+    let fields = Fields { words: request.split_whitespace().collect() };
+    if fields.words.is_empty() { return Err(Invalid::Unknown); }
+    let op = fields.words[0];
+    match op {
+        "tree" | "serial" => {
+            let body = request.trim_start();
+            Ok(tree::run(&body[op.len()..], op == "tree"))
+        }
+        "limbs" => fields.limbs(),
+        "text" => {
+            fields.require(2)?;
+            match text::parse(fields.words[1]) {
+                Ok(n) => Ok(format!("{} {}", text::decimal(&n), text::hexadecimal(&n))),
+                Err(e) => Ok(format!("digit {}", e.offset)),
+            }
+        }
+        "mul" | "school" | "divrem" => fields.unsigned(op),
+        "mod" | "int" | "power" => fields.signed(op),
+        "gcd" => {
+            fields.require(3)?;
+            let a = fields.integer(1)?;
+            let b = fields.integer(2)?;
+            Ok(gcd::report(&a, &b))
+        }
+        "ratio" => {
+            fields.require(4)?;
+            Ok(ratio::report(fields.words[1], fields.words[2], fields.count(3)?))
+        }
+        "e" | "pi" => {
+            fields.require(2)?;
+            let places = fields.count(1)?;
+            if op == "e" { Ok(series::e(places)) } else { Ok(series::pi(places)) }
+        }
+        _ => Err(Invalid::Unknown),
+    }
+}
+
+pub fn run(request: &str) -> String {
+    match dispatch(request) {
+        Ok(result) => result,
+        Err(Invalid::Unknown) => String::from("unknown"),
+        Err(Invalid::Arity) => String::from("arity"),
+        Err(Invalid::Argument(i)) => format!("argument {i}"),
+    }
+}

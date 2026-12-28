@@ -1,0 +1,40 @@
+// Exercise all ownership variants on the same inputs. The caller checks
+// the representative from each group against the external oracle.
+use crate::integer::Int;
+use std::convert::TryFrom;
+
+macro_rules! audit {
+    ($a:ident, $b:ident, $op:tt, $update:tt) => {{
+        let expected = &$a $op &$b;
+        let owned = $a.clone() $op $b.clone();
+        let left = &$a $op $b.clone();
+        let right = $a.clone() $op &$b;
+        let mut first = $a.clone();
+        first $update $b.clone();
+        let mut second = $a.clone();
+        second $update &$b;
+        assert!(expected.compare(&owned) == 0);
+        assert!(expected.compare(&left) == 0);
+        assert!(expected.compare(&right) == 0);
+        assert!(expected.compare(&first) == 0);
+        assert!(expected.compare(&second) == 0);
+        expected.decimal()
+    }};
+}
+
+pub fn run(a: Int, b: Int, count: Int) -> String {
+    let Ok(k) = u32::try_from(&count) else { return String::from("width"); };
+    if b.is_zero() { return String::from("zero"); }
+    let plus = audit!(a, b, +, +=);
+    let minus = audit!(a, b, -, -=);
+    let times = audit!(a, b, *, *=);
+    let q = audit!(a, b, /, /=);
+    let r = audit!(a, b, %, %=);
+    let l = audit!(a, k, <<, <<=);
+    let h = audit!(a, k, >>, >>=);
+    let (t, u) = a.quotient_pair(&b, false);
+    let neg = -&a;
+    let moved = -a;
+    assert!(neg.compare(&moved) == 0);
+    format!("{plus} {minus} {times} {q} {r} {l} {h} {} {} {}", t.decimal(), u.decimal(), neg.decimal())
+}

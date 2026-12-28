@@ -1,0 +1,134 @@
+use crate::integer::{self, signed, Int};
+use crate::{gcd, division, text, limbs};
+use std::ops::Neg;
+
+#[derive(Clone)]
+pub struct Ratio {
+    pub num: Int,
+    pub den: Int,
+}
+
+fn one(n: &Int) -> bool {
+    n.mag.len() == 1 && n.mag[0] == 1
+}
+
+pub fn whole(value: Int) -> Ratio {
+    Ratio { num: value, den: Int::from(1u32) }
+}
+
+pub fn reduced(a: Int, b: Int) -> Option<Ratio> {
+    if b.is_zero() { return None; }
+    if a.is_zero() { return Some(whole(a)); }
+    let neg = a.negative != b.negative;
+    if one(&b) { return Some(whole(signed(neg, a.mag))); }
+    let g = gcd::binary(&a.mag, &b.mag);
+    if g.len() == 1 && g[0] == 1 {
+        return Some(Ratio { num: signed(neg, a.mag), den: signed(false, b.mag) });
+    }
+    let (top, r) = division::div_rem(&a.mag, &g);
+    let (bottom, s) = division::div_rem(&b.mag, &g);
+    assert!(r.is_empty() && s.is_empty());
+    Some(Ratio { num: signed(neg, top), den: signed(false, bottom) })
+}
+
+impl Ratio {
+    pub fn exact(&self) -> String {
+        if one(&self.den) { return self.num.decimal(); }
+        format!("{}/{}", self.num.decimal(), self.den.decimal())
+    }
+
+    // Truncate toward zero, retaining the requested number of places.
+    pub fn fixed(&self, places: usize) -> String {
+        let mut n = vec![0u32; places / 9];
+        n.extend_from_slice(&self.num.mag);
+        let mut factor = 1u32;
+        for _ in 0..places % 9 { factor *= 10; }
+        limbs::scale(&mut n, factor, 0);
+        let (q, _) = division::div_rem(&n, &self.den.mag);
+        let digits = text::decimal(&q);
+        let mut output = String::new();
+        if self.num.negative && !q.is_empty() { output.push('-'); }
+        if places == 0 {
+            output.push_str(&digits);
+        } else if digits.len() <= places {
+            output.push_str("0.");
+            for _ in digits.len()..places { output.push('0'); }
+            output.push_str(&digits);
+        } else {
+            let point = digits.len() - places;
+            output.push_str(&digits[..point]);
+            output.push('.');
+            output.push_str(&digits[point..]);
+        }
+        output
+    }
+
+    pub fn compare(&self, other: &Ratio) -> i32 {
+        let left = &self.num * &other.den;
+        let right = &other.num * &self.den;
+        left.compare(&right)
+    }
+
+    pub(crate) fn plus(&self, b: &Ratio) -> Ratio {
+        let n = &self.num * &b.den + &b.num * &self.den;
+        reduced(n, &self.den * &b.den).unwrap()
+    }
+
+    pub(crate) fn minus(&self, b: &Ratio) -> Ratio {
+        let n = &self.num * &b.den - &b.num * &self.den;
+        reduced(n, &self.den * &b.den).unwrap()
+    }
+
+    pub(crate) fn times(&self, b: &Ratio) -> Ratio {
+        reduced(&self.num * &b.num, &self.den * &b.den).unwrap()
+    }
+
+    pub(crate) fn quotient(&self, b: &Ratio) -> Ratio {
+        reduced(&self.num * &b.den, &self.den * &b.num).unwrap()
+    }
+
+    pub fn floor(&self) -> Int {
+        &self.num / &self.den
+    }
+}
+
+impl Neg for Ratio {
+    type Output = Ratio;
+    fn neg(self) -> Ratio { Ratio { num: -self.num, den: self.den } }
+}
+
+impl Neg for &Ratio {
+    type Output = Ratio;
+    fn neg(self) -> Ratio { Ratio { num: -&self.num, den: self.den.clone() } }
+}
+
+fn read(s: &str) -> Option<Ratio> {
+    let (p, q) = s.split_once('/')?;
+    reduced(integer::parse(p).ok()?, integer::parse(q).ok()?)
+}
+
+pub fn report(x: &str, y: &str, places: usize) -> String {
+    let Some(a) = read(x) else { return String::from("zero"); };
+    let Some(b) = read(y) else { return String::from("zero"); };
+    let plus = (&a + &b).exact();
+    let minus = (&a - &b).exact();
+    let times = (&a * &b).exact();
+    let div = if b.num.is_zero() { String::from("zero") } else { (&a / &b).exact() };
+    let cmp = a.compare(&b);
+    format!("{} {} {cmp} {plus} {minus} {times} {div} {}", a.exact(), b.exact(), a.fixed(places))
+}
+
+use crate::numeric::{self, Numeric};
+pub struct Zero;
+
+impl numeric::Domain for Ratio { const FIELD: bool = true; }
+impl Numeric<Int> for Ratio {
+    type Error = Zero;
+    fn identity(&self) -> Ratio { whole(Int::from(1u32)) }
+    fn inverse(&self) -> Result<Ratio, Zero> {
+        reduced(self.den.clone(), self.num.clone()).ok_or(Zero)
+    }
+    fn exponent(&self, exponent: &Int) -> Result<Ratio, Zero> {
+        numeric::power(self, exponent)
+    }
+}

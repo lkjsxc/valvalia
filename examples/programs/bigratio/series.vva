@@ -1,0 +1,120 @@
+// Fixed point with an extra two blocks of guard digits. During the
+// recurrences a block may exceed RADIX. Carrying once at the end avoids
+// a second traversal for every term.
+use crate::limbs::{Nat, BASE};
+use crate::text;
+
+const RADIX: u128 = 1_000_000_000_000_000_000;
+const MAX_DIGITS: usize = 4000;
+
+struct Fixed {
+    // Big endian, with the point before the first block.
+    blocks: Vec<u128>,
+}
+
+fn blank(places: usize) -> Fixed {
+    Fixed { blocks: vec![0u128; (places + 17) / 18 + 2] }
+}
+
+impl Fixed {
+    // x <- (constant + factor*x) / divisor
+    // Each quotient digit contributes at its own place even if >= RADIX.
+    // The unrepresented remainder is less than one final block unit.
+    fn advance(&mut self, constant: u128, factor: u128, divisor: u128) {
+        let mut carry = constant;
+        let mut i = 0;
+        while i < self.blocks.len() {
+            let wide = RADIX * carry + self.blocks[i] * factor;
+            // One wide divide. Reconstruct the remainder from its quotient.
+            let digit = wide / divisor;
+            self.blocks[i] = digit;
+            carry = wide - digit * divisor;
+            i += 1;
+        }
+    }
+
+    fn magnitude(&self) -> Nat {
+        let mut result = Vec::new();
+        let mut carry = 0u128;
+        for block in self.blocks.iter().rev() {
+            let wide = carry + *block;
+            let digit = wide % RADIX;
+            result.push((digit % BASE as u128) as u32);
+            result.push((digit / BASE as u128) as u32);
+            carry = wide / RADIX;
+        }
+        result.push(carry as u32);
+        result
+    }
+
+    fn print(&self, places: usize) -> String {
+        let n = self.magnitude();
+        let digits = text::decimal(&n);
+        let mut result = digits[..1].to_string();
+        if places != 0 {
+            result.push('.');
+            result.push_str(&digits[1..1+places]);
+        }
+        result
+    }
+}
+
+// F(k) = 1/(k+1) + 1/((k+1)(k+2)) + ...
+// Four substitutions of F(k) = (1 + F(k+1))/(k+1).
+pub fn e(places: usize) -> String {
+    if places > MAX_DIGITS { return String::from("precision"); }
+    let mut f = blank(places);
+    // Every factor above 100 adds at least two decimal digits.
+    let mut k = 100 + 4 * ((places + 64) / 8);
+    while k > 0 {
+        k -= 4;
+        let a = k as u128 + 1;
+        let b = a + 1;
+        let c = a + 2;
+        let d = a + 3;
+        let cd = c * d;
+        f.advance((b + 1) * cd + d + 1, 1, a * b * cd);
+    }
+    f.advance(1, 1, 1);
+    f.print(places)
+}
+
+// S(k) = 1 - (2k+1)/((2k+3)q^2) * S(k+1).
+// Evaluate two terms at a time to keep every intermediate positive.
+fn arc(q: u128, mut k: usize, places: usize) -> Fixed {
+    let mut f = blank(places);
+    let square = q * q;
+    while k > 0 {
+        k -= 2;
+        let a = 2 * k as u128 + 1;
+        let b = a + 2;
+        let c = a + 4;
+        let base = square * b;
+        let next = square * c;
+        f.advance((base - a) * next, a * b, base * next);
+    }
+    f.advance(0, 1, q);
+    f
+}
+
+pub fn pi(places: usize) -> String {
+    if places > MAX_DIGITS { return String::from("precision"); }
+    // 5^6 > 10^4 and 239^2 > 10^4. Both omitted tails are far
+    // below the last requested digit.
+    let groups = (places + 64) / 8;
+    let a = arc(5, 6 * groups, places);
+    let b = arc(239, 2 * groups, places);
+    // pi = 16 atan(1/5) - 4 atan(1/239).
+    let mut x = a.magnitude();
+    let mut y = b.magnitude();
+    crate::limbs::scale(&mut x, 16, 0);
+    crate::limbs::scale(&mut y, 4, 0);
+    let n = crate::limbs::difference(&x, &y);
+    let digits = text::decimal(&n);
+    let mut result = digits[..1].to_string();
+    if places > 0 {
+        result.push('.');
+        result.push_str(&digits[1..1+places]);
+    }
+    result
+}

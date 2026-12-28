@@ -1,0 +1,59 @@
+use crate::integer::Int;
+use crate::ratio::{Ratio, whole};
+
+struct Binding {
+    name: String,
+    value: Ratio,
+}
+
+struct Function {
+    name: String,
+    apply: Box<dyn Fn(&Ratio) -> Ratio>,
+}
+
+fn multiplier(name: &str, factor: u32) -> Function {
+    let scale = whole(Int::from(factor));
+    Function {
+        name: name.to_string(),
+        apply: Box::new(move |x| x * &scale),
+    }
+}
+
+pub struct Environment {
+    bindings: Vec<Binding>,
+    functions: Vec<Function>,
+}
+
+pub fn new() -> Environment {
+    let mut functions = Vec::new();
+    functions.push(multiplier("double", 2));
+    functions.push(multiplier("triple", 3));
+    functions.push(Function {
+        name: String::from("floor"),
+        apply: Box::new(|x| whole(x.floor())),
+    });
+    Environment { bindings: Vec::new(), functions }
+}
+
+impl Environment {
+    pub fn store(&mut self, name: &str, value: Ratio) {
+        for entry in self.bindings.iter_mut() {
+            if entry.name.as_str() == name {
+                entry.value = value;
+                return;
+            }
+        }
+        self.bindings.push(Binding { name: name.to_string(), value });
+    }
+
+    pub fn value(&self, name: &str) -> Option<Ratio> {
+        self.bindings.iter().find(|b| b.name.as_str() == name).map(|b| b.value.clone())
+    }
+
+    pub fn call(&self, name: &str, arg: &Ratio) -> Option<Ratio> {
+        for f in &self.functions {
+            if f.name.as_str() == name { return Some((f.apply)(arg)); }
+        }
+        None
+    }
+}

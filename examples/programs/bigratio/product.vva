@@ -1,0 +1,65 @@
+use crate::limbs::{BASE, Nat, normalize, accumulate, remove, sum};
+
+const CUTOFF: usize = 24;
+
+// Output is a zero-filled buffer with exactly a.len() + b.len() slots.
+fn rows(a: &[u32], b: &[u32], out: &mut [u32]) {
+    let mut i = 0;
+    while i < a.len() {
+        let x = a[i] as u64;
+        let mut carry = 0u64;
+        let mut j = 0;
+        while j < b.len() {
+            let k = i + j;
+            let wide = x * b[j] as u64 + out[k] as u64 + carry;
+            carry = wide / BASE;
+            out[k] = (wide % BASE) as u32;
+            j += 1;
+        }
+        out[i + j] = carry as u32;
+        i += 1;
+    }
+}
+
+pub fn school(a: &[u32], b: &[u32]) -> Nat {
+    let mut out = vec![0u32; a.len() + b.len()];
+    rows(a, b, &mut out);
+    normalize(&mut out);
+    out
+}
+
+fn write_product(a: &[u32], b: &[u32], out: &mut [u32]) {
+    let half = a.len().max(b.len()) / 2;
+    if a.len().min(b.len()) < CUTOFF || a.len().min(b.len()) <= half {
+        rows(a, b, out);
+        return;
+    }
+    let (a0, a1) = a.split_at(half);
+    let (b0, b1) = b.split_at(half);
+    // Reserve all digits for the middle term, including zeros at the
+    // high end. Subtraction can run across the two destination slices.
+    let left = sum(a0, a1);
+    let right = sum(b0, b1);
+    let mut middle = vec![0u32; left.len() + right.len()];
+    write_product(&left, &right, &mut middle);
+    {
+        let (low, high) = out.split_at_mut(2 * half);
+        write_product(a0, b0, low);
+        write_product(a1, b1, high);
+        let borrow_low = remove(&mut middle, low);
+        let borrow_high = remove(&mut middle, high);
+        assert!(borrow_low == 0 && borrow_high == 0);
+    }
+    // (a0+a1)(b0+b1) - low - high = a0*b1 + a1*b0.
+    normalize(&mut middle);
+    let carry = accumulate(&mut out[half..], &middle);
+    assert!(carry == 0);
+}
+
+pub fn multiply(a: &[u32], b: &[u32]) -> Nat {
+    if a.is_empty() || b.is_empty() { return Vec::new(); }
+    let mut out = vec![0u32; a.len() + b.len()];
+    write_product(a, b, &mut out);
+    normalize(&mut out);
+    out
+}
