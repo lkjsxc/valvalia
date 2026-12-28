@@ -1,0 +1,21 @@
+mod digest;
+
+fn splits(text: &str, out: &mut Stdout) {
+    let data = text.as_bytes();
+    for i in 0..=data.len() {
+        let mut h = digest::start();
+        h.update(&data[..i]);
+        h.update(&data[i..]);
+        let id = h.finish();
+        out.write(format!("{i} {id}\n").as_bytes());
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let script = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for line in script.lines() {
+        if let Some(text) = line.strip_prefix("splits ") {
+            splits(text, &mut out);
+        }
+    }
+}
