@@ -67,16 +67,8 @@ pub fn run(log: &str) -> String {
         if op == "insert" || op == "delete" || op == "replace" {
             let change = edit::parse(op, arg).unwrap();
             let annotated = marks.is_some();
-            if crate::overwrite::attempt(&mut text, &change) {
-                marks = crate::anchors::apply(&marks, &change);
-            } else {
-                match edit::apply(&text, &change) {
-                    Ok(next) => {
-                        marks = crate::anchors::apply(&marks, &change);
-                        text = next;
-                    }
-                    Err(e) => output.push_str(&format!("{} ", edit::message(e))),
-                }
+            if let Err(e) = crate::document::apply(&mut text, &mut marks, &change) {
+                output.push_str(&format!("{} ", edit::message(e)));
             }
             if annotated {
                 output.push_str(crate::marks::describe(&marks).trim_end());

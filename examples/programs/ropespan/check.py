@@ -1,3 +1,4 @@
+import random
 """Generate logs and compare each reply with independent Python and Rust answers."""
 import argparse
 import os
@@ -234,6 +235,15 @@ def fixtures(n):
         for key in range(1, 5):
             c.version("view", key)
         c.version("save", 2)
+    if n >= 11:
+        c.reset("éab\n")
+        c.mark(1, 0, 5)
+        c.mark(2, 2, 4)
+        c.edit(2, 4, "α")
+        c.edit(0, 2, "aa")
+        c.edit(4, 5, "b")
+        c.edit(3, 4, "x")
+        c.edit(4, 5, "\n")
     return c
 
 
@@ -284,22 +294,62 @@ def touching(tmp, witness, engine):
     print(f"{engine} touching comparator correct=hits mutant=hits 7", flush=True)
 
 
+def workload():
+    rng = random.Random(422030)
+    c = Cases()
+    c.reset("α" * 36)
+    for key in range(4):
+        c.mark(key, 2*key, 72-2*key)
+    for i in range(500):
+        a = 2 * rng.randrange(4, 32)
+        c.edit(a, a+2, rng.choice("βγδε"))
+        x = rng.randrange(76)
+        c.query(x, x + rng.randrange(9))
+        if i % 10 == 0:
+            c.version("save", i // 10)
+    for i in range(50):
+        c.version("view", i)
+    return c
+
+
+def speed(engine, witness):
+    c = workload()
+    data = "".join(line + "\n" for line in c.commands).encode()
+    compare(c, run([witness], data), "rust speed")
+    ans = run([COMPILER, "run", HERE / "speed.vva", "--engine", engine,
+               "--grant", "input", "--grant", "out", "--grant", "timer"], data, 240)
+    result, timing = ans.rsplit(b"ns ", 1)
+    compare(c, result, engine)
+    values = list(map(int, timing.split()))
+    assert len(values) == 3 and min(values) > 0
+    print(f"{engine} seed 422030 edits=500 ranges=500 saves=50 views=50 "
+          f"complete {len(c.answers)} replies, edit/query/save ns {values}", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 11))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 12))
+    p.add_argument("--suite", choices=["all", "replay", "timing"], default="all")
     args = p.parse_args()
+    if args.suite == "timing" and args.through < 11:
+        p.error("timing begins at stage 11")
     c = fixtures(args.through)
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as tmp:
         witness = Path(tmp) / "oracle"
         run([RUSTC, "--edition=2021", HERE / "fixtures/oracle.rs", "-o", witness])
-        verify(c, args.engine, witness)
-        if args.through >= 8:
+        if args.suite in ("all", "replay"):
+            verify(c, args.engine, witness)
+        if args.through >= 8 and args.suite in ("all", "replay"):
             touching(tmp, witness, args.engine)
-    count = len(c.commands)
-    print(f"{args.engine} through {args.through} complete {count}/{count} replies")
+        if args.through >= 11 and args.suite in ("all", "timing"):
+            speed(args.engine, witness)
+    count = len(c.commands) if args.suite != "timing" else 0
+    if args.through >= 11 and args.suite != "replay":
+        count += len(workload().commands)
+    print(f"{args.engine} through {args.through} complete {args.suite} {count}/{count} replies")
 
 
 if __name__ == "__main__":

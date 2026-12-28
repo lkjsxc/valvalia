@@ -1,0 +1,73 @@
+mod document;
+mod history;
+mod overwrite;
+mod anchors;
+mod overlap;
+mod selection;
+mod interval;
+mod marks;
+mod chunks;
+mod coordinate;
+mod edit;
+mod cut;
+mod rope;
+mod summary;
+mod leaf;
+mod replay;
+
+// A restricted replay entry that times just the data structure operations.
+// Parsing, invariant walks and response formatting stay outside the intervals.
+pub fn main(mut input: Stdin, mut out: Stdout, mut timer: Clock) {
+    let log = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    let mut text = rope::from_text("");
+    let mut spans: interval::Index = None;
+    let mut versions: Vec<history::Snapshot> = Vec::new();
+    let mut output = String::new();
+    let mut edits = 0usize;
+    let mut queries = 0usize;
+    let mut saves = 0usize;
+    for line in log.lines() {
+        let (op, arg) = line.split_once(' ').unwrap();
+        match op {
+            "set" => {
+                text = rope::from_text(&replay::decode(arg));
+                spans = None;
+                output.push_str(&replay::show(&rope::checked(&text), text.size));
+            }
+            "mark" => {
+                output.push_str(&marks::modify(&text, &mut spans, op, arg));
+            }
+            "replace" => {
+                let change = edit::parse(op, arg).unwrap();
+                let before = timer.nanoseconds().unwrap();
+                document::apply(&mut text, &mut spans, &change).unwrap();
+                edits += timer.nanoseconds().unwrap() - before;
+                output.push_str(&history::describe(&text, &spans));
+            }
+            "range" => {
+                let (start, end) = edit::pair(arg).unwrap();
+                let window = overlap::Window { start, end };
+                let before = timer.nanoseconds().unwrap();
+                let ids = overlap::range(&spans, window);
+                queries += timer.nanoseconds().unwrap() - before;
+                output.push_str(&overlap::report(&ids));
+            }
+            "save" => {
+                let id = edit::position(arg).unwrap();
+                let before = timer.nanoseconds().unwrap();
+                versions.push(history::capture(id, &text, &spans));
+                saves += timer.nanoseconds().unwrap() - before;
+                output.push_str(&history::describe(&text, &spans));
+            }
+            "view" => {
+                let index = edit::position(arg).unwrap();
+                let saved = &versions[index];
+                assert!(index == saved.id);
+                output.push_str(&history::describe(&saved.text, &saved.spans));
+            }
+            _ => panic!("unexpected benchmark operation"),
+        }
+    }
+    output.push_str(&format!("ns {} {} {}\n", edits, queries, saves));
+    out.write(output.as_bytes());
+}

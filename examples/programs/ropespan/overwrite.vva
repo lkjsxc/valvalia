@@ -21,6 +21,16 @@ fn fits(root: &Rope, a: usize, b: usize) -> bool {
     }
 }
 
+// A single non-LF scalar can replace another of the same width
+// without changing bytes, scalar count, line count or final column.
+fn one(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c != '\n' && chars.next().is_none(),
+        None => false,
+    }
+}
+
 fn write(root: &mut Rope, at: usize, data: &str) {
     let node = Rc::make_mut(root);
     let cut = match &node.tree {
@@ -29,7 +39,11 @@ fn write(root: &mut Rope, at: usize, data: &str) {
     };
     if cut == 0 {
         if let Tree::Leaf(text) = &mut node.tree {
+            let same = one(data) && one(&text[at..at + data.len()]);
             text.replace_range(at..at + data.len(), data);
+            if same {
+                return;
+            }
         }
     } else if at < cut {
         if let Tree::Branch(l, _) = &mut node.tree {
