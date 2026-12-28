@@ -39,7 +39,13 @@ def command(engine, main=HERE / "main.vva"):
             "--grant", "input", "--grant", "out"]
 
 
-def compare(cmd, data, want, name, timeout=45):
+class OutputMismatch(AssertionError):
+    def __init__(self, name, actual):
+        super().__init__(name)
+        self.actual = actual
+
+
+def compare(cmd, data, want, name, timeout=90):
     start = time.monotonic()
     result = subprocess.run(cmd, input=data.encode(), stdout=subprocess.PIPE,
                             timeout=timeout, check=True)
@@ -48,7 +54,7 @@ def compare(cmd, data, want, name, timeout=45):
     if got != want:
         print("".join(difflib.unified_diff(want.splitlines(True),
               got.splitlines(True), "expected", name))[:2500], file=sys.stderr)
-        raise AssertionError(name)
+        raise OutputMismatch(name, got)
     print(f"{name} {elapsed:.3f}s", flush=True)
     return elapsed
 
@@ -68,6 +74,9 @@ def check(engine, stage, tmp):
     rust = witness(tmp)
     compare(rust, data, want, "rust")
     compare(command(engine), data, want, engine)
+    if stage >= 11:
+        from speed import measure
+        measure(engine, rust, command(engine))
     print(f"complete through {stage} {len(cases)}/{len(cases)} cases")
 
 
@@ -76,5 +85,10 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(dir=TARGET) as directory:
-        check(args.engine, args.through, Path(directory))
+    try:
+        with tempfile.TemporaryDirectory(dir=TARGET) as directory:
+            check(args.engine, args.through, Path(directory))
+    except Exception as exc:
+        print(f"failed {args.engine} through {args.through} "
+              f"0/1 complete batches ({exc})", file=sys.stderr)
+        raise

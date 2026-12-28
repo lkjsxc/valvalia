@@ -1,8 +1,8 @@
 //! Names are interned from the original buffer. Resolution writes a dense
 //! binder table indexed by syntax node, shared by inference and evaluation.
+use crate::syntax::{error, Error, Kind, Node};
 use std::collections::HashMap;
 use std::rc::Rc;
-use crate::syntax::{Node, Kind, Error, error};
 
 struct Scope {
     name: usize,
@@ -11,13 +11,19 @@ struct Scope {
 }
 
 fn extend(env: &Option<Rc<Scope>>, name: usize, binder: usize) -> Option<Rc<Scope>> {
-    Some(Rc::new(Scope { name, binder, outer: env.clone() }))
+    Some(Rc::new(Scope {
+        name,
+        binder,
+        outer: env.clone(),
+    }))
 }
 
 fn lookup(env: &Option<Rc<Scope>>, name: usize) -> Option<usize> {
     let mut cursor = env.clone();
     while let Some(scope) = cursor {
-        if scope.name == name { return Some(scope.binder); }
+        if scope.name == name {
+            return Some(scope.binder);
+        }
         cursor = scope.outer.clone();
     }
     None
@@ -27,6 +33,13 @@ fn symbols(source: &str, nodes: &[Node]) -> Vec<usize> {
     let mut table: HashMap<&str, usize> = HashMap::new();
     let mut result = Vec::with_capacity(nodes.len());
     for n in nodes {
+        if !matches!(
+            n.kind,
+            Kind::Var | Kind::Bind | Kind::Param | Kind::Construct | Kind::Variant
+        ) {
+            result.push(0);
+            continue;
+        }
         let s = &source[n.at.start..n.at.start + n.at.size];
         let next = table.len();
         result.push(*table.entry(s).or_insert(next));
@@ -53,17 +66,28 @@ impl Links {
                 label = format!("{}:{}", def.line, def.col);
             }
         } else {
-            self.errors.push(error(n.at, &format!("unbound {}", n.text)));
+            self.errors
+                .push(error(n.at, &format!("unbound {}", n.text)));
             label = "?".to_string();
         }
         if self.trace {
-            if !self.report.is_empty() { self.report.push('\n'); }
-            self.report.push_str(&format!("{}:{} {} -> {}", n.at.line, n.at.col, n.text, label));
+            if !self.report.is_empty() {
+                self.report.push('\n');
+            }
+            self.report.push_str(&format!(
+                "{}:{} {} -> {}",
+                n.at.line, n.at.col, n.text, label
+            ));
         }
     }
 
-    fn pattern(&mut self, nodes: &[Node], id: usize, env: &Option<Rc<Scope>>,
-               found: &mut Vec<usize>) {
+    fn pattern(
+        &mut self,
+        nodes: &[Node],
+        id: usize,
+        env: &Option<Rc<Scope>>,
+        found: &mut Vec<usize>,
+    ) {
         let n = &nodes[id];
         if n.kind == Kind::Param && n.text != "_" {
             for old in found.iter() {
@@ -73,8 +97,12 @@ impl Links {
             }
             found.push(id);
         }
-        if n.kind == Kind::Construct { self.reference(nodes, id, env); }
-        for k in &n.kids { self.pattern(nodes, *k, env, found); }
+        if n.kind == Kind::Construct {
+            self.reference(nodes, id, env);
+        }
+        for k in &n.kids {
+            self.pattern(nodes, *k, env, found);
+        }
     }
 
     fn walk(&mut self, nodes: &[Node], id: usize, env: &Option<Rc<Scope>>) {
@@ -86,17 +114,31 @@ impl Links {
                 let scope = extend(env, self.names[k[0]], k[0]);
                 self.walk(nodes, k[1], &scope);
             }
-            Kind::Let | Kind::Rec | Kind::Data => {
+            Kind::Let => {
+                let mut current = id;
+                let mut scope = env.clone();
+                while nodes[current].kind == Kind::Let {
+                    let binding = nodes[current].kids[0];
+                    self.walk(nodes, nodes[binding].kids[0], &scope);
+                    scope = extend(&scope, self.names[binding], binding);
+                    current = nodes[current].kids[1];
+                }
+                self.walk(nodes, current, &scope);
+            }
+            Kind::Rec | Kind::Data => {
                 let last = k.len() - 1;
                 let mut scope = env.clone();
                 for i in 0..last {
                     let b = k[i];
-                    if nodes[b].kind == Kind::Param { continue; }
-                    if n.kind == Kind::Let { self.walk(nodes, nodes[b].kids[0], env); }
+                    if nodes[b].kind == Kind::Param {
+                        continue;
+                    }
                     scope = extend(&scope, self.names[b], b);
                 }
                 if n.kind == Kind::Rec {
-                    for i in 0..last { self.walk(nodes, nodes[k[i]].kids[0], &scope); }
+                    for i in 0..last {
+                        self.walk(nodes, nodes[k[i]].kids[0], &scope);
+                    }
                 }
                 self.walk(nodes, k[last], &scope);
             }
@@ -104,12 +146,18 @@ impl Links {
                 let mut ids = Vec::new();
                 self.pattern(nodes, k[0], env, &mut ids);
                 let mut scope = env.clone();
-                for b in ids { scope = extend(&scope, self.names[b], b); }
+                for b in ids {
+                    scope = extend(&scope, self.names[b], b);
+                }
                 self.walk(nodes, k[1], &scope);
             }
             _ => {
-                if n.kind == Kind::Construct { self.reference(nodes, id, env); }
-                for child in k { self.walk(nodes, *child, env); }
+                if n.kind == Kind::Construct {
+                    self.reference(nodes, id, env);
+                }
+                for child in k {
+                    self.walk(nodes, *child, env);
+                }
             }
         }
     }
@@ -117,8 +165,11 @@ impl Links {
 
 pub fn resolve(source: &str, nodes: &[Node], trace: bool) -> Links {
     let mut links = Links {
-        target: vec![0; nodes.len()], names: symbols(source, nodes),
-        errors: Vec::new(), report: String::new(), trace,
+        target: vec![0; nodes.len()],
+        names: symbols(source, nodes),
+        errors: Vec::new(),
+        report: String::new(),
+        trace,
     };
     links.walk(nodes, nodes.len() - 1, &None);
     links

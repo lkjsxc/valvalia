@@ -1,0 +1,5 @@
+["infer","let id x = x in let f = id in let g = f in (g 1,g true)","(Int, Bool)"]
+["infer","let v = 1 in let rec f x = if x == v then x else f v in f","(Int -> Int)"]
+["infer","match 3 with 00 -> 2 | 1 -> 1 | 0 -> 0 end","1:1 missing 2\n1:33 unreachable arm"]
+["infer","type T = A | B | C(Bool);\nmatch A with A -> 1 end","2:1 missing B\n2:1 missing C(_)"]
+["infer","type T = A | B | C(Bool);\nmatch A with A -> 1 | C(true) -> 2 end","2:1 missing B\n2:1 missing C(false)"]

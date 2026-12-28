@@ -4,7 +4,7 @@ import shutil
 import sys
 import tempfile
 
-from check import HERE, TARGET, command, compare
+from check import HERE, TARGET, OutputMismatch, command, compare
 from oracle import inference_cases
 
 
@@ -23,11 +23,11 @@ def mutation(engine, tmp):
     wrong = command(engine, tmp / "main.vva")
     try:
         compare(wrong, data, want, "overgeneralized")
-    except AssertionError as exc:
-        assert str(exc) == "overgeneralized"
+    except OutputMismatch as exc:
+        if exc.actual != "(a -> (b -> (c, d)))\n":
+            raise
     else:
         raise AssertionError("wrong program accepted by oracle")
-    compare(wrong, data, "(a -> (b -> (c, d)))\n", "specific wrong result")
     print(f"complete {engine} 1/1 wrong version caught")
 
 

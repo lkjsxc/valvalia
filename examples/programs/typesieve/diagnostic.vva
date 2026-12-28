@@ -24,10 +24,15 @@ impl<'a> Reporter for Listing<'a> {
         let start = e.at.col - 1;
         let mut marker = String::new();
         for c in line[..start].chars() {
-            if c == '\t' { marker.push('\t'); }
-            else { marker.push(' '); }
+            if c == '\t' {
+                marker.push('\t');
+            } else {
+                marker.push(' ');
+            }
         }
-        for _ in 0..e.at.size.max(1) { marker.push('^'); }
+        for _ in 0..e.at.size.max(1) {
+            marker.push('^');
+        }
         let title = Compact {}.render(e);
         format!("{}\n{}\n{}", title, line, marker)
     }
@@ -35,7 +40,9 @@ impl<'a> Reporter for Listing<'a> {
 
 fn report(style: &dyn Reporter, errors: &[Error]) -> String {
     let mut lines = Vec::new();
-    for e in errors { lines.push(style.render(e)); }
+    for e in errors {
+        lines.push(style.render(e));
+    }
     lines.join("\n")
 }
 

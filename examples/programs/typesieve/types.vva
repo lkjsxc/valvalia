@@ -1,7 +1,7 @@
 //! Terms never borrow cells. Sharing the immutable children makes peeling
 //! an alias cheap, even when its solution is a large function type.
+use crate::syntax::{error, Error, Span};
 use std::rc::Rc;
-use crate::syntax::{Span, Error, error};
 
 #[derive(Clone)]
 pub enum Ty {
@@ -60,14 +60,20 @@ impl Arena {
     pub fn fresh(&mut self, level: usize, name: &str) -> Ty {
         let id = self.cells.len();
         self.cells.push(Cell {
-            parent: id, rank: 0, level, solution: None, name: name.to_string(),
+            parent: id,
+            rank: 0,
+            level,
+            solution: None,
+            name: name.to_string(),
         });
         Ty::Var(id)
     }
 
     fn root(&mut self, id: usize) -> usize {
         let parent = self.cells[id].parent;
-        if id == parent { return id; }
+        if id == parent {
+            return id;
+        }
         let r = self.root(parent);
         self.cells[id].parent = r;
         r
@@ -95,12 +101,16 @@ impl Arena {
     }
 
     fn join(&mut self, a: usize, b: usize) {
-        if a == b { return; }
+        if a == b {
+            return;
+        }
         if self.cells[a].rank < self.cells[b].rank {
             self.join(b, a);
             return;
         }
-        if self.cells[a].rank == self.cells[b].rank { self.cells[a].rank += 1; }
+        if self.cells[a].rank == self.cells[b].rank {
+            self.cells[a].rank += 1;
+        }
         let level = self.cells[a].level.min(self.cells[b].level);
         self.cells[a].level = level;
         self.cells[b].parent = a;
@@ -111,14 +121,18 @@ impl Arena {
     fn occurs(&mut self, id: usize, ty: &Ty) -> bool {
         match self.head(ty) {
             Ty::Var(v) => {
-                if v == id { return true; }
+                if v == id {
+                    return true;
+                }
                 let level = self.cells[id].level.min(self.cells[v].level);
                 self.cells[v].level = level;
                 false
             }
             Ty::Con(_, fields) => {
                 for t in fields.iter() {
-                    if self.occurs(id, t) { return true; }
+                    if self.occurs(id, t) {
+                        return true;
+                    }
                 }
                 false
             }
@@ -129,7 +143,12 @@ impl Arena {
         let mut printer = crate::render::Printer::new(self, true);
         let first = printer.visit(left);
         let second = printer.visit(right);
-        Mismatch { at, left: first, right: second, infinite }
+        Mismatch {
+            at,
+            left: first,
+            right: second,
+            infinite,
+        }
     }
 
     pub fn unify(&mut self, left: &Ty, right: &Ty, at: Span) -> Result<(), Mismatch> {
@@ -138,18 +157,24 @@ impl Arena {
         match (&a, &b) {
             (Ty::Var(x), Ty::Var(y)) => self.join(*x, *y),
             (Ty::Var(x), _) => {
-                if self.occurs(*x, &b) { return Err(self.failure(at, &a, &b, true)); }
+                if self.occurs(*x, &b) {
+                    return Err(self.failure(at, &a, &b, true));
+                }
                 self.cells[*x].solution = Some(b.clone());
             }
             (_, Ty::Var(y)) => {
-                if self.occurs(*y, &a) { return Err(self.failure(at, &a, &b, true)); }
+                if self.occurs(*y, &a) {
+                    return Err(self.failure(at, &a, &b, true));
+                }
                 self.cells[*y].solution = Some(a.clone());
             }
             (Ty::Con(f, xs), Ty::Con(g, ys)) => {
                 if f != g || xs.len() != ys.len() {
                     return Err(self.failure(at, &a, &b, false));
                 }
-                for i in 0..xs.len() { self.unify(&xs[i], &ys[i], at)?; }
+                for i in 0..xs.len() {
+                    self.unify(&xs[i], &ys[i], at)?;
+                }
             }
         }
         Ok(())

@@ -1,6 +1,6 @@
 //! Quantified variables stay in the solved graph. A use maps only those
 //! roots to fresh variables, preserving sharing with the enclosing scope.
-use crate::types::{Arena, Ty, Visitor, con};
+use crate::types::{con, Arena, Ty, Visitor};
 
 struct Free<'a> {
     arena: &'a mut Arena,
@@ -12,25 +12,39 @@ impl<'a> Visitor<Ty> for Free<'a> {
     fn visit(&mut self, ty: &Ty) {
         match self.arena.head(ty) {
             Ty::Var(id) => {
-                if !self.seen.contains(&id) { self.seen.push(id); }
+                if !self.seen.contains(&id) {
+                    self.seen.push(id);
+                }
             }
             Ty::Con(_, fields) => {
-                for child in fields.iter() { self.visit(child); }
+                for child in fields.iter() {
+                    self.visit(child);
+                }
             }
         }
     }
 }
 
 fn variables(arena: &mut Arena, ty: &Ty) -> impl Iterator<Item = usize> {
-    let mut collector = Free { arena, seen: Vec::new() };
+    let mut collector = Free {
+        arena,
+        seen: Vec::new(),
+    };
     collector.visit(ty);
     collector.seen.into_iter()
 }
 
 pub fn generalize(arena: &mut Arena, ty: &Ty, depth: usize) -> Vec<usize> {
+    if let Ty::Con(_, fields) = ty {
+        if fields.is_empty() {
+            return Vec::new();
+        }
+    }
     let mut ids = Vec::new();
     for id in variables(arena, ty) {
-        if arena.level(id) > depth { ids.push(id); }
+        if arena.level(id) > depth {
+            ids.push(id);
+        }
     }
     ids
 }
@@ -47,13 +61,17 @@ impl<'a> Visitor<Ty> for Replace<'a> {
         match self.arena.head(ty) {
             Ty::Var(id) => {
                 for i in 0..self.keys.len() {
-                    if self.keys[i] == id { return self.values[i].clone(); }
+                    if self.keys[i] == id {
+                        return self.values[i].clone();
+                    }
                 }
                 Ty::Var(id)
             }
             Ty::Con(name, fields) => {
                 let mut args = Vec::new();
-                for f in fields.iter() { args.push(self.visit(f)); }
+                for f in fields.iter() {
+                    args.push(self.visit(f));
+                }
                 con(&name, args)
             }
         }
@@ -61,9 +79,17 @@ impl<'a> Visitor<Ty> for Replace<'a> {
 }
 
 pub fn instantiate(arena: &mut Arena, ty: &Ty, ids: &[usize], depth: usize) -> Ty {
-    if ids.is_empty() { return ty.clone(); }
+    if ids.is_empty() {
+        return ty.clone();
+    }
     let mut values = Vec::new();
-    for _ in ids { values.push(arena.fresh(depth, "")); }
-    let mut replace = Replace { arena, keys: ids, values };
+    for _ in ids {
+        values.push(arena.fresh(depth, ""));
+    }
+    let mut replace = Replace {
+        arena,
+        keys: ids,
+        values,
+    };
     replace.visit(ty)
 }

@@ -1,9 +1,9 @@
 //! Solve a recursive component under one monomorphic assumption per name.
 //! Only the body after "in" gets the generalized signatures.
-use crate::syntax::{Kind, Node, Error, error};
 use crate::infer::Checker;
-use crate::types::Ty;
 use crate::scheme::generalize;
+use crate::syntax::{error, Error, Kind, Node};
+use crate::types::Ty;
 
 pub fn solve(c: &mut Checker, nodes: &[Node], group: &Node) -> Result<Ty, Error> {
     let k = &group.kids;
@@ -15,7 +15,9 @@ pub fn solve(c: &mut Checker, nodes: &[Node], group: &Node) -> Result<Ty, Error>
             return Err(error(b.at, "recursive value must be a function"));
         }
         for j in 0..i {
-            if nodes[k[j]].text == b.text { return Err(error(b.at, "duplicate function")); }
+            if nodes[k[j]].text == b.text {
+                return Err(error(b.at, "duplicate function"));
+            }
         }
         let signature = c.arena.fresh(c.depth, &b.text);
         c.bindings[k[i]] = Some(signature);

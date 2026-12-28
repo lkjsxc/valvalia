@@ -1,8 +1,8 @@
 //! Declarations are a prefix. Constructor field types are syntax templates,
 //! expanded with fresh actuals at each pattern or expression occurrence.
-use crate::syntax::{Kind, Node, Error, error};
-use crate::types::{Ty, con};
 use crate::infer::Checker;
+use crate::syntax::{error, Error, Kind, Node};
+use crate::types::{con, Ty};
 
 pub struct Definition {
     pub id: usize,
@@ -16,7 +16,9 @@ pub struct Catalog {
 impl Catalog {
     pub fn find(&self, nodes: &[Node], name: &str) -> Option<usize> {
         for i in 0..self.definitions.len() {
-            if nodes[self.definitions[i].id].text == name { return Some(i); }
+            if nodes[self.definitions[i].id].text == name {
+                return Some(i);
+            }
         }
         None
     }
@@ -26,7 +28,9 @@ impl Catalog {
             let d = &self.definitions[i];
             let k = &nodes[d.id].kids;
             for j in d.arity..k.len() - 1 {
-                if k[j] == tag { return Some(i); }
+                if k[j] == tag {
+                    return Some(i);
+                }
             }
         }
         None
@@ -37,7 +41,9 @@ impl Catalog {
         let k = &nodes[def.id].kids;
         let mut arity = None;
         for i in 0..def.arity {
-            if n.text == nodes[k[i]].text { arity = Some(0usize); }
+            if n.text == nodes[k[i]].text {
+                arity = Some(0usize);
+            }
         }
         match n.text.as_str() {
             "Int" | "Bool" => arity = Some(0),
@@ -50,9 +56,15 @@ impl Catalog {
                 }
             }
         }
-        let Some(count) = arity else { return Err(error(n.at, "unknown field type")); };
-        if n.kids.len() != count { return Err(error(n.at, "wrong type arity")); }
-        for child in &n.kids { self.validate(nodes, *child, def)?; }
+        let Some(count) = arity else {
+            return Err(error(n.at, "unknown field type"));
+        };
+        if n.kids.len() != count {
+            return Err(error(n.at, "wrong type arity"));
+        }
+        for child in &n.kids {
+            self.validate(nodes, *child, def)?;
+        }
         Ok(())
     }
 
@@ -62,7 +74,8 @@ impl Catalog {
             return Err(error(n.at, "expected uppercase type"));
         }
         if matches!(n.text.as_str(), "Int" | "Bool" | "Tuple" | "Fn" | "List")
-            || self.find(nodes, &n.text).is_some() {
+            || self.find(nodes, &n.text).is_some()
+        {
             return Err(error(n.at, "duplicate type"));
         }
         let mut arity = 0usize;
@@ -70,7 +83,9 @@ impl Catalog {
         let mut names = Vec::new();
         for i in 0..k.len() - 1 {
             let item = &nodes[k[i]];
-            if names.contains(&item.text) { return Err(error(item.at, "duplicate declaration")); }
+            if names.contains(&item.text) {
+                return Err(error(item.at, "duplicate declaration"));
+            }
             names.push(item.text.clone());
             if item.kind == Kind::Param {
                 if !item.text.as_bytes()[0].is_ascii_lowercase() {
@@ -84,7 +99,9 @@ impl Catalog {
         self.definitions.push(Definition { id, arity });
         let def = &self.definitions[self.definitions.len() - 1];
         for i in arity..k.len() - 1 {
-            for field in &nodes[k[i]].kids { self.validate(nodes, *field, def)?; }
+            for field in &nodes[k[i]].kids {
+                self.validate(nodes, *field, def)?;
+            }
         }
         Ok(())
     }
@@ -93,10 +110,14 @@ impl Catalog {
 fn expand(nodes: &[Node], id: usize, formals: &[usize], args: &[Ty]) -> Ty {
     let n = &nodes[id];
     for i in 0..args.len() {
-        if nodes[formals[i]].text == n.text { return args[i].clone(); }
+        if nodes[formals[i]].text == n.text {
+            return args[i].clone();
+        }
     }
     let mut fields = Vec::new();
-    for child in &n.kids { fields.push(expand(nodes, *child, formals, args)); }
+    for child in &n.kids {
+        fields.push(expand(nodes, *child, formals, args));
+    }
     con(&n.text, fields)
 }
 
@@ -116,11 +137,16 @@ pub fn construct(c: &mut Checker, nodes: &[Node], id: usize) -> Result<Ty, Error
     };
     let required = nodes[tag].kids.len();
     if n.kids.len() != required {
-        return Err(error(n.at, &format!("{} expects {} fields", n.text, required)));
+        return Err(error(
+            n.at,
+            &format!("{} expects {} fields", n.text, required),
+        ));
     }
     let arity = c.catalog.definitions[i].arity;
     let mut args = Vec::new();
-    for _ in 0..arity { args.push(c.fresh()); }
+    for _ in 0..arity {
+        args.push(c.fresh());
+    }
     let def = &c.catalog.definitions[i];
     let expected = fields(nodes, def, tag, &args);
     let result = con(&nodes[def.id].text, args);

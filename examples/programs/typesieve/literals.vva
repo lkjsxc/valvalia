@@ -1,0 +1,31 @@
+//! A one-column integer matrix only needs a set of excluded literals.
+//! Once a wildcard occurs, every later arm is redundant.
+use crate::syntax::{error, Error, Kind, Node};
+use std::collections::HashSet;
+
+pub fn check(nodes: &[Node], id: usize, errors: &mut Vec<Error>) {
+    let n = &nodes[id];
+    let mut seen: HashSet<i64> = HashSet::new();
+    let mut complete = false;
+    for i in 1..n.kids.len() {
+        let arm = &nodes[n.kids[i]];
+        let pattern = &nodes[arm.kids[0]];
+        if complete {
+            errors.push(error(arm.at, "unreachable arm"));
+        } else if pattern.kind == Kind::Param {
+            complete = true;
+        } else {
+            let number = pattern.text.parse::<i64>().unwrap();
+            if !seen.insert(number) {
+                errors.push(error(arm.at, "unreachable arm"));
+            }
+        }
+    }
+    if !complete {
+        let mut witness = 0i64;
+        while seen.contains(&witness) {
+            witness += 1;
+        }
+        errors.push(error(n.at, &format!("missing {}", witness)));
+    }
+}

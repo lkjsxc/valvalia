@@ -1,19 +1,20 @@
 mod countdown;
-mod value;
-mod eval;
-mod diagnostic;
 mod coverage;
 mod data;
-mod group;
-mod scheme;
-mod infer;
-mod types;
-mod render;
-mod pairs;
-mod resolve;
-mod syntax;
-mod parser;
+mod diagnostic;
 mod driver;
+mod eval;
+mod group;
+mod infer;
+mod literals;
+mod pairs;
+mod parser;
+mod render;
+mod resolve;
+mod scheme;
+mod syntax;
+mod types;
+mod value;
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();

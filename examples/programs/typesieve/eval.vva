@@ -1,6 +1,8 @@
-use crate::value::{Value, Env, display, lookup_value, closure, group, bind, data, matches_pattern};
-use crate::syntax::{Kind, Node, Error, error};
 use crate::resolve::Links;
+use crate::syntax::{error, Error, Kind, Node};
+use crate::value::{
+    bind, closure, data, display, group, lookup_value, matches_pattern, Env, Value,
+};
 
 struct Machine<'a> {
     nodes: &'a [Node],
@@ -11,13 +13,19 @@ fn binary(n: &Node, a: Value, b: Value) -> Result<Value, Error> {
     if n.text == "::" {
         if let Value::Data(_, xs) = b {
             let mut values = vec![a];
-            for x in xs.iter() { values.push(x.clone()); }
+            for x in xs.iter() {
+                values.push(x.clone());
+            }
             return Ok(data("list", values));
         }
         return Err(error(n.at, "expected list"));
     }
-    let Value::Number(x) = a else { return Err(error(n.at, "expected integer")); };
-    let Value::Number(y) = b else { return Err(error(n.at, "expected integer")); };
+    let Value::Number(x) = a else {
+        return Err(error(n.at, "expected integer"));
+    };
+    let Value::Number(y) = b else {
+        return Err(error(n.at, "expected integer"));
+    };
     let z = match n.text.as_str() {
         "==" => return Ok(Value::Truth(x == y)),
         "<" => return Ok(Value::Truth(x < y)),
@@ -46,7 +54,9 @@ impl<'a> Machine<'a> {
 
     fn aggregate(&self, n: &Node, env: &Env) -> Result<Value, Error> {
         let mut items = Vec::new();
-        for child in &n.kids { items.push(self.eval(*child, env.clone())?); }
+        for child in &n.kids {
+            items.push(self.eval(*child, env.clone())?);
+        }
         Ok(data(&n.text, items))
     }
 
@@ -69,19 +79,26 @@ impl<'a> Machine<'a> {
                 Kind::Call => {
                     let fun = self.eval(k[0], env.clone())?;
                     let arg = self.eval(k[1], env.clone())?;
-                    let Value::Function(f) = fun else { return Err(error(n.at, "expected function")); };
+                    let Value::Function(f) = fun else {
+                        return Err(error(n.at, "expected function"));
+                    };
                     let frame = (f.enter)(arg);
                     id = frame.body;
                     env = frame.env;
                 }
                 Kind::If => {
-                    if let Some(exit) = crate::countdown::advance(self.nodes, self.links, id, &env) {
+                    if let Some(exit) = crate::countdown::advance(self.nodes, self.links, id, &env)
+                    {
                         env = exit;
                         id = k[1];
                         continue;
                     }
                     let cond = self.eval(k[0], env.clone())?;
-                    id = if let Value::Truth(true) = cond { k[1] } else { k[2] };
+                    id = if let Value::Truth(true) = cond {
+                        k[1]
+                    } else {
+                        k[2]
+                    };
                 }
                 Kind::Let => {
                     let val = self.eval(self.nodes[k[0]].kids[0], env.clone())?;

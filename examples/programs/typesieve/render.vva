@@ -8,18 +8,30 @@ pub struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub fn new(arena: &'a mut Arena, labels: bool) -> Printer<'a> {
-        Printer { arena, labels, ids: Vec::new() }
+        Printer {
+            arena,
+            labels,
+            ids: Vec::new(),
+        }
     }
 
     fn letter(&mut self, v: usize) -> String {
         if self.labels {
             let label = self.arena.label(v);
-            if !label.is_empty() { return label; }
+            if !label.is_empty() {
+                return label;
+            }
         }
         let mut i = 0usize;
-        while i < self.ids.len() && self.ids[i] != v { i += 1; }
-        if i == self.ids.len() { self.ids.push(v); }
-        if i >= 26 { return format!("t{}", i); }
+        while i < self.ids.len() && self.ids[i] != v {
+            i += 1;
+        }
+        if i == self.ids.len() {
+            self.ids.push(v);
+        }
+        if i >= 26 {
+            return format!("t{}", i);
+        }
         let c = (b'a' + i as u8) as char;
         c.to_string()
     }
@@ -32,13 +44,21 @@ impl<'a> Visitor<Ty> for Printer<'a> {
             Ty::Var(id) => self.letter(id),
             Ty::Con(name, fields) => {
                 let mut args = Vec::new();
-                for child in fields.iter() { args.push(self.visit(child)); }
+                for child in fields.iter() {
+                    args.push(self.visit(child));
+                }
                 if name == "Fn" && args.len() == 2 {
                     return format!("({} -> {})", args[0], args[1]);
                 }
-                if name == "List" && args.len() == 1 { return format!("[{}]", args[0]); }
-                if name == "Tuple" { return format!("({})", args.join(", ")); }
-                if args.is_empty() { return name; }
+                if name == "List" && args.len() == 1 {
+                    return format!("[{}]", args[0]);
+                }
+                if name == "Tuple" {
+                    return format!("({})", args.join(", "));
+                }
+                if args.is_empty() {
+                    return name;
+                }
                 format!("{}({})", name, args.join(", "))
             }
         }

@@ -1,7 +1,7 @@
-use crate::types::{Ty, Arena, arrow, base, con};
-use crate::syntax::{Node, Kind, Error, error};
-use crate::resolve::Links;
 use crate::render::show;
+use crate::resolve::Links;
+use crate::syntax::{error, Error, Kind, Node};
+use crate::types::{arrow, base, con, Arena, Ty};
 
 pub struct Checker {
     pub arena: Arena,
@@ -17,7 +17,19 @@ pub struct Checker {
 
 impl Checker {
     pub fn new(links: Links, size: usize) -> Checker {
-        Checker { recover: false, errors: Vec::new(), catalog: crate::data::Catalog { definitions: Vec::new() }, matches: Vec::new(), quantified: vec![Vec::new(); size], arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
+        Checker {
+            recover: false,
+            errors: Vec::new(),
+            catalog: crate::data::Catalog {
+                definitions: Vec::new(),
+            },
+            matches: Vec::new(),
+            quantified: vec![Vec::new(); size],
+            arena: Arena::new(),
+            bindings: vec![None; size],
+            links,
+            depth: 0,
+        }
     }
 
     pub fn fresh(&mut self) -> Ty {
@@ -27,7 +39,12 @@ impl Checker {
     fn variable(&mut self, n: &Node, id: usize) -> Result<Ty, Error> {
         let target = self.links.target[id];
         match &self.bindings[target] {
-            Some(ty) => Ok(crate::scheme::instantiate(&mut self.arena, ty, &self.quantified[target], self.depth)),
+            Some(ty) => Ok(crate::scheme::instantiate(
+                &mut self.arena,
+                ty,
+                &self.quantified[target],
+                self.depth,
+            )),
             None => Err(error(n.at, "expected value")),
         }
     }
@@ -39,6 +56,23 @@ impl Checker {
         let wanted = arrow(x, result.clone());
         self.arena.unify(&f, &wanted, n.at)?;
         Ok(result)
+    }
+
+    fn chain(&mut self, nodes: &[Node], start: usize) -> Result<Ty, Error> {
+        let mut current = start;
+        while nodes[current].kind == Kind::Let {
+            let k = &nodes[current].kids;
+            let b = k[0];
+            let rhs = nodes[b].kids[0];
+            self.depth += 1;
+            let result = self.infer(nodes, rhs);
+            self.depth -= 1;
+            let value = result?;
+            self.quantified[b] = crate::scheme::generalize(&mut self.arena, &value, self.depth);
+            self.bindings[b] = Some(value);
+            current = k[1];
+        }
+        self.infer(nodes, current)
     }
 
     fn conditional(&mut self, nodes: &[Node], n: &Node) -> Result<Ty, Error> {
@@ -62,14 +96,18 @@ impl Checker {
         let int = base("Int");
         self.arena.unify(&int, &a, nodes[n.kids[0]].at)?;
         self.arena.unify(&int, &b, nodes[n.kids[1]].at)?;
-        if n.text == "==" || n.text == "<" { return Ok(base("Bool")); }
+        if n.text == "==" || n.text == "<" {
+            return Ok(base("Bool"));
+        }
         Ok(int)
     }
 
     fn aggregate(&mut self, nodes: &[Node], n: &Node) -> Result<Ty, Error> {
         if n.kind == Kind::Pair {
             let mut items = Vec::new();
-            for child in &n.kids { items.push(self.infer(nodes, *child)?); }
+            for child in &n.kids {
+                items.push(self.infer(nodes, *child)?);
+            }
             return Ok(con("Tuple", items));
         }
         let element = self.fresh();
@@ -101,20 +139,14 @@ impl Checker {
             Kind::Match => crate::data::cases(self, nodes, id),
             Kind::Param => {
                 let t = self.arena.fresh(self.depth, &n.text);
-                if n.text != "_" { self.bindings[id] = Some(t.clone()); }
+                if n.text != "_" {
+                    self.bindings[id] = Some(t.clone());
+                }
                 Ok(t)
             }
             Kind::Data => Err(error(n.at, "types must precede expressions")),
             Kind::Rec => crate::group::solve(self, nodes, n),
-            Kind::Let => {
-                let b = k[0];
-                self.depth += 1;
-                let value = self.infer(nodes, nodes[b].kids[0])?;
-                self.depth -= 1;
-                self.quantified[b] = crate::scheme::generalize(&mut self.arena, &value, self.depth);
-                self.bindings[b] = Some(value);
-                self.infer(nodes, k[1])
-            }
+            Kind::Let => self.chain(nodes, id),
             Kind::Function => {
                 let arg = self.arena.fresh(self.depth, &nodes[k[0]].text);
                 self.bindings[k[0]] = Some(arg.clone());
@@ -132,7 +164,9 @@ impl Checker {
     pub fn report(&mut self, nodes: &[Node], result: &Ty) -> String {
         let mut ordered = Vec::new();
         for i in 0..nodes.len() {
-            if self.bindings[i].is_some() { ordered.push(i); }
+            if self.bindings[i].is_some() {
+                ordered.push(i);
+            }
         }
         ordered.sort_by_key(|i| nodes[*i].at.start);
         let mut out = String::new();
