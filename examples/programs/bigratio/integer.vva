@@ -124,3 +124,19 @@ impl Neg for &Int {
     type Output = Int;
     fn neg(self) -> Int { signed(!self.negative, self.mag.clone()) }
 }
+
+use crate::numeric::{self, Numeric};
+
+impl numeric::Domain for Int { const FIELD: bool = false; }
+pub struct NotUnit;
+impl Numeric<Int> for Int {
+    type Error = NotUnit;
+    fn identity(&self) -> Int { Int::from(1u32) }
+    fn inverse(&self) -> Result<Int, NotUnit> {
+        if self.mag.len() == 1 && self.mag[0] == 1 { Ok(self.clone()) }
+        else { Err(NotUnit) }
+    }
+    fn exponent(&self, exponent: &Int) -> Result<Int, NotUnit> {
+        numeric::power(self, exponent)
+    }
+}

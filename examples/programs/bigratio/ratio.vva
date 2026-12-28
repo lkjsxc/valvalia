@@ -117,3 +117,18 @@ pub fn report(x: &str, y: &str, places: usize) -> String {
     let cmp = a.compare(&b);
     format!("{} {} {cmp} {plus} {minus} {times} {div} {}", a.exact(), b.exact(), a.fixed(places))
 }
+
+use crate::numeric::{self, Numeric};
+pub struct Zero;
+
+impl numeric::Domain for Ratio { const FIELD: bool = true; }
+impl Numeric<Int> for Ratio {
+    type Error = Zero;
+    fn identity(&self) -> Ratio { whole(Int::from(1u32)) }
+    fn inverse(&self) -> Result<Ratio, Zero> {
+        reduced(self.den.clone(), self.num.clone()).ok_or(Zero)
+    }
+    fn exponent(&self, exponent: &Int) -> Result<Ratio, Zero> {
+        numeric::power(self, exponent)
+    }
+}

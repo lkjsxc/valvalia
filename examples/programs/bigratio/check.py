@@ -100,6 +100,20 @@ def cases(stage):
         result = [a, b, (a>b)-(a<b), a+b, a-b, a*b, a/b if b else "zero", fixed]
         yield f"ratio {p}/{q} {r}/{s} {k}", " ".join(map(str, result))
     yield "ratio 1/0 2/3 4", "zero"
+    if stage < 8:
+        return
+    for a, e, m in [(-4, 0, 1), (0, 0, 8), (2, -3, 17), (12, -2, 18),
+                    (-31, 13, 65), (BASE**4-71, 123, BASE**3+9), (19, 10001, 29)]:
+        unit = math.gcd(a, m) == 1
+        inv = pow(a, -1, m) if unit else "none"
+        power = pow(a, e, m) if e >= 0 or unit else "none"
+        yield f"mod {a} {e} {m}", f"{(a+e)%m} {a*e%m} {inv} {power}"
+    yield "mod 3 5 0", "modulus"
+    for a, b, e in [(3, 2, -4), (0, -4, -1), (5, 3, 7), (-1, 7, -3), (0, 1, 0)]:
+        f = Fraction(a, b)
+        i = a**e if e >= 0 else (int(a**e) if abs(a)==1 else "none")
+        z = f**e if a or e >= 0 else "zero"
+        yield f"power {a} {b} {e}", f"{a+b} {a*b} {f+b} {f*b} {i} {z}"
 
 
 def batch(engine, stage):
@@ -125,6 +139,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), default=7)
+    parser.add_argument("--through", type=int, choices=range(1, 9), default=8)
     args = parser.parse_args()
     batch(args.engine, args.through)

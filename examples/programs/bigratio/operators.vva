@@ -42,3 +42,7 @@ binary!(Ratio, Add, add, AddAssign, add_assign, Ratio, plus);
 binary!(Ratio, Sub, sub, SubAssign, sub_assign, Ratio, minus);
 binary!(Ratio, Mul, mul, MulAssign, mul_assign, Ratio, times);
 binary!(Ratio, Div, div, DivAssign, div_assign, Ratio, quotient);
+
+use crate::residue::Residue;
+binary!(Residue, Add, add, AddAssign, add_assign, Residue, plus);
+binary!(Residue, Mul, mul, MulAssign, mul_assign, Residue, times);

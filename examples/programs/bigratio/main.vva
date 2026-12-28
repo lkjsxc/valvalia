@@ -1,3 +1,5 @@
+mod numeric;
+mod residue;
 mod ratio;
 mod operators;
 mod gcd;
@@ -71,6 +73,8 @@ fn command(line: &str) -> String {
     if op == "ratio" {
         return ratio::report(x, y, fields.next().unwrap().parse().unwrap());
     }
+    if op == "mod" { return residue::report(x, y, fields.next().unwrap()); }
+    if op == "power" { return residue::ordinary(x, y, fields.next().unwrap()); }
     String::from("unknown")
 }
 

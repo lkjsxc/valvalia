@@ -1,0 +1,83 @@
+use crate::gcd;
+use crate::integer::{self, Int};
+use crate::numeric::{self, Numeric};
+use crate::ratio;
+
+#[derive(Clone)]
+pub struct Residue {
+    pub value: Int,
+    modulus: Int,
+}
+
+pub struct NonUnit;
+
+pub fn modulo(x: &Int, m: &Int) -> Residue {
+    assert!(!m.negative && !m.is_zero());
+    Residue { value: x % m, modulus: m.clone() }
+}
+
+impl Residue {
+    pub(crate) fn plus(&self, other: &Residue) -> Residue {
+        assert!(self.modulus.compare(&other.modulus) == 0);
+        modulo(&(&self.value + &other.value), &self.modulus)
+    }
+
+    pub(crate) fn times(&self, other: &Residue) -> Residue {
+        assert!(self.modulus.compare(&other.modulus) == 0);
+        modulo(&(&self.value * &other.value), &self.modulus)
+    }
+}
+
+impl numeric::Domain for Residue { const FIELD: bool = false; }
+impl Numeric<Int> for Residue {
+    type Error = NonUnit;
+    fn identity(&self) -> Residue { modulo(&Int::from(1u32), &self.modulus) }
+
+    fn inverse(&self) -> Result<Residue, NonUnit> {
+        let result = gcd::extended(&self.value, &self.modulus);
+        if result.divisor.compare(&Int::from(1u32)) != 0 { return Err(NonUnit); }
+        Ok(modulo(&result.x, &self.modulus))
+    }
+
+    fn exponent(&self, exponent: &Int) -> Result<Residue, NonUnit> {
+        numeric::power(self, exponent)
+    }
+}
+
+fn show(value: Result<Residue, NonUnit>) -> String {
+    match value {
+        Ok(r) => r.value.decimal(),
+        Err(_) => String::from("none"),
+    }
+}
+
+pub fn report(x: &str, y: &str, z: &str) -> String {
+    let a = integer::parse(x).ok().unwrap();
+    let e = integer::parse(y).ok().unwrap();
+    let m = integer::parse(z).ok().unwrap();
+    if m.negative || m.is_zero() { return String::from("modulus"); }
+    let r = modulo(&a, &m);
+    let other = modulo(&e, &m);
+    let (s, p) = numeric::pair(&r, &other);
+    let i = show(r.inverse());
+    let pow = show(r.exponent(&e));
+    format!("{} {} {i} {pow}", s.value.decimal(), p.value.decimal())
+}
+
+pub fn ordinary(x: &str, y: &str, z: &str) -> String {
+    let a = integer::parse(x).ok().unwrap();
+    let b = integer::parse(y).ok().unwrap();
+    let e = integer::parse(z).ok().unwrap();
+    let (s, p) = numeric::pair(&a, &b);
+    let fraction = ratio::reduced(a.clone(), b.clone()).unwrap();
+    let (u, v) = numeric::pair(&fraction, &ratio::whole(b));
+    let i = match a.exponent(&e) {
+        Ok(n) => n.decimal(),
+        Err(_) => numeric::inverse_error(&a),
+    };
+    let f = match fraction.exponent(&e) {
+        Ok(n) => n.exact(),
+        Err(_) => numeric::inverse_error(&fraction),
+    };
+    format!("{} {} {} {} {i} {f}", s.decimal(), p.decimal(), u.exact(), v.exact())
+}

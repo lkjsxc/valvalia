@@ -5,8 +5,8 @@ From the repository root with a valvalia compiler in `VALVALIA_COMPILER`
 ```sh
 printf 'limbs 999999999,1 1\ntext 0x2A\n' |
   "$VALVALIA_COMPILER" run examples/programs/bigratio/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/bigratio/check.py native --through 8
 ```
 
 Input is a batch of UTF-8 lines on stdin. Each nonblank line produces one
@@ -49,3 +49,10 @@ algorithm starts with absolute values and signed coefficients.
 difference, product, quotient and the first value truncated toward zero with
 K decimal places. Denominators are positive. A denominator of one is omitted.
 An undefined quotient prints `zero`, as does an invalid denominator.
+
+`mod A E M` prints (A+E) mod M, AE mod M, the inverse of A and A raised
+to E modulo M. M must be positive. Negative exponents require an inverse.
+Missing inverses print `none`. `power A B E` with nonzero B exercises
+the same generic code on integers and fractions. It prints the sum and product
+of A and B, then of A/B and B, then A and A/B each raised to E. A negative
+exponent on zero in the fraction field prints `zero`.

@@ -1,0 +1,37 @@
+use std::ops::{Add, Mul};
+use crate::integer::Int;
+use crate::limbs;
+
+// An explicit lifetime suffices when neither operand is a temporary.
+pub fn pair<'a, T>(x: &'a T, y: &'a T) -> (T, T)
+where &'a T: Add<&'a T, Output = T> + Mul<&'a T, Output = T> {
+    (x + y, x * y)
+}
+
+// E is the exponent type. Only a unit has a multiplicative inverse
+// in the integer ring or in the ring modulo a composite number.
+pub trait Domain { const FIELD: bool; }
+pub trait Numeric<E>: Sized + Domain {
+    type Error;
+    fn identity(&self) -> Self;
+    fn inverse(&self) -> Result<Self, Self::Error>;
+    fn exponent(&self, exponent: &E) -> Result<Self, Self::Error>;
+}
+
+pub fn power<T>(base: &T, exponent: &Int) -> Result<T, T::Error>
+where T: Numeric<Int> + Clone, for<'a> T: Mul<&'a T, Output = T> {
+    let mut value = if exponent.negative { base.inverse()? } else { base.clone() };
+    let mut n = exponent.mag.clone();
+    let mut result = base.identity();
+    while !n.is_empty() {
+        let bit = limbs::divide_small(&mut n, 2);
+        if bit == 1 { result = result * &value; }
+        if !n.is_empty() { value = value.clone() * &value; }
+    }
+    Ok(result)
+}
+
+// In a field only zero lacks an inverse.
+pub fn inverse_error<T: Domain>(_: &T) -> String {
+    if <T as Domain>::FIELD { String::from("zero") } else { String::from("none") }
+}
