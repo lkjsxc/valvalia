@@ -1,0 +1,72 @@
+"""Compare whole text responses, including errors. Run from the repository root."""
+
+import argparse
+import difflib
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+FIX = HERE / "fixtures"
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+OPTIONS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def cases(stage):
+    yield (FIX / "read.trace").read_text(), (FIX / "read.out").read_text()
+    prefix = "read\nrun test\nthread 9 io\n"
+    for line, reason in [
+        ("sample 9 4294967296 1 2", "3 overflow"),
+        ("sample 9 3 2 104", "6 missing"),
+        ("sample 9 3 1 4294967296", "5 overflow"),
+        ("sample 9 0 1 1", "3 weight"),
+        ("sample 9 1 0", "4 depth"),
+        ("sample 9 1 257", "4 depth"),
+        ("sample 9 1 1 -1", "5 number"),
+        ("sample 9 1 1 0 9", "6 extra"),
+        ("thread 9 x", "2 duplicate"),
+        ("sample 8 3 1 1", "2 thread"),
+        ("map + 1 2 bad;name", "5 name"),
+        ("map + 1 2 @12", "5 name"),
+        ("map + 1 2 " + "a" * 65, "5 name"),
+        ("map -", "3 missing"),
+        ("map ?", "2 edit"),
+    ]:
+        yield prefix + line, f"error 3 {reason}\n"
+
+
+def execute(command, data):
+    return subprocess.run(command, input=data, stdout=subprocess.PIPE,
+                          check=True, timeout=50).stdout
+
+
+def compare(label, actual, expected):
+    if actual != expected:
+        delta = difflib.unified_diff(expected.decode().splitlines(True),
+                                     actual.decode().splitlines(True), "expected", label)
+        raise AssertionError("".join(delta)[:2500])
+
+
+def run(engine, stage, tmp):
+    fixtures = list(cases(stage))
+    data = "\n%%\n".join(case.rstrip("\n") for case, _ in fixtures).encode() + b"\n"
+    expected = "".join(reply + "%%\n" for _, reply in fixtures).encode()
+    witness = tmp / "rust"
+    subprocess.run(["rustc", "--edition=2024", HERE / "witness.rs", "-o", witness],
+                   timeout=30, check=True)
+    compare("rust", execute([witness], data), expected)
+    cmd = [V, "run", HERE / "main.vva", *OPTIONS, "--engine", engine, *GRANTS]
+    compare(engine, execute(cmd, data), expected)
+    print(f"complete through {stage} | {engine} and Rust | {len(fixtures)}/{len(fixtures)} requests")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    Path("target").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir="target") as directory:
+        run(args.engine, args.through, Path(directory))

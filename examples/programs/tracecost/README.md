@@ -1,0 +1,35 @@
+# Trace Cost
+
+Read a synthetic CPU trace on stdin. The first line selects a report. Separate
+requests with a line containing only `%%`. Each response ends with `%%`.
+A parse error replaces the entire report with `error LINE FIELD REASON`.
+Lines start at 1 after the report selector. Fields start at 1 and count the
+verb. Line 0 refers to the selector or an invalid UTF-8 stream.
+
+    read
+    run capture
+    thread 4 main
+    map + 100 110 parse
+    sample 4 7 1 104
+
+`read` emits canonical records with thread declarations first, replacing the
+sample depth with its zero-based sequence number before the thread ID.
+Use ASCII whitespace between fields. Names are 1–64 ASCII letters, digits,
+dots, underscores or hyphens. Thread IDs are unique within a run. Declare a
+thread before its samples. A sample gives thread ID, positive weight, depth
+(1–256), then exactly that many decimal addresses from root to leaf. All
+numbers fit unsigned 32 bits. Maximum 65,536 samples per run. A `map` carries
+one or more `+ START END NAME` or `- START` edits.
+
+Run from the repository root with `VALVALIA_COMPILER` set to the compiler
+beside its library. Only stdin and stdout are granted. Checks require Python
+3 and a Rust compiler with edition 2024 support.
+
+~~~sh
+V=$VALVALIA_COMPILER
+T=examples/programs/tracecost
+"$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
+  --engine native --grant input --grant out < "$T/fixtures/read.trace"
+python3 -B "$T/check.py" interpreter --through 1
+python3 -B "$T/check.py" native --through 1
+~~~

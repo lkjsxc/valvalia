@@ -1,0 +1,158 @@
+use crate::fields::{Fields, Fault, fault, scan};
+
+pub struct Thread {
+    pub id: u32,
+    pub name: String,
+}
+
+pub struct Sample {
+    pub seq: usize,
+    pub thread: u32,
+    pub weight: u32,
+    // Compact stack storage, independent of the input buffer.
+    pub stack: Vec<u8>,
+}
+
+pub enum Edit {
+    Load(u32, u32, String),
+    Unload(u32),
+}
+
+pub struct Publication {
+    pub line: usize,
+    pub edits: Vec<Edit>,
+}
+
+pub enum Event {
+    Map(Publication),
+    Hit(Sample),
+}
+
+pub struct Run {
+    pub name: String,
+    pub threads: Vec<Thread>,
+    pub events: Vec<Event>,
+}
+
+pub enum Problem {
+    Syntax(Fault),
+    Invalid(usize, String),
+}
+
+impl From<Fault> for Problem {
+    fn from(e: Fault) -> Problem { Problem::Syntax(e) }
+}
+
+pub fn explain(error: Problem) -> String {
+    match error {
+        Problem::Syntax(e) => format!("error {} {} {}\n", e.line, e.field, e.reason),
+        Problem::Invalid(line, what) => format!("error {line} 1 {what}\n"),
+    }
+}
+
+fn read_map(row: &mut Fields) -> Result<Publication, Fault> {
+    let mut edits = Vec::new();
+    loop {
+        let op = row.take()?;
+        match op {
+            "+" => {
+                let lo = row.number()?;
+                let hi = row.number()?;
+                let name = row.name()?;
+                edits.push(Edit::Load(lo, hi, name));
+            }
+            "-" => edits.push(Edit::Unload(row.number()?)),
+            _ => return Err(row.fail("edit")),
+        }
+        if !row.more() { break; }
+    }
+    Ok(Publication { line: row.line, edits })
+}
+
+fn read_sample(row: &mut Fields, threads: &[Thread], seq: usize) -> Result<Sample, Fault> {
+    let thread = row.number()?;
+    if !threads.iter().any(|t| t.id == thread) {
+        return Err(row.fail("thread"));
+    }
+    let weight = row.number()?;
+    if weight == 0 { return Err(row.fail("weight")); }
+    let depth = row.number()? as usize;
+    if depth == 0 || depth > 256 { return Err(row.fail("depth")); }
+    let mut stack = Vec::with_capacity(4 * depth);
+    for _ in 0..depth {
+        let address = row.number()?;
+        stack.extend_from_slice(&address.to_le_bytes());
+    }
+    row.end()?;
+    Ok(Sample { seq, thread, weight, stack })
+}
+
+pub fn read(text: &str) -> Result<Run, Problem> {
+    let mut lines = text.lines();
+    let mut header = scan(1, lines.next().unwrap_or(""));
+    if header.take()? != "run" { return Err(header.fail("run").into()); }
+    let name = header.name()?;
+    header.end()?;
+    let mut run = Run { name, threads: Vec::new(), events: Vec::new() };
+    let mut seq = 0usize;
+    for (i, line) in lines.enumerate() {
+        let mut row = scan(i + 2, line);
+        match row.take()? {
+            "thread" => {
+                let id = row.number()?;
+                if run.threads.iter().any(|t| t.id == id) {
+                    return Err(row.fail("duplicate").into());
+                }
+                let name = row.name()?;
+                row.end()?;
+                run.threads.push(Thread { id, name });
+            }
+            "map" => run.events.push(Event::Map(read_map(&mut row)?)),
+            "sample" => {
+                if seq == 65536 {
+                    return Err(Problem::Invalid(row.line, "samples".to_string()));
+                }
+                let sample = read_sample(&mut row, &run.threads, seq)?;
+                run.events.push(Event::Hit(sample));
+                seq += 1;
+            }
+            _ => return Err(fault(row.line, 1, "command").into()),
+        }
+    }
+    Ok(run)
+}
+
+pub fn address(stack: &[u8], i: usize) -> u32 {
+    let p = 4 * i;
+    u32::from_le_bytes([stack[p], stack[p + 1], stack[p + 2], stack[p + 3]])
+}
+
+// Canonical audit output groups declarations before the ordered event log.
+pub fn describe(run: &Run) -> String {
+    let mut out = format!("run {}\n", run.name);
+    for t in &run.threads {
+        out.push_str(&format!("thread {} {}\n", t.id, t.name));
+    }
+    for event in &run.events {
+        match event {
+            Event::Map(change) => {
+                out.push_str("map");
+                for edit in &change.edits {
+                    match edit {
+                        Edit::Load(lo, hi, name) => out.push_str(&format!(" + {lo} {hi} {name}")),
+                        Edit::Unload(lo) => out.push_str(&format!(" - {lo}")),
+                    }
+                }
+                out.push('\n');
+            }
+            Event::Hit(s) => {
+                out.push_str(&format!("sample {} {} {}", s.seq, s.thread, s.weight));
+                for i in 0..s.stack.len() / 4 {
+                    out.push_str(&format!(" {}", address(&s.stack, i)));
+                }
+                out.push('\n');
+            }
+        }
+    }
+    out
+}

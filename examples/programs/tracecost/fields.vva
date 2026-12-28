@@ -1,0 +1,67 @@
+// Locations count whitespace-delimited fields, including the verb.
+pub struct Fault {
+    pub line: usize,
+    pub field: usize,
+    pub reason: String,
+}
+
+pub fn fault(line: usize, field: usize, reason: &str) -> Fault {
+    Fault { line, field, reason: reason.to_string() }
+}
+
+pub struct Fields<'a> {
+    words: Vec<&'a str>,
+    pub line: usize,
+    pub pos: usize,
+}
+
+pub fn scan<'a>(line: usize, text: &'a str) -> Fields<'a> {
+    let words: Vec<&str> = text.split_ascii_whitespace().collect();
+    Fields { words, line, pos: 0 }
+}
+
+impl<'a> Fields<'a> {
+    pub fn fail(&self, reason: &str) -> Fault {
+        fault(self.line, self.pos, reason)
+    }
+
+    pub fn more(&self) -> bool {
+        self.pos < self.words.len()
+    }
+
+    pub fn end(&self) -> Result<(), Fault> {
+        if self.more() {
+            return Err(fault(self.line, self.pos + 1, "extra"));
+        }
+        Ok(())
+    }
+
+    pub fn take(&mut self) -> Result<&'a str, Fault> {
+        self.pos += 1;
+        if self.pos > self.words.len() {
+            return Err(self.fail("missing"));
+        }
+        Ok(self.words[self.pos - 1])
+    }
+
+    pub fn number(&mut self) -> Result<u32, Fault> {
+        let word = self.take()?;
+        if !word.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(self.fail("number"));
+        }
+        match word.parse::<u32>() {
+            Ok(n) => Ok(n),
+            Err(_) => Err(self.fail("overflow")),
+        }
+    }
+
+    pub fn name(&mut self) -> Result<String, Fault> {
+        let word = self.take()?;
+        if word.len() > 64 || !word.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-'
+        }) {
+            return Err(self.fail("name"));
+        }
+        Ok(word.to_string())
+    }
+}

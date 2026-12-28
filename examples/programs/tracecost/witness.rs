@@ -1,0 +1,129 @@
+// Independent, optional comparison program. Read the same requests over stdin.
+use std::fmt::Write;
+use std::io::{self, Read};
+
+type Answer<T> = Result<T, String>;
+
+struct Row<'a> {
+    fields: std::str::SplitAsciiWhitespace<'a>,
+    line: usize,
+    column: usize,
+}
+
+impl<'a> Row<'a> {
+    fn new(line: usize, text: &'a str) -> Self {
+        Self { fields: text.split_ascii_whitespace(), line, column: 0 }
+    }
+
+    fn fail(&self, reason: &str) -> String {
+        format!("error {} {} {reason}\n", self.line, self.column)
+    }
+
+    fn take(&mut self) -> Answer<&'a str> {
+        self.column += 1;
+        self.fields.next().ok_or_else(|| self.fail("missing"))
+    }
+
+    fn number(&mut self) -> Answer<u32> {
+        let n = self.take()?;
+        if !n.as_bytes().iter().all(u8::is_ascii_digit) {
+            return Err(self.fail("number"));
+        }
+        n.parse::<u32>().map_err(|_| self.fail("overflow"))
+    }
+
+    fn label(&mut self) -> Answer<String> {
+        let s = self.take()?;
+        if s.len() > 64 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+            return Err(self.fail("name"));
+        }
+        Ok(s.to_owned())
+    }
+
+    fn finish(&mut self) -> Answer<()> {
+        self.column += 1;
+        if self.fields.next().is_some() { Err(self.fail("extra")) } else { Ok(()) }
+    }
+}
+
+enum Event {
+    Map(usize, Vec<(u32, Option<(u32, String)>)>),
+    Hit(usize, u32, u32, Vec<u32>),
+}
+
+fn request(text: &str) -> Answer<String> {
+    let mut lines = text.lines();
+    let mode = lines.next().unwrap_or_default();
+    let mut h = Row::new(1, lines.next().unwrap_or_default());
+    if h.take()? != "run" { return Err(h.fail("run")); }
+    let mut out = format!("run {}\n", h.label()?);
+    h.finish()?;
+    let mut threads = std::collections::HashSet::new();
+    let mut events = Vec::new();
+    let mut seq = 0;
+    for (i, line) in lines.enumerate() {
+        let mut r = Row::new(i + 2, line);
+        match r.take()? {
+            "thread" => {
+                let id = r.number()?;
+                if !threads.insert(id) { return Err(r.fail("duplicate")); }
+                writeln!(out, "thread {id} {}", r.label()?).unwrap();
+            }
+            "map" => {
+                let mut edits = Vec::new();
+                loop {
+                    let op = r.take()?;
+                    match op {
+                        "+" => edits.push((r.number()?, Some((r.number()?, r.label()?)))),
+                        "-" => edits.push((r.number()?, None)),
+                        _ => return Err(r.fail("edit")),
+                    }
+                    if r.fields.clone().next().is_none() { break; }
+                }
+                events.push(Event::Map(r.line, edits));
+            }
+            "sample" => {
+                if seq == 65536 { return Err(r.fail("samples")); }
+                let id = r.number()?;
+                if !threads.contains(&id) { return Err(r.fail("thread")); }
+                let weight = r.number()?;
+                if weight == 0 { return Err(r.fail("weight")); }
+                let n = r.number()?;
+                if !(1..=256).contains(&n) { return Err(r.fail("depth")); }
+                let stack = (0..n).map(|_| r.number()).collect::<Answer<Vec<_>>>()?;
+                events.push(Event::Hit(seq, id, weight, stack));
+                seq += 1;
+            }
+            _ => return Err(r.fail("command")),
+        }
+        r.finish()?;
+    }
+    if mode != "read" { return Err("error 0 1 mode\n".into()); }
+    for event in events {
+        match event {
+            Event::Map(_, edits) => {
+                out.push_str("map");
+                for (lo, load) in edits {
+                    match load {
+                        None => write!(out, " - {lo}").unwrap(),
+                        Some((hi, name)) => write!(out, " + {lo} {hi} {name}").unwrap(),
+                    }
+                }
+            }
+            Event::Hit(seq, id, weight, stack) => {
+                write!(out, "sample {seq} {id} {weight}").unwrap();
+                for ip in stack { write!(out, " {ip}").unwrap(); }
+            }
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+fn main() {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input).unwrap();
+    for part in input.split("\n%%\n") {
+        print!("{}%%\n", request(part).unwrap_or_else(|e| e));
+    }
+}
