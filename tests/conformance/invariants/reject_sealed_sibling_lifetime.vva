@@ -1,0 +1,25 @@
+// expect: reject E_BORROW
+// The signature permits named to store a borrow from the view into other.
+// Even when its body only reads the view, other cannot outlive the source.
+mod select {
+    pub sealed struct View<'d> { source: &'d Vec<i64> }
+    impl<'d> View<'d> {
+        pub fn of(source: &'d Vec<i64>) -> View<'d> { View { source } }
+        pub fn first(&self) -> i64 { self.source[0] }
+    }
+}
+struct Body<'a, 'b> { seen: i64, declared: &'b select::View<'a>, other: &'a Vec<i64> }
+impl<'a, 'b> Body<'a, 'b> { fn named(&mut self) -> i64 { self.seen += 1; self.declared.first() * self.seen } }
+pub fn probe() -> i64 {
+    let last = vec![4];
+    let mut kept = &last;
+    let total;
+    {
+        let source = vec![9];
+        let view = select::View::of(&source);
+        let mut body = Body { seen: 0, declared: &view, other: kept };
+        total = body.named();
+        kept = body.other;
+    }
+    total + kept[0]
+}
