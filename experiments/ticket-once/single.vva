@@ -1,0 +1,62 @@
+use std::iter::Take;
+use std::ops::Range;
+
+enum Input {
+    Ready(Option<i32>),
+    Lazy(Take<Range<i32>>),
+}
+
+impl Input {
+    fn pull(&mut self) -> Option<i32> {
+        match self {
+            Input::Ready(item) => item.take(),
+            Input::Lazy(cursor) => cursor.next(),
+        }
+    }
+}
+
+pub sealed struct One<T: ?Drop> {
+    input: Input,
+    ticket: T,
+}
+
+impl<T: ?Drop> One<T> {
+    pub fn direct(ticket: T, item: Option<i32>) -> Self {
+        Self { input: Input::Ready(item), ticket }
+    }
+
+    pub fn first(ticket: T, cursor: Range<i32>) -> Self {
+        Self { input: Input::Lazy(cursor.take(1usize)), ticket }
+    }
+
+    pub fn zero(ticket: T, cursor: Range<i32>) -> Self {
+        Self { input: Input::Lazy(cursor.take(0usize)), ticket }
+    }
+}
+
+// An opaque ?Drop parameter cannot cross a call. Instantiate only the
+// consumer for each concrete owner. C is caller-supplied predicate context.
+macro_rules! consumer {
+    ($owner:ty) => {
+        impl One<$owner> {
+            pub fn test<C, F: FnOnce(i32, $owner, C) -> bool>(
+                self, context: C, predicate: F,
+            ) -> Result<bool, $owner> {
+                let mut input = self.input;
+                let ticket = self.ticket;
+                match input.pull() {
+                    None => Err(ticket),
+                    Some(item) => {
+                        let answer = predicate(item, ticket, context);
+                        assert!(input.pull().is_none());
+                        Ok(answer)
+                    }
+                }
+            }
+        }
+    };
+}
+
+consumer!(crate::Ticket);
+consumer!(crate::cargo::Crate);
+consumer!(crate::pending::Pending);
