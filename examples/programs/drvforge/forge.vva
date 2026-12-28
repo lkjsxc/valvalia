@@ -1,0 +1,55 @@
+use std::collections::BTreeMap;
+
+pub enum System { Linux64 }
+pub enum Builder { Shell }
+
+pub struct Recipe {
+    pub name: String,
+    pub system: System,
+    pub builder: Builder,
+    pub script: String,
+    pub env: BTreeMap<String, String>,
+}
+
+pub fn shell(name: &str, script: &str) -> Recipe {
+    Recipe {
+        name: name.to_string(), system: System::Linux64, builder: Builder::Shell,
+        script: script.to_string(), env: BTreeMap::new(),
+    }
+}
+
+fn quoted(s: &str) -> String {
+    let mut result = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            '"' => result.push_str("\\\""),
+            '\\' => result.push_str("\\\\"),
+            _ => result.push(c),
+        }
+    }
+    result.push('"');
+    result
+}
+
+impl Recipe {
+    pub fn aterm(&self, output: &str) -> String {
+        let system = match self.system { System::Linux64 => "x86_64-linux" };
+        let builder = match self.builder { Builder::Shell => "/bin/sh" };
+        let mut fields = self.env.clone();
+        fields.insert("name".to_string(), self.name.clone());
+        fields.insert("builder".to_string(), builder.to_string());
+        fields.insert("system".to_string(), system.to_string());
+        fields.insert("out".to_string(), output.to_string());
+        let mut body = format!("Derive([(\"out\",{},\"\",\"\")],[],[],{},{},[\"-c\",{}],[",
+                              quoted(output), quoted(system), quoted(builder), quoted(&self.script));
+        for (key, value) in &fields {
+            if !body.ends_with("[") { body.push(','); }
+            body.push_str(&format!("({},{})", quoted(key), quoted(value)));
+        }
+        body.push_str("])");
+        body
+    }
+}

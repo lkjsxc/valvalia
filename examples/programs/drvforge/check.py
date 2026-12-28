@@ -25,7 +25,7 @@ def nix(script, *args, timeout=40):
         raise
 
 
-def program(engine, *args, entry="main", grants=(), timeout=50):
+def program(engine, *args, entry="texts", grants=(), timeout=50):
     cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE / "main.vva",
            "--engine", engine, "--entry", entry, "--grant", "args", "--grant", "out"]
     for grant in grants:
@@ -48,15 +48,41 @@ def texts(engine):
     return len(pairs)
 
 
+def oracle(expr):
+    rows = nix("""
+        paths=$(nix-instantiate -E "$1")
+        for drv in $paths; do
+            echo "$drv"
+            nix-store --query --outputs "$drv"
+            cat "$drv"
+            echo
+        done
+    """, expr).splitlines()
+    return [(p.decode(), output.decode(), b)
+            for p, output, b in zip(rows[::3], rows[1::3], rows[2::3], strict=True)]
+
+
+def compare(engine):
+    rows = oracle((HERE / "fixtures.nix").read_text())
+    equal(len(rows), 5)
+    outputs = [fields for _, fields, _ in rows]
+    bodies = program(engine, *outputs, entry="main").splitlines()
+    equal(bodies, [body for _, _, body in rows])
+    return len(rows)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     options = parser.parse_args()
     done = count = 0
     try:
         count += texts(options.engine)
         done = 1
+        if options.through >= 2:
+            count += compare(options.engine)
+            done = 2
     finally:
         state = "complete" if done == options.through else "failed (see exception)"
         print(f"{options.engine} stages {done}/{options.through}, {count} results, {state}")

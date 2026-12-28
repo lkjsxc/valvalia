@@ -1,6 +1,7 @@
+mod forge;
 mod path;
 
-pub fn main(mut args: Arguments, mut out: Stdout) {
+pub fn texts(mut args: Arguments, mut out: Stdout) {
     let values = args.args();
     let mut i = 0usize;
     while i < values.len() {
@@ -9,5 +10,29 @@ pub fn main(mut args: Arguments, mut out: Stdout) {
         out.write(file.as_str().as_bytes());
         out.write(b"\n");
         i += 2;
+    }
+}
+
+fn samples() -> Vec<forge::Recipe> {
+    let mut fields = forge::shell("fields", "echo ok");
+    fields.env.insert("z".to_string(), "last".to_string());
+    fields.env.insert("a".to_string(), "first".to_string());
+    vec![
+        forge::shell("empty", ""),
+        forge::shell("hello", "echo hello > \"$out\""),
+        forge::shell("escapes", "a\tb\n\"c\"\r\\"),
+        forge::shell("unicode", "echo λ"),
+        fields,
+    ]
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout) {
+    let outputs = args.args();
+    let mut i = 0usize;
+    for recipe in samples() {
+        let path = std::str::from_utf8(&outputs[i]).unwrap();
+        out.write(recipe.aterm(path).as_bytes());
+        out.write(b"\n");
+        i += 1;
     }
 }
