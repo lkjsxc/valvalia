@@ -20,7 +20,7 @@ def run(command, data=b''):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, required=True, choices=range(1, 10))
+    parser.add_argument('--through', type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     compiler = os.environ['VALVALIA_COMPILER']
     OUT.mkdir(parents=True, exist_ok=True)

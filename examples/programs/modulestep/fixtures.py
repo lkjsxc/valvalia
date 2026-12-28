@@ -67,6 +67,11 @@ def cases(stage):
     for i, data in enumerate(float_cases()):
         yield f"float/{i}", 6, data, None
 
+    if stage < 10:
+        return
+    for i, data in enumerate(hosts()):
+        yield f"host/{i}", 6, data, None
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -278,3 +283,15 @@ def float_cases():
         a, b = (56, 42) if ty == 'f' else (57, 43)
         yield simple(const(1) + literal(None) + bytes([a, 0, 0]) + const(1) + bytes([b, 0, 0]),
                      ty, extra=memory())
+
+
+def hosts():
+    for name, addr, count, t in [(b'sum', 1, 4, 1), (b'weighted', 1, 6, 1),
+                                 (b'sum', 65534, 3, 1), (b'bad', 0, 1, 1),
+                                 (b'sum', 0, 1, 0), (b'sum', 3, 0, 1)]:
+        ops = const(addr) + const(count) + hx('10 00') if t else const(1)
+        yield wasm([code(ops + b'\x0b')], [sig(), sig('ii')], [0], [(b'env', name, t)],
+                   memory(segments=[(1, b'Module')]))
+    yield wasm([code(hx('41 00 41 03 10 00 41 00 41 09 3a 00 00 41 00 41 03 10 01 6a 0b'))],
+               [sig(), sig('ii')], [0], [(b'env', b'sum', 1), (b'env', b'weighted', 1)],
+               memory(segments=[(0, b'abc')]))

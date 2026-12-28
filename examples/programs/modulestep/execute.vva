@@ -1,3 +1,4 @@
+use crate::host::Imports;
 use crate::instance::Instance;
 use crate::module::{decode, Module, Ty};
 use crate::instructions::{compile, Op};
@@ -40,6 +41,7 @@ fn jump(labels: &mut Vec<Label>, stack: &mut Vec<u64>, depth: usize, at: usize) 
 }
 
 fn invoke(
+    host: &mut Imports,
     vm: &mut Instance,
     m: &Module,
     program: &[Vec<Op>],
@@ -113,7 +115,11 @@ fn invoke(
                 let base = stack.len() - target.args.len();
                 for i in base..stack.len() { args.push(stack[i]); }
                 stack.truncate(base);
-                let value = invoke(vm, m, program, callee, args, depth + 1)?;
+                let value = if callee < m.imports.len() {
+                    host.dispatch(&mut vm.memory, callee, &args, at)?
+                } else {
+                    invoke(host, vm, m, program, callee, args, depth + 1)?
+                };
                 if target.result != Ty::Void { stack.push(value); }
             }
             35 => stack.push(vm.globals[arg]),
@@ -167,13 +173,17 @@ pub fn run(bytes: &[u8], only_validate: bool) -> Result<String, Error> {
     if only_validate { return Ok(String::from("valid")); }
     for export in &m.exports {
         if export.name == "run" {
+            let mut host = Imports::link(&m)?;
             let mut vm = Instance::new(&m)?;
-            let result = invoke(&mut vm, &m, &program, export.function, Vec::new(), 1)?;
+            let result = invoke(&mut host, &mut vm, &m, &program, export.function, Vec::new(), 1)?;
             let mut line = format!("= {result}");
             if m.memory.is_some() {
                 let pages = vm.memory.pages();
                 let end = if pages == 0 { 0 } else { 16 };
                 line.push_str(&format!(" mem{} {:?}", pages, vm.memory.view(0, end, 0)?));
+            }
+            if !m.imports.is_empty() {
+                line.push_str(&format!(" host {} {}", host.state.reads, host.state.bytes));
             }
             return Ok(line);
         }

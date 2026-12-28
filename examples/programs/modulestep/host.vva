@@ -1,0 +1,71 @@
+use crate::module::{Module, Ty};
+use crate::reader::{Error, Reason, fail};
+use crate::linear::Linear;
+
+pub struct Ledger {
+    pub reads: usize,
+    pub bytes: usize,
+}
+
+pub trait Host {
+    type State;
+    fn apply(&self, state: &mut Self::State, bytes: &[u8]) -> u32;
+}
+
+struct Callback {
+    operation: Box<dyn Fn(&[u8]) -> u32>,
+}
+
+impl Host for Callback {
+    type State = Ledger;
+    fn apply(&self, state: &mut Ledger, bytes: &[u8]) -> u32 {
+        state.reads += 1;
+        state.bytes += bytes.len();
+        (self.operation)(bytes)
+    }
+}
+
+pub struct Imports {
+    functions: Vec<Callback>,
+    pub state: Ledger,
+}
+
+impl Imports {
+    pub fn link(m: &Module) -> Result<Self, Error> {
+        let mut functions: Vec<Callback> = Vec::new();
+        for i in 0..m.imports.len() {
+            let item = &m.imports[i];
+            let t = &m.types[m.functions[i]];
+            if item.namespace != "env" || m.memory.is_none() {
+                return Err(fail(Reason::Import, item.at));
+            }
+            if t.args.len() != 2 || t.args[0] != Ty::I32 || t.args[1] != Ty::I32 || t.result != Ty::I32 {
+                return Err(fail(Reason::Signature, item.at));
+            }
+            let factor = if item.name == "sum" {
+                1u32
+            } else if item.name == "weighted" {
+                31u32
+            } else {
+                return Err(fail(Reason::Import, item.at));
+            };
+            let callback = Callback {
+                operation: Box::new(move |bytes| {
+                    let mut total = 0u32;
+                    for b in bytes {
+                        total = total.wrapping_mul(factor).wrapping_add(*b as u32);
+                    }
+                    total
+                }),
+            };
+            functions.push(callback);
+        }
+        Ok(Imports { functions, state: Ledger { reads: 0, bytes: 0 } })
+    }
+
+    pub fn dispatch(&mut self, mem: &mut Linear, f: usize, args: &[u64], at: usize) -> Result<u64, Error> {
+        let bytes = mem.view(args[0], args[1] as usize, at)?;
+        let answer = self.functions[f].apply(&mut self.state, bytes);
+        Ok(answer as u64)
+    }
+}

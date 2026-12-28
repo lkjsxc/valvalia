@@ -36,6 +36,7 @@ pub enum Reason {
     Immutable,
     Depth,
     InvalidConversion,
+    Import,
 }
 
 #[derive(Debug, Copy, Clone)]

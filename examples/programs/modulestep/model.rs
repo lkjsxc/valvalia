@@ -125,6 +125,7 @@ struct Wasm<'a> {
     memory: Option<(usize,usize)>,
     segments: Vec<(usize,usize,&'a [u8])>,
     types: Vec<(Vec<T>, T)>,
+    import_at:Vec<usize>,
     imports: Vec<(String, String)>,
     funcs: Vec<usize>,
     exports: Vec<(String, usize)>,
@@ -195,6 +196,7 @@ fn parse(bytes: &[u8]) -> Answer<Wasm<'_>> {
                 }
                 2|3 => {
                     if id == 2 {
+                        w.import_at.push(r.offset);
                         w.imports.push((r.name()?, r.name()?));
                         r.require(0)?;
                     }
@@ -359,7 +361,15 @@ fn sequence(vm:&mut Machine,w:&Wasm,depth:usize,ops: &[Instr], s: &mut Vec<u64>,
                 if depth==32 { return Err(("Depth",at)); }
                 let (args,out)=&w.types[w.funcs[f]];
                 let values=s.split_off(s.len()-args.len());
-                let v=call(vm,w,depth+1,f,values)?;
+                let v=if f<w.imports.len() {
+                    let p=values[0] as usize;
+                    let len=values[1] as usize;
+                    let data=vm.bytes.get(p..p+len).ok_or(("Bounds",at))?;
+                    vm.reads+=1;
+                    vm.count+=len;
+                    let k=if w.imports[f].1=="sum" { 1 } else { 31 };
+                    data.iter().fold(0u32,|acc,b|acc.wrapping_mul(k).wrapping_add(*b as u32)) as u64
+                } else { call(vm,w,depth+1,f,values)? };
                 if *out!=Void { s.push(v); }
             }
             35 => s.push(vm.globals[n]),
@@ -415,6 +425,7 @@ fn function(w: &Wasm, f: usize) -> Answer<(Vec<Instr>,usize)> {
     Ok((ops,end))
 }
 fn call(vm:&mut Machine,w: &Wasm, depth:usize,f: usize, mut vars: Vec<u64>) -> Answer<u64> {
+    if vars.len()!=w.types[w.funcs[f]].0.len() {return Err(("Type",0));}
     let (ops,_) = function(w,f)?;
     vars.resize(vars.len()+w.code[f-w.imports.len()].0.len(),0);
     let mut s=vec![];
@@ -425,6 +436,12 @@ fn execute(data: &[u8]) -> Answer<String> {
     let w = parse(data)?;
     validate(&w)?;
     let f = w.exports.iter().find(|(k,_)| k=="run").ok_or(("Export",0))?.1;
+    for (i,(ns,name)) in w.imports.iter().enumerate() {
+        let p=w.import_at[i];
+        if ns!="env" || w.memory.is_none() { return Err(("Import",p)); }
+        if w.types[w.funcs[i]]!=(vec![I32,I32],I32) {return Err(("Signature",p));}
+        if name!="sum" && name!="weighted" { return Err(("Import",p)); }
+    }
     let (min,max)=w.memory.unwrap_or_default();
     let globals=w.globals.iter().map(|g|g.2).collect();
     let mut table=vec![None;w.table.unwrap_or(0)];
@@ -432,7 +449,7 @@ fn execute(data: &[u8]) -> Answer<String> {
         if start+funcs.len()>table.len() { return Err(("Table",*p)); }
         for (dst,&n) in table[*start..].iter_mut().zip(funcs) { *dst=Some(n); }
     }
-    let mut vm=Machine { bytes:vec![0;min*65536],max,globals,table };
+    let mut vm=Machine { reads:0,count:0,bytes:vec![0;min*65536],max,globals,table };
     for &(at,addr,src) in &w.segments {
         vm.bytes.get_mut(addr..addr+src.len()).ok_or(("Bounds",at))?.copy_from_slice(src);
     }
@@ -440,6 +457,7 @@ fn execute(data: &[u8]) -> Answer<String> {
     if w.memory.is_some() {
         text+=&format!(" mem{} {:?}",vm.bytes.len()/65536,&vm.bytes[..16.min(vm.bytes.len())]);
     }
+    if !w.imports.is_empty() {text+=&format!(" host {} {}",vm.reads,vm.count);}
     Ok(text)
 }
 
@@ -552,6 +570,8 @@ fn validate(w:&Wasm) -> Answer<()> {
 }
 
 struct Machine {
+    reads:usize,
+    count:usize,
     globals:Vec<u64>,
     table:Vec<Option<usize>>,
     bytes: Vec<u8>,

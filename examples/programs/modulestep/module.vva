@@ -33,6 +33,7 @@ pub struct Signature {
 }
 
 pub struct Import {
+    pub at: usize,
     pub namespace: String,
     pub name: String,
 }
@@ -131,11 +132,12 @@ pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
             }
             2 => {
                 for _ in 0..count {
+                    let at = r.at();
                     let namespace = name(&mut r)?;
                     let item = name(&mut r)?;
                     r.expect(0)?;
                     m.functions.push(r.index(m.types.len())?);
-                    m.imports.push(Import { namespace, name: item });
+                    m.imports.push(Import { at, namespace, name: item });
                 }
             }
             3 => {

@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 10
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -64,3 +64,11 @@ Arithmetic and numeric float conversions canonicalize NaNs to 0x7fc00000
 or 0x7ff8000000000000. Literals, memory, reinterpret, abs, neg and copysign
 preserve payloads. Truncation traps on NaN (InvalidConversion) or a result
 outside the target after rounding toward zero (IntegerOverflow).
+
+The host supplies env.sum and env.weighted, both (i32, i32) -> i32 with a
+byte offset and length into memory. They fold a borrowed slice from zero
+by multiplying by 1 or 31 and adding the next byte modulo 2^32. Successful
+runs with imports append `host calls bytes`. Linking checks every import.
+The callback record implements Host with an associated ledger and owns a
+boxed closure capturing the multiplier. The compiler currently refuses
+`dyn Host<State = Ledger>`, so only the closure is erased.
