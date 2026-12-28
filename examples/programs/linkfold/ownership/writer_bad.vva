@@ -1,0 +1,8 @@
+struct Writer { image: Vec<u8> }
+fn finish(writer: Writer) -> Vec<u8> { writer.image }
+pub fn main() {
+    let mut writer = Writer { image: vec![1u8] };
+    let data = finish(writer);
+    writer.image.push(2u8);
+    assert_eq!(data.len(), 2usize);
+}

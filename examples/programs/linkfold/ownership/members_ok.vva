@@ -1,0 +1,5 @@
+pub fn main() {
+    let archive = vec![42u8];
+    let mut members = archive.iter();
+    assert_eq!(*members.next().unwrap(), 42u8);
+}

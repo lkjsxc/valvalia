@@ -1,0 +1,54 @@
+use crate::object::{Object, Fault};
+use crate::symbols::{Table, target};
+use crate::layout::Layout;
+use crate::absolute::Absolute;
+use crate::relative::Relative;
+use crate::split::Split;
+
+pub struct Overflow {}
+
+pub trait Reloc<T> {
+    type Width;
+    type Error;
+    fn encode(&self, value: T, place: T) -> Result<Self::Width, Self::Error>;
+    fn write(&self, encoded: Self::Width, bytes: &mut [u8], at: usize);
+}
+
+fn apply<R: Reloc<i64, Error = Overflow>>(rule: R, value: i64, bytes: &mut [u8],
+                                          place: usize, origin: usize) -> Result<(), Overflow> {
+    let bits = rule.encode(value, origin as i64)?;
+    rule.write(bits, bytes, place);
+    Ok(())
+}
+
+pub fn put16(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at] = (value & 255) as u8;
+    bytes[at + 1] = (value >> 8) as u8;
+}
+
+pub fn patch(objects: &[Object], marks: &crate::live::Marks, table: &Table, image: &mut Layout,
+             out: &mut String) -> Result<bool, Fault> {
+    let mut clean = true;
+    for (file, obj) in objects.iter().enumerate() {
+        for r in &obj.fixes {
+            if !marks[file][r.section] { continue; }
+            let name = &obj.symbols[r.symbol];
+            let Some(id) = target(table, name, file, r.symbol) else {
+                return Err(Fault { kind: "undefined", at: r.at });
+            };
+            let address = crate::layout::address(image, objects, id);
+            let place = image.bases[file][r.section] + r.at;
+            let value = address as i64 + r.add;
+            let result = match r.kind {
+                0 => apply(Absolute {}, value, &mut image.bytes, place, place),
+                1 => apply(Relative {}, value, &mut image.bytes, place, place),
+                _ => apply(Split {}, value, &mut image.bytes, place, place),
+            };
+            if result.is_err() {
+                out.push_str(&format!("overflow {} {} {} {}\n", name.name, file, r.section, r.at));
+                clean = false;
+            }
+        }
+    }
+    Ok(clean)
+}

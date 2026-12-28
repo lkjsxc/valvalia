@@ -1,0 +1,42 @@
+use crate::object::Object;
+use crate::symbols::resolve;
+use std::collections::HashSet;
+
+fn members<'a>(items: &'a [Object<'a>]) -> impl Iterator<Item = (usize, &'a Object<'a>)> + 'a {
+    items.iter().enumerate()
+}
+
+fn needed<'a>(objects: &[Object<'a>]) -> HashSet<&'a str> {
+    let table = resolve(objects);
+    let mut missing = HashSet::new();
+    for obj in objects {
+        for sym in &obj.symbols {
+            if sym.bind == 0 && !table.defs.contains_key(sym.name) {
+                missing.insert(sym.name);
+            }
+        }
+    }
+    missing
+}
+
+// Select one at a time. An extracted member can introduce a reference
+// satisfied by an earlier member, or satisfy two references at once.
+pub fn extract<'a>(mut pool: Vec<Object<'a>>, input: usize, objects: &mut Vec<Object<'a>>,
+                   trace: bool, out: &mut String) {
+    let mut numbers = Vec::new();
+    for i in 0..pool.len() { numbers.push(i); }
+    loop {
+        let missing = needed(objects);
+        let mut next = None;
+        for (i, obj) in members(&pool) {
+            if obj.symbols.iter().any(|s| s.bind >= 2 && missing.contains(s.name)) {
+                next = Some(i);
+                break;
+            }
+        }
+        let Some(i) = next else { break };
+        let slot = numbers.remove(i);
+        if trace { out.push_str(&format!("pull {input} {slot}\n")); }
+        objects.push(pool.remove(i));
+    }
+}

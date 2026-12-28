@@ -1,0 +1,48 @@
+use crate::object::{Object, Fault};
+use crate::layout::{Layout, Piece};
+
+// A .str contribution is one immutable NUL-terminated string. Publish
+// the start of the suffix as its base, preserving interior symbol offsets.
+pub fn merge(objects: &[Object], group: &[Piece], image: &mut Layout,
+             trace: bool, out: &mut String) -> Result<(), Fault> {
+    let mut order = Vec::new();
+    for (i, id) in group.iter().enumerate() {
+        let obj = &objects[id.file];
+        let part = &obj.sections[id.section];
+        let data = part.data;
+        if part.align != 1 || data.is_empty() || data[data.len() - 1] != 0 ||
+           data[..data.len() - 1].contains(&0u8) {
+            return Err(Fault { kind: "string", at: id.section });
+        }
+        if obj.fixes.iter().any(|r| r.section == id.section) {
+            return Err(Fault { kind: "mutable-string", at: id.section });
+        }
+        order.push((65535usize - data.len(), i));
+    }
+    order.sort();
+    let mut ends = Vec::new();
+    let start = image.bytes.len();
+    for (_, i) in order {
+        let id = &group[i];
+        let data = objects[id.file].sections[id.section].data;
+        let mut base = image.bytes.len();
+        for end in &ends {
+            if *end >= start + data.len() && &image.bytes[*end - data.len()..*end] == data {
+                base = *end - data.len();
+                break;
+            }
+        }
+        if base == image.bytes.len() {
+            if base + data.len() > 16777216 {
+                return Err(Fault { kind: "capacity", at: base });
+            }
+            image.bytes.extend_from_slice(data);
+            ends.push(image.bytes.len());
+        }
+        image.bases[id.file][id.section] = base;
+        if trace {
+            out.push_str(&format!("string {} {} {base}\n", id.file, id.section));
+        }
+    }
+    Ok(())
+}

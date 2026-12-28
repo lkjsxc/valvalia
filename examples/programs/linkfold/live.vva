@@ -1,0 +1,50 @@
+use crate::object::{Object, Fault};
+use crate::symbols::{Table, Id, target};
+use crate::layout::Piece;
+
+pub type Marks = Vec<Vec<bool>>;
+
+// Mark on discovery so even a self-reference enters the work list just once.
+fn visit(objects: &[Object], id: Id, marks: &mut Marks, work: &mut Vec<Piece>) {
+    let sym = &objects[id.file].symbols[id.slot];
+    if sym.bind == 4 { return; }
+    let section = sym.section;
+    if !marks[id.file][section] {
+        marks[id.file][section] = true;
+        work.push(Piece { file: id.file, section });
+    }
+}
+
+pub fn select(objects: &[Object], table: &Table, collect: bool) -> Result<Marks, Fault> {
+    let mut marks = Vec::new();
+    for obj in objects {
+        marks.push(vec![!collect; obj.sections.len()]);
+    }
+    if !collect { return Ok(marks); }
+    let Some(entry) = table.defs.get("_start") else {
+        return Err(Fault { kind: "entry", at: 0 });
+    };
+    let mut work = Vec::new();
+    visit(objects, *entry, &mut marks, &mut work);
+    while let Some(piece) = work.pop() {
+        let obj = &objects[piece.file];
+        for fix in &obj.fixes {
+            if fix.section != piece.section { continue; }
+            let sym = &obj.symbols[fix.symbol];
+            let Some(id) = target(table, sym, piece.file, fix.symbol) else {
+                return Err(Fault { kind: "undefined", at: fix.at });
+            };
+            visit(objects, id, &mut marks, &mut work);
+        }
+    }
+    Ok(marks)
+}
+
+pub fn report(marks: &Marks, out: &mut String) {
+    for (file, row) in marks.iter().enumerate() {
+        for (section, kept) in row.iter().enumerate() {
+            let action = if *kept { "keep" } else { "drop" };
+            out.push_str(&format!("{action} {file} {section}\n"));
+        }
+    }
+}

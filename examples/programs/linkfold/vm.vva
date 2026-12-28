@@ -1,0 +1,140 @@
+// This small machine executes only the payload of a reloaded image.
+// Data and return addresses occupy separate stacks.
+use crate::image::Loaded;
+use crate::object::Fault;
+
+struct Machine {
+    pc: usize,
+    values: Vec<i64>,
+    returns: Vec<usize>,
+}
+
+struct Binary {
+    opcode: u8,
+    combine: Box<dyn Fn(i64, i64) -> i64>,
+}
+
+// Parameterize signed and unsigned accumulation with the same operation.
+fn accumulate(opcode: u8, sign: i64) -> Binary {
+    Binary { opcode, combine: Box::new(move |a, b| a + sign * b) }
+}
+
+fn arithmetic() -> Vec<Binary> {
+    let mut rules = Vec::new();
+    rules.push(accumulate(2, 1));
+    rules.push(accumulate(3, -1));
+    rules.push(Binary { opcode: 4, combine: Box::new(|a, b| a * b) });
+    rules
+}
+
+impl Machine {
+    fn fetch(&mut self, code: &[u8]) -> Result<u8, Fault> {
+        if self.pc >= code.len() {
+            return Err(Fault { kind: "fetch", at: self.pc });
+        }
+        let result = code[self.pc];
+        self.pc += 1;
+        Ok(result)
+    }
+
+    fn operand(&mut self, code: &[u8]) -> Result<usize, Fault> {
+        let low = self.fetch(code)? as usize;
+        let high = self.fetch(code)? as usize;
+        Ok(low + 256 * high)
+    }
+
+    fn branch(&mut self, code: &[u8]) -> Result<usize, Fault> {
+        let place = self.pc;
+        let bits = self.operand(code)?;
+        let delta = if bits >= 32768 { bits as i64 - 65536 } else { bits as i64 };
+        let address = place as i64 + delta;
+        if address < 0 || address >= code.len() as i64 {
+            return Err(Fault { kind: "branch", at: place });
+        }
+        Ok(address as usize)
+    }
+
+    fn push(&mut self, value: i64, at: usize) -> Result<(), Fault> {
+        if self.values.len() >= 1024 {
+            return Err(Fault { kind: "stack", at });
+        }
+        // The product of two signed 32-bit inputs always fits the temporary.
+        if value < -2147483648 || value > 2147483647 {
+            return Err(Fault { kind: "arithmetic", at });
+        }
+        self.values.push(value);
+        Ok(())
+    }
+
+    fn pop(&mut self, at: usize) -> Result<i64, Fault> {
+        self.values.pop().ok_or(Fault { kind: "empty", at })
+    }
+
+    fn call(&mut self, code: &[u8], at: usize) -> Result<(), Fault> {
+        if self.returns.len() >= 256 {
+            return Err(Fault { kind: "depth", at });
+        }
+        let target = self.branch(code)?;
+        self.returns.push(self.pc);
+        self.pc = target;
+        Ok(())
+    }
+
+    fn binary(&mut self, rule: &Binary, at: usize) -> Result<(), Fault> {
+        let b = self.pop(at)?;
+        let a = self.pop(at)?;
+        let result = (rule.combine)(a, b);
+        self.push(result, at)
+    }
+}
+
+pub fn run(image: &Loaded, out: &mut String) -> Result<(), Fault> {
+    let code = image.payload;
+    let mut vm = Machine { pc: image.entry, values: Vec::new(), returns: Vec::new() };
+    let rules = arithmetic();
+    for _ in 0..100000usize {
+        let at = vm.pc;
+        let op = vm.fetch(code)?;
+        match op {
+            0 => {
+                if !vm.returns.is_empty() {
+                    return Err(Fault { kind: "unreturned", at });
+                }
+                return Ok(());
+            }
+            1 => {
+                let value = vm.fetch(code)?;
+                vm.push(value as i64, at)?;
+            }
+            2 | 3 | 4 => {
+                for rule in &rules {
+                    if rule.opcode == op { vm.binary(rule, at)?; }
+                }
+            }
+            5 => vm.call(code, at)?,
+            6 => {
+                vm.pc = vm.returns.pop().ok_or(Fault { kind: "return", at })?;
+            }
+            7 => {
+                let value = vm.pop(at)?;
+                out.push_str(&format!("print {value}\n"));
+            }
+            8 => {
+                let address = vm.operand(code)?;
+                if address >= code.len() { return Err(Fault { kind: "load", at }); }
+                vm.push(code[address] as i64, at)?;
+            }
+            9 => {
+                let target = vm.branch(code)?;
+                if vm.pop(at)? == 0 { vm.pc = target; }
+            }
+            10 => {
+                let value = vm.pop(at)?;
+                vm.push(value, at)?;
+                vm.push(value, at)?;
+            }
+            _ => return Err(Fault { kind: "bad-instruction", at }),
+        }
+    }
+    Err(Fault { kind: "steps", at: vm.pc })
+}

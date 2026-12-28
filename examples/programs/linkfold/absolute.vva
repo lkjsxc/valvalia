@@ -1,0 +1,17 @@
+use crate::reloc::{Reloc, Overflow, put16};
+
+pub struct Absolute {}
+
+impl Reloc<i64> for Absolute {
+    type Width = u16;
+    type Error = Overflow;
+
+    fn encode(&self, value: i64, place: i64) -> Result<u16, Overflow> {
+        if value < 0 || value > 65535 { return Err(Overflow {}); }
+        Ok(value as u16)
+    }
+
+    fn write(&self, encoded: u16, bytes: &mut [u8], at: usize) {
+        put16(bytes, at, encoded);
+    }
+}

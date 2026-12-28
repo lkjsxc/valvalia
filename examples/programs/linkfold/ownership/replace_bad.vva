@@ -1,0 +1,7 @@
+pub fn main() {
+    let mut object = vec![65u8];
+    let name = std::str::from_utf8(&object).unwrap();
+    object = vec![66u8];
+    assert_eq!(name, "A");
+    assert_eq!(object[0], 66u8);
+}
