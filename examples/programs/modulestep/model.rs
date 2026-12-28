@@ -119,6 +119,9 @@ impl Input<'_> {
 }
 #[derive(Default)]
 struct Wasm<'a> {
+    globals:Vec<(T,bool,u64)>,
+    table:Option<usize>,
+    elems:Vec<(usize,usize,Vec<usize>)>,
     memory: Option<(usize,usize)>,
     segments: Vec<(usize,usize,&'a [u8])>,
     types: Vec<(Vec<T>, T)>,
@@ -145,12 +148,36 @@ fn parse(bytes: &[u8]) -> Answer<Wasm<'_>> {
         let p = r.offset;
         let n = r.num(128)?;
         if id == 10 && n != w.funcs.len() - w.imports.len() { return Err(("Count", p)); }
-        if !matches!(id,1|2|3|5|7|10|11) { return Err(("Section", p)); }
+        if !matches!(id,1..=7|9..=11) { return Err(("Section", p)); }
+        if (id==4 && n>1) || (id==9 && n>0 && w.table.is_none()) { return Err(("Table",p)); }
         if (id==5 && n>1) || (id==11 && n>0 && w.memory.is_none()) {
             return Err(("Memory",p));
         }
         for _ in 0..n {
             match id {
+                4 => { r.require(112)?; w.table=Some(bounds(&mut r,256)?.0); }
+                6 => {
+                    let t=r.ty()?;
+                    let mode=r.byte()?;
+                    if mode>1 { return Err(("Kind",r.offset-1)); }
+                    let pos=r.offset;
+                    let op=r.byte()?;
+                    let bits=match (t,op) {
+                        (I32,65)=>r.int(32,true)? as u32 as u64,
+                        (I64,66)=>r.int(64,true)? as u64,
+                        (_,65|66)=>return Err(("Type",pos)),
+                        _=>return Err(("Opcode",pos)),
+                    };
+                    w.globals.push((t,mode==1,bits));
+                    r.require(11)?;
+                }
+                9 => {
+                    let at=r.offset;
+                    r.require(0)?;
+                    let dest=offset(&mut r)?;
+                    let funcs=(0..r.num(256)?).map(|_|r.idx(w.funcs.len())).collect::<Answer<_>>()?;
+                    w.elems.push((at,dest,funcs));
+                }
                 5 => w.memory=Some(bounds(&mut r,4)?),
                 11 => {
                     let at=r.offset;
@@ -278,7 +305,8 @@ fn tree(r: &mut Input, level: usize) -> Answer<(Vec<Instr>,u8,usize)> {
             }
             40..=62 => { i.align=r.size()?; i.arg=r.size()? as u64; }
             63|64 => r.require(0)?,
-            12|13|32..=34 => i.arg=r.size()? as u64,
+            17 => { i.arg=r.size()? as u64; r.require(0)?; }
+            12|13|16|32..=36 => i.arg=r.size()? as u64,
             65 => i.arg=r.int(32,true)? as u32 as u64,
             66 => i.arg=r.int(64,true)? as u64,
             0|1|15|26|27|69..=90|103..=138|167|172|173 => (),
@@ -288,7 +316,7 @@ fn tree(r: &mut Input, level: usize) -> Answer<(Vec<Instr>,u8,usize)> {
     }
 }
 
-fn sequence(vm:&mut Machine,ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -> Answer<Option<usize>> {
+fn sequence(vm:&mut Machine,w:&Wasm,depth:usize,ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -> Answer<Option<usize>> {
     for i in ops {
         let (op,at,n)=(i.op,i.pos,i.arg as usize);
         match op {
@@ -298,7 +326,7 @@ fn sequence(vm:&mut Machine,ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -
                 let body=if op==4 && s.pop()==Some(0) { &i.no } else { &i.yes };
                 let len=s.len();
                 loop {
-                    match sequence(vm,body,s,vars)? {
+                    match sequence(vm,w,depth,body,s,vars)? {
                         Some(0) if op==3 => { s.truncate(len); continue; }
                         Some(0) => {
                             let v = if i.result!=Void { s.pop() } else { None };
@@ -318,6 +346,21 @@ fn sequence(vm:&mut Machine,ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -
                 return Ok(Some(i.targets.get(k).copied().unwrap_or(n)));
             }
             15 => return Ok(Some(usize::MAX)),
+            16|17 => {
+                let f=if op==16 { n } else {
+                    let slot=s.pop().unwrap() as usize;
+                    let f=vm.table.get(slot).ok_or(("Table",at))?.ok_or(("Uninitialized",at))?;
+                    if w.types[w.funcs[f]]!=w.types[n] { return Err(("Signature",at)); }
+                    f
+                };
+                if depth==32 { return Err(("Depth",at)); }
+                let (args,out)=&w.types[w.funcs[f]];
+                let values=s.split_off(s.len()-args.len());
+                let v=call(vm,w,depth+1,f,values)?;
+                if *out!=Void { s.push(v); }
+            }
+            35 => s.push(vm.globals[n]),
+            36 => vm.globals[n]=s.pop().unwrap(),
             26 => { s.pop().unwrap(); }
             27 => {
                 let test=s.pop().unwrap();
@@ -363,11 +406,11 @@ fn function(w: &Wasm, f: usize) -> Answer<(Vec<Instr>,usize)> {
     if !r.data.is_empty() { return Err(("Trailing",r.offset)); }
     Ok((ops,end))
 }
-fn call(vm:&mut Machine,w: &Wasm, f: usize, mut vars: Vec<u64>) -> Answer<u64> {
+fn call(vm:&mut Machine,w: &Wasm, depth:usize,f: usize, mut vars: Vec<u64>) -> Answer<u64> {
     let (ops,_) = function(w,f)?;
     vars.resize(vars.len()+w.code[f-w.imports.len()].0.len(),0);
     let mut s=vec![];
-    sequence(vm,&ops,&mut s,&mut vars)?;
+    sequence(vm,w,depth,&ops,&mut s,&mut vars)?;
     Ok(if w.types[w.funcs[f]].1==Void { 0 } else { s.pop().unwrap() })
 }
 fn execute(data: &[u8]) -> Answer<String> {
@@ -375,11 +418,17 @@ fn execute(data: &[u8]) -> Answer<String> {
     validate(&w)?;
     let f = w.exports.iter().find(|(k,_)| k=="run").ok_or(("Export",0))?.1;
     let (min,max)=w.memory.unwrap_or_default();
-    let mut vm=Machine { bytes:vec![0;min*65536],max };
+    let globals=w.globals.iter().map(|g|g.2).collect();
+    let mut table=vec![None;w.table.unwrap_or(0)];
+    for (p,start,funcs) in &w.elems {
+        if start+funcs.len()>table.len() { return Err(("Table",*p)); }
+        for (dst,&n) in table[*start..].iter_mut().zip(funcs) { *dst=Some(n); }
+    }
+    let mut vm=Machine { bytes:vec![0;min*65536],max,globals,table };
     for &(at,addr,src) in &w.segments {
         vm.bytes.get_mut(addr..addr+src.len()).ok_or(("Bounds",at))?.copy_from_slice(src);
     }
-    let mut text=format!("= {}",call(&mut vm,&w,f,vec![])?);
+    let mut text=format!("= {}",call(&mut vm,&w,1,f,vec![])?);
     if w.memory.is_some() {
         text+=&format!(" mem{} {:?}",vm.bytes.len()/65536,&vm.bytes[..16.min(vm.bytes.len())]);
     }
@@ -424,6 +473,23 @@ fn verify(w:&Wasm, ops:&[Instr], end:usize, result:T, locals:&[T], labels:&mut V
                 if expected!=Void { pop(expected)?; }
                 if i.op!=13 { s.clear(); dead=true; }
                 else if expected!=Void { s.push(expected); }
+            }
+            16|17 => {
+                let k=if i.op==16 { *w.funcs.get(n).ok_or(("Index",p))? } else {
+                    if w.table.is_none() { return Err(("Table",p)); }
+                    if n>=w.types.len() { return Err(("Index",p)); }
+                    pop(I32)?;
+                    n
+                };
+                let (args,t)=&w.types[k];
+                for &a in args.iter().rev() { pop(a)?; }
+                if *t!=Void { s.push(*t); }
+            }
+            35|36 => {
+                let &(t,mutable,_)=w.globals.get(n).ok_or(("Index",p))?;
+                if i.op==35 { s.push(t); }
+                else if !mutable { return Err(("Immutable",p)); }
+                else { pop(t)?; }
             }
             26 => { pop(Void)?; }
             27 => { pop(I32)?; let a=pop(Void)?; let b=pop(a)?; s.push(b); }
@@ -470,6 +536,8 @@ fn validate(w:&Wasm) -> Answer<()> {
 }
 
 struct Machine {
+    globals:Vec<u64>,
+    table:Vec<Option<usize>>,
     bytes: Vec<u8>,
     max: usize,
 }

@@ -57,6 +57,11 @@ def cases(stage):
     for i, data in enumerate(mem_cases()):
         yield f"memory/{i}", 6, data, None
 
+    if stage < 8:
+        return
+    for i, data in enumerate(calls()):
+        yield f"call/{i}", 6, data, None
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -211,3 +216,32 @@ def mem_cases():
     yield simple(const(0), extra=memory(segments=[(65535, b'xx')]))
     yield simple(hx('41 00 28 00 00'))
     yield simple(hx('3f 00'), extra=memory(0))
+
+
+def recursive(n):
+    # factorial
+    return wasm([code(const(n) + hx('10 01 0b')),
+                 code(hx('20 00 45 04 7f 41 01 05 20 00 20 00 41 01 6b 10 01 6c 0b 0b'))],
+                [sig(), sig('i')], [0, 1])
+
+
+def global_section(mutable=True):
+    return 6, b'\x01\x7f' + bytes([mutable]) + const(42) + b'\x0b'
+
+
+def calls():
+    yield recursive(6)
+    yield recursive(31)
+    yield wasm([code(hx('10 00 0b'))])
+    yield wasm([code(hx('41 07 41 03 10 01 0b')), code(hx('20 00 20 01 6b 0b'))],
+               [sig(), sig('ii')], [0, 1])
+    for slot, f, position in [(0, 1, 0), (0, 2, 0), (1, 1, 0), (2, 1, 0), (0, 1, 2)]:
+        table = (4, hx('01 70 00 02'))
+        elems = (9, hx('01 00') + const(position) + bytes([11, 1, f]))
+        yield wasm([code(const(4) + const(slot) + hx('11 01 00 0b')),
+                    code(hx('20 00 41 02 6c 0b')), code(hx('41 00 0b'))],
+                   [sig(), sig('i'), sig('i')], [0, 2, 0], extra=[table, elems])
+    for mutable in [False, True]:
+        yield simple(hx('23 00 41 01 6a 24 00 23 00'), extra=[global_section(mutable)])
+    for text in ['10 01', '23 00', '41 00 11 00 00']:
+        yield simple(hx(text))

@@ -133,6 +133,32 @@ impl State {
                 self.push(frame.result);
             }
             12..=15 => self.branch(op)?,
+            16 | 17 => {
+                let type_index = if op.tag == 16 {
+                    if index >= m.functions.len() { return Err(fail(Reason::Index, op.at)); }
+                    m.functions[index]
+                } else {
+                    if m.table.is_none() { return Err(fail(Reason::Table, op.at)); }
+                    if index >= m.types.len() { return Err(fail(Reason::Index, op.at)); }
+                    self.take(Ty::I32)?;
+                    index
+                };
+                let signature = &m.types[type_index];
+                for i in 0..signature.args.len() {
+                    self.take(signature.args[signature.args.len() - i - 1])?;
+                }
+                self.push(signature.result);
+            }
+            35 | 36 => {
+                if index >= m.globals.len() { return Err(fail(Reason::Index, op.at)); }
+                let g = &m.globals[index];
+                if op.tag == 35 {
+                    self.push(g.kind);
+                } else {
+                    if !g.mutable { return Err(fail(Reason::Immutable, op.at)); }
+                    self.take(g.kind)?;
+                }
+            }
             26 => { self.take(Ty::Void)?; }
             27 => {
                 self.take(Ty::I32)?;

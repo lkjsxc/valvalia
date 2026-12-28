@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 8
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -51,3 +51,9 @@ and store widths, memory.size, memory.grow and active data at i32.const
 offsets. A missing maximum uses the implementation ceiling. Failed growth
 returns 4294967295. Successful calls with memory append its size in pages
 and up to the first 16 bytes. Bounds checks use the full effective address.
+
+Direct calls and call_indirect share a maximum of 32 active calls,
+including the entry. One funcref table of up to 256 slots accepts active
+element segments (up to 256 function indices each) at i32.const offsets.
+Indirect calls check structural signatures. Mutable and immutable globals
+are initialized with matching constant expressions.

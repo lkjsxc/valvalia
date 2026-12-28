@@ -1,4 +1,4 @@
-use crate::linear::Linear;
+use crate::instance::Instance;
 use crate::module::{decode, Module, Ty};
 use crate::instructions::{compile, Op};
 use crate::reader::{Error, Reason, fail};
@@ -39,7 +39,14 @@ fn jump(labels: &mut Vec<Label>, stack: &mut Vec<u64>, depth: usize, at: usize) 
     Ok(pc)
 }
 
-fn invoke(memory: &mut Linear, m: &Module, program: &[Vec<Op>], f: usize, mut locals: Vec<u64>) -> Result<u64, Error> {
+fn invoke(
+    vm: &mut Instance,
+    m: &Module,
+    program: &[Vec<Op>],
+    f: usize,
+    mut locals: Vec<u64>,
+    depth: usize,
+) -> Result<u64, Error> {
     let signature = &m.types[m.functions[f]];
     if locals.len() != signature.args.len() || f < m.imports.len() {
         return Err(fail(Reason::Type, 0));
@@ -50,14 +57,13 @@ fn invoke(memory: &mut Linear, m: &Module, program: &[Vec<Op>], f: usize, mut lo
     let ops = &program[index];
     let mut stack = Vec::new();
     let mut pc = 0usize;
-    let mut fuel = 100000usize;
     let mut labels = Vec::new();
     labels.push(Label { height: 0, head: 0, end: ops.len() - 1, repeat: false, result: signature.result });
     while pc < ops.len() {
         let op = &ops[pc];
         let at = op.at;
-        if fuel == 0 { return Err(fail(Reason::Fuel, at)); }
-        fuel -= 1;
+        if vm.fuel == 0 { return Err(fail(Reason::Fuel, at)); }
+        vm.fuel -= 1;
         let arg = op.arg as usize;
         pc += 1;
         match op.tag {
@@ -94,6 +100,24 @@ fn invoke(memory: &mut Linear, m: &Module, program: &[Vec<Op>], f: usize, mut lo
                 if op.tag == 15 { depth = labels.len() - 1; }
                 pc = jump(&mut labels, &mut stack, depth, at)?;
             }
+            16 | 17 => {
+                let callee = if op.tag == 16 {
+                    arg
+                } else {
+                    let slot = pop(&mut stack, at)? as usize;
+                    vm.lookup(m, slot, arg, at)?
+                };
+                if depth >= 32 { return Err(fail(Reason::Depth, at)); }
+                let target = &m.types[m.functions[callee]];
+                let mut args = Vec::new();
+                let base = stack.len() - target.args.len();
+                for i in base..stack.len() { args.push(stack[i]); }
+                stack.truncate(base);
+                let value = invoke(vm, m, program, callee, args, depth + 1)?;
+                if target.result != Ty::Void { stack.push(value); }
+            }
+            35 => stack.push(vm.globals[arg]),
+            36 => vm.globals[arg] = pop(&mut stack, at)?,
             27 => {
                 let condition = pop(&mut stack, at)?;
                 let right = pop(&mut stack, at)?;
@@ -108,17 +132,17 @@ fn invoke(memory: &mut Linear, m: &Module, program: &[Vec<Op>], f: usize, mut lo
             }
             40..=53 => {
                 let base = pop(&mut stack, at)?;
-                stack.push(crate::memory::load(memory, op, base)?);
+                stack.push(crate::memory::load(&vm.memory, op, base)?);
             }
             54..=62 => {
                 let value = pop(&mut stack, at)?;
                 let base = pop(&mut stack, at)?;
-                crate::memory::store(memory, op, base, value)?;
+                crate::memory::store(&mut vm.memory, op, base, value)?;
             }
-            63 => stack.push(memory.pages() as u64),
+            63 => stack.push(vm.memory.pages() as u64),
             64 => {
                 let count = pop(&mut stack, at)?;
-                stack.push(memory.grow(count as usize));
+                stack.push(vm.memory.grow(count as usize));
             }
             65 | 66 => stack.push(op.arg),
             _ => {
@@ -138,13 +162,13 @@ pub fn run(bytes: &[u8], only_validate: bool) -> Result<String, Error> {
     if only_validate { return Ok(String::from("valid")); }
     for export in &m.exports {
         if export.name == "run" {
-            let mut memory = Linear::new(&m)?;
-            let result = invoke(&mut memory, &m, &program, export.function, Vec::new())?;
+            let mut vm = Instance::new(&m)?;
+            let result = invoke(&mut vm, &m, &program, export.function, Vec::new(), 1)?;
             let mut line = format!("= {result}");
             if m.memory.is_some() {
-                let pages = memory.pages();
+                let pages = vm.memory.pages();
                 let end = if pages == 0 { 0 } else { 16 };
-                line.push_str(&format!(" mem{} {:?}", pages, memory.view(0, end, 0)?));
+                line.push_str(&format!(" mem{} {:?}", pages, vm.memory.view(0, end, 0)?));
             }
             return Ok(line);
         }

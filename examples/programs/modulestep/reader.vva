@@ -30,6 +30,11 @@ pub enum Reason {
     Memory,
     Alignment,
     Limits,
+    Table,
+    Uninitialized,
+    Signature,
+    Immutable,
+    Depth,
 }
 
 #[derive(Debug, Copy, Clone)]

@@ -48,7 +48,12 @@ impl<'a> Stream<'a> {
                 }
                 r.size()? as u64
             }
-            32..=34 => r.size()? as u64,
+            16 | 32..=36 => r.size()? as u64,
+            17 => {
+                let t = r.size()?;
+                r.expect(0)?;
+                t as u64
+            }
             65 => r.leb(32, true)? as u32 as u64,
             66 => r.leb(64, true)?,
             11 | 26 | 69..=90 | 103..=138 | 167 | 172 | 173 => 0u64,

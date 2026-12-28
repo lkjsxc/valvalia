@@ -1,0 +1,92 @@
+use crate::module::{Module, Ty, ty};
+use crate::reader::{Reader, Error, Reason, fail};
+use crate::linear::Linear;
+use crate::memory::offset;
+
+pub struct Global {
+    pub kind: Ty,
+    pub mutable: bool,
+    pub initial: u64,
+}
+
+pub fn global(r: &mut Reader) -> Result<Global, Error> {
+    let kind = ty(r)?;
+    let flags = r.byte()?;
+    if flags > 1 { return Err(fail(Reason::Kind, r.at() - 1)); }
+    let at = r.at();
+    let op = r.byte()?;
+    let initial = match op {
+        65 => {
+            if kind != Ty::I32 { return Err(fail(Reason::Type, at)); }
+            r.leb(32, true)? as u32 as u64
+        }
+        66 => {
+            if kind != Ty::I64 { return Err(fail(Reason::Type, at)); }
+            r.leb(64, true)?
+        }
+        _ => return Err(fail(Reason::Opcode, at)),
+    };
+    r.expect(11)?;
+    Ok(Global { kind, mutable: flags == 1, initial })
+}
+
+pub struct Element {
+    pub at: usize,
+    pub offset: usize,
+    pub entries: Vec<usize>,
+}
+
+pub fn element(r: &mut Reader, functions: usize) -> Result<Element, Error> {
+    let at = r.at();
+    r.expect(0)?;
+    let offset = offset(r)?;
+    let count = r.bounded(256)?;
+    let mut entries = Vec::new();
+    for _ in 0..count { entries.push(r.index(functions)?); }
+    Ok(Element { at, offset, entries })
+}
+
+// No references into the module or program. Instances can be discarded or
+// run independently while the decoded module still borrows its source.
+pub struct Instance {
+    pub memory: Linear,
+    pub globals: Vec<u64>,
+    pub table: Vec<Option<usize>>,
+    pub fuel: usize,
+}
+
+impl Instance {
+    pub fn new(m: &Module) -> Result<Self, Error> {
+        let mut globals = Vec::new();
+        for g in &m.globals { globals.push(g.initial); }
+        let mut table = Vec::new();
+        if let Some(spec) = &m.table {
+            for _ in 0..spec.min { table.push(None); }
+        }
+        for segment in &m.elements {
+            if segment.offset + segment.entries.len() > table.len() {
+                return Err(fail(Reason::Table, segment.at));
+            }
+            for j in 0..segment.entries.len() {
+                table[segment.offset + j] = Some(segment.entries[j]);
+            }
+        }
+        let memory = Linear::new(m)?;
+        Ok(Instance { globals, table, memory, fuel: 100000 })
+    }
+
+    pub fn lookup(&self, m: &Module, slot: usize, expected: usize, at: usize) -> Result<usize, Error> {
+        if slot >= self.table.len() { return Err(fail(Reason::Table, at)); }
+        let f = match self.table[slot] {
+            Some(index) => index,
+            None => return Err(fail(Reason::Uninitialized, at)),
+        };
+        // Distinct type indices can still denote equal function types.
+        let a = &m.types[expected];
+        let b = &m.types[m.functions[f]];
+        if a.result != b.result || a.args != b.args {
+            return Err(fail(Reason::Signature, at));
+        }
+        Ok(f)
+    }
+}
