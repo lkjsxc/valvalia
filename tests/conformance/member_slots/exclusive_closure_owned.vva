@@ -1,0 +1,18 @@
+// expect: value 17
+// witness: {}
+// The consumed capture is the only input that can supply this result.
+trait Source { type Part; fn part(self) -> Self::Part; }
+struct Holder<'a> { item: &'a mut i64 }
+impl<'a> Source for Holder<'a> {
+    type Part = &'a mut i64;
+    fn part(self) -> Self::Part { self.item }
+}
+fn extract<S: Source>(source: S) -> S::Part { source.part() }
+fn give<'a, S: Source<Part = &'a mut i64>>(source: S) -> &'a mut i64 {
+    let invoke = move || extract(source);
+    invoke()
+}
+pub fn probe() -> i64 {
+    let mut value = 17i64;
+    *give(Holder { item: &mut value })
+}

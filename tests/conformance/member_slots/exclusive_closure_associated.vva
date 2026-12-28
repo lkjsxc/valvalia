@@ -1,0 +1,13 @@
+// expect: value 17
+// witness: {}
+// The associated result and the named result keep the same loans.
+fn first<I: Iterator>(mut i: I, _z: I::Item) -> I::Item { i.next().unwrap() }
+fn w<'a, 'b: 'a, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) -> I::Item {
+    let invoke = move || first(i, z);
+    invoke()
+}
+pub fn probe() -> i64 {
+    let mut data = [17i64];
+    let mut fallback = 5i64;
+    *w(data.iter_mut(), &mut fallback)
+}

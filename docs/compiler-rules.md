@@ -44,9 +44,12 @@ records project decisions.
  while preserving contextual coercions.
 - In a definition check, a view that only a bound gives comes from a hidden slot parameter:
  one for each lifetime and referent, by value if shared, behind `&mut` if exclusive. An abstract
- type stays a plain value. Find a member by its abstract type, its declaring trait and its name,
- never by its type id. Use slots only where the ordinary form of a definition fails, or where it
- lends such a view, and keep the ordinary form where a body cannot carry them, as into a closure.
+ type stays a plain value in this form. For an exclusive member of a receiver consumed inside
+ a closure, the verifier can instead put the slot in a private field of the receiver. Check
+ the moves through the environment and keep every explicit input that can supply the result.
+ Find a member by its abstract type, its declaring trait and its name, never by its type id.
+ Use slots only where the ordinary form of a definition fails, or where it lends such a view,
+ and keep the ordinary form where a body cannot carry them.
  Where a bound fixes the region that a closure returns, a returned capture must outlive that region
  and a returned argument must have a region that does. A closure body that does not settle this
  leaves the ordinary form.

@@ -4155,8 +4155,13 @@ for `'a`, not for [another lifetime](../tests/conformance/member_slots/reject_ot
 [exclusive views](../tests/conformance/member_slots/exclusive.vva), for any trait with an associated type, and when
 a definition [hands them on](../tests/conformance/member_slots/handed_on.vva) to another one. A closure that must
 [return such a view](../tests/conformance/member_slots/closure_returned.vva) can return a capture or its argument
-that lives as long, and [no other](../tests/conformance/member_slots/reject_closure_capture.vva). Two traits with a
-member of one name [keep their lifetimes](../tests/conformance/member_slots/reject_other_trait.vva).
+that lives as long, and [no other](../tests/conformance/member_slots/reject_closure_capture.vva).
+When a move closure consumes an iterator and a fallback item, a result written with the
+[item lifetime](../tests/conformance/member_slots/exclusive_closure_result.vva) or as
+[`I::Item`](../tests/conformance/member_slots/exclusive_closure_associated.vva) keeps both possible sources
+borrowed until its last use. This protects the [iterated data](../tests/conformance/member_slots/reject_exclusive_closure_data.vva)
+and the [fallback](../tests/conformance/member_slots/reject_exclusive_closure_fallback.vva).
+Two traits with a member of one name [keep their lifetimes](../tests/conformance/member_slots/reject_other_trait.vva).
 What stands for a view of a member [must outlive it](../tests/conformance/member_slots/reject_outlived_item.vva), and
 [may live longer](../tests/conformance/member_slots/outlived.vva).
 Every `Iterator` is an `IntoIterator` that converts to itself, including a user

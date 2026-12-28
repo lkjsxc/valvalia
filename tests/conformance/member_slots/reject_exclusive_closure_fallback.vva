@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 13
+// witness: {"rustCode":"E0506"}
+// Both inputs remain borrowed while the returned item is in use.
+fn first<I: Iterator>(mut i: I, _z: I::Item) -> I::Item { i.next().unwrap() }
+fn w<'a, 'b: 'a, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) -> &'a mut i64 {
+    let invoke = move || first(i, z);
+    invoke()
+}
+pub fn probe() -> i64 {
+    let mut data = [17i64];
+    let mut fallback = 5i64;
+    let item = w(data.iter_mut(), &mut fallback);
+    fallback = 40;
+    *item
+}

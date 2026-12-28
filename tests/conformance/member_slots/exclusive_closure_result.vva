@@ -1,4 +1,4 @@
-// expect: value true
+// expect: value 17
 // witness: {}
 // The item lasts for the region promised by the caller.
 fn first<I: Iterator>(mut i: I, _z: I::Item) -> I::Item { i.next().unwrap() }
@@ -6,4 +6,8 @@ fn w<'a, 'b: 'a, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) -> &'a m
     let invoke = move || first(i, z);
     invoke()
 }
-pub fn probe() -> bool { true }
+pub fn probe() -> i64 {
+    let mut data = [17i64];
+    let mut fallback = 5i64;
+    *w(data.iter_mut(), &mut fallback)
+}
