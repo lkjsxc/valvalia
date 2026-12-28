@@ -114,7 +114,9 @@ impl Cache {
     }
 
     pub fn search(&mut self, p: &Program, text: &[u8], from: usize, longest: bool) -> Option<(usize, usize)> {
-        for start in from..=text.len() {
+        let mut start = from;
+        while start <= text.len() {
+            let mut retry = start + 1;
             let mut pos = start;
             let mut id = self.start(p, pos == 0, pos == text.len());
             let mut best = None;
@@ -124,10 +126,23 @@ impl Cache {
                     if !longest { return best; }
                 }
                 if pos == text.len() || !self.states[id].live { break; }
-                id = self.step(p, id, text[pos], pos + 1 == text.len());
+                let before = self.flushes;
+                let next = self.step(p, id, text[pos], pos + 1 == text.len());
+                // After consuming one byte, every later start in a run
+                // of equivalent columns reaches the same state as this
+                // walk if the next step is a self-loop. A failed walk
+                // then rules those starts out too. Extend only a contiguous
+                // run. Keep ^, final-boundary and recycled IDs separate.
+                if start > 0 && pos == retry && pos + 1 < text.len()
+                    && next == id && before == self.flushes
+                    && self.alphabet.columns[text[start] as usize] == self.alphabet.columns[text[pos] as usize] {
+                    retry += 1;
+                }
+                id = next;
                 pos += 1;
             }
             if best.is_some() { return best; }
+            start = retry;
         }
         None
     }

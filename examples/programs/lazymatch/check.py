@@ -109,6 +109,17 @@ def cases(stage):
                 yield [mode, pattern, ""], f"error {at} {reason}"
 
 
+    if stage >= 11:
+        for p, t in [
+            ("a+b", "zaaaaa!aaaab"), ("[ab]+c", "zababxabc"), ("a+b", "zaaaa"),
+            ("^a+b|aa$", "aaaa"), ("a+b|a$", "zaaaaa"), ("a{2}b", "zaaab"),
+            ("a+b|ba", "zaaaaba"), ("ab*c", "zaabbbc"), ("a+b|^a+", "aaa"),
+            ("(a+b|a{9}x)", "zaaaaaaaaaaaaaax"), ("(a|b)+c", "zabababab!ac"),
+        ]:
+            for mode in ("long", "dfa-long"):
+                yield [mode, p, t], span(longest(p, t))
+
+
 def grep_cases():
     for engine in ["--sim", "--dfa"]:
         for flags, p, files in [
@@ -176,6 +187,9 @@ def run(engine, stage):
         cmd = [cc, "run", ir, "--engine", engine, "--grant", "args", "--grant", "out",
                "--grant", "files=" + str(HERE / "fixtures"), "--"]
         count = check(cmd, stage)
+        if stage >= 11:
+            from speed import measure
+            count += measure(engine, HERE / "bench.vva", root)
     print(f"{engine} through {stage} complete {count}/{count}")
 
 

@@ -1,0 +1,51 @@
+//! Measure a single cold longest-span search, excluding syntax, NFA and IO.
+//! Each matcher builds its own scratch state within the timed interval.
+mod alphabet;
+mod dfa;
+mod error;
+mod find;
+mod matcher;
+mod nfa;
+mod parser;
+mod simulation;
+mod syntax;
+
+fn measure<M: matcher::Matcher>(
+    p: &nfa::Program,
+    engine: M,
+    text: &[u8],
+    clock: &mut Clock,
+    out: &mut Stdout,
+) {
+    let start = clock.nanoseconds().unwrap();
+    let mut search = matcher::session(p, engine);
+    let result = search.search(text, 0);
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    match result {
+        Some(m) => out.write(format!("{}-{} {}\n", m.start, m.end, elapsed).as_bytes()),
+        None => out.write(format!("- {}\n", elapsed).as_bytes()),
+    }
+}
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut clock: Clock, mut out: Stdout) {
+    let mut file = files.open("corpus").unwrap();
+    let mut text = [0u8; 1048576];
+    let mut offset = 0;
+    while offset < text.len() {
+        let n = file.read(&mut text[offset..]).unwrap();
+        assert!(n > 0);
+        offset += n;
+    }
+    assert!(file.read(&mut text[..1]).unwrap() == 0);
+    for bytes in &args.args() {
+        let p = match error::compile(bytes) {
+            Ok(p) => p,
+            Err(e) => {
+                out.write(e.message().as_bytes());
+                return;
+            }
+        };
+        measure(&p, simulation::Simulation {}, &text, &mut clock, &mut out);
+        measure(&p, dfa::Lazy { limit: 128 }, &text, &mut clock, &mut out);
+    }
+}

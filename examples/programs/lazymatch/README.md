@@ -64,3 +64,24 @@ pattern `a*b` and no b.
 A pattern error has the form `error OFFSET REASON`. The offset is the
 zero-based parser cursor, which can be one past the last offending byte.
 See [the diagnostic fixtures](fixtures/errors.tsv).
+
+## Timing
+
+```sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/lazymatch/speed.py interpreter
+nice -n 19 ionice -c 3 python3 -B examples/programs/lazymatch/speed.py native
+```
+
+The driver generates 1 MiB of log data, grants the benchmark read access to
+that temporary directory and supplies arguments, output and a clock. Each
+sample times fresh scratch state plus one leftmost-longest search. Reading,
+parsing and compiling are outside the interval. This measures first matches
+at offsets 0 to 8192, so it cannot establish full-buffer throughput. Native
+figures are medians of seven runs. The interpreter takes one sample. Ratios
+divide DFA nanoseconds by simulation nanoseconds. All spans are checked.
+
+For `a+b`, the log contains a run of 288 a's ending in an exclamation mark.
+When the first step reaches a state that loops back to itself on the same
+byte class, a failed walk can eliminate an entire run of candidate starts.
+The optimization stops at a flush, start or end assertion boundary, a change
+of column, or a different destination.
