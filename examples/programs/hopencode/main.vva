@@ -1,3 +1,4 @@
+mod assemble;
 mod decode;
 mod display;
 mod table;
@@ -13,6 +14,7 @@ fn request(rows: &[table::Row], line: &str) -> Result<String, types::Error> {
         "address" => pack::probe(input),
         "encode" => encode::single(rows, input),
         "decode" => display::disassemble(rows, input),
+        "asm" => Ok(assemble::report(rows, input)),
         _ => Err(types::fault(1, "command")),
     }
 }

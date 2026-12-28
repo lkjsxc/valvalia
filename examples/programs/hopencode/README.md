@@ -4,8 +4,8 @@ From the repository root with VALVALIA_COMPILER set to the compiler executable, 
 
 ```sh
 echo 'operand [r12+r13*4-19]' | "$VALVALIA_COMPILER" run examples/programs/hopencode/main.vva --no-store --engine interpreter --grant input --grant out
-python3 -B examples/programs/hopencode/check.py interpreter --through 4
-python3 -B examples/programs/hopencode/check.py native --through 4
+python3 -B examples/programs/hopencode/check.py interpreter --through 5
+python3 -B examples/programs/hopencode/check.py native --through 5
 ```
 
 One command per UTF-8 line on stdin. Output goes to stdout. The Rust witness compiles
@@ -26,3 +26,7 @@ Relative integer branch operands are signed displacements from instruction end.
 
 `decode HEX` prints a stream of canonical instructions separated by |. Decoding uses
 signed immediates and skips redundant encodings when the text is reassembled.
+
+`asm PROGRAM` takes instructions and standalone labels such as `again:` separated
+by |. It prints the number of relaxation rounds including the final stable
+pass, then the linked bytes. See [cascade](fixtures/cascade.asm).

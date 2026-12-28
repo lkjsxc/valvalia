@@ -89,6 +89,22 @@ def instructions():
     }.items()
 
 
+def fixture(name):
+    return "|".join((HERE / "fixtures" / name).read_text().splitlines())
+
+
+def labels():
+    case("asm again:|sub eax, 1|jne again|ret", "1 83e80175fbc3")
+    case("asm call done|ret|done:|ret", "1 e801000000c3c3")
+    case("asm jmp exit|" + "ret|" * 127 + "exit:", "1 eb7f" + "c3" * 127)
+    case("asm start:|" + "ret|" * 127 + "jg start", "2 " + "c3" * 127 + "0f8f7bffffff")
+    # At run, the initial displacement is +127. The following jump grows
+    # by three, forcing a second promotion. A stale rel8 would land at wrong.
+    case("asm " + fixture("cascade.asm"),
+         "3 eb7cb801000000c3" + "c3" * 118 + "e982000000e983000000" +
+         "c3" * 125 + "b802000000c3c3")
+
+
 def rust_model(tmp):
     source = (HERE / "main.vva").read_text().split("pub fn main(")[0]
     for path in HERE.glob("*.vva"):
@@ -123,7 +139,7 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--through", type=int, choices=range(1, 6), default=5)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
@@ -134,6 +150,7 @@ def main():
         case("decode 488b", "error 3 truncated")
         case("decode 488dc1", "error 3 address")
         case("decode 0", "error 1 hex")
+    if args.through >= 5: labels()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:

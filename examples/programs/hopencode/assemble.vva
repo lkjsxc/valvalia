@@ -1,0 +1,148 @@
+use crate::types::*;
+use crate::table::{Row, Form};
+use crate::encode::{read, select};
+use std::collections::HashMap;
+
+pub struct Line<'a> {
+    pub text: &'a str,
+    pub number: usize,
+    pub offset: usize,
+    pub bytes: Vec<u8>,
+    pub target: &'a str,
+    pub near: bool,
+    pub col: usize,
+}
+
+pub struct Unit<'a> {
+    pub lines: Vec<Line<'a>>,
+    pub labels: HashMap<&'a str, usize>,
+}
+
+pub struct Problem {
+    pub line: usize,
+    pub source: Error,
+}
+
+pub fn issue(line: usize, source: Error) -> Problem { Problem { line, source } }
+
+fn instruction<'a>(rows: &[Row], text: &'a str, number: usize) -> Result<Line<'a>, Error> {
+    let mut ins = read(text)?;
+    let mut target = "";
+    if let Arg::Label(label) = ins.a {
+        target = label;
+        ins.a = Arg::Immediate(0);
+    }
+    let bytes = select(rows, ins, false)?;
+    let near = !target.is_empty() && bytes.len() > 2;
+    if !target.is_empty() && !rows.iter().any(|r| r.name == ins.name && r.form == Form::Near) {
+        return Err(fault(ins.col, "operands"));
+    }
+    Ok(Line { text, number, offset: 0, bytes, target, near, col: ins.col })
+}
+
+pub fn parse<'a>(rows: &[Row], src: &'a str) -> Result<Unit<'a>, Problem> {
+    let mut lines = Vec::new();
+    let mut labels = HashMap::new();
+    let mut number = 0;
+    for text in src.split('|') {
+        number += 1;
+        if text.is_empty() { continue; }
+        if text.ends_with(':') {
+            let label = &text[..text.len()-1];
+            if !crate::operand::ident(label) || crate::operand::register(label).is_some() {
+                return Err(issue(number, fault(1, "label")));
+            }
+            if labels.insert(label, lines.len()).is_some() {
+                return Err(issue(number, fault(1, "duplicate")));
+            }
+        } else {
+            let line = instruction(rows, text, number).map_err(|e| issue(number, e))?;
+            lines.push(line);
+        }
+    }
+    Ok(Unit { lines, labels })
+}
+
+pub struct Image {
+    pub rounds: usize,
+    pub bytes: Vec<u8>,
+}
+
+fn offsets(lines: &mut [Line<'_>]) -> Vec<usize> {
+    let mut starts = Vec::with_capacity(lines.len() + 1);
+    let mut end = 0;
+    for line in lines {
+        starts.push(end);
+        line.offset = end;
+        end += line.bytes.len();
+    }
+    starts.push(end);
+    starts
+}
+
+fn relative(unit: &Unit<'_>, starts: &[usize], i: usize) -> Result<i64, Problem> {
+    let line = &unit.lines[i];
+    let slot = match unit.labels.get(line.target) {
+        Some(slot) => *slot,
+        None => return Err(issue(line.number, fault(line.col, "unknown label"))),
+    };
+    Ok(starts[slot] as i64 - starts[i + 1] as i64)
+}
+
+fn grow(rows: &[Row], line: &mut Line<'_>) -> Result<(), Error> {
+    let mut ins = read(line.text)?;
+    ins.a = Arg::Immediate(0);
+    line.bytes = select(rows, ins, true)?;
+    line.near = true;
+    Ok(())
+}
+
+// All decisions in a round observe one snapshot. Promotions are monotonic
+// and a promoted branch never needs another promotion.
+pub fn link(rows: &[Row], unit: &mut Unit<'_>) -> Result<Image, Problem> {
+    let mut rounds = 0;
+    loop {
+        rounds += 1;
+        let starts = offsets(&mut unit.lines);
+        let mut changed = false;
+        for i in 0..unit.lines.len() {
+            if !unit.lines[i].target.is_empty() && !unit.lines[i].near {
+                let disp = relative(unit, &starts, i)?;
+                if !crate::pack::fits_byte(disp) {
+                    let number = unit.lines[i].number;
+                    grow(rows, &mut unit.lines[i]).map_err(|e| issue(number, e))?;
+                    changed = true;
+                }
+            }
+        }
+        if !changed { break; }
+    }
+    let starts = offsets(&mut unit.lines);
+    let mut bytes = Vec::new();
+    for i in 0..unit.lines.len() {
+        let line = &unit.lines[i];
+        if line.target.is_empty() {
+            bytes.extend_from_slice(&line.bytes);
+        } else {
+            let disp = relative(unit, &starts, i)?;
+            if !crate::pack::fits_word(disp) { return Err(issue(line.number, fault(line.col, "range"))); }
+            let count = if line.near { 4 } else { 1 };
+            let prefix = line.bytes.len() - count;
+            bytes.extend_from_slice(&line.bytes[..prefix]);
+            crate::pack::little(&mut bytes, disp, count);
+        }
+    }
+    Ok(Image { rounds, bytes })
+}
+
+pub fn assemble(rows: &[Row], text: &str) -> Result<Image, Problem> {
+    let mut unit = parse(rows, text)?;
+    link(rows, &mut unit)
+}
+
+pub fn report(rows: &[Row], text: &str) -> String {
+    match assemble(rows, text) {
+        Ok(image) => format!("{} {}", image.rounds, crate::pack::hex(&image.bytes)),
+        Err(p) => format!("error {} {} {}", p.line, p.source.col, p.source.reason),
+    }
+}
