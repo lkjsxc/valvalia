@@ -1,0 +1,309 @@
+// Compare only what each named driver returns and, when requested, its log.
+use std::cell::RefCell;
+
+trait Record {
+    fn set(&mut self, n: i32);
+    fn stop(&mut self, code: i32);
+}
+
+fn forward<O: Record>(ops: &mut O) { ops.set(3); ops.stop(8); ops.set(5); }
+fn reverse<O: Record>(ops: &mut O) { ops.set(5); ops.stop(8); ops.set(3); }
+
+// Each stop consumes one choice. Set is internal even if its value changes.
+fn observe(mut turn: suspend Record -> (), choices: &[u8]) -> Option<String> {
+    let mut state = 0;
+    let mut at = 0usize;
+    loop {
+        turn = match turn {
+            Record::set(n, k) => { state = n; k.resume(()) }
+            Record::stop(code, k) => {
+                if at == choices.len() { return None; }
+                let action = choices[at];
+                at += 1;
+                if action != b'R' {
+                    drop(k);
+                    let result = code * 10 + if action == b'K' { state } else { 0 };
+                    return Some(result.to_string());
+                }
+                k.resume(())
+            }
+            Done(_) => return Some(state.to_string()),
+        };
+    }
+}
+
+struct Mark<'a> { log: &'a RefCell<String>, digit: char }
+impl Drop for Mark<'_> {
+    fn drop(&mut self) { self.log.borrow_mut().push(self.digit); }
+}
+
+fn scoped<O: Record>(ops: &mut O, log: &RefCell<String>) {
+    let _left = Mark { log, digit: '1' };
+    ops.set(3);
+    let _right = Mark { log, digit: '2' };
+    ops.stop(8);
+    ops.set(5);
+}
+
+fn swapped<O: Record>(ops: &mut O, log: &RefCell<String>) {
+    let _right = Mark { log, digit: '2' };
+    ops.set(3);
+    let _left = Mark { log, digit: '1' };
+    ops.stop(8);
+    ops.set(5);
+}
+
+fn audit<'a>(mut turn: suspend Record<'a> -> (), choices: &[u8], log: &'a RefCell<String>) -> Option<String> {
+    let mut at = 0usize;
+    loop {
+        turn = match turn {
+            Record::set(n, k) => { log.borrow_mut().push_str(&n.to_string()); k.resume(()) }
+            Record::stop(code, k) => {
+                if at == choices.len() { return None; }
+                log.borrow_mut().push_str(&code.to_string());
+                let action = choices[at];
+                at += 1;
+                if action == b'C' {
+                    drop(k);
+                    log.borrow_mut().push('9');
+                    return Some("cut".to_string());
+                }
+                k.resume(())
+            }
+            Done(_) => {
+                log.borrow_mut().push('9');
+                return Some("done".to_string());
+            }
+        };
+    }
+}
+
+// From examples/programs/shorttape/main.vva through the end of decode.
+trait Tape {
+    fn next_byte(&mut self) -> Option<u8>;
+}
+
+enum Command { Step, Jump, Reset }
+
+struct Motion {
+    commands: String,
+    position: u32,
+}
+
+impl Motion {
+    fn record(&mut self, command: Command) {
+        let (name, position) = match command {
+            Command::Step => ("a", self.position + 1),
+            Command::Jump => ("ab", self.position + 10),
+            Command::Reset => ("bc", 0),
+        };
+        if !self.commands.is_empty() { self.commands.push(','); }
+        self.commands.push_str(name);
+        self.position = position;
+    }
+}
+
+fn decode<T: Tape>(tape: &mut T) -> Option<Motion> {
+    let mut motion = Motion { commands: String::new(), position: 0 };
+    let mut next = tape.next_byte();
+    while let Some(first) = next {
+        if first == b'b' {
+            if tape.next_byte() != Some(b'c') { return None; }
+            motion.record(Command::Reset);
+            next = tape.next_byte();
+            continue;
+        }
+        if first != b'a' { return None; }
+
+        next = tape.next_byte();
+        if next != Some(b'b') {
+            motion.record(Command::Step);
+            continue;
+        }
+
+        // Only c can force a split inside ab. Otherwise keep the lookahead.
+        next = tape.next_byte();
+        if next == Some(b'c') {
+            motion.record(Command::Step);
+            motion.record(Command::Reset);
+            next = tape.next_byte();
+        } else {
+            motion.record(Command::Jump);
+        }
+    }
+    Some(motion)
+}
+
+// Incorrect refactoring. It commits to ab without checking the following byte.
+fn greedy<T: Tape>(tape: &mut T) -> Option<Motion> {
+    let mut motion = Motion { commands: String::new(), position: 0 };
+    let mut next = tape.next_byte();
+    while let Some(first) = next {
+        if first == b'b' {
+            if tape.next_byte() != Some(b'c') { return None; }
+            motion.record(Command::Reset);
+            next = tape.next_byte();
+        } else if first == b'a' {
+            next = tape.next_byte();
+            if next == Some(b'b') {
+                motion.record(Command::Jump);
+                next = tape.next_byte();
+            } else {
+                motion.record(Command::Step);
+            }
+        } else {
+            return None;
+        }
+    }
+    Some(motion)
+}
+
+// A second implementation with one pending command and no nested reads.
+enum Pending { Empty, A, B, Ab }
+fn delayed<T: Tape>(tape: &mut T) -> Option<Motion> {
+    let mut motion = Motion { commands: String::new(), position: 0 };
+    let mut pending = Pending::Empty;
+    while let Some(byte) = tape.next_byte() {
+        match pending {
+            Pending::Empty => {}
+            Pending::A => {
+                if byte == b'b' { pending = Pending::Ab; continue; }
+                motion.record(Command::Step);
+            }
+            Pending::B => {
+                if byte != b'c' { return None; }
+                motion.record(Command::Reset);
+                pending = Pending::Empty;
+                continue;
+            }
+            Pending::Ab => {
+                if byte == b'c' {
+                    motion.record(Command::Step);
+                    motion.record(Command::Reset);
+                    pending = Pending::Empty;
+                    continue;
+                }
+                motion.record(Command::Jump);
+            }
+        }
+        pending = match byte {
+            b'a' => Pending::A,
+            b'b' => Pending::B,
+            _ => return None,
+        };
+    }
+    match pending {
+        Pending::Empty => {}
+        Pending::A => motion.record(Command::Step),
+        Pending::B => return None,
+        Pending::Ab => motion.record(Command::Jump),
+    }
+    Some(motion)
+}
+
+// Each finite word denotes a complete line. Send exactly one EOF reply.
+fn finish_line(mut turn: suspend Tape -> Option<Motion>, choices: &[u8]) -> Option<String> {
+    let mut at = 0usize;
+    loop {
+        turn = match turn {
+            Tape::next_byte(k) => {
+                if at > choices.len() { return None; }
+                let byte = if at == choices.len() { None } else { Some(choices[at]) };
+                at += 1;
+                k.resume(byte)
+            }
+            Done(Some(motion)) => return Some(format!("[{}] {}", motion.commands, motion.position)),
+            Done(None) => return Some("error".to_string()),
+        };
+    }
+}
+
+// From examples/programs/echogate/main.vva through the end of round.
+trait Moves {
+    fn play(&mut self, tick: usize) -> u8;
+    fn show(&mut self, ghost: u8, player: u8);
+}
+
+fn step(pos: u8, key: u8) -> u8 {
+    match key {
+        b'L' if pos > 0 => pos - 1,
+        b'R' if pos < 5 => pos + 1,
+        _ => pos,
+    }
+}
+
+fn cross(pos: u8, key: u8, ghost: u8) -> u8 {
+    let dest = step(pos, key);
+    match (pos, dest) {
+        (2, 3) | (3, 2) if ghost != 1 => pos,
+        (4, 5) | (5, 4) if ghost != 3 => pos,
+        _ => dest,
+    }
+}
+
+fn round<M: Moves>(moves: &mut M, recording: &[u8]) -> bool {
+    let mut ghost = 0u8;
+    let mut player = 0u8;
+    for tick in 0..recording.len() {
+        ghost = step(ghost, recording[tick]);
+        player = cross(player, moves.play(tick), ghost);
+        moves.show(ghost, player);
+    }
+    player == 5
+}
+
+fn race<M: Moves>(moves: &mut M) -> bool { round(moves, b"..RRR") }
+
+// Incorrect refactoring. Cross using the previous ghost position.
+fn late<M: Moves>(moves: &mut M) -> bool {
+    let recording = b"..RRR";
+    let mut ghost = 0u8;
+    let mut player = 0u8;
+    for tick in 0..recording.len() {
+        player = cross(player, moves.play(tick), ghost);
+        ghost = step(ghost, recording[tick]);
+        moves.show(ghost, player);
+    }
+    player == 5
+}
+
+fn quiet<M: Moves>(moves: &mut M) -> bool {
+    let recording = b"..RRR";
+    let mut ghost = 0u8;
+    let mut player = 0u8;
+    for tick in 0..recording.len() {
+        ghost = step(ghost, recording[tick]);
+        player = cross(player, moves.play(tick), ghost);
+    }
+    player == 5
+}
+
+fn play(mut turn: suspend Moves -> bool, choices: &[u8], show: bool) -> Option<String> {
+    let mut result = String::new();
+    let mut at = 0usize;
+    loop {
+        turn = match turn {
+            Moves::play(tick, k) => {
+                if at == choices.len() { return None; }
+                assert_eq!(tick, at);
+                at += 1;
+                k.resume(choices[tick])
+            }
+            Moves::show(ghost, player, k) => {
+                if show { result.push_str(&format!("{ghost} {player}\n")); }
+                k.resume(())
+            }
+            Done(won) => {
+                result.push_str(if won { "win" } else { "loss" });
+                return Some(result);
+            }
+        };
+    }
+}
+
+fn winner(turn: suspend Moves -> bool, choices: &[u8]) -> Option<String> {
+    play(turn, choices, false)
+}
+fn positions(turn: suspend Moves -> bool, choices: &[u8]) -> Option<String> {
+    play(turn, choices, true)
+}

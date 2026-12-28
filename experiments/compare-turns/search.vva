@@ -1,0 +1,66 @@
+// None denotes a prefix with no observation. Ignore the teardown of that probe.
+type Answer = Option<(String, String)>;
+
+fn write_answer(out: &mut Stdout, answer: &Answer) {
+    match answer {
+        None => out.write(b"?\n"),
+        Some((value, log)) => {
+            out.write(format!("{} {}\n", value.len(), log.len()).as_bytes());
+            out.write(value.as_bytes());
+            out.write(log.as_bytes());
+        }
+    }
+}
+
+fn sample(out: &mut Stdout, index: usize, choices: &[u8]) -> bool {
+    let (left, right) = compare(index, choices);
+    out.write(format!("{index} ").as_bytes());
+    out.write(choices);
+    out.write(b"\n");
+    write_answer(out, &left);
+    write_answer(out, &right);
+    left.is_some() && right.is_some() && left != right
+}
+
+// Increment a word of table offsets with the last position varying fastest.
+// There is no power-of-table-size counter to overflow.
+fn search(out: &mut Stdout, index: usize, table: &[u8], depth: usize) {
+    let mut digits: Vec<usize> = Vec::new();
+    let mut choices = Vec::new();
+    loop {
+        if sample(out, index, &choices) { return; }
+        let mut i = digits.len();
+        loop {
+            if i == 0 {
+                if digits.len() == depth { return; }
+                digits.push(0);
+                choices.push(table[0]);
+                break;
+            }
+            i -= 1;
+            digits[i] += 1;
+            if digits[i] < table.len() {
+                choices[i] = table[digits[i]];
+                break;
+            }
+            digits[i] = 0;
+            choices[i] = table[0];
+        }
+    }
+}
+
+// One selected word per comparison in declaration order, including empty lines.
+fn replay(mut input: Stdin, mut out: Stdout) {
+    let words = input.read_to_end().unwrap();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    for i in 0..words.len() {
+        if words[i] == b'\n' {
+            sample(&mut out, index, &words[start..i]);
+            start = i + 1;
+            index += 1;
+        }
+    }
+    assert_eq!(start, words.len());
+    assert_eq!(index, COMPARISONS);
+}

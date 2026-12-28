@@ -1,0 +1,35 @@
+#[compare_turns(forward, reverse, driver = observe, replies = "DKR", depth = 1)]
+fn keep_state();
+
+#[compare_turns(forward, reverse, driver = observe, replies = "D", depth = 1)]
+fn discard_state();
+
+#[compare_turns(forward, reverse, driver = observe, replies = "R", depth = 1)]
+fn resume();
+
+#[compare_turns(scoped, scoped, driver = audit, replies = "CR", depth = 1, cleanup)]
+fn cleanup_order();
+
+#[compare_turns(scoped, swapped, driver = audit, replies = "CR", depth = 1, cleanup)]
+fn wrong_cleanup();
+
+#[compare_turns(decode, greedy, driver = finish_line, replies = "abc", depth = 2)]
+fn before_lookahead();
+
+#[compare_turns(decode, greedy, driver = finish_line, replies = "abc", depth = 3)]
+fn lost_split();
+
+#[compare_turns(decode, delayed, driver = finish_line, replies = "abc", depth = 4)]
+fn preserved_split();
+
+#[compare_turns(race, late, driver = winner, replies = ".LR", depth = 4)]
+fn unfinished();
+
+#[compare_turns(race, late, driver = winner, replies = ".LR", depth = 5)]
+fn late_gate();
+
+#[compare_turns(race, quiet, driver = winner, replies = ".LR", depth = 5)]
+fn silent_show();
+
+#[compare_turns(race, quiet, driver = positions, replies = ".LR", depth = 5)]
+fn missing_show();
