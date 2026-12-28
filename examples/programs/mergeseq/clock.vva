@@ -1,0 +1,56 @@
+pub const WIDTH: usize = 8;
+
+#[derive(Clone, Copy)]
+pub struct Vector {
+    pub seen: [usize; WIDTH],
+}
+
+pub fn zero() -> Vector {
+    Vector { seen: [0; WIDTH] }
+}
+
+impl Vector {
+    pub fn dominates(&self, other: &Vector) -> bool {
+        for i in 0..WIDTH {
+            if self.seen[i] < other.seen[i] {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn merge(&mut self, other: &Vector) {
+        for i in 0..WIDTH {
+            if self.seen[i] < other.seen[i] {
+                self.seen[i] = other.seen[i];
+            }
+        }
+    }
+
+    pub fn relation(&self, other: &Vector) -> &'static str {
+        if self.dominates(other) {
+            if other.dominates(self) { "equal" } else { "after" }
+        } else if other.dominates(self) {
+            "before"
+        } else {
+            "concurrent"
+        }
+    }
+}
+
+fn triple(words: &[&str], start: usize) -> Vector {
+    let mut v = zero();
+    for i in 0..3 {
+        v.seen[i] = words[start + i].parse::<usize>().unwrap();
+    }
+    v
+}
+
+pub fn compare(words: &[&str]) -> String {
+    let mut a = triple(words, 1);
+    let b = triple(words, 4);
+    let order = a.relation(&b);
+    let covers = a.dominates(&b);
+    a.merge(&b);
+    format!("{} {} {} {} {}\n", order, covers, a.seen[0], a.seen[1], a.seen[2])
+}

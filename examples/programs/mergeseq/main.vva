@@ -1,0 +1,11 @@
+mod clock;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let log = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for line in log.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.len() == 7 && words[0] == "clock" {
+            out.write(clock::compare(&words).as_bytes());
+        }
+    }
+}
