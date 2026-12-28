@@ -1,0 +1,75 @@
+use crate::batch::Lane;
+use crate::cuts;
+use crate::rule;
+use crate::serial;
+use crate::wire::{self, Fault, Reply};
+
+pub fn announce(out: &mut Stdout, lane: &Lane) -> usize {
+    if !lane.active { return 0; }
+    let count = lane.slots.len();
+    for slot in &lane.slots {
+        let pair = cuts::split(&lane.case.data, slot.cut);
+        let bytes = wire::hex(pair.left, pair.right);
+        out.write(format!("ask {} {bytes}\n", slot.key.text()).as_bytes());
+    }
+    let id = lane.case.id;
+    let round = lane.case.round;
+    out.write(format!("end {id} {round} {count}\n").as_bytes());
+    count
+}
+
+pub fn local(lane: &mut Lane) -> Result<(), Fault> {
+    for i in 0..lane.slots.len() {
+        let key = lane.slots[i].key;
+        let pair = cuts::split(&lane.case.data, lane.slots[i].cut);
+        let verdict = rule::judge(pair.left, pair.right);
+        lane.receive(Reply { key, verdict })?;
+    }
+    Ok(())
+}
+
+fn dispatch(lanes: &mut [Lane], reply: Reply) -> Result<(), Fault> {
+    for lane in lanes {
+        if lane.case.id == reply.key.id { return lane.receive(reply); }
+    }
+    Err(Fault::Identity)
+}
+
+fn collect(input: &mut Stdin, lanes: &mut [Lane], pending: usize) -> Result<(), Fault> {
+    for _ in 0..pending {
+        let reply = wire::read_reply(input)?;
+        dispatch(lanes, reply)?;
+    }
+    Ok(())
+}
+
+pub fn run(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+    if fields.len() != 5 && fields.len() != 7 { return Err(Fault::Syntax); }
+    let first = serial::parse(&fields[..5])?;
+    let builtin = first.builtin;
+    let mut lanes = vec![Lane::new(first)];
+    if fields.len() == 7 {
+        let second = serial::parse(&["run", fields[5], fields[2], fields[3], fields[6]])?;
+        if second.id == lanes[0].case.id { return Err(Fault::Identity); }
+        lanes.push(Lane::new(second));
+    }
+    loop {
+        let mut pending = 0usize;
+        for lane in &mut lanes {
+            lane.prepare();
+            pending += announce(out, lane);
+        }
+        if pending == 0 { return Ok(()); }
+        if builtin {
+            for lane in &mut lanes {
+                local(lane)?;
+            }
+        } else {
+            collect(input, &mut lanes, pending)?;
+        }
+        // No state changes before every external reply has checked.
+        for lane in &mut lanes {
+            lane.settle(out);
+        }
+    }
+}

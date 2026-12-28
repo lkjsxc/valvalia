@@ -1,0 +1,124 @@
+// A round has one slot per logical deletion. Trial zero is reserved
+// for establishing the failure. No reply is allowed to cross a barrier.
+use crate::cuts::{self, Cut};
+use crate::search::{self, Case, Winner};
+use crate::serial::Request;
+use crate::wire::{Fault, Key, Reply, Verdict};
+
+pub struct Slot {
+    pub cut: Cut,
+    pub key: Key,
+    pub answer: Option<Verdict>,
+}
+
+impl Slot {
+    fn new(key: Key, cut: Cut) -> Slot {
+        Slot { key, cut, answer: None }
+    }
+}
+
+pub struct Lane {
+    pub case: Case,
+    pub slots: Vec<Slot>,
+    pub active: bool,
+    count: usize,
+}
+
+impl Lane {
+    pub fn new(request: Request) -> Lane {
+        // Pass is a placeholder until round zero returns. An empty
+        // original must still be sent to the driver.
+        let mut case = Case::new(request.id, request.data, request.unit, request.both, Verdict::Pass);
+        case.round = 0;
+        Lane {
+            case,
+            slots: Vec::new(),
+            active: true,
+            count: 0,
+        }
+    }
+
+    pub fn prepare(&mut self) {
+        self.slots.clear();
+        if !self.active { return; }
+        if self.case.round == 0 {
+            let original = Slot::new(self.case.key(0), Cut { lo: 0, hi: 0 });
+            self.slots.push(original);
+            return;
+        }
+        let edges = cuts::boundaries(&self.case.data, self.case.unit);
+        self.count = edges.len() - 1;
+        self.case.parts = self.count.min(self.case.parts);
+        let mut cuts = cuts::partition(&self.case.data, &edges, self.case.parts);
+        let mut trial = 0usize;
+        while let Some((cut, _)) = cuts.next() {
+            trial += 1;
+            let slot = Slot::new(self.case.key(trial), cut);
+            self.slots.push(slot);
+        }
+    }
+
+    pub fn receive(&mut self, reply: Reply) -> Result<(), Fault> {
+        let key = reply.key;
+        if !self.active || key.id != self.case.id || key.round != self.case.round {
+            return Err(Fault::Identity);
+        }
+        let mut index = key.trial;
+        if key.round != 0 {
+            if index == 0 { return Err(Fault::Identity); }
+            index -= 1;
+        }
+        if index >= self.slots.len() { return Err(Fault::Identity); }
+        if self.slots[index].key != key { return Err(Fault::Identity); }
+        if self.slots[index].answer.is_some() { return Err(Fault::Duplicate); }
+        self.slots[index].answer = Some(reply.verdict);
+        Ok(())
+    }
+
+    fn original(&mut self, out: &mut Stdout) {
+        let verdict = self.slots[0].answer.unwrap();
+        match verdict {
+            Verdict::Fail(_) => {
+                self.case.target = verdict;
+                self.case.round = 1;
+                if self.case.finished {
+                    self.case.result(out);
+                    self.active = false;
+                }
+            }
+            _ => {
+                out.write(format!("skip {} {}\n", self.case.id, verdict.text()).as_bytes());
+                self.active = false;
+            }
+        }
+    }
+
+    fn winner(&self) -> Option<Winner> {
+        for slot in &self.slots {
+            let verdict = slot.answer.unwrap();
+            if search::wins(self.case.target, verdict) {
+                return Some(Winner { trial: slot.key.trial, cut: slot.cut, verdict });
+            }
+        }
+        None
+    }
+
+    pub fn settle(&mut self, out: &mut Stdout) {
+        if !self.active { return; }
+        // Canonical order makes the transcript independent of delivery.
+        for slot in &self.slots {
+            let verdict = slot.answer.unwrap();
+            out.write(format!("say {} {}\n", slot.key.text(), verdict.text()).as_bytes());
+        }
+        if self.case.round == 0 {
+            self.original(out);
+            return;
+        }
+        let winner = self.winner();
+        self.case.advance(out, self.count, winner);
+        if self.case.finished {
+            self.case.result(out);
+            self.active = false;
+        }
+    }
+}

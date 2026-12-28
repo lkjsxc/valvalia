@@ -1,3 +1,5 @@
+mod batch;
+mod driver;
 mod turns;
 mod search;
 mod serial;
@@ -8,6 +10,7 @@ use wire::{Fault, Key, Verdict};
 
 fn command(input: &mut Stdin, out: &mut Stdout, line: &str) -> Result<(), Fault> {
     let fields = wire::words(line)?;
+    if fields[0] == "batch" { return driver::run(input, out, &fields); }
     if fields[0] == "duo" { return turns::alternate(input, out, &fields); }
     if fields[0] == "run" { return serial::run(input, out, &fields); }
     if fields[0] == "cuts" { return cuts::preview(out, &fields); }

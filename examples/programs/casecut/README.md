@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 6
-python3 -B examples/programs/casecut/check.py native --through 6
+python3 -B examples/programs/casecut/check.py interpreter --through 7
+python3 -B examples/programs/casecut/check.py native --through 7
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -47,3 +47,9 @@ with a deterministic driver. It gives no guarantee of global minimum size.
 judge suspends on a reference to two slices in the caller. The driver must
 answer the pending ID, round and trial. Only after resume consumes the
 continuation can the owner replace the file.
+
+`batch ID DRIVER MODE HEX [ID2 HEX2]` sends every trial at one granularity.
+Drain each active case through `end ID ROUND COUNT` before writing replies.
+Return exactly COUNT answers per case, in any order across both. The owner
+checks them all before either case moves and takes the lowest winning trial
+number. It echoes replies in trial order. Invalid keys abort the session.

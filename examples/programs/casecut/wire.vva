@@ -11,6 +11,7 @@ pub enum Fault {
     Hex,
     Number,
     Identity,
+    Duplicate,
     Verdict,
 }
 
@@ -24,6 +25,7 @@ impl Fault {
             Fault::Hex => "hex",
             Fault::Number => "number",
             Fault::Identity => "identity",
+            Fault::Duplicate => "duplicate",
             Fault::Verdict => "verdict",
         }
     }

@@ -177,7 +177,7 @@ def partitions(c):
     c.check("cuts line 1 -\n", "error limit\n")
 
 
-def reference(data, mode="byte", driver=judge, ident=1):
+def reference(data, mode="byte", driver=judge, ident=1, batch=False):
     # Generate *all* alternatives from lists of indexed bytes before
     # deciding which replies would be observed on a serial wire.
     original = driver(data)
@@ -199,7 +199,7 @@ def reference(data, mode="byte", driver=judge, ident=1):
             for k, (_,_,rest) in enumerate(alternatives):
                 key = f"{ident} {round_id} {k+1}"
                 log += [f"ask {key} {encoded(payload(rest))}", f"say {key} {answers[k]}"]
-                if k == winner:
+                if not batch and k == winner:
                     break
             if winner is None:
                 log.append(f"miss {ident} {round_id} {unit} {g}")
@@ -315,6 +315,56 @@ def suspensions(c):
         text = "duo 7 pipe byte 4143 9 42\nsay 7 0 0 fail X\nsay 9 0 0 fail Y\n"
         expected = "ask 7 0 0 4143\nsay 7 0 0 fail X\nask 9 0 0 42\nsay 9 0 0 fail Y\nask 7 1 1 43\n"
         c.check(text+f"say {key} pass\n", expected+"error identity\n")
+
+
+def rounds(log):
+    # Recover the barriers from the independent serial decision history.
+    groups = []
+    for row in log:
+        tag, ident, r, *_ = row.split()
+        if tag == "ask" and (not groups or groups[-1][0] != r):
+            groups.append((r, [], [], []))
+        groups[-1][{"ask":1,"say":2}.get(tag,3)].append(row)
+    return groups
+
+
+def batch_log(cases, mode="byte", driver=judge, order="normal"):
+    import random
+    import itertools
+    rng = random.Random(24)
+    groups = [rounds(reference(data, mode, driver, i, batch=True)[0]) for i,data in cases]
+    trace, incoming = [], []
+    for wave in itertools.zip_longest(*groups):
+        answers = []
+        for (i,_), group in zip(cases,wave):
+            if group:
+                r, asks, says, _ = group
+                trace += asks + [f"end {i} {r} {len(asks)}"]
+                answers += says
+        if order == "reverse":
+            answers.reverse()
+        if order == "shuffle":
+            rng.shuffle(answers)
+        incoming += answers
+        for group in wave:
+            if group:
+                trace += group[2] + group[3]
+    return lines(trace), lines(incoming)
+
+
+@stage
+def batches(c):
+    cases = [(1,b"BBAAB"), (2,b"AACCB")]
+    for order in ["normal","reverse","shuffle"]:
+        trace, incoming = batch_log(cases, order=order)
+        assert "cut 1 1 1 byte 2" in trace
+        c.check("batch 1 pipe byte 4242414142 2 4141434342\n"+incoming, trace)
+    c.check("batch 1 local byte 4242414142 2 4141434342\n", trace)
+    prefix = "ask 1 0 0 4242\nend 1 0 1\nsay 1 0 0 fail Y\nask 1 1 1 42\nask 1 1 2 42\nend 1 1 2\n"
+    for key, fault in [("1 1 2", "duplicate"), ("2 1 1","identity"),
+                       ("1 0 0","identity"), ("1 1 3","identity"), ("1 1 0","identity")]:
+        text = "batch 1 pipe byte 4242\nsay 1 0 0 fail Y\nsay 1 1 2 fail Y\n"
+        c.check(text+f"say {key} fail Y\n", prefix+f"error {fault}\n")
 
 
 def main():
