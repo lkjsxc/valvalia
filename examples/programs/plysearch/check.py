@@ -141,6 +141,26 @@ def fixtures(stage):
                 if size and d in (1, 2):
                     data += f"cached {d}\nstats\n"
                     expected += report(b, d) + "\nnodes 1 cutoffs 0 hits 1 collisions 0\n"
+    if stage >= 9:
+        data += "go 0\n"
+        expected += "error 0 depth\n"
+        for order in ["normal", "reverse"]:
+            data += f"schedule {order}\n"
+            expected += f"schedule {order}\n"
+            for i, row in enumerate((root / "rounds").read_text().splitlines()):
+                depth, fen = row.split(" ", 1)
+                b = Position.parse(fen)
+                if i == 1:
+                    assert b.legal() == ["h8g8"]
+                data += f"position {fen}\ngo {depth}\ntrace\n"
+                expected += fen + "\n"
+                for d in range(1, int(depth) + 1):
+                    expected += report(b, d) + "\n"
+                expected += fen + "\n"
+                if i == 1:
+                    data += "go 1\ngo 1\nstats\n"
+                    expected += (report(b, 1) + "\n") * 2
+                    expected += "nodes 2 cutoffs 0 hits 1 collisions 0\n"
     return data, expected
 
 
@@ -166,7 +186,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 9), default=8)
+    parser.add_argument("--through", type=int, choices=range(1, 10), default=9)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

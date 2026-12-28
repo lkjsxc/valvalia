@@ -71,3 +71,12 @@ en passant target and remaining depth to match. The move counters do not
 affect these draw rules. A stored line is copied on use. Only scores
 strictly inside the original search window are stored. A score on or
 beyond either edge might be a bound.
+
+`go N` (1 to 5) runs successive depths 1 through N. A pair of workers
+splits the sorted root moves by even and odd index. `schedule reverse`
+swaps assignments and `schedule normal` restores them. The workers have
+separate boards and 128-slot tables retained across depths and position
+changes. A worker with no root moves returns an empty proposal. The
+owner checks that every expected index and root is represented once,
+then compares by score and root index. `stats` includes one root visit
+and both workers' totals for the last completed depth.

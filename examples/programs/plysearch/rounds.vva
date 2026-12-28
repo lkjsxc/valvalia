@@ -1,0 +1,54 @@
+use crate::batch::{self, Batch, Request};
+use crate::board::Board;
+use crate::frames::Frame;
+use crate::legal;
+use crate::score;
+use crate::worker::{self, Worker};
+
+pub struct Team {
+    left: Worker,
+    right: Worker,
+    pub reverse: bool,
+}
+
+pub fn team(slots: usize) -> Team {
+    Team {
+        left: worker::new(slots),
+        right: worker::new(slots),
+        reverse: false,
+    }
+}
+
+pub fn round(team: &mut Team, root: &mut Board, request: Request) -> Batch {
+    let plan = worker::plan(request, legal::moves(root));
+    let terminal = if plan.roots.is_empty() {
+        Some(score::terminal(root))
+    } else {
+        None
+    };
+    let (even, odd) = if team.reverse {
+        (&mut team.right, &mut team.left)
+    } else {
+        (&mut team.left, &mut team.right)
+    };
+    worker::compute(even, root, &plan, 0);
+    worker::compute(odd, root, &plan, 1);
+    let mut replies = Vec::new();
+    replies.push(worker::take(&mut team.left));
+    replies.push(worker::take(&mut team.right));
+    Batch { request, roots: plan.roots, replies, terminal }
+}
+
+pub fn deepen(team: &mut Team, b: &mut Board, limit: usize, stats: &mut Frame) -> String {
+    let mut text = String::new();
+    for depth in 1..limit + 1 {
+        let batch = round(team, b, Request { id: 1, depth });
+        assert!(batch::complete(&batch));
+        *stats = batch::totals(&batch);
+        if depth > 1 {
+            text.push('\n');
+        }
+        text.push_str(&score::write(batch::winner(&batch), depth));
+    }
+    text
+}

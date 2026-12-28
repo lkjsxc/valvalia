@@ -99,3 +99,18 @@ pub fn coordinate(m: Move) -> String {
     }
     s
 }
+
+// One private scratch position per worker. All recursive changes to
+// the copy use linear undo, including the move at the root.
+pub fn copy_position(b: &Board) -> Board {
+    Board {
+        cells: b.cells,
+        white: b.white,
+        black: b.black,
+        side: b.side,
+        rights: b.rights,
+        target: b.target,
+        half: b.half,
+        full: b.full,
+    }
+}
