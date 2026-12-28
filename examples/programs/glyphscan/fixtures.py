@@ -54,3 +54,21 @@ def cover():
                 if idx == 5 and y < 4:
                     a = min(1, max(0, Fraction(2*(y-x)+1, 2)))
                 yield int(a*255+Fraction(1,2))
+
+
+def page():
+    data = font()
+    blocks = [
+        (-2, -1, 37, 8, 9, 3, 3, 3, 232, b"AV O B V A V"),
+        (5, 14, 36, 11, 12, 2, 2, 99, 211, b"OAV B"),
+        (2, 24, 43, 14, 14, 0, 1, 17, 255, b"BVO"),
+    ]
+    result = b"GP1" + pack("<HHBBH", 43, 33, 245, len(blocks), len(data)) + data
+    for *fields, text in blocks:
+        result += pack("<hhH6BH", *fields, len(text)) + text
+    return result
+
+
+if __name__ == "__main__":
+    import sys
+    sys.stdout.buffer.write(page())

@@ -105,6 +105,10 @@ fn fields(f: &Face) {
 fn main() {
     let mut data = vec![];
     std::io::stdin().read_to_end(&mut data).unwrap();
+    if data.starts_with(b"GP1") {
+        page(&data);
+        return;
+    }
     let mut b = &data[..];
     while b.len() >= 2 {
         let n = u16::from_le_bytes([b[0], b[1]]) as usize;
@@ -489,4 +493,38 @@ fn composite(f: &Face) {
     }
     stamp(&mut dst, 9, &src, 0, 1, 255, 71);
     std::io::stdout().write_all(&dst).unwrap()
+}
+fn page(b: &[u8]) {
+    let word = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]) as usize;
+    let (w, h) = (word(3), word(5));
+    let mut dst = vec![b[7]; w * h];
+    let mut pos = 11 + word(9);
+    let f = parse(&b[11..pos]).unwrap();
+    for _ in 0..b[8] {
+        let x = word(pos) as i16 as i32;
+        let mut y = word(pos + 2) as i16 as i32;
+        let measure = word(pos + 4) as i32 * 64;
+        let size = b[pos + 6] as i32;
+        let n = word(pos + 12);
+        let text = &b[pos + 14..pos + 14 + n];
+        for line in wrap(&f, size, b[pos + 8] as i32, text, measure, b[pos + 9]) {
+            for (id, pen, _) in line.items {
+                let origin = pen + line.offset;
+                let mask = actual(&f, id, size, origin.rem_euclid(64));
+                stamp(
+                    &mut dst,
+                    w,
+                    &mask,
+                    x + origin.div_euclid(64),
+                    y,
+                    b[pos + 10] as i32,
+                    b[pos + 11] as i32,
+                );
+            }
+            y += b[pos + 7] as i32;
+        }
+        pos += 14 + n;
+    }
+    print!("P5\n{w} {h}\n255\n");
+    std::io::stdout().write_all(&dst).unwrap();
 }

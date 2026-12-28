@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import fixtures
 
-MAX = 9
+MAX = 10
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = ROOT / "target/glyphscan"
@@ -71,6 +71,16 @@ def check(engine, stage):
         at = next((i for i, (x,y) in enumerate(zip(expected, actual)) if x != y),
                   min(len(expected), len(actual)))
         raise ValueError(f"byte {at} expected {expected[at:at+60]!r} got {actual[at:at+60]!r}")
+    if stage >= 10:
+        data = fixtures.page()
+        (WORK / "sample.gp").write_bytes(data)
+        reference = run([model], input=data)
+        image = run([COMPILER, "run", source.relative_to(ROOT), "--engine", engine, *grants], input=data)
+        (WORK / "expected.pgm").write_bytes(reference)
+        (WORK / f"{engine}.pgm").write_bytes(image)
+        if image != reference:
+            raise ValueError(f"PGM mismatch {image[:40]!r}")
+        print(f"page matched {len(image)} bytes")
     print(f"{engine} through {stage} complete {len(expected)} bytes")
 
 

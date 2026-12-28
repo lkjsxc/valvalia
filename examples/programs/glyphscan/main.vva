@@ -1,3 +1,4 @@
+mod page;
 mod paint;
 mod layout;
 mod run;
@@ -13,8 +14,15 @@ mod fixed;
 mod probes;
 
 pub fn main(mut out: Stdout, mut input: Stdin) {
-    probes::numbers(&mut out);
     let data = input.read_to_end().unwrap();
+    if data.starts_with(b"GP1") {
+        match page::file(&data) {
+            Ok(image) => { out.write(&image); }
+            Err(e) => { out.write(format!("error {} {}\n", e.code, e.at).as_bytes()); }
+        }
+        return;
+    }
+    probes::numbers(&mut out);
     let mut at = 0usize;
     while at + 2 <= data.len() {
         let len = font::word(&data, at);

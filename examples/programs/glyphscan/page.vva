@@ -1,0 +1,192 @@
+// GP1 carries its font, page dimensions and length-delimited text blocks.
+// Parse completely and lay out all lines before emitting any image bytes.
+use crate::cache::{Cache, Key};
+use crate::errors::{fault, Fault};
+use crate::fixed::Dot;
+use crate::font::{read, word, Font};
+use crate::layout::{alignment, wrap, Align};
+use crate::paint::{band, Band, Ink};
+use crate::run::style;
+
+pub struct Block<'a> {
+    pub x: i32,
+    pub y: i32,
+    pub measure: i32,
+    pub size: i32,
+    pub leading: i32,
+    pub tracking: i32,
+    pub mode: Align,
+    pub ink: Ink,
+    pub text: &'a [u8],
+}
+
+pub struct Page<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub paper: u8,
+    pub face: Font<'a>,
+    pub blocks: Vec<Block<'a>>,
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, count: usize) -> Result<&'a [u8], Fault> {
+        let start = self.pos;
+        if count > self.bytes.len() - start {
+            return Err(fault(24, start));
+        }
+        self.pos += count;
+        Ok(&self.bytes[start..self.pos])
+    }
+
+    fn byte(&mut self) -> Result<u8, Fault> {
+        let bytes = self.take(1)?;
+        Ok(bytes[0])
+    }
+
+    fn number(&mut self) -> Result<usize, Fault> {
+        let bytes = self.take(2)?;
+        Ok(word(bytes, 0))
+    }
+
+    fn signed(&mut self) -> Result<i32, Fault> {
+        let raw = self.number()? as i32;
+        if raw > 32767 { Ok(raw - 65536) } else { Ok(raw) }
+    }
+
+    fn block(&mut self) -> Result<Block<'a>, Fault> {
+        let start = self.pos;
+        let x = self.signed()?;
+        let y = self.signed()?;
+        let measure = self.number()? as i32;
+        let size = self.byte()? as i32;
+        let leading = self.byte()? as i32;
+        let tracking = self.byte()? as i32;
+        let mode = match alignment(self.byte()?) {
+            Ok(m) => m,
+            Err(_) => return Err(fault(22, start + 9)),
+        };
+        let value = self.byte()?;
+        let opacity = self.byte()?;
+        let length = self.number()?;
+        let text = self.take(length)?;
+        if measure == 0 || size == 0 || size > 63 || leading == 0 {
+            return Err(fault(25, start));
+        }
+        Ok(Block {
+            x,
+            y,
+            measure,
+            size,
+            leading,
+            tracking,
+            mode,
+            ink: Ink { value, opacity },
+            text,
+        })
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Page<'_>, Fault> {
+    let mut reader = Reader { bytes, pos: 0 };
+    if reader.take(3)? != b"GP1" { return Err(fault(26, 0)); }
+    let width = reader.number()?;
+    let height = reader.number()?;
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return Err(fault(23, 3));
+    }
+    let paper = reader.byte()?;
+    let count = reader.byte()?;
+    let length = reader.number()?;
+    let font = reader.take(length)?;
+    let face = match read(font) {
+        Ok(f) => f,
+        Err(e) => return Err(fault(e.code, 11 + e.at)),
+    };
+    let mut blocks = Vec::new();
+    let mut total = 0usize;
+    for _ in 0..count {
+        let block = reader.block()?;
+        total += block.text.len();
+        if total > 65535 { return Err(fault(21, reader.pos)); }
+        blocks.push(block);
+    }
+    if reader.pos != bytes.len() { return Err(fault(27, reader.pos)); }
+    Ok(Page { width, height, paper, face, blocks })
+}
+
+// Resolve the layout once. Entries carry a key and integral origin, allowing
+// each band to keep its own mutable cache and share this compact list.
+#[derive(Clone, Copy)]
+pub struct Draw {
+    pub key: Key,
+    pub x: i32,
+    pub y: i32,
+    pub ink: Ink,
+}
+
+pub fn plan(page: &Page<'_>) -> Result<Vec<Draw>, Fault> {
+    let mut draws = Vec::new();
+    for block in &page.blocks {
+        let settings = style(block.size, block.tracking)?;
+        let paragraph = wrap(&page.face, &settings, block.text, block.measure * 64, block.mode)?;
+        let mut y = block.y;
+        for line in &paragraph.lines {
+            let base = Dot(block.x * 64 + line.offset.0);
+            for glyph in &line.run.glyphs {
+                let (x, key) = match glyph.locate(block.size, base) {
+                    Some(pair) => pair,
+                    None => return Err(fault(20, line.start)),
+                };
+                if x < page.width as i32 && x > -256 && y < page.height as i32 && y > -256 {
+                    draws.push(Draw { key, x, y, ink: block.ink });
+                }
+            }
+            y += block.leading;
+        }
+    }
+    Ok(draws)
+}
+
+fn paint(target: &mut Band<'_>, face: &Font<'_>, draws: &[Draw]) -> Result<(), Fault> {
+    let mut cache = Cache::new(face, 32)?;
+    for item in draws {
+        // 32 design units at size/8 give the largest possible height.
+        if target.intersects(item.y, item.key.size * 4) {
+            let image = cache.draw(item.key)?;
+            target.stamp(image, item.x, item.y, item.ink);
+        }
+    }
+    Ok(())
+}
+
+pub fn rows(data: &mut [u8], width: usize, top: usize, face: &Font<'_>,
+            draws: &[Draw]) -> Result<(), Fault> {
+    let mut target = band(data, width, top)?;
+    paint(&mut target, face, draws)
+}
+
+pub fn render(page: &Page<'_>) -> Result<Vec<u8>, Fault> {
+    let draws = plan(page)?;
+    let mut pixels = vec![page.paper; page.width * page.height];
+    rows(&mut pixels, page.width, 0, &page.face, &draws)?;
+    Ok(pixels)
+}
+
+pub fn pgm(width: usize, height: usize, pixels: &[u8]) -> Vec<u8> {
+    let header = format!("P5\n{} {}\n255\n", width, height);
+    let mut result = Vec::with_capacity(header.len() + pixels.len());
+    result.extend_from_slice(header.as_bytes());
+    result.extend_from_slice(pixels);
+    result
+}
+
+pub fn file(data: &[u8]) -> Result<Vec<u8>, Fault> {
+    let page = decode(data)?;
+    let pixels = render(&page)?;
+    Ok(pgm(page.width, page.height, &pixels))
+}
