@@ -598,6 +598,62 @@ impl Compiler<'_> {
         Ok(true)
     }
 
+    /// A longer actual argument cannot lengthen a result whose lifetime
+    /// the trait premise fixes. Declare each such view on the call's
+    /// destination, just as for a local with a written lifetime.
+    fn bind_fixed_result(&self, target: usize, instance: &Instance, dst: usize,
+        created: (usize, usize), scope: &mut Scope) -> Result<()> {
+        let Some(contracts) = &self.contracts else { return Ok(()); };
+        let forwarded = contracts.forwarded.get(&target);
+        let recursive = contracts.recursive_inputs.get(&target);
+        if forwarded.is_none() && recursive.is_none() { return Ok(()); }
+        let source = &self.source.functions[instance.source];
+        let function = &self.functions[target];
+        let unsupported = || err(source.span, "E_UNSUPPORTED",
+            "forwarding a fixed trait input needs a result with identifiable surface view regions");
+        if !self.has_view(function.result) {
+            if forwarded.is_some() && crate::resolve::trait_regions::uses_lifetime(self.source, source.result) {
+                return Err(unsupported());
+            }
+            return Ok(());
+        }
+        let leaves = self.region_leaves(instance.source, source.result, function.result);
+        let elided = self.return_elision(instance.source, &function.locals, function.result)?;
+        if forwarded.is_some() {
+            let surface = crate::check::reference_paths(&self.types, function.result);
+            if surface.is_empty() || surface.len() != leaves.len() { return Err(unsupported()); }
+            for (path, _) in &surface {
+                if !leaves.iter().any(|leaf| &leaf.path == path) { return Err(unsupported()); }
+            }
+        }
+        for leaf in leaves {
+            let label = match &leaf.label {
+                Label::Elided { .. } => elided.as_ref(),
+                other => Some(other),
+            };
+            let name: String = match label {
+                Some(Label::Lifetime(name)) => name.clone(),
+                Some(Label::Static) => continue,
+                _ if forwarded.is_some() => return Err(unsupported()),
+                _ => continue,
+            };
+            // An independent lifetime keeps its own ordinary return origins.
+            let fixed = if let Some(inputs) = forwarded {
+                let Some(input) = inputs.get(&name) else { continue; };
+                input.clone()
+            } else {
+                let Some(names) = recursive else { continue; };
+                if !names.contains(&name) { continue; }
+                region(instance.source, &name)
+            };
+            let invariant = crate::check::scoped::invariant_path(&self.types, function.result, &leaf.path);
+            scope.annotations.bindings.push(crate::check::scoped::Annotation {
+                place: ir::Place { local: dst, projections: leaf.path }, region: fixed, created, invariant,
+            });
+        }
+        Ok(())
+    }
+
     fn source_requirements(
         &self,
         target: usize,
@@ -635,11 +691,7 @@ impl Compiler<'_> {
         };
         if let Some(inputs) = forwarded {
             let source = &self.source.functions[instance.source];
-            // Input origins prove a lower bound. A returned view or a second
-            // fixed region could also demand the opposite inequality.
-            if self.has_view(function.result) || crate::resolve::trait_regions::uses_lifetime(self.source, source.result) {
-                return Err(err(source.span, "E_UNSUPPORTED", "forwarding a fixed trait input requires a result without views"));
-            }
+            // A second constraint could require the opposite inequality.
             for (name, fixed) in inputs {
                 let label = Label::Lifetime(name.clone());
                 if edges.contains_key(&region(instance.source, name)) || bindings.contains_key(&label) {
@@ -1082,7 +1134,7 @@ impl Compiler<'_> {
             }
             for (instruction_index, instruction) in function.body.iter().enumerate() {
                 let ir::Op::Call {
-                    function: target, ..
+                    function: target, dst, ..
                 } = instruction.op
                 else {
                     continue;
@@ -1096,6 +1148,15 @@ impl Compiler<'_> {
                 }
                 if let Some(requirements) = calls.get(&target) {
                     scope.calls.insert(instruction_index, requirements.clone());
+                }
+                if let Some(callee) = instances.get(&target) {
+                    let created = (instruction.line, instruction.column);
+                    if let Err(mut problem) = self.bind_fixed_result(target, callee, dst, created, &mut scope) {
+                        problem.file = function.file;
+                        problem.line = instruction.line;
+                        problem.column = instruction.column;
+                        problems.push(problem);
+                    }
                 }
             }
             if let Some(body) = self.scoped_bodies.get(function_index) {

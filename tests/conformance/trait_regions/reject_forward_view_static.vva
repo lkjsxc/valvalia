@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+trait Read<Q> { fn read(&self, q: Q) -> usize; }
+fn read<'x, T: Read<&'x str>>(r: &T, q: &'x str) -> &'x str { let _ = r.read(q); q }
+fn go<'a, T: Read<&'a str>>(r: &T) -> &'static str { let part = read(r, "hidden"); part }
+pub fn probe() -> usize { 4 }
