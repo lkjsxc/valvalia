@@ -40,6 +40,15 @@ def cases(stage):
         yield "text " + s, f"{n} {n:#x}"
     yield "text 0x", "digit 2"
     yield "text 001z", "digit 3"
+    if stage < 3:
+        return
+    operands = [(0, 17), (BASE**25-1, BASE**25-1), (BASE**47, BASE**48+1)]
+    for m, n in [(23, 23), (24, 24), (25, 24), (50, 51), (49, 24)]:
+        operands.append((rng.randrange(BASE**(m-1), BASE**m),
+                         rng.randrange(BASE**(n-1), BASE**n)))
+    for a, b in operands:
+        for op in ("school", "mul"):
+            yield f"{op} {a} {b}", str(a*b)
 
 
 def batch(engine, stage):
@@ -65,6 +74,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), default=2)
+    parser.add_argument("--through", type=int, choices=range(1, 4), default=3)
     args = parser.parse_args()
     batch(args.engine, args.through)

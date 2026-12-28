@@ -1,3 +1,4 @@
+mod product;
 mod text;
 mod limbs;
 
@@ -41,6 +42,12 @@ fn command(line: &str) -> String {
             Ok(n) => format!("{} {}", text::decimal(&n), text::hexadecimal(&n)),
             Err(e) => format!("digit {}", e.offset),
         };
+    }
+    if op == "mul" || op == "school" {
+        let a = text::parse(x).ok().unwrap();
+        let b = text::parse(y).ok().unwrap();
+        if op == "school" { return text::decimal(&product::school(&a, &b)); }
+        return text::decimal(&product::multiply(&a, &b));
     }
     String::from("unknown")
 }
