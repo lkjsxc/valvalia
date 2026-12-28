@@ -1,0 +1,20 @@
+// expect: value 4059007
+use std::marker::Invariant;
+sealed(Outer) struct Inner { low: usize, high: usize }
+impl Invariant for Inner { fn holds(&self) -> bool { self.low <= self.high } }
+sealed struct Outer { inner: Inner, size: usize, cap: usize, cue: usize }
+impl Invariant for Outer { fn holds(&self) -> bool { self.size <= self.cap } }
+impl Inner { fn new(high: usize) -> Self { Self { low: 0usize, high } } }
+impl Outer {
+    fn new() -> Self { Self { inner: Inner::new(5usize), size: 9usize, cap: 9usize, cue: 0usize } }
+    // The part is repaired beside the loan, so the owner around it is checked before the part opens.
+    fn widen(&mut self, cap: usize) -> &mut usize {
+        self.cap = cap;
+        self.inner.low = 40usize;
+        let cue = &mut self.cue;
+        self.inner.high = 59usize;
+        cue
+    }
+    fn total(&self) -> usize { self.inner.low * 100000usize + self.inner.high * 1000usize + self.cue }
+}
+pub fn probe() -> usize { let mut outer = Outer::new(); { let cue = outer.widen(20usize); *cue = 7usize; } outer.total() }
