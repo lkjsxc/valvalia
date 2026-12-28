@@ -1,3 +1,6 @@
+mod score;
+mod material;
+mod reference;
 mod divide;
 mod legal;
 mod play;
@@ -53,6 +56,13 @@ fn command(board: &mut Board, line: &str) -> Result<String, Error> {
         }
         "attacks" if arg == "w" => Ok(geometry::attacks(board, WHITE)),
         "attacks" if arg == "b" => Ok(geometry::attacks(board, BLACK)),
+        "material" if arg.is_empty() => Ok(material::explain(board, &material::Material {})),
+        "reference" => {
+            let d = depth(arg)?;
+            let mut nodes = 0u64;
+            let line = reference::search(board, d, &material::Material {}, &mut nodes);
+            Ok(score::write(&line, d))
+        }
         "count" => Ok(divide::print(&divide::divide(board, depth(arg)?))),
         "legal" if arg.is_empty() => Ok(generate::list(legal::moves(board))),
         "candidates" if arg.is_empty() => Ok(generate::list(generate::candidates(board))),

@@ -44,3 +44,16 @@ entry point and compares both tools against the written transcript.
 as a dictionary of occupied file/rank pairs, walks attacks outward, and
 copies a fresh dictionary on each move. Initial counts through depth three
 are also checked against 1, 20, 400 and 8902.
+
+## Evaluation
+
+`material` lists friendly square values and the static balance. Pawns,
+knights, bishops, rooks and queens are worth 100, 320, 330, 500 and 900.
+The balance is always from the side to move. `reference N` searches
+every legal path. A terminal node scores -100000 in check or zero
+otherwise, including at depth zero. Only stalemate counts as a draw.
+Equal scores choose the first coordinate in lexical order at each ply.
+
+A search prints `depth N best MOVE score S line MOVES...`. The line starts
+with the best move, or is empty with best `-` if there is no move to
+report. The oracle replays each full line and checks its endpoint.

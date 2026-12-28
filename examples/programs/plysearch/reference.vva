@@ -1,0 +1,35 @@
+// Exhaustive negamax. The first move attaining the maximum wins,
+// so the input order matters at every node, even below the root.
+use crate::board::*;
+use crate::legal;
+use crate::play::{make, undo};
+use crate::score::*;
+
+pub fn search<E: Evaluate<Board, Score = i32>>(
+    b: &mut Board,
+    depth: usize,
+    eval: &E,
+    visited: &mut u64,
+) -> Line {
+    *visited += 1;
+    if depth == 0 {
+        if !legal::has_move(b) {
+            return terminal(b);
+        }
+        return leaf(eval.evaluate(b));
+    }
+    let moves = legal::moves(b);
+    if moves.is_empty() {
+        return terminal(b);
+    }
+    let mut best = leaf(-INF);
+    for first in moves {
+        let token = make(b, first);
+        let child = search(b, depth - 1, eval, visited);
+        undo(b, token);
+        if -child.score > best.score {
+            best = extend(first, child);
+        }
+    }
+    best
+}

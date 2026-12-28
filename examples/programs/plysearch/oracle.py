@@ -168,3 +168,43 @@ def divide(b, depth):
     branches = {m: count(b.child(m), depth - 1) for m in b.legal()} if depth else {}
     total = sum(branches.values()) if depth else 1
     return "".join(f"{m} {n}\n" for m, n in branches.items()) + f"total {total}\n"
+
+VALUES = dict(zip("pnbrqk", [100, 320, 330, 500, 900, 0]))
+
+
+def material(b):
+    return sum(VALUES[p.lower()] * (1 if p.isupper() == b.white else -1)
+               for p in b.cells.values())
+
+
+def search(b, depth):
+    moves = b.legal()
+    if not moves:
+        return (-100000 if b.checked(b.white) else 0), [], 1
+    if depth == 0:
+        return material(b), [], 1
+    best, line, nodes = -100001, [], 1
+    for move in moves:
+        score, rest, n = search(b.child(move), depth - 1)
+        nodes += n
+        if -score > best:
+            best, line = -score, [move] + rest
+    return best, line, nodes
+
+
+def report(b, depth):
+    score, moves, _ = search(b, depth)
+    best = moves[0] if moves else "-"
+    return f"depth {depth} best {best} score {score} line" + "".join(" " + m for m in moves)
+
+
+def replay(b, row):
+    fields = row.split()
+    depth, score = int(fields[1]), int(fields[5])
+    moves = fields[7:]
+    assert len(moves) <= depth and fields[3] == (moves[0] if moves else "-")
+    for step in moves:
+        assert step in b.legal(), (step, b.fen())
+        b = b.child(step)
+    assert len(moves) == depth or not b.legal()
+    assert score == (-1)**len(moves) * search(b, 0)[0]

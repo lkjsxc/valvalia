@@ -1,6 +1,6 @@
 """Cumulative script comparisons. All temporary sources stay under target."""
 import argparse
-from oracle import Position, divide, name
+from oracle import Position, divide, name, report, replay, material, VALUES
 import difflib
 import os
 from pathlib import Path
@@ -99,22 +99,43 @@ def fixtures(stage):
             expected += fen + "\n"
         data += "count 6\ncount -1\n"
         expected += "error 0 depth\n" * 2
+    if stage >= 6:
+        for row in (root / "search").read_text().splitlines():
+            depth, fen = row.split(" ", 1)
+            b = Position.parse(fen)
+            data += f"position {fen}\nmaterial\nreference {depth}\ntrace\n"
+            expected += fen + "\n"
+            for sq in sorted(b.cells, key=lambda a: a[::-1]):
+                p = b.cells[sq]
+                if p.isupper() == b.white:
+                    expected += f"{name(sq)} {VALUES[p.lower()]}\n"
+            expected += f"balance {material(b)}\n{report(b, int(depth))}\n{fen}\n"
     return data, expected
+
+
+def verify(label, expected, got):
+    compare(label, expected, got)
+    for row in got.splitlines():
+        if row.count("/") == 7 and not row.startswith((">", "<")):
+            current = Position.parse(row)
+        if row.startswith("depth "):
+            replay(current, row)
+
 
 
 def check(args, work):
     data, expected = fixtures(args.through)
-    compare("rust", expected, run([witness(work)], data))
+    verify("rust", expected, run([witness(work)], data))
     cmd = [V, "run", HERE / "main.vva", "--no-store", "--library-dir", V.parent / "library",
            "--engine", args.engine, "--grant", "input", "--grant", "out"]
-    compare(args.engine, expected, run(cmd, data))
+    verify(args.engine, expected, run(cmd, data))
     return len(expected.splitlines())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 6), default=5)
+    parser.add_argument("--through", type=int, choices=range(1, 7), default=6)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
