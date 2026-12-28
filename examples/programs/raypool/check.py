@@ -1,0 +1,62 @@
+"""Cumulative differential checks. Run from the repository root."""
+import argparse
+import math
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+COMPILER = os.environ["VALVALIA_COMPILER"]
+
+
+def run(cmd, data=""):
+    p = subprocess.run(cmd, input=data, capture_output=True, text=True, timeout=45)
+    if p.returncode:
+        raise RuntimeError(f"{cmd}\n{p.stderr}\n{p.stdout[-500:]}")
+    return p.stdout
+
+
+def compare(got, want):
+    rows = got.splitlines()
+    expected = want.splitlines()
+    for n, (a, b) in enumerate(zip(rows, expected), 1):
+        if a == b:
+            continue
+        if b.split()[0] in {"owned", "borrow"}:
+            left, right = a.split(), b.split()
+            if len(left) == len(right) and left[0] == right[0] and all(
+                math.isfinite(float(x)) and math.isclose(
+                    float(x), float(y), rel_tol=1e-9, abs_tol=1e-9)
+                for x, y in zip(left[1:], right[1:])
+            ):
+                continue
+        raise AssertionError(f"row {n} expected {b!r}, got {a!r}")
+    assert len(rows) == len(expected), (len(rows), len(expected))
+
+
+def cases(stage):
+    return "vectors\n"
+
+
+def check(engine, stage, tmp):
+    oracle = tmp / "oracle"
+    run(["rustc", "--edition=2021", HERE / "oracle.rs", "-o", oracle])
+    data = cases(stage)
+    want = run([oracle], data)
+    cmd = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
+           "--grant", "out"]
+    got = run(cmd, data)
+    compare(got, want)
+    print(f"PASS {engine} through {stage} ({len(want.splitlines())} rows)")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True)
+    args = parser.parse_args()
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
+        check(args.engine, args.through, Path(folder))

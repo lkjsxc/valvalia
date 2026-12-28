@@ -1,0 +1,23 @@
+mod vector;
+mod algebra;
+use crate::vector::{v, V};
+use crate::algebra::Metric;
+
+fn write_vec(out: &mut Stdout, name: &str, sum: V, prod: V, dot: f64, unit: V) {
+    out.write(format!("{} {} {} {} {} {} {} {} {} {} {}\n",
+        name, sum.x, sum.y, sum.z, prod.x, prod.y, prod.z, dot, unit.x, unit.y, unit.z).as_bytes());
+}
+
+fn vectors(out: &mut Stdout) {
+    let rhs = v(2.0, -3.0, 5.0);
+    for a in [v(1.0, 0.0, 0.0), v(0.0, 0.0, 0.0), v(-2.0, 3.0, -4.0)] {
+        write_vec(out, "owned", a + rhs, a * -1.5, a.dot(rhs), a.unit());
+        let p = &a;
+        let q = &rhs;
+        write_vec(out, "borrow", p + q, p * -1.5, (*p).dot(*q), p.unit());
+    }
+}
+
+pub fn main(mut out: Stdout) {
+    vectors(&mut out);
+}
