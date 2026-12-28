@@ -126,3 +126,23 @@ done
 The fixture cuts the record after 64 bytes. Its replacement inode points
 to data block 0, already owned by inode 1. The normal checker reports
 `ok`. The mutation must produce exactly `double 0 1 2` and `leak 1`.
+
+## Cache measurement
+
+Stage 11 runs a separate entry in the same source with a monotonic clock
+and no directory access. It exercises the ordinary cache over 16 memory
+blocks with three resident slots, without file I/O. For example,
+
+```sh
+echo 'trace 5000' | "$VALVALIA_COMPILER" run examples/programs/blocktier/main.vva \
+  --entry benchmark --engine native --grant input --grant clock --grant out
+```
+
+The count is 1–5000 operations per phase. The four phases cycle through
+three hot pages, sweep 16 pages with one write per four accesses, sweep
+with three writes per four, and mix two hot pages with an occasional
+cold page. Each time includes movement formatting and dirty flush.
+Reporting, checksum comparison and compiler startup are outside the
+interval. The Rust witness uses direct byte updates, models clock events
+independently and checks cumulative observation and image digests,
+trace byte counts and digests per phase, and every final byte.

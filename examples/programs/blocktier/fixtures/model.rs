@@ -35,6 +35,7 @@ fn main() {
             "cache" => cache(log),
             "verify" => verify(log),
             "audit" => audit(log),
+            "benchmark" => benchmark(log),
             _ => panic!("{mode}"),
         }
     }
@@ -330,5 +331,74 @@ fn audit(log: &str) {
         }
         if errors.is_empty() {println!("ok");}
         for e in errors {println!("{e}");}
+    }
+}
+
+fn fnv(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(2166136261u32, |s, b| (s ^ *b as u32).wrapping_mul(16777619))
+}
+
+fn benchmark(log: &str) {
+    use std::fmt::Write;
+    let count = log.strip_prefix("trace ").unwrap().parse::<usize>().unwrap();
+    let mut data: Vec<_> = (0..16).flat_map(|id| (0..64).map(move |j| (id*13+j) as u8)).collect();
+    let mut observed = Vec::new();
+    let mut writes = 0;
+    let mut slots = [None;3];
+    let mut dirty = [false;16];
+    let mut hot = [false;16];
+    let mut hand = 0;
+    for phase in 0..4 {
+        let mut events = String::new();
+        for i in 0..count {
+            let id = match phase {
+                0=>i%3, 1=>(7*i)%16, 2=>(5*i+3)%16, _ if i%8==0=>(i/8)%16, _=>i%2
+            };
+            let store = match phase {
+                0|1=>i%4==0, 2=>i%4!=0, _=>i%3==0
+            };
+            if let Some(s) = slots.iter().position(|x| *x==Some(id)) {
+                writeln!(events,"hit {id} {s}").unwrap();
+            } else {
+                writeln!(events,"miss {id}").unwrap();
+                let s = loop {
+                    let s = hand;
+                    hand = (s+1)%3;
+                    if let Some(old) = slots[s] {
+                        if std::mem::take(&mut hot[old]) {continue;}
+                        if std::mem::take(&mut dirty[old]) {
+                            writeln!(events,"back {old} {s}").unwrap();
+                        }
+                        writeln!(events,"evict {old} {s}").unwrap();
+                    }
+                    break s;
+                };
+                writeln!(events,"fill {id} {s}").unwrap();
+                slots[s]=Some(id);
+            }
+            hot[id]=true;
+            let index = id*64+(i*11 + i/16 + phase)%64;
+            if store {
+                writes+=1;
+                data[index]^=(1+i%251) as u8;
+                dirty[id]=true;
+            } else {
+                observed.push(data[index]);
+            }
+        }
+        for (s,tag) in slots.iter().enumerate() {
+            if let Some(n) = tag {
+                if std::mem::take(&mut dirty[*n]) {
+                    writeln!(events,"back {n} {s}").unwrap();
+                }
+            }
+        }
+        println!("phase {phase} read {} write {writes} {:08x} {:08x}",
+                 observed.len(), fnv(&observed), fnv(&data));
+        println!("movements {} {:08x}", events.len(), fnv(events.as_bytes()));
+    }
+    for page in data.chunks(64) {
+        for b in page {print!("{b:02x}");}
+        println!();
     }
 }

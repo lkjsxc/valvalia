@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
-from fixtures import reference
+from fixtures import reference, speed
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -52,7 +52,7 @@ def mutant(cmd, work, model, images):
 
 def check(args, work):
     script = '\n\n'.join((FIX / f'{n:02}').read_text().strip()
-                          for n in range(1, args.through + 1)) + '\n'
+                          for n in range(1, min(10, args.through) + 1)) + '\n'
     model = work / 'model'
     run(['rustc', '--edition=2021', FIX / 'model.rs', '-o', model])
     expected = work / 'expected'
@@ -92,13 +92,19 @@ def check(args, work):
             off = int(bid) * 64
             blocks[off:off+64] = bytes(int(seed) ^ i for i in range(64))
     compare('blocks.img', (images / 'blocks.img').read_bytes(), blocks)
+    if args.through >= 11:
+        job = (FIX / '11').read_bytes()
+        expected_speed = run([model], job)
+        (work / 'expected-speed').write_bytes(expected_speed)
+        speed.measure(run, compare, COMPILER, HERE / 'main.vva', args.engine,
+                      job.split(b'\n', 1)[1], expected_speed)
     print(f'{args.engine} through {args.through} complete, {got.count(bytes([10]))} rows')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
     parser.add_argument('--mutant', action='store_true')
     (ROOT / 'target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / 'target') as tmp:

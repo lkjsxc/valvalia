@@ -1,3 +1,5 @@
+mod movement;
+mod workload;
 mod audit;
 mod transaction;
 mod content;
@@ -97,6 +99,22 @@ pub fn main(mut files: Directory, mut input: Stdin, mut out: Stdout) {
             }
             Err(_) => text.push_str("error utf8\n"),
         }
+        Err(_) => text.push_str("error stdin\n"),
+    }
+    out.write(text.as_bytes());
+}
+
+pub fn benchmark(mut input: Stdin, mut clock: Clock, mut out: Stdout) {
+    let mut text = String::new();
+    match input.read_to_end() {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(script) => {
+                if let Err(e) = workload::measure(&mut clock, &script, &mut text) {
+                    write!(text, "error {} {}\n", e.what, e.at).unwrap();
+                }
+            }
+            Err(_) => text.push_str("error utf8\n"),
+        },
         Err(_) => text.push_str("error stdin\n"),
     }
     out.write(text.as_bytes());
