@@ -1,0 +1,18 @@
+// expect: value 3
+struct Entry<'a> { value: &'a usize }
+
+fn main() -> usize {
+    let outer = 3usize;
+    let result: &usize;
+    {
+        let inner = 2usize;
+        let pick = |x| {
+            let mut slot = Some(Entry { value: x });
+            let _ = &inner;
+            let old = std::mem::replace(&mut slot, Some(Entry { value: x }));
+            old.unwrap().value
+        };
+        result = pick(&outer);
+    }
+    *result
+}

@@ -1,0 +1,9 @@
+// expect: value 12
+fn main() -> usize {
+    let text = String::from("bc");
+    let mut current: &str = "a";
+    let saved;
+    let old = std::mem::replace(&mut current, &text);
+    saved = old;
+    saved.len() * 10 + current.len()
+}

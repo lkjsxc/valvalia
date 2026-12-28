@@ -1,0 +1,6 @@
+// expect: value 34
+fn main() -> usize {
+    let mut slot = Box::new(3usize);
+    let old = std::mem::replace::<usize>(&mut slot, 4usize);
+    old * 10 + *slot
+}

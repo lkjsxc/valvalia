@@ -1,0 +1,10 @@
+// expect: value 125
+fn main() -> usize {
+    let mut row = [1usize, 2];
+    let mut previous = Vec::new();
+    row.iter_mut().for_each(|cell| {
+        let old = std::mem::replace(cell, 5);
+        previous.push(old);
+    });
+    previous[0] * 100 + previous[1] * 10 + row[1]
+}
