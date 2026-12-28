@@ -1,0 +1,93 @@
+//! Turn each nonempty edge bundle into its own block. This handles critical
+//! edges, including a branch back to its own header, without speculation.
+use crate::graph::Graph;
+use crate::model::*;
+
+#[derive(Clone, Copy)]
+struct Move {
+    dst: Value,
+    src: Value,
+}
+
+fn bundle(block: &Block, from: BlockId) -> Vec<Move> {
+    let mut moves = Vec::new();
+    for phi in &block.phis {
+        for edge in &phi.inputs {
+            if edge.pred == from && edge.value != phi.dst {
+                moves.push(Move { dst: phi.dst, src: edge.value });
+            }
+        }
+    }
+    moves
+}
+
+fn emit(code: &mut Vec<Inst>, m: Move) {
+    code.push(Inst {
+        op: Op::Copy,
+        dst: m.dst,
+        x: m.src,
+        y: Value(0),
+        imm: 0,
+    });
+}
+
+fn ready(pending: &[Move]) -> Option<usize> {
+    for (i, m) in pending.iter().enumerate() {
+        if !pending.iter().any(|other| other.src == m.dst) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn schedule(mut pending: Vec<Move>, size: &mut usize) -> Vec<Inst> {
+    let mut code = Vec::new();
+    while !pending.is_empty() {
+        if let Some(i) = ready(&pending) {
+            let m = pending.remove(i);
+            emit(&mut code, m);
+        } else {
+            // Every destination still holds an unread source. Preserve one
+            // of them and route all of its remaining reads through the temp.
+            let old = pending[0].dst;
+            let temp = Value(*size);
+            *size += 1;
+            emit(&mut code, Move { dst: temp, src: old });
+            for m in &mut pending {
+                if m.src == old { m.src = temp; }
+            }
+        }
+    }
+    code
+}
+
+fn split(exit: Exit, old: BlockId, edge: BlockId) -> Exit {
+    match exit {
+        Exit::Go(_) => Exit::Go(edge),
+        Exit::Branch(v, a, b) => {
+            let yes = if a == old { edge } else { a };
+            let no = if b == old { edge } else { b };
+            Exit::Branch(v, yes, no)
+        }
+        Exit::Return(x, y) => Exit::Return(x, y),
+    }
+}
+
+pub fn leave(f: &mut Function, graph: &Graph) {
+    for to in 0..graph.pred.len() {
+        for pred in &graph.pred[to] {
+            let moves = bundle(&f.blocks[to], *pred);
+            if moves.is_empty() { continue; }
+            let code = schedule(moves, &mut f.size);
+            let edge = BlockId(f.blocks.len());
+            let old = f.blocks[pred.0].exit;
+            f.blocks[pred.0].exit = split(old, BlockId(to), edge);
+            f.blocks.push(Block {
+                phis: Vec::new(),
+                code,
+                exit: Exit::Go(BlockId(to)),
+            });
+        }
+        f.blocks[to].phis.clear();
+    }
+}

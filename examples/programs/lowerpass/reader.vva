@@ -160,7 +160,7 @@ pub fn parse(text: &str) -> Result<Vec<Function>, Error> {
         for i in 0..blocks.len() {
             check_edges(blocks[i].exit, blocks.len(), ends[i])?;
         }
-        result.push(Function { first, second, blocks, size: 32 });
+        result.push(Function { first, second, original: blocks.len(), blocks, size: 32 });
     }
     Ok(result)
 }

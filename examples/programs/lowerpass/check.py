@@ -5,6 +5,7 @@ import difflib
 import os
 import random
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -58,7 +59,32 @@ def compare(name, expected, actual):
         raise AssertionError(f"{name}\n{''.join(diff)[:1200]}")
 
 
-def check(engine, stage, tmp):
+def mutation(command, oracle, tmp, engine):
+    # Copy the real product and replace only the parallel copy scheduler.
+    for file in HERE.glob("*.vva"):
+        shutil.copy(file, tmp)
+    lower = tmp / "lower.vva"
+    src = lower.read_text()
+    begin = src.index("    while !pending.is_empty()")
+    end = src.index("    code\n}", begin)
+    lower.write_text(src[:begin] + "    for m in pending { emit(&mut code, m); }\n" + src[end:])
+    data = "8\n" + (HERE / "fixtures/swap.lp").read_text()
+    expected = run([oracle], data)
+    good = run(command, data)
+    compare("swap", expected, inspect("swap", 8, expected, good))
+    mutant = command.copy()
+    mutant[2] = str(tmp / "main.vva")
+    bad = run(mutant, data)
+    try:
+        inspect("swap", 8, expected, bad)
+    except AssertionError as e:
+        assert str(e) == "swap lower expected 13 7, got 13 13", str(e)
+        print(f"PASS {engine} swap correct 13 7, rejected mutant {e}")
+    else:
+        raise AssertionError("sequential phi copies survived")
+
+
+def check(engine, stage, tmp, mutate):
     oracle = str(tmp / "oracle")
     run(["rustc", "--edition=2021", str(HERE / "oracle.rs"), "-o", oracle])
     specimens = list(cases())
@@ -66,6 +92,8 @@ def check(engine, stage, tmp):
     expected = run([oracle], data)
     command = [COMPILER, "run", str(HERE / "main.vva"), "--engine", engine,
                "--grant", "input", "--grant", "out"]
+    if mutate:
+        return mutation(command, oracle, tmp, engine)
     actual = run(command, data)
     for result in [actual, expected]:
         assert result.count("%\n") == len(specimens) and result.endswith("%\n")
@@ -79,7 +107,8 @@ def check(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:
-        check(args.engine, args.through, Path(path))
+        check(args.engine, args.through, Path(path), args.mutation)

@@ -45,6 +45,7 @@ pub struct Function {
     pub second: i32,
     pub blocks: Vec<Block>,
     pub size: usize,
+    pub original: usize,
 }
 
 impl Op {

@@ -58,6 +58,8 @@ def check_ssa(body, size, count, dense):
 def inspect(name, stage, expected, actual):
     sources = re.findall(r"^source (.+)$", expected, re.M)
     passes = ["ssa", "fold"][:max(0, stage - 4)] + (["common", "dead"] if stage >= 7 else [])
+    if stage >= 8:
+        passes.append("lower")
     dumps = list(DUMP.finditer(actual))
     assert len(dumps) == len(sources) * len(passes), name
     for i, match in enumerate(dumps):
@@ -65,7 +67,11 @@ def inspect(name, stage, expected, actual):
         assert label == passes[i % len(passes)]
         want = sources[i // len(passes)]
         assert result == want, f"{name} {label} expected {want}, got {result}"
-        check_ssa(body, int(size), int(count), label == "ssa")
+        if label == "lower":
+            assert "phi " not in body
+            assert sum(len(b) - 1 for b in blocks(body)) == int(count)
+        else:
+            check_ssa(body, int(size), int(count), label == "ssa")
     return DUMP.sub("", actual)
 
 

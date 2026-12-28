@@ -50,8 +50,10 @@ pub fn run(f: &Function) -> Outcome {
     let mut incoming: Vec<i32> = Vec::new();
     let mut fuel = 10000;
     loop {
-        if fuel == 0 { return Outcome::Fuel; }
-        fuel -= 1;
+        if pc.0 < f.original {
+            if fuel == 0 { return Outcome::Fuel; }
+            fuel -= 1;
+        }
         let block = &f.blocks[pc.0];
         incoming.clear();
         for phi in &block.phis {

@@ -67,6 +67,7 @@ pub fn build(f: &mut Function) -> Graph {
         blocks.reverse();
         f.blocks = blocks;
     }
+    f.original = kept;
     let mut order = Vec::new();
     while let Some(id) = post.pop() {
         order.push(names[id.0]);
