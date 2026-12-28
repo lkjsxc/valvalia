@@ -18,7 +18,7 @@ pub fn resolve<'a>(objects: &[Object<'a>]) -> Table<'a> {
             if sym.bind < 2 { continue; }
             if let Some(old) = defs.get(sym.name) {
                 let prior = &objects[old.file].symbols[old.slot];
-                if prior.bind >= sym.bind { continue; }
+                if !replaces(sym, prior) { continue; }
             }
             defs.insert(sym.name, Id { file, slot });
         }
@@ -50,4 +50,11 @@ pub fn report(objects: &[Object], table: &Table, out: &mut String) -> bool {
         }
     }
     ok
+}
+
+// Strong beats common, common beats weak. Preserve the first equal winner.
+fn replaces(next: &Symbol, old: &Symbol) -> bool {
+    if old.bind == 3 { return false; }
+    if next.bind == 3 { return true; }
+    next.bind == 4 && (old.bind == 2 || next.value > old.value)
 }

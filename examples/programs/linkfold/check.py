@@ -1,5 +1,6 @@
 """Build an input batch, then compare each reply with both independent answers."""
 import argparse
+from itertools import permutations
 import os
 from pathlib import Path
 from struct import pack
@@ -130,6 +131,23 @@ def cases(stage):
     merged = b"weekend\0tend\0"
     offsets = "".join(f"string 0 {i} {merged.index(words[i])}\n" for i in [1, 2, 3, 0, 4])
     yield link(7, strings, ref), offsets + f"bytes {list(merged + pack('<H', 5))}\n"
+
+    if stage < 8:
+        return
+    members = [
+        [("a", 2, 0, 0), ("b", 2, 0, 0)],
+        [("a", 4, 0, 7), ("b", 4, 0, 7)],
+        [("a", 4, 0, 2), ("b", 4, 0, 2)],
+        [("a", 3, 0, 1)],
+    ]
+    for perm in permutations(range(4)):
+        files = [obj([("t", 0, b"!")], members[i]) for i in perm]
+        yield link(8, *files), "".join(
+            f"def a {f} 0 3 1\n" if i == 3 else f"def b {f} 1 4 7\n"
+            for f, i in enumerate(perm) if i in (1, 3))
+    tentative = obj([], [("b", 4, 0, 7)])
+    use = obj([("t", 0, bytes(2))], [("b", 0, 0, 0)], [(0, 0, 0, 0, 0)])
+    yield link(5, tentative, use), f"bytes {[2] + [0]*8}\n"
 
 
 def run(argv, data):

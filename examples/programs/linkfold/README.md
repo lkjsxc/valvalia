@@ -53,3 +53,7 @@ Request 7 merges .str contributions before patching. Each must be one
 NUL-terminated byte string with byte alignment and no patches of its own.
 Longest strings go first, with input order breaking ties. References to
 a suffix or duplicate use the first matching end.
+
+Request 8 also prints the resolved table. Strong definitions override
+common, common overrides weak, and the largest common wins with first
+occurrence breaking ties. Common storage follows the sections, zeroed.

@@ -36,9 +36,7 @@ pub fn patch(objects: &[Object], marks: &crate::live::Marks, table: &Table, imag
             let Some(id) = target(table, name, file, r.symbol) else {
                 return Err(Fault { kind: "undefined", at: r.at });
             };
-            let def = &objects[id.file].symbols[id.slot];
-            if def.bind == 4 { return Err(Fault { kind: "common", at: r.at }); }
-            let address = image.bases[id.file][def.section] + def.value;
+            let address = crate::layout::address(image, objects, id);
             let place = image.bases[file][r.section] + r.at;
             let value = address as i64 + r.add;
             let result = match r.kind {

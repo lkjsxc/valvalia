@@ -4,6 +4,7 @@ use crate::object::{Object, Fault};
 pub struct Layout {
     pub bases: Vec<Vec<usize>>,
     pub bytes: Vec<u8>,
+    pub common: Vec<Vec<usize>>,
 }
 
 pub struct Piece {
@@ -28,7 +29,7 @@ pub fn build(objects: &[Object], marks: &crate::live::Marks, mode: u8, out: &mut
         }
     }
 
-    let mut image = Layout { bases, bytes: Vec::new() };
+    let mut image = Layout { bases, bytes: Vec::new(), common: Vec::new() };
     for (name, group) in &groups {
         if *name == ".str" && mode >= 7 {
             crate::pool::merge(objects, group, &mut image, mode == 7, out)?;
@@ -49,4 +50,32 @@ pub fn build(objects: &[Object], marks: &crate::live::Marks, mode: u8, out: &mut
         }
     }
     Ok(image)
+}
+
+// Reserve zero-filled storage only for winning tentative definitions.
+// Input order is deterministic even when the lookup table is hashed.
+pub fn allocate(objects: &[Object], table: &crate::symbols::Table,
+                image: &mut Layout) -> Result<(), Fault> {
+    for (file, obj) in objects.iter().enumerate() {
+        let mut row = Vec::new();
+        for (slot, sym) in obj.symbols.iter().enumerate() {
+            if sym.bind != 4 { continue; }
+            let id = table.defs.get(sym.name).unwrap();
+            if id.file != file || id.slot != slot { continue; }
+            while row.len() <= slot { row.push(0usize); }
+            row[slot] = image.bytes.len();
+            if image.bytes.len() + sym.value > 16777216 {
+                return Err(Fault { kind: "capacity", at: image.bytes.len() });
+            }
+            for _ in 0..sym.value { image.bytes.push(0); }
+        }
+        image.common.push(row);
+    }
+    Ok(())
+}
+
+pub fn address(image: &Layout, objects: &[Object], id: crate::symbols::Id) -> usize {
+    let def = &objects[id.file].symbols[id.slot];
+    if def.bind == 4 { return image.common[id.file][id.slot]; }
+    image.bases[id.file][def.section] + def.value
 }

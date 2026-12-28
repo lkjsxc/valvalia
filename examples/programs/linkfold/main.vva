@@ -30,7 +30,7 @@ fn request(data: &[u8], out: &mut String) -> Result<(), object::Fault> {
         }
         if mode == 3 { return Ok(()); }
         let table = symbols::resolve(&objects);
-        if mode == 2 {
+        if mode == 2 || mode == 8 {
             symbols::report(&objects, &table, out);
             return Ok(());
         }
@@ -41,6 +41,7 @@ fn request(data: &[u8], out: &mut String) -> Result<(), object::Fault> {
         }
         let mut image = layout::build(&objects, &marks, mode, out)?;
         if mode == 4 { return Ok(()); }
+        layout::allocate(&objects, &table, &mut image)?;
         if reloc::patch(&objects, &marks, &table, &mut image, out)? {
             out.push_str(&format!("bytes {:?}\n", image.bytes));
         }

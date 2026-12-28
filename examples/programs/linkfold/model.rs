@@ -137,7 +137,8 @@ fn solve(data: &[u8]) -> R<String> {
             for (j,(n,k,_,_)) in o.sym.iter().enumerate(){
                 if *k>=2 {
                     let current=winners.entry(n).or_insert((0,0,0));
-                    if *k>current.0{*current=(*k,f,j)}
+                    let score=|k:usize,v:usize| match k{3=>65538,4=>v+2,2=>1,_=>0};
+                    if current.0==0 || score(*k,o.sym[j].3)>score(current.0,files[current.1].sym[current.2].3){*current=(*k,f,j)}
                 }
             }
         }
@@ -190,7 +191,15 @@ fn solve(data: &[u8]) -> R<String> {
             image.extend(bytes);
         }
         if data[0]==4 || data[0]==6{return Ok(out)}
-        if data[0]>=5 {
+        if data[0]>=5 && data[0]!=8 {
+            let mut commons=std::collections::BTreeMap::new();
+            for (f,o) in files.iter().enumerate(){
+                for (j,(n,k,_,v)) in o.sym.iter().enumerate(){
+                    if *k==4 && winners[n]==(4,f,j){
+                        commons.insert(n,image.len());image.resize(image.len()+v,0);
+                    }
+                }
+            }
             for (f,o) in files.iter().enumerate(){
                 for &(s,x,k,j,add) in &o.rel{
                     if !live.contains(&(f,s)){continue}
@@ -198,7 +207,7 @@ fn solve(data: &[u8]) -> R<String> {
                     let (_,a,b)=if *bind==1{(1,f,j)}else{winners[name]};
                     let (_,_,sec,off)=files[a].sym[b];
                     let p=base[f][s]+x;
-                    let v=(base[a][sec]+off) as i64+add;
+                    let v=commons.get(name).copied().filter(|_|*bind!=1).unwrap_or_else(||base[a][sec]+off) as i64+add;
                     let result=match k {
                         0=>u16::try_from(v).ok().map(|x|x.to_le_bytes().to_vec()),
                         1=>i16::try_from(v-p as i64).ok().map(|x|x.to_le_bytes().to_vec()),
