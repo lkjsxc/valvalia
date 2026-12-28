@@ -7,6 +7,7 @@ import tempfile
 
 from oracle import simulate
 from timing import measure
+from ownership import verify
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -76,7 +77,7 @@ def expected(stage):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     parser.add_argument("--mutant", action="store_true")
     parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
@@ -115,6 +116,8 @@ def main():
                 print(actual.splitlines()[-1].decode(), flush=True)
         if args.through >= 11:
             measure(V, root / "main.vva", dest, rust, args.engine, args.full, run)
+        if args.through >= 12:
+            verify(V, dest, args.engine, run)
 
 
 if __name__ == "__main__":

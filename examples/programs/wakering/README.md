@@ -17,8 +17,8 @@ one scenario and writes the log to standard output.
 D=examples/programs/wakering
 "$VALVALIA_COMPILER" run "$D/main.vva" --no-store --engine native \
   --grant args --grant out --grant files="$D" -- service busy.txt
-python3 -B "$D/check.py" interpreter --through 11
-python3 -B "$D/check.py" native --through 11
+python3 -B "$D/check.py" interpreter --through 12
+python3 -B "$D/check.py" native --through 12
 ```
 
 ## Scenario
@@ -92,6 +92,11 @@ have fixed expected text. No timestamps from the host enter these logs.
 
 The numeric mode runs the built-in demonstrations through stage nine.
 The check driver adds the service fixtures at ten and load checks at eleven.
+Stage twelve runs the five [ownership pairs](ownership) through both compilers.
+Each refusal must match the expected code and valvalia location. The twins
+execute with no grants. These pairs check borrowed wakers and consuming
+join handles. The runtime uses shared IDs and one-shot mailboxes instead,
+so stale notifications also need the executor checks.
 Append `--full` for a million periodic timers and 200,000 messages on 10,000
 tasks. The reduced cases compare both schedulers over 100 tasks for ten
 turns. Each case checks an independent sum of delivered values. Times cover

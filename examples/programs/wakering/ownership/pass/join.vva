@@ -1,0 +1,10 @@
+struct Join { result: String }
+impl Join {
+    fn take(self) -> String { self.result }
+}
+fn main() {
+    let join = Join { result: String::from("reply") };
+    let first = join.take();
+    let second = first.clone();
+    assert_eq!(first, second);
+}

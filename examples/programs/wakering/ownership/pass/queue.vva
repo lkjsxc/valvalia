@@ -1,0 +1,11 @@
+fn poll(a: &mut Vec<usize>, b: &mut Vec<usize>) {
+    a.push(1);
+    b.push(2);
+}
+fn main() {
+    let mut ready: Vec<usize> = Vec::new();
+    let first = &mut ready;
+    let mut later = Vec::new();
+    let second = &mut later;
+    poll(first, second);
+}

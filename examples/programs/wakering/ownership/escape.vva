@@ -1,0 +1,9 @@
+struct Task<'a> { label: &'a str }
+fn main() {
+    let task;
+    {
+        let owner = String::from("local");
+        task = Task { label: owner.as_str() };
+    }
+    assert_eq!(task.label.len(), 5);
+}
