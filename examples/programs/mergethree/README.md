@@ -30,3 +30,6 @@ spans for base, left and right in order.
 Touching replacements are disjoint. Insertions at the start of a replacement
 come before it, those at the end come after. Thus a gap between two edits
 remains available. An insertion strictly inside a replacement overlaps it.
+
+C is an overlapping component. Its ranges include any intervening unchanged
+lines. It carries =left/base/right hex slices. M uses base bytes for conflicts.

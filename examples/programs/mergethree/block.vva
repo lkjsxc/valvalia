@@ -1,0 +1,52 @@
+use crate::lines::Text;
+use crate::plan::{Region, diff};
+use crate::request::Error;
+
+// Each variant carries just the bytes a resolver can use. In particular
+// a conflict preserves three independent origins, including empty slices.
+pub enum Choice<'b, 'l, 'r> {
+    Keep(&'b [u8]),
+    Left(&'l [u8]),
+    Right(&'r [u8]),
+    Conflict(&'b [u8], &'l [u8], &'r [u8]),
+}
+
+pub struct Block<'b, 'l, 'r> {
+    pub region: Region,
+    pub choice: Choice<'b, 'l, 'r>,
+}
+
+pub fn bind<'b, 'l, 'r>(
+    region: Region,
+    base: &Text<'b>,
+    left: &Text<'l>,
+    right: &Text<'r>,
+) -> Block<'b, 'l, 'r> {
+    let choice = match region.kind {
+        'L' => Choice::Left(region.left.bytes(left)),
+        'R' => Choice::Right(region.right.bytes(right)),
+        'C' => Choice::Conflict(
+            region.base.bytes(base),
+            region.left.bytes(left),
+            region.right.bytes(right),
+        ),
+        _ => Choice::Keep(region.base.bytes(base)),
+    };
+    Block { region, choice }
+}
+
+// Scripts, cuts and cursors are not part of the returned value.
+pub fn align<'b, 'l, 'r>(
+    base: &Text<'b>,
+    left: &Text<'l>,
+    right: &Text<'r>,
+) -> Result<Vec<Block<'b, 'l, 'r>>, Error> {
+    let l = diff(base, left);
+    let r = diff(base, right);
+    let regions = crate::sweep::combine(base.lines.len(), &l.changes, &r.changes)?;
+    let mut blocks = Vec::with_capacity(regions.len());
+    for region in regions {
+        blocks.push(bind(region, base, left, right));
+    }
+    Ok(blocks)
+}

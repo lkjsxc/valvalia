@@ -1,15 +1,8 @@
 use crate::codec::hex;
 use crate::lines::Text;
-use crate::plan::{Region, diff};
+use crate::plan::Region;
+use crate::block::{Choice, align};
 use crate::request::Error;
-
-fn selected<'a>(region: &Region, base: &Text<'a>, left: &Text<'a>, right: &Text<'a>) -> &'a [u8] {
-    match region.kind {
-        'L' => region.left.bytes(left),
-        'R' => region.right.bytes(right),
-        _ => region.base.bytes(base),
-    }
-}
 
 pub fn describe(out: &mut String, r: &Region) {
     out.push_str(&format!(" {}:{}-{}:{}-{}:{}-{}", r.kind,
@@ -17,19 +10,30 @@ pub fn describe(out: &mut String, r: &Region) {
 }
 
 pub fn run(base: &Text, left: &Text, right: &Text) -> Result<String, Error> {
-    let l = diff(base, left);
-    let r = diff(base, right);
-    let n = base.lines.len();
-    let regions = crate::sweep::combine(n, &l.changes, &r.changes)?;
-    let mut out = String::from("M 0 ");
-    for region in &regions {
-        hex(&mut out, selected(region, base, left, right));
+    let blocks = align(base, left, right)?;
+    let mut conflicts = 0;
+    let mut body = String::new();
+    let mut ranges = String::new();
+    for block in &blocks {
+        describe(&mut ranges, &block.region);
+        match &block.choice {
+            Choice::Keep(s) => hex(&mut body, s),
+            Choice::Left(s) => hex(&mut body, s),
+            Choice::Right(s) => hex(&mut body, s),
+            Choice::Conflict(a, l, r) => {
+                conflicts += 1;
+                hex(&mut body, a);
+                ranges.push('=');
+                hex(&mut ranges, l);
+                ranges.push('/');
+                hex(&mut ranges, a);
+                ranges.push('/');
+                hex(&mut ranges, r);
+            }
+        }
     }
-    if out.len() == 4 {
-        out.push('-');
+    if body.is_empty() {
+        body.push('-');
     }
-    for region in &regions {
-        describe(&mut out, region);
-    }
-    Ok(out)
+    Ok(format!("M {} {}{}", conflicts, body, ranges))
 }

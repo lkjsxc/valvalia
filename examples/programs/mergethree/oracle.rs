@@ -137,20 +137,47 @@ fn layout(rows: &[Vec<&[u8]>;3]) -> Vec<Region> {
             events.push((edit,side));
         }
     }
-    events.sort_by_key(|(h,_)| (h.x,h.end));
+    // Find connected components of the full bipartite overlap graph.
+    // Use doubled coordinates: an edit occupies its open interior and
+    // an insertion occupies the single even point at its gap.
+    let extent = |h: Hunk| {
+        if h.x == h.end { (2*h.x,2*h.x) } else { (2*h.x+1,2*h.end-1) }
+    };
+    let mut components = vec![];
+    while let Some(first) = events.pop() {
+        let mut group = vec![first];
+        let mut i = 0;
+        while i < group.len() {
+            let (a,b) = extent(group[i].0);
+            events.retain(|&(h,side)| {
+                let (c,d) = extent(h);
+                if group[i].1 != side && a <= d && c <= b {
+                    group.push((h,side));
+                    false
+                } else {true}
+            });
+            i += 1;
+        }
+        let start = group.iter().map(|(h,_)| h.x).min().unwrap();
+        let end = group.iter().map(|(h,_)| h.end).max().unwrap();
+        components.push((start,end,group));
+    }
+    components.sort_by_key(|(x,y,_)| (*x,*y));
     let mut at = [0;3];
     let mut plan = vec![];
-    for (h,side) in events {
-        if h.x > at[0] {
-            let next = at.map(|x| x + (h.x-at[0]));
+    for (x,end,group) in components {
+        if x > at[0] {
+            let next = at.map(|pos| pos + (x-at[0]));
             plan.push(Region{kind:'K',spans:std::array::from_fn(|i| at[i]..next[i])});
             at = next;
         }
-        let mut next = at.map(|x| x + (h.end-h.x));
-        assert_eq!(h.y,at[side]);
-        next[side] = h.stop;
-        plan.push(Region{kind:"KLR".chars().nth(side).unwrap(),
-                         spans:std::array::from_fn(|i| at[i]..next[i])});
+        let mut next = at.map(|pos| pos + (end-x));
+        let kind = if group.len()>1 {'C'} else if group[0].1 == 1 {'L'} else {'R'};
+        for (h,side) in group {
+            next[side] += h.stop-h.y;
+            next[side] -= h.end-h.x;
+        }
+        plan.push(Region{kind,spans:std::array::from_fn(|i| at[i]..next[i])});
         at = next;
     }
     if at[0] < rows[0].len() {
@@ -164,11 +191,17 @@ fn merge(fields: &[Vec<u8>]) -> String {
     let regions = layout(&rows);
     let mut bytes = vec![];
     let mut details = String::new();
+    let mut conflicts = 0;
     for r in regions {
-        let index = "KLR".find(r.kind).unwrap();
+        let index = "KLR".find(r.kind).unwrap_or(0);
         bytes.extend(rows[index][r.spans[index].clone()].concat());
         write!(details," {}",r.kind).unwrap();
-        for span in r.spans { write!(details,":{}-{}",span.start,span.end).unwrap(); }
+        for span in &r.spans { write!(details,":{}-{}",span.start,span.end).unwrap(); }
+        if r.kind == 'C' {
+            conflicts += 1;
+            let part = |i:usize| hex(&rows[i][r.spans[i].clone()].concat());
+            write!(details,"={}/{}/{}",part(1),part(0),part(2)).unwrap();
+        }
     }
-    format!("M 0 {}{details}", if bytes.is_empty() {"-".into()} else {hex(&bytes)})
+    format!("M {conflicts} {}{details}", if bytes.is_empty() {"-".into()} else {hex(&bytes)})
 }

@@ -50,7 +50,8 @@ pub fn combine(n: usize, l: &[Hunk], r: &[Hunk]) -> Result<Vec<Region>, Error> {
             (Some(_), None) => true,
             (Some(a), Some(b)) => {
                 if overlaps(a.old, b.old) {
-                    return Err(Error::Syntax);
+                    expand(&mut plan, &mut left, &mut right);
+                    continue;
                 }
                 earlier(a.old, b.old)
             }
@@ -60,4 +61,41 @@ pub fn combine(n: usize, l: &[Hunk], r: &[Hunk]) -> Result<Vec<Region>, Error> {
     }
     plan.unchanged_to(n);
     Ok(plan.regions)
+}
+
+// Both heads overlap. The union is connected, so a later hunk joins it
+// exactly when its start lies strictly before the current end. Neither
+// cursor may advance past an insertion on the closing boundary.
+fn expand(plan: &mut Plan, left: &mut Cursor, right: &mut Cursor) {
+    let mut a = left.take();
+    let mut b = right.take();
+    let start = a.old.lo.min(b.old.lo);
+    let mut end = a.old.hi.max(b.old.hi);
+    loop {
+        let mut grew = false;
+        if let Some(next) = left.peek() {
+            if next.old.lo < end {
+                a = left.take();
+                end = end.max(a.old.hi);
+                grew = true;
+            }
+        }
+        if let Some(next) = right.peek() {
+            if next.old.lo < end {
+                b = right.take();
+                end = end.max(b.old.hi);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+
+    // The final kept run on each side extends to the common base end.
+    // Earlier kept runs inside the conflict are already in the side slice.
+    plan.unchanged_to(start);
+    let l = a.new.hi + (end - a.old.hi);
+    let r = b.new.hi + (end - b.old.hi);
+    plan.append('C', end, l, r);
 }
