@@ -63,3 +63,8 @@ keeps its one-tick delivery and also delivers a copy five ticks after
 sending. Delays are 1..100000. A held line lists next expected and
 each buffered start+length. An ignore line gives a stale, overlapping
 or out-of-window start. Retransmissions preserve original segmentation.
+
+Run `python3 -B examples/programs/segmentwalk/mutation.py interpreter`
+and repeat with native after running check.py. In a temporary source copy
+this removes only the gap stop in the cumulative ACK calculation. The
+unchanged delivery oracle must reject AAAACCCC in place of AAAABBBBCCCC.
