@@ -184,16 +184,49 @@ def encode(cases):
                     for s, o, cut, data, _ in cases)
 
 
+def workloads():
+    payload = b"abcdefgh"*32
+    chunks = (b"10\r\n"+payload[:16]+b"\r\n")*16+b"0\r\n\r\n"
+    post = request(b"/echo/a", b"POST", b"Transfer-Encoding: chunked\r\n", chunks)
+    return [
+        (11, 100, 0, request(b"/echo/red")*100,
+         summary(100, True, response(b"red")*99+response(b"red", close=True), b"")),
+        (11, 1, 65535, post, summary(1, True, response(payload, close=True), b"")),
+        (11, 50, 0, request(b"/item/1")*50,
+         summary(50, True, response(b"copper")*49+response(b"copper", close=True), b"")),
+    ]
+
+
+def timings(engine, oracle):
+    cases = workloads()
+    data = encode(cases)
+    verify("Rust speed", run([oracle], data), cases)
+    timed = run([COMPILER, "run", HERE/"bench.vva", "--engine", engine, "--grant", "input",
+                 "--grant", "out", "--grant", "clock"], data)
+    for label, test in zip(("100 routes", "byte chunks", "50 lookups"), cases):
+        elapsed, _, timed = timed.partition(b"\n")
+        size = int.from_bytes(timed[:2], "big")+2
+        verify(label, timed[:size], [test])
+        timed = timed[size:]
+        print(engine, label, int(elapsed), "ns", flush=True)
+    assert not timed
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=10)
+    parser.add_argument("--through", type=int, default=11)
+    parser.add_argument("--timings-only", action="store_true")
     args = parser.parse_args()
     schedules = fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         oracle = Path(tmp) / "oracle"
         run(["rustc", "--edition=2021", "-Aunused", HERE / "witness.rs", "-o", oracle], b"")
+        if args.through >= 11:
+            timings(args.engine, oracle)
+        if args.timings_only:
+            return
         data = encode(CASES)
         verify("rust", run([oracle], data), CASES)
         cmd = [COMPILER, "run", HERE / "main.vva", "--engine", args.engine,

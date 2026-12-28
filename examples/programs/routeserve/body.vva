@@ -20,7 +20,7 @@ pub fn length(value: &str) -> Result<usize, u16> {
     Ok(size)
 }
 
-pub fn parse(data: &[u8], headers: &Headers) -> Result<Body, u16> {
+pub fn framing(headers: &Headers) -> Result<Framing, u16> {
     let mut declared = None;
     let mut chunked = false;
     let mut close = false;
@@ -49,13 +49,21 @@ pub fn parse(data: &[u8], headers: &Headers) -> Result<Body, u16> {
         if declared.is_some() {
             return Err(400);
         }
-        return crate::chunks::decode(data, headers.end, close);
+        return Ok(Framing { close, chunked, length: 0 });
     }
-    let end = headers.end + declared.unwrap_or(0);
-    if end > data.len() {
-        return Err(0);
-    }
-    Ok(Body { bytes: data[headers.end..end].to_vec(), end, close })
+    Ok(Framing { close, chunked, length: declared.unwrap_or(0) })
+}
+
+pub struct Framing {
+    pub close: bool,
+    pub chunked: bool,
+    pub length: usize,
+}
+
+pub fn parse(data: &[u8], headers: &Headers) -> Result<Body, u16> {
+    let mut reader = crate::reader::begin();
+    reader.configure(headers)?;
+    reader.read(data)
 }
 
 pub fn describe(body: &Body, data: &[u8]) -> Vec<u8> {

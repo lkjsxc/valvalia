@@ -1,4 +1,4 @@
-use crate::{body, headers, line, middleware, response};
+use crate::{reader, line, middleware, response};
 
 pub struct Connection {
     pub input: Vec<u8>,
@@ -6,6 +6,7 @@ pub struct Connection {
     pub closed: bool,
     budget: usize,
     filters: middleware::Filters,
+    reader: reader::Reader,
 }
 
 pub fn open(budget: usize) -> Connection {
@@ -15,6 +16,7 @@ pub fn open(budget: usize) -> Connection {
         closed: budget == 0,
         budget,
         filters: middleware::filters(1024),
+        reader: reader::begin(),
     }
 }
 
@@ -24,10 +26,9 @@ struct Complete {
     wire: Vec<u8>,
 }
 
-fn serve(input: &[u8], last: bool, filters: &mut middleware::Filters) -> Result<Complete, u16> {
+fn serve(reader: &mut reader::Reader, input: &[u8], last: bool, filters: &mut middleware::Filters) -> Result<Complete, u16> {
+    let body = reader.read(input)?;
     let line = line::parse(input)?;
-    let headers = headers::parse(input, line.end)?;
-    let body = body::parse(input, &headers)?;
     let close = last || body.close;
     let reply = response::reply(line.method, line.target, &body.bytes, filters);
     let mut writer = response::Writer { width: 4096, bytes: Vec::new() };
@@ -49,7 +50,7 @@ impl Connection {
             return None;
         }
         let last = self.count + 1 == self.budget;
-        match serve(&self.input, last, &mut self.filters) {
+        match serve(&mut self.reader, &self.input, last, &mut self.filters) {
             Err(0) if !eof && self.input.len() < 8192 => None,
             Err(status) => {
                 self.closed = true;
@@ -57,6 +58,7 @@ impl Connection {
                 Some(rejection(code, self.input.starts_with(b"HEAD ")))
             }
             Ok(done) => {
+                self.reader = reader::begin();
                 self.closed = done.close;
                 self.count += 1;
                 let used = done.used;
