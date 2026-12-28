@@ -1,0 +1,197 @@
+// Scan a receipt directly from a byte slice. In particular the quote
+// may contain spaces, colons, vertical bars and arbitrary byte escapes.
+use crate::receipt::{Receipt, Piece, Fault};
+use crate::plan::Region;
+use crate::hunk::Span;
+
+struct Reader<'a> {
+    input: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn done(&self) -> bool {
+        self.at == self.input.len()
+    }
+
+    fn take(&mut self) -> Result<u8, Fault> {
+        if self.done() {
+            return Err(Fault::Syntax(self.at));
+        }
+        let byte = self.input[self.at];
+        self.at += 1;
+        Ok(byte)
+    }
+
+    fn accept(&mut self, b: u8) -> bool {
+        if !self.done() && self.input[self.at] == b {
+            self.at += 1;
+            return true;
+        }
+        false
+    }
+
+    fn expect(&mut self, b: u8) -> Result<(), Fault> {
+        if self.accept(b) {
+            Ok(())
+        } else {
+            Err(Fault::Syntax(self.at))
+        }
+    }
+
+    fn decimal(&mut self) -> Result<usize, Fault> {
+        let start = self.at;
+        let mut value = 0usize;
+        while !self.done() {
+            let b = self.input[self.at];
+            if b < b'0' || b > b'9' {
+                break;
+            }
+            // Every valid coordinate fits seven digits (4 MiB).
+            if self.at - start >= 7 {
+                return Err(Fault::Number(start));
+            }
+            value = value * 10 + (b - b'0') as usize;
+            self.at += 1;
+        }
+        if self.at == start {
+            return Err(Fault::Number(start));
+        }
+        Ok(value)
+    }
+
+    fn span(&mut self) -> Result<Span, Fault> {
+        let start = self.at;
+        let lo = self.decimal()?;
+        self.expect(b'-')?;
+        let hi = self.decimal()?;
+        if hi < lo {
+            return Err(Fault::Reversed(start));
+        }
+        Ok(Span { lo, hi })
+    }
+
+    fn region(&mut self) -> Result<Region, Fault> {
+        let kind = self.take()? as char;
+        self.expect(b':')?;
+        let base = self.span()?;
+        self.expect(b':')?;
+        let left = self.span()?;
+        self.expect(b':')?;
+        let right = self.span()?;
+        Ok(Region { kind, base, left, right })
+    }
+
+    fn piece(&mut self) -> Result<Piece, Fault> {
+        let region = self.decimal()?;
+        self.expect(b':')?;
+        let source = self.take()? as char;
+        self.expect(b':')?;
+        let range = self.span()?;
+        Ok(Piece { region, source, range })
+    }
+
+    fn final_state(&mut self) -> Result<u8, Fault> {
+        let start = self.at;
+        while !self.done() && self.input[self.at] != b' ' {
+            self.at += 1;
+        }
+        let name = &self.input[start..self.at];
+        if name == b"lf" || name == b"crlf" || name == b"open" || name == b"empty" {
+            return Ok(name[0]);
+        }
+        Err(Fault::Ending)
+    }
+
+    fn digit(&mut self) -> Result<u8, Fault> {
+        let pos = self.at;
+        let d = self.take()?;
+        match d {
+            b'0'..=b'9' => Ok(d - b'0'),
+            b'a'..=b'f' => Ok(d - b'a' + 10),
+            _ => Err(Fault::Escape(pos)),
+        }
+    }
+
+    fn escaped(&mut self) -> Result<u8, Fault> {
+        let pos = self.at;
+        match self.take()? {
+            b'"' => Ok(b'"'),
+            b'\\' => Ok(b'\\'),
+            b'n' => Ok(b'\n'),
+            b'r' => Ok(b'\r'),
+            b't' => Ok(b'\t'),
+            b'x' => {
+                let high = self.digit()?;
+                let low = self.digit()?;
+                Ok(high * 16 + low)
+            }
+            _ => Err(Fault::Escape(pos)),
+        }
+    }
+
+    fn quoted(&mut self) -> Result<Vec<u8>, Fault> {
+        self.expect(b'"')?;
+        let mut data = Vec::new();
+        while !self.accept(b'"') {
+            if data.len() == crate::limits::OUTPUT {
+                return Err(Fault::Limit(self.at));
+            }
+            let pos = self.at;
+            let b = self.take()?;
+            if b == b'\\' {
+                data.push(self.escaped()?);
+            } else if b >= 32 && b < 127 {
+                data.push(b);
+            } else {
+                return Err(Fault::Escape(pos));
+            }
+        }
+        Ok(data)
+    }
+
+    fn regions(&mut self) -> Result<Vec<Region>, Fault> {
+        let mut result = Vec::new();
+        loop {
+            self.expect(b' ')?;
+            if self.accept(b'|') {
+                return Ok(result);
+            }
+            // Each region advances at least one of the three sources.
+            if result.len() == crate::limits::REGIONS {
+                return Err(Fault::Limit(self.at));
+            }
+            result.push(self.region()?);
+        }
+    }
+
+    fn pieces(&mut self) -> Result<Vec<Piece>, Fault> {
+        let mut result = Vec::new();
+        while !self.done() {
+            self.expect(b' ')?;
+            // A marked region emits three sources, four markers and
+            // at most four separators. Clean regions emit one piece.
+            if result.len() == crate::limits::PIECES {
+                return Err(Fault::Limit(self.at));
+            }
+            result.push(self.piece()?);
+        }
+        Ok(result)
+    }
+}
+
+pub fn read(input: &[u8]) -> Result<Receipt, Fault> {
+    let mut reader = Reader { input, at: 0 };
+    let op = reader.take()?;
+    reader.expect(b' ')?;
+    let conflicts = reader.decimal()?;
+    reader.expect(b' ')?;
+    let ending = reader.final_state()?;
+    reader.expect(b' ')?;
+    let data = reader.quoted()?;
+    reader.expect(b' ')?;
+    reader.expect(b'|')?;
+    let regions = reader.regions()?;
+    let pieces = reader.pieces()?;
+    Ok(Receipt { op, conflicts, ending, data, regions, pieces })
+}

@@ -1,0 +1,194 @@
+// Verification never indexes an input with an unchecked receipt offset.
+// Recompute the alignment, then read each source span from that alignment.
+// Reconstruct the output by walking its piece table, checking continuity,
+// selection order, marker boundaries and exact output bytes.
+use crate::block::{Block, paired, join};
+use crate::hunk::Span;
+use crate::lines::Text;
+use crate::plan::Region;
+use crate::receipt::{Receipt, Fault, ending};
+use crate::policy::marker;
+use crate::request::Error;
+
+fn same(a: Span, b: Span) -> bool {
+    a.lo == b.lo && a.hi == b.hi
+}
+
+fn region(i: usize, got: &Region, want: &Region) -> Result<(), Fault> {
+    if !same(got.base, want.base) {
+        return Err(Fault::Base(i));
+    }
+    if !same(got.left, want.left) {
+        return Err(Fault::Left(i));
+    }
+    if !same(got.right, want.right) {
+        return Err(Fault::Right(i));
+    }
+    if got.kind != want.kind {
+        return Err(Fault::Kind(i));
+    }
+    Ok(())
+}
+
+fn partition(receipt: &Receipt, blocks: &[Block]) -> Result<(), Fault> {
+    let mut conflicts = 0;
+    for (i, block) in blocks.iter().enumerate() {
+        if i >= receipt.regions.len() {
+            return Err(Fault::Region(i));
+        }
+        region(i, &receipt.regions[i], &block.region)?;
+        if block.region.kind == 'C' {
+            conflicts += 1;
+        }
+    }
+    if receipt.regions.len() > blocks.len() {
+        return Err(Fault::Region(blocks.len()));
+    }
+    if receipt.conflicts != conflicts {
+        return Err(Fault::Count);
+    }
+    Ok(())
+}
+
+struct Position {
+    piece: usize,
+    byte: usize,
+}
+
+impl Position {
+    fn consume(
+        &mut self,
+        receipt: &Receipt,
+        index: usize,
+        source: char,
+        expected: &[u8],
+    ) -> Result<(), Fault> {
+        let i = self.piece;
+        if i >= receipt.pieces.len() {
+            return Err(Fault::Piece(i));
+        }
+        let part = receipt.pieces[i];
+        if part.region != index {
+            return Err(Fault::Origin(i));
+        }
+        if part.source != source {
+            return Err(Fault::Source(i));
+        }
+        if part.range.lo != self.byte {
+            return Err(Fault::Offset(i));
+        }
+        if part.range.hi > receipt.data.len() || part.range.len() != expected.len() {
+            return Err(Fault::Length(i));
+        }
+        for b in expected {
+            if receipt.data[self.byte] != *b {
+                return Err(Fault::Byte(self.byte));
+            }
+            self.byte += 1;
+        }
+        self.piece += 1;
+        Ok(())
+    }
+
+    fn boundary(&mut self, receipt: &Receipt, index: usize, part: char) -> Result<(), Fault> {
+        if self.byte > 0 && receipt.data[self.byte - 1] != b'\n' {
+            self.consume(receipt, index, 'N', b"\n")?;
+        }
+        self.consume(receipt, index, part, marker(part))
+    }
+
+    fn complete(&self, receipt: &Receipt) -> Result<(), Fault> {
+        if self.piece != receipt.pieces.len() {
+            return Err(Fault::Piece(self.piece));
+        }
+        if self.byte != receipt.data.len() {
+            return Err(Fault::Byte(self.byte));
+        }
+        if ending(&receipt.data).as_bytes()[0] != receipt.ending {
+            return Err(Fault::Ending);
+        }
+        Ok(())
+    }
+}
+
+fn selected(kind: char, op: u8) -> &'static [u8] {
+    match kind {
+        'L' => b"L",
+        'A' => b"L",
+        'R' => b"R",
+        'K' => b"B",
+        _ => match op {
+            b'b' => b"B",
+            b'l' => b"L",
+            b'r' => b"R",
+            _ => b"<L|B=R>",
+        }
+    }
+}
+
+fn reconstruct(
+    receipt: &Receipt,
+    base: &Text,
+    left: &Text,
+    right: &Text,
+) -> Result<(), Fault> {
+    let mut position = Position { piece: 0, byte: 0 };
+    for (i, r) in receipt.regions.iter().enumerate() {
+        for code in selected(r.kind, receipt.op) {
+            match *code {
+                b'B' => position.consume(receipt, i, 'B', r.base.bytes(base))?,
+                b'L' => position.consume(receipt, i, 'L', r.left.bytes(left))?,
+                b'R' => position.consume(receipt, i, 'R', r.right.bytes(right))?,
+                _ => position.boundary(receipt, i, *code as char)?,
+            }
+        }
+    }
+    position.complete(receipt)
+}
+
+fn check(
+    raw: &[u8],
+    blocks: &[Block],
+    base: &Text,
+    left: &Text,
+    right: &Text,
+) -> Result<String, Fault> {
+    let receipt = crate::scanner::read(raw)?;
+    match receipt.op {
+        b'b' | b'l' | b'r' | b'm' => {}
+        _ => return Err(Fault::Policy),
+    }
+    partition(&receipt, blocks)?;
+    reconstruct(&receipt, base, left, right)?;
+    Ok(format!("V {} {} {}", blocks.len(), receipt.pieces.len(), receipt.data.len()))
+}
+
+fn check_paths<'a>(
+    raw: &'a [u8],
+    base: &Text,
+    left: &Text,
+    right: &Text,
+    l: &crate::plan::Edits,
+    r: &crate::plan::Edits,
+) -> Result<&'a [u8], crate::replay::Problem> {
+    if !raw.starts_with(b"T ") {
+        return Ok(raw);
+    }
+    let pair = crate::trace::read(raw)?;
+    crate::replay::verify('L', &pair.left, base, left, &l.path)?;
+    crate::replay::verify('R', &pair.right, base, right, &r.path)?;
+    Ok(pair.receipt)
+}
+
+pub fn run(raw: &[u8], base: &Text, left: &Text, right: &Text) -> Result<String, Error> {
+    let (l, r) = paired(base, left, right);
+    let body = match check_paths(raw, base, left, right, &l, &r) {
+        Ok(bytes) => bytes,
+        Err(problem) => return Ok(crate::replay::describe(problem)),
+    };
+    let blocks = join(base, left, right, &l, &r)?;
+    match check(body, &blocks, base, left, right) {
+        Ok(s) => Ok(s),
+        Err(fault) => Ok(crate::receipt::diagnose(fault)),
+    }
+}

@@ -1,0 +1,145 @@
+// A T record carries two independent proofs of the source alignment.
+// Replay each submitted script against its two sources. Distinguish a
+// malformed path from a valid longer path and from an alternate optimum.
+use crate::lines::Text;
+use crate::script::{Script, KEEP, ADD, DROP};
+
+pub struct Submitted<'a> {
+    pub cost: usize,
+    pub steps: &'a [u8],
+}
+
+pub enum Defect {
+    Header(usize),
+    Missing(usize),
+    Number(usize),
+    Overlong(usize),
+    Unknown(usize),
+    PastBase(usize),
+    PastSide(usize),
+    Unequal(usize),
+    ShortBase(usize),
+    ShortSide(usize),
+    Count(usize),
+    Longer(usize),
+    Tie(usize),
+}
+
+pub struct Problem {
+    pub side: char,
+    pub defect: Defect,
+}
+
+pub fn describe(problem: Problem) -> String {
+    let side = problem.side;
+    let reason = match problem.defect {
+        Defect::Header(i) => format!("header {}", i),
+        Defect::Missing(i) => format!("missing {}", i),
+        Defect::Number(i) => format!("number {}", i),
+        Defect::Overlong(i) => format!("limit {}", i),
+        Defect::Unknown(i) => format!("opcode {}", i),
+        Defect::PastBase(i) => format!("past-base {}", i),
+        Defect::PastSide(i) => format!("past-side {}", i),
+        Defect::Unequal(i) => format!("unequal {}", i),
+        Defect::ShortBase(i) => format!("short-base {}", i),
+        Defect::ShortSide(i) => format!("short-side {}", i),
+        Defect::Count(i) => format!("cost {}", i),
+        Defect::Longer(i) => format!("nonminimal {}", i),
+        Defect::Tie(i) => format!("tie {}", i),
+    };
+    format!("error script {} {}", side, reason)
+}
+
+struct Walker {
+    base: usize,
+    side: usize,
+    cost: usize,
+}
+
+impl Walker {
+    fn step(
+        &mut self,
+        base: &Text,
+        side: &Text,
+        at: usize,
+        op: u8,
+    ) -> Result<(), Defect> {
+        if op != KEEP && op != ADD && op != DROP {
+            return Err(Defect::Unknown(at));
+        }
+        if op != ADD && self.base >= base.lines.len() {
+            return Err(Defect::PastBase(at));
+        }
+        if op != DROP && self.side >= side.lines.len() {
+            return Err(Defect::PastSide(at));
+        }
+        if op == KEEP {
+            if base.lines[self.base] != side.lines[self.side] {
+                return Err(Defect::Unequal(at));
+            }
+        } else {
+            self.cost += 1;
+        }
+        if op != ADD {
+            self.base += 1;
+        }
+        if op != DROP {
+            self.side += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(&self, base: &Text, side: &Text, expected: usize) -> Result<(), Defect> {
+        if self.base < base.lines.len() {
+            return Err(Defect::ShortBase(self.base));
+        }
+        if self.side < side.lines.len() {
+            return Err(Defect::ShortSide(self.side));
+        }
+        if self.cost != expected {
+            return Err(Defect::Count(self.cost));
+        }
+        Ok(())
+    }
+}
+
+fn compare(steps: &[u8], optimal: &Script) -> Result<(), Defect> {
+    // Paths that consume both inputs with the same cost have the same
+    // number of keeps, hence the same total number of steps.
+    for i in 0..steps.len() {
+        if steps[i] != optimal.steps[i] {
+            return Err(Defect::Tie(i));
+        }
+    }
+    Ok(())
+}
+
+fn walk(
+    submitted: &Submitted,
+    base: &Text,
+    side: &Text,
+    optimal: &Script,
+) -> Result<(), Defect> {
+    let mut pos = Walker { base: 0, side: 0, cost: 0 };
+    for (i, step) in submitted.steps.iter().enumerate() {
+        pos.step(base, side, i, *step)?;
+    }
+    pos.finish(base, side, submitted.cost)?;
+    if submitted.cost != optimal.cost {
+        return Err(Defect::Longer(optimal.cost));
+    }
+    compare(submitted.steps, optimal)
+}
+
+pub fn verify(
+    name: char,
+    submitted: &Submitted,
+    base: &Text,
+    side: &Text,
+    optimal: &Script,
+) -> Result<(), Problem> {
+    match walk(submitted, base, side, optimal) {
+        Ok(()) => Ok(()),
+        Err(defect) => Err(Problem { side: name, defect }),
+    }
+}

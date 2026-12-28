@@ -1,0 +1,16 @@
+// Batch length is unbounded. These limits apply to one request at a time.
+pub const SOURCE: usize = 1024 * 1024;
+pub const LINES: usize = 2048;
+pub const SCRIPT: usize = 2 * LINES;
+pub const OUTPUT: usize = 4 * SOURCE;
+
+// At least one source advances in every region. A marked region can
+// introduce up to four marker lines and four separating newlines.
+pub const REGIONS: usize = 3 * LINES;
+pub const PIECES: usize = 11 * REGIONS;
+
+// V includes three hex sources, an escaped output, two paths and tables.
+// Reserve 64 ASCII bytes per region, 32 per piece and 256 for delimiters
+// and counts. Even at the materialized limits a generated response fits.
+pub const RECORD: usize = 6 * SOURCE + 4 * OUTPUT + 2 * SCRIPT
+    + 64 * REGIONS + 32 * PIECES + 256;

@@ -1,0 +1,50 @@
+use crate::frontier::{search, deletion, advance};
+
+pub const KEEP: u8 = b'=';
+pub const DROP: u8 = b'-';
+pub const ADD: u8 = b'+';
+
+pub struct Script {
+    pub cost: usize,
+    pub steps: Vec<u8>,
+}
+
+// Traverse the trace backwards. Each layer accounts for one edit and
+// the equal run immediately following it. The initial run has no edit.
+pub fn between(base: &[&[u8]], side: &[&[u8]]) -> Script {
+    let trace = search(base, side, true);
+    let mut j = trace.deletes;
+    let mut x = base.len();
+    let mut steps = Vec::with_capacity(base.len() + side.len());
+    for (d, row) in trace.rows.iter().enumerate().rev() {
+        let column = j - crate::frontier::first(d, trace.insert_limit);
+        let start = advance(row, column);
+        while x > start {
+            steps.push(KEEP);
+            x -= 1;
+        }
+        if deletion(row, column) {
+            steps.push(DROP);
+            x -= 1;
+            j -= 1;
+        } else {
+            steps.push(ADD);
+        }
+    }
+    while x > 0 {
+        steps.push(KEEP);
+        x -= 1;
+    }
+    steps.reverse();
+    Script { cost: trace.distance, steps }
+}
+
+pub fn report(script: &Script) -> String {
+    let mut out = format!("S {} ", script.cost);
+    if script.steps.is_empty() {
+        out.push('.');
+    } else {
+        out.push_str(std::str::from_utf8(&script.steps).unwrap());
+    }
+    out
+}

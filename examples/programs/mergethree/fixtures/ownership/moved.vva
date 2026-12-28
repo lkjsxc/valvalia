@@ -1,0 +1,7 @@
+struct Fragment { data: Vec<u8> }
+fn count(f: Fragment) -> usize { f.data.len() }
+pub fn main() {
+    let part = Fragment { data: vec![1u8] };
+    let _size = count(part);
+    let _first = part.data[0];
+}
