@@ -2800,6 +2800,17 @@ binder in `T: for<'a> Trait<&'a X>` requires the application for any input
 region. Inline bounds and where clauses share this rule, including
 `where for<'a> T: Trait<&'a X>`.
 
+A direct call to a generic function can
+[pass on a fixed bound](../tests/conformance/trait_regions/forward_input.vva).
+For example, given `T: Read<&'a str>`, a helper can require
+[`T: Read<&'x str>`](../tests/conformance/trait_regions/forward_where.vva).
+The caller's bound fixes `'x` to `'a`. Every input for `'x` must live that
+long, including a [second input](../tests/conformance/trait_regions/reject_forward_second.vva).
+Neither an [unrelated lifetime](../tests/conformance/trait_regions/reject_forward_unrelated.vva)
+nor a [short local borrow](../tests/conformance/trait_regions/reject_forward_local.vva)
+suffices. This rule requires a unique matching bound, an independent input
+lifetime and a result without views.
+
 An implementation may quantify its reference argument independently of its
 receiver, as in `impl<'a, 'b> Compare<&'b [u8]> for &'a [u8]`. The same
 implementation can prove either a fresh or a fixed application. A static
