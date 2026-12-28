@@ -1,3 +1,4 @@
+mod connection;
 mod response;
 mod middleware;
 mod echo;
@@ -46,6 +47,9 @@ fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
 }
 
 fn replay(stage: u8, raw: &[u8], split: usize, option: u8) -> Vec<u8> {
+    if stage >= 9 {
+        return connection::replay(raw, option as usize, split);
+    }
     let mut input = Vec::new();
     let mut offset = 0;
     loop {

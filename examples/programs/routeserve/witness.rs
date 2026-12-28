@@ -1,6 +1,7 @@
 use std::io::{self,Read,Write};
 type Answer = Result<Vec<u8>,u16>;
 fn inspect(stage:u8, option:u8, data:&[u8])->Answer {
+    if stage>=9{return pipeline(data,option as usize)}
     if stage==8{return Ok(single(data,false)?.0)}
     if stage==7{return trace(data,option)}
     let i=data.iter().position(|b|matches!(b,10|13)).unwrap_or(data.len());
@@ -204,4 +205,25 @@ fn single(data:&[u8],last:bool)->Result<(Vec<u8>,usize,bool),u16>{
         Ok((name,param))=>handle(name,param,&diag[i+1..i+1+size]),
     };
     Ok((response(code,&payload,verb=="HEAD",close), end, close))
+}
+
+fn pipeline(mut input:&[u8],budget:usize)->Answer{
+    let mut wire=vec![];
+    let mut closed=budget==0;
+    let mut count=0;
+    while !input.is_empty() && !closed{
+        match single(input,count+1==budget){
+            Ok((out,used,close))=>{
+                wire.extend(out); count+=1; closed=close; input=&input[used..];
+            },
+            Err(code)=>{
+                wire.extend(response(code,status(code).as_bytes(),input.starts_with(b"HEAD "),true));
+                closed=true;
+            }
+        }
+    }
+    let mut result=format!("{count} {closed} {}\n",wire.len()).into_bytes();
+    result.extend(wire);
+    result.extend(input);
+    Ok(result)
 }

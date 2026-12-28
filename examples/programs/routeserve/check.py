@@ -29,6 +29,10 @@ def response(body=b"", status=b"200 OK", head=False, close=False):
     return result if head else result+body
 
 
+def summary(count, closed, wire, suffix):
+    return f"{count} {str(closed).lower()} {len(wire)}\n".encode()+wire+suffix
+
+
 def fixtures(through):
     good = b"GET /item/7?q=x HTTP/1.1\r\n"
     for raw, answer in [
@@ -132,6 +136,20 @@ def fixtures(through):
         case(8, request(b"/empty"), response(status=b"204 No Content"), width)
         case(8, request(b"/no"), response(b"Not Found", b"404 Not Found"), width)
 
+    if through < 9:
+        return
+    one = request(b"/echo/one")
+    two = request(b"/item/2")
+    three = request(b"/empty")
+    a, b = response(b"one"), response(b"silver")
+    case(9, one+two, summary(2, False, a+b, b""), 3, (0, len(one)-1, len(one)+1))
+    case(9, one+two+three, summary(2, True, a+response(b"silver", close=True), three), 2)
+    case(9, one+two+three, summary(3, True, a+b+response(status=b"204 No Content", close=True), b""), 3)
+    stop = request(b"/item/2", fields=b"Connection: close\r\n")
+    case(9, one+stop+three, summary(2, True, a+response(b"silver", close=True), three), 3)
+    for bad in (b"GET / HTTP/1.1\r\n\r\n"+three, b"GET /"):
+        case(9, one+bad, summary(1, True, a+response(b"Bad Request", b"400 Bad Request", close=True), bad), 3)
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=150).stdout
@@ -155,7 +173,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=8)
+    parser.add_argument("--through", type=int, default=9)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)
