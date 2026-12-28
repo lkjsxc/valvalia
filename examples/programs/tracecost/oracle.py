@@ -97,3 +97,10 @@ def hot(records):
     for a, b in sorted(calls):
         out.append(f"edge {a} {b} {calls[a, b]} {costs[a, b]}")
     return "".join(line + "\n" for line in out)
+
+
+def diff(before, after):
+    a, b = weights(immediate(before)), weights(immediate(after))
+    changes = [(b.get(p, 0) - a.get(p, 0), p) for p in a.keys() | b.keys()]
+    return "".join(f"{p} {a.get(p, 0)} {b.get(p, 0)} {d:+d}\n"
+                   for d, p in sorted(changes, key=lambda item: (-item[0], item[1])))

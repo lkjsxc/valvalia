@@ -34,6 +34,12 @@ def cases(stage):
             body = (FIX / f"{name}.trace").read_text().split("\n", 1)[1]
             yield "hot\n" + body, oracle.hot(oracle.immediate(body))
         yield "hot\nrun empty", "total 0 0\n"
+    if stage >= 6:
+        data = (FIX / "diff.trace").read_text()
+        a, b = data.split("\n", 1)[1].split("\n---\n")
+        for left, right in [(a, b), (b, a), (a, a), ("run empty", a)]:
+            yield f"diff\n{left.rstrip()}\n---\n{right}", oracle.diff(left, right)
+        yield "diff\nrun single", "error 0 1 pair\n"
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -83,7 +89,7 @@ def run(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

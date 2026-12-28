@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 5
-python3 -B "$T/check.py" native --through 5
+python3 -B "$T/check.py" interpreter --through 6
+python3 -B "$T/check.py" native --through 6
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -55,3 +55,9 @@ by decreasing self weight then name. The following `edge CALLER CALLEE COUNT
 WEIGHT` rows count every adjacent pair, even multiple occurrences of one
 recursive edge. They sort by caller and callee. All weights accumulate in
 u64, enough for 65,536 samples of maximum u32 weight and depth 256.
+
+`diff` takes two runs separated by a line containing `---`. Line numbers
+restart at each `run`. Every path in either run appears as `PATH BEFORE AFTER
+SIGNED_CHANGE`. Missing paths count as zero. Sort order is largest increase
+first, then path in byte order. Address moves preserve identity by name.
+See [the two-run example](fixtures/diff.trace).

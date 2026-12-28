@@ -52,6 +52,7 @@ enum Event {
 }
 
 fn request(text: &str) -> Answer<String> {
+    if let Some(rest) = text.strip_prefix("diff\n") { return changes(rest); }
     let mut lines = text.lines();
     let mode = lines.next().unwrap_or_default();
     let mut h = Row::new(1, lines.next().unwrap_or_default());
@@ -230,4 +231,20 @@ impl Heat {
         }
         out
     }
+}
+
+fn changes(body: &str) -> Answer<String> {
+    let (a, b) = body.split_once("\n---\n").ok_or("error 0 1 pair\n")?;
+    let mut union = std::collections::BTreeMap::<String, [i64; 2]>::new();
+    for (i, text) in [a, b].iter().enumerate() {
+        for line in request(&format!("folded\n{text}"))?.lines() {
+            let (path, n) = line.split_once(' ').unwrap();
+            union.entry(path.into()).or_default()[i] = n.parse().unwrap();
+        }
+    }
+    let mut rows: Vec<_> = union.into_iter().collect();
+    rows.sort_by_key(|(_, [x, y])| x - y);
+    let mut out = String::new();
+    for (p, [x, y]) in rows { writeln!(out, "{p} {x} {y} {:+}", y - x).unwrap(); }
+    Ok(out)
 }

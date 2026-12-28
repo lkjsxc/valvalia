@@ -1,3 +1,4 @@
+mod change;
 mod hot;
 mod fold;
 mod frames;
@@ -10,6 +11,7 @@ use trace::Problem;
 
 fn request(text: &str) -> Result<String, Problem> {
     let (mode, body) = text.split_once('\n').unwrap_or((text, ""));
+    if mode == "diff" { return change::compare(body); }
     let run = trace::read(body)?;
     match mode {
         "read" => Ok(trace::describe(&run)),
