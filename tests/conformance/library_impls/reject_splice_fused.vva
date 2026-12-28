@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+fn need<T: std::iter::FusedIterator>(_value: &T) {}
+pub fn probe() -> usize {
+    let mut items = vec![41usize, 2];
+    let mut removed = items.splice(0..1, vec![1usize]);
+    need(&removed);
+    let value = removed.next().unwrap();
+    drop(removed);
+    value + items[0]
+}

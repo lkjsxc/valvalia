@@ -1,0 +1,12 @@
+// expect: value 42
+// witness: {}
+use std::io::IoSlice;
+fn need<T: ?Sized + AsRef<[u8]>>(_value: &T) {}
+pub fn probe() -> usize {
+    let bytes = [1u8, 42];
+    let mut slice = IoSlice::new(&bytes);
+    slice.advance(1);
+    need(&*slice);
+    let after: &[u8] = slice.as_ref();
+    after[0] as usize
+}

@@ -1,0 +1,10 @@
+// expect: value 3
+// witness: {}
+pub fn probe() -> usize {
+    let rhs = String::from("xy");
+    let mut lhs = Default::default();
+    let result = lhs + rhs.as_str();
+    lhs = String::from("!");
+    let after: String = lhs;
+    result.len() + after.len()
+}

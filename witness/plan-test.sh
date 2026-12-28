@@ -8,7 +8,7 @@ mkdir -p "$scratch"/{bin,witness,target}
 cp witness/check.sh "$scratch/witness/"
 cd "$scratch"
 export PATH="$scratch/bin:$PATH"
-for program in sh bash rustup; do ln -s /bin/true "bin/$program"; done
+for program in sh bash rustup python3; do ln -s /bin/true "bin/$program"; done
 ln -s /bin/true target/valvalia
 # Only cargo-build can supply the producer. Its output must compare byte-for-byte.
 cat > bin/cargo <<'BUILD'
@@ -39,5 +39,6 @@ cmp expected selected
 test -z "$(sort selected | uniq -d)"
 grep -Fxq producer-compare selected
 grep -Fxq conformance selected
+grep -Fxq library-impls selected
 if /bin/bash witness/check.sh --shard unknown 2>/dev/null; then exit 1; fi
 printf 'ok witness partition (%d shards, %d unique steps)\n' "${#shards[@]}" "$(wc -l < selected)"

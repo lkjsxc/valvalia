@@ -7,4 +7,4 @@ pub fn probe() -> i64 {
     map.insert(2, 0);
     drain.next().unwrap().1
 }
-// exact: $SOURCE:7:5: E_BORROW map conflicts with shared borrow held by drain.owner (created at 6:21)
+// exact: $SOURCE:7:5: E_BORROW map conflicts with shared borrow held by drain.owner.owner (created at 6:21)

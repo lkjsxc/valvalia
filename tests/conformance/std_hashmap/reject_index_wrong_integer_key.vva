@@ -1,9 +1,9 @@
-// expect: reject E_TRAIT
-// witness: {"kind":"verdict"}
+// expect: reject E_TYPE 7
+// witness: {"rustAccept":false,"rustCode":"E0308"}
 use std::collections::HashMap;
 pub fn probe() -> i64 {
     let mut map: HashMap<i64, i64> = HashMap::new();
     map.insert(1, 42);
     map[&1u8]
 }
-// exact: $SOURCE:7:5: E_TRAIT hash_map::HashMap<i64, i64, hash::RandomState> has no applicable std::ops::Index<&u8> implementation
+// exact: $SOURCE:7:5: E_TYPE type mismatch: expected i64, found u8; help: make the expression and its declared context use the same type

@@ -172,7 +172,8 @@ impl Builder<'_, '_> {
     /// `&'static K` without evaluating the key. None leaves the ordinary shared call.
     pub(super) fn regional_index(&mut self, expression: a::ExprId, receiver: usize,
         index: a::ExprId, span: a::Span) -> Result<Option<RegionalIndex>> {
-        let key = self.inferred.expressions.get(&index).copied();
+        let key = self.inferred.operator_arguments.get(&expression).copied()
+            .or_else(|| self.inferred.expressions.get(&index).copied());
         let Some(key) = key else { return Ok(None); };
         if !matches!(self.compiler.types[key].kind, ir::TypeKind::Ref { .. }) { return Ok(None); }
         let (_, owner) = declaration(self.compiler.source, &self.compiler.names, Operator::Index, span)?;

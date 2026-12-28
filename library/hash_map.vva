@@ -115,16 +115,6 @@ impl<K, V, S> HashMap<K, V, S> {
     fn pair(&self, index: usize) -> &Pair<K, V> { self.slots[index].entry.as_ref().unwrap() }
     fn pair_mut(&mut self, index: usize) -> &mut Pair<K, V> { self.slots[index].entry.as_mut().unwrap() }
     fn remove_slot(&mut self, index: usize) -> Pair<K, V> {
-        let removed = self.unlink(index);
-        self.release_holes();
-        removed
-    }
-    fn release_holes(&mut self) {
-        if self.length == 0 { self.slots = Vec::new(); }
-        else if self.slots.len() - self.length > self.length { self.compact(); }
-    }
-    // Leaves an empty slot, so the indices of other entries stay valid.
-    fn unlink(&mut self, index: usize) -> Pair<K, V> {
         let bucket = (self.slots[index].hash % self.buckets.len() as u64) as usize;
         let mut current = self.buckets[bucket];
         let mut previous = 0usize;
@@ -137,6 +127,8 @@ impl<K, V, S> HashMap<K, V, S> {
         else { self.slots[previous - 1].next = next; }
         let removed = self.slots[index].entry.take().unwrap();
         self.length -= 1;
+        if self.length == 0 { self.slots = Vec::new(); }
+        else if self.slots.len() - self.length > self.length { self.compact(); }
         removed
     }
     pub fn clear(&mut self) {
@@ -156,7 +148,7 @@ impl<K, V, S> HashMap<K, V, S> {
         let slots = std::mem::replace(&mut self.slots, Vec::new());
         let remaining = self.length;
         self.clear();
-        Drain { owner: crate::sequence::lent(self), inner: IntoIter { slots: slots.into_iter(), remaining } }
+        Drain { owner: DrainLoan { owner: crate::sequence::lent(self) }, inner: IntoIter { slots: slots.into_iter(), remaining } }
     }
     pub fn retain<F: FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
         let original_length = self.length;
@@ -326,14 +318,17 @@ impl<K, V, S> IntoIterator for HashMap<K, V, S> {
     type IntoIter = IntoIter<K, V>;
     fn into_iter(self) -> IntoIter<K, V> { IntoIter { slots: self.slots.into_iter(), remaining: self.length } }
 }
-pub struct Drain<'a, K, V> { owner: &'a crate::sequence::Lent, inner: IntoIter<K, V> }
+// Keep the owner borrowed until the drain drops, even when unused.
+// Only this guard implements Drop. A caller cannot require Drain: Drop.
+struct DrainLoan<'a> { owner: &'a crate::sequence::Lent }
+impl<'a> Drop for DrainLoan<'a> { fn drop(&mut self) {} }
+pub struct Drain<'a, K, V> { owner: DrainLoan<'a>, inner: IntoIter<K, V> }
 impl<'a, K, V> Iterator for Drain<'a, K, V> {
     type Item = (K, V);
     fn next(&mut self) -> Option<(K, V)> { self.inner.next() }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Drain<'a, K, V> { fn len(&self) -> usize { self.inner.len() } }
-impl<'a, K, V> Drop for Drain<'a, K, V> { fn drop(&mut self) {} }
 
 pub struct IntoKeys<K, V> { inner: IntoIter<K, V> }
 impl<K, V> Iterator for IntoKeys<K, V> {
@@ -359,13 +354,19 @@ impl<'a, K, V, S, F: FnMut(&K, &mut V) -> bool> Iterator for ExtractIf<'a, K, V,
                 Some(entry) => { self.left -= 1; (self.predicate)(&entry.key, &mut entry.value) }
                 None => false,
             };
-            if selected { let entry = self.map.unlink(index); return Some((entry.key, entry.value)); }
+            if selected {
+                let slots = self.map.slots.len();
+                let entry = self.map.remove_slot(index);
+                // Compaction keeps the order. The unvisited entries are the
+                // last self.left slots, after the entries already kept.
+                if self.map.slots.len() != slots { self.index = self.map.length - self.left; }
+                return Some((entry.key, entry.value));
+            }
         }
         None
     }
     fn size_hint(&self) -> (usize, Option<usize>) { (0, Some(self.left)) }
 }
-impl<'a, K, V, S, F> Drop for ExtractIf<'a, K, V, S, F> { fn drop(&mut self) { self.map.release_holes(); } }
 
 pub enum Entry<'a, K, V, S> {
     Occupied(OccupiedEntry<'a, K, V, S>),
@@ -525,20 +526,9 @@ impl<'a, K, V> Iterator for ValuesMut<'a, K, V> {
 impl<'a, K, V> crate::iter::ExactSizeIterator for ValuesMut<'a, K, V> { fn len(&self) -> usize { self.remaining } }
 impl<'a, K, V> crate::iter::FusedIterator for ValuesMut<'a, K, V> {}
 
-// The key looks itself up. A bound that names the key's referent through an
-// associated type would refuse a referent that holds a view, as in `&&str`.
-pub trait IndexKey<K> {
-    fn find<'m, V, S: BuildHasher>(&self, map: &'m HashMap<K, V, S>) -> Option<&'m V>;
-}
-impl<'a, K: Eq + Hash + Borrow<T>, T: ?Sized + Hash + Eq> IndexKey<K> for &'a T {
-    fn find<'m, V, S: BuildHasher>(&self, map: &'m HashMap<K, V, S>) -> Option<&'m V> { map.get(*self) }
-}
-impl<'a, K: Eq + Hash + Borrow<T>, T: ?Sized + Hash + Eq> IndexKey<K> for &'a mut T {
-    fn find<'m, V, S: BuildHasher>(&self, map: &'m HashMap<K, V, S>) -> Option<&'m V> { map.get(&**self) }
-}
-impl<K: Eq + Hash, V, S: BuildHasher, I: IndexKey<K>> crate::ops::Index<I> for HashMap<K, V, S> {
+impl<'a, K: Eq + Hash + Borrow<T>, V, S: BuildHasher, T: ?Sized + Hash + Eq> crate::ops::Index<&'a T> for HashMap<K, V, S> {
     type Output = V;
-    fn index(&self, index: I) -> &V {
-        match index.find(self) { Some(value) => value, None => panic!("no entry found for key") }
+    fn index(&self, index: &'a T) -> &V {
+        match self.get(index) { Some(value) => value, None => panic!("no entry found for key") }
     }
 }

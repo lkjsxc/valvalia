@@ -435,6 +435,16 @@ admission and execution, and retain refusal controls for diagnostic changes.
  It also proves the library's own implementation contracts and generic call flow. Other commands
  repeat those two proofs only when a library file differs from the embedded text. Coherence always
  compares authored implementations with the library's.
+- Compare shared library trait implementations under their declared bounds with the
+ [pinned Rust witness](../witness/library-impls.py). Classify new local types and traits
+ there. The check covers explicit and derived implementation headers. Method bodies
+ and associated type definitions need their own cases. Keep negative evidence for
+ shared reference arguments in [the bound check](../src/elaborate/where_predicates.vva)
+ with a Rust version, diagnostic code and positive control for each row.
+ From the repository root with the witness toolchain, run
+ `python3 -I witness/library-impls.py --update` and review
+ [the changed rows](../tools/library-impls.tsv). The native gate uses
+ `perl tools/library-impls.pl --check` to detect stale rows without a Rust toolchain.
 - Bootstrap without Rust or Node. Preserve two consecutive byte-identical current-emitter
  generations, bridging a stale emitter when needed. Refresh the stored seed after
  source/emitter changes in a separate compiler-owned commit. Keep source within the stored

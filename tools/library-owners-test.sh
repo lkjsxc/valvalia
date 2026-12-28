@@ -5,6 +5,40 @@ set -euo pipefail
 compiler=$(realpath -- "$1")
 cd "$(dirname "$0")/.."
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+# A changed implementation header needs a fresh Rust comparison. Source
+# movement, comments and strings must not invent new implementations.
+perl tools/library-impls.pl
+scanner="$PWD/tools/library-impls.pl"
+(
+    mkdir "$work/library" "$work/tools"
+    mkdir -p "$work/src/elaborate"
+    cp src/elaborate/where_predicates.vva "$work/src/elaborate/"
+    cd "$work"
+    cat > library/sample.vva <<'SOURCE'
+/* impl Fake for u32 {} */
+#[derive(Clone, Debug)]
+pub struct Wrapper<T>(T);
+impl<T: Clone> Trait for Wrapper<T> {
+    fn x() { let _ = "impl Fake for u8 {}"; }
+}
+SOURCE
+    perl "$scanner" --digest > tools/library-impls.tsv
+    [[ $(awk '$1 == "library/sample.vva" { print $2 }' tools/library-impls.tsv) = 2 ]]
+    echo '// impl Add<&String> for String {}' >> library/sample.vva
+    perl "$scanner"
+    for change in 's/T: Clone/T/' 's/Clone, Debug/Clone/' '$a impl/**/Add<&String> for String {}'; do
+        sed "$change" library/sample.vva > candidate
+        mv library/sample.vva saved
+        mv candidate library/sample.vva
+        if perl "$scanner" 2>err; then exit 1; fi
+        grep -q 'impl headers changed' err
+        mv saved library/sample.vva
+    done
+    sed -i 's/ops::Add"/ops::Sub"/' src/elaborate/where_predicates.vva
+    if perl "$scanner" 2>err; then exit 1; fi
+    grep -q 'impl headers changed' err
+)
+
 grep -v '^#' tools/library-owners.tsv | LC_ALL=C sort > "$work/table"
 awk '
     function kebab(word,  out, at, letter) {

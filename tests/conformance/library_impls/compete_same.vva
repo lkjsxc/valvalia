@@ -1,0 +1,16 @@
+// expect: value 3
+// witness: {}
+use std::ops::Add;
+struct Lhs;
+impl Add<&str> for Lhs {
+    type Output = usize;
+    fn add(self, _: &str) -> usize { 3 }
+}
+impl Add<&[u8]> for Lhs {
+    type Output = usize;
+    fn add(self, _: &[u8]) -> usize { 4 }
+}
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    Lhs + text.as_str()
+}

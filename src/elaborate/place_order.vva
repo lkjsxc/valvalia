@@ -74,19 +74,9 @@ impl<'e, 'a, 'b> IndexChoice<'e, 'a, 'b> {
             // exclusive from here.
             IndexPlan::Call(None) => {
                 let input = b.borrow(place, false, span.line)?.0;
-                let map = b.compiler.names.library_type("hash_map", "HashMap", span).ok()
-                    .and_then(|path| path.declaration);
-                let is_map = map.is_some() && b.compiler.applications.get(&ty).is_some_and(|(name, _)|
-                    b.compiler.declaration_names.get(name).copied() == map);
-                let expected = if is_map {
-                    match b.inferred.expressions.get(&index).copied() {
-                        Some(key) => match b.compiler.types[key].kind {
-                            ir::TypeKind::Ref { inner, mutable: true } => Some(b.compiler.reference(inner, false)),
-                            _ => None,
-                        },
-                        None => None,
-                    }
-                } else { None };
+                // A single shared-key implementation can reborrow a mutable
+                // key. Use the operand type selected before evaluating the key.
+                let expected = b.inferred.operator_arguments.get(&expression).copied();
                 PreparedBase::Call(input, ty, expected)
             }
             IndexPlan::Field(slot) => {

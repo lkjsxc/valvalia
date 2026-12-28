@@ -20,6 +20,9 @@ pub(super) enum Literal { None, Integer, Float }
 pub(super) enum Term {
     /// Not known at the site. Equal numbers are the same type.
     Hole(Literal, usize),
+    /// At the operator the left operand still has an earlier operation to
+    /// type it. Its result can supply the receiver independently of this use.
+    Deferred,
     /// A part of a declaration that only inference can work out.
     Open,
     /// A type or length that a constant function or a product gives. It is settled, so
@@ -320,7 +323,7 @@ impl<'d> Declared<'d> {
     /// Whether the bound could have applied when the operator was read, and does not now.
     fn passed(&self, site: &Site, target: &Term) -> bool {
         match site.early() {
-            Term::Hole(Literal::None, _) => literals_apart(target, site.receiver()),
+            Term::Hole(Literal::None, _) | Term::Deferred => literals_apart(target, site.receiver()),
             early => !known(early) && operand_fits(target, early),
         }
     }
@@ -408,14 +411,35 @@ impl<'d> Declared<'d> {
         let head = self.head(site.receiver());
         let head = match &head { Some(head) => Some(head.as_str()), None => None };
         let mut candidates: Vec<usize> = Vec::new();
+        let mut receivers = 0usize;
+        let mut conversion = None;
+        let mut may_convert = matches!(site.early(), Term::Of(..) | Term::Deferred);
+        let partial = matches!(site.early(), Term::Of(..)) && !known(site.early());
         for index in self.implementations.trait_candidates_by_head(owner, head) {
+            // An open type argument must not hide a second implementation
+            // that could apply before a later statement fixed that argument.
+            if partial && may_convert {
+                let mut before = Vec::new();
+                if matches!(self.applies(index, site.early(), &mut before), Fit::Open) { may_convert = false; }
+            }
             let mut arguments = Vec::new();
             match self.applies(index, site.receiver(), &mut arguments) {
                 Fit::No => continue,
                 Fit::Open => return if candidates.len() > 1usize { Choice::Ambiguous } else { Choice::Wait },
                 Fit::Yes => {}
             }
+            receivers += 1;
             if arguments_fit(operation, site.operand(), &arguments) { candidates.push(index); }
+            else if operation.rhs_parameter()
+                && matches!(site.operand(), Term::Of(Head::Ref(_), _))
+                && matches!(arguments.first(), Some(Term::Of(Head::Ref(_), _))) {
+                conversion = Some(index);
+            }
+        }
+        // A sole implementation supplies the reference to coerce to.
+        // Among several the operand still has to decide.
+        if may_convert && receivers == 1usize {
+            if let Some(index) = conversion { candidates.push(index); }
         }
         if candidates.len() > 1usize {
             let mut rest: Vec<usize> = Vec::new();

@@ -1,0 +1,10 @@
+// expect: value 42
+// witness: {}
+use std::ops::Add;
+fn need<'a, T: Add<&'a str>>(_value: T, _text: &'a String) {}
+pub fn probe() -> usize {
+    let rhs = String::from("2");
+    need(String::from("4"), &rhs);
+    let n = String::from("4") + &rhs;
+    if n == "42" { 42 } else { 0 }
+}

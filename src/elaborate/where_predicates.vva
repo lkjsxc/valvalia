@@ -19,6 +19,16 @@ pub(super) fn tuple_trait(name: &str) -> bool {
 /// Rust has for the types here, so that a missing one is missing in Rust too.
 pub(super) fn complete_trait(name: &str) -> bool { name == "$std::borrow::Borrow" }
 
+/// Refusals checked by witness/library-impls.py. Each row names the type,
+/// the trait and the referent of its single shared reference argument.
+/// Nothing is inferred about another argument or another receiver.
+fn absent_shared(receiver: &str, name: &str, referent: &str) -> bool {
+    matches!((receiver, name, referent),
+        ("$std::string::String", "$std::ops::Add", "$std::string::String") // rustc 1.101.0 E0277
+        | ("$std::string::String", "$std::ops::AddAssign", "$std::string::String") // rustc 1.101.0 E0277
+    )
+}
+
 /// Whether the library makes this type an iterator for some arguments. One that is
 /// none here is none in Rust either; `Range<char>` is one there.
 pub(super) fn iterates(source: &a::Program, head: &str) -> bool {
@@ -137,6 +147,14 @@ impl Compiler<'_> {
         if (operator || name == "$std::convert::From") && !late && self.number(ty) && arguments.iter().all(|argument: &usize| self.number(*argument)) { return false; }
         if arguments.is_empty() { return self.undeclared(ty, &name, &identity); }
         if complete_trait(&name) { return false; }
+        if arguments.len() == 1usize {
+            if let super::ir::TypeKind::Ref { inner, mutable: false } = self.types[arguments[0usize]].kind {
+                if let (Some((receiver, parts)), Some((referent, params))) =
+                    (self.applications.get(&ty), self.applications.get(&inner)) {
+                    if parts.is_empty() && params.is_empty() && absent_shared(receiver, &name, referent) { return false; }
+                }
+            }
+        }
         // Rust's library has no implementation that names a type of the program, except
         // TryFrom and TryInto, which hold for every type. Outside of std::ops a trait
         // can reach a reference through its referent, as AsRef does.

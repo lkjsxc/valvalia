@@ -1567,7 +1567,6 @@ impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::DoubleEndedIterator
 impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::ExactSizeIterator for Splice<'a, T, I> {
     fn len(&self) -> usize { self.removed.len() }
 }
-impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::FusedIterator for Splice<'a, T, I> {}
 impl<'a, T, I: crate::iter::Iterator<Item = T>> Drop for Splice<'a, T, I> {
     fn drop(&mut self) {
         while let Option::Some(value) = crate::iter::__valvalia_next(&mut self.removed) { drop(value); }

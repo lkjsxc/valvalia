@@ -1,0 +1,36 @@
+// expect: value 42
+// witness: {}
+use std::ops::{Index, IndexMut};
+
+struct Row([usize; 2]);
+impl<'a> Index<&'a usize> for Row {
+    type Output = usize;
+    fn index(&self, key: &'a usize) -> &usize { &self.0[*key] }
+}
+impl<'a> IndexMut<&'a usize> for Row {
+    fn index_mut(&mut self, key: &'a usize) -> &mut usize { &mut self.0[*key] }
+}
+struct Both(usize, usize);
+impl<'a> Index<&'a usize> for Both {
+    type Output = usize;
+    fn index(&self, _: &'a usize) -> &usize { &self.0 }
+}
+impl<'a> Index<&'a mut usize> for Both {
+    type Output = usize;
+    fn index(&self, key: &'a mut usize) -> &usize {
+        *key += 1;
+        &self.1
+    }
+}
+
+pub fn probe() -> usize {
+    let mut row = Row([1, 0]);
+    let mut key = 0usize;
+    row[&mut key] = 6;
+    let value = &row[&mut key];
+    key = 1;
+    let both = Both(10, 20);
+    let a = both[&key];
+    let b = both[&mut key];
+    *value + a + b + 3 * key
+}

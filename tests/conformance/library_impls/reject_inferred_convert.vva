@@ -1,0 +1,13 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+struct Maker;
+impl Maker {
+    fn generic<T: Default>(&self) -> T { T::default() }
+}
+pub fn probe() -> usize {
+    let text = String::from("x");
+    let mut lhs = Maker.generic();
+    lhs += &text;
+    let result: String = lhs;
+    result.len()
+}

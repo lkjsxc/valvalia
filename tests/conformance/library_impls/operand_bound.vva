@@ -1,0 +1,13 @@
+// expect: value 22
+// witness: {}
+struct W<T> { value: T }
+trait AddPick { fn add_pick(self) -> usize; }
+impl<T: for<'a> std::ops::Add<&'a String>> AddPick for &W<T> { fn add_pick(self) -> usize { 1 } }
+impl<T> AddPick for &&W<T> { fn add_pick(self) -> usize { 2 } }
+trait AssignPick { fn assign_pick(self) -> usize; }
+impl<T: for<'a> std::ops::AddAssign<&'a String>> AssignPick for &W<T> { fn assign_pick(self) -> usize { 1 } }
+impl<T> AssignPick for &&W<T> { fn assign_pick(self) -> usize { 2 } }
+pub fn probe() -> usize {
+    let text = &W { value: String::from("a") };
+    text.add_pick() * 10 + text.assign_pick()
+}

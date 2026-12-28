@@ -140,6 +140,9 @@ impl Infer<'_, '_, '_> {
                 if done { self.obligations[id] = None; self.finish_operation(result); }
             }
         }
+        // A preceding operation such as the first addition in a + &b + &c
+        // can still supply the type. An unconstrained input has no producer.
+        if self.shape(left).is_none() && self.incoming_operation(left) { return Ok(Term::Deferred); }
         Ok(self.early(left))
     }
 
@@ -183,6 +186,12 @@ impl Infer<'_, '_, '_> {
         // user-defined RHS or, for a shift, to any integer. Wait for it before
         // considering the library's own scalar implementations.
         if self.shape(left).is_none() || (primitive_left && right_open) {
+            // A generic call may finish without determining its result.
+            // A later use can still fix it, but cannot supply a conversion here.
+            if matches!(early, Term::Deferred) && !self.incoming_operation(left) {
+                let open = self.early(left);
+                if let Some(Obligation::Operator { early, .. }) = &mut self.obligations[id] { *early = open; }
+            }
             return Ok(false);
         }
         let Ok((declaration, _)) = contracts::declaration(self.source, self.names, operation, span) else { return Ok(false); };
@@ -193,7 +202,7 @@ impl Infer<'_, '_, '_> {
         // Rust converts an operand only if it knows the receiver when it reads the operator.
         let mut late = false;
         if let Some((receiver, terms)) = choice.stated() {
-            late = matches!(early, Term::Hole(Literal::None, _));
+            late = matches!(early, Term::Hole(Literal::None, _) | Term::Deferred);
             if let Some(receiver) = receiver {
                 let receiver = self.stated_type(&receiver);
                 self.unify(left, receiver, span)?;
@@ -214,7 +223,7 @@ impl Infer<'_, '_, '_> {
             }
         }
         let Some(arguments) = selected else { return Ok(false); };
-        if operation.regional_rhs() { self.definition.operator_arguments.insert(expression, arguments[0usize]); }
+        if operation.rhs_parameter() { self.definition.operator_arguments.insert(expression, arguments[0usize]); }
         if operation.compound() {
             let expected = if operation.rhs_parameter() { arguments[0usize] } else { left };
             if late { self.unify(right, expected, span)?; } else { self.coerce(right, expected, span)?; }

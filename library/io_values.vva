@@ -200,20 +200,8 @@ impl crate::ops::Deref for IoSlice<'_> {
         &self.bytes[self.start..]
     }
 }
-impl crate::convert::AsRef<[u8]> for IoSlice<'_> {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes[self.start..]
-    }
-}
 impl crate::fmt::Debug for IoSlice<'_> {
     fn fmt(&self, f: &mut crate::fmt::Formatter) -> crate::fmt::Result {
         <[u8] as crate::fmt::Debug>::fmt(&self.bytes[self.start..], f)
-    }
-}
-
-impl crate::ops::Index<usize> for IoSlice<'_> {
-    type Output = u8;
-    fn index(&self, index: usize) -> &u8 {
-        &self.bytes[self.start..][index]
     }
 }

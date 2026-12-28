@@ -83,6 +83,7 @@ witness_nominals() {
 }
 
 witness_library() {
+    witness_step library-impls python3 -I witness/library-impls.py "$witness_rustc"
     # Ordinary Cow/collection Rust opt0/opt3 values and refusals in both configurations.
     witness_step std-cow-test bash tools/std-cow-test.sh target/valvalia "$witness_rustc"
     # HashMap source/IR values and exact refusals, with Rust opt0/opt3 in both modes.

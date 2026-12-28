@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::collections::BTreeMap;
+use std::ops::Index;
+fn need<'a, T: Index<&'a mut String>>(_table: &T, _key: &'a String) {}
+pub fn probe() -> usize {
+    let mut table: BTreeMap<String, usize> = BTreeMap::new();
+    table.insert(String::from("x"), 42);
+    let mut name = String::from("x");
+    need(&table, &name);
+    table[&mut name]
+}

@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+use std::ops::Add;
+struct Length;
+impl Add<&str> for Length {
+    type Output = usize;
+    fn add(self, s: &str) -> usize { s.len() }
+}
+pub fn probe() -> usize { Length + &42usize }

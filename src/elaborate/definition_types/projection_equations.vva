@@ -900,7 +900,7 @@ impl Infer<'_, '_, '_> {
     }
 
     /// The only implementation that fits also asks for its own bounds, and one
-    /// of them can type a literal: `&T: IndexKey<K>` needs `K: Borrow<T>`, which
+    /// of them can type a literal: `Index<&T>` needs `K: Borrow<T>`, which
     /// gives the 1 of `map[&1]` the map's key type. Only bounds between type
     /// parameters are read. Their types are then parts of the ones matched here,
     /// so with each bound read once this ends for recursive implementations too.

@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+use std::collections::HashMap;
+pub fn probe() -> usize {
+    let mut map: HashMap<usize, usize> = HashMap::new();
+    map.insert(1, 9);
+    let held = map.extract_if(|_, _| true);
+    drop(held);
+    map.insert(2, 42);
+    map[&2]
+}

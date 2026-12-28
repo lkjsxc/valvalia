@@ -1,0 +1,14 @@
+// expect: value 1
+// witness: {}
+use std::ops::Add;
+struct Row<T>(T);
+impl<T> Add<&str> for Row<T> {
+    type Output = Row<T>;
+    fn add(self, _: &str) -> Row<T> { self }
+}
+pub fn probe() -> usize {
+    let text = String::from("x");
+    let lhs = Row(Default::default());
+    let result: Row<usize> = lhs + &text;
+    1 + result.0
+}

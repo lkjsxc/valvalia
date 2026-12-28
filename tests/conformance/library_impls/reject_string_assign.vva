@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::ops::AddAssign;
+fn need<'a, T: AddAssign<&'a String>>(_value: T, _text: &'a String) {}
+pub fn probe() -> usize {
+    let rhs = String::from("2");
+    need(String::from("4"), &rhs);
+    42
+}

@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+use std::ops::Index;
+
+struct Row(usize);
+impl Index<&'static usize> for Row {
+    type Output = usize;
+    fn index(&self, _: &'static usize) -> &usize { &self.0 }
+}
+pub fn probe() -> usize {
+    let row = Row(42);
+    let mut key = 0usize;
+    row[&mut key]
+}

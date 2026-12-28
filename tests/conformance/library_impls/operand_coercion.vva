@@ -1,0 +1,28 @@
+// expect: value 237
+// witness: {}
+use std::ops::{Add, AddAssign};
+struct Length;
+impl Add<&str> for Length {
+    type Output = usize;
+    fn add(self, text: &str) -> usize { text.len() }
+}
+struct Sum(usize);
+impl AddAssign<&usize> for Sum {
+    fn add_assign(&mut self, n: &usize) { self.0 += *n; }
+}
+struct Both;
+impl Add<&str> for Both {
+    type Output = usize;
+    fn add(self, _: &str) -> usize { 9 }
+}
+impl Add<&String> for Both {
+    type Output = usize;
+    fn add(self, _: &String) -> usize { 7 }
+}
+pub fn probe() -> usize {
+    let rhs = String::from("ab");
+    let mut sum = Sum(0);
+    let mut n = 3usize;
+    sum += &mut n;
+    (Length + &rhs) * 100 + sum.0 * 10 + (Both + &rhs)
+}

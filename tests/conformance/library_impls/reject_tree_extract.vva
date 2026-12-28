@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// Rust also carries the range type. The library witness quantifies over that range.
+use std::collections::btree_map::ExtractIf;
+fn demand<I: Iterator>(_iter: I) {}
+fn example<'a, K, F: FnMut(&K, &mut usize) -> bool>(it: ExtractIf<'a, K, usize, F>) {
+    demand(it);
+}
+pub fn probe() -> usize { 42 }

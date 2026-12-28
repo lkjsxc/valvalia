@@ -418,8 +418,20 @@ An equality or ordering comparison of references borrows the left operand
 itself. The right operand may change [a copied scalar](../tests/conformance/compound_borrowed/comparison_left.vva).
 It may neither replace [the reference](../tests/conformance/compound_borrowed/reject_equal_path.vva)
 nor write [its referent](../tests/conformance/compound_borrowed/reject_less_left.vva).
-`String` implements `+` and `+=` for `&str` and `&String`; every binary and
-compound operator may take a borrowed RHS. Source-trait compound assignment evaluates the destination expression before
+`String` implements `Add<&str>` and `AddAssign<&str>`. For a known String receiver,
+[`s + &t` and `s += &t`](../tests/conformance/library_impls/concat.vva) convert a
+borrowed String to `&str`. Neither operation establishes
+[an implementation for `&String`](../tests/conformance/library_impls/operand_bound.vva).
+A sole implementation for the receiver can supply the reference type for a
+[conversion](../tests/conformance/library_impls/operand_coercion.vva). With
+[several implementations](../tests/conformance/library_impls/reject_compete_other.vva)
+the operand must identify one. An earlier operation in a
+[chain](../tests/conformance/library_impls/chained_add.vva) can supply the receiver.
+A [later use](../tests/conformance/library_impls/reject_assign_late_convert.vva)
+cannot supply it in time for conversion.
+
+Every binary and compound operator may take a borrowed RHS.
+Source-trait compound assignment evaluates the destination expression before
 the RHS and retains its ordinary exclusive receiver borrow, including when a
 generic body later specializes to a primitive type. The independent checker
 still verifies the call, moves, borrows, and destruction. Operator query edges
@@ -1536,6 +1548,8 @@ a String. As in Rust it [lends the owner until it ends](../tests/conformance/std
 [also when unused](../tests/conformance/std_collections/reject_drain_unused.vva).
 References among the removed elements do not borrow the owner, so they
 [may be kept](../tests/conformance/std_collections/drain_kept_views.vva) after that.
+The splice iterator has an [exact length](../tests/conformance/library_impls/splice_fused.vva).
+A [`FusedIterator` bound](../tests/conformance/library_impls/reject_splice_fused.vva) is refused.
 `splice` borrows the vector until the returned iterator drops, and lends
 [what its replacement borrows](../tests/conformance/std_collections/reject_splice_source.vva).
 It drops any unread elements before polling a replacement callback, even when
@@ -3490,8 +3504,11 @@ owned payload. An already owned payload is reused. `into_owned` materializes
 a borrowed value and moves an owned value. Cloning a borrowed Cow preserves the
 view; cloning an owned Cow uses the referent's `ToOwned` implementation.
 Ordinary enum cleanup drops each owned payload exactly once. `Borrow`, `AsRef`,
-`PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Debug` and `Display` delegate to the declared referent
-contracts. Owned payloads that contain views retain those external origins.
+`PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash` delegate to the declared referent.
+[`Debug`](../tests/conformance/library_impls/cow_debug.vva) and
+[`Display`](../tests/conformance/library_impls/cow_display.vva) format the active
+payload. Each requires the trait on both `B` and `B::Owned`.
+Owned payloads that contain views retain those external origins.
 A `Cow<str>` also compares with str, `&str` and String by `==`
 ([case](../tests/conformance/std_cow/text_equality.vva)).
 `AsRef<str>` and `AsRef<[u8]>` cover String and str, `AsRef<[T]>` covers Vec, slices
@@ -3874,6 +3891,13 @@ comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 | Collection traits | `FromIterator`, `Extend`, `Clone`, `PartialEq`, `Eq`, and `Debug`. Equality compares membership and values independently of insertion order. Both types accept `collect` and `from_iter`. |
 | Set operations | `insert`, [`replace`](../tests/conformance/std_collections/set_replace.vva), `contains`, `get`, `remove`, `take`, `retain`, `union`, `intersection`, `difference`, `symmetric_difference`, `is_disjoint`, `is_subset`, and `is_superset`. |
 
+A HashMap drain holds the map until the drain drops,
+[even if unused](../tests/conformance/library_impls/reject_drain_unseen.vva).
+An [unused `extract_if` iterator](../tests/conformance/library_impls/extract_unseen.vva)
+can release the map earlier. A [later use](../tests/conformance/library_impls/reject_extract_held.vva)
+keeps the borrow active. Each extraction removes its entry before yielding.
+Dropping the iterator early [keeps the remaining entries](../tests/conformance/library_impls/extract_cleanup.vva).
+
 Iteration follows insertion order, including after growth and compaction.
 This insertion order is an valvalia extension; Rust leaves hash iteration
 order unspecified.
@@ -3934,7 +3958,12 @@ Shared `map[&key]` indexing selects the canonical ordinary `std::ops::Index`
 implementation and traps when the key is absent. The returned view borrows the
 map; mutating the map while that view is live refuses. The receiver is evaluated
 and borrowed before the key expression, each once. A mutable reference key is
-shared-reborrowed for map indexing. Unresolved integer literal queries use the
+shared-reborrowed for map indexing. Both [HashMap](../tests/conformance/library_impls/hash_index.vva)
+and [BTreeMap](../tests/conformance/library_impls/tree_index.vva) implement `Index<&Q>`.
+A bound requiring [`Index<&mut Q>`](../tests/conformance/library_impls/reject_hash_index.vva)
+still fails. An [explicit mutable-key implementation](../tests/conformance/library_impls/index_coerce.vva)
+on a user type receives the mutable key.
+Unresolved integer literal queries use the
 integer stored-key type when matching the known receiver leaves only the
 reflexive Borrow implementation. Every query still requires its declared
 Borrow proof.
@@ -5799,7 +5828,7 @@ runtime operation, host import or IR privilege.
 | `std::time::Duration` | Normalized `u64` seconds and `u32` subsecond nanoseconds; `new`, `from_secs/millis/micros/nanos/mins/hours`, `as_secs`, `as_millis/as_micros/as_nanos`, `subsec_*`, `is_zero`, checked/saturating arithmetic, `abs_diff`, `Default`, ordering, `Hash`, `Debug`, `+=` and division by `u32`. The supported `f32` and `f64` constructors/conversions and arithmetic preserve Rust rounding, including ties to even when converting seconds. | `Instant`, `SystemTime` and clock reads. Pass a `Clock` or already obtained numeric time explicitly. |
 | `std::net::{Ipv4Addr, Ipv6Addr, IpAddr, SocketAddrV4, SocketAddrV6, SocketAddr}` | Numeric constructors, octets/segments, IP/port accessors and setters, ordinary conversions, `FromStr`, `Display`, `Debug`, ordering and `Hash`. Parsing never performs name resolution. | `TcpStream`, `TcpListener`, `UdpSocket` and `ToSocketAddrs`. An address does not authorize connecting or listening. |
 | `std::io::{Error, ErrorKind, Result}` | All 39 stable ErrorKind variants, including `WouldBlock`; matching, equality, hashing and formatting. `Error::new/other` own text from `&str` or `String`; `Error::from(ErrorKind)` stores a kind. `kind()`, `Display` and `Debug` do no I/O. `io::Result<T>` is the ordinary `Result<T, Error>` alias. | `Read`, `Write`, inherited `stdin/stdout/stderr`, and `Error::last_os_error`. Existing explicitly granted I/O helpers continue returning their original errno results. |
-| `std::io::IoSlice<'a>` | A Copy/Clone borrowed byte view with `new`, `advance`, `len/is_empty`, shared dereferencing, `AsRef<[u8]>`, byte indexing and slice Debug. Advancing past the end traps. Ordinary loan and view-container rules apply. | No vectored I/O operation, descriptor, foreign `iovec` layout or authority is implied. |
+| `std::io::IoSlice<'a>` | A Copy/Clone borrowed byte view with `new`, `advance`, `len/is_empty`, shared dereferencing and slice Debug. [Byte indexing](../tests/conformance/library_impls/io_index.vva) and [`as_ref`](../tests/conformance/library_impls/io_as_ref.vva) use the underlying slice. Direct `Index<usize>` and `AsRef<[u8]>` bounds on IoSlice fail. Advancing past the end traps. Ordinary loan and view-container rules apply. | No vectored I/O operation, descriptor, foreign `iovec` layout or authority is implied. |
 
 The effectful paths retain `E_CAPABILITY` and their existing help text.
 Resolution also checks genuine imported namespace aliases; aliases of `Error`

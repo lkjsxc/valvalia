@@ -1,0 +1,44 @@
+// expect: value 42
+// witness: {}
+use std::collections::HashMap;
+use std::cell::Cell;
+use std::rc::Rc;
+struct Item(usize, Rc<Cell<usize>>);
+impl Drop for Item {
+    fn drop(&mut self) { self.1.set(self.1.get() + 1); }
+}
+pub fn probe() -> usize {
+    let drops = Rc::new(Cell::new(0usize));
+    let mut map: HashMap<usize, Item> = HashMap::new();
+    for key in 0usize..20 {
+        map.insert(key, Item(key * 2, Rc::clone(&drops)));
+    }
+    {
+        // In insertion order the first compaction has already kept some keys.
+        // Checking the payload before the write catches a second visit.
+        let mut take = map.extract_if(|key, value| {
+            assert_eq!(value.0, *key * 2);
+            value.0 += 1;
+            *key % 4 != 0
+        });
+        for _ in 0usize..12 {
+            let (key, value) = take.next().unwrap();
+            if key * 2 + 1 != value.0 || key % 4 == 0 { return 1; }
+        }
+    }
+    if drops.get() != 12 || map.len() != 8 { return 2; }
+    for (key, value) in &map {
+        if value.0 / 2 != *key || map[key].0 != value.0 { return 3; }
+    }
+    map.insert(40, Item(80, Rc::clone(&drops)));
+    {
+        let mut drain = map.drain();
+        let (key, value) = drain.next().unwrap();
+        if value.0 / 2 != key { return 4; }
+    }
+    if !map.is_empty() || drops.get() != 21 { return 5; }
+    map.insert(7, Item(14, Rc::clone(&drops)));
+    drop(map);
+    if drops.get() != 22 { return 6; }
+    42
+}

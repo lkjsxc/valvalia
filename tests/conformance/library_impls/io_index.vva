@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+use std::io::IoSlice;
+fn need<T: ?Sized + std::ops::Index<usize>>(_value: &T) {}
+pub fn probe() -> usize {
+    let bytes = [1u8, 42];
+    let mut slice = IoSlice::new(&bytes);
+    slice.advance(1);
+    need(&*slice);
+    slice[0] as usize
+}

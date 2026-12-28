@@ -1,0 +1,19 @@
+// expect: value 0
+// witness: {}
+use std::ops::{Add, AddAssign};
+fn append<'a, T: Add<&'a str, Output = T>>(s: T, rhs: &'a str) -> T { s + rhs }
+pub fn probe() -> usize {
+    let tail = String::from("β");
+    let input = String::from("α");
+    let mut text = input + &tail;
+    if text != "αβ" { return 1; }
+    let borrowed = &tail;
+    text = text + borrowed;
+    if text != "αββ" { return 2; }
+    text += &tail;
+    if text != "αβββ" { return 3; }
+    let joined = append(text, &tail);
+    if joined != "αββββ" { return 4; }
+    if joined + &format!("{}", 42) != "αββββ42" { return 5; }
+    0
+}

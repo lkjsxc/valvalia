@@ -1,0 +1,15 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::borrow::{Cow, ToOwned};
+use std::fmt::Debug;
+fn need<T: Debug>(_value: &T) {}
+fn check<'a, B: ?Sized + ToOwned + Debug>(cow: &Cow<'a, B>) {
+    need(cow);
+}
+pub fn probe() -> usize {
+    let a: Cow<'_, str> = Cow::Borrowed("same");
+    let b: Cow<'_, str> = Cow::Owned(String::from("same"));
+    check(&a);
+    check(&b);
+    42
+}

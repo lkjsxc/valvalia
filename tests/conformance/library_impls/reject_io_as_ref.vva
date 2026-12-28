@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::io::IoSlice;
+fn need<T: ?Sized + AsRef<[u8]>>(_value: &T) {}
+pub fn probe() -> usize {
+    let bytes = [1u8, 42];
+    let mut slice = IoSlice::new(&bytes);
+    slice.advance(1);
+    need(&slice);
+    slice[0] as usize
+}

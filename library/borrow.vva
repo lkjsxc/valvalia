@@ -145,14 +145,20 @@ impl<'a, B: ?Sized + ToOwned + crate::hash::Hash> crate::hash::Hash for Cow<'a, 
         <B as crate::hash::Hash>::hash(<Self as crate::ops::Deref>::deref(self), &mut *state);
     }
 }
-impl<'a, B: ?Sized + ToOwned + crate::fmt::Debug> crate::fmt::Debug for Cow<'a, B> {
+impl<'a, B: ?Sized + ToOwned + crate::fmt::Debug> crate::fmt::Debug for Cow<'a, B> where B::Owned: crate::fmt::Debug {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
-        <B as crate::fmt::Debug>::fmt(<Self as crate::ops::Deref>::deref(self), formatter)
+        match self {
+            Cow::Borrowed(value) => <B as crate::fmt::Debug>::fmt(*value, formatter),
+            Cow::Owned(value) => <B::Owned as crate::fmt::Debug>::fmt(value, formatter),
+        }
     }
 }
-impl<'a, B: ?Sized + ToOwned + crate::fmt::Display> crate::fmt::Display for Cow<'a, B> {
+impl<'a, B: ?Sized + ToOwned + crate::fmt::Display> crate::fmt::Display for Cow<'a, B> where B::Owned: crate::fmt::Display {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
-        <B as crate::fmt::Display>::fmt(<Self as crate::ops::Deref>::deref(self), formatter)
+        match self {
+            Cow::Borrowed(value) => <B as crate::fmt::Display>::fmt(*value, formatter),
+            Cow::Owned(value) => <B::Owned as crate::fmt::Display>::fmt(value, formatter),
+        }
     }
 }
 

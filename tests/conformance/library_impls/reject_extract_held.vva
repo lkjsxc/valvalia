@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+use std::collections::HashMap;
+pub fn probe() -> usize {
+    let mut map: HashMap<usize, usize> = HashMap::new();
+    map.insert(1, 9);
+    let held = map.extract_if(|_, _| true);
+    map.insert(2, 42);
+    drop(held);
+    map[&2]
+}

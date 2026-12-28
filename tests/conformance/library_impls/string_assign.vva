@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+use std::ops::AddAssign;
+fn need<'a, T: AddAssign<&'a str>>(_value: T, _text: &'a String) {}
+pub fn probe() -> usize {
+    let rhs = String::from("2");
+    need(String::from("4"), &rhs);
+    let mut n = String::from("4");
+    n += &rhs;
+    if n == "42" { 42 } else { 0 }
+}

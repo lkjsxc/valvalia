@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+pub fn probe() -> usize {
+    let rhs = String::from("xy");
+    let mut lhs = Default::default();
+    lhs += &rhs;
+    let after: String = lhs;
+    after.len()
+}
