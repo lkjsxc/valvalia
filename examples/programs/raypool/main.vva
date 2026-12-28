@@ -18,12 +18,14 @@ fn vectors(out: &mut Stdout) {
     }
 }
 
+mod scene;
+mod sphere;
 mod camera;
 mod error;
 mod fields;
 use crate::error::{Fault, Report};
 
-fn execute(line: &str, cam: &mut camera::Camera, out: &mut Stdout) -> Result<(), Report> {
+fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: &mut Stdout) -> Result<(), Report> {
     let mut f = fields::fields(line);
     let command = f.take()?;
     match command {
@@ -38,12 +40,25 @@ fn execute(line: &str, cam: &mut camera::Camera, out: &mut Stdout) -> Result<(),
             let d = cam.ray(x, y, 0.5, 0.5).dir;
             out.write(format!("ray {} {} {}\n", d.x, d.y, d.z).as_bytes());
         }
+        "reset" => {
+            f.end()?;
+            *world = scene::empty();
+        }
+        "sphere" => world.add(&mut f)?,
+        "hit" => {
+            let ray = scene::read_ray(&mut f)?;
+            match world.closest(ray) {
+                Some(h) => out.write(format!("hit {} {}\n", h.id, h.distance).as_bytes()),
+                None => out.write(b"miss\n"),
+            };
+        }
         _ => return Err(Report::from(Fault::Command)),
     }
     Ok(())
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut world = scene::empty();
     let mut cam = camera::default_camera();
     let mut chunk = [0u8; 512];
     let mut line = Vec::new();
@@ -62,7 +77,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             if line.len() > 512 {
                 out.write(format!("error {} length\n", number).as_bytes());
             } else if let Ok(text) = std::str::from_utf8(&line) {
-                if let Err(e) = execute(text, &mut cam, &mut out) {
+                if let Err(e) = execute(text, &mut world, &mut cam, &mut out) {
                     out.write(format!("error {} {}\n", number, e.label()).as_bytes());
                 }
             } else {

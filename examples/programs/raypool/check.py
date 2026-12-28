@@ -24,6 +24,9 @@ def compare(got, want):
     for n, (a, b) in enumerate(zip(rows, expected), 1):
         if a == b:
             continue
+        if b.startswith("hit ") and a.split()[:2] == b.split()[:2] and len(a.split()) == 3:
+            if math.isclose(float(a.split()[2]), float(b.split()[2]), rel_tol=1e-9, abs_tol=1e-9):
+                continue
         if b.split()[0] in {"owned", "borrow", "ray"}:
             left, right = a.split(), b.split()
             if len(left) == len(right) and left[0] == right[0] and all(
@@ -40,6 +43,8 @@ def cases(stage):
     data = "vectors\n"
     if stage >= 2:
         data += (HERE / "fixtures/camera.txt").read_text() + "a" * 513 + "\n"
+    if stage >= 3:
+        data += (HERE / "fixtures/sphere.txt").read_text()
     return data
 
 

@@ -33,9 +33,42 @@ impl Args<'_> {
     fn id(&mut self)->usize { self.0.next().unwrap().parse().unwrap() }
     fn vec(&mut self)->V { [self.num(),self.num(),self.num()] }
 }
+
+#[derive(Clone,Copy)]
+struct Ray{ o:V,d:V,lo:f64,hi:f64 }
+#[derive(Clone,Copy)]
+struct Hit{ t:f64,id:usize,m:usize,n:V }
+enum Shape{ Ball(V,f64) }
+#[derive(Default)]
+struct World { objects:std::collections::BTreeMap<usize,(usize,Shape)> }
+impl Args<'_> {
+    fn ray(&mut self)->Ray { Ray{o:self.vec(),d:unit(self.vec()),lo:self.num(),hi:self.num()} }
+}
+impl World {
+    fn hit(&self,r:Ray)->Option<Hit>{
+        let mut best=None;
+        for (&id,&(m,ref shape)) in &self.objects{
+            let (t,n)=match *shape {
+                Shape::Ball(c,radius)=>{
+                    let q=sub(c,r.o);
+                    let mid=dot(q,r.d)/dot(r.d,r.d);
+                    let perp=sub(q,mul(r.d,mid));
+                    let square=(radius*radius-dot(perp,perp))/dot(r.d,r.d);
+                    if square<0. {continue}
+                    let Some(t)=[mid-square.sqrt(),mid+square.sqrt()].into_iter().find(|t| *t>=r.lo && *t<=r.hi) else {continue};
+                    (t,unit(sub(mul(r.d,t),q)))
+                }
+            };
+            if best.is_none_or(|h:Hit|t<h.t) {best=Some(Hit{t,id,m,n})}
+        }
+        best
+    }
+}
+
 fn main(){
     let mut input=String::new();
     io::stdin().read_to_string(&mut input).unwrap();
+    let mut world=World::default();
     let mut cam=Camera{w:1,h:1,eye:[0.;3],f:[0.,0.,1.],r:[1.,0.,0.],u:[0.,1.,0.],size:1.};
     for (n,line) in input.lines().enumerate(){
         let mut a=Args(line.split_whitespace());
@@ -59,6 +92,12 @@ fn main(){
                     else {println!("ray {}",show(cam.ray(x,y,0.5,0.5)))}
                 } else {error("number")}
             }
+            "reset"=>world=World::default(),
+            "sphere"=>{world.objects.insert(a.id(),(a.id(),Shape::Ball(a.vec(),a.num())));}
+            "hit"=>match world.hit(a.ray()){
+                Some(h)=>println!("hit {} {}",h.id,h.t),
+                None=>println!("miss"),
+            },
             _=>error("command")
         }
     }

@@ -1,0 +1,70 @@
+use crate::camera::Ray;
+use crate::error::Fault;
+use crate::fields::Fields;
+use crate::sphere;
+use crate::vector::V;
+
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub id: usize,
+    pub material: usize,
+    pub distance: f64,
+    pub normal: V,
+}
+
+#[derive(Clone, Copy)]
+pub struct Object {
+    pub id: usize,
+    pub material: usize,
+    pub body: sphere::Sphere,
+}
+
+pub struct Scene {
+    pub objects: Vec<Object>,
+}
+
+pub fn empty() -> Scene {
+    Scene { objects: Vec::new() }
+}
+
+pub fn read_ray(f: &mut Fields) -> Result<Ray, Fault> {
+    let origin = f.point()?;
+    let direction = f.point()?;
+    let low = f.number()?;
+    let high = f.number()?;
+    f.end()?;
+    if low < 0.0 || high < low || direction.length() < 0.000001 {
+        return Err(Fault::Range);
+    }
+    Ok(Ray { origin, dir: direction.unit(), low, high })
+}
+
+impl Scene {
+    pub fn add(&mut self, f: &mut Fields) -> Result<(), Fault> {
+        if self.objects.len() == 64 { return Err(Fault::Capacity); }
+        let id = f.index(65535)?;
+        let material = f.index(63)?;
+        if id == 0 { return Err(Fault::Range); }
+        for item in &self.objects {
+            if item.id == id { return Err(Fault::Duplicate); }
+        }
+        let body = sphere::read(f)?;
+        self.objects.push(Object { id, material, body });
+        Ok(())
+    }
+
+    pub fn closest(&self, ray: Ray) -> Option<Hit> {
+        let mut best: Option<Hit> = None;
+        for object in &self.objects {
+            if let Some((distance, normal)) = object.body.contact(ray) {
+                if let Some(old) = best {
+                    if distance > old.distance || (distance == old.distance && object.id > old.id) {
+                        continue;
+                    }
+                }
+                best = Some(Hit { id: object.id, material: object.material, distance, normal });
+            }
+        }
+        best
+    }
+}
