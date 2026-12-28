@@ -1,0 +1,99 @@
+use crate::echo::Echo;
+use crate::lookup::Lookup;
+use crate::router::Selection;
+
+pub enum Failure {
+    BadDigit(usize),
+    TooLarge(usize),
+    Missing,
+}
+
+impl From<(usize, u8)> for Failure {
+    fn from(problem: (usize, u8)) -> Self {
+        let (offset, byte) = problem;
+        if byte.is_ascii_digit() {
+            Failure::TooLarge(offset)
+        } else {
+            Failure::BadDigit(offset)
+        }
+    }
+}
+
+pub fn error(problem: Failure) -> (u16, String) {
+    match problem {
+        Failure::BadDigit(i) => (400, format!("digit at {}", i)),
+        Failure::TooLarge(i) => (400, format!("overflow at {}", i)),
+        Failure::Missing => (404, "missing".to_string()),
+    }
+}
+
+pub trait Route<'a> {
+    type Reply;
+    fn call(&self, value: &'a str) -> Result<Self::Reply, Failure>;
+}
+
+pub enum Content<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Vec<u8>),
+}
+
+pub struct Response<'a> {
+    pub status: u16,
+    pub content: Content<'a>,
+}
+
+impl<'a> Response<'a> {
+    pub fn bytes(&self) -> &[u8] {
+        match &self.content {
+            Content::Borrowed(bytes) => bytes,
+            Content::Owned(bytes) => bytes.as_slice(),
+        }
+    }
+}
+
+// Erasure can return an owned plan. Only the typed call binds the
+// parameter lifetime, so the reply never borrows the dispatch object.
+pub enum Plan {
+    Echo(Echo),
+    Owned(String),
+    Upload,
+    Empty,
+}
+
+pub trait Handler {
+    fn handle(&self, value: &str) -> Result<Plan, Failure>;
+}
+
+struct Fixed {
+    name: String,
+}
+
+impl Handler for Fixed {
+    fn handle(&self, value: &str) -> Result<Plan, Failure> {
+        match self.name.as_str() {
+            "new" => Ok(Plan::Owned("create".to_string())),
+            "post" => Ok(Plan::Upload),
+            _ => Ok(Plan::Empty),
+        }
+    }
+}
+
+fn select(name: &'static str) -> Box<dyn Handler> {
+    match name {
+        "echo" => Box::new(Echo),
+        "lookup" => Box::new(Lookup),
+        _ => Box::new(Fixed { name: name.to_string() }),
+    }
+}
+
+pub fn dispatch<'a>(route: &Selection<'a>, body: &'a [u8]) -> Result<Response<'a>, Failure> {
+    let handler = select(route.handler);
+    let plan = handler.handle(route.parameter)?;
+    let content = match plan {
+        Plan::Echo(echo) => Content::Borrowed(echo.call(route.parameter)?.as_bytes()),
+        Plan::Owned(text) => Content::Owned(text.into_bytes()),
+        Plan::Upload => Content::Borrowed(body),
+        Plan::Empty => return Ok(Response { status: 204, content: Content::Borrowed(b"") }),
+    };
+    Ok(Response { status: 200, content })
+}

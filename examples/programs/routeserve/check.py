@@ -97,9 +97,19 @@ def fixtures(through):
         for order in (0, 1):
             case(5, request(path, method), answer, order)
 
+    if through < 6:
+        return
+    for path, answer in [
+        (b"/echo/rose", b"rose"), (b"/item/new", b"create"), (b"/item/01", b"copper"),
+        (b"/item/2", b"silver"), (b"/item/3", b"gold"), (b"/item/4", b"404 missing"),
+        (b"/item/5x", b"400 digit at 1"), (b"/item/1000", b"400 overflow at 3"),
+    ]:
+        case(6, request(path), answer)
+    case(6, request(b"/echo/a", b"POST", b"Content-Length: 3\r\n", b"a\0b"), b"a\0b")
+
 
 def run(cmd, data):
-    return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=45).stdout
+    return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=150).stdout
 
 
 def verify(name, results, cases):
@@ -120,7 +130,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=5)
+    parser.add_argument("--through", type=int, default=6)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)

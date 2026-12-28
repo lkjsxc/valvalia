@@ -1,3 +1,6 @@
+mod echo;
+mod lookup;
+mod handler;
 mod router;
 mod chunks;
 mod body;
@@ -12,6 +15,15 @@ fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
             let entity = body::parse(input, &fields)?;
             if stage >= 5 {
                 let route = router::choose(request.method, request.target, option == 1)?;
+                if stage >= 6 {
+                    return match handler::dispatch(&route, &entity.bytes) {
+                        Ok(response) => Ok(response.bytes().to_vec()),
+                        Err(problem) => {
+                            let (status, text) = handler::error(problem);
+                            Ok(format!("{} {}", status, text).into_bytes())
+                        }
+                    };
+                }
                 return Ok(format!("{} {}", route.handler, route.parameter).into_bytes());
             }
             return Ok(body::describe(&entity, input));

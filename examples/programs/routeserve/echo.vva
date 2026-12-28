@@ -1,0 +1,17 @@
+use crate::handler::{Failure, Handler, Plan, Route};
+
+pub struct Echo;
+
+impl<'a> Route<'a> for Echo {
+    type Reply = &'a str;
+
+    fn call(&self, value: &'a str) -> Result<&'a str, Failure> {
+        Ok(value)
+    }
+}
+
+impl Handler for Echo {
+    fn handle(&self, value: &str) -> Result<Plan, Failure> {
+        Ok(Plan::Echo(Echo))
+    }
+}

@@ -73,6 +73,11 @@ fn inspect(stage:u8, option:u8, data:&[u8])->Answer {
             if rest.len()<size{return Err(400)}
             if stage>=5{
                 let (name,value)=route(method,target,option==1)?;
+                if stage>=6{
+                    let (code,answer)=handle(name,value,&rest[..size]);
+                    if code>=400{return Ok([format!("{code} ").as_bytes(),&answer].concat())}
+                    return Ok(answer)
+                }
                 return Ok(format!("{name} {value}").into_bytes())
             }
             let mut result=format!("{} {close} {size}\n",data.len()-rest.len()+size).into_bytes();
@@ -117,4 +122,23 @@ fn route<'a>(method:&str, target:&'a str, reverse:bool)->Result<(&'static str,&'
     let verb=if method=="HEAD" {"GET"} else {method};
     let (_,_,name,value)=matches.into_iter().find(|x|x.0==score && x.1==verb).ok_or(405u16)?;
     Ok((name,value))
+}
+
+fn handle(name:&str,value:&str,body:&[u8])->(u16, Vec<u8>) {
+    let answer=match name{
+        "echo"=>value.as_bytes(),
+        "post"=>body,
+        "new"=>b"create",
+        "empty"=>return (204,vec![]),
+        _=>{
+            for (i,c) in value.char_indices(){
+                if !c.is_ascii_digit(){return (400,format!("digit at {i}").into_bytes())}
+                if value[..=i].trim_start_matches('0').len()>3{return (400,format!("overflow at {i}").into_bytes())}
+            }
+            match value.parse::<u16>().unwrap(){
+                1=>b"copper".as_slice(),2=>b"silver",3=>b"gold",_=>return(404,b"missing".to_vec())
+            }
+        }
+    };
+    (200,answer.to_vec())
 }

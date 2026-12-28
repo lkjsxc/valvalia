@@ -1,0 +1,37 @@
+use crate::handler::{Failure, Handler, Plan, Route};
+
+pub struct Lookup;
+
+fn key(value: &str) -> Result<usize, (usize, u8)> {
+    let mut id = 0usize;
+    for (offset, byte) in value.bytes().enumerate() {
+        if !byte.is_ascii_digit() {
+            return Err((offset, byte));
+        }
+        id = id * 10 + (byte - b'0') as usize;
+        if id > 999 {
+            return Err((offset, byte));
+        }
+    }
+    Ok(id)
+}
+
+impl<'a> Route<'a> for Lookup {
+    type Reply = String;
+
+    fn call(&self, value: &'a str) -> Result<String, Failure> {
+        let id = key(value).map_err(Failure::from)?;
+        match id {
+            1 => Ok("copper".to_string()),
+            2 => Ok("silver".to_string()),
+            3 => Ok("gold".to_string()),
+            _ => Err(Failure::Missing),
+        }
+    }
+}
+
+impl Handler for Lookup {
+    fn handle(&self, value: &str) -> Result<Plan, Failure> {
+        Ok(Plan::Owned(self.call(value)?))
+    }
+}
