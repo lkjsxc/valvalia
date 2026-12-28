@@ -1,3 +1,4 @@
+mod response;
 mod middleware;
 mod echo;
 mod lookup;
@@ -17,6 +18,13 @@ fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
         let fields = headers::parse(input, request.end)?;
         if stage >= 3 {
             let entity = body::parse(input, &fields)?;
+            if stage == 8 {
+                let mut filters = middleware::filters(1024);
+                let reply = response::reply(request.method, request.target, &entity.bytes, &mut filters);
+                let mut writer = response::Writer { bytes: Vec::new(), width: (option as usize).max(1) };
+                writer.serialize(&reply, request.method == "HEAD", entity.close);
+                return Ok(writer.bytes);
+            }
             if stage >= 5 {
                 let route = router::choose(request.method, request.target, option == 1)?;
                 if stage >= 6 {

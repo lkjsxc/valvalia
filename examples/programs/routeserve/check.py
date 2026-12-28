@@ -21,6 +21,14 @@ def request(path, method=b"GET", fields=b"", body=b""):
     return method+b" "+path+b" HTTP/1.1\r\nHost:x\r\n"+fields+b"\r\n"+body
 
 
+def response(body=b"", status=b"200 OK", head=False, close=False):
+    result = b"HTTP/1.1 "+status+b"\r\n"
+    if not status.startswith(b"204"):
+        result += b"Content-Length: %d\r\nContent-Type: application/octet-stream\r\n" % len(body)
+    result += b"Connection: "+(b"close" if close else b"keep-alive")+b"\r\n\r\n"
+    return result if head else result+body
+
+
 def fixtures(through):
     good = b"GET /item/7?q=x HTTP/1.1\r\n"
     for raw, answer in [
@@ -116,6 +124,14 @@ def fixtures(through):
          b"count 3 limit lookup 1 handle 400\ncount 4 limit echo 2 handle 200\n"
          b"count 5 limit post 1 handle 200\n", 3)
 
+    if through < 8:
+        return
+    for width in (1, 3, 17, 255):
+        case(8, request(b"/echo/sky"), response(b"sky"), width)
+        case(8, request(b"/item/2", b"HEAD"), response(b"silver", head=True), width)
+        case(8, request(b"/empty"), response(status=b"204 No Content"), width)
+        case(8, request(b"/no"), response(b"Not Found", b"404 Not Found"), width)
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=150).stdout
@@ -139,7 +155,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=7)
+    parser.add_argument("--through", type=int, default=8)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)

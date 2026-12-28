@@ -1,6 +1,7 @@
 use std::io::{self,Read,Write};
 type Answer = Result<Vec<u8>,u16>;
 fn inspect(stage:u8, option:u8, data:&[u8])->Answer {
+    if stage==8{return Ok(single(data,false)?.0)}
     if stage==7{return trace(data,option)}
     let i=data.iter().position(|b|matches!(b,10|13)).unwrap_or(data.len());
     if i>256 {return Err(414)}
@@ -168,4 +169,39 @@ fn trace(mut data:&[u8],limit:u8)->Answer{
         data=&data[end..];
     }
     Ok(trace.into_bytes())
+}
+
+fn status(n:u16)->&'static str{
+    match n{
+        200=>"OK",204=>"No Content",400=>"Bad Request",404=>"Not Found",
+        405=>"Method Not Allowed",413=>"Content Too Large",414=>"URI Too Long",
+        431=>"Request Header Fields Too Large",505=>"HTTP Version Not Supported",_=>panic!()
+    }
+}
+fn response(code:u16, bytes:&[u8], head:bool, close:bool)->Vec<u8>{
+    let mut text=format!("HTTP/1.1 {code} {}\r\n",status(code));
+    if code!=204{
+        text+=&format!("Content-Length: {}\r\nContent-Type: application/octet-stream\r\n",bytes.len());
+    }
+    text+=if close{"Connection: close\r\n\r\n"}else{"Connection: keep-alive\r\n\r\n"};
+    let mut wire=text.into_bytes();
+    if !head && code!=204{wire.extend(bytes)}
+    wire
+}
+fn single(data:&[u8],last:bool)->Result<(Vec<u8>,usize,bool),u16>{
+    let diag=inspect(3,0,data)?;
+    let i=diag.iter().position(|&x|x==10).unwrap();
+    let meta:Vec<_>=std::str::from_utf8(&diag[..i]).unwrap().split(' ').collect();
+    let end=meta[0].parse::<usize>().unwrap();
+    let close=meta[1]=="true"||last;
+    let size=meta[2].parse::<usize>().unwrap();
+    let mut fields=std::str::from_utf8(data.split(|&x|x==13).next().unwrap()).unwrap().split(' ');
+    let verb=fields.next().unwrap();
+    let path=fields.next().unwrap();
+    let (code,payload)=match route(verb,path,false){
+        Err(e)=>(e,status(e).as_bytes().to_vec()),
+        Ok(_) if size>1024=>(413,status(413).as_bytes().to_vec()),
+        Ok((name,param))=>handle(name,param,&diag[i+1..i+1+size]),
+    };
+    Ok((response(code,&payload,verb=="HEAD",close), end, close))
 }
