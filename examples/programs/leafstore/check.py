@@ -1,5 +1,6 @@
 """Independent byte-for-byte model for Leaf Store."""
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import random
@@ -711,6 +712,102 @@ pub fn loans(mut work: Directory, threads: Threads, mut out: Stdout) {
     return 1
 
 
+def snapshot_runs(engine, program, root):
+    work = root / "snapshots"
+    work.mkdir()
+    tree = work / "tree"
+    log = work / "wal"
+    # Begin with a complete group present only in the log, followed by
+    # an incomplete one. No reader should ever encounter its extra row.
+    initial = [(b"", b"base"), (b"z", b"end")]
+    expected_log = b"".join(transaction(1, initial))
+    torn = transaction(2, [(b"ghost", b"partial")])
+    log.write_bytes(expected_log + b"".join(torn)[:-1])
+    keys = [bytes([0, i]) for i in range(32)]
+    changes = [
+        [(k, bytes([i])) for i, k in enumerate(keys[:16])],
+        [(k, b"") for k in reversed(keys[16:])],
+        [(b"z", None), (b"", b"new"), (keys[4], b"x"), (keys[4], b"y")],
+        [(k, None) for k in keys[::2]],
+        [(k, None) for k in keys[1::2]] + [(b"", None)],
+        [(k, b"again") for k in reversed(keys[:20])],
+        [(b"absent", None), (keys[0], b""), (b"\xff" * 23, b"v" * 24)],
+        [(keys[0], None), (keys[0], b"last"), (b"", b"")],
+    ]
+    rows = dict(initial)
+    history = [rows.copy()]
+    commands = []
+    for serial, group in enumerate(changes, 2):
+        batch = Model()
+        batch.rows = rows
+        for key, value in group:
+            if value is None:
+                batch.delete(key)
+            else:
+                batch.put(key, value)
+        name = f"commit-{serial}"
+        (work / name).write_text("\n".join(batch.commands) + "\n")
+        commands.append(f"batch {name}")
+        expected_log += b"".join(transaction(serial, group))
+        history.append(rows.copy())
+
+    def session(width, batches):
+        command = [COMPILER, "run", program, "--engine", engine, "--entry", "snapshots",
+                   "--grant", "input", "--grant", "out", "--grant", f"work={work}",
+                   "--grant", f"threads={width}"]
+        script = "".join(c + "\n" for c in batches).encode()
+        return subprocess.run(command, cwd=ROOT, input=script, stdout=subprocess.PIPE,
+                              check=True, timeout=600).stdout
+
+    def observe(width, batches, states):
+        expected = []
+        for serial, committed in states:
+            m = Model()
+            m.rows = committed
+            m.scan()
+            for reader in range(4):
+                expected.append(f"reader {reader} {serial}")
+                expected.extend(m.expected)
+        actual = session(width, batches)
+        want = ("\n".join(expected) + "\n").encode()
+        if actual != want:
+            pos = next((i for i, (a, b) in enumerate(zip(actual, want)) if a != b),
+                       min(len(want), len(actual)))
+            raise Mismatch(pos, actual, want)
+        if log.read_bytes() != expected_log:
+            raise AssertionError("snapshot journal or tail repair")
+        image = tree.read_bytes()
+        if struct.unpack_from("<I", image, 16)[0] != len(history):
+            raise AssertionError("snapshot publication serial")
+        return len(expected)
+
+    # An excluded writer cannot even repair the torn tail.
+    original = log.read_bytes()
+    with (work / "lock").open("ab") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        denied = session(8, commands[:1])
+        if denied != b"error 11 io -\n" or log.read_bytes() != original or tree.exists():
+            raise AssertionError(("writer lock", denied))
+    matched = 1 + observe(8, commands, enumerate(history, 1))
+    image = tree.read_bytes()
+    matched += observe(1, [], [(len(history), history[-1])])
+    if tree.read_bytes() != image:
+        raise AssertionError("read-only snapshot changed image")
+
+    # Reopen from both the replacement image and a pre-publication stop.
+    reopen = Model()
+    reopen.commands.extend(["audit", "verify"])
+    reopen.expected.append("ok")
+    reopen.rows = history[-1]
+    reopen.scan()
+    matched += run(engine, program, reopen, "small", work)
+    tree.unlink()
+    matched += run(engine, program, reopen, "main", work)
+    if tree.read_bytes() != image or log.read_bytes() != expected_log:
+        raise AssertionError("snapshot and replay produced different bytes")
+    return matched
+
+
 def measure(engine, program, count):
     command = [COMPILER, "run", program, "--engine", engine, "--entry", "measure",
                "--grant", "input", "--grant", "out", "--grant", "clock"]
@@ -756,7 +853,7 @@ def route_probe(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 13))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 14))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -790,6 +887,9 @@ def main():
         if args.through >= 12:
             n += loan_checks(args.engine, root)
             evidence += ", five located borrow refusals and five passing twins"
+        if args.through >= 13:
+            n += snapshot_runs(args.engine, program, root)
+            evidence += ", 40 reader scans over nine commits, image and replay match"
         n += run(args.engine, program, workload(args.through))
         if args.through >= 11:
             route_probe(args.engine)

@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 12
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 13
 done
 ```
 
@@ -359,3 +359,51 @@ tries giving both writers the same mutable slice. Each variant must fail
 with E_BORROW at the conflicting operation and identify the expected
 shared or exclusive loan and its holder. A parse error, a trap or a
 different refusal fails the test.
+
+## Four readers and one writer
+
+Use the `snapshots` entry with one `batch NAME` per line. It runs the
+same recovery and takes the same exclusive file lock as the ordinary
+disk entry. It prints four full scans of the recovered generation, then
+four for each new committed generation. Each starts with `reader N SERIAL`
+for N from 0 through 3 and ends with a dot. Empty input gives four scans.
+
+```sh
+mkdir -p target/leaf-readers
+printf 'put 01 61\nput 02 62\n' > target/leaf-readers/add
+printf 'delete 01\nput 02 63\n' > target/leaf-readers/edit
+printf 'batch add\nbatch edit\n' |
+  "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine native --entry snapshots --grant work=target/leaf-readers --grant input --grant out --grant threads=8
+```
+
+The coordinator loads the recovered pages through a four-frame cache.
+All four readers share a single immutable tree. While they scan it, the
+writer copies those pages and applies one batch to its own copy, checking
+the tree after every change. The lock stays held across the join, the
+journal commit and the final image replacement. Only a successful journal
+commit advances the snapshot for the next round. On error, earlier commits
+can still be recovered even if the whole session's output was discarded.
+
+The [parallel calls](../../../docs/language.md#paired-calls) share ordinary
+page data. The file handles stay with the coordinator. Each fork divides
+the native thread budget between its arms, so a width of eight gives the
+reader arm four slots. The writer uses just one. The interpreter runs
+the same calls in order. Native execution can fall back to serial calls.
+This entry needs memory for two whole generations during updates and
+for all buffered output. Use the ordinary disk entry for bounded page
+residency.
+
+Stage 13 holds the lock externally and checks that a blocked writer leaves
+an incomplete log alone. It then compares every scan with the dictionary
+for that precise commit, including an empty tree between deletion and
+refill, and compares the published bytes with an ordinary replay from the
+log alone. For a separate native scheduling observation on Linux, run
+
+```sh
+python3 -B examples/programs/leafstore/observe.py
+```
+
+This builds a temporary executable and samples its task count through
+`/proc`. The observation requires five simultaneous tasks and 100 matching
+scans. It can miss a brief overlap on a busy host. The cumulative
+correctness check has no scheduling or timing threshold.

@@ -1,6 +1,7 @@
 use crate::error::{Op, Error, at};
 use crate::page::{MIN, MAX, slot};
-use crate::tree::Tree;
+use crate::tree::Index;
+use crate::cache::Backing;
 
 // Walk child edges and check the leaf chain against that independent
 // traversal. Retain the previous leaf's boundary, never a cache frame.
@@ -12,7 +13,7 @@ struct Walk {
     length: usize,
 }
 
-fn visit(tree: &mut Tree, walk: &mut Walk, id: usize, depth: usize, minimum: &[u8])
+fn visit<F: Backing>(tree: &mut Index<F>, walk: &mut Walk, id: usize, depth: usize, minimum: &[u8])
     -> Result<(), Error> {
     if id == 0 || id >= walk.seen.len() || walk.seen[id] || depth > 32 {
         return Err(at(Op::Verify, id, 22));
@@ -67,7 +68,7 @@ fn visit(tree: &mut Tree, walk: &mut Walk, id: usize, depth: usize, minimum: &[u
     Ok(())
 }
 
-pub fn check(tree: &mut Tree) -> Result<(), Error> {
+pub fn check<F: Backing>(tree: &mut Index<F>) -> Result<(), Error> {
     let mut seen = Vec::new();
     seen.resize(tree.cache.count, false);
     let mut walk = Walk { seen, depth: 0, next: 0, last: [0u8; 23], length: 0 };

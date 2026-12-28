@@ -11,11 +11,45 @@ struct Tag {
     dirty: bool,
 }
 
-pub struct Cache {
+// The compiler checks every field at the parallel boundary, even
+// Option<File> when empty. Only a resident pool can cross that boundary.
+pub trait Backing {
+    fn load(&mut self, id: usize, dest: &mut [u8]) -> Result<(), Error>;
+    fn save(&mut self, id: usize, src: &[u8]) -> Result<(), Error>;
+}
+
+impl Backing for File {
+    fn load(&mut self, id: usize, dest: &mut [u8]) -> Result<(), Error> {
+        read_page(self, id, dest)
+    }
+
+    fn save(&mut self, id: usize, src: &[u8]) -> Result<(), Error> {
+        self.seek((id * SIZE) as i64, 0).map_err(|e| at(Op::Write, id, e))?;
+        self.write_all(src).map_err(|e| at(Op::Write, id, e))?;
+        Ok(())
+    }
+}
+
+// There is no backing store in this specialization. A cache miss would
+// indicate an invalid page ID and must never silently return a blank page.
+pub struct Resident;
+impl Backing for Resident {
+    fn load(&mut self, id: usize, dest: &mut [u8]) -> Result<(), Error> {
+        Err(at(Op::Cache, id, 22))
+    }
+
+    fn save(&mut self, id: usize, src: &[u8]) -> Result<(), Error> {
+        Err(at(Op::Cache, id, 22))
+    }
+}
+
+pub type Cache = Pool<File>;
+
+pub struct Pool<F: Backing> {
     pages: Vec<Page>,
     saved: Vec<Page>,
     tags: Vec<Tag>,
-    file: Option<File>,
+    file: Option<F>,
     pub count: usize,
     pub free: usize,
     hand: usize,
@@ -24,8 +58,12 @@ pub struct Cache {
 }
 
 pub fn memory(pages: Vec<Page>, free: usize) -> Cache {
+    resident_pool(pages, free)
+}
+
+pub fn resident_pool<F: Backing>(pages: Vec<Page>, free: usize) -> Pool<F> {
     let count = pages.len();
-    Cache { pages, saved: Vec::new(), tags: Vec::new(), file: None, count, free, hand: 0, evictions: 0, writes: 0 }
+    Pool { pages, saved: Vec::new(), tags: Vec::new(), file: None, count, free, hand: 0, evictions: 0, writes: 0 }
 }
 
 pub fn disk(file: File, count: usize, width: usize, free: usize) -> Cache {
@@ -36,7 +74,7 @@ pub fn disk(file: File, count: usize, width: usize, free: usize) -> Cache {
         pages.push(blank(false));
         tags.push(Tag { id: 0, pins: 0, recent: false, dirty: false });
     }
-    Cache { pages, saved: Vec::new(), tags, file: Some(file), count, free, hand: 0, evictions: 0, writes: 0 }
+    Pool { pages, saved: Vec::new(), tags, file: Some(file), count, free, hand: 0, evictions: 0, writes: 0 }
 }
 
 pub fn read_page(file: &mut File, id: usize, dest: &mut [u8]) -> Result<(), Error> {
@@ -50,7 +88,7 @@ pub fn read_page(file: &mut File, id: usize, dest: &mut [u8]) -> Result<(), Erro
     Ok(())
 }
 
-impl Cache {
+impl<F: Backing> Pool<F> {
     pub fn persistent(&self) -> bool {
         !self.tags.is_empty()
     }
@@ -60,8 +98,7 @@ impl Cache {
             let id = self.tags[slot].id;
             let file = self.file.as_mut().unwrap();
             crate::digest::seal(id, &mut self.pages[slot].bytes);
-            file.seek((id * SIZE) as i64, 0).map_err(|e| at(Op::Write, id, e))?;
-            file.write_all(&self.pages[slot].bytes).map_err(|e| at(Op::Write, id, e))?;
+            file.save(id, &self.pages[slot].bytes)?;
             self.tags[slot].dirty = false;
             self.writes += 1;
         }
@@ -99,7 +136,7 @@ impl Cache {
             }
         }
         let i = self.victim()?;
-        read_page(self.file.as_mut().unwrap(), id, &mut self.pages[i].bytes)?;
+        self.file.as_mut().unwrap().load(id, &mut self.pages[i].bytes)?;
         self.tags[i] = Tag { id, pins: 0, recent: true, dirty };
         Ok(i)
     }
@@ -199,7 +236,15 @@ impl Cache {
         }
         Ok(self.saved.as_slice())
     }
+}
 
+impl Pool<Resident> {
+    pub fn frames(&self) -> &[Page] {
+        self.pages.as_slice()
+    }
+}
+
+impl Pool<File> {
     // Re-read the whole working image, bypassing even resident frames.
     // This also checks any pages written by earlier dirty evictions.
     pub fn verify(&mut self, header: &Page) -> Result<(), Error> {

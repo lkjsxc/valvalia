@@ -1,9 +1,11 @@
 use crate::error::{Op, Error, during};
 use crate::page::{Page, blank, MAX, MIN};
-use crate::cache::{self, Cache};
+use crate::cache::{self, Pool, Backing};
 
-pub struct Tree {
-    pub cache: Cache,
+pub type Tree = Index<File>;
+
+pub struct Index<F: Backing> {
+    pub cache: Pool<F>,
     pub root: usize,
     pub serial: u32,
     // An optional page ID, never a frame index or a borrowed pointer.
@@ -15,10 +17,10 @@ pub fn new() -> Tree {
     let mut pages = Vec::new();
     pages.push(blank(false));
     pages.push(blank(true));
-    Tree { cache: cache::memory(pages, 0), root: 1, serial: 0, tail: 0 }
+    Index { cache: cache::memory(pages, 0), root: 1, serial: 0, tail: 0 }
 }
 
-impl Tree {
+impl<F: Backing> Index<F> {
     pub fn page(&mut self, id: usize) -> Result<&Page, Error> {
         self.cache.read(id)
     }

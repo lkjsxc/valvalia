@@ -30,7 +30,7 @@ pub fn metadata(bytes: &[u8]) -> Option<(usize, usize, u32, usize)> {
     Some((root, count, number(&bytes[16..20]) as u32, number(&bytes[20..24])))
 }
 
-pub fn pack(tree: &mut Tree) -> Result<Vec<u8>, Error> {
+pub fn pack<F: crate::cache::Backing>(tree: &mut crate::tree::Index<F>) -> Result<Vec<u8>, Error> {
     let count = tree.cache.count;
     let first = header(tree.root, count, tree.serial, tree.cache.free);
     let mut image = Vec::with_capacity(count * SIZE);
@@ -55,7 +55,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Tree, Error> {
         if id != 0 { crate::digest::validate(id, &page.bytes)?; }
         pages.push(page);
     }
-    let mut tree = Tree { root, serial, tail: 0, cache: crate::cache::memory(pages, free) };
+    let mut tree = crate::tree::Index { root, serial, tail: 0, cache: crate::cache::memory(pages, free) };
     audit::check(&mut tree)?;
     Ok(tree)
 }

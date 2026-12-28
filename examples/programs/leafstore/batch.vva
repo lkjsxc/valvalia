@@ -1,5 +1,6 @@
 use crate::error::{Op, Error, during};
-use crate::tree::Tree;
+use crate::tree::Index;
+use crate::cache::Backing;
 use crate::wire::decode;
 use crate::audit;
 
@@ -39,7 +40,7 @@ pub fn read(work: &mut Directory, name: &str) -> Result<Vec<Change>, Error> {
     Ok(changes)
 }
 
-pub fn apply(tree: &mut Tree, changes: &[Change], checking: bool) -> Result<(), Error> {
+pub fn apply<F: Backing>(tree: &mut Index<F>, changes: &[Change], checking: bool) -> Result<(), Error> {
     for change in changes {
         if change.delete {
             tree.delete(&change.key)?;

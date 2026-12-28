@@ -50,7 +50,7 @@ pub fn open(work: &mut Directory, width: usize) -> Result<Tree, Error> {
         }
         Err(e) => return Err(e.into()),
     };
-    let mut tree = Tree { root, serial, tail: 0, cache: cache::disk(file, count, width, free) };
+    let mut tree = crate::tree::Index { root, serial, tail: 0, cache: cache::disk(file, count, width, free) };
     audit::check(&mut tree)?;
     Ok(tree)
 }
@@ -58,6 +58,17 @@ pub fn open(work: &mut Directory, width: usize) -> Result<Tree, Error> {
 pub fn publish(work: &mut Directory, tree: &mut Tree) -> Result<(), Error> {
     let first = header(tree.root, tree.cache.count, tree.serial, tree.cache.free);
     tree.cache.flush(&first)?;
+    install(work)
+}
+
+pub fn publish_image(work: &mut Directory, bytes: &[u8]) -> Result<(), Error> {
+    let mut file = fresh(work)?;
+    file.write_all(bytes)?;
+    file.sync()?;
+    install(work)
+}
+
+fn install(work: &mut Directory) -> Result<(), Error> {
     work.rename("tree.next", "tree")?;
     work.sync()?;
     Ok(())

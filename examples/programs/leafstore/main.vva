@@ -1,3 +1,4 @@
+mod snapshot;
 mod speed;
 mod error;
 mod digest;
@@ -176,6 +177,14 @@ pub fn measure(mut clock: Clock, mut input: Stdin, mut out: Stdout) {
             Ok(count) => speed::run(count, &mut clock),
             Err(_) => Err(during(Op::Command, 22)),
         }
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
+}
+
+pub fn snapshots(mut work: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let result = match commands(&mut input) {
+        Ok(text) => snapshot::run(&mut work, &text),
         Err(e) => Err(e),
     };
     respond(&mut out, result);
