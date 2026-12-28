@@ -1,0 +1,119 @@
+use crate::limbs::{Nat, normalize, BASE};
+
+pub struct BadDigit {
+    pub offset: usize,
+}
+
+fn decode(b: u8, base: u32) -> Option<u32> {
+    let digit = match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => 10 + b - b'a',
+        b'A'..=b'F' => 10 + b - b'A',
+        _ => return None,
+    };
+    if (digit as u32) < base { Some(digit as u32) } else { None }
+}
+
+fn block(bytes: &[u8], start: usize, end: usize, base: u32) -> Result<u128, BadDigit> {
+    let mut value = 0u128;
+    for i in start..end {
+        let digit = decode(bytes[i], base).ok_or(BadDigit { offset: i })?;
+        value = value * base as u128 + digit as u128;
+    }
+    Ok(value)
+}
+
+pub fn parse(word: &str) -> Result<Nat, BadDigit> {
+    let bytes = word.as_bytes();
+    let hex = word.starts_with("0x") || word.starts_with("0X");
+    let mut i = if hex { 2usize } else { 0usize };
+    if bytes.len() == i { return Err(BadDigit { offset: i }); }
+    let mut number = Vec::new();
+    let width = if hex { 24 } else { 9 };
+    let mut size = (bytes.len() - i) % width;
+    if size == 0 { size = width; }
+    while i < bytes.len() {
+        if hex {
+            push_hex(&mut number, block(bytes, i, i + size, 16)?);
+        } else {
+            number.push(block(bytes, i, i + size, 10)? as u32);
+        }
+        i += size;
+        size = width;
+    }
+    if !hex {
+        number.reverse();
+        normalize(&mut number);
+    }
+    Ok(number)
+}
+
+pub fn digits(n: &[u32]) -> impl Iterator<Item = &u32> + '_ {
+    n.iter().rev()
+}
+
+pub fn decimal(n: &[u32]) -> String {
+    if n.is_empty() { return String::from("0"); }
+    let mut s = String::new();
+    for d in digits(n) {
+        if s.is_empty() { s.push_str(&d.to_string()); }
+        else { s.push_str(&format!("{d:09}")); }
+    }
+    s
+}
+
+fn append<const N: usize>(s: &mut String, mut x: u128, first: bool) {
+    let mut buffer = [b'0'; N];
+    let mut i = N;
+    loop {
+        i -= 1;
+        buffer[i] = b"0123456789abcdef"[(x % 16) as usize];
+        x /= 16;
+        if x == 0 { break; }
+    }
+    if !first { i = 0; }
+    s.push_str(std::str::from_utf8(&buffer[i..]).unwrap());
+}
+
+pub fn hexadecimal(n: &[u32]) -> String {
+    if n.is_empty() { return String::from("0x0"); }
+    let mut work = n.to_vec();
+    let mut blocks = Vec::new();
+    while !work.is_empty() {
+        blocks.push(pop_hex(&mut work));
+    }
+    let mut s = String::from("0x");
+    for part in blocks.iter().rev() {
+        let first = s.len() == 2;
+        append::<24>(&mut s, *part, first);
+    }
+    s
+}
+
+// One base-billion limb and a 96-bit block fit together in 126 bits.
+fn push_hex(n: &mut Nat, mut carry: u128) {
+    let mut i = 0;
+    while i < n.len() {
+        let value = ((n[i] as u128) << 96) + carry;
+        n[i] = (value % BASE as u128) as u32;
+        carry = value / BASE as u128;
+        i += 1;
+    }
+    while carry != 0 {
+        n.push((carry % BASE as u128) as u32);
+        carry /= BASE as u128;
+    }
+}
+
+fn pop_hex(n: &mut Nat) -> u128 {
+    let mut rem = 0u128;
+    let mut i = n.len();
+    while i > 0 {
+        i -= 1;
+        let value = rem * BASE as u128 + n[i] as u128;
+        n[i] = (value >> 96) as u32;
+        rem = value & ((1u128 << 96) - 1);
+    }
+    normalize(n);
+    rem
+}

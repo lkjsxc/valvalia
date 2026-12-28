@@ -1,3 +1,4 @@
+mod text;
 mod limbs;
 
 fn raw(word: &str) -> limbs::Nat {
@@ -34,6 +35,12 @@ fn command(line: &str) -> String {
             limbs::difference(&b, &a)
         } else { limbs::difference(&a, &b) };
         return format!("{} {}", csv(&plus), csv(&minus));
+    }
+    if op == "text" {
+        return match text::parse(x) {
+            Ok(n) => format!("{} {}", text::decimal(&n), text::hexadecimal(&n)),
+            Err(e) => format!("digit {}", e.offset),
+        };
     }
     String::from("unknown")
 }

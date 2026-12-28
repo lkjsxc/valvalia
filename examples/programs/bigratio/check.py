@@ -29,6 +29,17 @@ def cases(stage):
     pairs.extend((rng.getrandbits(i), rng.getrandbits(513-i)) for i in range(0, 513, 13))
     for a, b in pairs:
         yield f"limbs {limbs(a)} {limbs(b)}", f"{limbs(a+b)} {limbs(abs(a-b))}"
+    if stage < 2:
+        return
+    for size in [1, 7, 8, 9, 10, 33, 102, 5000]:
+        n = rng.randrange(10**(size-1), 10**size)
+        for s in (str(n), hex(n).upper()):
+            yield "text " + s, f"{n} {n:#x}"
+    for s in ["000", "0x00000", "00000123", "0X000FE"]:
+        n = int(s, 16 if "X" in s.upper() else 10)
+        yield "text " + s, f"{n} {n:#x}"
+    yield "text 0x", "digit 2"
+    yield "text 001z", "digit 3"
 
 
 def batch(engine, stage):
@@ -54,6 +65,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), default=1)
+    parser.add_argument("--through", type=int, choices=range(1, 3), default=2)
     args = parser.parse_args()
     batch(args.engine, args.through)
