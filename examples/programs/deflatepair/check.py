@@ -44,11 +44,17 @@ def cases(stage):
         for d in (b"", b"ab", b"abcXabcYabcZ", b"abcabc" * 87, b"Q" * 259,
                   b"prefix" + b"".join(b"pre" + bytes([i]) for i in range(70)) + b"prefix"):
             yield "matches " + hx(d), None
+    if stage >= 4:
+        for seed, n, distance in [(b"Z", 6, 1), (b"xy", 258, 2), (b"a", 3, 2),
+                                  (b"ABC", 6, 0), (b"A"*32765+b"xy", 16, 2),
+                                  (b"xy"+b"A"*32766, 6, 32768),
+                                  (b"A"*32769, 3, 32769)]:
+            yield f"expand {hx(seed)} {n} {distance}", None
 
 
 def compact(q):
-    if q.startswith(("store ", "unstore ")):
-        op, data = q.split()
+    if q.startswith(("store ", "unstore ", "expand ")):
+        op, data = q.split(" ", 1)
         return op + " " + re.sub(r"(?:41){32,}", lambda m: f"+41*{len(m[0])//2}+",
                                   data).strip("+")
     return q
@@ -81,7 +87,7 @@ def main():
         actual = run(cmd, data).decode().splitlines()
         assert len(actual) == len(expected), (len(actual), len(expected))
         for (q, _), got, want in zip(tests, actual, expected):
-            if q.startswith(("store ", "unstore ")):
+            if q.startswith(("store ", "unstore ", "expand ")):
                 got = expand(got)
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))

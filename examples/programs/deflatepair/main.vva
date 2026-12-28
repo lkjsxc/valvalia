@@ -1,5 +1,6 @@
 mod stored;
 mod lz;
+mod history;
 mod error;
 mod bits;
 
@@ -118,6 +119,16 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             Ok(format!("{} {} {}", hex(&values), used, hex(rest)))
         }
         "matches" => Ok(hex(&lz::trace(&lz::parse(&data)))),
+        "expand" if words.len() == 4 => {
+            let len = number(words[2])?;
+            let dist = number(words[3])?;
+            let mut h = history::new(131072);
+            if data.len() > h.limit { return Err(fail("limit", 0)); }
+            h.out = data;
+            h.sync(0);
+            h.copy(len, dist)?;
+            Ok(compact(&h.out))
+        }
         _ => Err(fail("record", 0)),
     }
 }
@@ -156,4 +167,9 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             }
         }
     }
+}
+
+fn number(text: &str) -> Result<usize, Error> {
+    let Ok(n) = text.parse::<usize>() else { return Err(fail("number", 0)); };
+    Ok(n)
 }

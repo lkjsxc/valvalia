@@ -66,6 +66,13 @@ fn reference(w:&[&str])->String {
             format!("{} {pos} {}",hex(&values),hex(&d[(pos+7)/8..]))
         }
         "matches"=>hex(&trace(&tokens(&d))),
+        "expand"=>{
+            let mut out=d;
+            let (n,dist):(usize,usize)=(w[2].parse().unwrap(),w[3].parse().unwrap());
+            if dist==0||dist>out.len().min(32768){return format!("err distance {}",out.len())}
+            for _ in 0..n {out.push(out[out.len()-dist])}
+            hex(&out)
+        }
         _=>panic!()
     }
 }
