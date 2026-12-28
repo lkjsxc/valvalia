@@ -27,8 +27,16 @@ fn show(s: &str) -> String {
 fn main() {
     let mut log = String::new();
     io::stdin().read_to_string(&mut log).unwrap();
+    let mut s = String::new();
     for line in log.lines() {
-        let s = decode(line.strip_prefix("set ").unwrap());
+        let (op, arg) = line.split_once(' ').unwrap();
+        let t = decode(arg);
+        match op {
+            "set" => s = t,
+            "left" => s.insert_str(0, &t),
+            "right" => s.push_str(&t),
+            _ => panic!(),
+        }
         println!("{}", show(&s));
     }
 }

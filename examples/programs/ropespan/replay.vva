@@ -1,5 +1,5 @@
 use crate::leaf;
-use crate::summary;
+use crate::rope;
 
 pub fn decode(raw: &str) -> String {
     let mut result = String::new();
@@ -42,30 +42,17 @@ pub fn show(text: &str, size: leaf::Size) -> String {
 
 pub fn run(log: &str) -> String {
     let mut output = String::new();
+    let mut text = rope::from_text("");
     for line in log.lines() {
-        let text = decode(line.strip_prefix("set ").unwrap());
-        let parts = leaf::pack(&text);
-        let mut size = leaf::empty();
-        let mut flat = String::new();
-        let mut i = 0usize;
-        while i < parts.len() {
-            let part = &parts[i];
-            assert!(part.len() <= leaf::CAP && !part.is_empty());
-            flat.push_str(part);
-            if i + 1 < parts.len() {
-                let other = &parts[i + 1];
-                assert!(other.len() <= leaf::CAP && !other.is_empty());
-                flat.push_str(other);
-                let both = summary::pair::<String, leaf::TextMeasure>(part, other);
-                size = leaf::append(size, both);
-                i += 2;
-            } else {
-                size = leaf::append(size, leaf::scan(part));
-                i += 1;
-            }
-        }
-        assert!(size == leaf::scan(&flat));
-        output.push_str(&show(&flat, size));
+        let (op, arg) = line.split_once(' ').unwrap();
+        let other = rope::from_text(&decode(arg));
+        text = match op {
+            "set" => other,
+            "left" => rope::join(other, text),
+            "right" => rope::join(text, other),
+            _ => panic!("bad command"),
+        };
+        output.push_str(&show(&rope::checked(&text), text.size));
     }
     output
 }

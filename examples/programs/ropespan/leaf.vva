@@ -1,4 +1,3 @@
-use crate::summary::Measure;
 
 pub const CAP: usize = 64;
 
@@ -40,17 +39,6 @@ pub fn append(a: Size, b: Size) -> Size {
 
 pub struct TextMeasure {}
 
-impl Measure<String> for TextMeasure {
-    type Value = Size;
-
-    fn of(item: &String) -> Size {
-        scan(item.as_str())
-    }
-
-    fn combine(left: Size, right: Size) -> Size {
-        append(left, right)
-    }
-}
 
 pub fn pack(text: &str) -> Vec<String> {
     let mut parts = Vec::new();

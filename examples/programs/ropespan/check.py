@@ -38,6 +38,14 @@ def fixtures(n):
     c = Cases()
     for text in ["", "é🌱字", "a\nb\r\n\\", "a" * 63 + "🍎", "βα"*1025]:
         c.reset(text)
+    if n >= 2:
+        for side in ["left", "right"]:
+            c.reset("")
+            for i in range(100):
+                part = "éx🍏"[i % 3]
+                s = part + c.text if side == "left" else c.text + part
+                c.add(side + " " + part, show(s))
+                c.text = s
     return c
 
 
@@ -68,7 +76,7 @@ def verify(c, engine, witness):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 2))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 3))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"
