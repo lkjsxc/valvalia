@@ -1,0 +1,25 @@
+//! Bounded, dictionary-free members. FLEVEL is informational.
+use crate::error::{Error, fail};
+use crate::{adler, encode, fragments, frame, inflate};
+
+pub fn compress(data: &[u8], mode: &str) -> Result<Vec<u8>, Error> {
+    let w = encode::raw(data, mode)?;
+    let mut out = Vec::new();
+    out.extend_from_slice(&[120u8, 1]);
+    out.extend_from_slice(&w.data);
+    out.extend_from_slice(&adler::sum(data).to_be_bytes());
+    Ok(out)
+}
+
+pub fn decompress(data: &[u8], limit: usize, stride: usize) -> Result<Vec<u8>, Error> {
+    if limit > encode::MAX {
+        return Err(fail("bound", encode::MAX));
+    }
+    let input = fragments::split(data, stride)?;
+    let member = frame::collect(&input)?;
+    let bytes = inflate::raw(&member.payload, limit, member.window, false)?;
+    if adler::sum(&bytes) != member.checksum {
+        return Err(fail("adler", data.len() - 4));
+    }
+    Ok(bytes)
+}

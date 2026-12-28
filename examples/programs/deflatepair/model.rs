@@ -87,6 +87,8 @@ fn reference(w:&[&str])->String {
         }
         "limit-tree"=>hex(&huffman(d.chunks_exact(2).map(|r|u16::from_le_bytes([r[0],r[1]]) as usize).collect(),15)),
         "cost"=>costs(&d),
+        "unzip"=>unzip(&d,w[2].parse().unwrap(),w[3].parse().unwrap()),
+        "zip"=>hex(&d),
         _=>panic!()
     }
 }
@@ -350,4 +352,32 @@ fn costs(d:&[u8])->String{
     let c=dynamic_cost(&ts);
     let (_,win)=[(a,0),(b,1),(c,2)].into_iter().min().unwrap();
     format!("{a} {b} {c} {win}")
+}
+
+fn adler(d:&[u8])->u32{
+    let mut a=1;
+    let mut b=0;
+    for x in d{a=(a+*x as u32)%65521;b=(b+a)%65521}
+    b*65536+a
+}
+fn unzip(d:&[u8],limit:usize,stride:usize)->String{
+    let data:Vec<_>=d.chunks(stride).flatten().copied().collect();
+    if data.len()<6{return format!("err frame {}",data.len())}
+    if data[0]&15!=8{return "err method 0".into()}
+    if data[0]>127{return "err window 0".into()}
+    if u16::from_be_bytes([data[0],data[1]])%31!=0{return "err check 1".into()}
+    if data[1]&32!=0{return "err dictionary 1".into()}
+    let n=data.len()-4;
+    let (out,ts,_)=inflate(&data[2..n]);
+    if out.len()>limit {
+        let mut used=0;
+        for (v,d) in ts{
+            let next=used+if d>0{v}else{1};
+            if next>limit{break}
+            used=next;
+        }
+        return format!("err limit {used}")
+    }
+    if adler(&out).to_be_bytes()!=data[n..]{return format!("err adler {n}")}
+    hex(&out)
 }

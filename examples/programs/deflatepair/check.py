@@ -93,6 +93,25 @@ def cases(stage):
     if stage >= 8:
         for raw in (bytes(range(144, 256)), b"", b"A"*6000, bytes(range(144, 234, 3))):
             yield "cost " + hx(raw), None
+    if stage >= 9:
+        for mode in ("stored", "fixed", "dynamic", "auto"):
+            for payload in (b"", b"zlib"*50 + bytes(range(64))):
+                yield f"zip {hx(payload)} {mode}", None
+        for level in (0, 1, 9):
+            raw = b"zlib" * 77 + bytes(range(75))
+            stream = zlib.compress(raw, level)
+            for stride in (1, 3, len(stream)):
+                yield f"unzip {stream.hex()} {len(raw)} {stride}", None
+            bad = stream[:-1] + bytes([stream[-1]^1])
+            yield f"unzip {bad.hex()} {len(raw)} 2", None
+        for prefix in ("7901", "8801", "7800", "7820", "78"):
+            yield f"unzip {prefix}00000000 40 1", None
+        seven = "780173840000" + struct.pack(">I", zlib.adler32(b"A"*7)).hex()
+        for limit in (0, 6, 7, 8):
+            yield f"unzip {seven} {limit} 1", None
+        yield "unzip 7801030000000001 0 1", None
+        yield "unzip 7801030000000001 0 0", "err fragment 0"
+        yield "unzip 7801030000000001 131073 1", "err bound 131072"
 
 
 def compact(q):
@@ -143,6 +162,11 @@ def main():
         assert len(actual) == len(expected), (len(actual), len(expected))
         winners = set()
         for (q, _), got, want in zip(tests, actual, expected):
+            if q.startswith("zip "):
+                stream = bytes.fromhex(got)
+                check = run([model], f"unzip {got} 131072 2\n".encode()).decode().strip()
+                assert check == want
+                got = hx(zlib.decompress(stream))
             if q.startswith("cost "):
                 got, wire = got.rsplit(" ", 1)
                 mode = int(got.split()[-1])
@@ -157,7 +181,7 @@ def main():
                 assert decoded == q.split()[1] + " " + want, (decoded[:90], want[:90])
                 assert hx(zlib.decompress(bytes.fromhex(wire), -15)) == q.split()[1]
                 got = lens + " " + ts
-            if q.startswith(("store ", "unstore ", "expand ", "inflate ")):
+            if q.startswith(("store ", "unstore ", "expand ", "inflate ", "unzip ")):
                 got = expand(got)
             if got != want:
                 raise AssertionError((q[:96], got[:96], want[:96], len(got), len(want)))

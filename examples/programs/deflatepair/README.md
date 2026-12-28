@@ -81,3 +81,22 @@ match extras and the end code. Padding after the final coded block is
 excluded. A tie goes to the smaller type number. Stored payloads split
 every 65535 bytes, each with its own 40-bit overhead. There is no search
 for a globally optimal parse or block partition.
+
+## Zlib members
+
+- `zip DATA MODE` wraps the selected raw encoding with 78 01 (32 KiB
+  window, no preset dictionary) and a big-endian Adler-32.
+- `unzip DATA LIMIT STRIDE` validates one member in fragments of STRIDE
+  bytes (1–300000). LIMIT (0–131072) is the maximum expanded byte count.
+  These arguments are decimal. Replies compact runs just like `expand`.
+  A stored block or match exceeding LIMIT fails before appending any of
+  its bytes. A smaller CMF window further restricts distances.
+
+The driver holds one whole input record in memory. Fragments are borrowed
+slices grouped in batches of 64. The collector validates the header and
+assembles the compressed body and trailer even across fragment boundaries.
+Inflation runs on that bounded body after all
+fragments arrive. The decoder accepts multiple blocks
+within the member and rejects trailing bytes. Frame errors identify byte
+positions in the member. DEFLATE errors identify bit positions in the body,
+except tree errors (width or symbol) and output errors (byte counts).

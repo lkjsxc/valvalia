@@ -10,6 +10,10 @@ mod weights;
 mod runs;
 mod cost;
 mod encode;
+mod fragments;
+mod frame;
+mod zlib;
+mod adler;
 mod error;
 mod bits;
 
@@ -175,6 +179,12 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             Ok(format!("{} {}", quote.describe(), hex(&w.data)))
         }
         "raw" if words.len() == 3 => Ok(hex(&encode::raw(&data, words[2])?.data)),
+        "zip" if words.len() == 3 => Ok(hex(&zlib::compress(&data, words[2])?)),
+        "unzip" if words.len() == 4 => {
+            let limit = number(words[2])?;
+            let stride = number(words[3])?;
+            Ok(compact(&zlib::decompress(&data, limit, stride)?))
+        }
         _ => Err(fail("record", 0)),
     }
 }
