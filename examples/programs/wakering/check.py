@@ -59,14 +59,19 @@ def expected(stage):
         answer += channels()
     if stage >= 5:
         answer += (HERE / "join.txt").read_bytes()
+    if stage >= 6:
+        answer += (HERE / "race.txt").read_bytes()
     return answer
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
+    if args.mutant and args.through != 6:
+        parser.error("run the negative control through 6")
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         dest = Path(tmp)
@@ -78,7 +83,17 @@ def main():
         run("rustc", "--edition=2021", dest / "witness.rs", "-o", rust)
         answer = expected(args.through)
         compare("rust", run(rust, str(args.through)), answer)
-        compare(args.engine, run(V, "run", HERE / "main.vva", "--engine", args.engine,
+        root = HERE
+        if args.mutant:
+            root = dest
+            for path in HERE.glob("*.vva"):
+                source = path.read_text()
+                if path.name == "select.vva":
+                    line = "cx.withdraw(self.port, cx.current);"
+                    assert source.count(line) == 1
+                    source = source.replace(line, "")
+                (dest / path.name).write_text(source)
+        compare(args.engine, run(V, "run", root / "main.vva", "--engine", args.engine,
                                  "--no-store", "--grant", "out", "--grant", "args", "--", str(args.through)), answer)
 
 

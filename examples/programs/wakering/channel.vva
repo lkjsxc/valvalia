@@ -108,6 +108,13 @@ impl Context {
         self.notify(port);
     }
 
+    pub fn send_setup(&mut self, port: usize, message: usize) {
+        let ch = &mut self.ports[port];
+        assert!(ch.writable() && !ch.closed);
+        ch.messages.push_back(message);
+        ch.peak = ch.peak.max(ch.len());
+    }
+
     pub fn send(&mut self, port: usize, message: usize) -> SendState {
         let me = self.handle(self.current);
         let ch = &mut self.ports[port];

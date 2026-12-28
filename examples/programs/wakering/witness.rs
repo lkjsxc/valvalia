@@ -1,3 +1,5 @@
+mod race;
+mod select;
 mod join;
 mod parent;
 mod channel;
@@ -14,4 +16,5 @@ fn main() {
     if stage >= 3 { print!("{}", timer::demo()); }
     if stage >= 4 { print!("{}", channel::demo()); }
     if stage >= 5 { print!("{}", join::demo()); }
+    if stage >= 6 { print!("{}", race::demo()); }
 }

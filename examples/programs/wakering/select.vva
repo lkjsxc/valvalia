@@ -1,0 +1,122 @@
+//! Left-biased races. A notification is only a hint. Poll in source
+//! order even if another branch made the task runnable.
+use crate::channel::Delivery;
+use crate::executor::{Context, Task};
+use crate::join::Join;
+
+pub trait Wait: Task<Context> {
+    fn disarm(&mut self, cx: &mut Context);
+}
+
+impl Wait for Join {
+    fn disarm(&mut self, cx: &mut Context) {
+        self.cancel(cx);
+    }
+}
+
+pub struct Sleep {
+    pub deadline: usize,
+    ticket: Option<usize>,
+}
+
+impl Sleep {
+    pub fn until(deadline: usize) -> Sleep {
+        Sleep { deadline, ticket: None }
+    }
+}
+
+pub struct Tick {
+    pub at: usize,
+}
+
+impl Task<Context> for Sleep {
+    type Output = Tick;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<Tick> {
+        if self.deadline <= cx.clock.now {
+            self.disarm(cx);
+            return Some(Tick { at: cx.clock.now });
+        }
+        if self.ticket.is_none() {
+            let me = cx.handle(cx.current);
+            self.ticket = Some(cx.clock.arm(self.deadline, me));
+        }
+        None
+    }
+}
+
+impl Wait for Sleep {
+    fn disarm(&mut self, cx: &mut Context) {
+        if let Some(ticket) = self.ticket.take() {
+            cx.clock.cancel(ticket);
+        }
+    }
+}
+
+pub struct Receive {
+    pub port: usize,
+}
+
+impl Task<Context> for Receive {
+    type Output = Option<usize>;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<Option<usize>> {
+        match cx.receive(self.port) {
+            Delivery::Pending => None,
+            Delivery::Closed => Some(None),
+            Delivery::Message(n) => Some(Some(n)),
+        }
+    }
+}
+
+impl Wait for Receive {
+    fn disarm(&mut self, cx: &mut Context) {
+        cx.withdraw(self.port, cx.current);
+    }
+}
+
+pub enum Either<A, B> {
+    First(A),
+    Second(B),
+}
+
+pub fn two<A: Wait, B: Wait>(
+    cx: &mut Context, a: &mut A, b: &mut B,
+) -> Option<Either<A::Output, B::Output>> {
+    if let Some(value) = a.poll(cx) {
+        b.disarm(cx);
+        return Some(Either::First(value));
+    }
+    if let Some(value) = b.poll(cx) {
+        a.disarm(cx);
+        return Some(Either::Second(value));
+    }
+    None
+}
+
+pub enum Choice<A, B, C> {
+    First(A),
+    Second(B),
+    Third(C),
+}
+
+pub fn three<A: Wait, B: Wait, C: Wait>(
+    cx: &mut Context, a: &mut A, b: &mut B, c: &mut C,
+) -> Option<Choice<A::Output, B::Output, C::Output>> {
+    if let Some(value) = a.poll(cx) {
+        b.disarm(cx);
+        c.disarm(cx);
+        return Some(Choice::First(value));
+    }
+    if let Some(value) = b.poll(cx) {
+        a.disarm(cx);
+        c.disarm(cx);
+        return Some(Choice::Second(value));
+    }
+    if let Some(value) = c.poll(cx) {
+        a.disarm(cx);
+        b.disarm(cx);
+        return Some(Choice::Third(value));
+    }
+    None
+}

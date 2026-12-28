@@ -116,7 +116,11 @@ impl Pool {
             let id = self.cx.ready.pop_front().unwrap();
             self.cx.current = id;
             self.cx.queued[id] = false;
-            assert!(self.results[id].is_none());
+            if self.results[id].is_some() {
+                self.cx.event("poll-completed", id);
+                for port in 0..self.cx.ports.len() { self.cx.withdraw(port, id); }
+                continue;
+            }
             self.cx.event("poll", id);
             self.results[id] = self.slots[id].step(&mut self.cx);
         }
