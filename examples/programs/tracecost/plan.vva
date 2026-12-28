@@ -47,7 +47,7 @@ impl Decoder {
         Ok(())
     }
 
-    fn batch(&mut self, row: &mut Fields, lines: &[&str]) -> Result<Batch, Problem> {
+    fn batch<'a>(&mut self, row: &mut Fields, lines: &mut std::str::Lines<'a>) -> Result<Batch, Problem> {
         let worker = row.number()? as usize;
         if worker > 1 { return Err(row.fail("worker").into()); }
         let count = row.number()? as usize;
@@ -61,10 +61,10 @@ impl Decoder {
         let mut samples = Vec::with_capacity(count);
         for offset in 0..count {
             let i = row.line + offset;
-            if i >= lines.len() {
+            let Some(line) = lines.next() else {
                 return Err(Problem::Invalid(i + 1, "sample".to_string()));
-            }
-            let mut hit = scan(i + 1, lines[i]);
+            };
+            let mut hit = scan(i + 1, line);
             if hit.take()? != "sample" { return Err(hit.fail("sample").into()); }
             let sample = read_sample(&mut hit, &self.threads, self.samples, self.version)?;
             samples.push(sample);
@@ -77,9 +77,13 @@ impl Decoder {
 }
 
 pub fn decode(body: &str) -> Result<Vec<Command>, Problem> {
-    let lines: Vec<&str> = body.lines().collect();
-    if lines.is_empty() { return Err(Problem::Invalid(1, "run".to_string())); }
-    let mut header = scan(1, lines[0]);
+    // Consume the input once. Retaining a borrowed slice per line makes
+    // the interpreter check thousands of views on each numeric read.
+    let mut lines = body.lines();
+    let Some(first) = lines.next() else {
+        return Err(Problem::Invalid(1, "run".to_string()));
+    };
+    let mut header = scan(1, first);
     if header.take()? != "run" { return Err(header.fail("run").into()); }
     header.name()?;
     header.end()?;
@@ -92,8 +96,8 @@ pub fn decode(body: &str) -> Result<Vec<Command>, Problem> {
     };
     let mut commands = Vec::new();
     let mut i = 1;
-    while i < lines.len() {
-        let mut row = scan(i + 1, lines[i]);
+    while let Some(line) = lines.next() {
+        let mut row = scan(i + 1, line);
         i += 1;
         match row.take()? {
             "thread" => decoder.thread(&mut row)?,
@@ -103,7 +107,7 @@ pub fn decode(body: &str) -> Result<Vec<Command>, Problem> {
                 decoder.version += 1;
             }
             "enqueue" => {
-                let batch = decoder.batch(&mut row, &lines)?;
+                let batch = decoder.batch(&mut row, &mut lines)?;
                 i += batch.samples.len();
                 commands.push(Command::Enqueue(batch));
             }
