@@ -1,3 +1,4 @@
+mod bitmap;
 use std::fmt::Write;
 mod tier;
 mod images;
@@ -56,6 +57,7 @@ fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
                     write!(out, "{} {} {}\n", e.what, e.at, page[0]).unwrap();
                 }
             }
+            "bitmap" => bitmap::run(log, out)?,
             _ => return Err(fault("mode", 0)),
         }
     }

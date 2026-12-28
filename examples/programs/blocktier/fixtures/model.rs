@@ -26,7 +26,29 @@ fn main() {
         let (mode, log) = part.split_once('\n').unwrap();
         match mode {
             "blocks" => blocks(log),
+            "bitmap" => bitmap(log),
             _ => panic!("{mode}"),
         }
+    }
+}
+
+fn bitmap(log: &str) {
+    use std::collections::BTreeSet;
+    let mut b: BTreeSet<usize> = (0..5).collect();
+    let mut i: BTreeSet<usize> = (0..3).collect();
+    for line in log.lines() {
+        let (kind, arg) = line.split_once(' ').unwrap();
+        let (pool, limit) = if kind == "i" { (&mut i, 3) } else { (&mut b, 5) };
+        if arg == "+" {
+            match pool.pop_first() {
+                Some(n) => print!("{n} "),
+                None => print!("full "),
+            }
+        } else {
+            let n = arg.parse::<usize>().unwrap();
+            if n < limit && pool.insert(n) { print!("{n} "); }
+            else { print!("unused "); }
+        }
+        println!("{} {}", b.len(), i.len());
     }
 }

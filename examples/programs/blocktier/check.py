@@ -50,7 +50,7 @@ def check(args, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 2), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 3), required=True)
     (ROOT / 'target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / 'target') as tmp:
         check(parser.parse_args(), Path(tmp))
