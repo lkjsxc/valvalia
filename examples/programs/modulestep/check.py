@@ -45,7 +45,7 @@ def measure(compiler, engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, required=True, choices=range(1, 12))
+    parser.add_argument('--through', type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     compiler = os.environ['VALVALIA_COMPILER']
     OUT.mkdir(parents=True, exist_ok=True)
@@ -71,6 +71,9 @@ def main():
         raise SystemExit(f'output length {len(actual)}, expected {len(expected)}')
     if args.through >= 11:
         measure(compiler, args.engine)
+    if args.through >= 12:
+        from ownership import verify
+        verify(compiler, RUST, OUT)
     print(f'PASS {args.engine} through {args.through}, {len(rows)} cases')
 
 

@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 12
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -83,3 +83,10 @@ those timings after a check, run
 After validation, straight-line local operations can share a dispatch.
 Their original instruction indices remain available for control transfers,
 fuel boundaries and bounds faults.
+
+Stage 12 checks five pairs of short shared sources with both compilers.
+Each swaps the order of two lines, testing dropped code, overlapping
+mutable memory during a host call, popped labels, growth while borrowed,
+and a call after moving an instance. The driver checks Rust diagnostic
+codes and valvalia codes and locations. See target/modulestep for sources
+and diagnostics.
