@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Each K in this closure signature has its own lifetime. The one call
+// keeps both numbers alive, but the closure must work for any two lifetimes.
+struct K<'a> { r: &'a u64 }
+pub fn probe() -> u64 {
+    let zero = 1u64;
+    let numbers = vec![7u64];
+    let mut output = vec![K { r: &zero }];
+    let transfer = |x: &mut Vec<K>, y: &mut Vec<K>| {
+        let item = x.pop().unwrap();
+        y.push(item);
+    };
+    let mut input = vec![K { r: &numbers[0] }];
+    transfer(&mut input, &mut output);
+    let last = output.len() - 1;
+    *output[last].r
+}

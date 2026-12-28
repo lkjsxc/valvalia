@@ -551,6 +551,7 @@ impl DefinitionTypes {
                     Some(compiler.closure_type(
                         expression,
                         closure.source_function,
+                        closure.contextual,
                         substitutions,
                         captures,
                         values[capture_count..values.len() - 1].to_vec(),

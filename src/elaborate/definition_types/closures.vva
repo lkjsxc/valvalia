@@ -11,6 +11,7 @@ pub(super) struct Capture {
 #[derive(Clone)]
 pub(super) struct Closure {
     pub(super) source_function: usize,
+    pub(super) contextual: bool,
     pub(super) captures: Vec<Capture>,
     pub(super) arguments: Vec<Variable>,
     pub(super) result: Variable,
@@ -141,6 +142,7 @@ impl Infer<'_, '_, '_> {
             expression,
             Closure {
                 source_function: self.source_function,
+                contextual: false,
                 captures,
                 arguments,
                 result,
@@ -207,7 +209,11 @@ impl Infer<'_, '_, '_> {
     /// also when its body only reads: its one call consumes what it captured.
     pub(super) fn direct_closure(&mut self, value: Variable, parameter: Variable) {
         let Some(expression) = self.closure_arguments.get(&value).copied() else { return; };
-        if self.once_parameters.get(&parameter).copied() == Some(true) {
+        let Some(once) = self.once_parameters.get(&parameter).copied() else { return; };
+        // A callable bound can relate the elided regions of a literal's
+        // parameters. Passing a previously bound variable cannot do that.
+        self.definition.closures.get_mut(&expression).unwrap().contextual = true;
+        if once {
             self.definition.once_closures.insert(expression);
         }
     }

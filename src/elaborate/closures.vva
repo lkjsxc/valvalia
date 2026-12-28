@@ -117,6 +117,7 @@ struct Closure {
     // None denotes an empty function-item environment, owned by the resolved
     // source declaration rather than a closure expression site.
     expression: Option<a::ExprId>,
+    contextual: bool,
     source_function: usize,
     substitutions: BTreeMap<String, usize>,
     variables: Vec<VariableCapture>,
@@ -329,6 +330,7 @@ impl Compiler<'_> {
         &mut self,
         expression: a::ExprId,
         source_function: usize,
+        contextual: bool,
         substitutions: &BTreeMap<String, usize>,
         variables: Vec<VariableCapture>,
         arguments: Vec<usize>,
@@ -405,6 +407,7 @@ impl Compiler<'_> {
             ty,
             Closure {
                 expression: Some(expression),
+                contextual,
                 source_function,
                 substitutions: substitutions.clone(),
                 variables,
@@ -595,7 +598,7 @@ impl Compiler<'_> {
         self.closures.items.insert(key, (ty, function));
         self.closures.checked_functions.insert(function);
         self.closures.entries.insert(ty, Closure {
-            expression: None, source_function: source, substitutions: BTreeMap::new(),
+            expression: None, contextual: false, source_function: source, substitutions: BTreeMap::new(),
             variables: Vec::new(), signature: Signature { kind: Kind::Shared, arguments, result },
             plans: Some(Vec::new()), function: Some(function),
         });
@@ -778,6 +781,17 @@ impl Compiler<'_> {
                 return Ok(());
             }
         }
+    }
+
+    /// The parameter annotations of a closure defined without a callable
+    /// bound. Forwarding entries inherit the contract checked on the body.
+    pub(super) fn standalone_parameters(&self, index: usize) -> Option<RegionBound> {
+        let mut ty = self.functions[index].locals[0].ty;
+        if let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { ty = inner; }
+        let closure = self.closures.entries.get(&ty)?;
+        if closure.contextual || closure.expression.is_none() || closure.function != Some(index) { return None; }
+        let mut bounds = self.callable_region_bounds(ty);
+        bounds.pop()
     }
 
     pub(super) fn callable_region_bounds(&self, mut ty: usize) -> Vec<RegionBound> {

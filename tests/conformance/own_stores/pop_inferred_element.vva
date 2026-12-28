@@ -1,0 +1,17 @@
+// expect: value 7
+// witness: {}
+// The closure infers one element type for both vectors.
+struct K<'a> { r: &'a u64 }
+pub fn probe() -> u64 {
+    let zero = 1u64;
+    let numbers = vec![7u64];
+    let mut output = vec![K { r: &zero }];
+    let transfer = |x: &mut Vec<_>, y: &mut Vec<_>| {
+        let item = x.pop().unwrap();
+        y.push(item);
+    };
+    let mut input = vec![K { r: &numbers[0] }];
+    transfer(&mut input, &mut output);
+    let last = output.len() - 1;
+    *output[last].r
+}
