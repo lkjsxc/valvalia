@@ -71,6 +71,10 @@ fn inspect(stage:u8, option:u8, data:&[u8])->Answer {
             let size=number.parse::<usize>().unwrap_or(2049);
             if size>2048{return Err(413)}
             if rest.len()<size{return Err(400)}
+            if stage>=5{
+                let (name,value)=route(method,target,option==1)?;
+                return Ok(format!("{name} {value}").into_bytes())
+            }
             let mut result=format!("{} {close} {size}\n",data.len()-rest.len()+size).into_bytes();
             result.extend(rest);
             return Ok(result)
@@ -91,4 +95,26 @@ fn main(){
         out.write_all(&bytes).unwrap();
         buf=&buf[6+n..];
     }
+}
+
+fn route<'a>(method:&str, target:&'a str, reverse:bool)->Result<(&'static str,&'a str),u16>{
+    let mut table=[
+        ("GET","/echo/:","echo"),("POST","/echo/:","post"),("GET","/item/new","new"),
+        ("GET","/empty","empty"),("GET","/item/:","lookup")];
+    if reverse {table.reverse()}
+    let path=target.split('?').next().unwrap();
+    let mut matches=vec![];
+    for (verb,pattern,name) in table {
+        if pattern==path && !pattern.ends_with(':'){
+            matches.push((2,verb,name,""));
+        } else if let Some(prefix)=pattern.strip_suffix(':'){
+            if let Some(v)=path.strip_prefix(prefix).filter(|x|!x.is_empty() && !x.contains('/')){
+                matches.push((1,verb,name,v));
+            }
+        }
+    }
+    let score=matches.iter().map(|x|x.0).max().ok_or(404u16)?;
+    let verb=if method=="HEAD" {"GET"} else {method};
+    let (_,_,name,value)=matches.into_iter().find(|x|x.0==score && x.1==verb).ok_or(405u16)?;
+    Ok((name,value))
 }

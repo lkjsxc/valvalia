@@ -17,6 +17,10 @@ def case(stage, raw, answer, option=0, splits=(0,)):
         CASES.append((stage, option, split, raw, answer))
 
 
+def request(path, method=b"GET", fields=b"", body=b""):
+    return method+b" "+path+b" HTTP/1.1\r\nHost:x\r\n"+fields+b"\r\n"+body
+
+
 def fixtures(through):
     good = b"GET /item/7?q=x HTTP/1.1\r\n"
     for raw, answer in [
@@ -78,6 +82,21 @@ def fixtures(through):
         case(4, prefix+invalid, b"400")
     case(4, prefix+b"801\r\n", b"413")
 
+    if through < 5:
+        return
+    for method, path, answer in [
+        (b"GET", b"/item/new", b"new "),
+        (b"GET", b"/item/1?q", b"lookup 1"),
+        (b"HEAD", b"/echo/abc", b"echo abc"),
+        (b"POST", b"/echo/abc", b"post abc"),
+        (b"DELETE", b"/item/new", b"405"),
+        (b"GET", b"/echo/", b"404"),
+        (b"GET", b"/item/1/2", b"404"),
+        (b"GET", b"/other", b"404"),
+    ]:
+        for order in (0, 1):
+            case(5, request(path, method), answer, order)
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=45).stdout
@@ -101,7 +120,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=4)
+    parser.add_argument("--through", type=int, default=5)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)

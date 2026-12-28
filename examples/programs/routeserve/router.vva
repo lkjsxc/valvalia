@@ -1,0 +1,59 @@
+// Keep parameter views tied to the request, independent of the route table.
+pub struct Selection<'a> {
+    pub handler: &'static str,
+    pub parameter: &'a str,
+}
+
+struct Route {
+    method: &'static str,
+    pattern: &'static str,
+    handler: &'static str,
+}
+
+fn routes(reverse: bool) -> Vec<Route> {
+    let mut entries = vec![
+        Route { method: "GET", pattern: "/item/:id", handler: "lookup" },
+        Route { method: "GET", pattern: "/item/new", handler: "new" },
+        Route { method: "GET", pattern: "/echo/:text", handler: "echo" },
+        Route { method: "POST", pattern: "/echo/:text", handler: "post" },
+        Route { method: "GET", pattern: "/empty", handler: "empty" },
+    ];
+    if reverse {
+        entries.reverse();
+    }
+    entries
+}
+
+fn segments(path: &str) -> impl Iterator<Item = &str> + '_ {
+    path.split('/').skip(1)
+}
+
+fn capture<'a>(pattern: &str, path: &'a str) -> Option<(&'a str, usize)> {
+    let expected: Vec<_> = segments(pattern).collect();
+    let actual: Vec<_> = segments(path).collect();
+    match (expected.as_slice(), actual.as_slice()) {
+        ([a], [x]) if a == x => Some(("", 1)),
+        ([a, b], [x, y]) if a == x && b == y => Some(("", 2)),
+        ([a, b], [x, y]) if a == x && b.starts_with(':') && !y.is_empty() => Some((*y, 1)),
+        _ => None,
+    }
+}
+
+pub fn choose<'a>(method: &str, target: &'a str, reverse: bool) -> Result<Selection<'a>, u16> {
+    let path = target.split('?').next().unwrap();
+    let verb = if method == "HEAD" { "GET" } else { method };
+    let mut best = 0;
+    let mut selected = None;
+    for entry in routes(reverse) {
+        if let Some((parameter, score)) = capture(entry.pattern, path) {
+            if score > best {
+                best = score;
+                selected = None;
+            }
+            if score == best && verb == entry.method {
+                selected = Some(Selection { handler: entry.handler, parameter });
+            }
+        }
+    }
+    selected.ok_or(if best == 0 { 404 } else { 405 })
+}
