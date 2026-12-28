@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 3
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 4
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -48,3 +48,7 @@ remaining ticks, -1 for permanent or -2 for absent. DEL key removes a value.
 Each keyed command first expires its key if due. SWEEP visits every slot in
 first-access order. TRACE returns and clears the removal log as triples of
 tick, lazy or sweep, and key. Time travel never resurrects a removed value.
+
+LPUSH and RPUSH take a key and one element. LPOP and RPOP return one
+element or null. LRANGE and LTRIM take a key and two inclusive ranks.
+Negative ranks count back from the end. Empty lists disappear.

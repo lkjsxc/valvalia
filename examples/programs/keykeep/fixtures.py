@@ -57,3 +57,12 @@ def cases(through):
             ('SET', 'c', 'x'), ('EXPIRE', 'c', 1), ('SET', 'c', 'y'), ('TTL', 'c'),
             ('EXPIRE', 'c', 0), ('DEL', 'c'), ('EXPIRE', 'c', 1),
             ('TIME', 1), ('EXPIRE', 'n', 2**63 - 1), ('TTL', 'n'))
+    if through >= 4:
+        yield 'lists', commands(
+            ('LPOP', 'L'), ('RPUSH', 'L', 'c'), ('LPUSH', 'L', 'b'), ('LPUSH', 'L', 'a'),
+            ('RPUSH', 'L', b'\0d'), ('LRANGE', 'L', -4, -1), ('LRANGE', 'L', 0, -5),
+            ('LRANGE', 'L', -(2**63), 2**63-1), ('LRANGE', 'L', 3, 1),
+            ('LTRIM', 'L', 1, -2), ('LRANGE', 'L', 0, 42), ('EXPIRE', 'L', 9),
+            ('RPOP', 'L'), ('LPOP', 'L'), ('RPOP', 'L'), ('TTL', 'L'),
+            ('LPUSH', 'L', 'empty'), ('LTRIM', 'L', 2, 0), ('GET', 'L'),
+            ('LRANGE', 'n', 0, 1), ('LTRIM', 'x', 'bad', 0))

@@ -1,0 +1,21 @@
+// Normalize inclusive signed endpoints to a half-open interval.
+// A stop left of the list must select nothing, even at start zero.
+pub struct Window {
+    pub start: usize,
+    pub end: usize,
+}
+
+fn relative(n: i64, len: i64) -> i64 {
+    if n < 0 { len + n } else { n }
+}
+
+pub fn window(low: i64, high: i64, len: usize) -> Window {
+    let first = relative(low, len as i64);
+    let last = relative(high, len as i64);
+    if first > last || last < 0 || first >= len as i64 {
+        return Window { start: 0, end: 0 };
+    }
+    let start = if first < 0 { 0 } else { first as usize };
+    let end = if last >= len as i64 { len } else { last as usize + 1 };
+    Window { start, end }
+}

@@ -14,6 +14,7 @@ fn number(b: &[u8]) -> Result<i64, &'static str> {
 
 enum Value {
     Text(Bytes),
+    List(std::collections::VecDeque<Bytes>),
 }
 
 #[derive(Default)]
@@ -45,6 +46,9 @@ impl Database {
     fn apply(&mut self, _id: usize, a: &Args, out: &mut Bytes) -> Answer {
         let op = a[0].as_slice();
         let arity = match op {
+            b"LRANGE" | b"LTRIM" => 4,
+            b"LPUSH" | b"RPUSH" => 3,
+            b"LPOP" | b"RPOP" => 2,
             b"TRACE" | b"SWEEP" => 1,
             b"TIME" | b"TTL" | b"DEL" | b"GET" | b"INCR" | b"DECR" => 2,
             b"EXPIRE" | b"SET" | b"APPEND" | b"INCRBY" | b"DECRBY" => 3,
@@ -119,6 +123,57 @@ impl Database {
             out.extend(b"+OK\r\n");
             return Ok(());
         }
+        if matches!(op[0], b'L' | b'R') {
+            let mut list = match self.values.get(k) {
+                Some(Value::List(q)) => q.clone(),
+                None => Default::default(),
+                _ => return Err(WRONG),
+            };
+            match op {
+                b"LPUSH" | b"RPUSH" => {
+                    if op == b"LPUSH" {
+                        list.push_front(a[2].clone())
+                    } else {
+                        list.push_back(a[2].clone())
+                    }
+                    write!(out, ":{}\r\n", list.len()).unwrap();
+                }
+                b"LPOP" | b"RPOP" => {
+                    let v = if op == b"LPOP" {
+                        list.pop_front()
+                    } else {
+                        list.pop_back()
+                    };
+                    if let Some(b) = v {
+                        bulk(out, &b)
+                    } else {
+                        out.extend(b"$-1\r\n")
+                    }
+                }
+                _ => {
+                    let bounds = indices(a, list.len())?;
+                    let selected: Args = list
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| bounds.contains(&(*i as i64)))
+                        .map(|(_, x)| x)
+                        .collect();
+                    if op == b"LRANGE" {
+                        array(out, &selected);
+                        return Ok(());
+                    }
+                    list = selected.into();
+                    out.extend(b"+OK\r\n");
+                }
+            }
+            if list.is_empty() {
+                self.values.remove(k);
+                self.expiry.remove(k);
+            } else {
+                self.values.insert(k.clone(), Value::List(list));
+            }
+            return Ok(());
+        }
         let current = match self.values.get(k) {
             Some(Value::Text(v)) => Some(v),
             None => None,
@@ -155,4 +210,9 @@ impl Database {
         }
         Ok(())
     }
+}
+
+fn indices(a: &Args, n: usize) -> Result<std::ops::RangeInclusive<i64>, &'static str> {
+    let index = |i: i64| if i >= 0 { i } else { i + n as i64 };
+    Ok(index(number(&a[2])?)..=index(number(&a[3])?))
 }
