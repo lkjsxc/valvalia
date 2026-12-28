@@ -15,7 +15,7 @@ def verify(engine):
     q, r = divmod(a, b)
     expected = f"{q} {r}\n".encode()
     wrapped = f"{q+1} {(r-b) % BASE**3}\n".encode()
-    data = f"divrem {a} {b}\n".encode()
+    data = f":divrem {a} {b}\n".encode()
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         scratch = Path(tmp)
         for path in HERE.glob("*.vva"):

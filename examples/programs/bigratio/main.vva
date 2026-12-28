@@ -1,3 +1,6 @@
+mod environment;
+mod lexer;
+mod calculator;
 mod numeric;
 mod residue;
 mod ratio;
@@ -31,9 +34,10 @@ fn csv(n: &[u32]) -> String {
     s
 }
 
-fn command(line: &str) -> String {
-    let mut fields = line.split_whitespace();
-    let op = fields.next().unwrap();
+fn command(line: &str, env: &mut environment::Environment) -> String {
+    let Some(request) = line.strip_prefix(":") else { return calculator::run(line, env); };
+    let mut fields = request.split_whitespace();
+    let op = fields.next().unwrap_or("");
     let x = fields.next().unwrap_or("");
     let y = fields.next().unwrap_or("");
     if op == "limbs" {
@@ -81,9 +85,10 @@ fn command(line: &str) -> String {
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let data = input.read_to_end().unwrap();
     let text = std::str::from_utf8(&data).unwrap();
+    let mut env = environment::new();
     for line in text.lines() {
         if !line.trim().is_empty() {
-            let answer = command(line);
+            let answer = command(line, &mut env);
             out.write(answer.as_bytes());
             out.write(b"\n");
         }

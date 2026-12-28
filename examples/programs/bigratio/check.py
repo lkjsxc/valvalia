@@ -24,7 +24,7 @@ def limbs(x):
     return ",".join(parts) or "0"
 
 
-def cases(stage):
+def diagnostics(stage):
     rng = random.Random(422030)
     values = [0, 1, BASE-1, BASE, BASE**17-1, BASE**17]
     pairs = [(a, b) for a in values for b in values]
@@ -116,6 +116,38 @@ def cases(stage):
         yield f"power {a} {b} {e}", f"{a+b} {a*b} {f+b} {f*b} {i} {z}"
 
 
+def cases(stage):
+    for line, expected in diagnostics(stage):
+        yield ":" + line, expected
+    if stage < 9:
+        return
+    x = Fraction(13, 7)
+    for line, expected in [
+            ("x = (0xA + 3) / 7", x), ("y = x", x),
+            ("x = x * x", x*x), ("x - y", x*x-x),
+            ("int = 12", 12), ("int + 0Xf", 27),
+            ("-2^2", -4), ("2 ** 3 ^ 2", 512),
+            ("-2^-3", Fraction(-1, 8)), ("(-2)^2", 4),
+            ("double(triple(y))", 6*x), ("floor(-y)", -2),
+            ("-y // (4/3)", -x//Fraction(4, 3)),
+            ("y % (-4/3)", x%Fraction(-4, 3)),
+            ("decimal 4 -1/3", "-0.3333"), ("decimal 3 2", "2.000")]:
+        yield line, str(expected)
+    # The vertical bar marks the first offending byte, including EOF.
+    for marked, error in [
+            ("y = 42 |/ (2 - 2)", "zero"), ("|missing + 1", "name"),
+            ("x = 1 |2", "trailing"), (" |2 = 3", "target"),
+            ("a = 0xF|G", "digit"), ("(2+5|", "close"), ("3 + |)", "operand"),
+            ("1 |@ 3", "character"), ("3|^(1/2)", "exponent"),
+            ("0 |** -2", "zero"), ("|sqrt(4)", "function"),
+            ("decimal 10 3 |/ 0", "zero"), ("decimal |x 1", "precision"),
+            ("  12 + |", "operand"), ("1 + |λ", "character")]:
+        before, after = marked.split("|")
+        yield before + after, f"error {error} {len(before.encode())}"
+    yield "x", str(x*x)
+    yield "y", str(x)
+
+
 def batch(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     tests = list(cases(stage))
@@ -139,6 +171,6 @@ def batch(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), default=8)
+    parser.add_argument("--through", type=int, choices=range(1, 10), default=9)
     args = parser.parse_args()
     batch(args.engine, args.through)

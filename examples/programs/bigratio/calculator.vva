@@ -1,0 +1,157 @@
+use crate::lexer::{self, Token};
+use crate::environment::Environment;
+use crate::ratio::{self, Ratio};
+use crate::integer;
+use crate::numeric::Numeric;
+
+pub struct Fault {
+    kind: String,
+    offset: usize,
+}
+
+fn fault(kind: &str, at: usize) -> Fault {
+    Fault { kind: kind.to_string(), offset: at }
+}
+
+impl From<lexer::Unexpected> for Fault {
+    fn from(error: lexer::Unexpected) -> Fault { fault("character", error.start) }
+}
+
+trait Render {
+    fn show(&self, n: &Ratio) -> String;
+}
+
+struct Exact;
+struct Decimal { places: usize }
+
+impl Render for Exact {
+    fn show(&self, n: &Ratio) -> String { n.exact() }
+}
+
+impl Render for Decimal {
+    fn show(&self, n: &Ratio) -> String { n.fixed(self.places) }
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token<'a>],
+    index: usize,
+    env: &'a Environment,
+}
+
+fn precedence(op: &str) -> u32 {
+    match op {
+        "+" | "-" => 1,
+        "*" | "/" | "//" | "%" => 2,
+        "^" | "**" => 4,
+        _ => 0,
+    }
+}
+
+fn apply(a: Ratio, op: Token<'_>, b: Ratio) -> Result<Ratio, Fault> {
+    match op.text {
+        "+" => Ok(a + b),
+        "-" => Ok(a - b),
+        "*" => Ok(a * b),
+        "^" | "**" => {
+            if b.den.compare(&integer::Int::from(1u32)) != 0 {
+                return Err(fault("exponent", op.start));
+            }
+            a.exponent(&b.num).map_err(|_| fault("zero", op.start))
+        }
+        _ => {
+            if b.num.is_zero() { return Err(fault("zero", op.start)); }
+            if op.text == "/" { return Ok(a / b); }
+            let q = ratio::whole((&a / &b).floor());
+            if op.text == "//" { Ok(q) } else { Ok(a - q * b) }
+        }
+    }
+}
+
+impl<'a> Parser<'a> {
+    fn current(&self) -> Token<'a> { self.tokens[self.index] }
+
+    fn group(&mut self) -> Result<Ratio, Fault> {
+        let value = self.expression(1)?;
+        let close = self.current();
+        if close.text != ")" { return Err(fault("close", close.start)); }
+        self.index += 1;
+        Ok(value)
+    }
+
+    fn prefix(&mut self) -> Result<Ratio, Fault> {
+        let token = self.current();
+        if token.text.is_empty() { return Err(fault("operand", token.start)); }
+        self.index += 1;
+        match token.text {
+            "(" => return self.group(),
+            "-" => return Ok(-self.expression(3)?),
+            "+" => return self.expression(3),
+            _ => {}
+        }
+        let first = token.text.as_bytes()[0];
+        if lexer::digit(first) {
+            let n = integer::parse(token.text)
+                .map_err(|e| fault("digit", token.start + e.offset))?;
+            return Ok(ratio::whole(n));
+        }
+        if !lexer::letter(first) { return Err(fault("operand", token.start)); }
+        if self.current().text == "(" {
+            self.index += 1;
+            let arg = self.group()?;
+            return self.env.call(token.text, &arg).ok_or(fault("function", token.start));
+        }
+        self.env.value(token.text).ok_or(fault("name", token.start))
+    }
+
+    fn expression(&mut self, min: u32) -> Result<Ratio, Fault> {
+        let mut left = self.prefix()?;
+        loop {
+            let op = self.current();
+            let priority = precedence(op.text);
+            if priority < min { break; }
+            self.index += 1;
+            // Exponentiation associates right, all other operators left.
+            let next = if priority == 4 { priority } else { priority + 1 };
+            let right = self.expression(next)?;
+            left = apply(left, op, right)?;
+        }
+        Ok(left)
+    }
+}
+
+fn evaluate(line: &str, env: &mut Environment, render: &dyn Render) -> Result<String, Fault> {
+    let tokens = lexer::scan(line)?;
+    let assign = tokens.len() > 2 && tokens[1].text == "=";
+    if assign && !lexer::letter(tokens[0].text.as_bytes()[0]) {
+        return Err(fault("target", tokens[0].start));
+    }
+    let start = if assign { 2 } else { 0 };
+    let mut parser = Parser { tokens: &tokens, index: start, env };
+    let value = parser.expression(1)?;
+    let end = parser.current();
+    if !end.text.is_empty() { return Err(fault("trailing", end.start)); }
+    let result = render.show(&value);
+    if assign { env.store(tokens[0].text, value); }
+    Ok(result)
+}
+
+pub fn run(line: &str, env: &mut Environment) -> String {
+    let result = if let Some(rest) = line.strip_prefix("decimal ") {
+        let Some((count, expression)) = rest.split_once(' ') else {
+            return String::from("error precision 8");
+        };
+        let Ok(places) = count.parse::<usize>() else {
+            return String::from("error precision 8");
+        };
+        let format = Decimal { places };
+        evaluate(expression, env, &format).map_err(|e| Fault {
+            kind: e.kind, offset: e.offset + 9 + count.len(),
+        })
+    } else {
+        evaluate(line, env, &Exact)
+    };
+    match result {
+        Ok(answer) => answer,
+        Err(e) => format!("error {} {}", e.kind, e.offset),
+    }
+}
