@@ -1,5 +1,7 @@
 """Run one engine, the shared Rust model and the written fixtures."""
 import argparse
+import difflib
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -44,7 +46,8 @@ def guards(work, through):
             extra = (HERE / "tests" / f"{name}.{kind}").read_text()
             for language, code in zip(("vva", "rs"), codes):
                 path = work / f"probe.{language}"
-                path.write_text((work / f"main.{language}").read_text() + extra)
+                modules = "mod term; mod logic; mod parse; mod print; mod kernel; mod rule;\n"
+                path.write_text(modules + "pub fn main() {}\n" + extra)
                 cmd = ([V, "check", path, "--no-store"] if language == "vva" else
                        ["rustc", "--edition=2021", "-Awarnings", "--emit=metadata",
                         path, "-o", work / "probe.rmeta"])
@@ -61,8 +64,6 @@ def guards(work, through):
 def freshness(command, work):
     data = (HERE / "fixtures/fresh.in").read_bytes()
     expected = (HERE / "fixtures/fresh.out").read_bytes()
-    if run(command, data) != expected:
-        raise AssertionError("correct kernel failed freshness oracle")
     source = work / "kernel.vva"
     text = source.read_text()
     condition = "if !fresh(&ctx, &x.name) {"
@@ -79,7 +80,6 @@ def freshness(command, work):
 
 
 def records(command, model):
-    import re
     import oracle
     scripts = "".join((HERE / f"fixtures/{s}.in").read_text() for s in ("08", "09"))
     data = scripts.replace("proof ", "record ").encode()
@@ -123,6 +123,40 @@ def records(command, model):
     print(f"{len(blocks)} proof records, {len(bad)} tampered records complete")
 
 
+def speed(engine, work):
+    import time
+    source = (HERE / "speed.vva").read_text().split("pub fn main(")[0]
+    source += """
+fn main() {
+    let a = std::time::Instant::now();
+    let p = proof(200000);
+    let b = std::time::Instant::now();
+    let r = rewrites(50000);
+    let c = std::time::Instant::now();
+    println!("proof {p} {}", (b-a).as_nanos());
+    println!("rewrite {r} {}", (c-b).as_nanos());
+}
+"""
+    path = work / "speed.rs"
+    path.write_text(source)
+    binary = work / "speed"
+    run(["rustc", "--edition=2021", "-Awarnings", "-O", path, "-o", binary])
+    command = [V, "run", HERE / "speed.vva", "--no-store", "--engine", engine,
+               "--grant", "clock", "--grant", "out"]
+    for label, exe in [("Rust", [binary]), (engine, command)]:
+        start = time.monotonic()
+        raw = subprocess.run(exe, cwd=ROOT, capture_output=True, timeout=2100)
+        if raw.returncode:
+            raise RuntimeError((label, raw.returncode, raw.stdout, raw.stderr))
+        lines = raw.stdout.decode().splitlines()
+        expected = ["proof 200000 |- x = x", "rewrite 50000 x50000 true"]
+        if [line.rsplit(" ", 1)[0] for line in lines] != expected:
+            raise AssertionError(lines)
+        times = [int(line.rsplit(" ", 1)[1]) / 1e9 for line in lines]
+        print(f"{label} proof={times[0]:.6f}s rewrite={times[1]:.6f}s "
+              f"wall={time.monotonic()-start:.3f}s", flush=True)
+
+
 def check(engine, through, work):
     model = rust_model(work)
     command = [V, "run", HERE / "main.vva", "--no-store", "--engine", engine,
@@ -137,12 +171,16 @@ def check(engine, through, work):
         if path.with_suffix(".in").exists():
             inputs += path.with_suffix(".in").read_bytes()
             expected += path.with_suffix(".out").read_bytes()
+    if through >= 8:
+        inputs += (HERE / "fixtures/fresh.in").read_bytes()
+        expected += (HERE / "fixtures/fresh.out").read_bytes()
     for executable in [[model], command]:
         actual = run(executable, inputs)
         if actual != expected:
-            import difflib
             raise AssertionError("".join(difflib.unified_diff(
                 expected.decode().splitlines(True), actual.decode().splitlines(True))))
+    if through >= 11:
+        speed(engine, work)
     if through >= 10:
         records(command, model)
     if through >= 5:
@@ -153,9 +191,11 @@ def check(engine, through, work):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("run without -O so oracle assertions remain active")
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:

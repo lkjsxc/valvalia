@@ -1,0 +1,41 @@
+mod term;
+mod logic;
+mod parse;
+mod print;
+mod kernel;
+mod rule;
+mod rewrite;
+
+fn proof(n: usize) -> String {
+    let mut k = kernel::Kernel::new();
+    if k.step("refl", Vec::new(), "x").is_err() { return "refl failed".to_string(); }
+    for i in 1..n {
+        if k.step("eqe", vec![0, i - 1], "").is_err() {
+            return format!("eqe failed at {i}");
+        }
+    }
+    format!("{} {}", k.len(), k.get(n - 1).text())
+}
+
+fn rewrites(n: usize) -> String {
+    let mut rules = rewrite::System::new();
+    let mut table = term::Table::new();
+    let first = table.free("x0");
+    let mut last = first.clone();
+    for i in 1..=n {
+        let next = table.free(&format!("x{i}"));
+        rules.insert(i, &last, &next);
+        last = next;
+    }
+    let (normal, count, done) = rewrite::reduce(&rules, &mut table, first, n);
+    format!("{count} {} {done}", normal.key)
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let a = clock.nanoseconds().unwrap();
+    let p = proof(200000);
+    let b = clock.nanoseconds().unwrap();
+    let r = rewrites(50000);
+    let c = clock.nanoseconds().unwrap();
+    out.write(format!("proof {p} {}\nrewrite {r} {}\n", b - a, c - b).as_bytes());
+}

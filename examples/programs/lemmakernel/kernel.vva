@@ -62,7 +62,7 @@ impl Rule<Kernel> for Primitive {
     type Premises = Vec<usize>;
     type Error = Failure;
 
-    fn apply(&self, k: &mut Kernel, ids: Vec<usize>) -> Result<usize, Failure> {
+    fn apply(self, k: &mut Kernel, ids: Vec<usize>) -> Result<usize, Failure> {
         let mut premises = Vec::new();
         for id in &ids {
             if *id >= k.proofs.len() { return fail("missing premise"); }
@@ -71,8 +71,8 @@ impl Rule<Kernel> for Primitive {
         let result = infer(&mut k.table, &self.name, &premises, &self.arg)?;
         let id = k.proofs.len();
         k.history.push(Event {
-            rule: self.name.clone(),
-            argument: self.arg.clone(),
+            rule: self.name,
+            argument: self.arg,
             parents: ids,
         });
         k.proofs.push(result);
@@ -93,7 +93,7 @@ impl Kernel {
 
     pub fn step(&mut self, name: &str, ids: Vec<usize>, arg: &str) -> Result<usize, Failure> {
         let rule = Primitive { name: name.to_string(), arg: arg.to_string() };
-        crate::rule::apply(self, &rule, ids)
+        crate::rule::apply(self, rule, ids)
     }
 }
 
@@ -241,7 +241,13 @@ fn infer(table: &mut Table, name: &str, p: &[&Theorem], arg: &str) -> Result<The
         "eqe" => {
             if let Formula::Equal(a, b) = p[0].claim() {
                 if arg.is_empty() {
-                    change(p[1].claim(), table, &Change::Replace(a.clone(), b.clone()), 0)
+                    // Hash-consing makes identity a sufficient test for
+                    // a substitution which cannot change any occurrence.
+                    if std::rc::Rc::ptr_eq(a, b) {
+                        p[1].claim().clone()
+                    } else {
+                        change(p[1].claim(), table, &Change::Replace(a.clone(), b.clone()), 0)
+                    }
                 } else {
                     let (hole, pattern) = match arg.split_once(';') {
                         Some(parts) => parts,
