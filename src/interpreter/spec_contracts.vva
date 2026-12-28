@@ -177,7 +177,9 @@ impl<H: Host> Interpreter<'_, H> {
         self.site = previous;
         Ok(())
     }
-    fn spec_owned_snapshot(&self, ty: usize, value: &Value, parameter: bool) -> Result<u64, RunError> {
+    fn spec_owned_snapshot(
+        &self, function: usize, clause: &ir::SpecClause, ty: usize, value: &Value, parameter: bool,
+    ) -> Result<u64, RunError> {
         let (actual, value) = match self.kind(ty)? {
             TypeKind::Ref { inner, .. } if parameter => {
                 let Value::Reference(reference) = value else {
@@ -194,6 +196,12 @@ impl<H: Host> Interpreter<'_, H> {
         match (self.kind(actual)?, value) {
             (TypeKind::Vec { .. }, Value::Sequence(items)) => Ok(items.len() as u64),
             (TypeKind::Struct { .. }, Value::Aggregate { variant: None, fields }) => {
+                if let Err(mut problem) = self.require_representation(function, actual) {
+                    problem.function = function;
+                    problem.file = clause.file;
+                    problem.line = clause.line;
+                    return Err(problem);
+                }
                 let Some(payload) = fields.first() else {
                     return Err(self.invalid("owned String has no byte owner"));
                 };
@@ -205,7 +213,9 @@ impl<H: Host> Interpreter<'_, H> {
             _ => Err(self.invalid("owned-length observation has an invalid value")),
         }
     }
-    pub(super) fn spec_snapshot(&self, ty: usize, value: &Value, parameter: bool) -> Result<Option<u64>, RunError> {
+    fn spec_snapshot(
+        &self, function: usize, clause: &ir::SpecClause, ty: usize, value: &Value, parameter: bool,
+    ) -> Result<Option<u64>, RunError> {
         match self.kind(ty)? {
             TypeKind::Bool | TypeKind::Int { bits: 64, .. } => {
                 let Value::Bits(word) = value else {
@@ -223,7 +233,7 @@ impl<H: Host> Interpreter<'_, H> {
                 Ok(Some(extent.count as u64))
             }
             _ if self.spec_owned_length_kind(ty, parameter)? =>
-                Ok(Some(self.spec_owned_snapshot(ty, value, parameter)?)),
+                Ok(Some(self.spec_owned_snapshot(function, clause, ty, value, parameter)?)),
             _ => Ok(None),
         }
     }
@@ -313,9 +323,33 @@ impl<H: Host> Interpreter<'_, H> {
         if declaration.requires.is_empty() && declaration.ensures.is_empty() {
             return Ok(Vec::new());
         }
-        let mut values = Vec::new();
-        for (ty, value) in args { values.push(self.spec_snapshot(*ty, value, true)?); }
+        // A clause about another argument must not open a sealed text.
+        // Capture each requested word once, including entry words in ensures.
+        let mut values: Vec<Option<u64>> = vec![None; args.len()];
+        for clause in declaration.requires.iter().chain(declaration.ensures.iter()) {
+            for node in &clause.nodes {
+                let index = match node {
+                    ir::SpecOp::Param(index) | ir::SpecOp::ParamLen(index)
+                    | ir::SpecOp::ParamOwnedLen(index) => *index,
+                    _ => continue,
+                };
+                let (ty, value) = args.get(index)
+                    .ok_or_else(|| self.invalid("specification parameter is outside the call"))?;
+                if values[index].is_none() {
+                    values[index] = self.spec_snapshot(function, clause, *ty, value, true)?;
+                }
+            }
+        }
         Ok(values)
+    }
+    pub(super) fn spec_result(&self, function: usize, ty: usize, value: &Value) -> Result<Option<u64>, RunError> {
+        for clause in &self.program.functions[function].ensures {
+            if clause.nodes.iter().any(|node| matches!(node,
+                ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen)) {
+                return self.spec_snapshot(function, clause, ty, value, false);
+            }
+        }
+        Ok(None)
     }
     pub(super) fn specifications(
         &mut self, function: usize, clauses: &[ir::SpecClause],
