@@ -1,0 +1,131 @@
+//! Independent checks on emitted intermediate programs.
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug)]
+struct Def {
+    block: usize,
+    op: String,
+    args: Vec<usize>,
+    literal: i32,
+}
+
+#[derive(Default)]
+struct Body {
+    defs: BTreeMap<usize, Def>,
+    exits: Vec<Vec<usize>>,
+    edges: Vec<Vec<usize>>,
+}
+
+fn parse(text: &str) -> Body {
+    let mut f = Body::default();
+    let mut block = 0;
+    for line in text.lines() {
+        let mut words = line.split_ascii_whitespace();
+        let op = words.next().unwrap();
+        let fields: Vec<_> = words.collect();
+        let num = |i: usize| fields[i].parse::<usize>().unwrap();
+        match op {
+            "fn" | "end" => (),
+            "block" => block = num(0),
+            "go" => {
+                f.exits.push(vec![]);
+                f.edges.push(vec![num(0)]);
+            }
+            "br" => {
+                f.exits.push(vec![num(0)]);
+                f.edges.push(vec![num(1), num(2)]);
+            }
+            "ret" => {
+                f.exits.push(vec![num(0), num(1)]);
+                f.edges.push(vec![]);
+            }
+            _ => {
+                let (args, literal) = match op {
+                    "lit" | "in" => (vec![], fields[1].parse().unwrap()),
+                    "phi" => ((2..fields.len()).step_by(2).map(num).collect(), 0),
+                    _ => ((1..fields.len()).map(num).collect(), 0),
+                };
+                f.defs.insert(
+                    num(0),
+                    Def {
+                        block,
+                        op: op.into(),
+                        args,
+                        literal,
+                    },
+                );
+            }
+        }
+    }
+    f
+}
+
+fn binary(op: &str, a: i32, b: i32) -> Option<i32> {
+    match op {
+        "add" => Some(a.wrapping_add(b)),
+        "sub" => Some(a.wrapping_sub(b)),
+        "mul" => Some(a.wrapping_mul(b)),
+        "div" if b != 0 => Some(a.wrapping_div(b)),
+        "lt" => Some((a < b) as i32),
+        "eq" => Some((a == b) as i32),
+        _ => None,
+    }
+}
+
+fn fold(f: &mut Body) {
+    let mut constants = BTreeMap::from([(0, 0i32)]);
+    let mut subst = BTreeMap::new();
+    for (&id, d) in &mut f.defs {
+        if d.op == "lit" {
+            constants.insert(id, d.literal);
+        }
+        if d.op == "mov" {
+            subst.insert(id, d.args[0]);
+        }
+        if d.op != "phi" && d.args.len() == 2 {
+            let left = constants.get(&d.args[0]).copied();
+            let right = constants.get(&d.args[1]).copied();
+            if let Some(x) = left.zip(right).and_then(|(a, b)| binary(&d.op, a, b)) {
+                d.op = "lit".into();
+                d.args.clear();
+                d.literal = x;
+                constants.insert(id, x);
+            } else if matches!(
+                (d.op.as_str(), right),
+                ("add" | "sub", Some(0)) | ("mul" | "div", Some(1))
+            ) {
+                subst.insert(id, d.args[0]);
+            }
+        }
+        if let Some(&other) = subst.get(&id) {
+            if let Some(&v) = constants.get(&other) {
+                constants.insert(id, v);
+            }
+        }
+    }
+    replace(f, subst);
+}
+
+fn replace(f: &mut Body, subst: BTreeMap<usize, usize>) {
+    for key in subst.keys() {
+        f.defs.remove(key);
+    }
+    for arg in f
+        .defs
+        .values_mut()
+        .flat_map(|d| &mut d.args)
+        .chain(f.exits.iter_mut().flatten())
+    {
+        while let Some(&v) = subst.get(arg) {
+            *arg = v;
+        }
+    }
+}
+
+pub fn counts(text: &str) {
+    for program in text.split_terminator('%') {
+        let mut f = parse(program);
+        fold(&mut f);
+        println!("{}", f.defs.len());
+    }
+}

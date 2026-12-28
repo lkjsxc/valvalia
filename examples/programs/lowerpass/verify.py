@@ -57,7 +57,7 @@ def check_ssa(body, size, count, dense):
 
 def inspect(name, stage, expected, actual):
     sources = re.findall(r"^source (.+)$", expected, re.M)
-    passes = ["ssa"] if stage >= 5 else []
+    passes = ["ssa", "fold"][:max(0, stage - 4)]
     dumps = list(DUMP.finditer(actual))
     assert len(dumps) == len(sources) * len(passes), name
     for i, match in enumerate(dumps):
@@ -67,3 +67,11 @@ def inspect(name, stage, expected, actual):
         assert result == want, f"{name} {label} expected {want}, got {result}"
         check_ssa(body, int(size), int(count), label == "ssa")
     return DUMP.sub("", actual)
+
+
+def counts(oracle, run, actual, labels):
+    dumps = [d.groups() for d in DUMP.finditer(actual)]
+    inputs = "".join(d[3] + "%" for d in dumps if d[0] == "ssa")
+    expected = run([oracle, "counts"], inputs).split()
+    observed = [d[1] for d in dumps if d[0] in labels]
+    assert observed == expected, (observed, expected)

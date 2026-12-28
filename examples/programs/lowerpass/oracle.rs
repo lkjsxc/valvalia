@@ -1,3 +1,4 @@
+mod analysis;
 // Independent source model. Keep instructions as token strings.
 use std::fmt::Write;
 use std::io::{self, Read};
@@ -144,6 +145,9 @@ fn reference(s: &str, stage: usize) -> String {
 fn main() {
     let mut source = String::new();
     io::stdin().read_to_string(&mut source).unwrap();
+    if std::env::args().nth(1).as_deref() == Some("counts") {
+        return analysis::counts(&source);
+    }
     let (n, s) = source.split_once('\n').unwrap();
     for p in s.split('%') {
         print!("{}%\n", reference(p, n.parse().unwrap()));

@@ -1,0 +1,67 @@
+use crate::model::*;
+use crate::passes::{self, Action, Pass, Plan};
+use crate::execute::binary;
+
+pub struct Fold {}
+
+struct Rule {
+    matches: Box<dyn Fn(Op, i32) -> bool>,
+}
+
+fn identities() -> Vec<Rule> {
+    let mut rules = Vec::new();
+    for (op, unit) in [(Op::Add, 0), (Op::Sub, 0), (Op::Mul, 1), (Op::Div, 1)] {
+        rules.push(Rule {
+            matches: Box::new(move |candidate, rhs| candidate == op && rhs == unit),
+        });
+    }
+    rules
+}
+
+fn simplify(i: Inst, known: &[Option<i32>], rules: &[Rule]) -> Action {
+    if i.op == Op::Copy { return Action::Alias(i.x); }
+    if i.op.arity() != 2 { return Action::Keep; }
+    if let Some(y) = known[i.y.0] {
+        if let Some(x) = known[i.x.0] {
+            // A zero divisor stays in the program, even for an unused result.
+            if let Some(n) = binary(i.op, x, y) {
+                return Action::Constant(n);
+            }
+        }
+        for rule in rules {
+            if (rule.matches)(i.op, y) {
+                return Action::Alias(i.x);
+            }
+        }
+    }
+    Action::Keep
+}
+
+impl Pass<Function> for Fold {
+    type Analysis = Plan;
+    fn run(&self, f: &Function) -> Plan {
+        let mut edits = passes::plan(f, "fold");
+        let mut known: Vec<Option<i32>> = vec![None; f.size];
+        known[0] = Some(0);
+        let rules = identities();
+        // Numbering follows dominator preorder. All ordinary operands have
+        // already been visited. A phi is deliberately opaque here.
+        let mut defs: Vec<Option<Inst>> = vec![None; f.size];
+        for b in &f.blocks {
+            for i in &b.code { defs[i.dst.0] = Some(*i); }
+        }
+        for v in 1..f.size {
+            let Some(mut i) = defs[v] else { continue };
+            i.x = edits.resolve(i.x);
+            i.y = edits.resolve(i.y);
+            let action = simplify(i, &known, &rules);
+            edits.actions[v] = action;
+            known[v] = match action {
+                Action::Constant(n) => Some(n),
+                Action::Alias(to) => known[to.0],
+                _ => if i.op == Op::Literal { Some(i.imm) } else { None },
+            };
+        }
+        edits
+    }
+}

@@ -1,3 +1,5 @@
+mod uses;
+mod fold;
 mod ssa;
 mod bits;
 mod passes;
@@ -22,6 +24,7 @@ fn process(f: &mut model::Function, stage: usize, text: &mut String) {
     if stage < 5 { return; }
     ssa::convert(f, &cfg, &dom);
     display::dump(f, "ssa", text);
+    if stage >= 6 { passes::optimize(f, stage, text); }
 }
 
 fn batch(source: &str, stage: usize) -> String {

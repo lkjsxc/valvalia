@@ -2,3 +2,86 @@ pub trait Pass<T> {
     type Analysis;
     fn run(&self, input: &T) -> Self::Analysis;
 }
+
+use crate::model::*;
+use crate::uses;
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Keep,
+    Delete,
+    Constant(i32),
+    Alias(Value),
+}
+
+pub struct Plan {
+    pub name: String,
+    pub actions: Vec<Action>,
+}
+
+pub fn plan(f: &Function, name: &str) -> Plan {
+    Plan { name: String::from(name), actions: vec![Action::Keep; f.size] }
+}
+
+impl Plan {
+    pub fn resolve(&self, value: Value) -> Value {
+        match self.actions[value.0] {
+            Action::Alias(other) => other,
+            _ => value,
+        }
+    }
+
+    fn retained(&self, dst: Value) -> bool {
+        match self.actions[dst.0] {
+            Action::Keep | Action::Constant(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn apply(&self, f: &mut Function) {
+        // Every alias already names a retained definition. Rewrite all
+        // operands before compacting either instruction or phi indices.
+        if self.actions.iter().any(|a| matches!(a, Action::Alias(_))) {
+            let sites = uses::index(f);
+            for v in 0..f.size {
+                if let Action::Alias(to) = self.actions[v] {
+                    for site in sites.of(Value(v)) {
+                        uses::replace(f, site, to);
+                    }
+                }
+            }
+        }
+        for b in &mut f.blocks {
+            for i in &mut b.code {
+                if let Action::Constant(n) = self.actions[i.dst.0] {
+                    i.op = Op::Literal;
+                    i.imm = n;
+                    i.x = Value(0);
+                    i.y = Value(0);
+                }
+            }
+            b.code.retain(|i| self.retained(i.dst));
+            b.phis.retain(|p| self.retained(p.dst));
+        }
+    }
+}
+
+pub fn optimize(f: &mut Function, stage: usize, text: &mut String) {
+    let mut pipeline: Vec<Box<dyn Rewrite>> = Vec::new();
+    pipeline.push(Box::new(crate::fold::Fold {}));
+    for pass in &pipeline {
+        let edits = pass.analyze(f);
+        edits.apply(f);
+        crate::display::dump(f, &edits.name, text);
+    }
+}
+
+trait Rewrite {
+    fn analyze(&self, f: &Function) -> Plan;
+}
+
+impl<T: Pass<Function, Analysis = Plan>> Rewrite for T {
+    fn analyze(&self, f: &Function) -> Plan {
+        self.run(f)
+    }
+}

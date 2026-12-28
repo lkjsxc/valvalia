@@ -1,0 +1,14 @@
+struct Uses { sites: Vec<Vec<usize>> }
+impl Uses {
+    fn of<'a>(&'a self, v: usize) -> impl Iterator<Item = usize> + 'a {
+        self.sites[v].iter().copied()
+    }
+    fn replace(&mut self, old: usize, new: usize) {
+        for index in self.of(old) { self.sites[new].push(index); }
+        self.sites[old].clear();
+    }
+}
+fn main() {
+    let mut uses = Uses { sites: vec![vec![1usize], vec![]] };
+    uses.replace(0, 1);
+}
