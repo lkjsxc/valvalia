@@ -1,0 +1,10 @@
+pub fn main() {
+    let long = String::from("abc");
+    let remember;
+    {
+        let short = String::from("x");
+        let token = &long[..];
+        remember = move || token.len();
+    }
+    let size = remember();
+}

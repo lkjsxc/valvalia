@@ -1,0 +1,130 @@
+// Prepare a batch before starting either worker. The catalog is frozen
+// once preparation ends. It holds both successful compilations and errors,
+// so a bad grammar has the same effect on every dependent request.
+use crate::config::{self, Config};
+use crate::expression::{self, Expression};
+use crate::rules::{self, Rules};
+
+pub struct Catalog<'a> {
+    arithmetic: Expression,
+    configuration: Config,
+    names: Vec<&'a str>,
+    named: Vec<Result<Rules, String>>,
+}
+
+pub fn catalog<'a>() -> Catalog<'a> {
+    Catalog {
+        arithmetic: Expression {},
+        configuration: Config {},
+        names: Vec::new(),
+        named: Vec::new(),
+    }
+}
+
+enum Kind {
+    Arithmetic,
+    Configuration,
+    Named(usize),
+    Probe(String),
+    Invalid,
+    TooLong,
+    BadGrammar,
+}
+
+pub struct Request<'a> {
+    kind: Kind,
+    text: &'a str,
+    cached: bool,
+    stats: bool,
+}
+
+fn request<'a>(kind: Kind, text: &'a str, cached: bool) -> Request<'a> {
+    Request { kind, text, cached, stats: false }
+}
+
+impl<'a> Catalog<'a> {
+    fn intern(&mut self, spec: &'a str) -> usize {
+        for (id, name) in self.names.iter().enumerate() {
+            if *name == spec {
+                return id;
+            }
+        }
+        let id = self.names.len();
+        self.names.push(spec);
+        self.named.push(rules::compile(spec));
+        id
+    }
+
+    fn prepare(&mut self, raw: &'a str) -> Request<'a> {
+        if raw.len() > crate::limits::REQUEST_BYTES {
+            return request(Kind::TooLong, "", false);
+        }
+        if raw.is_empty() || raw.as_bytes()[0] >= 128 {
+            return request(Kind::Invalid, "", false);
+        }
+        let op = raw.as_bytes()[0];
+        let body = &raw[1..];
+        match op {
+            b'X' | b'x' => request(Kind::Arithmetic, body, op == b'x'),
+            b'K' | b'k' => request(Kind::Configuration, body, op == b'k'),
+            b'R' | b'r' | b'Z' => {
+                match body.split_once(':') {
+                    Some((spec, text)) => {
+                        let id = self.intern(spec);
+                        Request {
+                            kind: Kind::Named(id),
+                            text,
+                            cached: op != b'R',
+                            stats: op == b'Z',
+                        }
+                    }
+                    None => request(Kind::BadGrammar, body, false),
+                }
+            }
+            _ => request(Kind::Probe(crate::run(raw)), raw, false),
+        }
+    }
+
+    pub fn plan(&mut self, input: &'a [Vec<u8>]) -> Vec<Request<'a>> {
+        let mut requests = Vec::new();
+        for bytes in input {
+            match std::str::from_utf8(bytes) {
+                Ok(raw) => requests.push(self.prepare(raw)),
+                Err(_) => requests.push(request(Kind::Invalid, "", false)),
+            }
+        }
+        requests
+    }
+
+    fn execute(&self, job: &Request) -> String {
+        match &job.kind {
+            Kind::Arithmetic => expression::parse(&self.arithmetic, job.text, job.cached),
+            Kind::Configuration => config::parse(&self.configuration, job.text, job.cached),
+            Kind::Named(id) => {
+                match &self.named[*id] {
+                    Ok(grammar) => rules::parse(grammar, job.text, job.cached, job.stats),
+                    Err(message) => message.clone(),
+                }
+            }
+            Kind::Probe(value) => value.clone(),
+            Kind::Invalid => String::from("invalid request"),
+            Kind::TooLong => String::from("request limit"),
+            Kind::BadGrammar => String::from("syntax"),
+        }
+    }
+}
+
+fn worker(grammars: &Catalog, jobs: &[Request]) -> Vec<String> {
+    let mut results = Vec::new();
+    for job in jobs {
+        results.push(grammars.execute(job));
+    }
+    results
+}
+
+// The caller writes both halves in order after the join. Workers receive
+// only borrowed immutable data and create a fresh Session per input.
+pub fn process(grammars: &Catalog, jobs: &[Request]) -> (Vec<String>, Vec<String>) {
+    let mid = jobs.len() / 2;
+    par { worker(grammars, &jobs[..mid]), worker(grammars, &jobs[mid..]) }
+}

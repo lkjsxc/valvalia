@@ -1,0 +1,7 @@
+fn first(text: &str) -> &str { &text[..1] }
+pub fn main() {
+    let mut input = String::from("abc");
+    let result = first(&input);
+    let size = result.len();
+    input.push('x');
+}

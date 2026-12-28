@@ -1,0 +1,72 @@
+use crate::walk::{self, Event};
+use crate::tree::Tree;
+use crate::lex::skip;
+
+pub enum Kind {
+    Overflow,
+    DivisionByZero,
+}
+
+pub struct Fault {
+    pub at: usize,
+    pub kind: Kind,
+}
+
+fn checked(value: Option<i64>, at: usize) -> Result<i64, Fault> {
+    match value {
+        Some(n) => Ok(n),
+        None => Err(Fault { at, kind: Kind::Overflow }),
+    }
+}
+
+fn binary(op: u8, a: i64, b: i64, at: usize) -> Result<i64, Fault> {
+    match op {
+        b'+' => checked(a.checked_add(b), at),
+        b'-' => checked(a.checked_sub(b), at),
+        b'*' => checked(a.checked_mul(b), at),
+        _ => {
+            if b == 0 {
+                return Err(Fault { at, kind: Kind::DivisionByZero });
+            }
+            checked(a.checked_div(b), at)
+        }
+    }
+}
+
+// Children leave in evaluation order. Each completed subtree places
+// one value on the stack. Binary operators pop the right operand first.
+fn reduce(tree: &Tree, text: &str, id: usize, values: &mut Vec<i64>) -> Result<i64, Fault> {
+    let node = &tree.nodes[id];
+    match node.children.len() {
+        0 => {
+            let value = text[node.start..node.end].parse::<i64>().ok();
+            checked(value, node.start)
+        }
+        1 => {
+            let value = values.pop().unwrap();
+            if node.tag == "neg" {
+                checked(value.checked_neg(), node.start)
+            } else {
+                Ok(value)
+            }
+        }
+        _ => {
+            let right = values.pop().unwrap();
+            let left = values.pop().unwrap();
+            let op = skip(text, tree.end(node.children[0]));
+            binary(text.as_bytes()[op], left, right, op)
+        }
+    }
+}
+
+// Delay evaluation until the input has passed the whole grammar.
+pub fn evaluate(tree: &Tree, text: &str, root: usize) -> Result<i64, Fault> {
+    let mut values = Vec::new();
+    for event in walk::from(tree, root) {
+        if let Event::Leave(id) = event {
+            let result = reduce(tree, text, id, &mut values)?;
+            values.push(result);
+        }
+    }
+    Ok(values.pop().unwrap())
+}

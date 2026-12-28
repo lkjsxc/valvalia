@@ -1,0 +1,70 @@
+// A grammar lends nothing. Quantify the input lifetime on the method.
+// This form works with a fixed token type, even for nullable matches.
+use crate::peg::{Recognize, Sequence, word};
+
+pub struct Token<'a> {
+    pub matched: &'a str,
+    pub rest: &'a str,
+}
+
+pub trait Capture {
+    fn take<'a>(&self, text: &'a str) -> Option<Token<'a>>;
+}
+
+pub struct Span<P> {
+    pub parser: P,
+}
+
+impl<P: Recognize> Capture for Span<P> {
+    fn take<'a>(&self, text: &'a str) -> Option<Token<'a>> {
+        let end = self.parser.scan(text, 0).ok()?;
+        Some(Token { matched: &text[..end], rest: &text[end..] })
+    }
+}
+
+pub fn both<'a, 'b, C: Capture>(
+    parser: &C,
+    left: &'a str,
+    right: &'b str,
+) -> Option<(Token<'a>, Token<'b>)> {
+    let first = parser.take(left)?;
+    let second = parser.take(right)?;
+    Some((first, second))
+}
+
+fn compare(left: &str, right: &str) -> String {
+    let tokens = {
+        let parser = Span {
+            parser: Sequence { left: word("a"), right: word("b") },
+        };
+        both(&parser, left, right)
+    };
+    match tokens {
+        Some((a, b)) => format!("{}[{}] {}[{}]", a.matched, a.rest, b.matched, b.rest),
+        None => String::from("miss"),
+    }
+}
+
+pub fn run(request: &str) -> String {
+    match request.split_once(':') {
+        Some((a, b)) => {
+            let owned = b.to_string();
+            compare(a, &owned)
+        }
+        None => String::from("syntax"),
+    }
+}
+
+// Return the first result after the second input and the parser are gone.
+// Both the empty match and an empty tail are representable here.
+fn keep_first<'a>(input: &'a str) -> Token<'a> {
+    let short = String::from("other");
+    let parser = Span { parser: word("") };
+    let (first, _) = both(&parser, input, &short).unwrap();
+    first
+}
+
+pub fn nullable(text: &str) -> String {
+    let first = keep_first(text);
+    format!("{} [{}]", first.matched.len(), first.rest)
+}

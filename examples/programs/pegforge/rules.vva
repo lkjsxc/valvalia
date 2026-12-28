@@ -1,0 +1,280 @@
+// Compact named grammar. A capital letter calls a rule. Other ASCII
+// characters in an alternative consume themselves.
+use crate::engine::{self, Grammar, Session};
+use crate::peg::Failure;
+use crate::diagnostic::merge;
+use crate::pattern::{capital, literal, split_body, Step, Atom, Mode};
+
+struct Rule {
+    name: u8,
+    choices: Vec<Vec<Step>>,
+}
+
+pub struct Rules {
+    entries: Vec<Rule>,
+}
+
+pub fn compile(source: &str) -> Result<Rules, String> {
+    let mut grammar = Rules { entries: Vec::new() };
+    for line in source.split(';') {
+        let bytes = line.as_bytes();
+        if bytes.len() < 2 || !capital(bytes[0]) || bytes[1] != b'=' {
+            return Err(String::from("syntax"));
+        }
+        for byte in bytes {
+            if *byte >= 127 || *byte < 32 {
+                return Err(String::from("syntax"));
+            }
+        }
+        let name = bytes[0];
+        if grammar.find(name).is_some() {
+            return Err(format!("duplicate {}", name as char));
+        }
+        grammar.entries.push(Rule { name, choices: split_body(&line[2..])? });
+    }
+    grammar.validate()?;
+    Ok(grammar)
+}
+
+impl Rules {
+    fn find(&self, name: u8) -> Option<usize> {
+        for (id, rule) in self.entries.iter().enumerate() {
+            if rule.name == name {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    // Compute nullability to a fixed point. A call can be on the left
+    // edge even after a sequence of calls that all admit the empty word.
+    fn nullable(&self) -> Vec<bool> {
+        let mut empty = vec![false; self.entries.len()];
+        loop {
+            let mut changed = false;
+            for (id, rule) in self.entries.iter().enumerate() {
+                if empty[id] { continue; }
+                for arm in &rule.choices {
+                    let mut possible = true;
+                    for symbol in arm {
+                        if symbol.skips() { continue; }
+                        if !self.can_skip(symbol, &empty) {
+                            possible = false;
+                            break;
+                        }
+                    }
+                    if possible {
+                        empty[id] = true;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if !changed { return empty; }
+        }
+    }
+
+    fn can_skip(&self, step: &Step, empty: &[bool]) -> bool {
+        match step.target() {
+            Some(name) => empty[self.find(name).unwrap()],
+            None => false,
+        }
+    }
+
+    fn cycle(&self, stack: &[usize], id: usize) -> String {
+        let mut path = String::from("cycle ");
+        let mut include = false;
+        for item in stack {
+            if *item == id { include = true; }
+            if include {
+                path.push(self.entries[*item].name as char);
+                path.push('>');
+            }
+        }
+        path.push(self.entries[id].name as char);
+        path
+    }
+
+    fn visit(&self, id: usize, nullable: &[bool], stack: &mut Vec<usize>, done: &mut [bool]) -> Result<(), String> {
+        if done[id] { return Ok(()); }
+        if stack.contains(&id) {
+            return Err(self.cycle(stack, id));
+        }
+        stack.push(id);
+        for arm in &self.entries[id].choices {
+            for symbol in arm {
+                if let Some(name) = symbol.target() {
+                    let next = self.find(name).unwrap();
+                    self.visit(next, nullable, stack, done)?;
+                }
+                if !symbol.skips() && !self.can_skip(symbol, nullable) {
+                    break;
+                }
+            }
+        }
+        stack.pop();
+        done[id] = true;
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for rule in &self.entries {
+            for arm in &rule.choices {
+                for symbol in arm {
+                    if let Some(name) = symbol.target() {
+                        if self.find(name).is_none() {
+                            return Err(format!("unknown {}", name as char));
+                        }
+                    }
+                }
+            }
+        }
+        let empty = self.nullable();
+        let mut done = vec![false; self.entries.len()];
+        let mut stack = Vec::new();
+        for id in 0..self.entries.len() {
+            self.visit(id, &empty, &mut stack, &mut done)?;
+        }
+        Ok(())
+    }
+
+    fn atom(&self, state: &mut Session, atom: &Atom, at: usize) -> Result<(usize, Option<usize>), Failure> {
+        state.budget.step(at)?;
+        match atom {
+            Atom::Call(name) => {
+                let id = self.find(*name).unwrap();
+                let child = state.call(self, id, at)?;
+                Ok((state.tree.end(child), Some(child)))
+            }
+            Atom::Class(class) => {
+                let end = class.scan(state.text, at)?;
+                Ok((end, None))
+            }
+            Atom::Scalar => {
+                let end = crate::charset::scalar(state.text, at)?;
+                Ok((end, None))
+            }
+            Atom::End => {
+                let end = crate::charset::end(state.text, at)?;
+                Ok((end, None))
+            }
+            Atom::Text(word) => {
+                let end = literal(state.text, at, word)?;
+                Ok((end, None))
+            }
+        }
+    }
+
+    fn predicate(&self, state: &mut Session, step: &Step, start: usize) -> Result<usize, Failure> {
+        let succeeds = self.atom(state, &step.atom, start).is_ok();
+        let positive = matches!(step.mode, Mode::Positive);
+        if succeeds == positive {
+            Ok(start)
+        } else if positive {
+            Err(engine::error(start, "lookahead"))
+        } else {
+            Err(engine::error(start, "exclusion"))
+        }
+    }
+
+    fn execute(&self, state: &mut Session, step: &Step, start: usize, children: &mut Vec<usize>) -> Result<usize, Failure> {
+        if matches!(step.mode, Mode::Positive | Mode::Negative) {
+            return self.predicate(state, step, start);
+        }
+        let mut at = start;
+        loop {
+            match self.atom(state, &step.atom, at) {
+                Ok((end, child)) => {
+                    if let Some(id) = child {
+                        children.push(id);
+                    }
+                    if matches!(step.mode, Mode::Once | Mode::Optional) {
+                        return Ok(end);
+                    }
+                    if at == end {
+                        return Err(state.budget.stop(at, "progress"));
+                    }
+                    at = end;
+                }
+                Err(failure) => {
+                    if matches!(step.mode, Mode::Optional | Mode::Many) || at != start {
+                        return Ok(at);
+                    }
+                    return Err(failure);
+                }
+            }
+        }
+    }
+
+    // Carry failures from earlier alternatives through successful child
+    // nodes. A later required token can fail before the position inspected
+    // by a longer alternative. Cache hits recover the same information.
+    fn child_failures(&self, state: &Session, children: &[usize], mut best: Failure) -> Failure {
+        for child in children {
+            if let Some(e) = &state.tree.nodes[*child].recovered {
+                best = merge(best, e.clone());
+            }
+        }
+        best
+    }
+
+    fn sequence(&self, state: &mut Session, arm: &[Step], start: usize) -> Result<(usize, Vec<usize>), Failure> {
+        let mut children = Vec::new();
+        let mut at = start;
+        for step in arm {
+            match self.execute(state, step, at, &mut children) {
+                Ok(next) => at = next,
+                Err(e) => return Err(self.child_failures(state, &children, e)),
+            }
+        }
+        Ok((at, children))
+    }
+}
+
+impl Grammar for Rules {
+    fn apply(&self, state: &mut Session, id: usize, at: usize) -> Result<usize, Failure> {
+        let rule = &self.entries[id];
+        let mut best = engine::error(at, "");
+        for arm in &rule.choices {
+            state.budget.status()?;
+            match self.sequence(state, arm, at) {
+                Ok((end, children)) => {
+                    best = self.child_failures(state, &children, best);
+                    let name = format!("{}", rule.name as char);
+                    let node = state.tree.add(name, at, end, children);
+                    if !best.expected.is_empty() {
+                        state.tree.nodes[node].recovered = Some(best);
+                    }
+                    return Ok(node);
+                }
+                Err(e) => best = merge(best, e),
+            }
+        }
+        Err(best)
+    }
+}
+
+pub fn run(request: &str, cached: bool, stats: bool) -> String {
+    let (grammar, text) = match request.split_once(':') {
+        Some(pair) => pair,
+        None => return String::from("syntax"),
+    };
+    let rules = match compile(grammar) {
+        Ok(rules) => rules,
+        Err(e) => return e,
+    };
+    parse(&rules, text, cached, stats)
+}
+
+pub fn parse(rules: &Rules, text: &str, cached: bool, stats: bool) -> String {
+    let mut state = engine::new(text, cached);
+    let output = match state.whole(rules) {
+        Ok(root) => state.tree.render(root),
+        Err(e) => crate::diagnostic::render(text, e),
+    };
+    if stats {
+        format!("{} {output}", state.memo.stats())
+    } else {
+        output
+    }
+}

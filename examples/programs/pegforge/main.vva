@@ -1,0 +1,124 @@
+mod capture;
+mod walk;
+mod limits;
+mod charset;
+mod escapes;
+mod batch;
+mod pattern;
+mod memo;
+mod diagnostic;
+mod config;
+mod keys;
+mod quoted;
+mod lex;
+mod expression;
+mod arithmetic;
+mod tree;
+mod engine;
+mod rules;
+mod peg;
+use peg::{Repeat, Quantifier, Ahead, Recognize, Choice, Sequence, word};
+mod combine;
+mod parser;
+mod terminal;
+
+use parser::{Miss, Parser};
+use terminal::{Literal, End, range};
+
+fn fail(source: &str, e: Miss) -> String {
+    format!("err {} {}", source.len() - e.suffix.len(), e.expected)
+}
+
+fn prefix(text: &str) -> &str {
+    let ab = Literal { text: "ab" };
+    match ab.parse(text, 0) {
+        Ok((word, _)) => word,
+        Err(_) => &text[..0],
+    }
+}
+
+fn run(request: &str) -> String {
+    let s = &request[1..];
+    let ab = Literal { text: "ab" };
+    match request.as_bytes()[0] {
+        b'U' => capture::nullable(s),
+        b'V' => capture::run(s),
+        b'H' => diagnostic::probe(s),
+        b'?' | b'*' | b'+' => {
+            let quantifier = match request.as_bytes()[0] {
+                b'?' => Quantifier::Optional,
+                b'*' => Quantifier::Star,
+                _ => Quantifier::Plus,
+            };
+            let body = if s.starts_with("~") { word("") } else { word("a") };
+            let repeat = Repeat { body, quantifier };
+            match repeat.count(s, 0) {
+                Ok((count, n)) => format!("{count} {n} [{}]", &s[n..]),
+                Err(e) => format!("err {} {}", e.at, e.expected),
+            }
+        }
+        b'P' | b'N' | b'B' => {
+            let inner = Ahead {
+                inner: Sequence { left: word("a"), right: word("b") },
+                positive: !request.starts_with("B"),
+            };
+            let outer = Ahead { inner, positive: request.starts_with("P") };
+            match outer.scan(s, 0) {
+                Ok(n) => format!("ok {n}"),
+                Err(e) => format!("err {}", e.at),
+            }
+        }
+        b'C' | b'F' => {
+            let last = if request.starts_with("C") { "c" } else { "bc" };
+            let alternatives = Choice {
+                first: Sequence { left: word("a"), right: word("b") },
+                second: Sequence { left: word("a"), right: word(last) },
+            };
+            match alternatives.select(s, 0) {
+                Ok((branch, end)) => format!("branch {branch} {end}"),
+                Err(e) => format!("err {}", e.at),
+            }
+        }
+        b'S' => {
+            let pair = combine::Then { first: ab, second: range("digit", b'0', b'9') };
+            match pair.parse(s, 0) {
+                Ok(((word, byte), n)) => format!("ok {n} {word} {byte}"),
+                Err(e) => fail(s, e),
+            }
+        }
+        b'L' => match ab.parse(s, 0) {
+            Ok((word, n)) => format!("ok {n} {word}"),
+            Err(e) => fail(s, e),
+        },
+        b'D' => match range("digit", b'0', b'9').parse(s, 0) {
+            Ok((_, n)) => format!("ok {n} {}", &s[..n]),
+            Err(e) => fail(s, e),
+        },
+        b'E' => match (End {}).parse(s, 0) {
+            Ok((_, n)) => format!("ok {n} end"),
+            Err(e) => fail(s, e),
+        },
+        b'T' => {
+            let second = String::from("abc");
+            let (a, b) = parser::twice(prefix, s, &second);
+            if a.is_empty() || b.is_empty() { String::from("miss") } else { format!("{a}/{b}") }
+        }
+        _ => String::from("unknown"),
+    }
+}
+
+fn write(out: &mut Stdout, results: &[String]) {
+    for value in results {
+        out.write(value.as_bytes());
+        out.write(b"\n");
+    }
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout, threads: Threads) {
+    let args = args.args();
+    let mut grammars = batch::catalog();
+    let jobs = grammars.plan(&args);
+    let (first, second) = batch::process(&grammars, &jobs);
+    write(&mut out, &first);
+    write(&mut out, &second);
+}

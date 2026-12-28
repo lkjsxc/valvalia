@@ -1,0 +1,130 @@
+// Positions are byte offsets on character boundaries. Failure records the
+// deepest inspection independently of the caller's restart position.
+#[derive(Clone)]
+pub struct Failure {
+    pub at: usize,
+    pub expected: String,
+}
+
+pub trait Recognize {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure>;
+}
+
+pub struct Word {
+    pub value: &'static str,
+}
+
+impl Recognize for Word {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        if text[start..].starts_with(self.value) {
+            Ok(start + self.value.len())
+        } else {
+            Err(Failure { at: start, expected: self.value.to_string() })
+        }
+    }
+}
+
+pub struct Sequence<A, B> {
+    pub left: A,
+    pub right: B,
+}
+
+impl<A: Recognize, B: Recognize> Recognize for Sequence<A, B> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let next = self.left.scan(text, start)?;
+        self.right.scan(text, next)
+    }
+}
+
+pub struct Choice<A, B> {
+    pub first: A,
+    pub second: B,
+}
+
+impl<A: Recognize, B: Recognize> Choice<A, B> {
+    pub fn select(&self, text: &str, start: usize) -> Result<(usize, usize), Failure> {
+        let missed = match self.first.scan(text, start) {
+            Ok(end) => return Ok((1, end)),
+            Err(error) => error,
+        };
+        match self.second.scan(text, start) {
+            Ok(end) => Ok((2, end)),
+            Err(other) => {
+                Err(crate::diagnostic::merge(missed, other))
+            }
+        }
+    }
+}
+
+impl<A: Recognize, B: Recognize> Recognize for Choice<A, B> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let (_, end) = self.select(text, start)?;
+        Ok(end)
+    }
+}
+
+pub fn word(value: &'static str) -> Word {
+    Word { value }
+}
+
+// Lookahead discards both consumption and inner expectations.
+pub struct Ahead<P> {
+    pub inner: P,
+    pub positive: bool,
+}
+
+impl<P: Recognize> Recognize for Ahead<P> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let success = self.inner.scan(text, start).is_ok();
+        if success == self.positive {
+            return Ok(start);
+        }
+        let expected = if self.positive { "lookahead" } else { "exclusion" };
+        Err(Failure { at: start, expected: expected.to_string() })
+    }
+}
+
+pub enum Quantifier {
+    Optional,
+    Star,
+    Plus,
+}
+
+pub struct Repeat<P> {
+    pub body: P,
+    pub quantifier: Quantifier,
+}
+
+impl<P: Recognize> Repeat<P> {
+    pub fn count(&self, text: &str, start: usize) -> Result<(usize, usize), Failure> {
+        let mut at = start;
+        let mut count = 0usize;
+        loop {
+            match self.body.scan(text, at) {
+                Ok(next) => {
+                    count += 1;
+                    if matches!(self.quantifier, Quantifier::Optional) {
+                        return Ok((count, next));
+                    }
+                    if next == at {
+                        return Err(Failure { at, expected: String::from("progress") });
+                    }
+                    at = next;
+                }
+                Err(error) => {
+                    if count == 0 && matches!(self.quantifier, Quantifier::Plus) {
+                        return Err(error);
+                    }
+                    return Ok((count, at));
+                }
+            }
+        }
+    }
+}
+
+impl<P: Recognize> Recognize for Repeat<P> {
+    fn scan(&self, text: &str, start: usize) -> Result<usize, Failure> {
+        let (_, end) = self.count(text, start)?;
+        Ok(end)
+    }
+}

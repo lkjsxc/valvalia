@@ -1,0 +1,16 @@
+use crate::parser::{Miss, Parser};
+
+pub struct Then<A, B> {
+    pub first: A,
+    pub second: B,
+}
+
+impl<'a> Parser<'a> for Then<crate::terminal::Literal, crate::terminal::Class> {
+    type Output = (&'a str, u8);
+
+    fn parse(&self, source: &'a str, at: usize) -> Result<((&'a str, u8), usize), Miss<'a>> {
+        let (left, mid) = self.first.parse(source, at)?;
+        let (right, end) = self.second.parse(source, mid)?;
+        Ok(((left, right), end))
+    }
+}

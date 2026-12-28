@@ -1,0 +1,55 @@
+// A left-associative chain can be much deeper than the rule call
+// stack that built it. Walk the reachable tree with one heap frame per
+// ancestor. A repeated memoized child is visited once per incoming edge.
+use crate::tree::Tree;
+
+pub enum Event {
+    Enter(usize),
+    Between,
+    Leave(usize),
+}
+
+struct Frame {
+    id: usize,
+    child: usize,
+}
+
+pub struct Walk<'a> {
+    tree: &'a Tree,
+    path: Vec<Frame>,
+    pending: Option<usize>,
+}
+
+pub fn from(tree: &Tree, root: usize) -> Walk {
+    Walk { tree, path: Vec::new(), pending: Some(root) }
+}
+
+impl<'a> Iterator for Walk<'a> {
+    type Item = Event;
+
+    fn next(&mut self) -> Option<Event> {
+        loop {
+            if let Some(id) = self.pending {
+                self.pending = None;
+                self.path.push(Frame { id, child: 0 });
+                return Some(Event::Enter(id));
+            }
+            if self.path.is_empty() {
+                return None;
+            }
+            let last = self.path.len() - 1;
+            let id = self.path[last].id;
+            let child = self.path[last].child;
+            let node = &self.tree.nodes[id];
+            if child == node.children.len() {
+                self.path.pop();
+                return Some(Event::Leave(id));
+            }
+            self.path[last].child += 1;
+            self.pending = Some(node.children[child]);
+            if child != 0 {
+                return Some(Event::Between);
+            }
+        }
+    }
+}

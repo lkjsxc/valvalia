@@ -1,0 +1,8 @@
+#[derive(Clone)]
+struct Rule { name: String }
+fn install(rule: Rule) -> usize { rule.name.len() }
+pub fn main() {
+    let rule = Rule { name: String::from("sum") };
+    let size = install(rule.clone());
+    let again = install(rule);
+}
