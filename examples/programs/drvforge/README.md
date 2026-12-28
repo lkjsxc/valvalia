@@ -14,7 +14,7 @@ network, host mounts or added privileges.
 docker pull nixos/nix:2.24.11
 "$VALVALIA_COMPILER" run examples/programs/drvforge/main.vva --entry texts --engine native --grant args --grant out -- foo abc
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 7
+  nice -n 19 ionice -c 3 python3 -B examples/programs/drvforge/check.py "$engine" --through 8
 done
 ```
 
@@ -60,3 +60,9 @@ evaluation. An unknown platform and a discarded string context reach the
 builder selection or execution phase. Output names are a closed schema
 (out, or out and dev). The hash check covers the digest's size and type.
 It cannot tell whether 32 arbitrary bytes describe the intended file.
+
+Stage 8 adds palette.vva. Package definitions implement Package and can
+pass a typed Recipe transformation to configure. A bootstrap recipe
+makes an executable shell wrapper, then nine recipes use its output as
+their builder. The wrapper still uses the image's /bin/sh. The test checks
+the bytes of all ten outputs, including the overridden red pigment.

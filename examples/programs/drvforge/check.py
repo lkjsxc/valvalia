@@ -74,6 +74,10 @@ def compare(engine, through):
         actual = {"/nix/store/" + p.name: p.read_bytes() for p in Path(folder).iterdir()}
     expected = oracle(f'({(HERE / "fixtures.nix").read_text()}) {through}')
     equal(len(expected), 5 + (through >= 3) + 3 * (through >= 5) + 3 * (through >= 6))
+    if through >= 8:
+        packages = oracle((HERE / "palette.nix").read_text())
+        equal(len(packages), 10)
+        expected.update(packages)
     equal(sorted(actual), sorted(expected))
     for path, body in expected.items():
         equal(actual[path], body)
@@ -91,6 +95,19 @@ def compare(engine, through):
         count += 1
     if through >= 6:
         jobs["check-pin"] = b"violet ok\n"
+    if through >= 8:
+        jobs.update({
+            "bootstrap": b'#!/bin/sh\nexec /bin/sh "$@"\n',
+            "red": b"ruby\n",
+            "blue": b"azure\n",
+            "yellow": b"lemon\n",
+            "purple": b"ruby+azure\n",
+            "green": b"azure+lemon\n",
+            "orange": b"lemon+ruby\n",
+            "warm": b"lemon+ruby+ruby\n",
+            "cool": b"ruby+azure+azure+lemon\n",
+            "swatch": b"lemon+ruby+ruby+ruby+azure+azure+lemon\n",
+        })
     if jobs:
         realise(actual, jobs)
     return count + len(jobs)
@@ -129,7 +146,7 @@ def realise(actual, jobs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     options = parser.parse_args()
     done = count = 0
     try:
@@ -140,7 +157,7 @@ def main():
             done = min(options.through, 6)
         if options.through >= 7:
             count += mistakes.check(nix)
-            done = 7
+            done = min(options.through, 8)
     finally:
         state = "complete" if done == options.through else "failed (see exception)"
         print(f"{options.engine} stages {done}/{options.through}, {count} results, {state}")

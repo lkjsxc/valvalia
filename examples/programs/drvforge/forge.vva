@@ -33,6 +33,10 @@ impl Context {
 
     pub fn use_output(&mut self, input: &Output) {
         self.text.push_str(input.path.as_str());
+        self.reference(input);
+    }
+
+    fn reference(&mut self, input: &Output) {
         include(&mut self.paths, &input.drv, input.bit);
         include(&mut self.hashes, &input.modulo, input.bit);
     }
@@ -64,7 +68,7 @@ impl Context {
 
 
 pub enum System { Linux64 }
-pub enum Builder { Shell }
+enum Builder { Shell, Package(String) }
 
 use crate::path;
 use crate::fixed::Fixed;
@@ -72,7 +76,7 @@ use crate::fixed::Fixed;
 pub struct Recipe {
     pub name: String,
     pub system: System,
-    pub builder: Builder,
+    builder: Builder,
     script: Context,
     pub env: BTreeMap<String, String>,
 }
@@ -108,7 +112,10 @@ impl Recipe {
 
     fn aterm(&self, out: &str, dev: Option<&str>, fixed: Option<&Fixed>, modulo: bool) -> String {
         let system = match self.system { System::Linux64 => "x86_64-linux" };
-        let builder = match self.builder { Builder::Shell => "/bin/sh" };
+        let builder = match &self.builder {
+            Builder::Shell => "/bin/sh",
+            Builder::Package(path) => path.as_str(),
+        };
         let mut fields = self.env.clone();
         fields.insert("name".to_string(), self.name.clone());
         fields.insert("builder".to_string(), builder.to_string());
@@ -169,6 +176,12 @@ impl Recipe {
         Single { out: self.install(dir, out, None, None) }
     }
 
+    pub fn write_using(mut self, dir: &mut Directory, builder: &Output) -> Single {
+        self.script.reference(builder);
+        self.builder = Builder::Package(builder.path.as_str().to_string());
+        self.write(dir)
+    }
+
     pub fn write_fixed(&self, dir: &mut Directory, pin: Fixed) -> Single {
         let out = pin.output(&self.name);
         Single { out: self.install(dir, out, None, Some(&pin)) }
@@ -190,4 +203,12 @@ impl Recipe {
         let mut file = dir.create_new("control.txt").unwrap();
         file.write_all(format!("{}\n{}\n", right.as_str(), wrong.as_str()).as_bytes()).unwrap();
     }
+}
+
+pub trait Package {
+    fn recipe(&self) -> Recipe;
+}
+
+pub fn configure<P: Package, F: Fn(Recipe) -> Recipe>(package: &P, change: F) -> Recipe {
+    change(package.recipe())
 }
