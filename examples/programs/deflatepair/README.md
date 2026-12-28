@@ -100,3 +100,14 @@ fragments arrive. The decoder accepts multiple blocks
 within the member and rejects trailing bytes. Frame errors identify byte
 positions in the member. DEFLATE errors identify bit positions in the body,
 except tree errors (width or symbol) and output errors (byte counts).
+
+## PNG exchange
+
+The stage 10 check emits fresh IR from the sibling
+[PNG Stream](../pngstream/README.md) and runs its `encode rgb 8 5`
+and `decode 3` commands with grants `args input out errors status threads=1`.
+It checks PNG lengths and CRCs, concatenates IDAT, decodes the joined
+member with a one-byte stride and compares filter-zero scanlines with
+Rust. In the other direction, Python creates new seven-byte IDAT chunks
+for each of the four encoding policies. Rust checks the filter byte of
+each row and supplies the expected RGB bytes for the PNG decoder.

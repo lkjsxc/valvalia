@@ -89,6 +89,18 @@ fn reference(w:&[&str])->String {
         "cost"=>costs(&d),
         "unzip"=>unzip(&d,w[2].parse().unwrap(),w[3].parse().unwrap()),
         "zip"=>hex(&d),
+        "rows"=>{
+            let row:usize=w[2].parse().unwrap();
+            hex(&d.chunks_exact(row).flat_map(|x|std::iter::once(0).chain(x.iter().copied())).collect::<Vec<_>>())
+        }
+        "pixels"=>{
+            let row:usize=w[2].parse().unwrap();
+            let rows=inflate(&d[2..d.len()-4]).0;
+            assert_eq!(rows.len()%(row+1),0);
+            let mut pixels=vec![];
+            for r in rows.chunks_exact(row+1){assert_eq!(r[0],0);pixels.extend(&r[1..]);}
+            hex(&pixels)
+        }
         _=>panic!()
     }
 }

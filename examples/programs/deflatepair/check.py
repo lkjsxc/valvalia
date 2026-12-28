@@ -130,6 +130,61 @@ def expand(value):
     return result
 
 
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data)))
+
+
+def parse_png(png):
+    signature = b"\x89PNG\r\n\x1a\n"
+    assert png[:8] == signature
+    pos = 8
+    joined = bytearray()
+    prefix = bytearray(signature)
+    while pos < len(png):
+        n, kind = struct.unpack_from(">I4s", png, pos)
+        payload = png[pos+8:pos+8+n]
+        assert png[pos:pos+n+12] == chunk(kind, payload)
+        pos += n + 12
+        if kind == b"IDAT":
+            joined.extend(payload)
+        elif kind == b"IEND":
+            assert pos == len(png) and not payload
+            return bytes(prefix), bytes(joined)
+        else:
+            assert not joined
+            prefix.extend(chunk(kind, payload))
+    raise AssertionError("missing IEND")
+
+
+class Exchange:
+    def __init__(self, engine, root, model):
+        self.model = model
+        ir = root / "pngstream.vvair"
+        run([COMPILER, "ir", HERE.parent / "pngstream/main.vva", "-o", ir], b"")
+        self.cmd = [COMPILER, "run", ir, "--engine", engine]
+        for grant in ("args", "input", "out", "errors", "status", "threads=1"):
+            self.cmd.extend(("--grant", grant))
+        self.cmd.append("--")
+        self.pixels = bytes((x*17 + y*3) % 256 for y in range(5) for x in range(24))
+        png = run(self.cmd + ["encode", "rgb", "8", "5"], self.pixels)
+        self.prefix, self.joined = parse_png(png)
+        self.rows = run([model], f"rows {hx(self.pixels)} 24\n".encode()).decode().strip()
+        assert self.rows == hx(zlib.decompress(self.joined))
+
+    def requests(self):
+        yield f"unzip {hx(self.joined)} 125 1", self.rows
+        for mode in ("stored", "fixed", "dynamic", "auto"):
+            yield f"zip {self.rows} {mode}", self.rows
+
+    def verify(self, stream):
+        pixels = run([self.model], f"pixels {stream.hex()} 24\n".encode())
+        assert pixels.decode().strip() == self.pixels.hex()
+        parts = [chunk(b"IDAT", stream[i:i+7]) for i in range(0, len(stream), 7)]
+        png = self.prefix + b"".join(parts) + chunk(b"IEND", b"")
+        assert run(self.cmd + ["decode", "3"], png) == self.pixels
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
@@ -140,6 +195,10 @@ def main():
         model = Path(td) / "model"
         run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model], b"")
         tests = list(cases(args.through))
+        exchange = None
+        if args.through >= 10:
+            exchange = Exchange(args.engine, Path(td), model)
+            tests.extend(exchange.requests())
         data = "".join(compact(q) + "\n" for q, _ in tests).encode()
         refs = "".join(q + "\n" for q, a in tests if a is None).encode()
         rust = iter(run([model], refs).decode().splitlines())
@@ -166,6 +225,8 @@ def main():
                 stream = bytes.fromhex(got)
                 check = run([model], f"unzip {got} 131072 2\n".encode()).decode().strip()
                 assert check == want
+                if exchange and want == exchange.rows:
+                    exchange.verify(stream)
                 got = hx(zlib.decompress(stream))
             if q.startswith("cost "):
                 got, wire = got.rsplit(" ", 1)
