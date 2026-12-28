@@ -13,7 +13,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
 def run(cmd, data=""):
-    p = subprocess.run(cmd, input=data, capture_output=True, text=True, timeout=480)
+    p = subprocess.run(cmd, input=data, capture_output=True, text=True, timeout=900)
     if p.returncode:
         raise RuntimeError(f"{cmd}\n{p.stderr}\n{p.stdout[-500:]}")
     return p.stdout
@@ -63,6 +63,8 @@ def cases(stage):
         data += (HERE / "fixtures/tiles.txt").read_text()
     if stage >= 10:
         data += (HERE / "fixtures/jobs.txt").read_text()
+    if stage >= 11:
+        data += (HERE / "fixtures/speed.txt").read_text()
     return data
 
 
@@ -119,11 +121,17 @@ def check(engine, stage, tmp, mutant):
     data = cases(stage)
     want = run([oracle], data)
     cmd = [COMPILER, "run", HERE / "main.vva", "--engine", engine,
-           "--grant", "input", "--grant", "out"]
+           "--grant", "clock", "--grant", "input", "--grant", "out"]
     if mutant:
         shadow_control(cmd, oracle, tmp)
         return
     got = run(cmd, data)
+    if stage >= 11:
+        rows = got.splitlines()
+        times = [int(r.split()[1]) for r in rows if r.startswith("elapsed ")]
+        assert len(times) == 3 and min(times) > 0
+        print(engine, "miss shadow reflect ns", *times, flush=True)
+        got = "".join(r + "\n" for r in rows if not r.startswith("elapsed "))
     compare(got, want)
     coverage(got)
     if stage >= 2:

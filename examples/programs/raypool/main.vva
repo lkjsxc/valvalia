@@ -38,7 +38,7 @@ mod error;
 mod fields;
 use crate::error::{Fault, Report};
 
-fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: &mut Stdout) -> Result<(), Report> {
+fn execute(line: &str, clock: &mut Clock, world: &mut scene::Scene, cam: &mut camera::Camera, out: &mut Stdout) -> Result<(), Report> {
     let mut f = fields::fields(line);
     let command = f.take()?;
     match command {
@@ -92,12 +92,20 @@ fn execute(line: &str, world: &mut scene::Scene, cam: &mut camera::Camera, out: 
             frame.write(out);
         }
         "queue" => dispatch::script(world, cam, &mut f, out)?,
+        "bench" => {
+            let plan = grid::plan(cam, &mut f)?;
+            let start = clock.nanoseconds().unwrap();
+            let frame = frame::sequential(world, cam, plan);
+            let elapsed = clock.nanoseconds().unwrap() - start;
+            out.write(format!("elapsed {}\n", elapsed).as_bytes());
+            frame.write(out);
+        }
         _ => return Err(Report::from(Fault::Command)),
     }
     Ok(())
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut clock: Clock, mut input: Stdin, mut out: Stdout) {
     let mut world = scene::empty();
     let mut cam = camera::default_camera();
     let mut chunk = [0u8; 512];
@@ -117,7 +125,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             if line.len() > 512 {
                 out.write(format!("error {} length\n", number).as_bytes());
             } else if let Ok(text) = std::str::from_utf8(&line) {
-                if let Err(e) = execute(text, &mut world, &mut cam, &mut out) {
+                if let Err(e) = execute(text, &mut clock, &mut world, &mut cam, &mut out) {
                     out.write(format!("error {} {}\n", number, e.label()).as_bytes());
                 }
             } else {

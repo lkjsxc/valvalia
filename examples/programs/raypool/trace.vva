@@ -24,6 +24,8 @@ fn reflect(direction: V, at: &Point) -> Ray {
 }
 
 fn local(world: &Scene, at: &Point, material: Material) -> V {
+    // A perfect mirror has no local weight. Avoid all its shadow rays.
+    if material.mirror == 1.0 { return black(); }
     let mut sum = black();
     for lamp in &world.paint.lamps {
         let light = illuminate(world, at, material.pigment, *lamp);
