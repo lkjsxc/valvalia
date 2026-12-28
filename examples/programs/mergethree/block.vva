@@ -17,13 +17,17 @@ pub struct Block<'b, 'l, 'r> {
 }
 
 pub fn bind<'b, 'l, 'r>(
-    region: Region,
+    mut region: Region,
     base: &Text<'b>,
     left: &Text<'l>,
     right: &Text<'r>,
 ) -> Block<'b, 'l, 'r> {
+    if region.kind == 'C' && region.left.bytes(left) == region.right.bytes(right) {
+        region.kind = 'A';
+    }
     let choice = match region.kind {
         'L' => Choice::Left(region.left.bytes(left)),
+        'A' => Choice::Left(region.left.bytes(left)),
         'R' => Choice::Right(region.right.bytes(right)),
         'C' => Choice::Conflict(
             region.base.bytes(base),

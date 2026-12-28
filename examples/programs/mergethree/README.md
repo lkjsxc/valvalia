@@ -33,3 +33,8 @@ remains available. An insertion strictly inside a replacement overlaps it.
 
 C is an overlapping component. Its ranges include any intervening unchanged
 lines. It carries =left/base/right hex slices. M uses base bytes for conflicts.
+
+Two insertions at one gap overlap, even though neither consumes a line.
+If both sides of a component have identical bytes, A records agreement
+and emits one copy. Otherwise the component remains a conflict.
+Add `--mutation` to check.py for the focused same-gap negative control.

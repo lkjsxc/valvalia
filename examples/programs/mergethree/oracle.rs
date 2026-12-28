@@ -172,11 +172,12 @@ fn layout(rows: &[Vec<&[u8]>;3]) -> Vec<Region> {
             at = next;
         }
         let mut next = at.map(|pos| pos + (end-x));
-        let kind = if group.len()>1 {'C'} else if group[0].1 == 1 {'L'} else {'R'};
+        let mut kind = if group.len()>1 {'C'} else if group[0].1 == 1 {'L'} else {'R'};
         for (h,side) in group {
             next[side] += h.stop-h.y;
             next[side] -= h.end-h.x;
         }
+        if kind == 'C' && rows[1][at[1]..next[1]] == rows[2][at[2]..next[2]] {kind='A';}
         plan.push(Region{kind,spans:std::array::from_fn(|i| at[i]..next[i])});
         at = next;
     }
@@ -193,7 +194,7 @@ fn merge(fields: &[Vec<u8>]) -> String {
     let mut details = String::new();
     let mut conflicts = 0;
     for r in regions {
-        let index = "KLR".find(r.kind).unwrap_or(0);
+        let index = match r.kind { 'L' | 'A' => 1, 'R' => 2, _ => 0 };
         bytes.extend(rows[index][r.spans[index].clone()].concat());
         write!(details," {}",r.kind).unwrap();
         for span in &r.spans { write!(details,":{}-{}",span.start,span.end).unwrap(); }

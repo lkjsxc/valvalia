@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import random
+import shutil
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -87,6 +88,14 @@ def cases(stage):
             yield triple('M', base, right, left)
 
 
+    if stage >= 8:
+        yield from (HERE / 'fixtures/gap.txt').read_text().splitlines()
+        for base, left, right in [
+                ('abc', 'axc', 'axc'), ('ab', 'axb', 'axb'), ('a', '', ''),
+                ('', 'x', 'y'), ('abc', 'abcx', 'abcy'), ('ab', 'xab', 'xab')]:
+            yield triple('M', base, left, right)
+
+
 def triple(op, *texts):
     return packet(op, *(b''.join(c.encode() + b'\n' for c in text) for text in texts))
 
@@ -142,16 +151,43 @@ def compare(engine, oracle, requests, source=HERE):
     return elapsed
 
 
+def mutation(engine, oracle, work):
+    # Same case, oracle and comparison path. Refuse an unrelated failure.
+    case = (HERE / 'fixtures/gap.txt').read_text().strip()
+    compare(engine, oracle, [case])
+    scratch = Path(work) / 'mutant'
+    shutil.copytree(HERE, scratch)
+    file = scratch / 'sweep.vva'
+    text = file.read_text()
+    test = 'return a.lo == b.lo;'
+    assert text.count(test) == 1
+    file.write_text(text.replace(test, 'return false;'))
+    try:
+        compare(engine, oracle, [case], scratch)
+    except AssertionError as failure:
+        expected = 'M 1 610a620a K:0-1:0-1:0-1 C:1-1:1-2:1-2=780a//790a K:1-2:2-3:2-3'
+        wrong = ('M 0 610a780a790a620a K:0-1:0-1:0-1 L:1-1:1-2:1-1 '
+                 'R:1-1:2-2:1-2 K:1-2:2-3:2-3')
+        assert str(failure) == f'{case}\nwant {expected}\n got {wrong}', failure
+        print(f'{engine} original passed and mutant rejected exactly\n{failure}')
+        return
+    raise AssertionError('same-gap mutant survived')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 8), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 9), required=True)
+    parser.add_argument('--mutation', action='store_true')
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     requests = list(cases(args.through))
     with tempfile.TemporaryDirectory(dir=TARGET) as work:
         oracle = Path(work) / 'oracle'
         call(['rustc', '--edition=2021', HERE / 'oracle.rs', '-o', oracle])
+        if args.mutation:
+            mutation(args.engine, oracle, work)
+            return
         elapsed = compare(args.engine, oracle, requests)
         print(f'{args.engine} through {args.through} complete {len(requests)}/{len(requests)} {elapsed:.3f}s')
 
