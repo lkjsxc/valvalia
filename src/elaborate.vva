@@ -1696,7 +1696,11 @@ impl Compiler<'_> {
             self.display_type(receiver)))
     }
 
-    fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
+    fn instantiate(&mut self, index: usize, sub: BTreeMap<String, usize>) -> Result<usize> {
+        self.instantiate_at(index, sub, false)
+    }
+
+    fn instantiate_at(&mut self, index: usize, mut sub: BTreeMap<String, usize>, direct: bool) -> Result<usize> {
         let declaration = &self.source.functions[index];
         if self.source.staged(index)
             && self.contracts.is_none() && self.evaluating.last() != Some(&index) {
@@ -1723,6 +1727,10 @@ impl Compiler<'_> {
         }
         let key = (index, substitutions);
         if let Some(id) = self.instance_names.get(&key) {
+            // A function item cannot inherit an obligation checked only at a direct call.
+            if !direct && self.contracts.as_ref().is_some_and(|contracts| contracts.forwarded.contains_key(id)) {
+                return Err(err(source.span, "E_TRAIT", "a forwarded trait input lifetime requires a direct call"));
+            }
             return Ok(*id);
         }
         let mut name = qualified(&source.module, &source.name);
@@ -1741,8 +1749,15 @@ impl Compiler<'_> {
             }
             name.push('>');
         }
-        self.bounds(&source.generics, &sub)?;
-        self.check_where_predicates(&source.predicates, &sub)?;
+        let mut inputs = scoped_calls::Forwarding::default();
+        if let Some(contracts) = &self.contracts {
+            // A recursive call can reuse the declaration before checking bounds again.
+            if index == contracts.active_scope || (direct && owner == a::FunctionOwner::Free) {
+                inputs.source = Some(index);
+            }
+        }
+        self.check_parameter_bounds(&source.generics, &sub, &mut inputs)?;
+        self.where_bounds(&source.predicates, &sub, &mut inputs)?;
         let mut locals = Vec::new();
         for p in &source.params {
             locals.push(ir::Local {
@@ -1767,6 +1782,12 @@ impl Compiler<'_> {
         let id = self.functions.len();
         self.infer_returns(id, infer_return);
         self.instance_names.insert(key, id);
+        if !inputs.regions.is_empty() {
+            self.contracts.as_mut().unwrap().forwarded.insert(id, inputs.regions);
+        }
+        if !inputs.recursive.is_empty() {
+            self.contracts.as_mut().unwrap().recursive_inputs.insert(id, inputs.recursive);
+        }
         self.pending_functions.push((
             id,
             PendingFunction::Source(Instance {
@@ -1810,6 +1831,11 @@ impl Compiler<'_> {
         parameters: &[a::GenericParam],
         sub: &BTreeMap<String, usize>,
     ) -> Result<()> {
+        let mut inputs = scoped_calls::Forwarding::default();
+        self.check_parameter_bounds(parameters, sub, &mut inputs)
+    }
+    fn check_parameter_bounds(&mut self, parameters: &[a::GenericParam], sub: &BTreeMap<String, usize>,
+        inputs: &mut scoped_calls::Forwarding) -> Result<()> {
         // Method selection checks implementation bounds before it instantiates
         // the selected method. Callable signatures need the same concrete
         // associated substitutions that ordinary function instantiation uses.
@@ -1853,7 +1879,9 @@ impl Compiler<'_> {
                 self.require_source_sized(ty, parameter.span)?;
             }
             for id in &parameter.bounds {
-                self.check_type_bound(ty, *id, sub, parameter.span)?;
+                if !self.forwarded_bound(ty, *id, sub, inputs)? {
+                    self.check_type_bound(ty, *id, sub, parameter.span)?;
+                }
             }
         }
         Ok(())
@@ -5716,7 +5744,7 @@ impl Builder<'_, '_> {
         self.complete_call_application(expression, index, &mut sub, span)?;
         let function = self
             .compiler
-            .instantiate_call(index, sub.clone())
+            .instantiate_call_at(index, sub.clone(), deferred.is_none())
             .map_err(|problem| at_use_site(problem, span))?;
         let mut regional: Option<(usize, crate::generics::trait_regions::Argument)> = None;
         if associated.is_some() {

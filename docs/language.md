@@ -2813,12 +2813,31 @@ results are refused. The binder cannot be shared by multiple inputs or placed
 inside tuple or struct results. Multiple binders, binder outlives predicates,
 erased callable view results and lending `FnOnce` are outside this form.
 
-A declared trait application can carry one direct positional reference.
+A declared trait application can carry a lifetime on one positional argument.
 In a function bound, `T: Trait<&'static X>` requires the static application,
 and `T: Trait<&'input X>` uses that function's declared lifetime. A single
 binder in `T: for<'a> Trait<&'a X>` requires the application for any input
 region. Inline bounds and where clauses share this rule, including
 `where for<'a> T: Trait<&'a X>`.
+
+A direct call to a generic function can
+[pass on a fixed bound](../tests/conformance/trait_regions/forward_input.vva).
+For example, given `T: Read<&'a str>`, a helper can require
+[`T: Read<&'x str>`](../tests/conformance/trait_regions/forward_where.vva).
+The caller's bound fixes `'x` to `'a`. Every input for `'x` must live that
+long, including a [second input](../tests/conformance/trait_regions/reject_forward_second.vva).
+Neither an [unrelated lifetime](../tests/conformance/trait_regions/reject_forward_unrelated.vva)
+nor a [short local borrow](../tests/conformance/trait_regions/reject_forward_local.vva)
+suffices. This rule requires a unique matching bound, an independent input
+lifetime and a result without views.
+
+A [recursive call](../tests/conformance/trait_regions/recursive_fixed.vva)
+that uses its own fixed bound must respect the same lifetime. A borrow of a
+[local vector](../tests/conformance/trait_regions/reject_recursive_fixed.vva)
+is too short, including with [explicit type arguments](../tests/conformance/trait_regions/reject_recursive_where.vva)
+or inside a [record](../tests/conformance/trait_regions/reject_recursive_record.vva).
+A [higher-ranked bound](../tests/conformance/trait_regions/recursive_fresh.vva)
+allows a fresh borrow on each call.
 
 An implementation may quantify its reference argument independently of its
 receiver, as in `impl<'a, 'b> Compare<&'b [u8]> for &'a [u8]`. The same
@@ -2839,13 +2858,25 @@ An argument of an implementation may also be a value that holds views, as in
 ([cases](../tests/conformance/trait_regions/holder_argument.vva)). Types do not record
 lifetimes, so the implementation has to hold for every choice of them: each is
 omitted, or is a parameter of the implementation that stands once in its header.
-A [static](../tests/conformance/trait_regions/reject_holder_static.vva) or
-[repeated](../tests/conformance/trait_regions/reject_holder_repeated.vva) lifetime, one
-that the [receiver](../tests/conformance/trait_regions/reject_holder_receiver.vva) shares,
-and such an argument in a bound are refused. In a qualified call the lifetimes are
-left out: `<Size as From<&str>>::from(text)`
-([case](../tests/conformance/trait_regions/qualified_open_reference.vva)). It selects
-no implementation that needs a static argument.
+This excludes a [static](../tests/conformance/trait_regions/reject_holder_static.vva)
+or [repeated](../tests/conformance/trait_regions/reject_holder_repeated.vva)
+lifetime and one shared with the
+[receiver](../tests/conformance/trait_regions/reject_holder_receiver.vva).
+Leaving the lifetime out of a qualified call such as
+[`<Size as From<&str>>::from(text)`](../tests/conformance/trait_regions/qualified_open_reference.vva)
+selects no implementation that needs a static argument.
+
+A function bound such as `V: Visitor<Item<'a>>` can name a
+[struct](../tests/conformance/trait_regions/record_input.vva) or an
+[enum](../tests/conformance/trait_regions/enum_input.vva) with one lifetime
+parameter and no other parameters. The method takes the value directly.
+Every view it carries must be shared and name that lifetime. At the call,
+each source must live for `'a`, including the source of a
+[second field](../tests/conformance/trait_regions/reject_record_second.vva)
+or an [element of a vector](../tests/conformance/trait_regions/reject_enum_item.vva).
+A [local borrow](../tests/conformance/trait_regions/reject_record_local.vva)
+cannot supply it. Views behind another reference, hidden in cells or stored
+through a recursive path remain unsupported in this form.
 
 A [constructor](../tests/conformance/trait_regions/borrowed_constructor.vva)
 such as `impl<'a> From<&'a str> for Rec<'a>` can tie its single reference

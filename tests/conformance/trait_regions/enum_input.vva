@@ -1,0 +1,25 @@
+// expect: value 9
+// witness: {}
+struct Change<'a> { key: &'a [u8], value: &'a [u8] }
+enum Command<'a> { Get(&'a [u8]), Write(Change<'a>), Many(Vec<&'a [u8]>) }
+trait Visitor<T> { fn visit(&mut self, command: T); }
+struct Count(usize);
+impl<'a> Visitor<Command<'a>> for Count {
+    fn visit(&mut self, command: Command<'a>) {
+        match command {
+            Command::Get(key) => self.0 += key.len(),
+            Command::Write(change) => self.0 += change.key.len() + change.value.len(),
+            Command::Many(keys) => self.0 += keys.len(),
+        }
+    }
+}
+fn send<'a, V: Visitor<Command<'a>>>(v: &mut V, command: Command<'a>) { v.visit(command); }
+pub fn probe() -> usize {
+    let key = vec![65u8, 66];
+    let bytes: &[u8] = &key;
+    let mut visitor = Count(0);
+    send(&mut visitor, Command::Get(bytes));
+    send(&mut visitor, Command::Write(Change { key: bytes, value: b"abc" }));
+    send(&mut visitor, Command::Many(vec![bytes, bytes]));
+    visitor.0
+}

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+enum Command<'a> { Get(&'a [u8]), Many(Vec<&'a [u8]>) }
+trait Visitor<T> { fn visit(&mut self, command: T); }
+fn send<'a, 'b, V: Visitor<Command<'a>>>(v: &mut V, key: &'a [u8], other: &'b [u8]) {
+    v.visit(Command::Many(vec![key, other]));
+}
+pub fn probe() -> usize { 1 }

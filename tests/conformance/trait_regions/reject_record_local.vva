@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+struct Change<'a> { key: &'a [u8], value: &'a [u8] }
+trait Visitor<T> { fn visit(&mut self, command: T); }
+fn send<'a, V: Visitor<Change<'a>>>(v: &mut V, key: &'a [u8]) {
+    let bytes = vec![1u8, 2];
+    Visitor::visit(v, Change { key, value: &bytes });
+}
+pub fn probe() -> usize { 1 }

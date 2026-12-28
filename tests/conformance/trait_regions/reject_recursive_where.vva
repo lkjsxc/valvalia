@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+trait Read<Q> { fn read(&self, q: Q) -> u64; }
+struct Reader;
+impl<'k> Read<&'k [u64]> for Reader {
+    fn read(&self, q: &'k [u64]) -> u64 { q[0] }
+}
+fn visit<'x, T>(reader: &T, q: &'x [u64], n: u64) -> u64 where T: Read<&'x [u64]> {
+    if n == 0 { reader.read(q) } else {
+        let short = vec![n];
+        visit::<T>(reader, &short, n - 1)
+    }
+}
+pub fn probe() -> u64 {
+    let data = vec![4u64, 5];
+    visit(&Reader, &data, 2)
+}
