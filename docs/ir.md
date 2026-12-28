@@ -1227,6 +1227,14 @@ A shared container class can also gain sources at a backedge. Its first
 store can introduce the class even if the sequence was empty on entry. The
 checker repeats the body and checks earlier conflicts against the union.
 
+Copying a shared view from an empty class or extracting an absent enum
+payload can leave explicit evidence of absence on a plain local or field.
+A transfer from that exact place keeps the evidence when there is no loan.
+A missing loan alone proves nothing. A loan arriving on a later iteration
+still follows the copy and [prevents a conflicting write](../tests/conformance/container_views/reject_first_after_push.vva).
+See [empty iteration](../tests/conformance/container_views/empty_reverse_copy.vva)
+and [an absent item](../tests/conformance/container_views/absent_iter_item.vva).
+
 A direct indexed read of a local vector of views has no normal successor
 when the checker proves that the vector is still empty. The index and access
 must be valid, and the ordinary runtime bounds trap remains. Only `vec_new`
