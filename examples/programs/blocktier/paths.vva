@@ -1,0 +1,89 @@
+use std::fmt::Write;
+use crate::directory::{Cursor, insert, check_name};
+use crate::tier::{Block, Fault, fault};
+use crate::inode;
+
+pub const NODES: usize = 8;
+pub const DIR: usize = 9;
+pub const DATA: usize = 17;
+pub const HOME: usize = 49;
+
+pub struct PathError {
+    pub reason: String,
+    pub part: usize,
+}
+
+impl From<PathError> for Fault {
+    fn from(e: PathError) -> Fault {
+        Fault { what: e.reason, at: e.part }
+    }
+}
+
+fn error(reason: &str, part: usize) -> PathError {
+    PathError { reason: reason.to_string(), part }
+}
+
+fn require_dir(pages: &[Block], node: usize, part: usize) -> Result<usize, PathError> {
+    if node >= NODES || pages.len() < HOME { return Err(error("bounds", part)); }
+    let value = match inode::decode(&pages[1+node]) {
+        Ok(v) => v,
+        Err(_) => return Err(error("bad-inode", part)),
+    };
+    if !value.directory() { return Err(error("not-dir", part)); }
+    Ok(value.parent())
+}
+
+pub fn resolve(pages: &[Block], path: &str) -> Result<usize, PathError> {
+    let mut node = 0;
+    for (part, name) in path.split('/').filter(|s| !s.is_empty()).enumerate() {
+        let parent = require_dir(pages, node, part)?;
+        if name == "." { continue; }
+        if name == ".." {
+            node = parent;
+            continue;
+        }
+        if check_name(name).is_err() { return Err(error("name", part)); }
+        let cursor = Cursor { page: &pages[DIR+node] };
+        node = match cursor.find(name) {
+            Ok(e) => e.id,
+            Err(e) => return Err(PathError { reason: e.what, part }),
+        };
+        if node >= NODES { return Err(error("bounds", part)); }
+    }
+    Ok(node)
+}
+
+pub fn destination<'a>(pages: &[Block], path: &'a str) -> Result<(usize, &'a str), Fault> {
+    let mut last = 0;
+    let mut part = 0;
+    for (i, b) in path.as_bytes().iter().enumerate() {
+        if *b == 47 { last = i + 1; }
+    }
+    let prefix = &path[..last];
+    for name in prefix.split('/') {
+        if !name.is_empty() { part += 1; }
+    }
+    let id = resolve(pages, prefix)?;
+    require_dir(pages, id, part)?;
+    let name = &path[last..];
+    if check_name(name).is_err() { return Err(fault("name", part)); }
+    Ok((id, name))
+}
+
+pub fn run(log: &str, out: &mut String) -> Result<(), Fault> {
+    let mut mem = crate::images::blank(HOME);
+    for i in 0..4 {
+        let parent = if i > 1 { 1 } else { 0 };
+        mem.pages[i+1] = inode::encode(i, parent, i != 3, 0, 1)?;
+    }
+    insert(&mut mem.pages[DIR], "a", 1)?;
+    insert(&mut mem.pages[DIR+1], "b", 2)?;
+    insert(&mut mem.pages[DIR+1], "file", 3)?;
+    for path in log.lines() {
+        match resolve(&mem.pages, path) {
+            Ok(id) => write!(out, "node {}\n", id).unwrap(),
+            Err(e) => write!(out, "{} {}\n", e.reason, e.part).unwrap(),
+        }
+    }
+    Ok(())
+}

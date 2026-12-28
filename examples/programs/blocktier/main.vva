@@ -1,3 +1,4 @@
+mod paths;
 mod directory;
 mod extent;
 mod inode;
@@ -64,6 +65,7 @@ fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
             "inode" => inode::run(log, out)?,
             "extent" => extent::run(log, out)?,
             "directory" => directory::run(log, out)?,
+            "paths" => paths::run(log, out)?,
             _ => return Err(fault("mode", 0)),
         }
     }

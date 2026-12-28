@@ -30,6 +30,7 @@ fn main() {
             "inode" => inode(log),
             "extent" => extent(log),
             "directory" => directory(log),
+            "paths" => paths(log),
             _ => panic!("{mode}"),
         }
     }
@@ -135,5 +136,26 @@ fn directory(log: &str) {
         print!(" |");
         for name in ids.keys() { print!(" {name}"); }
         println!();
+    }
+}
+
+fn paths(log: &str) {
+    let names = [("",0),("a",1),("a/b",2),("a/file",3)];
+    'line: for path in log.lines() {
+        let mut stack = Vec::new();
+        for (n,part) in path.split('/').filter(|p| !p.is_empty()).enumerate() {
+            if stack.last() == Some(&"file") { println!("not-dir {n}"); continue 'line; }
+            match part {
+                "." => (),
+                ".." => { stack.pop(); }
+                p if p.len()>14 => { println!("name {n}"); continue 'line; }
+                p => stack.push(p),
+            }
+            if !names.iter().any(|(s,_)| *s == stack.join("/")) {
+                println!("missing {n}");
+                continue 'line;
+            }
+        }
+        println!("node {}",names.iter().find(|(s,_)| *s == stack.join("/")).unwrap().1);
     }
 }

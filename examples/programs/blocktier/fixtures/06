@@ -1,0 +1,10 @@
+paths
+/
+/a/b/../file
+/a//./b
+../../a
+/a/file/..
+/a/file/z
+./a/./missing
+/a/b/../../x
+/a/012345678901234
