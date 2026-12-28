@@ -1,0 +1,18 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The caller may bring a shorter object than the alias allows.
+trait Shape { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+type Figure = dyn Shape;
+struct Reader;
+trait Read { fn read(&self, value: &dyn Shape) -> i64; }
+impl Read for Reader {
+    fn read(&self, value: &Figure) -> i64 { value.area() }
+}
+pub fn probe() -> i64 {
+    let value = Square { side: 5 };
+    Reader.read(&value)
+}
+// exact: $SOURCE:11:20: E_TRAIT implementation method input lifetime differs from trait signature
+// diagnostics: 2

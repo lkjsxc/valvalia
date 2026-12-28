@@ -1,0 +1,32 @@
+// expect: value 42
+// witness: {}
+trait Shape { fn area(&self) -> i64; }
+type Figure = dyn Shape;
+struct Square(i64);
+impl Shape for Square { fn area(&self) -> i64 { self.0 * self.0 } }
+struct Holder { shape: Box<dyn Shape> }
+trait View {
+    type Out: ?Sized;
+    fn get(&self) -> &dyn Shape;
+    fn read(value: &Figure) -> i64;
+}
+impl View for Holder {
+    type Out = dyn Shape;
+    // A stronger result and a less demanding shared input both fit.
+    fn get(&self) -> &Self::Out { &*self.shape }
+    fn read(value: &dyn Shape) -> i64 { value.area() }
+}
+trait Owned: 'static {}
+trait Name: Owned { fn name(&self) -> i64; }
+impl Owned for Square {}
+impl Name for Square { fn name(&self) -> i64 { self.0 } }
+trait Named { type Item: ?Sized; fn item(&self) -> &Self::Item; }
+impl Named for Square {
+    type Item = dyn Name;
+    // The object already requires 'static through its parent trait.
+    fn item(&self) -> &dyn Name { self }
+}
+pub fn probe() -> i64 {
+    let holder = Holder { shape: Box::new(Square(5)) };
+    holder.get().area() + Holder::read(&Square(4)) + Square(1).item().name()
+}

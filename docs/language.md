@@ -2766,7 +2766,7 @@ that a type parameter's bounds name, count as the type's own: another trait's
 method of that name is taken only in an [earlier receiver form](../tests/conformance/dyn_trait/receiver_order.vva).
 A method of a trait that is private there is `E_PRIVACY`. `impl Extended for dyn Shape`
 is [`E_UNSUPPORTED`](../tests/conformance/dyn_trait/reject_object_implementation.vva): in Rust it holds for `dyn Shape + 'static` only, and
-object types carry no lifetime here. Implement the trait [for every `T: Shape + ?Sized`](../tests/conformance/dyn_trait/object_extension.vva)
+implementation selection here erases object lifetimes. Implement the trait [for every `T: Shape + ?Sized`](../tests/conformance/dyn_trait/object_extension.vva)
 or for `Box<dyn Shape>` instead. An implementation of a trait that the object already has is `E0371`. A
 [blanket one with `?Sized`](../tests/conformance/dyn_trait/supertrait_blanket.vva) may cover the object; where its bounds do not hold for the
 object type, the object keeps the methods but does not meet a bound on that trait. An object does not coerce to an object of its supertrait.
@@ -3237,8 +3237,18 @@ use that only where the trait's signature says it too
 [refusal](../tests/conformance/trait_resolution/reject_elided_implied.vva)).
 A member of a supertrait stands for what its implementation for the type gives it
 ([valid](../tests/conformance/trait_resolution/supertrait_member_method.vva),
-[refusal](../tests/conformance/trait_resolution/reject_supertrait_member_result.vva)). Where the
-trait promises a `dyn FnMut(&'a str)`, the implementation cannot ask for a `dyn FnMut(&str)`, which
+[refusal](../tests/conformance/trait_resolution/reject_supertrait_member_result.vva)).
+
+For a declared trait, the method comparison tracks the object's lifetime separately
+from the lifetime of the reference. In `&'a dyn Shape` the object bound defaults to `'a`
+unless the trait or a parent requires `'static`. In `type Target = dyn Shape` the
+object bound defaults to `'static`, even in `&'a Self::Target`. A
+[`Deref` implementation](../tests/conformance/trait_resolution/reject_object_deref.vva)
+must keep that promise. [A longer result or a less demanding shared input](../tests/conformance/trait_resolution/object_bounds.vva)
+can fit. [An exclusive reference](../tests/conformance/trait_resolution/reject_object_input_mut.vva)
+requires the same object bound in both signatures.
+
+Where the trait promises a `dyn FnMut(&'a str)`, the implementation cannot ask for a `dyn FnMut(&str)`, which
 takes every text; the other direction is allowed behind a shared reference or a `Box`
 ([valid](../tests/conformance/trait_resolution/callable_lifetimes.vva),
 [refusal](../tests/conformance/trait_resolution/reject_callable_lifetime.vva)).

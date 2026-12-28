@@ -339,6 +339,19 @@ impl Reader<'_> {
         }
     }
 
+    /// Only a reference written directly around `dyn Trait` supplies its default.
+    /// An alias, associated type or substituted argument keeps the default
+    /// where the object was written. Its bound adds no input for elision.
+    fn object(&mut self, bounds: &[TypeId], scope: usize, bound: bool, mut default: Option<Region>, found: &mut Vec<Place>) {
+        for item in bounds {
+            if type_outlives::static_trait(self.source, *item) { default = Some(Region::Static); break; }
+        }
+        if let Some(region) = default { found.push(Place { region, invariant: false, own: false, callable: false }); }
+        let first = found.len();
+        for child in bounds { self.read(*child, scope, bound, found); }
+        for at in first..found.len() { found[at].invariant = true; }
+    }
+
     /// The lifetimes of a type in written order.
     fn read(&mut self, ty: TypeId, scope: usize, bound: bool, found: &mut Vec<Place>) {
         let source = self.source;
@@ -348,7 +361,11 @@ impl Reader<'_> {
                 let region = self.region(scope, lifetime.as_str(), ty, 0usize, bound);
                 if let Some(region) = &region { found.push(Place { region: region.clone(), invariant: false, own, callable: false }); }
                 let first = found.len();
-                self.read(*inner, scope, bound, found);
+                if let Type::Dyn(bounds) = &source.types[*inner].kind {
+                    self.object(bounds, scope, bound, region.clone(), found);
+                } else {
+                    self.read(*inner, scope, bound, found);
+                }
                 for at in first..found.len() {
                     if *mutable { found[at].invariant = true; }
                     if let Some(region) = &region {
@@ -395,11 +412,7 @@ impl Reader<'_> {
                 self.nominal(declaration, &parameters, path, ty, scope, bound, found);
             }
             Type::Function { params, result, .. } => self.callable(params, *result, scope, found),
-            Type::Dyn(_) => {
-                let first = found.len();
-                for child in type_children(source, ty) { self.read(child, scope, bound, found); }
-                for at in first..found.len() { found[at].invariant = true; }
-            }
+            Type::Dyn(bounds) => self.object(bounds, scope, bound, Some(Region::Static), found),
             _ => { for child in type_children(source, ty) { self.read(child, scope, bound, found); } }
         }
     }

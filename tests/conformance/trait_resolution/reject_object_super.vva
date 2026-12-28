@@ -1,0 +1,19 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The object in the parent trait's associated type has a static bound.
+trait Shape { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+trait Source { type Out: ?Sized; }
+impl Source for Holder { type Out = dyn Shape; }
+struct Holder { shape: Box<dyn Shape> }
+trait View: Source { fn get(&self) -> &<Self as Source>::Out; }
+impl View for Holder {
+    fn get(&self) -> &dyn Shape { &*self.shape }
+}
+pub fn probe() -> i64 {
+    let holder = Holder { shape: Box::new(Square { side: 5 }) };
+    holder.get().area()
+}
+// exact: $SOURCE:12:5: E_TRAIT implementation method result lifetime differs from trait signature
+// diagnostics: 2

@@ -1,0 +1,18 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// An exclusive reference requires the same object lifetime in both signatures.
+trait Shape { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+type Figure = dyn Shape;
+struct Reader;
+trait Read { fn read(&self, value: &mut Figure) -> i64; }
+impl Read for Reader {
+    fn read(&self, value: &mut dyn Shape) -> i64 { value.area() }
+}
+pub fn probe() -> i64 {
+    let mut value = Square { side: 5 };
+    Reader.read(&mut value)
+}
+// exact: $SOURCE:11:20: E_TRAIT implementation method input lifetime differs from trait signature
+// diagnostics: 2

@@ -41,7 +41,7 @@ pub(crate) fn static_bound(source: &Program, parameter: &GenericParam) -> Option
 }
 
 /// Whether a trait, or one that it has as a parent, is declared `trait Kept: 'static`.
-fn static_trait(source: &Program, bound: TypeId) -> bool {
+pub(super) fn static_trait(source: &Program, bound: TypeId) -> bool {
     let Type::Path(path) = &source.types[bound].kind else { return false; };
     let Some(owner) = bound_identity(source, path).declaration() else { return false; };
     dyn_traits::closure(source, owner).iter().any(|member: &usize| !source.traits[*member].statics.is_empty())
