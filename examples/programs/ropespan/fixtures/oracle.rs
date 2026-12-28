@@ -61,12 +61,25 @@ fn main() {
                         (y.parse().unwrap(), decode(chunk))
                     }
                 };
+                let annotated = !marks.is_empty();
                 if a > b { print!("reversed "); }
                 else if a > s.len() { print!("outside "); }
                 else if !s.is_char_boundary(a) { print!("continuation "); }
                 else if b > s.len() { print!("outside "); }
                 else if !s.is_char_boundary(b) { print!("continuation "); }
-                else { s.replace_range(a..b, &val); }
+                else {
+                    s.replace_range(a..b, &val);
+                    let collapse = |x: usize| x - x.min(b).saturating_sub(a);
+                    marks.retain_mut(|(start, _, end)| {
+                        let lo = collapse(*start);
+                        let hi = collapse(*end);
+                        if lo == hi { return false; }
+                        *start = lo + if lo >= a { val.len() } else { 0 };
+                        *end = hi + if hi > a { val.len() } else { 0 };
+                        true
+                    });
+                }
+                if annotated { print!("{} ", listing(&marks)); }
             }
             "locate" => {
                 let at: usize = arg.parse().unwrap();
@@ -149,7 +162,10 @@ fn main() {
                 continue;
             }
             "set" => { s = t; marks.clear(); }
-            "left" => s.insert_str(0, &t),
+            "left" => {
+                s.insert_str(0, &t);
+                for m in &mut marks { m.0 += t.len(); m.2 += t.len(); }
+            }
             "right" => s.push_str(&t),
             _ => panic!(),
         }

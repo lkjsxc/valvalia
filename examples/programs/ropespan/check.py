@@ -48,12 +48,23 @@ class Cases:
                 if at < len(raw) and raw[at] & 192 == 128:
                     error = "continuation "
                     break
+        annotated = bool(self.marks)
         if not error:
+            # Follow individual surviving bytes, then take their hull.
+            for key, (x, y) in list(self.marks.items()):
+                delta = len(val.encode()) - (b-a)
+                kept = [i if i < a else i + delta for i in range(x, y)
+                        if i < a or i >= b]
+                if kept:
+                    self.marks[key] = (min(kept), max(kept)+1)
+                else:
+                    del self.marks[key]
             self.text = raw[:a].decode() + val + raw[b:].decode()
         command = {"insert": f"insert {a} {esc(val)}",
                    "delete": f"delete {a} {b}",
                    "replace": f"replace {a} {b} {esc(val)}"}[op]
-        self.add(command, error + show(self.text))
+        prefix = self.listing() + " " if annotated else ""
+        self.add(command, error + prefix + show(self.text))
 
 
     def listing(self):
@@ -169,6 +180,15 @@ def fixtures(n):
             for j in range(6):
                 c.query(i, j)
         c.query(0, 4, (2, 9))
+    if n >= 9:
+        for a, b, value in [(i, i, "é") for i in range(7)] + [
+                (0, 2, ""), (1, 4, "蚕"), (2, 4, "X"), (0, 6, "new"),
+                (3, 5, ""), (4, 6, "x"), (4, 4, ""), (2, 9, "invalid")]:
+            c.reset("abcdef")
+            for key, x, y in [(1, 0, 2), (2, 2, 4), (3, 4, 6), (4, 1, 5)]:
+                c.mark(key, x, y)
+            c.edit(a, b, value)
+            c.query(0, 10)
     return c
 
 
@@ -222,7 +242,7 @@ def touching(tmp, witness, engine):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 9))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 10))
     args = p.parse_args()
     c = fixtures(args.through)
     target = ROOT / "target"

@@ -4,8 +4,8 @@ Run from the repository root with a prebuilt valvalia in `VALVALIA_COMPILER`.
 
 ```sh
 printf '%s\n' 'set leaf🌱\n' | "$VALVALIA_COMPILER" run examples/programs/ropespan/main.vva --engine native --grant input --grant out
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/ropespan/check.py native --through 9
 ```
 
 The driver needs Python 3 and rustc. One UTF-8 command per LF-terminated line.
@@ -19,3 +19,9 @@ Use `left TEXT` to prepend and `right TEXT` to append. Each reply checks AVL bal
 `chunks -` alternates front (0) and back (1), then shows the reassembled text. Each slice borrows the tree directly.
 `mark ID A B` adds a nonempty span on scalar boundaries. `unmark ID` removes it. IDs must be unique. A marks reply shows the maximum end and records in start/ID order. `set` clears all marks.
 `point X` and `range X Y` list sorted IDs intersecting a byte or a half-open interval. Empty and reversed windows return none. `band LOW HIGH X Y` also restricts IDs to [LOW,HIGH).
+
+An edit first deletes [A,B). Endpoints inside that interval collapse to A,
+later ones shift left, and a span reduced to a point disappears. Inserting at
+A then moves starts at or after A and ends strictly after A. This excludes
+insertions on either outer edge. If there were marks before an edit, its
+reply includes the resulting marks before the text, even on refusal.

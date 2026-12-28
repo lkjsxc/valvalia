@@ -53,11 +53,24 @@ pub fn run(log: &str) -> String {
             continue;
         }
         if op == "set" { marks = None; }
+        if op == "left" || op == "right" {
+            let at = if op == "left" { 0usize } else { text.size.bytes };
+            let change = edit::Edit { start: at, end: at, insert: decode(arg) };
+            marks = crate::anchors::apply(&marks, &change);
+        }
         if op == "insert" || op == "delete" || op == "replace" {
             let change = edit::parse(op, arg).unwrap();
+            let annotated = marks.is_some();
             match edit::apply(&text, &change) {
-                Ok(next) => text = next,
+                Ok(next) => {
+                    marks = crate::anchors::apply(&marks, &change);
+                    text = next;
+                }
                 Err(e) => output.push_str(&format!("{} ", edit::message(e))),
+            }
+            if annotated {
+                output.push_str(crate::marks::describe(&marks).trim_end());
+                output.push(' ');
             }
             output.push_str(&show(&rope::checked(&text), text.size));
             continue;
