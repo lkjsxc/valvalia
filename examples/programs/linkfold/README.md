@@ -101,3 +101,12 @@ and the same binary image, verified independently. Choose 1–400 objects.
 
     python3 -B examples/programs/linkfold/check.py interpreter --profile 1
     python3 -B examples/programs/linkfold/check.py native --profile 400
+
+Stage 12 checks five pairs under ownership/ with rustc and valvalia.
+Each passing twin runs without grants and asserts its result. The negative
+forms replace a borrowed buffer, overlap exclusive table accesses, let an
+iterator escape its archive, reuse a consumed writer or return a local
+section. The harness checks the compiler diagnostics before the speed run.
+
+    python3 -B examples/programs/linkfold/check.py native --through 12
+    python3 -B examples/programs/linkfold/check.py interpreter --through 12

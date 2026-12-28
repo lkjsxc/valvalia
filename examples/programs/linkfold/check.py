@@ -293,6 +293,35 @@ def profile(engine, count):
     print(f"{engine} {count} objects in ns", times.decode(), flush=True)
 
 
+def refusal(argv, reason):
+    result = subprocess.run(argv, capture_output=True, timeout=45)
+    diagnostic = (result.stdout + result.stderr).decode()
+    if result.returncode <= 0 or reason not in diagnostic:
+        raise SystemExit(f"expected {reason} in {argv}: {diagnostic}")
+    return diagnostic.splitlines()[0]
+
+
+def ownership(engine):
+    cases = [
+        ("replace", "E0506", ":4:5: E_BORROW object conflicts"),
+        ("table", "E0499", ":5:18: E_BORROW table conflicts"),
+        ("members", "E0597", ":2:23: E_BORROW archive conflicts"),
+        ("writer", "E0382", ":6:5: E_MOVE writer.image"),
+        ("section", "E0515", ":1:1: E_BORROW local conflicts"),
+    ]
+    for label, rust_error, vva_error in cases:
+        bad = HERE / "ownership" / f"{label}_bad.vva"
+        good = HERE / "ownership" / f"{label}_ok.vva"
+        binary = WORK / label
+        rust = ["rustc", "--edition=2021", "-o", binary]
+        refusal(rust + [bad], f"error[{rust_error}]")
+        diagnostic = refusal([COMPILER, "check", bad], vva_error)
+        run(rust + [good], b"")
+        if run([binary], b"") or run([COMPILER, "run", good, "--engine", engine], b""):
+            raise SystemExit(f"unexpected passing twin output for {label}")
+        print(f"{label}: Rust {rust_error}, {diagnostic}, both twins ran", flush=True)
+
+
 def check(engine, stage):
     examples = list(cases(stage))
     data = b"".join(frame(b) for b, _ in examples)
@@ -312,6 +341,8 @@ def check(engine, stage):
             raise SystemExit(f"{label} case {i} got {a[i:i+1]!r} expected {b[i:i+1]!r}")
     if stage >= 10:
         mutation(command)
+    if stage >= 12:
+        ownership(engine)
     if stage >= 11:
         benchmark(command, engine, model)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
@@ -321,7 +352,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--through", type=int, choices=range(1, 12))
+    action.add_argument("--through", type=int, choices=range(1, 13))
     action.add_argument("--profile", type=int, choices=range(1, 401), metavar="OBJECTS")
     args = parser.parse_args()
     if args.profile:

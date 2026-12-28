@@ -1,0 +1,9 @@
+use std::collections::BTreeMap;
+pub fn main() {
+    let mut table = BTreeMap::new();
+    let first = &mut table;
+    let second = &mut table;
+    first.insert("a", 1usize);
+    second.insert("b", 2usize);
+    assert_eq!(table.len(), 2usize);
+}
