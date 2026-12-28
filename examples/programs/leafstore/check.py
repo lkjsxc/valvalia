@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import random
+import struct
 import subprocess
 import time
 
@@ -90,10 +91,46 @@ def workload(through):
             m.get(k)
         else:
             m.scan(k, r.choice(keys))
+    if through >= 3:
+        m.commands.append("reload")
     m.scan()
     if through >= 2:
         m.commands.insert(0, "audit")
         deletions(m)
+    if through >= 3:
+        m.commands.append("reload")
+        m.scan()
+    return m
+
+
+def split_image():
+    # Exactly one split. Construct all bytes, including the unused space,
+    # without interpreting the store's output or asking it for page IDs.
+    m = Model()
+    m.commands.append("audit")
+    keys = [b"", b"\x00", b"\x00\x00", b"\x00\xff", b"a", b"a\x00",
+            b"b", b"\x7f", b"\x80", b"\xff" * 23]
+    for i, k in enumerate(reversed(keys)):
+        m.put(k, bytes([i]) * 24)
+    m.put(b"a", b"")
+    rows = sorted(m.rows.items())
+
+    def page(tag, link, entries):
+        b = bytearray(512)
+        struct.pack_into("<BBxxI", b, 0, tag, len(entries), link)
+        for i, (key, value) in enumerate(entries):
+            struct.pack_into("<B23sB24s", b, 16 + 49*i, len(key), key, len(value), value)
+        return b
+
+    image = bytearray(struct.pack("<8sII496x", b"LEAF0001", 3, 4))
+    image += page(1, 2, rows[:5])
+    image += page(1, 0, rows[5:])
+    image += page(2, 0, [(keys[0], struct.pack("<I", 1)), (keys[5], struct.pack("<I", 2))])
+    m.commands.extend(["image", "reload", "image"])
+    m.expected.extend([image.hex(), image.hex()])
+    for key in keys:
+        m.get(key)
+    m.scan()
     return m
 
 
@@ -114,10 +151,13 @@ def run(engine, model):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 3))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 4))
     args = parser.parse_args()
     start = time.monotonic()
-    n = run(args.engine, workload(args.through))
+    n = 0
+    if args.through >= 3:
+        n += run(args.engine, split_image())
+    n += run(args.engine, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s")
 

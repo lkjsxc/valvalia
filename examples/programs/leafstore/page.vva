@@ -22,7 +22,86 @@ pub fn number(bytes: &[u8]) -> usize {
     u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize
 }
 
+// The tag selects the view. The bytes and all returned rows live in the
+// caller's frame, including when a view itself is a temporary.
+pub struct Leaf<'a> {
+    bytes: &'a [u8],
+}
+
+pub struct Interior<'a> {
+    bytes: &'a [u8],
+}
+
+pub struct Row<'a> {
+    pub key: &'a [u8],
+    pub value: &'a [u8],
+}
+
+fn field(bytes: &[u8], s: usize) -> &[u8] {
+    &bytes[s + 1..s + 1 + bytes[s] as usize]
+}
+
+fn lower(bytes: &[u8], k: &[u8]) -> usize {
+    let mut lo = 0usize;
+    let mut hi = bytes[1] as usize;
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        if field(bytes, slot(m)) < k {
+            lo = m + 1;
+        } else {
+            hi = m;
+        }
+    }
+    lo
+}
+
+impl<'a> Leaf<'a> {
+    pub fn len(&self) -> usize {
+        self.bytes[1] as usize
+    }
+
+    pub fn row(&self, i: usize) -> Row<'a> {
+        let bytes = self.bytes;
+        let s = slot(i);
+        Row { key: field(bytes, s), value: field(bytes, s + 24) }
+    }
+
+    pub fn lower(&self, k: &[u8]) -> usize {
+        lower(self.bytes, k)
+    }
+
+    pub fn next(&self) -> usize {
+        number(&self.bytes[4..8])
+    }
+}
+
+impl<'a> Interior<'a> {
+    pub fn child(&self, i: usize) -> usize {
+        number(field(self.bytes, slot(i) + 24))
+    }
+
+    pub fn route(&self, k: &[u8]) -> usize {
+        let bytes = self.bytes;
+        let i = lower(bytes, k);
+        if i == 0 || (i < bytes[1] as usize && field(bytes, slot(i)) == k) {
+            i
+        } else {
+            i - 1
+        }
+    }
+}
+
 impl Page {
+    pub fn as_leaf(&self) -> Leaf<'_> {
+        assert!(self.leaf());
+        Leaf { bytes: &self.bytes }
+    }
+
+    pub fn interior(&self) -> Interior<'_> {
+        assert!(self.bytes[0] == 2);
+        Interior { bytes: &self.bytes }
+    }
+
     pub fn leaf(&self) -> bool {
         self.bytes[0] == 1
     }
@@ -32,17 +111,11 @@ impl Page {
     }
 
     pub fn key(&self, i: usize) -> &[u8] {
-        let s = slot(i);
-        &self.bytes[s + 1..s + 1 + self.bytes[s] as usize]
+        field(&self.bytes, slot(i))
     }
 
     pub fn value(&self, i: usize) -> &[u8] {
-        let s = slot(i) + 24;
-        &self.bytes[s + 1..s + 1 + self.bytes[s] as usize]
-    }
-
-    pub fn child(&self, i: usize) -> usize {
-        number(self.value(i))
+        field(&self.bytes, slot(i) + 24)
     }
 
     pub fn next(&self) -> usize {
@@ -53,27 +126,9 @@ impl Page {
         self.bytes[4..8].copy_from_slice(&(id as u32).to_le_bytes());
     }
 
-    pub fn lower(&self, k: &[u8]) -> usize {
-        let mut lo = 0usize;
-        let mut hi = self.len();
-        while lo < hi {
-            let m = (lo + hi) / 2;
-            if self.key(m) < k {
-                lo = m + 1;
-            } else {
-                hi = m;
-            }
-        }
-        lo
-    }
-
-    pub fn route(&self, k: &[u8]) -> usize {
-        let i = self.lower(k);
-        if i == 0 || (i < self.len() && self.key(i) == k) { i } else { i - 1 }
-    }
-
     pub fn set(&mut self, i: usize, k: &[u8], v: &[u8]) {
         let s = slot(i);
+        self.bytes[s..s + WIDTH].fill(0);
         self.bytes[s] = k.len() as u8;
         self.bytes[s + 1..s + 1 + k.len()].copy_from_slice(k);
         self.bytes[s + 24] = v.len() as u8;
@@ -92,6 +147,7 @@ impl Page {
 
 pub fn split(left: &mut Page, right: &mut Page, id: usize) {
     right.bytes[START..slot(MIN)].copy_from_slice(&left.bytes[slot(MIN)..slot(2 * MIN)]);
+    left.bytes[slot(MIN)..slot(2 * MIN)].fill(0);
     left.bytes[1] = MIN as u8;
     right.bytes[1] = MIN as u8;
     if left.leaf() {
@@ -106,6 +162,7 @@ impl Page {
         if i + 1 < n {
             self.bytes.copy_within(slot(i + 1)..slot(n), slot(i));
         }
+        self.bytes[slot(n - 1)..slot(n)].fill(0);
         self.bytes[1] -= 1;
     }
 }

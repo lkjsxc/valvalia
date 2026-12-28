@@ -46,7 +46,7 @@ fn visit(tree: &Tree, walk: &mut Walk, id: usize, depth: usize) -> bool {
         return true;
     }
     for i in 0..n {
-        let child = p.child(i);
+        let child = p.interior().child(i);
         if !visit(tree, walk, child, depth + 1) || tree.page(child).key(0) != p.key(i) {
             return false;
         }

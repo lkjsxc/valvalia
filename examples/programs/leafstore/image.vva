@@ -1,0 +1,59 @@
+// This format is independent of the host's struct layout. The first page
+// holds the root and extent, and a page's ID is its index in the image.
+use crate::tree::Tree;
+use crate::page::{Page, number};
+use crate::audit;
+
+pub const SIZE: usize = 512;
+
+pub fn header(root: usize, count: usize) -> Page {
+    let mut p = Page { bytes: [0u8; 512] };
+    p.bytes[..8].copy_from_slice(b"LEAF0001");
+    p.bytes[8..12].copy_from_slice(&(root as u32).to_le_bytes());
+    p.bytes[12..16].copy_from_slice(&(count as u32).to_le_bytes());
+    p
+}
+
+pub fn metadata(bytes: &[u8]) -> Option<(usize, usize)> {
+    if bytes.len() != SIZE || &bytes[..8] != b"LEAF0001" {
+        return None;
+    }
+    let root = number(&bytes[8..12]);
+    let count = number(&bytes[12..16]);
+    if root == 0 || root >= count {
+        return None;
+    }
+    Some((root, count))
+}
+
+pub fn pack(tree: &Tree) -> Vec<u8> {
+    let count = tree.pages.len();
+    let first = header(tree.root, count);
+    let mut image = Vec::with_capacity(count * SIZE);
+    image.extend_from_slice(&first.bytes);
+    for id in 1..count {
+        image.extend_from_slice(&tree.page(id).bytes);
+    }
+    image
+}
+
+pub fn unpack(bytes: &[u8]) -> Option<Tree> {
+    if bytes.len() < SIZE {
+        return None;
+    }
+    let (root, count) = metadata(&bytes[..SIZE])?;
+    if bytes.len() != count * SIZE {
+        return None;
+    }
+    let mut pages = Vec::with_capacity(count);
+    for id in 0..count {
+        let mut page = Page { bytes: [0u8; 512] };
+        page.bytes.copy_from_slice(&bytes[id * SIZE..(id + 1) * SIZE]);
+        pages.push(page);
+    }
+    let tree = Tree { root, pages };
+    if !audit::valid(&tree) {
+        return None;
+    }
+    Some(tree)
+}

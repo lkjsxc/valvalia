@@ -1,3 +1,4 @@
+mod image;
 mod audit;
 mod tree;
 mod page;
@@ -8,6 +9,17 @@ use wire::{decode, hex};
 fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Option<()> {
     let w: Vec<&str> = line.split_whitespace().collect();
     if w.is_empty() { return Some(()); }
+    if w.len() == 1 && w[0] == "image" {
+        let bytes = image::pack(t);
+        hex(out, &bytes);
+        out.push(10);
+        return Some(());
+    }
+    if w.len() == 1 && w[0] == "reload" {
+        let bytes = image::pack(t);
+        *t = image::unpack(&bytes)?;
+        return Some(());
+    }
     if w.len() < 2 { return None; }
     let k = decode(w[1], 23)?;
     if w[0] == "put" && w.len() == 3 {
@@ -26,12 +38,13 @@ fn command(t: &mut Tree, line: &str, out: &mut Vec<u8>) -> Option<()> {
         let end = if all { Vec::new() } else { decode(w[2], 23)? };
         let mut id = t.find(&k);
         while id != 0 {
-            let p = t.page(id);
+            let p = t.page(id).as_leaf();
             for i in p.lower(&k)..p.len() {
-                if !all && p.key(i) >= end.as_slice() { break; }
-                hex(out, p.key(i));
+                let row = p.row(i);
+                if !all && row.key >= end.as_slice() { break; }
+                hex(out, row.key);
                 out.push(32);
-                hex(out, p.value(i));
+                hex(out, row.value);
                 out.push(10);
             }
             id = p.next();
