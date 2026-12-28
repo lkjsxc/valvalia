@@ -1,0 +1,16 @@
+commit 10 - first
+branch side
+add main 6f6e650a
+commit 20 - on main
+checkout side
+add a/y 74776f0a
+commit 25 - side change
+branch saved
+checkout main
+add a/y 74776f0a
+commit 30 side merged
+refs
+checkout saved
+tree
+checkout main
+tree

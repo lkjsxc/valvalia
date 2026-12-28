@@ -15,6 +15,9 @@ class Model:
         self.store = store
         self.paths = {}
         self.last = None
+        self.head = "main"
+        self.refs = {}
+        self.commits = {}
 
     def put(self, tag, body):
         raw = frame(tag, body)
@@ -65,6 +68,31 @@ class Model:
             assert args == self.last
             return "".join(f"file {p} {v}\n" if v else f"dir {p}\n"
                            for p, v in sorted(self.paths.items()))
+        if cmd == "branch":
+            key = self.refs[self.head]
+            self.refs[args] = key
+            return f"branch {args} {key}\n"
+        if cmd == "checkout":
+            key = self.refs[args]
+            self.head = args
+            root, self.paths = self.commits[key]["tree"], self.commits[key]["paths"].copy()
+            return f"checkout {args} {key} {root}\n"
+        if cmd == "commit":
+            when, other, message = args.split(" ", 2)
+            parents = [self.refs[self.head]] if self.head in self.refs else []
+            if other != "-":
+                parents.append(self.refs[other])
+            tree = self.tree()
+            body = (tree.encode() + int(when).to_bytes(8, "big") + bytes([len(parents)])
+                    + "".join(parents).encode() + message.encode())
+            key = self.put(b"C", body)
+            self.commits[key] = dict(tree=tree, paths=self.paths.copy(), time=int(when),
+                                     parents=parents, message=message)
+            self.refs[self.head] = key
+            return f"commit {self.head} {key} {tree}\n"
+        if cmd == "refs":
+            return f"head {self.head}\n" + "".join(
+                f"ref {k} {v}\n" for k, v in sorted(self.refs.items()))
         raise ValueError(line)
 
     def fixture(self, path):

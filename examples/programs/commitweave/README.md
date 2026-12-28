@@ -45,3 +45,32 @@ The builder sorts full paths and groups adjacent paths with the same
 directory prefix. It then orders child names with the slash rule before
 encoding. The walk keeps outstanding subtree names on a stack and loads
 one group of entries per advance. Consume a group before advancing again.
+
+## Commits and branches
+
+Each replay starts with an unborn `main`. Branch tips and the current branch
+are in memory. `commit TIME SECOND MESSAGE` snapshots the work tree and
+advances the current branch. Use a decimal u64 timestamp greater than both
+parent timestamps and `-` for no second parent. A merge names a distinct
+second tip and records the current work tree as its resolution. A message
+runs to the end of its line.
+
+`branch NAME` copies the current tip without switching. A branch name is
+one path component other than `-`. `checkout NAME` replaces the work tree
+with the selected snapshot, discarding uncommitted changes. `refs` prints
+the current branch followed by the sorted table.
+
+From the repository root with a compatible valvalia executable selected,
+run a standalone log in a new directory.
+
+```sh
+mkdir -p target
+objects=$(mktemp -d target/commitweave.XXXXXXXX)
+"$VALVALIA_COMPILER" run examples/programs/commitweave/main.vva --engine native \
+  --grant input --grant out --grant files="$objects" \
+  < examples/programs/commitweave/fixtures/refs.txt
+```
+
+The fixture driver needs Python 3, Rust 2021 (`RUSTC` defaults to
+`$HOME/.cargo/bin/rustc`) and system libcrypto for the independent Rust
+SHA-1 witness. Python uses hashlib and constructs its own record bytes.

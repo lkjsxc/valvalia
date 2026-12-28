@@ -133,7 +133,7 @@ def ordering_control(engine, work):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     start = time.monotonic()
     Path("target").mkdir(exist_ok=True)
@@ -149,10 +149,11 @@ def main():
             other += more
             oracle += records
         model = Model(store)
-        if args.through >= 4:
-            more, records = model.fixture(HERE / "fixtures/trees.txt")
-            other += more
-            oracle += records
+        for n, name in enumerate(["trees", "refs"], start=4):
+            if args.through >= n:
+                more, records = model.fixture(HERE / "fixtures" / f"{name}.txt")
+                other += more
+                oracle += records
         compare("rust", rust(work, other), oracle)
         script += other
         expected += oracle

@@ -151,6 +151,8 @@ fn expand(store: &Store, key: &str, prefix: &str, out: &mut Paths) {
 
 fn main() {
     let mut paths = Paths::new();
+    let mut head = String::from("main");
+    let mut refs = BTreeMap::<String, String>::new();
     let mut store = std::collections::BTreeMap::<String, Vec<u8>>::new();
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
@@ -195,6 +197,41 @@ fn main() {
                     println!("file {path} {id}");
                 }
             }
+        } else if let Some(name) = line.strip_prefix("branch ") {
+            let id = refs[&head].clone();
+            println!("branch {name} {id}");
+            refs.insert(name.to_owned(), id);
+        } else if let Some(name) = line.strip_prefix("checkout ") {
+            let id = &refs[name];
+            head = name.to_owned();
+            let tree = std::str::from_utf8(&store[id][5..45]).unwrap();
+            paths.clear();
+            expand(&store, tree, "", &mut paths);
+            println!("checkout {name} {id} {tree}");
+        } else if line == "refs" {
+            println!("head {head}");
+            for (name, key) in &refs {
+                println!("ref {name} {key}");
+            }
+        } else if let Some(args) = line.strip_prefix("commit ") {
+            let mut parts = args.splitn(3, ' ');
+            let time = parts.next().unwrap().parse::<u64>().unwrap();
+            let second = parts.next().unwrap();
+            let message = parts.next().unwrap();
+            let root = snapshot(&mut store, &paths);
+            let mut body = root.as_bytes().to_vec();
+            body.extend(time.to_be_bytes());
+            body.push(refs.contains_key(&head) as u8 + (second != "-") as u8);
+            if let Some(prev) = refs.get(&head) {
+                body.extend(prev.as_bytes());
+            }
+            if second != "-" {
+                body.extend(refs[second].as_bytes());
+            }
+            body.extend(message.as_bytes());
+            let key = save(&mut store, b'C', &body);
+            println!("commit {head} {key} {root}");
+            refs.insert(head.clone(), key);
         } else {
             panic!("unexpected command {line}");
         }
