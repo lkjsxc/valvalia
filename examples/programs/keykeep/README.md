@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 5
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -52,3 +52,8 @@ tick, lazy or sweep, and key. Time travel never resurrects a removed value.
 LPUSH and RPUSH take a key and one element. LPOP and RPOP return one
 element or null. LRANGE and LTRIM take a key and two inclusive ranks.
 Negative ranks count back from the end. Empty lists disappear.
+
+HSET key field value returns 1 for a new field, 0 for replacement.
+HGET and HDEL take a key and field. HINCRBY key field amount uses checked
+counter arithmetic. HGETALL key lists alternating names and values in
+insertion order. Deleting and recreating a field puts it last.

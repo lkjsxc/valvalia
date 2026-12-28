@@ -14,6 +14,7 @@ fn number(b: &[u8]) -> Result<i64, &'static str> {
 
 enum Value {
     Text(Bytes),
+    Hash(Args, HashMap<Bytes, Bytes>),
     List(std::collections::VecDeque<Bytes>),
 }
 
@@ -46,6 +47,9 @@ impl Database {
     fn apply(&mut self, _id: usize, a: &Args, out: &mut Bytes) -> Answer {
         let op = a[0].as_slice();
         let arity = match op {
+            b"HSET" | b"HINCRBY" => 4,
+            b"HGET" | b"HDEL" => 3,
+            b"HGETALL" => 2,
             b"LRANGE" | b"LTRIM" => 4,
             b"LPUSH" | b"RPUSH" => 3,
             b"LPOP" | b"RPOP" => 2,
@@ -171,6 +175,60 @@ impl Database {
                 self.expiry.remove(k);
             } else {
                 self.values.insert(k.clone(), Value::List(list));
+            }
+            return Ok(());
+        }
+        if op[0] == b'H' {
+            let (mut names, mut fields) = match self.values.get(k) {
+                Some(Value::Hash(names, map)) => (names.clone(), map.clone()),
+                None => (vec![], HashMap::new()),
+                _ => return Err(WRONG),
+            };
+            if op == b"HGETALL" {
+                let pairs = names
+                    .iter()
+                    .flat_map(|f| [f.clone(), fields[f].clone()])
+                    .collect();
+                array(out, &pairs);
+                return Ok(());
+            }
+            let f = &a[2];
+            let exists = fields.contains_key(f);
+            match op {
+                b"HGET" => {
+                    if exists {
+                        bulk(out, &fields[f])
+                    } else {
+                        out.extend(b"$-1\r\n")
+                    }
+                    return Ok(());
+                }
+                b"HDEL" => {
+                    names.retain(|key| key != f);
+                    fields.remove(f);
+                    write!(out, ":{}\r\n", exists as u8).unwrap();
+                }
+                _ => {
+                    if !exists {
+                        names.push(f.clone())
+                    }
+                    let value = if op == b"HSET" {
+                        write!(out, ":{}\r\n", !exists as u8).unwrap();
+                        a[3].clone()
+                    } else {
+                        let n = fields.get(f).map(|b| number(b)).transpose()?.unwrap_or(0);
+                        let sum = n.checked_add(number(&a[3])?).ok_or(OVERFLOW)?;
+                        write!(out, ":{sum}\r\n").unwrap();
+                        sum.to_string().into_bytes()
+                    };
+                    fields.insert(f.clone(), value);
+                }
+            }
+            if fields.is_empty() {
+                self.values.remove(k);
+                self.expiry.remove(k);
+            } else {
+                self.values.insert(k.clone(), Value::Hash(names, fields));
             }
             return Ok(());
         }

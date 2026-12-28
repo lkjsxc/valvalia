@@ -5,6 +5,7 @@ use crate::strings;
 pub enum Value {
     Vacant,
     Text(Vec<u8>),
+    Hash(Vec<crate::hashes::Field>),
     List(Vec<Vec<u8>>),
 }
 
@@ -61,7 +62,13 @@ impl Store {
 
     fn dispatch(&mut self, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
         let op = args[0];
-        let arity = if op == b"LRANGE" || op == b"LTRIM" {
+        let arity = if op == b"HSET" || op == b"HINCRBY" {
+            4
+        } else if op == b"HGET" || op == b"HDEL" {
+            3
+        } else if op == b"HGETALL" {
+            2
+        } else if op == b"LRANGE" || op == b"LTRIM" {
             4
         } else if op == b"LPUSH" || op == b"RPUSH" {
             3
@@ -116,6 +123,9 @@ impl Store {
         }
         if op[0] == b'L' || op[0] == b'R' {
             return crate::lists::run(entry, args, out);
+        }
+        if op[0] == b'H' {
+            return crate::hashes::run(entry, args, out);
         }
         strings::run(entry, args, out)
     }

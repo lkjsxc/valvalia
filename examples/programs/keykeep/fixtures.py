@@ -66,3 +66,12 @@ def cases(through):
             ('RPOP', 'L'), ('LPOP', 'L'), ('RPOP', 'L'), ('TTL', 'L'),
             ('LPUSH', 'L', 'empty'), ('LTRIM', 'L', 2, 0), ('GET', 'L'),
             ('LRANGE', 'n', 0, 1), ('LTRIM', 'x', 'bad', 0))
+    if through >= 5:
+        yield 'hashes', commands(
+            ('HGETALL', 'h'), ('HSET', 'h', 'z', 1), ('HSET', 'h', 'a', b'\xff'),
+            ('HSET', 'h', 'z', 5), ('HINCRBY', 'h', 'z', -6), ('HGETALL', 'h'),
+            ('HINCRBY', 'h', 'a', 1), ('HDEL', 'h', 'z'), ('HDEL', 'h', 'z'),
+            ('HINCRBY', 'h', 'z', 2**63-1), ('HINCRBY', 'h', 'z', 1),
+            ('HGET', 'h', 'z'), ('HGETALL', 'h'), ('HGET', 'h', 'absent'),
+            ('HDEL', 'h', 'a'), ('HDEL', 'h', 'z'), ('GET', 'h'),
+            ('HINCRBY', 'h', 'z', 'bad'), ('GET', 'h'), ('HGETALL', 'n'))
