@@ -428,20 +428,66 @@ fn ordered_binders(world: &mut World) {
     world.stdout().write(b"ok package binders: ordered brands, coincident actuals and warm swap refusals\n");
 }
 
+// A frame authorizes the rows that open a value. Function 2, `last`, builds
+// the option of its result. Function 1, `peek`, only passes it on.
 fn stack_frames(program: &ir::Program) {
     let mut origins = vec![None; program.types.len()];
     origins[7usize] = Some(0usize);
-    let frame = ir::PackageFrame { representation: 7usize, options: Vec::new() };
-    let mut frames = vec![Some(frame.clone()), Some(frame), None, None];
-    let principals = [0usize, 0usize, 1usize, 1usize];
-    let mut host: Vec<u8> = Vec::new();
-    let error = interpreter::run_with_package_origins(program, 3usize, &[0u64; 0], &mut host,
-        &principals, &origins, &frames).err().unwrap();
-    assert_eq!(error.code(), "M_SEAL");
-    frames[1usize].as_mut().unwrap().options.push(3usize);
-    let error = interpreter::run_with_package_origins(program, 3usize, &[0u64; 0], &mut host,
-        &principals, &origins, &frames).err().unwrap();
+    let closed = ir::PackageFrame { representation: 7usize, options: Vec::new() };
+    let run = |framed: usize, options: Vec<usize>| -> Result<interpreter::RunResult, interpreter::RunError> {
+        let mut frames = vec![Some(closed.clone()), Some(closed.clone()), None, None];
+        frames[framed] = Some(ir::PackageFrame { representation: 7usize, options });
+        let mut host: Vec<u8> = Vec::new();
+        interpreter::run_with_package_origins(program, 3usize, &[0u64; 0], &mut host,
+            &[0usize, 0usize, 0usize, 1usize], &origins, &frames)
+    };
+    assert!(matches!(run(1usize, Vec::new()).unwrap().value, interpreter::Scalar::Int { value: 42, .. }));
+    assert!(matches!(run(2usize, vec![12usize]).unwrap().value, interpreter::Scalar::Int { value: 42, .. }));
+    let error = run(2usize, Vec::new()).err().unwrap();
+    assert_eq!(error.code(), "M_SEAL"); assert_eq!(error.line, 27usize);
+    let error = run(1usize, vec![3usize]).err().unwrap();
     assert_eq!(error.code(), "M_INVALID_IR");
+}
+
+// Try absent fields, variants and parameters, a path ending at a scalar,
+// a store in a shared input and an absent whole parameter.
+fn altered_contracts() -> Vec<ir::ReturnSource> {
+    let some = vec![ir::Projection::VariantField(1usize, 0usize)];
+    let leaf = |store: Option<usize>, projections: Vec<ir::Projection>, index: usize, input: Vec<ir::Projection>| -> ir::ReturnSource {
+        ir::ReturnSource::Leaves(vec![ir::ReturnLeaf { store, separated: false, projections,
+            origin: ir::LeafOrigin::Inputs { inputs: vec![ir::InputLeaf { index, projections: input }], exact: false } }])
+    };
+    vec![leaf(None, some.clone(), 0usize, vec![ir::Projection::Deref, ir::Projection::Field(7usize)]),
+        leaf(None, vec![ir::Projection::VariantField(3usize, 0usize)], 0usize, Vec::new()),
+        leaf(None, some.clone(), 4usize, Vec::new()),
+        leaf(None, some, 0usize, vec![ir::Projection::Deref, ir::Projection::Field(1usize)]),
+        leaf(Some(0usize), vec![ir::Projection::Deref, ir::Projection::Field(0usize)], 0usize, Vec::new()),
+        ir::ReturnSource::Parameter { index: 4usize, projections: Vec::new() }]
+}
+
+// The checker refuses each one in a template and in an instance, cold and warm, and
+// the interpreter's linker refuses the instance, so no engine ever holds one.
+fn package_contracts(world: &mut World, peek: &ir::PackageTemplate, program: &ir::Program,
+    requests: &[ir::PackageInstance], owner: &CheckedUnit, client: &CheckedUnit) {
+    for contract in altered_contracts() {
+        let mut template = peek.clone();
+        template.program.functions[0usize].return_source = Some(contract.clone());
+        refuses_stack_template(world, template, "E_BORROW", "invalid returned-view source contract");
+        let mut instance = program.clone();
+        instance.functions[1usize].return_source = Some(contract);
+        // Unit structure is checked before comparison with the package template.
+        for previous in [None, Some(client.interface())] {
+            let errors = admit("client", instance.clone(), owner, requests, previous).err().unwrap();
+            assert_eq!(errors[0usize].code, "E_BORROW");
+            assert_eq!(errors[0usize].message, "invalid returned-view source contract");
+        }
+        let binding = imported(owner);
+        let error = unit_interpreter::link_provider_with_packages("client", instance, owner,
+            binding.types, binding.functions, requests).err().unwrap();
+        assert_eq!(error.code, "E_BORROW");
+        assert_eq!(error.message, "invalid returned-view source contract");
+    }
+    world.stdout().write(b"ok package contracts: six malformed ones refused in template, instance and linker\n");
 }
 
 fn envelope_alias(world: &mut World) {
@@ -627,6 +673,7 @@ fn borrowed_stack(world: &mut World, context: &native::units::Context<'_>) {
     let mut wrong_origin = program.clone();
     wrong_origin.functions[1usize].return_source = Some(ir::ReturnSource::Static);
     refused_warm(wrong_origin, &owner, &requests, &client);
+    package_contracts(world, &values[1usize], &program, &requests, &owner, &client);
     let mut wrong_callee = program.clone();
     let mut other = wrong_callee.functions[2usize].clone();
     other.name = "other_last".to_string();
