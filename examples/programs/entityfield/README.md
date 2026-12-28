@@ -9,9 +9,9 @@ From the repository root, set VALVALIA_COMPILER to the compiler executable.
 
 ```sh
 p=examples/programs/entityfield
-nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out < "$p/fixtures/10.replay"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=2 < "$p/fixtures/10.replay"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
 ```
 
 For a first run, try
@@ -56,8 +56,8 @@ A handle is generation × 256 + slot, from 0 through 767. The 256 slots
 start at generation zero, recycle last released first and retire after
 generation two. Allocation failure emits `full`. Position components range
 from −100 to 100 and speed components from −10000 to 10000. Mass, initial
-health, amounts and thresholds are 1 through 1000. Life is 1 through
-1000000 and delay is 0 through 1000000. Each external queue holds at most
+health, amounts and thresholds are 1 through 1300. Life is 1 through
+1000000 and delay is 0 through 1300000. Each external queue holds at most
 4096 items and the last tick is 1000000000. Automatic removals can add up
 to two requests per live handle during that tick.
 
@@ -135,9 +135,27 @@ for two ticks. Dense installs 64 particles and resolves all 2016 contacts
 on the second tick. Churn queues one particle per tick for 50 ticks,
 detaching the preceding velocity and replacing that particle each time.
 
+## Ownership checks
+
 Stage 12 checks five pairs of shared Rust and valvalia sources in
 `probes/`. The invalid member of each pair must produce the expected
 diagnostic at the expected site. The corrected twin executes assertions
 under Rust and the selected engine. Cases cover growth during a mutable
 query, aliased velocities, a retained local event, reuse after moving a
 command and a component returned from a destroyed world.
+
+## Parallel discovery
+
+For ordinary replay the optional `threads` grant defaults to width one.
+With `--grant threads=2`, native Linux can run one arm on the caller and
+the other on a sibling thread. The interpreter supplies the reference
+execution. Both arms borrow the same grid, scanning disjoint ranges of
+dense position rows. Only the lower handle emits a pair. Each arm orders
+its results and the caller merges them before applying any effects.
+
+Stage 13 compares 20 seeded worlds at widths one and two to both serial
+models. It exercises cross-partition contacts, interleaved handle order
+after removal, delayed events, expiry and generation reuse. A separate
+native build runs eight dense scans while the harness samples that child’s
+Linux task count in `/proc`. The reported count is a lower bound because
+a short-lived thread may finish between samples.

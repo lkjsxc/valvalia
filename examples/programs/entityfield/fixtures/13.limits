@@ -1,0 +1,22 @@
+new
+new
+new
+del 0
+del 2
+save
+new
+new
+del 258
+del 256
+save
+new
+new
+del 512
+del 514
+save
+new
+has 0
+has 512
+has 514
+has 3
+state

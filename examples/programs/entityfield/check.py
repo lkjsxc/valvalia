@@ -21,8 +21,8 @@ def compare(label, expected, actual):
 
 
 def run(cmd, text=""):
-    return subprocess.run(cmd, cwd=ROOT, input=text, text=True, stdout=subprocess.PIPE,
-                          check=True, timeout=240).stdout
+    return subprocess.run(cmd, cwd=ROOT, input=text.encode(), stdout=subprocess.PIPE,
+                          check=True, timeout=240).stdout.decode()
 
 
 def replay_cases():
@@ -65,7 +65,7 @@ def check(args, temp):
     if args.through >= 10:
         text += "".join(replay_cases())
     expected = simulate(text)
-    (temp / "expected").write_text(expected)
+    matched = len(expected.splitlines())
     rust = temp / "serial"
     run(["rustc", "--edition=2021", HERE / "oracle.rs", "-o", rust])
     compare("rust", expected, run([rust], text))
@@ -75,6 +75,7 @@ def check(args, temp):
         bad_input, diagnostics = errors()
         text += bad_input
         expected += diagnostics
+    (temp / "expected").write_text(expected)
     compare(args.engine, expected, run(command, text))
     if args.through >= 11:
         from speed import measure
@@ -82,6 +83,11 @@ def check(args, temp):
     if args.through >= 12:
         from refusals import check_probes
         check_probes(args.engine, temp, run)
+    if args.through >= 13:
+        from parallel import verify_threads, observe_native
+        verify_threads(command, rust, run, compare)
+        if args.engine == "native":
+            observe_native(command, temp, run, compare)
     if args.through >= 2:
         # Re-run one fixture with just the reverse lookup repair omitted.
         for source in HERE.glob("*.vva"):
@@ -100,13 +106,14 @@ def check(args, temp):
         compare("missing sparse repair", good.replace("v 2 5 6\n", "v 2 -\n"), bad)
         print(f"{args.engine} mutant failed as expected, v 2 5 6 became v 2 -")
     print(f"PASS {args.engine} through {args.through}, {len(files)} cases, "
-          f"{len(expected.splitlines())} records agree with Python and Rust")
+          f"{matched} records agree with Python and Rust, "
+          f"{len(expected.splitlines()) - matched} diagnostic fixture records")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         check(parser.parse_args(), Path(tmp))
