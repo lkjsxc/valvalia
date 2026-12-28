@@ -165,7 +165,8 @@ fn parse(bytes: &[u8]) -> Answer<Wasm<'_>> {
                     let bits=match (t,op) {
                         (I32,65)=>r.int(32,true)? as u32 as u64,
                         (I64,66)=>r.int(64,true)? as u64,
-                        (_,65|66)=>return Err(("Type",pos)),
+                        (F32,67)|(F64,68)=>literal(&mut r,op)?,
+                        (_,65..=68)=>return Err(("Type",pos)),
                         _=>return Err(("Opcode",pos)),
                     };
                     w.globals.push((t,mode==1,bits));
@@ -307,6 +308,8 @@ fn tree(r: &mut Input, level: usize) -> Answer<(Vec<Instr>,u8,usize)> {
             63|64 => r.require(0)?,
             17 => { i.arg=r.size()? as u64; r.require(0)?; }
             12|13|16|32..=36 => i.arg=r.size()? as u64,
+            67|68 => i.arg=literal(r,op)?,
+            91..=102|139..=166|168..=171|174..=191=>(),
             65 => i.arg=r.int(32,true)? as u32 as u64,
             66 => i.arg=r.int(64,true)? as u64,
             0|1|15|26|27|69..=90|103..=138|167|172|173 => (),
@@ -391,7 +394,12 @@ fn sequence(vm:&mut Machine,w:&Wasm,depth:usize,ops: &[Instr], s: &mut Vec<u64>,
                 if new>vm.max { s.push(0xffffffff); }
                 else { vm.bytes.resize(new*65536,0); s.push(pages as u64); }
             }
-            65|66 => s.push(i.arg),
+            65..=68 => s.push(i.arg),
+            91..=102|139..=166|168..=171|174..=191 => {
+                let b=if fp(op).2 { s.pop().unwrap() } else { 0 };
+                let a=s.pop().unwrap();
+                s.push(floating(op,a,b,at)?);
+            }
             _ => { let z=arithmetic(op,s,at)?; s.push(z); }
         }
     }
@@ -511,6 +519,14 @@ fn verify(w:&Wasm, ops:&[Instr], end:usize, result:T, locals:&[T], labels:&mut V
                     s.push(I32);
                 }
             }
+            67=>s.push(F32),
+            68=>s.push(F64),
+            91..=102|139..=166|168..=171|174..=191 => {
+                let (t,v,two)=fp(i.op);
+                pop(t)?;
+                if two {pop(t)?;}
+                s.push(v);
+            }
             65 => s.push(I32),
             66 => s.push(I64),
             op => {
@@ -563,4 +579,73 @@ fn bounds(r:&mut Input,cap:usize) -> Answer<(usize,usize)> {
     let max=if flag==0 {cap} else {r.num(cap)?};
     if min>max { return Err(("Limits",p)); }
     Ok((min,max))
+}
+
+fn literal(r:&mut Input,op:u8)->Answer<u64> {
+    let mut bytes=[0;8];
+    let width=if op==67 {4} else {8};
+    bytes[..width].copy_from_slice(r.take(width)?);
+    Ok(u64::from_le_bytes(bytes))
+}
+fn fp(op:u8)->(T,T,bool) {
+    match op {
+        91..=96=>(F32,I32,true),97..=102=>(F64,I32,true),
+        139..=152=>(F32,F32,op>=146),153..=166=>(F64,F64,op>=160),
+        168|169|188=>(F32,I32,false),170|171=>(F64,I32,false),
+        174|175=>(F32,I64,false),176|177|189=>(F64,I64,false),
+        178|179|190=>(I32,F32,false),180|181=>(I64,F32,false),182=>(F64,F32,false),
+        183|184=>(I32,F64,false),185|186|191=>(I64,F64,false),187=>(F32,F64,false),
+        _=>unreachable!(),
+    }
+}
+fn floating(op:u8,a:u64,b:u64,at:usize)->Answer<u64> {
+    let (input,out,_)=fp(op);
+    macro_rules! math {
+        ($t:ty, $u:ty, $x:expr, $y:expr) => {{
+            let x=$x;
+            let y=$y;
+            if op<=102 {
+                return Ok(match (op-91)%6 {
+                    0=>x==y,1=>x!=y,2=>x<y,3=>x>y,4=>x<=y,_=>x>=y
+                } as u64);
+            }
+            let v=match (op-139)%14 {
+                0=>return Ok(x.abs().to_bits() as u64),
+                1=>return Ok((-x).to_bits() as u64),
+                2=>x.ceil(),3=>x.floor(),4=>x.trunc(),5=>x.round_ties_even(),6=>x.sqrt(),
+                7=>x+y,8=>x-y,9=>x*y,10=>x/y,
+                11|12 if x.is_nan()||y.is_nan()=><$t>::NAN,
+                11=>if x.total_cmp(&y).is_lt(){x}else{y},
+                12=>if x.total_cmp(&y).is_gt(){x}else{y},
+                _=>return Ok(x.copysign(y).to_bits() as u64),
+            };
+            if v.is_nan(){<$t>::NAN.to_bits() as u64}else{v.to_bits() as u64}
+        }};
+    }
+    let x=f32::from_bits(a as u32);
+    let y=f64::from_bits(a);
+    Ok(match op {
+        91..=102|139..=166 if input==F32=>math!(f32,u32,x,f32::from_bits(b as u32)),
+        91..=102|139..=166=>math!(f64,u64,y,f64::from_bits(b)),
+        168..=177=>{
+            let v=if input==F32{x as f64}else{y};
+            if v.is_nan(){return Err(("InvalidConversion",at));}
+            let n=v as i128;
+            let valid=match (out,op%2) {
+                (I32,0)=>i32::try_from(n).is_ok(),(I32,_)=>u32::try_from(n).is_ok(),
+                (_,0)=>i64::try_from(n).is_ok(),_=>u64::try_from(n).is_ok(),
+            };
+            if !valid {return Err(("IntegerOverflow",at));}
+            if out==I32 {n as u32 as u64}else{n as u64}
+        }
+        178..=182=>match op {
+            178=>a as i32 as f32,179=>a as u32 as f32,180=>a as i64 as f32,
+            181=>a as f32,_ if y.is_nan()=>f32::NAN,_=>y as f32,
+        }.to_bits() as u64,
+        183..=187=>match op {
+            183=>a as i32 as f64,184=>a as u32 as f64,185=>a as i64 as f64,
+            186=>a as f64,_ if x.is_nan()=>f64::NAN,_=>x as f64,
+        }.to_bits(),
+        _=>a,
+    })
 }

@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 9
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -57,3 +57,10 @@ including the entry. One funcref table of up to 256 slots accepts active
 element segments (up to 256 function indices each) at i32.const offsets.
 Indirect calls check structural signatures. Mutable and immutable globals
 are initialized with matching constant expressions.
+
+All MVP f32 and f64 arithmetic, comparisons, constants, conversions,
+reinterpretations and memory operations use unsigned raw bits for output.
+Arithmetic and numeric float conversions canonicalize NaNs to 0x7fc00000
+or 0x7ff8000000000000. Literals, memory, reinterpret, abs, neg and copysign
+preserve payloads. Truncation traps on NaN (InvalidConversion) or a result
+outside the target after rounding toward zero (IntegerOverflow).

@@ -144,7 +144,12 @@ fn invoke(
                 let count = pop(&mut stack, at)?;
                 stack.push(vm.memory.grow(count as usize));
             }
-            65 | 66 => stack.push(op.arg),
+            65..=68 => stack.push(op.arg),
+            91..=102 | 139..=166 | 168..=171 | 174..=191 => {
+                let b = if crate::floats::binary(op.tag) { pop(&mut stack, at)? } else { 0 };
+                let a = pop(&mut stack, at)?;
+                stack.push(crate::floats::eval(op.tag, a, b, at)?);
+            }
             _ => {
                 let b = if integer::unary(op.tag) { 0 } else { pop(&mut stack, at)? };
                 let a = pop(&mut stack, at)?;

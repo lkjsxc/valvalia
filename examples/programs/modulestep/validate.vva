@@ -184,6 +184,13 @@ impl State {
             }
             65 => self.push(Ty::I32),
             66 => self.push(Ty::I64),
+            67 | 68 => self.push(crate::floats::output(op.tag)),
+            91..=102 | 139..=166 | 168..=171 | 174..=191 => {
+                let input = crate::floats::input(op.tag);
+                self.take(input)?;
+                if crate::floats::binary(op.tag) { self.take(input)?; }
+                self.push(crate::floats::output(op.tag));
+            }
             _ => self.number(op.tag)?,
         }
         Ok(())

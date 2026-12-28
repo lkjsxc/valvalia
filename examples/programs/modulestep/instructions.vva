@@ -56,6 +56,8 @@ impl<'a> Stream<'a> {
             }
             65 => r.leb(32, true)? as u32 as u64,
             66 => r.leb(64, true)?,
+            67 | 68 => crate::floats::literal(r, tag)?,
+            91..=102 | 139..=166 | 168..=171 | 174..=191 => 0,
             11 | 26 | 69..=90 | 103..=138 | 167 | 172 | 173 => 0u64,
             _ => return Err(fail(Reason::Opcode, at)),
         };

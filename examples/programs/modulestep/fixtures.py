@@ -62,6 +62,11 @@ def cases(stage):
     for i, data in enumerate(calls()):
         yield f"call/{i}", 6, data, None
 
+    if stage < 9:
+        return
+    for i, data in enumerate(float_cases()):
+        yield f"float/{i}", 6, data, None
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -245,3 +250,31 @@ def calls():
         yield simple(hx('23 00 41 01 6a 24 00 23 00'), extra=[global_section(mutable)])
     for text in ['10 01', '23 00', '41 00 11 00 00']:
         yield simple(hx(text))
+
+
+def float_cases():
+    import struct
+    for ty, start, cmp0, nan in [('f', 139, 91, 0xff801234), ('d', 153, 97, 0xfff0000000001234)]:
+        def literal(v):
+            tag = b'\x43' if ty == 'f' else b'\x44'
+            bits = nan.to_bytes(4 if ty == 'f' else 8, 'little')
+            return tag + (bits if v is None else struct.pack('<' + ty, v))
+        for x, y in [(2.5, -3.0), (-0.0, 0.0), (None, 1.0), (-1.5, None)]:
+            for i in range(14):
+                yield simple(literal(x) + (literal(y) if i >= 7 else b'') + bytes([start+i]), ty)
+            for i in range(6):
+                yield simple(literal(x) + literal(y) + bytes([cmp0+i]))
+        for to, base in [('i', 168), ('l', 174)]:
+            for sign in range(2):
+                op = base + (2 if ty == 'd' else 0) + sign
+                high = 1 << ((32 if to == 'i' else 64) - 1 + sign)
+                for x in [-0.75, -2.5, -high, high, None, float('inf'), 123.75]:
+                    yield simple(literal(x) + bytes([op]), to)
+        for i in range(4):
+            yield simple(const(-1, i >= 2) + bytes([(178 if ty == 'f' else 183) + i]), ty)
+        yield simple(literal(None) + bytes([187 if ty == 'f' else 182]), 'd' if ty == 'f' else 'f')
+        yield simple(literal(None) + bytes([188 if ty == 'f' else 189]), 'i' if ty == 'f' else 'l')
+        yield simple(const(-2, ty == 'd') + bytes([190 if ty == 'f' else 191]), ty)
+        a, b = (56, 42) if ty == 'f' else (57, 43)
+        yield simple(const(1) + literal(None) + bytes([a, 0, 0]) + const(1) + bytes([b, 0, 0]),
+                     ty, extra=memory())

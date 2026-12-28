@@ -24,6 +24,10 @@ pub fn global(r: &mut Reader) -> Result<Global, Error> {
             if kind != Ty::I64 { return Err(fail(Reason::Type, at)); }
             r.leb(64, true)?
         }
+        67 | 68 => {
+            if crate::floats::output(op) != kind { return Err(fail(Reason::Type, at)); }
+            crate::floats::literal(r, op)?
+        }
         _ => return Err(fail(Reason::Opcode, at)),
     };
     r.expect(11)?;
