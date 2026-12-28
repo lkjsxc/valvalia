@@ -1,0 +1,15 @@
+e x = y |- x = y
+f g(y) = z |- g(y) = z
+r x = y, g(y) = z |- pair(g(x),x) = pair(z,y) [3 rewrites]
+done |- pair(z,y) = pair(z,y) [0 rewrites]
+e x = y |- x = y
+f x = y |- y = x
+step 3 r norm: rewrite limit 5 at y
+e x = y |- x = y
+f f(x) = z |- f(x) = z
+r f(x) = z |- f(x) = z [1 rewrites]
+e a = b |- a = b
+f a = c |- a = c
+r a = b |- a = b [1 rewrites]
+e P |- P
+step 2 r norm: rewrite expects equality

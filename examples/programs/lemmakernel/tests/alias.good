@@ -1,0 +1,6 @@
+fn attempt(table: &mut term::Table) {
+    let first = &mut *table;
+    first.free("x");
+    let second = &mut *table;
+    second.free("y");
+}

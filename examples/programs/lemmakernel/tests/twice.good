@@ -1,0 +1,5 @@
+fn attempt(k: &mut kernel::Kernel, proofs: Vec<usize>) -> Result<usize, kernel::Failure> {
+    let build: Box<dyn FnOnce(&mut kernel::Kernel) -> Result<usize, kernel::Failure>> =
+        Box::new(move |kernel| kernel.step("andi", proofs, ""));
+    build(k)
+}

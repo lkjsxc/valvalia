@@ -1,0 +1,5 @@
+fn attempt(f: logic::Formula) -> usize {
+    let names = logic::free(&f);
+    drop(f);
+    names.count()
+}

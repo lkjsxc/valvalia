@@ -1,0 +1,203 @@
+// A verifier for the interchange format. It knows no kernel handles,
+// tactics, derived rules or script names. Contexts are canonical strings.
+use crate::logic::{binary, change, free, negate, quantify, Change, Formula, Op, Quant};
+use crate::parse::{formula, term};
+use crate::print::show;
+use crate::term::{Kind, Table, Term};
+
+struct Fact {
+    context: Vec<String>,
+    body: Formula,
+}
+
+impl Fact {
+    fn render(&self) -> String {
+        let mut out = String::new();
+        for (i, a) in self.context.iter().enumerate() {
+            if i != 0 { out.push_str(", "); }
+            out.push_str(a);
+        }
+        if !self.context.is_empty() { out.push(' '); }
+        out.push_str("|- ");
+        out.push_str(&show(&self.body));
+        out
+    }
+}
+
+fn merge(dst: &mut Vec<String>, fact: &Fact, omit: &str) {
+    for item in &fact.context {
+        if item != omit && !dst.contains(item) { dst.push(item.clone()); }
+    }
+}
+
+fn absent(f: &Formula, variable: &str) -> bool {
+    !free(f).any(|v| v == variable)
+}
+
+fn eigen(ctx: &[String], var: &Term, table: &mut Table) -> Option<()> {
+    if var.kind != Kind::Free { return None; }
+    for a in ctx {
+        let f = formula(a, table).ok()?;
+        if !absent(&f, &var.name) { return None; }
+    }
+    Some(())
+}
+
+fn equal_instance(table: &mut Table, eq: &Formula, original: &Formula, arg: &str)
+    -> Option<Formula>
+{
+    if let Formula::Equal(a, b) = eq {
+        if arg.is_empty() {
+            return Some(change(original, table, &Change::Replace(a.clone(), b.clone()), 0));
+        }
+        let (x, pattern) = arg.split_once(';')?;
+        let hole = term(x, table).ok()?;
+        if hole.kind != Kind::Free { return None; }
+        let f = formula(pattern, table).ok()?;
+        let old = change(&f, table, &Change::Replace(hole.clone(), a.clone()), 0);
+        if show(&old) != show(original) { return None; }
+        return Some(change(&f, table, &Change::Replace(hole, b.clone()), 0));
+    }
+    None
+}
+
+fn verify(rule: &str, p: &[&Fact], arg: &str, t: &mut Table) -> Option<Fact> {
+    let mut ctx = Vec::new();
+    let n = p.len();
+    if n > 0 && rule != "impi" && rule != "noti" { merge(&mut ctx, p[0], ""); }
+    if n == 2 && rule != "exe" { merge(&mut ctx, p[1], ""); }
+    let empty = arg.is_empty();
+    let body = match rule {
+        "assume" if n == 0 => {
+            let f = formula(arg, t).ok()?;
+            ctx.push(show(&f));
+            f
+        }
+        "refl" if n == 0 => {
+            let x = term(arg, t).ok()?;
+            Formula::Equal(x.clone(), x)
+        }
+        "andi" if n == 2 && empty => binary(Op::And, p[0].body.clone(), p[1].body.clone()),
+        "left" | "right" if n == 1 && empty => match &p[0].body {
+            Formula::Binary(Op::And, a, b) => {
+                if rule == "left" { (**a).clone() } else { (**b).clone() }
+            }
+            _ => return None,
+        },
+        "orl" if n == 1 => binary(Op::Or, p[0].body.clone(), formula(arg, t).ok()?),
+        "orr" if n == 1 => binary(Op::Or, formula(arg, t).ok()?, p[0].body.clone()),
+        "ore" if n == 3 && empty => match &p[0].body {
+            Formula::Binary(Op::Or, a, b) => {
+                if show(&p[1].body) != show(&p[2].body) { return None; }
+                merge(&mut ctx, p[1], &show(a));
+                merge(&mut ctx, p[2], &show(b));
+                p[1].body.clone()
+            }
+            _ => return None,
+        },
+        "impi" | "noti" if n == 1 => {
+            let subject = formula(arg, t).ok()?;
+            merge(&mut ctx, p[0], &show(&subject));
+            if rule == "impi" {
+                binary(Op::Imp, subject, p[0].body.clone())
+            } else if matches!(p[0].body, Formula::Bottom) {
+                negate(subject)
+            } else { return None; }
+        }
+        "impe" if n == 2 && empty => match &p[0].body {
+            Formula::Binary(Op::Imp, a, b) if show(a) == show(&p[1].body) => (**b).clone(),
+            _ => return None,
+        },
+        "note" if n == 2 && empty => match &p[0].body {
+            Formula::Not(a) if show(a) == show(&p[1].body) => Formula::Bottom,
+            _ => return None,
+        },
+        "absurd" if n == 1 => {
+            if !matches!(p[0].body, Formula::Bottom) { return None; }
+            formula(arg, t).ok()?
+        }
+        "alli" if n == 1 => {
+            let x = term(arg, t).ok()?;
+            eigen(&ctx, &x, t)?;
+            quantify(Quant::All, &x.name, &p[0].body, t)
+        }
+        "alle" if n == 1 => match &p[0].body {
+            Formula::Bind(Quant::All, f) => {
+                let x = term(arg, t).ok()?;
+                change(f, t, &Change::Open(x), 0)
+            }
+            _ => return None,
+        },
+        "exi" if n == 1 => {
+            let (w, goal) = arg.split_once(';')?;
+            let value = term(w, t).ok()?;
+            let f = formula(goal, t).ok()?;
+            if let Formula::Bind(Quant::Some, child) = &f {
+                if show(&change(child, t, &Change::Open(value), 0)) != show(&p[0].body) {
+                    return None;
+                }
+            } else { return None; }
+            f
+        }
+        "exe" if n == 2 => match &p[0].body {
+            Formula::Bind(Quant::Some, child) => {
+                let var = term(arg, t).ok()?;
+                if !absent(&p[0].body, &var.name) || !absent(&p[1].body, &var.name) {
+                    return None;
+                }
+                let opened = change(child, t, &Change::Open(var.clone()), 0);
+                merge(&mut ctx, p[1], &show(&opened));
+                eigen(&ctx, &var, t)?;
+                p[1].body.clone()
+            }
+            _ => return None,
+        },
+        "eqe" if n == 2 => equal_instance(t, &p[0].body, &p[1].body, arg)?,
+        _ => return None,
+    };
+    Some(Fact { context: ctx, body })
+}
+
+pub struct Reader {
+    table: Table,
+    facts: Vec<Fact>,
+    invalid: bool,
+}
+
+impl Reader {
+    pub fn new() -> Reader {
+        Reader { table: Table::new(), facts: Vec::new(), invalid: false }
+    }
+
+    fn row(&mut self, line: &str) -> Option<Fact> {
+        let (operation, claim) = line.split_once('\t')?;
+        let (head, arg) = operation.split_once(':')?;
+        let mut words = head.split_whitespace();
+        if words.next()? != self.facts.len().to_string() { return None; }
+        let rule = words.next()?;
+        let mut parents = Vec::new();
+        for word in words {
+            let i = word.parse::<usize>().ok()?;
+            parents.push(self.facts.get(i)?);
+        }
+        let f = verify(rule, &parents, arg.trim(), &mut self.table)?;
+        if f.render() != claim { return None; }
+        Some(f)
+    }
+
+    pub fn accept(&mut self, line: &str) {
+        if self.invalid { return; }
+        match self.row(line) {
+            Some(f) => self.facts.push(f),
+            None => { self.invalid = true; }
+        }
+    }
+
+    pub fn finish(&self, count: &str) -> String {
+        let n = self.facts.len();
+        if self.invalid || n == 0 || count != n.to_string() {
+            return format!("invalid record at {n}\n");
+        }
+        format!("verified {n} {}\n", self.facts[n - 1].render())
+    }
+}

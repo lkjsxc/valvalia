@@ -1,0 +1,11 @@
+0 A -> B |- A -> B
+1 !B |- !B
+5 !B, A -> B |- !A
+8 !B, A -> B |- !!!A
+14 !B, A -> B |- !A
+error expected triple negation
+15 f(u) = v |- f(u) = v
+17 f(u) = v |- v = f(u)
+18 v = g(w) |- v = g(w)
+19 v = g(w), f(u) = v |- f(u) = g(w)
+error middle terms differ

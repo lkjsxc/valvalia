@@ -1,0 +1,5 @@
+[A |- A][A |- A] => |- A -> A & A
+[A,B |- B][A,B |- A][A,B |- B] => |- A -> B -> B & (A & B)
+[ |- x = x] => |- x = x
+error open goal B
+error split expects conjunction

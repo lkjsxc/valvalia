@@ -1,0 +1,68 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub type Term = Rc<Node>;
+
+pub struct Node {
+    pub key: String,
+    pub name: String,
+    pub args: Vec<Term>,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Free,
+    Bound(usize),
+    App,
+}
+
+// Keys are unambiguous for identifier names. Nullary functions retain ().
+pub struct Table {
+    nodes: HashMap<String, Term>,
+}
+
+impl Table {
+    pub fn new() -> Table {
+        Table { nodes: HashMap::new() }
+    }
+
+    fn intern(&mut self, key: String, name: String, args: Vec<Term>, kind: Kind) -> Term {
+        if let Some(old) = self.nodes.get(&key) {
+            return old.clone();
+        }
+        let node = Rc::new(Node { key: key.clone(), name, args, kind });
+        self.nodes.insert(key, node.clone());
+        node
+    }
+
+    pub fn free(&mut self, name: &str) -> Term {
+        self.intern(name.to_string(), name.to_string(), Vec::new(), Kind::Free)
+    }
+
+    pub fn bound(&mut self, index: usize) -> Term {
+        self.intern(format!("#{index}"), String::new(), Vec::new(), Kind::Bound(index))
+    }
+
+    pub fn app(&mut self, name: &str, args: Vec<Term>) -> Term {
+        let mut key = name.to_string();
+        key.push('(');
+        for (i, child) in args.iter().enumerate() {
+            if i != 0 { key.push(','); }
+            key.push_str(&child.key);
+        }
+        key.push(')');
+        self.intern(key, name.to_string(), args, Kind::App)
+    }
+}
+
+pub fn sample() -> String {
+    let mut table = Table::new();
+    let x = table.free("x");
+    let b = table.bound(0);
+    let f = table.app("f", vec![x.clone(), b.clone()]);
+    let same = table.app(&f.name, vec![x, b]);
+    let c = table.app("x", Vec::new());
+    format!("{} {} shared={} count={}\n", f.key, c.key,
+        Rc::ptr_eq(&f, &same), table.nodes.len())
+}

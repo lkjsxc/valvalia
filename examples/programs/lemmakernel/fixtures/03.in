@@ -1,0 +1,11 @@
+parse (P & Q) | !R -> A -> B
+parse (P -> Q) -> A & (B & C)
+parse forall x. P(f(x)) -> exists x. Q(x,z0)
+parse (exists y. y = x) & !false
+parse X | (P & Q)
+parse P(x,)
+parse (A | B
+parse forall X. P
+parse x
+parse P Q
+parse P ->

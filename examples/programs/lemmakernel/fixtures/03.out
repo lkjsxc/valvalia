@@ -1,0 +1,11 @@
+P & Q | !R -> A -> B
+(P -> Q) -> A & (B & C)
+forall z1. P(f(z1)) -> exists z2. Q(z2,z0)
+(exists z0. z0 = x) & !false
+X | P & Q
+column 5 expected identifier
+column 7 expected )
+column 8 expected term name
+column 2 expected =
+column 3 expected end
+column 5 expected identifier

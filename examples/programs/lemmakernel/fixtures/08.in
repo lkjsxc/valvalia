@@ -1,0 +1,117 @@
+proof identity
+p assume : P
+id impi p : P
+end
+proof pair
+a assume : A
+b assume : B
+pair andi a b
+end
+proof swap
+pair assume : A & B
+b right pair
+a left pair
+swapped andi b a
+result impi swapped : A & B
+end
+proof inject
+a assume : A
+l orl a : B
+r orr a : B
+end
+proof cases
+d assume : A | B
+a assume : A
+b assume : B
+l orr a : B
+r orl b : A
+result ore d l r
+end
+proof generalize
+a assume : P(x)
+id impi a : P(x)
+gen alli id : x
+inst alle gen : f(y)
+end
+proof existential
+a assume : P(c())
+e exi a : c(); exists x. P(x)
+end
+proof existential-elim
+e assume : exists x. P(x)
+a assume : P(w)
+b exi a : w;exists y. P(y)
+r exe e b : w
+end
+proof clash
+n assume : !A
+a assume : A
+clash note n a
+result absurd clash : B
+end
+proof mp
+f assume : A -> B
+a assume : A
+b impe f a
+end
+proof mt
+f assume : A -> B
+n assume : !B
+r mt f n
+end
+proof stable
+n assume : !A
+nnn double n
+r stable nnn
+end
+proof sym
+e assume : x = y
+r sym e
+end
+proof trans
+e assume : x = y
+f assume : y = z
+r trans e f
+end
+proof congruence
+e assume : x = y
+f refl : f(x)
+r eqe e f : z;f(x) = f(z)
+end
+proof refl
+r refl : f(g(x),y)
+end
+proof tactic
+r auto : A -> B -> B & A
+end
+proof tactic-pair
+r then : P -> P & P
+end
+proof shadow
+a assume : forall x. exists x. Q(x)
+r alle a : z0
+end
+proof rename
+a assume : forall x. P(x)
+r impi a : forall y. P(y)
+end
+proof wrong-mp
+a assume : A
+f assume : B -> C
+bad impe f a
+skip assume : NEVER
+end
+proof missing
+r sym missing
+end
+proof duplicate
+a assume : A
+a assume : B
+end
+proof wrong-witness
+p assume : P(x)
+e exi p : y;exists w. P(w)
+end
+proof syntax
+bad assume : Q(,)
+end

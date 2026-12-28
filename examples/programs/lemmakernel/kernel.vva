@@ -1,0 +1,268 @@
+use crate::logic::{binary, change, free, negate, quantify, Change, Formula, Op, Quant};
+use crate::parse::{formula, term, Syntax};
+use crate::print::show;
+use crate::rule::Rule;
+use crate::term::{Kind, Table, Term};
+
+pub struct Failure {
+    pub reason: String,
+}
+
+impl From<Syntax> for Failure {
+    fn from(e: Syntax) -> Failure {
+        Failure { reason: format!("column {} expected {}", e.column, e.expected) }
+    }
+}
+
+pub fn fail<T>(reason: &str) -> Result<T, Failure> {
+    Err(Failure { reason: reason.to_string() })
+}
+
+pub struct Theorem {
+    context: Vec<Formula>,
+    conclusion: Formula,
+}
+
+impl Theorem {
+    pub fn claim(&self) -> &Formula { &self.conclusion }
+
+    pub fn assumptions(&self) -> &[Formula] { &self.context }
+
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for (i, a) in self.context.iter().enumerate() {
+            if i > 0 { out.push_str(", "); }
+            out.push_str(&show(a));
+        }
+        if !out.is_empty() { out.push(' '); }
+        out.push_str("|- ");
+        out.push_str(&show(&self.conclusion));
+        out
+    }
+}
+
+pub struct Event {
+    pub rule: String,
+    pub argument: String,
+    pub parents: Vec<usize>,
+}
+
+pub struct Kernel {
+    history: Vec<Event>,
+    table: Table,
+    proofs: Vec<Theorem>,
+}
+
+pub struct Primitive {
+    pub name: String,
+    pub arg: String,
+}
+
+impl Rule<Kernel> for Primitive {
+    type Premises = Vec<usize>;
+    type Error = Failure;
+
+    fn apply(self, k: &mut Kernel, ids: Vec<usize>) -> Result<usize, Failure> {
+        let mut premises = Vec::new();
+        for id in &ids {
+            if *id >= k.proofs.len() { return fail("missing premise"); }
+            premises.push(&k.proofs[*id]);
+        }
+        let result = infer(&mut k.table, &self.name, &premises, &self.arg)?;
+        let id = k.proofs.len();
+        k.history.push(Event {
+            rule: self.name,
+            argument: self.arg,
+            parents: ids,
+        });
+        k.proofs.push(result);
+        Ok(id)
+    }
+}
+
+impl Kernel {
+    pub fn new() -> Kernel {
+        Kernel { table: Table::new(), proofs: Vec::new(), history: Vec::new() }
+    }
+
+    pub fn get(&self, id: usize) -> &Theorem { &self.proofs[id] }
+
+    pub fn event(&self, id: usize) -> &Event { &self.history[id] }
+
+    pub fn len(&self) -> usize { self.proofs.len() }
+
+    pub fn step(&mut self, name: &str, ids: Vec<usize>, arg: &str) -> Result<usize, Failure> {
+        let rule = Primitive { name: name.to_string(), arg: arg.to_string() };
+        crate::rule::apply(self, rule, ids)
+    }
+}
+
+pub fn same(a: &Formula, b: &Formula) -> bool { show(a) == show(b) }
+
+fn include(ctx: &mut Vec<Formula>, f: &Formula) {
+    if !ctx.iter().any(|a| same(a, f)) { ctx.push(f.clone()); }
+}
+
+fn extend(ctx: &mut Vec<Formula>, th: &Theorem, skip: &Formula) {
+    for a in th.assumptions() {
+        if !same(a, skip) { include(ctx, a); }
+    }
+}
+
+fn fresh(ctx: &[Formula], name: &str) -> bool {
+    for a in ctx {
+        if free(a).any(|x| x == name) { return false; }
+    }
+    true
+}
+
+fn variable(t: &Term) -> Result<(), Failure> {
+    if t.kind != Kind::Free { return fail("expected variable"); }
+    Ok(())
+}
+
+fn arity(name: &str) -> Result<usize, Failure> {
+    match name {
+        "assume" | "refl" => Ok(0),
+        "andi" | "impe" | "note" | "eqe" | "exe" => Ok(2),
+        "ore" => Ok(3),
+        "left" | "right" | "orl" | "orr" | "impi" | "noti" | "absurd"
+        | "alli" | "alle" | "exi" => Ok(1),
+        _ => fail("unknown rule"),
+    }
+}
+
+fn infer(table: &mut Table, name: &str, p: &[&Theorem], arg: &str) -> Result<Theorem, Failure> {
+    if p.len() != arity(name)? { return fail("wrong premise count"); }
+    if matches!(name, "andi" | "impe" | "note" | "left" | "right" | "ore")
+        && !arg.is_empty() { return fail("unexpected argument"); }
+    let mut ctx = Vec::new();
+    for (i, th) in p.iter().enumerate() {
+        // Branch contexts need separate discharge before union.
+        if name == "impi" || name == "noti" || (i > 0 && (name == "ore" || name == "exe")) {
+            continue;
+        }
+        for a in th.assumptions() { include(&mut ctx, a); }
+    }
+    let result = match name {
+        "assume" => {
+            let a = formula(arg, table)?;
+            ctx.push(a.clone());
+            a
+        }
+        "refl" => {
+            let t = term(arg, table)?;
+            Formula::Equal(t.clone(), t)
+        }
+        "andi" => binary(Op::And, p[0].claim().clone(), p[1].claim().clone()),
+        "left" | "right" => {
+            if let Formula::Binary(Op::And, a, b) = p[0].claim() {
+                if name == "left" { (**a).clone() } else { (**b).clone() }
+            } else { return fail("expected conjunction"); }
+        }
+        "orl" => binary(Op::Or, p[0].claim().clone(), formula(arg, table)?),
+        "orr" => binary(Op::Or, formula(arg, table)?, p[0].claim().clone()),
+        "ore" => {
+            if let Formula::Binary(Op::Or, a, b) = p[0].claim() {
+                if !same(p[1].claim(), p[2].claim()) { return fail("branch conclusions differ"); }
+                extend(&mut ctx, p[1], a);
+                extend(&mut ctx, p[2], b);
+                p[1].claim().clone()
+            } else { return fail("expected disjunction"); }
+        }
+        "impi" | "noti" => {
+            let a = formula(arg, table)?;
+            extend(&mut ctx, p[0], &a);
+            if name == "impi" {
+                binary(Op::Imp, a, p[0].claim().clone())
+            } else {
+                if !matches!(p[0].claim(), Formula::Bottom) { return fail("expected false"); }
+                negate(a)
+            }
+        }
+        "impe" => {
+            if let Formula::Binary(Op::Imp, a, b) = p[0].claim() {
+                if !same(a, p[1].claim()) { return fail("antecedent differs"); }
+                (**b).clone()
+            } else { return fail("expected implication"); }
+        }
+        "note" => {
+            if let Formula::Not(a) = p[0].claim() {
+                if !same(a, p[1].claim()) { return fail("negated formula differs"); }
+                Formula::Bottom
+            } else { return fail("expected negation"); }
+        }
+        "absurd" => {
+            if !matches!(p[0].claim(), Formula::Bottom) { return fail("expected false"); }
+            formula(arg, table)?
+        }
+        "alli" => {
+            let x = term(arg, table)?;
+            variable(&x)?;
+            if !fresh(&ctx, &x.name) {
+                return fail(&format!("{} free in assumptions", x.name));
+            }
+            quantify(Quant::All, &x.name, p[0].claim(), table)
+        }
+        "alle" => {
+            if let Formula::Bind(Quant::All, body) = p[0].claim() {
+                let t = term(arg, table)?;
+                change(body, table, &Change::Open(t), 0)
+            } else { return fail("expected universal"); }
+        }
+        "exi" => {
+            // The target supplies the abstraction pattern, allowing a
+            // witness to occur in positions that are not abstracted.
+            let (witness, target) = match arg.split_once(';') {
+                Some(parts) => parts,
+                None => return fail("expected witness; existential"),
+            };
+            let t = term(witness, table)?;
+            let goal = formula(target, table)?;
+            if let Formula::Bind(Quant::Some, body) = &goal {
+                let instance = change(body, table, &Change::Open(t), 0);
+                if !same(&instance, p[0].claim()) { return fail("witness differs"); }
+            } else { return fail("expected existential"); }
+            goal
+        }
+        "exe" => {
+            if let Formula::Bind(Quant::Some, body) = p[0].claim() {
+                let x = term(arg, table)?;
+                variable(&x)?;
+                let instance = change(body, table, &Change::Open(x.clone()), 0);
+                extend(&mut ctx, p[1], &instance);
+                if !fresh(&ctx, &x.name) || free(p[0].claim()).any(|v| v == x.name.as_str())
+                    || free(p[1].claim()).any(|v| v == x.name.as_str()) {
+                    return fail("witness escapes");
+                }
+                p[1].claim().clone()
+            } else { return fail("expected existential"); }
+        }
+        "eqe" => {
+            if let Formula::Equal(a, b) = p[0].claim() {
+                if arg.is_empty() {
+                    // Hash-consing makes identity a sufficient test for
+                    // a substitution which cannot change any occurrence.
+                    if std::rc::Rc::ptr_eq(a, b) {
+                        p[1].claim().clone()
+                    } else {
+                        change(p[1].claim(), table, &Change::Replace(a.clone(), b.clone()), 0)
+                    }
+                } else {
+                    let (hole, pattern) = match arg.split_once(';') {
+                        Some(parts) => parts,
+                        None => return fail("expected variable; pattern"),
+                    };
+                    let x = term(hole, table)?;
+                    variable(&x)?;
+                    let body = formula(pattern, table)?;
+                    let left = change(&body, table, &Change::Replace(x.clone(), a.clone()), 0);
+                    if !same(&left, p[1].claim()) { return fail("equality pattern differs"); }
+                    change(&body, table, &Change::Replace(x, b.clone()), 0)
+                }
+            } else { return fail("expected equality"); }
+        }
+        _ => return fail("unknown rule"),
+    };
+    Ok(Theorem { context: ctx, conclusion: result })
+}
