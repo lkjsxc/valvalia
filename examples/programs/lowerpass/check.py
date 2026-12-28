@@ -1,4 +1,5 @@
 """Cumulative differential checks. Run at the repository root."""
+from verify import inspect
 import argparse
 import difflib
 import os
@@ -69,14 +70,14 @@ def check(engine, stage, tmp):
     for result in [actual, expected]:
         assert result.count("%\n") == len(specimens) and result.endswith("%\n")
     for (name, _), want, got in zip(specimens, expected.split("%\n"), actual.split("%\n")):
-        compare(name, want, got)
+        compare(name, want, inspect(name, stage, want, got))
     print(f"PASS {engine} through {stage} complete {len(specimens)}/{len(specimens)} cases")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="target") as path:
         check(args.engine, args.through, Path(path))

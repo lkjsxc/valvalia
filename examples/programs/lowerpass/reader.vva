@@ -115,7 +115,7 @@ fn read_block(lines: &[Row<'_>], pos: &mut usize, id: usize) -> Result<Block, Er
                 continue;
             }
         };
-        return Ok(Block { code, exit });
+        return Ok(Block { phis: Vec::new(), code, exit });
     }
     Err(fail(head.line, 1, "exit"))
 }

@@ -35,6 +35,7 @@ pub enum Exit {
 }
 
 pub struct Block {
+    pub phis: Vec<Phi>,
     pub code: Vec<Inst>,
     pub exit: Exit,
 }
@@ -68,4 +69,16 @@ impl Op {
             _ => 2,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct Incoming {
+    pub pred: BlockId,
+    pub value: Value,
+}
+
+pub struct Phi {
+    pub variable: Value,
+    pub dst: Value,
+    pub inputs: Vec<Incoming>,
 }
