@@ -1,3 +1,4 @@
+mod body;
 mod headers;
 mod line;
 
@@ -5,6 +6,10 @@ fn inspect(stage: u8, input: &[u8], option: u8) -> Result<Vec<u8>, u16> {
     let request = line::parse(input)?;
     if stage >= 2 {
         let fields = headers::parse(input, request.end)?;
+        if stage >= 3 {
+            let entity = body::parse(input, &fields)?;
+            return Ok(body::describe(&entity, input));
+        }
         return Ok(headers::normalized(&fields));
     }
     Ok(format!("{} {} {}", request.end, request.method, request.target).into_bytes())
@@ -24,7 +29,12 @@ fn replay(stage: u8, raw: &[u8], split: usize, option: u8) -> Vec<u8> {
         input.extend_from_slice(&raw[offset..next]);
         offset = next;
         match inspect(stage, &input, option) {
-            Ok(bytes) => return bytes,
+            Ok(mut bytes) => {
+                if stage == 3 || stage == 4 {
+                    bytes.extend_from_slice(&raw[offset..]);
+                }
+                return bytes;
+            }
             Err(0) if offset < raw.len() => {}
             Err(0) => return b"400".to_vec(),
             Err(status) => return status.to_string().into_bytes(),

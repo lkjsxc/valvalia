@@ -54,6 +54,18 @@ def fixtures(through):
         target = b"/"+b"x"*(n-14)
         case(2, b"GET "+target+b" HTTP/1.1\r\n"+host+b"\r\n", b"host:x\n" if n==256 else b"414")
 
+    if through < 3:
+        return
+    for payload in (b"", b"a\0b\xff", b"p"*2048):
+        head = good+host+b"Content-Length: %d\r\n\r\n" % len(payload)
+        suffix = good+host+b"\r\n"
+        expected = b"%d false %d\n"%(len(head)+len(payload), len(payload))+payload+suffix
+        case(3, head+payload+suffix, expected, splits=range(len(head), len(head)+min(6,len(payload)+1)))
+        if payload:
+            case(3, head+payload[:-1], b"400")
+    for bad, answer in [(b"-1", b"400"), (b"2049", b"413"), (b"1\r\nContent-Length: 1", b"400")]:
+        case(3, good+host+b"Content-Length: "+bad+b"\r\n\r\nx", answer)
+
 
 def run(cmd, data):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=45).stdout
@@ -77,7 +89,7 @@ def encode(cases):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, default=2)
+    parser.add_argument("--through", type=int, default=3)
     args = parser.parse_args()
     fixtures(args.through)
     (ROOT / "target").mkdir(exist_ok=True)

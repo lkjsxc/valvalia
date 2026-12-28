@@ -28,6 +28,20 @@ fn inspect(stage:u8, option:u8, data:&[u8])->Answer {
         }
         let hosts:Vec<_>=headers.iter().filter(|p|p.0=="host").map(|p|p.1).collect();
         if hosts.len()!=1 || hosts[0].is_empty() || hosts[0].contains([' ', ',', '\t']){return Err(400)}
+        if stage>=3 {
+            let vals=|name:&str|headers.iter().filter(|(k,_)|k==name).map(|p|p.1).collect::<Vec<_>>();
+            let lengths=vals("content-length");
+            let close=vals("connection").iter().flat_map(|v|v.split(',')).any(|t|t.trim().eq_ignore_ascii_case("close"));
+            if lengths.len()>1 || !vals("transfer-encoding").is_empty(){return Err(400)}
+            let number=lengths.first().copied().unwrap_or("0");
+            if number.is_empty() || !number.bytes().all(|x|x.is_ascii_digit()){return Err(400)}
+            let size=number.parse::<usize>().unwrap_or(2049);
+            if size>2048{return Err(413)}
+            if rest.len()<size{return Err(400)}
+            let mut result=format!("{} {close} {size}\n",data.len()-rest.len()+size).into_bytes();
+            result.extend(rest);
+            return Ok(result)
+        }
         return Ok(headers.iter().map(|(k,v)|format!("{k}:{v}\n")).collect::<String>().into_bytes())
     }
     Ok(format!("{end} {method} {target}").into_bytes())
