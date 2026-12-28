@@ -102,3 +102,59 @@ Buildmill's [pending reply](pending.vva), [dispatch](permit.vva) and
 Replay checks all four file digests. The wrappers exercise a left move
 against the other hold and a reply against the current revision. The tests
 cover these operations in isolation.
+
+## A sealed one-item input
+
+[One](single.vva) is ordinary source. It holds the ticket and either an
+already evaluated `Option<i32>` or a lazy standard `Take<Range<i32>>`.
+`first` and `zero` take the current cursor by value. Only `test` pulls it.
+The consumer macro uses one body for three concrete owners because a
+generic opaque `?Drop` owner cannot cross the predicate call.
+
+```rust
+let one = One::first(t, start..end);
+one.test(log, equal)
+```
+
+[The program](paired.vva) compares the operation with a loop that stores
+both ticket and callback in options. Run the [single-program replay](single_replay.py)
+from the repository root with the same compiler as above.
+
+```sh
+python3 -B experiments/ticket-once/single_replay.py "$V"
+```
+
+It checks the emitted unit digest, admits each edited unit through the
+ordinary checker and compares interpreter, native and standalone output
+with independent expectations. Look in the printed directory for the IR
+and trace files. Each row contains mode, length, key, both results and
+both logs. Modes 0 through 5 pair direct and lazy inputs for Ticket, Crate
+and Pending. Modes 6 through 9 cover prior consumption, zero demand,
+a captured destructor and an effectful empty pull. The three search rows
+compare early and late take with a reusable filter.
+
+In the separately admitted logged unit, 1 marks the source factory,
+2 a prior pull, 3 completion of packaging, 4 capture construction,
+5 a pull including the terminal one, 6 predicate entry, 7 environment
+destruction, 8 caller recovery and 9 the empty source's side effect.
+For an unused capture, both sides give `134578`. Eagerly packaging an
+effectful empty input moves 9 before 3. The result stays the same.
+
+[The reader](single_check.py) follows numeric calls and slot projections
+in this fixture. The external request table pins entry, constructor,
+consumer and predicate separately. It replays the actual range, take,
+option and call bodies. A direct option has two tags. One prior advance
+and one possible source pull distinguish zero, one and at least two
+remaining items at entry. A further comparison in the last class gives
+`unknown`. The reader requires the original owner or the opaque Boolean
+and checks order separately. For filter it explores both first answers
+and stops at a second invocation. The replay changes every non-entry
+function label in one control. The answers must stay the same.
+
+Replacing the ticket in the constructor and moving the terminal pull
+before the predicate both lose the claim despite unchanged results.
+Changing the literal cap to two reaches the terminal assertion on the
+second item. Empty-pull effects and destructor-bearing captures remain
+outside the static claim. These observations apply to the pinned
+program, normal transfers and the measured assertion path. They give
+no permission to change filter, erase cleanup or trust arbitrary IR.
