@@ -1,0 +1,191 @@
+mod snapshot;
+mod speed;
+mod error;
+mod digest;
+mod codec;
+mod binary;
+mod text;
+mod inventory;
+mod failures;
+mod storage;
+mod batch;
+mod wal;
+mod cursor;
+mod disk;
+mod cache;
+mod image;
+mod audit;
+mod tree;
+mod page;
+mod wire;
+use crate::error::{Op, Error, during};
+use tree::Tree;
+use wire::{decode, hex};
+
+fn query(t: &mut Tree, w: &[&str], out: &mut Vec<u8>) -> Result<(), Error> {
+    if w.len() == 1 && w[0] == "verify" {
+        audit::check(t)?;
+        if t.cache.persistent() {
+            let first = image::header(t.root, t.cache.count, t.serial, t.cache.free);
+            t.cache.verify(&first)?;
+        }
+        out.extend_from_slice(b"ok\n");
+        return Ok(());
+    }
+    if w.len() == 1 && w[0] == "image" {
+        let bytes = image::pack(t)?;
+        hex(out, &bytes);
+        out.push(10);
+        return Ok(());
+    }
+    if w.len() == 1 && w[0] == "evicted" {
+        if t.cache.evictions == 0 || t.cache.writes == 0 { return Err(during(Op::Command, 22)); }
+        return Ok(());
+    }
+    if w.len() == 1 && w[0] == "reload" && !t.cache.persistent() {
+        let bytes = image::pack(t)?;
+        *t = image::unpack(&bytes)?;
+        return Ok(());
+    }
+    if w.len() < 2 { return Err(during(Op::Command, 22)); }
+    let k = decode(w[1], 23).ok_or(during(Op::Command, 22))?;
+    if w[0] == "get" && w.len() == 2 {
+        match t.get(&k)? {
+            Some(v) => hex(out, v),
+            None => out.push(63),
+        }
+        out.push(10);
+    } else if (w[0] == "scan" && w.len() == 3) || (w[0] == "select" && w.len() == 5) {
+        let all = w[2] == "*";
+        let end = if all { Vec::new() } else { decode(w[2], 23).ok_or(during(Op::Command, 22))? };
+        let to = if all { None } else { Some(end.as_slice()) };
+        if w[0] == "scan" {
+            cursor::scan(t, &k, to, out)?;
+        } else {
+            let minimum = w[3].parse::<usize>().map_err(|_| during(Op::Command, 22))?;
+            let limit = w[4].parse::<usize>().map_err(|_| during(Op::Command, 22))?;
+            cursor::select(t, &k, to, minimum, limit, out)?;
+        }
+    } else {
+        return Err(during(Op::Command, 22));
+    }
+    Ok(())
+}
+
+struct Journal<'a> {
+    work: &'a mut Directory,
+    file: File,
+    width: usize,
+}
+
+fn execute(t: &mut Tree, text: &str, mut journal: Option<Journal<'_>>) -> Result<Vec<u8>, Error> {
+    let mut reply = Vec::new();
+    let mut checking = false;
+    for line in text.lines() {
+        if line == "audit" { checking = true; continue; }
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if w.is_empty() { continue; }
+        if w.len() == 1 && w[0] == "checkpoint" {
+            let j = journal.as_mut().ok_or(during(Op::Command, 22))?;
+            // Until the rename is durable, the old image still needs
+            // the entire journal. A stale log after publication is safe.
+            disk::publish(j.work, t)?;
+            j.file.truncate(0)?;
+            j.file.sync()?;
+            let width = j.width;
+            *t = disk::open(j.work, width)?;
+            continue;
+        }
+        let changes = if w[0] == "as" {
+            match codec::dispatch(t, &w, &mut reply)? {
+                Some(change) => vec![change],
+                None => {
+                    if checking { audit::check(t)?; }
+                    continue;
+                }
+            }
+        } else if w[0] == "batch" && w.len() == 2 {
+            let j = journal.as_mut().ok_or(during(Op::Command, 22))?;
+            batch::read(j.work, w[1])?
+        } else if w[0] == "put" || w[0] == "delete" {
+            vec![batch::parse(&w)?]
+        } else {
+            query(t, &w, &mut reply)?;
+            if checking { audit::check(t)?; }
+            continue;
+        };
+        if let Some(j) = journal.as_mut() {
+            let serial = t.serial.checked_add(1).ok_or(during(Op::Command, 75))?;
+            wal::commit(&mut j.file, serial, &changes)?;
+            t.serial = serial;
+        }
+        batch::apply(t, &changes, checking)?;
+    }
+    Ok(reply)
+}
+
+fn commands(input: &mut Stdin) -> Result<String, Error> {
+    String::from_utf8(input.read_to_end()?).map_err(|_| during(Op::Command, 22))
+}
+
+fn respond(out: &mut Stdout, result: Result<Vec<u8>, Error>) {
+    match result {
+        Ok(reply) => out.write(&reply),
+        Err(e) => out.write(e.message().as_bytes()),
+    }
+}
+
+fn session(work: &mut Directory, input: &mut Stdin, width: usize) -> Result<Vec<u8>, Error> {
+    let text = commands(input)?;
+    let guard = disk::lock(work)?;
+    let mut t = disk::open(work, width)?;
+    let file = wal::open(work, &mut t, text.starts_with("audit\n"))?;
+    let reply = execute(&mut t, &text, Some(Journal { work, file, width }))?;
+    disk::publish(work, &mut t)?;
+    drop(guard);
+    Ok(reply)
+}
+
+pub fn memory(mut input: Stdin, mut out: Stdout) {
+    let mut t = tree::new();
+    let result = match commands(&mut input) {
+        Ok(text) => execute(&mut t, &text, None),
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
+}
+
+pub fn small(mut work: Directory, mut input: Stdin, mut out: Stdout) {
+    respond(&mut out, session(&mut work, &mut input, 4));
+}
+
+pub fn main(mut work: Directory, mut input: Stdin, mut out: Stdout) {
+    respond(&mut out, session(&mut work, &mut input, 16));
+}
+
+pub fn faults(mut input: Stdin, mut out: Stdout) {
+    let result = match commands(&mut input) {
+        Ok(text) => failures::run(&text),
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
+}
+
+pub fn measure(mut clock: Clock, mut input: Stdin, mut out: Stdout) {
+    let result = match commands(&mut input) {
+        Ok(text) => match text.trim().parse::<usize>() {
+            Ok(count) => speed::run(count, &mut clock),
+            Err(_) => Err(during(Op::Command, 22)),
+        }
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
+}
+
+pub fn snapshots(mut work: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let result = match commands(&mut input) {
+        Ok(text) => snapshot::run(&mut work, &text),
+        Err(e) => Err(e),
+    };
+    respond(&mut out, result);
+}

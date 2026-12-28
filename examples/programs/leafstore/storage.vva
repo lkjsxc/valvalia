@@ -1,0 +1,19 @@
+// Each append is one logical record. A failing append may have written
+// a prefix. No caller retries until recovery has inspected the tail.
+pub trait Storage {
+    #[authority(file_write)]
+    fn append(&mut self, bytes: &[u8]) -> Result<(), i64>;
+
+    #[authority(file_sync)]
+    fn barrier(&mut self) -> Result<(), i64>;
+}
+
+impl Storage for File {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), i64> {
+        self.write_all(bytes)
+    }
+
+    fn barrier(&mut self) -> Result<(), i64> {
+        self.sync()
+    }
+}

@@ -1,0 +1,92 @@
+use crate::error::{Op, Error, at};
+use crate::page::{MIN, MAX, slot};
+use crate::tree::Index;
+use crate::cache::Backing;
+
+// Walk child edges and check the leaf chain against that independent
+// traversal. Retain the previous leaf's boundary, never a cache frame.
+struct Walk {
+    seen: Vec<bool>,
+    depth: usize,
+    next: usize,
+    last: [u8; 23],
+    length: usize,
+}
+
+fn visit<F: Backing>(tree: &mut Index<F>, walk: &mut Walk, id: usize, depth: usize, minimum: &[u8])
+    -> Result<(), Error> {
+    if id == 0 || id >= walk.seen.len() || walk.seen[id] || depth > 32 {
+        return Err(at(Op::Verify, id, 22));
+    }
+    walk.seen[id] = true;
+    let tail = tree.tail;
+    let p = tree.page(id)?;
+    let n = p.len();
+    let leaf = p.leaf();
+    if !leaf && p.bytes[0] != 2 { return Err(at(Op::Verify, id, 22)); }
+    if n > MAX || (depth != 0 && n < MIN) || (!leaf && n < 2) {
+        return Err(at(Op::Verify, id, 22));
+    }
+    for i in 0..n {
+        let s = slot(i);
+        let length = p.bytes[s + 24];
+        if p.bytes[s] > 23 || length > 24 || (!leaf && length != 4) {
+            return Err(at(Op::Verify, id, 22));
+        }
+        if i > 0 && p.key(i - 1) >= p.key(i) {
+            return Err(at(Op::Verify, id, 22));
+        }
+    }
+    if depth != 0 && p.key(0) != minimum { return Err(at(Op::Verify, id, 22)); }
+    if leaf {
+        if p.next() == 0 && tail != 0 && tail != id {
+            return Err(at(Op::Verify, id, 22));
+        }
+        if walk.depth != 0 {
+            if walk.depth != depth || walk.next != id || &walk.last[..walk.length] >= p.key(0) {
+                return Err(at(Op::Verify, id, 22));
+            }
+        }
+        if n != 0 {
+            let last = p.key(n - 1);
+            walk.length = last.len();
+            walk.last[..last.len()].copy_from_slice(last);
+        }
+        walk.next = p.next();
+        walk.depth = depth;
+        return Ok(());
+    }
+    let mut key = [0u8; 23];
+    for i in 0..n {
+        let parent = tree.page(id)?;
+        let child = parent.interior().child(i);
+        let k = parent.key(i);
+        let len = k.len();
+        key[..len].copy_from_slice(k);
+        visit(tree, walk, child, depth + 1, &key[..len])?;
+    }
+    Ok(())
+}
+
+pub fn check<F: Backing>(tree: &mut Index<F>) -> Result<(), Error> {
+    let mut seen = Vec::new();
+    seen.resize(tree.cache.count, false);
+    let mut walk = Walk { seen, depth: 0, next: 0, last: [0u8; 23], length: 0 };
+    let root = tree.root;
+    visit(tree, &mut walk, root, 0, b"")?;
+    if walk.next != 0 { return Err(at(Op::Verify, walk.next, 22)); }
+    // Every non-header page belongs to exactly one traversal. Reuse the
+    // visited set to catch cycles and links from the free list to a node.
+    let mut id = tree.cache.free;
+    while id != 0 {
+        if id >= walk.seen.len() || walk.seen[id] { return Err(at(Op::Verify, id, 22)); }
+        walk.seen[id] = true;
+        let page = tree.page(id)?;
+        if page.bytes[0] != 0 { return Err(at(Op::Verify, id, 22)); }
+        id = page.next();
+    }
+    for i in 1..walk.seen.len() {
+        if !walk.seen[i] { return Err(at(Op::Verify, i, 22)); }
+    }
+    Ok(())
+}

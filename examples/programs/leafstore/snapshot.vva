@@ -1,0 +1,90 @@
+// A generation owns every frame. Readers and the writer borrow exactly
+// the same committed generation until the join. The writer edits a private
+// successor and only the coordinator may make that generation visible.
+use crate::batch::{self, Change};
+use crate::cache::{Resident, resident_pool};
+use crate::error::{Error, Op, during};
+use crate::tree::{Index, Tree};
+use crate::page::{Page, blank};
+use crate::{audit, cursor, disk, image, wal};
+
+type Snapshot = Index<Resident>;
+
+fn freeze(tree: &mut Tree) -> Result<Snapshot, Error> {
+    let mut pages = Vec::with_capacity(tree.cache.count);
+    pages.push(blank(false));
+    for id in 1..tree.cache.count {
+        pages.push(Page { bytes: tree.page(id)?.bytes });
+    }
+    let mut snapshot = Index {
+        root: tree.root, serial: tree.serial, tail: 0,
+        cache: resident_pool(pages, tree.cache.free),
+    };
+    audit::check(&mut snapshot)?;
+    Ok(snapshot)
+}
+
+fn write(current: &Snapshot, changes: &[Change], serial: u32) -> Result<Snapshot, Error> {
+    let mut pages = Vec::with_capacity(current.cache.count);
+    for page in current.cache.frames() {
+        pages.push(Page { bytes: page.bytes });
+    }
+    let mut next = Index {
+        root: current.root, serial, tail: current.tail,
+        cache: resident_pool(pages, current.cache.free),
+    };
+    batch::apply(&mut next, changes, true)?;
+    Ok(next)
+}
+
+fn read(current: &Snapshot, reader: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(format!("reader {} {}\n", reader, current.serial).as_bytes());
+    cursor::full(current.cache.frames(), current.root, &mut out);
+    out
+}
+
+fn pair(current: &Snapshot, first: usize) -> Vec<u8> {
+    let (mut a, b) = par { read(current, first), read(current, first + 1) };
+    a.extend_from_slice(&b);
+    a
+}
+
+fn four(current: &Snapshot) -> Vec<u8> {
+    let (mut a, b) = par { pair(current, 0), pair(current, 2) };
+    a.extend_from_slice(&b);
+    a
+}
+
+pub fn run(work: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
+    let guard = disk::lock(work)?;
+    let mut tree = disk::open(work, 4)?;
+    let mut log = wal::open(work, &mut tree, true)?;
+    let mut committed = freeze(&mut tree)?;
+    drop(tree);
+    let mut output = Vec::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() { continue; }
+        if words.len() != 2 || words[0] != "batch" {
+            return Err(during(Op::Command, 22));
+        }
+        let changes = batch::read(work, words[1])?;
+        let serial = committed.serial.checked_add(1).ok_or(during(Op::Command, 75))?;
+        let (candidate, scans) = par {
+            write(&committed, &changes, serial),
+            four(&committed)
+        };
+        let next = candidate?;
+        // Before this marker, a stop discards the private pages. After
+        // it, ordinary replay reconstructs them from the old image.
+        wal::commit(&mut log, serial, &changes)?;
+        committed = next;
+        output.extend_from_slice(&scans);
+    }
+    output.extend_from_slice(&four(&committed));
+    let bytes = image::pack(&mut committed)?;
+    disk::publish_image(work, &bytes)?;
+    drop(guard);
+    Ok(output)
+}

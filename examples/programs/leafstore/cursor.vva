@@ -1,0 +1,136 @@
+use crate::error::Error;
+use crate::page::{Page, Row};
+use crate::tree::Tree;
+use crate::wire::hex;
+
+// In memory, follow the tree's leaf links. For a disk snapshot, the
+// saved leaves are contiguous. The end position is exclusive.
+pub struct Cursor<'a> {
+    pages: &'a [Page],
+    linear: bool,
+    id: usize,
+    slot: usize,
+    last: usize,
+    until: usize,
+    finished: bool,
+}
+
+impl<'a> Iterator for Cursor<'a> {
+    type Item = Row<'a>;
+
+    fn next(&mut self) -> Option<Row<'a>> {
+        let pages = self.pages;
+        while !self.finished {
+            if self.id == self.last && self.slot >= self.until {
+                self.finished = true;
+                break;
+            }
+            let leaf = pages[self.id].as_leaf();
+            if self.slot < leaf.len() {
+                let row = leaf.row(self.slot);
+                self.slot += 1;
+                return Some(row);
+            }
+            self.slot = 0;
+            if self.linear {
+                self.id += 1;
+                self.finished = self.id == pages.len();
+            } else {
+                self.id = leaf.next();
+                self.finished = self.id == 0;
+            }
+        }
+        None
+    }
+}
+
+impl crate::tree::Index<File> {
+    pub fn range<'a>(&'a mut self, from: &[u8], to: Option<&[u8]>)
+        -> Result<Cursor<'a>, Error> {
+        let first = self.find(from)?;
+        let slot = self.page(first)?.as_leaf().lower(from);
+        let mut last = 0usize;
+        let mut until = 0usize;
+        let mut finished = false;
+        if let Some(high) = to {
+            finished = high <= from;
+            last = if finished { first } else { self.find(high)? };
+            until = self.page(last)?.as_leaf().lower(high);
+        }
+        let linear = self.cache.persistent();
+        let pages = self.cache.stable(first, last)?;
+        let id = if linear { 0 } else { first };
+        if linear {
+            last = pages.len() - 1;
+            if to.is_none() { until = pages[last].len(); }
+        }
+        Ok(Cursor { pages, linear, id, slot, last, until, finished })
+    }
+}
+
+fn emit(row: Row<'_>, out: &mut Vec<u8>) {
+    hex(out, row.key);
+    out.push(32);
+    hex(out, row.value);
+    out.push(10);
+}
+
+// A streaming disk scan only retains rows until the end of this leaf.
+// Drop the view before the next refill, avoiding a snapshot of the range.
+pub fn scan(t: &mut Tree, from: &[u8], to: Option<&[u8]>, out: &mut Vec<u8>)
+    -> Result<(), Error> {
+    if !t.cache.persistent() {
+        for row in t.range(from, to)? { emit(row, out); }
+    } else {
+        let mut id = t.find(from)?;
+        while id != 0 {
+            let leaf = t.page(id)?.as_leaf();
+            let mut end = leaf.len();
+            if let Some(high) = to { end = leaf.lower(high); }
+            for i in leaf.lower(from)..end {
+                emit(leaf.row(i), out);
+            }
+            if end < leaf.len() { break; }
+            id = leaf.next();
+        }
+    }
+    out.extend_from_slice(b".\n");
+    Ok(())
+}
+
+struct Selection {
+    keep: Box<dyn Fn(usize) -> bool>,
+    limit: usize,
+}
+
+// Return only the keys of the first limit matches. Retained key slices
+// remain valid after advancing the cursor and consuming the entire chain.
+pub fn select(t: &mut Tree, from: &[u8], to: Option<&[u8]>, minimum: usize,
+              limit: usize, out: &mut Vec<u8>) -> Result<(), Error> {
+    let rule = Selection { keep: Box::new(move |size| size >= minimum), limit };
+    let keys: Vec<&[u8]> = t.range(from, to)?
+        .filter(|row| (rule.keep)(row.value.len()))
+        .take(rule.limit)
+        .map(|row| row.key)
+        .collect();
+    for key in keys {
+        hex(out, key);
+        out.push(10);
+    }
+    out.extend_from_slice(b".\n");
+    Ok(())
+}
+
+// A published in-memory generation never evicts. A reader can walk it
+// with only shared loans and a private cursor position.
+pub fn full(pages: &[Page], root: usize, out: &mut Vec<u8>) {
+    let mut id = root;
+    while !pages[id].leaf() {
+        id = pages[id].interior().child(0);
+    }
+    let rows = Cursor {
+        pages, linear: false, id, slot: 0, last: 0, until: 0, finished: false,
+    };
+    for row in rows { emit(row, out); }
+    out.extend_from_slice(b".\n");
+}

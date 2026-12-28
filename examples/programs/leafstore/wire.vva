@@ -1,0 +1,34 @@
+pub fn digit(b: u8) -> Option<u8> {
+    match b {
+        48..=57 => Some(b - 48),
+        97..=102 => Some(b - 87),
+        _ => None,
+    }
+}
+
+pub fn decode(s: &str, limit: usize) -> Option<Vec<u8>> {
+    let mut result = Vec::new();
+    if s == "-" { return Some(result); }
+    if s.len() % 2 != 0 || s.len() > 2 * limit { return None; }
+    let mut x = 0u8;
+    let mut high = true;
+    for &b in s.as_bytes() {
+        let d = digit(b)?;
+        if high {
+            x = d * 16;
+        } else {
+            result.push(x + d);
+        }
+        high = !high;
+    }
+    Some(result)
+}
+
+pub fn hex(out: &mut Vec<u8>, data: &[u8]) {
+    let digits = b"0123456789abcdef";
+    if data.is_empty() { out.push(45); }
+    for &b in data {
+        out.push(digits[(b / 16) as usize]);
+        out.push(digits[(b % 16) as usize]);
+    }
+}

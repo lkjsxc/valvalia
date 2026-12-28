@@ -1,0 +1,53 @@
+use crate::error::{Op, Error, during};
+use crate::tree::Index;
+use crate::cache::Backing;
+use crate::wire::decode;
+use crate::audit;
+
+pub struct Change {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+    pub delete: bool,
+}
+
+pub fn parse(words: &[&str]) -> Result<Change, Error> {
+    if words.len() < 2 { return Err(during(Op::Batch, 22)); }
+    let key = decode(words[1], 23).ok_or(during(Op::Batch, 22))?;
+    if words.len() == 2 && words[0] == "delete" {
+        return Ok(Change { key, value: Vec::new(), delete: true });
+    }
+    if words.len() != 3 || words[0] != "put" { return Err(during(Op::Batch, 22)); }
+    let value = decode(words[2], 24).ok_or(during(Op::Batch, 22))?;
+    Ok(Change { key, value, delete: false })
+}
+
+// Parse every line before the first append. Nested batches and queries
+// have no representation in a transaction.
+pub fn read(work: &mut Directory, name: &str) -> Result<Vec<Change>, Error> {
+    if name == "lock" || name == "tree" || name == "tree.next" || name == "wal" {
+        return Err(during(Op::Batch, 22));
+    }
+    let mut file = work.open_regular(name)?;
+    let text = String::from_utf8(file.read_to_end()?).map_err(|_| during(Op::Batch, 22))?;
+    let mut changes = Vec::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if !words.is_empty() {
+            changes.push(parse(&words)?);
+        }
+    }
+    if changes.is_empty() { return Err(during(Op::Batch, 22)); }
+    Ok(changes)
+}
+
+pub fn apply<F: Backing>(tree: &mut Index<F>, changes: &[Change], checking: bool) -> Result<(), Error> {
+    for change in changes {
+        if change.delete {
+            tree.delete(&change.key)?;
+        } else {
+            tree.put(&change.key, &change.value)?;
+        }
+        if checking { audit::check(tree)?; }
+    }
+    Ok(())
+}

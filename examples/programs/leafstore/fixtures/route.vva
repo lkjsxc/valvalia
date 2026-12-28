@@ -1,0 +1,30 @@
+// One branch of a 512-byte page with nine fixed-width child minima.
+fn route(bytes: &[u8], k: &[u8]) -> usize {
+    let mut lo = 0usize;
+    let mut hi = bytes[1] as usize;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        let s = 16 + mid * 49;
+        let key = &bytes[s + 1..s + 1 + bytes[s] as usize];
+        if key <= k { lo = mid; } else { hi = mid; }
+    }
+    lo
+}
+fn main(mut clock: Clock, mut out: Stdout) {
+    let mut page = [0u8; 512];
+    page[1] = 9;
+    for i in 0..9usize {
+        let s = 16 + i * 49;
+        page[s] = 4;
+        page[s + 1..s + 5].copy_from_slice(&((i * 11111) as u32).to_be_bytes());
+    }
+    let mut total = 0usize;
+    let mut state = 1731u32;
+    let start = clock.nanoseconds().unwrap();
+    for _ in 0..100000 {
+        state = state.wrapping_mul(1664525u32).wrapping_add(1013904223u32);
+        total += route(&page, &(state % 100000u32).to_be_bytes());
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{} {}\n", total, elapsed).as_bytes());
+}

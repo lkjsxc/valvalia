@@ -1,0 +1,196 @@
+// Each branch slot pairs a child's exact minimum with its page number.
+// Ten physical slots leave one scratch slot for overflow.
+pub const MAX: usize = 9;
+pub const MIN: usize = 5;
+pub const WIDTH: usize = 49;
+pub const START: usize = 16;
+pub struct Page {
+    pub bytes: [u8; 512],
+}
+
+pub fn slot(i: usize) -> usize {
+    START + i * WIDTH
+}
+
+pub fn blank(leaf: bool) -> Page {
+    let mut p = Page { bytes: [0u8; 512] };
+    p.bytes[0] = if leaf { 1 } else { 2 };
+    p
+}
+
+pub fn number(bytes: &[u8]) -> usize {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize
+}
+
+// The tag selects the view. The bytes and all returned rows live in the
+// caller's frame, including when a view itself is a temporary.
+pub struct Leaf<'a> {
+    bytes: &'a [u8],
+}
+
+pub struct Interior<'a> {
+    bytes: &'a [u8],
+}
+
+pub struct Row<'a> {
+    pub key: &'a [u8],
+    pub value: &'a [u8],
+}
+
+fn field(bytes: &[u8], s: usize) -> &[u8] {
+    &bytes[s + 1..s + 1 + bytes[s] as usize]
+}
+
+fn lower(bytes: &[u8], k: &[u8]) -> usize {
+    let mut lo = 0usize;
+    let mut hi = bytes[1] as usize;
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        if field(bytes, slot(m)) < k {
+            lo = m + 1;
+        } else {
+            hi = m;
+        }
+    }
+    lo
+}
+
+impl<'a> Leaf<'a> {
+    pub fn len(&self) -> usize {
+        self.bytes[1] as usize
+    }
+
+    pub fn row(&self, i: usize) -> Row<'a> {
+        let bytes = self.bytes;
+        let s = slot(i);
+        Row { key: field(bytes, s), value: field(bytes, s + 24) }
+    }
+
+    pub fn lower(&self, k: &[u8]) -> usize {
+        lower(self.bytes, k)
+    }
+
+    pub fn next(&self) -> usize {
+        number(&self.bytes[4..8])
+    }
+}
+
+impl<'a> Interior<'a> {
+    pub fn child(&self, i: usize) -> usize {
+        number(field(self.bytes, slot(i) + 24))
+    }
+
+    pub fn route(&self, k: &[u8]) -> usize {
+        let bytes = self.bytes;
+        // Child zero is the default even below its minimum. Search
+        // only the remaining minima and route equality to the right.
+        let mut lo = 0usize;
+        let mut hi = bytes[1] as usize;
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            if field(bytes, slot(mid)) <= k {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+}
+
+impl Page {
+    pub fn as_leaf(&self) -> Leaf<'_> {
+        assert!(self.leaf());
+        Leaf { bytes: &self.bytes }
+    }
+
+    pub fn interior(&self) -> Interior<'_> {
+        assert!(self.bytes[0] == 2);
+        Interior { bytes: &self.bytes }
+    }
+
+    pub fn leaf(&self) -> bool {
+        self.bytes[0] == 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.bytes[1] as usize
+    }
+
+    pub fn key(&self, i: usize) -> &[u8] {
+        field(&self.bytes, slot(i))
+    }
+
+    pub fn value(&self, i: usize) -> &[u8] {
+        field(&self.bytes, slot(i) + 24)
+    }
+
+    pub fn next(&self) -> usize {
+        number(&self.bytes[4..8])
+    }
+
+    pub fn link(&mut self, id: usize) {
+        self.bytes[4..8].copy_from_slice(&(id as u32).to_le_bytes());
+    }
+
+    pub fn set(&mut self, i: usize, k: &[u8], v: &[u8]) {
+        let s = slot(i);
+        self.bytes[s..s + WIDTH].fill(0);
+        self.bytes[s] = k.len() as u8;
+        self.bytes[s + 1..s + 1 + k.len()].copy_from_slice(k);
+        self.bytes[s + 24] = v.len() as u8;
+        self.bytes[s + 25..s + 25 + v.len()].copy_from_slice(v);
+    }
+
+    pub fn insert(&mut self, i: usize, k: &[u8], v: &[u8]) {
+        let n = self.len();
+        if i < n {
+            self.bytes.copy_within(slot(i)..slot(n), slot(i + 1));
+        }
+        self.set(i, k, v);
+        self.bytes[1] += 1;
+    }
+}
+
+pub fn split(left: &mut Page, right: &mut Page, id: usize) {
+    right.bytes[START..slot(MIN)].copy_from_slice(&left.bytes[slot(MIN)..slot(2 * MIN)]);
+    left.bytes[slot(MIN)..slot(2 * MIN)].fill(0);
+    left.bytes[1] = MIN as u8;
+    right.bytes[1] = MIN as u8;
+    if left.leaf() {
+        right.link(left.next());
+        left.link(id);
+    }
+}
+
+impl Page {
+    pub fn remove(&mut self, i: usize) {
+        let n = self.len();
+        if i + 1 < n {
+            self.bytes.copy_within(slot(i + 1)..slot(n), slot(i));
+        }
+        self.bytes[slot(n - 1)..slot(n)].fill(0);
+        self.bytes[1] -= 1;
+    }
+}
+
+// Exactly one side has MIN-1 entries. Prefer a one-slot rotation when
+// its neighbor has a spare. A merge always keeps the left page alive.
+pub fn balance(left: &mut Page, right: &mut Page) -> bool {
+    let a = left.len();
+    let b = right.len();
+    if a > MIN {
+        right.insert(0, left.key(a - 1), left.value(a - 1));
+        left.remove(a - 1);
+        return false;
+    }
+    if b > MIN {
+        left.insert(a, right.key(0), right.value(0));
+        right.remove(0);
+        return false;
+    }
+    left.bytes[slot(a)..slot(a + b)].copy_from_slice(&right.bytes[START..slot(b)]);
+    left.bytes[1] = (a + b) as u8;
+    left.link(right.next());
+    true
+}

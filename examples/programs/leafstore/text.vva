@@ -1,0 +1,94 @@
+use crate::error::{Op, Error, during};
+use crate::codec::{Codec, Fields};
+
+pub struct Text;
+
+fn string(bytes: &[u8]) -> Result<String, Error> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| during(Op::Codec, 74))
+}
+
+impl Codec for Text {
+    type Key = String;
+    type Value = String;
+
+    fn encode_key(&self, key: &Self::Key) -> Vec<u8> {
+        key.as_bytes().to_vec()
+    }
+
+    fn encode_value(&self, value: &Self::Value) -> Vec<u8> {
+        value.as_bytes().to_vec()
+    }
+
+    fn decode_key(&self, bytes: &[u8]) -> Result<Self::Key, Error> {
+        string(bytes)
+    }
+
+    fn decode_value(&self, bytes: &[u8]) -> Result<Self::Value, Error> {
+        string(bytes)
+    }
+}
+
+// Whitespace, controls and '%' have an unambiguous representation in
+// line-oriented output even when the data came from an untyped put.
+pub fn unescape(s: &str) -> Result<String, Error> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut raw = Vec::new();
+    while i < bytes.len() {
+        if bytes[i] == 37 {
+            if bytes.len() - i < 3 { return Err(during(Op::Codec, 22)); }
+            let a = crate::wire::digit(bytes[i + 1]).ok_or(during(Op::Codec, 22))?;
+            let b = crate::wire::digit(bytes[i + 2]).ok_or(during(Op::Codec, 22))?;
+            raw.push(16 * a + b);
+            i += 3;
+        } else {
+            raw.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(raw).map_err(|_| during(Op::Codec, 22))
+}
+
+pub fn escape(out: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    for ch in s.chars() {
+        let end = i + ch.len_utf8();
+        if ch == '%' || ch.is_whitespace() || ch.is_control() {
+            for &b in &bytes[i..end] {
+                out.push(37);
+                crate::wire::hex(out, &[b]);
+            }
+        } else {
+            out.extend_from_slice(&bytes[i..end]);
+        }
+        i = end;
+    }
+}
+
+fn parse(s: &str) -> Result<String, Error> {
+    unescape(s.strip_prefix("@").ok_or(during(Op::Codec, 22))?)
+}
+
+fn print(out: &mut Vec<u8>, s: &str) {
+    out.push(64);
+    escape(out, s);
+}
+
+impl Fields for Text {
+    fn parse_key(s: &str) -> Result<Self::Key, Error> {
+        parse(s)
+    }
+
+    fn parse_value(s: &str) -> Result<Self::Value, Error> {
+        parse(s)
+    }
+
+    fn print_key(out: &mut Vec<u8>, key: &Self::Key) {
+        print(out, key);
+    }
+
+    fn print_value(out: &mut Vec<u8>, value: &Self::Value) {
+        print(out, value);
+    }
+}

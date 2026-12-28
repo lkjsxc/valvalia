@@ -1,0 +1,132 @@
+use crate::error::{Op, Error, during};
+use crate::batch::{self, Change};
+use crate::digest::{sum, SEED};
+use crate::page::number;
+use crate::storage::Storage;
+use crate::tree::Tree;
+
+const PUT: u8 = 1;
+const DELETE: u8 = 2;
+const COMMIT: u8 = 3;
+const BASE: usize = 16;
+
+// Length includes the four-byte length and trailing checksum. The
+// checksum covers everything but itself, including the transaction ID.
+fn encode(serial: u32, tag: u8, k: &[u8], v: &[u8]) -> Vec<u8> {
+    let length = BASE + k.len() + v.len();
+    let mut buf = Vec::with_capacity(length);
+    buf.extend_from_slice(&(length as u32).to_le_bytes());
+    buf.extend_from_slice(&serial.to_le_bytes());
+    buf.push(tag);
+    buf.push(k.len() as u8);
+    buf.push(v.len() as u8);
+    buf.push(0);
+    buf.extend_from_slice(k);
+    buf.extend_from_slice(v);
+    let check = sum(SEED, &buf);
+    buf.extend_from_slice(&check.to_le_bytes());
+    buf
+}
+
+pub fn commit(storage: &mut dyn Storage, serial: u32, changes: &[Change])
+    -> Result<(), Error> {
+    if serial == 0 || changes.is_empty() || changes.len() > 4294967295usize {
+        return Err(during(Op::Journal, 22));
+    }
+    let mut chain = SEED;
+    for change in changes {
+        let tag = if change.delete { DELETE } else { PUT };
+        let record = encode(serial, tag, &change.key, &change.value);
+        chain = sum(chain, &record);
+        storage.append(&record)?;
+    }
+    storage.barrier()?;
+    let count = (changes.len() as u32).to_le_bytes();
+    let marker = encode(serial, COMMIT, &count, &chain.to_le_bytes());
+    storage.append(&marker)?;
+    storage.barrier()?;
+    Ok(())
+}
+
+struct Record<'a> {
+    serial: u32,
+    tag: u8,
+    key: &'a [u8],
+    value: &'a [u8],
+}
+
+fn decode(bytes: &[u8]) -> Result<Record<'_>, Error> {
+    let end = bytes.len() - 4;
+    if number(&bytes[end..]) != sum(SEED, &bytes[..end]) as usize {
+        return Err(during(Op::Journal, 74));
+    }
+    let serial = number(&bytes[4..8]) as u32;
+    let tag = bytes[8];
+    let k = bytes[9] as usize;
+    let v = bytes[10] as usize;
+    if bytes[11] != 0 || serial == 0 || k > 23 || v > 24 || 12 + k + v != end {
+        return Err(during(Op::Journal, 74));
+    }
+    if tag == COMMIT {
+        if k != 4 || v != 4 { return Err(during(Op::Journal, 74)); }
+    } else if tag != PUT && !(tag == DELETE && v == 0) {
+        return Err(during(Op::Journal, 74));
+    }
+    Ok(Record { serial, tag, key: &bytes[12..12 + k], value: &bytes[12 + k..end] })
+}
+
+// Only a complete marker authorizes replay. The returned length ends
+// exactly after the last one, so a retry cannot join a previous prefix.
+pub fn recover(tree: &mut Tree, bytes: &[u8], checking: bool) -> Result<usize, Error> {
+    let mut pending: Vec<Change> = Vec::new();
+    let mut chain = SEED;
+    let mut offset = 0usize;
+    let mut good = 0usize;
+    // A checkpoint can remove any prefix of complete transactions. Once
+    // the first serial is known, require a single ID until each marker.
+    let mut expected = 0usize;
+    while bytes.len() - offset >= 4 {
+        let length = number(&bytes[offset..offset + 4]);
+        if length < BASE || length > BASE + 47 { return Err(during(Op::Journal, 74)); }
+        if length > bytes.len() - offset { break; }
+        let raw = &bytes[offset..offset + length];
+        let rec = decode(raw)?;
+        offset += length;
+        if expected == 0 { expected = rec.serial as usize; }
+        if rec.serial as usize != expected { return Err(during(Op::Journal, 74)); }
+        if rec.tag != COMMIT {
+            chain = sum(chain, raw);
+            pending.push(Change {
+                key: rec.key.to_vec(),
+                value: rec.value.to_vec(),
+                delete: rec.tag == DELETE,
+            });
+            continue;
+        }
+        if pending.is_empty() || number(rec.key) != pending.len() || number(rec.value) != chain as usize {
+            return Err(during(Op::Journal, 74));
+        }
+        if rec.serial > tree.serial {
+            if tree.serial.checked_add(1) != Some(rec.serial) { return Err(during(Op::Journal, 74)); }
+            batch::apply(tree, &pending, checking)?;
+            tree.serial = rec.serial;
+        }
+        expected += 1;
+        good = offset;
+        pending.clear();
+        chain = SEED;
+    }
+    Ok(good)
+}
+
+pub fn open(work: &mut Directory, tree: &mut Tree, checking: bool) -> Result<File, Error> {
+    let mut file = work.open_append("wal")?;
+    work.sync()?;
+    let bytes = file.read_to_end()?;
+    let good = recover(tree, &bytes, checking)?;
+    if good < bytes.len() {
+        file.truncate(good)?;
+        file.sync()?;
+    }
+    Ok(file)
+}

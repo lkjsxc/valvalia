@@ -1,0 +1,53 @@
+// Appended to cache.vva in a scratch copy to exercise its private pins.
+fn check_pin(store: &mut crate::tree::Tree) {
+    let cache = &mut store.cache;
+    let slot = cache.pin(1).unwrap();
+    let leaf = cache.pages[slot].as_leaf();
+    assert!(leaf.row(0).key == b"k");
+    cache.unpin(slot);
+    assert!(cache.tags[slot].pins == 0);
+}
+
+fn check_cursor() {
+    let mut store = crate::tree::new();
+    store.put(b"k", b"1").unwrap();
+    let mut cursor = store.range(b"", None).unwrap();
+    assert!(cursor.next().unwrap().value == b"1");
+    drop(store);
+}
+
+fn check_frame(cache: &mut Cache) {
+    let first = cache.edit(1).unwrap();
+    first.set(0, b"k", b"2");
+    let second = cache.edit(1).unwrap();
+    assert!(second.value(0) == b"2");
+}
+
+fn check_value(store: &mut crate::tree::Tree) {
+    let value = store.get(b"k").unwrap().unwrap();
+    assert!(value == b"2");
+    store.put(b"k", b"3").unwrap();
+}
+
+fn write_frame(frames: &mut [Page], value: u8) {
+    frames[0].insert(0, b"k", &[value]);
+}
+
+fn check_workers(cache: &mut Cache) {
+    let frames = cache.pages.as_mut_slice();
+    let (left, right) = frames.split_at_mut(1);
+    par { write_frame(left, 4), write_frame(right, 5) };
+    assert!(left[0].value(0)[0] == 4);
+    assert!(right[0].value(0)[0] == 5);
+}
+
+pub fn loans(work: &mut Directory) {
+    let mut store = crate::disk::open(work, 4).unwrap();
+    store.put(b"k", b"1").unwrap();
+    check_pin(&mut store);
+    check_cursor();
+    check_frame(&mut store.cache);
+    check_value(&mut store);
+    let mut pool = memory(vec![blank(true), blank(true)], 0);
+    check_workers(&mut pool);
+}
