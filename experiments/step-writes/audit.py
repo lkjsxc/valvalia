@@ -5,6 +5,8 @@ import operator
 from pathlib import Path
 import shlex
 
+import loans
+
 
 class Unknown(Exception):
     pass
@@ -50,9 +52,10 @@ class Call:
             # No old/new claim from the concrete choice, even on equal inputs.
             self.writes.append((path, None, None, None))
             return
-        old = dest.root.fields[0]
-        new = value.fields[0] if dest.index is None else value
-        self.writes.append((path, self.roots[dest.root], old, new))
+        [(root, index)] = places
+        old = root.fields[0]
+        new = value.fields[0] if index is None else value
+        self.writes.append((path, self.roots[root], old, new))
 
     def verdict(self, policy):
         if policy in ('zero', 'all'):
@@ -119,7 +122,8 @@ OPS = {'+': operator.add, '-': operator.sub, '*': operator.mul, '/': operator.fl
        '<': operator.lt, '<=': operator.le, '>': operator.gt, '==': operator.eq}
 
 
-def replay(text, entry, target, policy):
+def replay(text, entry, target, policy, *, summary=None):
+    choice = loans.verify(text, summary) if summary is not None else None
     types, functions = parse(text)
     slot = policy in ('zero', 'all')
     require(types[5] == 'type "u8" int 8 unsigned' and
@@ -245,6 +249,12 @@ def replay(text, entry, target, policy):
                 case ['return', src]:
                     result = values[src]
                     if isinstance(result, Ref):
+                        if choice is not None and number == summary.function:
+                            # Use the input loans captured at the call, even though
+                            # the helper dropped the parameter locals before return.
+                            require(args[2] in (0, 1), 'unknown selector')
+                            selected = args[choice[bool(args[2])]]
+                            origins = frozenset(selected.places())
                         require((result.root, result.index) in origins, 'unknown result loan')
                         return Ref(result.root, result.index, origins)
                     return result
@@ -265,9 +275,13 @@ if __name__ == '__main__':
     parser.add_argument('entry')
     parser.add_argument('target', type=int, help='zero-based IR function number')
     parser.add_argument('policy', choices=['zero', 'all', 'bucket', 'change'])
+    parser.add_argument('--choose', type=int, metavar='FUNCTION',
+                        help='derive and verify conditional origins for this helper')
     args = parser.parse_args()
     try:
-        output, calls = replay(args.ir.read_text(), args.entry, args.target, args.policy)
+        text = args.ir.read_text()
+        summary = loans.derive(parse(text)[1], args.choose) if args.choose is not None else None
+        output, calls = replay(text, args.entry, args.target, args.policy, summary=summary)
         print('returned', output)
         for call in calls:
             print(' > '.join(call.path), '->', f'f{args.target}', call.inputs, call.verdict(args.policy))

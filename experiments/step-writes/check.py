@@ -1,13 +1,16 @@
 """Generate checked IR, run both engines, and compare independent expectations."""
 import argparse
 from collections import Counter
+from dataclasses import replace
 import hashlib
+from itertools import product
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
 import audit
+import loans
 
 HERE = Path(__file__).resolve().parent
 LIMITER = '5d8b67e690dc054541211c1f22abb4f434cd199d8d0567962e31bf3a62ad3327'
@@ -40,7 +43,8 @@ SLOTS = [
 # Call time, available before and after each store, last refill before the call.
 CLAIMS = [(0, '221', 0), (1, '110', 0), (4, '00', 0), (5, '010', 0),
           (25, '021', 5), (35, '121', 25)]
-EXPECTED = (len(SLOTS) + 2, len(SLOTS) * 2 + len(CLAIMS) * 3)
+# (entries, write verdicts, rejected summaries), including both 18-case matrices.
+EXPECTED = (len(SLOTS) + 2 + 36, len(SLOTS) * 2 + len(CLAIMS) * 3 + 72, 6)
 
 
 def same(observed, expected):
@@ -57,6 +61,111 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# Preserve choose and its call exactly. Observe both slots after prepare,
+# before resume can hide which was written. The low digits are the final pair.
+CASES = list(product(range(3), range(3), (True, False)))
+CHOOSE, WATCH = 4, 46
+STORE = ('f46@60:9', 'f2@9:26')
+
+
+def entry_name(a, b, first):
+    return f'case{a}{b}_{str(first).lower()}'
+
+
+def matrix_source():
+    source = change((HERE / 'slots.vva').read_text(), 'b: &mut Slot, first: bool) {',
+                    'b: &mut Slot, first: bool) -> i64 {')
+    source = change(source, '''        a.resume();
+        b.resume();''', '''        let seen = a.value() * 10 + b.value();
+        a.resume();
+        b.resume();
+        seen * 100 + a.value() * 10 + b.value()''')
+    source += '''
+fn observe(a: u8, b: u8, first: bool) -> i64 {
+    let mut x = Slot::new(a);
+    let mut y = Slot::new(b);
+    Slot::ambiguous(&mut x, &mut y, first)
+}
+'''
+    for a, b, first in CASES:
+        source += (f'pub fn {entry_name(a, b, first)}() -> i64 '
+                   f'{{ observe({a}u8, {b}u8, {str(first).lower()}) }}\n')
+    return source
+
+
+def check_choices(out, compiler, execute, counts):
+    src = out / 'matrix.vva'
+    src.write_text(matrix_source())
+    print(src.name, digest(src))
+    original = compiler('ir', src.name).decode()
+    swapped = change(original, '@13:16 borrow 4 mut 0 deref', '@13:16 borrow 4 mut 1 deref')
+    swapped = change(swapped, '@13:27 borrow 6 mut 1 deref', '@13:27 borrow 6 mut 0 deref')
+
+    def reject(candidate, reason):
+        # Select true even when the omitted or forged arm is false.
+        try:
+            audit.replay(text, 'case01_true', WATCH, 'all', summary=candidate)
+        except loans.Rejected as exc:
+            same(str(exc), reason)
+            print(name, 'rejected summary', reason)
+            counts['rejected summaries'] += 1
+        else:
+            raise AssertionError(f'accepted bad summary: {candidate}')
+
+    same(len(CASES), 18)
+    for name, text in [('matrix', original), ('swapped', swapped)]:
+        ir = out / f'{name}.vvair'
+        ir.write_text(text)
+        same(compiler('check', ir.name, '--no-library'), b'')
+        print(ir.name, digest(ir))
+        _, functions = audit.parse(text)
+        same([row for row in functions[WATCH].code if row[0] == '@59:17'],
+             [['@59:17', 'call', '6', '4', '3', '4', '5']])
+        summary = loans.derive(functions, CHOOSE)
+        reverse = name == 'swapped'
+        same(summary.function, CHOOSE)
+        same(summary.arms, (loans.Arm(2, True, 0, int(reverse)),
+                            loans.Arm(2, False, 0, int(not reverse))))
+        print(name, summary)
+        if not reverse:
+            initial = summary
+            yes, no = summary.arms
+            reject(replace(summary, arms=(yes,)), 'incomplete guards')
+            reject(replace(summary, arms=(yes, no, yes)), 'overlapping guards')
+            reject(replace(summary, arms=(yes, replace(no, leaf=1))), 'wrong return leaf')
+            reject(replace(summary, arms=(yes, replace(no, selector=1))), 'wrong guard')
+            reject(replace(summary, arms=(yes, replace(no, origin=0))),
+                   'guard False returns arg1, claimed arg0')
+        else:
+            reject(initial, 'guard True returns arg1, claimed arg0')
+
+        for a, b, first in CASES:
+            entry = entry_name(a, b, first)
+            index = 0 if first != reverse else 1
+            old = (a, b)[index]
+            seen = (1, b) if index == 0 else (a, 1)
+            expected = 1000 * seen[0] + 100 * seen[1] + 22
+            [unknown] = execute(name, entry, expected, WATCH, 'all')
+            same(unknown.path[-1], 'f21@118:5')
+            same(unknown.inputs, ((a, 0), (b, 0), int(first)))
+            same(unknown.writes[0], (unknown.path + STORE, None, None, None))
+            same(unknown.verdict('all'), 'unknown multiple roots at ' + ' > '.join(STORE))
+            counts['unknown'] += 1
+
+            result, [call] = audit.replay(text, entry, WATCH, 'all', summary=summary)
+            same((result, call.path, call.inputs), (expected, unknown.path, unknown.inputs))
+            same(call.writes[0], (call.path + STORE, index, old, 1))
+            same(call.writes[1:], unknown.writes[1:])
+            # Each resume increments its own phase until two.
+            same([(i, x, y) for _, i, x, y in call.writes[1:]],
+                 [(i, x, x + 1) for i, phase in enumerate(seen) for x in range(phase, 2)])
+            verdict = call.verdict('all')
+            same(verdict, PASS if old == 0 else
+                 f'refused arg{index} {old}->1 at ' + ' > '.join(STORE))
+            counts[verdict.split()[0]] += 1
+            print(' ', call.path, call.inputs, 'union unknown', f'verified arg{index}', verdict)
+
+
 def verify(options, out, counts):
     command = [options.compiler.resolve()]
     if options.pace:
@@ -66,7 +175,7 @@ def verify(options, out, counts):
         return subprocess.check_output([*command, *args, '--no-store'], cwd=out)
 
     print('artifacts', out, 'compiler', digest(options.compiler))
-    for name in ('audit.py', 'check.py', 'limiter.vva', 'claims.vva'):
+    for name in ('audit.py', 'check.py', 'loans.py', 'limiter.vva', 'claims.vva'):
         print(name, digest(HERE / name))
     same(digest(HERE / 'limiter.vva'), LIMITER)
     bucket = (HERE / 'limiter.vva').read_text() + (HERE / 'claims.vva').read_text()
@@ -147,6 +256,8 @@ def verify(options, out, counts):
                 verdict(call, 5, 'change', PASS if i >= 3 else
                         f'refused arg0 {trace[0]}->{trace[0]} at f5@23:9')
 
+    check_choices(out, compiler, execute, counts)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
@@ -159,10 +270,11 @@ if __name__ == '__main__':
         Path('target').mkdir(exist_ok=True)
         out = Path(tempfile.mkdtemp(dir='target', prefix='step-writes-')).resolve()
         verify(options, out, counts)
-        same((counts['entries'], counts.total() - counts['entries']), EXPECTED)
+        verdicts = counts['accepted'] + counts['refused'] + counts['unknown']
+        same((counts['entries'], verdicts, counts['rejected summaries']), EXPECTED)
         status = 'complete'
     except Exception as exc:
         status = f'failed {exc}'
         raise
     finally:
-        print('expected (entries, verdicts)', EXPECTED, 'observed', dict(counts), status)
+        print('expected (entries, verdicts, rejected summaries)', EXPECTED, 'observed', dict(counts), status)
