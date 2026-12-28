@@ -1,0 +1,51 @@
+// expect: value 7990
+use std::task;
+struct Cache { table: Vec<usize>, hits: usize, total: usize }
+
+fn start(workers: usize) -> task::Pool<Cache> {
+    let mut states = Vec::new();
+    for _ in 0..workers {
+        states.push(Cache { table: Vec::new(), hits: 0, total: 0 });
+    }
+    task::Pool::new(states)
+}
+
+fn finish(pool: task::Pool<Cache>, hits: usize) -> usize {
+    let mut total = 0;
+    for state in pool.shutdown() {
+        assert_eq!(state.hits, hits);
+        total += state.total;
+    }
+    total
+}
+
+fn lookup(size: usize, workers: usize, rounds: usize, respawn: bool) -> usize {
+    let mut pool = start(workers);
+    let mut total = 0;
+    for turn in 0..rounds {
+        if respawn && turn > 0 {
+            total += finish(pool, 0);
+            pool = start(workers);
+        }
+        pool = pool.round(|i, cache| {
+            if cache.table.is_empty() {
+                for k in 0usize..16 { cache.table.push((k * k + 17) % 1009); }
+            } else {
+                cache.hits += 1;
+            }
+            let mut sum = 0;
+            for n in size * i / workers..size * (i + 1) / workers {
+                sum += cache.table[(n + turn) % 16];
+            }
+            cache.total += sum;
+        });
+    }
+    let hits = if respawn || rounds == 0 { 0 } else { rounds - 1 };
+    total + finish(pool, hits)
+}
+
+fn main(threads: Threads) -> usize {
+    let cached = lookup(19, 3, 5, false);
+    assert_eq!(lookup(19, 3, 5, true), cached);
+    cached
+}

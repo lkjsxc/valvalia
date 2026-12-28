@@ -1,0 +1,6 @@
+// expect: reject E_OBLIGATION 3
+use std::task;
+fn main() {
+    let pool = task::Pool::new(vec![0usize]);
+    let active = pool.round(|_, value| *value += 1);
+}
