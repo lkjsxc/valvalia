@@ -15,8 +15,8 @@ Use Python 3.10+ on Linux x86-64 with the compiler built from
 python3 -B experiments/step-writes/check.py target/valvalia
 ```
 
-[The test](check.py) emits three source programs, alters five copies of
-the slot IR, checks all eight IR files and runs each selected entry with
+[The test](check.py) emits four source programs, alters six copies of
+their IR, checks all ten IR files and runs 57 entry selections with
 both `--engine interpreter` and `--engine native`. The two outputs must each
 match an independent expectation. For each entry it also builds, hashes
 and runs a separate standalone ELF, which returns status zero without
@@ -27,7 +27,7 @@ prefixes each compiler invocation with `python3 FILE`.
 
 Use that output directory as `D` to inspect one result. The positional
 arguments are the checked IR, entry, zero-based function number to watch
-and policy.
+and policy. The optional `--choose` names the helper by function number.
 
 ```sh
 python3 experiments/step-writes/audit.py "$D/slots.vvair" hidden0 24 zero
@@ -40,6 +40,41 @@ problem per call. Read `f24@29:13 > f3@10:23` as a call from function 24
 at line 29, column 13 to the write in function 3 at line 10, column 23.
 A refused or ambiguous policy is a successful observation. Unsupported
 replay exits 2 with `unknown`. Never use the reader to admit IR.
+
+## Which loan does the helper return?
+
+In `Slot::ambiguous`, `choose` returns a mutable byte borrowed from one
+of two phase fields. Its [return declaration](../../docs/ir.md#returned-views)
+says `return-leaf 0 bound 0 or 1`. This leaves the write in `prepare`
+ambiguous. With the optional summary, the same reader can distinguish
+a legal step from a repeated write.
+
+```sh
+python3 -B experiments/step-writes/audit.py "$D/matrix.vvair" case01_true 46 all
+python3 -B experiments/step-writes/audit.py "$D/matrix.vvair" case01_true 46 all --choose 4
+python3 -B experiments/step-writes/audit.py "$D/matrix.vvair" case01_false 46 all --choose 4
+```
+
+Expect unknown, accepted, then refused on argument 1 for 1 → 1.
+The [producer](loans.py) follows parameter positions through the two
+branches to the returned local. A second reader takes fresh IR text,
+checks the signature and declaration, connects the returned local back
+to each borrow and the branch to the Boolean parameter, and requires
+exactly one correct arm for each Boolean value. It handles only this
+straight two-arm shape. It verifies the entire summary before replay.
+The replay selects the actual input loan by argument position and keeps
+any ambiguity already present on that loan.
+
+The test generates `matrix.vva` from [slots.vva](slots.vva). It observes
+each phase just after `prepare` and after both calls to `resume`. The four
+decimal digits of the result are the two phase pairs in order, padded
+on the left with zeros. For (0, 1) the two results are 1122 and 0122.
+It exercises all nine pairs and both choices on this IR and again on
+`swapped.vvair`, which exchanges just the two borrow origins. Both
+programs pass ordinary checking. On the second the old summary must
+fail and a fresh one must reverse the choices. The test also rejects
+missing, overlapping and incorrect guards, a false result leaf and
+an incorrect origin on the unselected arm.
 
 ## Scope
 
@@ -54,7 +89,8 @@ replay exits 2 with `unknown`. Never use the reader to admit IR.
   to `tag` is disjoint. The map of places grows with the arguments.
 - For reborrowed fields the reader follows storage identity. For loans
   returned by a call it uses the declared result origins for advice.
-  Multiple possible roots give `unknown` at the first affected store.
+  Unless refined by a verified summary, multiple possible roots give
+  `unknown` at the first affected store.
   Concrete replay still takes the actual Boolean arm to compute the
   program result. The unique-origin controls change both the code and
   the checked origin declaration.
