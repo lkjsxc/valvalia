@@ -34,6 +34,7 @@ fn main() {
             "journal" => journal(log),
             "cache" => cache(log),
             "verify" => verify(log),
+            "audit" => audit(log),
             _ => panic!("{mode}"),
         }
     }
@@ -270,4 +271,64 @@ fn verify(log: &str) {
         }
     }
     tree(&v);
+}
+
+fn audit(log: &str) {
+    let root = std::env::args().nth(1).unwrap();
+    for name in log.lines() {
+        println!("audit {name}");
+        let mut raw = std::fs::read(std::path::Path::new(&root).join(name)).unwrap();
+        assert_eq!(raw.len(),147*64);
+        let record = &raw[49*64..51*64];
+        if record[0] == 0x42 && checksum(&record[..126])+1 ==
+           u16::from_le_bytes([record[126],record[127]]) as usize {
+            let begin = record[3] as usize * 64;
+            let copy = [&record[6..68],&record[4..6]].concat();
+            raw[begin..begin+64].copy_from_slice(&copy);
+        }
+        let pages: Vec<_> = raw.chunks_exact(64).collect();
+        let mut errors = Vec::new();
+        let nodes = raw[4];
+        let mask = u32::from_le_bytes(raw[9..13].try_into().unwrap());
+        for (kind,stored,actual) in [("node",raw[8],nodes.count_zeros()),
+                                     ("data",raw[13],mask.count_zeros())] {
+            if stored as u32 != actual {
+                errors.push(format!("{kind}-count {stored} {actual}"));
+            }
+        }
+        let mut linked = std::collections::BTreeSet::from([0]);
+        let mut used = [None;32];
+        for id in 0..8 {
+            if nodes & (1<<id) == 0 {continue;}
+            let b = pages[id+1];
+            if b[0] == 2 {
+                for slot in pages[id+9].chunks(16) {
+                    if slot[0] > 0 {linked.insert(slot[1] as usize);}
+                }
+            } else {
+                for run in b[8..].chunks(3).take(b[3] as usize) {
+                    for p in run[1]..run[1]+run[2] {
+                        let owner=&mut used[p as usize];
+                        if let Some(prior)=*owner {
+                            errors.push(format!("double {p} {prior} {id}"));
+                        } else {*owner=Some(id);}
+                    }
+                }
+            }
+        }
+        for id in 0..8 {
+            if nodes & (1<<id)!=0 && !linked.contains(&id) {
+                errors.push(format!("orphan {id}"));
+            }
+        }
+        for (i,owner) in used.iter().enumerate() {
+            match (mask & (1<<i) != 0, owner) {
+                (true,None)=>errors.push(format!("leak {i}")),
+                (false,Some(n))=>errors.push(format!("unmarked {i} {n}")),
+                _=>(),
+            }
+        }
+        if errors.is_empty() {println!("ok");}
+        for e in errors {println!("{e}");}
+    }
 }

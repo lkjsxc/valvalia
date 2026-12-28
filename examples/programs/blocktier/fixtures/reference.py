@@ -205,3 +205,45 @@ def replay(log, images):
     logical += v.tree()
     encode = lambda rows: ('\n'.join(rows)+'\n').encode()
     return encode(trace), encode(logical), b''.join(stable.image()) + bytes(98*64), b''.join(cache.data)
+
+
+def damaged(images):
+    v = Volume()
+    for path in ('/a', '/b'):
+        v.create(path, False)
+        v.io(path, 0, path.encode(), Clock([]))
+    clean = v.image() + [bytes(64)] * 98
+    for name in ('clean', 'leak', 'double', 'data-count', 'node-count',
+                 'unmarked', 'orphan', 'torn'):
+        pages = clean.copy()
+        header = bytearray(clean[0])
+        if name == 'leak':
+            header[9] |= 4
+            header[13] -= 1
+        elif name == 'data-count':
+            header[13] += 1
+        elif name == 'node-count':
+            header[8] -= 1
+        elif name == 'unmarked':
+            header[9] &= ~1
+            header[13] += 1
+        elif name == 'orphan':
+            pages[9] = bytes(16) + clean[9][16:]
+        elif name in ('double', 'torn'):
+            replacement = bytearray(clean[3])
+            replacement[9] = 0
+            changed = seal(bytes(replacement))
+            if name == 'double':
+                pages[3] = changed
+            else:
+                # An interrupted first record. Both inode seals are valid,
+                # but the second half of the WAL record was never written.
+                body = bytes([0x42, 1, 0, 3]) + changed[62:] + changed[:62] + bytes(58)
+                checksum = 1
+                for b in body:
+                    checksum = (checksum * 257 + b) % 65521
+                record = body + struct.pack('<H', checksum + 1)
+                assert len(record) == 128 and any(record[64:])
+                pages[49] = record[:64]
+        pages[0] = seal(bytes(header))
+        (images / f'{name}.img').write_bytes(b''.join(pages))

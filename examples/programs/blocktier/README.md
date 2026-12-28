@@ -103,3 +103,26 @@ cache and movement trace, and compares reads and every sync and crash
 tree with the Rust map replay. Only trusted fixture directories should
 be used. The checker builds its Rust witness in a private directory
 under target and runs one valvalia engine per invocation.
+
+## Inspecting an image
+
+Supply an `audit` header followed by basenames, one per line, under the
+same grants. This reads the 147-block image, replays a complete journal
+into private memory, checks bitmaps and inode seals, scans every allocated
+extent, and walks the directory graph from root. Reports use zero-based
+data block and inode numbers. An invalid global header stops inspection
+of that image. The checker does not repair or rewrite its input.
+
+Section 10 compares six damaged images with Rust, plus clean and torn
+controls. Repeat the torn test with a scratch build missing only the
+journal checksum predicate using the commands below.
+
+```sh
+for engine in interpreter native; do
+  nice -n 19 ionice -c 3 python3 -B examples/programs/blocktier/check.py "$engine" --through 10 --mutant
+done
+```
+
+The fixture cuts the record after 64 bytes. Its replacement inode points
+to data block 0, already owned by inode 1. The normal checker reports
+`ok`. The mutation must produce exactly `double 0 1 2` and `leak 1`.

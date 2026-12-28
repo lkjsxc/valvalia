@@ -1,6 +1,7 @@
 """Independent image construction and differential event checks."""
 import argparse
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -25,6 +26,30 @@ def compare(name, got, want):
         raise SystemExit(f'{name} byte {n}: {got[n:n+120]!r} != {want[n:n+120]!r}')
 
 
+def mutant(cmd, work, model, images):
+    script = b'audit\ntorn.img\n'
+    expected = run([model, images], script)
+    compare('torn oracle', expected, b'audit torn.img\nok\n')
+    compare('original', run(cmd, script), expected)
+    root = work / 'mutant'
+    root.mkdir()
+    for module in HERE.glob('*.vva'):
+        shutil.copyfile(module, root / module.name)
+    source = root / 'journal.vva'
+    predicate = 'word(raw, 126) == 1 + checksum(&raw[..126])'
+    text = source.read_text()
+    if text.count(predicate) != 1:
+        raise SystemExit('missing unique checksum predicate')
+    source.write_text(text.replace(predicate, 'true'))
+    wrong = cmd.copy()
+    wrong[2] = root / 'main.vva'
+    got = run(wrong, script)
+    compare('specific mutant failure', got, b'audit torn.img\ndouble 0 1 2\nleak 1\n')
+    if got == expected:
+        raise SystemExit('checksum mutant escaped')
+    print('original and oracle ok, checksum mutant rejected:', got.splitlines()[1:])
+
+
 def check(args, work):
     script = '\n\n'.join((FIX / f'{n:02}').read_text().strip()
                           for n in range(1, args.through + 1)) + '\n'
@@ -34,8 +59,10 @@ def check(args, work):
     answer = b''
     images = work / 'images'
     images.mkdir()
+    if args.through >= 10:
+        reference.damaged(images)
     for section in script.strip().split('\n\n'):
-        rust = run([model], section.encode())
+        rust = run([model, images], section.encode())
         if section.startswith('verify\n'):
             log = section.splitlines()[1:]
             assert len(log) == 40
@@ -47,6 +74,11 @@ def check(args, work):
     expected.write_bytes(answer)
     cmd = [COMPILER, 'run', HERE / 'main.vva', '--engine', args.engine,
            '--grant', 'files=' + str(images), '--grant', 'input', '--grant', 'out']
+    if args.mutant:
+        if args.through < 10:
+            raise SystemExit('mutant requires stage 10')
+        mutant(cmd, work, model, images)
+        return
     got = run(cmd, script.encode())
     compare('stdout', got, expected.read_bytes())
     if args.through >= 9:
@@ -66,7 +98,8 @@ def check(args, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 10), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
+    parser.add_argument('--mutant', action='store_true')
     (ROOT / 'target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / 'target') as tmp:
         check(parser.parse_args(), Path(tmp))

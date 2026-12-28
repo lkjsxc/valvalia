@@ -1,3 +1,4 @@
+mod audit;
 mod transaction;
 mod content;
 mod store;
@@ -78,6 +79,7 @@ fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
             "cache" => cache::run(dir, log, out)?,
             "store" => store::run(dir, log, out, false)?,
             "verify" => store::run(dir, log, out, true)?,
+            "audit" => audit::run(dir, log, out)?,
             _ => return Err(fault("mode", 0)),
         }
     }
