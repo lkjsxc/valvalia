@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 13 --mutation
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 13 --mutation
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -35,7 +35,7 @@ are limited to 1 MiB each. Integers are signed 64-bit decimal without a plus.
 The script and the reply to each packet must fit in memory. An incomplete
 frame is retained and reparsed on the next packet.
 
-Channels 1 through 11 share a store. Commands are uppercase. SET key bytes
+Channels 1 through 8 share a store. Commands are uppercase. SET key bytes
 replaces the value. GET key returns a bulk string or null. APPEND key bytes
 returns the new byte count. INCR and DECR take a key, INCRBY and DECRBY
 also take an amount. Missing counters start at zero. Failed parsing and
@@ -201,3 +201,42 @@ The harness checks both rejection codes and runs both passing twins with
 assertions. It covers compaction with a live argument, simultaneous mutable
 references to one value, a returned range iterator past its set's lifetime,
 a view of a local reply and reuse of a moved log.
+
+## Two loopback clients
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/keykeep/socket.vva \
+  --engine native --grant listener=127.0.0.1:0 --grant ready --grant clock \
+  --grant out --grant threads=2
+```
+
+The server prints its decimal TCP port followed by a newline. Connect two
+clients to 127.0.0.1 on that port. Each sends raw requests without the replay
+packet header and receives raw replies. Half-close the write side to end a
+stream and read through EOF to collect any final framing error. The server
+accepts exactly two connections and exits after both close. A 60-second
+monotonic deadline bounds the event loop. TIME still sets the logical clock.
+
+Each ready socket reads up to 4,096 bytes or advances its pending write.
+The server finishes a batch of complete requests in read order before
+processing another socket. It drains replies for each client before reading
+from that client again. A socket failure drops that connection. Changes
+already executed remain visible to the other client. This private test
+server keeps the store in memory and has no authentication or resource
+quota. Use trusted inputs that fit in memory.
+
+One event loop owns the store and both connections. On EXEC, expiry runs
+in watch order. With at least two watches, paired calls compare the two
+halves of the watch list against the same immutable store entries. They
+join before the queued commands can mutate the store. Native execution
+may schedule a worker with the two-thread grant. The interpreter executes
+the arms in order.
+
+The stage 13 check starts two Python client threads and synchronizes their
+turns with a barrier. A split binary SET overlaps another client's read.
+One schedule puts an increment before EXEC and the other puts it after.
+Both clients can read the resulting values concurrently. The second client
+then checks a conflict caused by expiry. The first sends a truncated request
+and half-closes before the second increments again. Each turn and the two
+complete byte streams are compared with the sequential Rust model. The
+checks exercise these schedules only.

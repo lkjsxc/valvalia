@@ -8,6 +8,7 @@ import tempfile
 import time
 
 import fixtures
+import loopback
 import speed
 import ownership
 
@@ -35,6 +36,8 @@ def check(options, work):
     if options.speed_only:
         speed.measure(command, model, work, run, compare)
         return
+    if options.through >= 13:
+        loopback.check(COMPILER, options.engine, model, work, run, compare)
     if options.through >= 12:
         ownership.check(COMPILER, options.engine, work)
     cases = list(fixtures.cases(options.through))
@@ -180,7 +183,7 @@ def mutation(command, model, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 13), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 14), required=True)
     parser.add_argument('--mutation', action='store_true')
     parser.add_argument('--speed-only', action='store_true')
     args = parser.parse_args()

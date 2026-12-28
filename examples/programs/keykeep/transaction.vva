@@ -10,6 +10,15 @@ struct Watch {
     version: usize,
 }
 
+fn changed(watches: &[Watch], entries: &[crate::store::Entry]) -> bool {
+    for watch in watches {
+        if entries[watch.slot].version != watch.version {
+            return true;
+        }
+    }
+    false
+}
+
 struct Queued {
     fields: Vec<Vec<u8>>,
 }
@@ -62,15 +71,21 @@ impl Session {
     }
 
     fn conflict(&self, db: &mut Store) -> bool {
-        let mut changed = false;
+        // Apply expiry in watch order so that the trace and log are stable.
+        // Both comparisons then see the same immutable version table.
         for watch in &self.watches {
             db.journal.touch(&db.entries[watch.slot].key);
             db.expire(watch.slot, false);
-            if db.entries[watch.slot].version != watch.version {
-                changed = true;
-            }
         }
-        changed
+        if self.watches.len() < 2 {
+            return changed(&self.watches, &db.entries);
+        }
+        let mid = self.watches.len() / 2;
+        let (left, right) = par {
+            changed(&self.watches[..mid], &db.entries),
+            changed(&self.watches[mid..], &db.entries)
+        };
+        left || right
     }
 
     fn commit(&self, table: &Table, db: &mut Store, out: &mut Vec<u8>) {

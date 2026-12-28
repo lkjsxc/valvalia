@@ -1,0 +1,130 @@
+mod journal;
+mod transaction;
+mod commands;
+mod ordered;
+mod sorted;
+mod hashes;
+mod lists;
+mod ranks;
+mod expiry;
+mod supplied;
+mod timebase;
+mod errors;
+mod store;
+mod strings;
+mod number;
+mod wire;
+mod reply;
+mod connection;
+
+use crate::commands::Table;
+use crate::connection::Connection;
+use crate::store::Store;
+
+// The event loop owns the only mutable store. A slow reader blocks its
+// own next request until we have sent the full reply to the previous read.
+struct Peer {
+    id: usize,
+    socket: File,
+    client: Connection,
+    sent: usize,
+    eof: bool,
+}
+
+impl Peer {
+    fn interest(&self) -> u8 {
+        if self.client.write.is_empty() { 1 } else { 2 }
+    }
+
+    fn step(&mut self, table: &Table, db: &mut Store) -> Result<bool, i64> {
+        if self.client.write.is_empty() {
+            let mut buf = [0u8; 4096];
+            let n = self.socket.read(&mut buf)?;
+            self.eof = n == 0;
+            self.client.feed(&buf[..n], self.id, table, db);
+        } else {
+            let n = self.socket.write(&self.client.write[self.sent..])?;
+            if n == 0 {
+                return Ok(false);
+            }
+            self.sent += n;
+            if self.sent == self.client.write.len() {
+                self.client.write.clear();
+                self.sent = 0;
+            }
+        }
+        Ok(!self.eof || !self.client.write.is_empty())
+    }
+}
+
+fn serve(
+    listener: &mut Listener,
+    ready: &mut Readiness,
+    clock: &mut Clock,
+    out: &mut Stdout,
+) -> Result<(), i64> {
+    let table = Table::new();
+    let mut db = Store::new();
+    let mut peers: Vec<Peer> = Vec::new();
+    let mut accepted = 0usize;
+    listener.set_nonblocking(true)?;
+    ready.watch_listener(listener, 0)?;
+    let until = clock.nanoseconds()?.saturating_add(60_000_000_000usize);
+    out.write(format!("{}\n", listener.port()?).as_bytes());
+
+    while accepted < 2 || !peers.is_empty() {
+        if clock.nanoseconds()? >= until {
+            return Err(110);
+        }
+        for (token, _events) in ready.wait(clock, until)? {
+            if token == 0 {
+                let mut socket = match listener.accept_nodelay() {
+                    Ok(file) => file,
+                    Err(11i64) | Err(4i64) => continue,
+                    Err(error) => return Err(error),
+                };
+                accepted += 1;
+                socket.set_nonblocking(true)?;
+                ready.watch_file(&mut socket, accepted, 1)?;
+                peers.push(Peer {
+                    id: accepted, socket, client: Connection::new(), sent: 0, eof: false,
+                });
+                if accepted == 2 {
+                    ready.unwatch_listener(listener)?;
+                }
+                continue;
+            }
+
+            // Tokens stay unique even when closing the first client moves
+            // the other peer to the front of the vector.
+            for index in 0..peers.len() {
+                if peers[index].id != token {
+                    continue;
+                }
+                match peers[index].step(&table, &mut db) {
+                    Ok(true) => {
+                        let interest = peers[index].interest();
+                        ready.watch_file(&mut peers[index].socket, token, interest)?;
+                    }
+                    Err(11i64) | Err(4i64) => {}
+                    _ => {
+                        let mut closed = peers.swap_remove(index);
+                        ready.unwatch_file(&mut closed.socket)?;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn main(
+    mut listener: Listener,
+    mut ready: Readiness,
+    mut clock: Clock,
+    mut out: Stdout,
+    threads: Threads,
+) {
+    threads.run(|| serve(&mut listener, &mut ready, &mut clock, &mut out)).unwrap();
+}
