@@ -1,0 +1,57 @@
+use crate::types::*;
+use crate::table::Row;
+use crate::operand::name;
+use crate::encode::Ins;
+
+fn address(m: Address<'_>, explicit: bool) -> String {
+    let mut s = String::new();
+    if explicit {
+        s.push_str(match m.bits { 8 => "byte ", 32 => "dword ", _ => "qword " });
+    }
+    s.push('[');
+    if m.base == RIP { s.push_str("rip"); }
+    if m.base < NONE { s.push_str(name(Reg { id: m.base, bits: 64 })); }
+    if m.index < NONE {
+        if m.base != NONE { s.push('+'); }
+        s.push_str(name(Reg { id: m.index, bits: 64 }));
+        if m.scale != 1 || m.base == NONE { s.push_str(&format!("*{}", m.scale)); }
+    }
+    let alone = m.base == NONE && m.index == NONE;
+    if m.disp > 0 && !alone { s.push('+'); }
+    if m.disp != 0 || alone { s.push_str(&format!("{}", m.disp)); }
+    s.push(']');
+    s
+}
+
+fn append(s: &mut String, sep: &str, arg: Arg<'_>, explicit: bool) {
+    if matches!(arg, Arg::Empty) { return; }
+    s.push_str(sep);
+    match arg {
+        Arg::Register(r) => s.push_str(name(r)),
+        Arg::Memory(m) => s.push_str(&address(m, explicit)),
+        Arg::Immediate(n) => s.push_str(&format!("{}", n)),
+        Arg::Label(label) => s.push_str(label),
+        Arg::Empty => {}
+    }
+}
+
+pub fn render(ins: Ins<'_>) -> String {
+    let mut s = String::from(ins.name);
+    let explicit = crate::encode::bits(ins.b) < 32;
+    append(&mut s, " ", ins.a, explicit);
+    append(&mut s, ", ", ins.b, false);
+    append(&mut s, ", ", ins.c, false);
+    s
+}
+
+pub fn disassemble(rows: &[Row], text: &str) -> Result<String, Error> {
+    let bytes = crate::decode::unhex(text)?;
+    let mut s = String::new();
+    for result in crate::decode::stream(rows, &bytes) {
+        let window = result?;
+        if window.bytes.len() > 15 { return Err(fault(window.item.end, "length")); }
+        if !s.is_empty() { s.push('|'); }
+        s.push_str(&render(window.item.ins));
+    }
+    Ok(s)
+}

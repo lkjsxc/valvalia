@@ -123,12 +123,17 @@ def compare(command, name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), default=3)
+    parser.add_argument("--through", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
     operands()
     if args.through >= 2: addresses()
     if args.through >= 3:
         for asm, data in instructions(): case("encode " + asm, data)
+    if args.through >= 4:
+        for asm, data in instructions(): case("decode " + data, asm)
+        case("decode 488b", "error 3 truncated")
+        case("decode 488dc1", "error 3 address")
+        case("decode 0", "error 1 hex")
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:

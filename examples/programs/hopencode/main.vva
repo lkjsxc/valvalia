@@ -1,3 +1,5 @@
+mod decode;
+mod display;
 mod table;
 mod encode;
 mod pack;
@@ -10,6 +12,7 @@ fn request(rows: &[table::Row], line: &str) -> Result<String, types::Error> {
         "operand" => operand::tree(input),
         "address" => pack::probe(input),
         "encode" => encode::single(rows, input),
+        "decode" => display::disassemble(rows, input),
         _ => Err(types::fault(1, "command")),
     }
 }
