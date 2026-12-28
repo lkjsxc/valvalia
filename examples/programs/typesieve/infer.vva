@@ -83,6 +83,7 @@ impl Checker {
             Kind::Int => Ok(base("Int")),
             Kind::Bool => Ok(base("Bool")),
             Kind::Var => self.variable(n, id),
+            Kind::Rec => crate::group::solve(self, nodes, n),
             Kind::Let => {
                 let b = k[0];
                 self.depth += 1;
