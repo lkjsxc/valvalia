@@ -1,0 +1,13 @@
+// expect: reject E_BORROW 11
+// witness: {"rustCode":"E0597"}
+struct Paper { name: &'static str }
+
+fn count<F: Fn(&Paper) -> bool>(papers: &[Paper], keep: F) -> usize {
+    papers.iter().filter(|p: &&Paper| keep(p)).count()
+}
+
+pub fn probe() -> usize {
+    let short = String::from("a");
+    let rows = [Paper { name: short.as_str() }];
+    count(&rows, |p: &Paper| p.name.len() == 1)
+}
