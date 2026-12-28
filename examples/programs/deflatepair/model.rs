@@ -73,6 +73,7 @@ fn reference(w:&[&str])->String {
             for _ in 0..n {out.push(out[out.len()-dist])}
             hex(&out)
         }
+        "codes"=>exercise(&d,&bytes(w[2])),
         _=>panic!()
     }
 }
@@ -101,4 +102,54 @@ fn tokens(d:&[u8])->Vec<(usize,usize)>{
 }
 fn trace(ts:&[(usize,usize)])->Vec<u8>{
     ts.iter().flat_map(|&(v,d)|[v as u16,d as u16]).flat_map(u16::to_le_bytes).collect()
+}
+
+#[derive(Default)]
+struct Node {
+    child:[Option<Box<Node>>;2],
+    leaf:Option<usize>,
+}
+impl Node {
+    fn read(&self,bits:&[u8],pos:&mut usize)->usize{
+        let mut node=self;
+        while node.leaf.is_none(){
+            let edge=bits[*pos] as usize;
+            *pos+=1;
+            node=node.child[edge].as_ref().unwrap();
+        }
+        node.leaf.unwrap()
+    }
+}
+fn tree(lengths:&[u8])->Result<(Node,Vec<Vec<u8>>),String>{
+    let mut root=Node::default();
+    let mut codes=vec![vec![];lengths.len()];
+    let mut free=0usize;
+    let max=*lengths.iter().max().unwrap_or(&0);
+    if let Some(i)=lengths.iter().position(|&n|n>15){return Err(format!("err width {i}"))}
+    for n in 1..=max {
+        for (sym,&width) in lengths.iter().enumerate().filter(|&(_,&w)|w==n) {
+            if free>=32768{return Err(format!("err oversubscribed {n}"))}
+            let mut node=&mut root;
+            for shift in (15-width..15).rev() {
+                let edge=(free>>shift)&1;
+                codes[sym].push(edge as u8);
+                node=node.child[edge].get_or_insert_with(Default::default);
+            }
+            node.leaf=Some(sym);
+            free+=32768>>width;
+        }
+    }
+    if free!=32768 && max!=1{return Err(format!("err incomplete {max}"))}
+    Ok((root,codes))
+}
+fn exercise(lengths:&[u8],syms:&[u8])->String{
+    let (root,codes)=match tree(lengths){Ok(x)=>x,Err(e)=>return e};
+    let mut bits=vec![];
+    for &s in syms{
+        if codes.get(s as usize).map_or(true,Vec::is_empty){return format!("err symbol {s}")}
+        bits.extend_from_slice(&codes[s as usize]);
+    }
+    let mut pos=0;
+    let decoded=syms.iter().map(|_|root.read(&bits,&mut pos) as u8).collect::<Vec<_>>();
+    format!("{} {pos} {}",hex(&pack(&bits)),hex(&decoded))
 }

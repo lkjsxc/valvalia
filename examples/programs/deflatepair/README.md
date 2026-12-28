@@ -35,3 +35,4 @@ the large stored-block tests.
 - `expand DATA LENGTH DISTANCE` appends a single overlapping match and
   returns the full output with compact runs. This and `unstore` limit
   output to 131072 bytes. Limit and distance errors give output byte offsets.
+- `codes LENGTHS SYMBOLS` returns packed bytes, bit count and decoded symbols. Trees must fill the code space or assign one symbol a one-bit code.

@@ -50,13 +50,19 @@ def cases(stage):
                                   (b"xy"+b"A"*32766, 6, 32768),
                                   (b"A"*32769, 3, 32769)]:
             yield f"expand {hx(seed)} {n} {distance}", None
+    if stage >= 5:
+        for lens in ([1, 2, 3, 3], [0, 1, 0], [2]*4, [1]*3, [2, 2], [], [16],
+                     list(range(1, 16)) + [15]):
+            syms = bytes(i for i, n in enumerate(lens) if n)
+            yield f"codes {hx(bytes(lens))} {hx(syms*3)}", None
+        yield "codes 0001 00", None
 
 
 def compact(q):
     if q.startswith(("store ", "unstore ", "expand ")):
-        op, data = q.split(" ", 1)
+        op, data, *args = q.split()
         return op + " " + re.sub(r"(?:41){32,}", lambda m: f"+41*{len(m[0])//2}+",
-                                  data).strip("+")
+                                  data).strip("+") + "".join(" " + a for a in args)
     return q
 
 

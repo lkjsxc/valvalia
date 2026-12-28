@@ -1,6 +1,7 @@
 mod stored;
 mod lz;
 mod history;
+mod codes;
 mod error;
 mod bits;
 
@@ -129,6 +130,7 @@ fn execute(words: &[&str]) -> Result<String, Error> {
             h.copy(len, dist)?;
             Ok(compact(&h.out))
         }
+        "codes" if words.len() == 3 => codes::exercise(&data, &unhex(words[2])?),
         _ => Err(fail("record", 0)),
     }
 }
