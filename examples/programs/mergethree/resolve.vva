@@ -1,0 +1,54 @@
+use crate::block::{Block, align};
+use crate::escape::quoted;
+use crate::fragment::{Fragment, fragments};
+use crate::lines::Text;
+use crate::policy::{Mark, Resolver, Select};
+use crate::request::Error;
+
+pub struct Output {
+    pub bytes: Vec<u8>,
+    pub conflicts: usize,
+}
+
+impl Output {
+    pub fn ending(&self) -> &'static str {
+        match self.bytes.as_slice() {
+            [] => "empty",
+            [.., b'\r', b'\n'] => "crlf",
+            [.., b'\n'] => "lf",
+            _ => "open",
+        }
+    }
+}
+
+// A marked result includes every input at most once plus four marker
+// lines and up to four separators per conflict. Bound the decoded output.
+fn append(mut output: Output, fragment: Fragment) -> Result<Output, Error> {
+    if fragment.bytes.len() > 4 * 1024 * 1024 - output.bytes.len() {
+        return Err(Error::Output);
+    }
+    output.bytes.extend_from_slice(fragment.bytes);
+    Ok(output)
+}
+
+fn apply<'a>(
+    blocks: &[Block<'a, 'a, 'a>],
+    resolver: &dyn Resolver,
+) -> Result<Output, Error> {
+    let conflicts = blocks.iter().filter(|b| b.region.kind == 'C').count();
+    let initial = Output { bytes: Vec::new(), conflicts };
+    fragments(blocks, resolver).try_fold(initial, |out, f| append(out, f))
+}
+
+pub fn run(op: u8, base: &Text, left: &Text, right: &Text) -> Result<String, Error> {
+    let blocks = align(base, left, right)?;
+    let output = match op {
+        b'b' => apply(&blocks, &Select { source: 'B' })?,
+        b'l' => apply(&blocks, &Select { source: 'L' })?,
+        b'r' => apply(&blocks, &Select { source: 'R' })?,
+        b'm' => apply(&blocks, &Mark)?,
+        _ => return Err(Error::Syntax),
+    };
+    let escaped = quoted(b'"').encode(&output.bytes);
+    Ok(format!("{} {} {} {}", op as char, output.conflicts, output.ending(), escaped))
+}

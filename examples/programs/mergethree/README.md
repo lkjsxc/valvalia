@@ -38,3 +38,15 @@ Two insertions at one gap overlap, even though neither consumes a line.
 If both sides of a component have identical bytes, A records agreement
 and emits one copy. Otherwise the component remains a conflict.
 Add `--mutation` to check.py for the focused same-gap negative control.
+
+Lowercase b, l, r and m take the same three sources. They resolve conflicts
+to base, left, right or diff3 markers respectively. Clean edits are always
+retained. Each answer gives the operation, conflict count, final ending
+(empty, lf, crlf or open), then a double-quoted byte string. Quote and
+backslash are escaped, LF/CR/tab become \n, \r, \t and other nonprintable
+or non-ASCII bytes use \xhh. No terminator is added to source bytes.
+
+Marked conflicts use LF-terminated lines <<<<<<< LEFT, ||||||| BASE,
+the separator ======= and >>>>>>> RIGHT in that order, with left, base and right between
+them. If a marker would start in the middle of a line, insert an LF first.
+The decoded result is limited to 4 MiB.

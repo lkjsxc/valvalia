@@ -11,6 +11,7 @@ pub enum Error {
     Field(FieldError),
     Syntax,
     Size,
+    Output,
 }
 
 impl From<FieldError> for Error {
@@ -27,6 +28,7 @@ pub fn describe(e: Error) -> &'static str {
         Error::Field(FieldError::BadDigit) => "error digit",
         Error::Field(FieldError::TooLong) => "error bytes",
         Error::Size => "error lines",
+        Error::Output => "error output",
     }
 }
 

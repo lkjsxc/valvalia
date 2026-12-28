@@ -1,0 +1,43 @@
+// Printable bytes in the response never include the chosen quote or
+// backslash. The closure owns its delimiter, independently of any source.
+pub struct Quoter {
+    quote: u8,
+    literal: Box<dyn Fn(u8) -> bool>,
+}
+
+pub fn quoted(quote: u8) -> Quoter {
+    Quoter {
+        quote,
+        literal: Box::new(move |b| b >= 32 && b < 127 && b != quote && b != b'\\'),
+    }
+}
+
+impl Quoter {
+    pub fn encode(&self, data: &[u8]) -> String {
+        let digits = b"0123456789abcdef";
+        let mut result = String::with_capacity(data.len() + 2);
+        result.push(self.quote as char);
+        for byte in data {
+            let b = *byte;
+            if (self.literal)(b) {
+                result.push(b as char);
+            } else if b == self.quote || b == b'\\' {
+                result.push('\\');
+                result.push(b as char);
+            } else {
+                match b {
+                    b'\n' => result.push_str("\\n"),
+                    b'\r' => result.push_str("\\r"),
+                    b'\t' => result.push_str("\\t"),
+                    _ => {
+                        result.push_str("\\x");
+                        result.push(digits[(b / 16) as usize] as char);
+                        result.push(digits[(b % 16) as usize] as char);
+                    }
+                }
+            }
+        }
+        result.push(self.quote as char);
+        result
+    }
+}

@@ -96,6 +96,25 @@ def cases(stage):
             yield triple('M', base, left, right)
 
 
+    if stage >= 9:
+        for args in resolution_cases():
+            for op in 'blrm':
+                yield packet(op, *args)
+
+
+def resolution_cases():
+    yield b'', b'', b''
+    yield b'a\nb', b'a\nx', b'a\ny'
+    yield b'a', b'', b'b\n'
+    yield b'', b'left', b'right'
+    yield b'a\nb\n', b'a\nx\nb\n', b'a\ny\nb\n'
+    yield b'\x00\t\xff"\\', b'line\r\n', b'\r'
+    yield b'a\nb\nc', b'x\nb\nu', b'y\nb\nv'
+    yield b'a\n', b'x\r\n', b'a\n'
+    yield b'a', b'a', b'a'
+    yield b'a\n', bytes(range(256)), bytes(range(256))
+
+
 def triple(op, *texts):
     return packet(op, *(b''.join(c.encode() + b'\n' for c in text) for text in texts))
 
@@ -177,7 +196,7 @@ def mutation(engine, oracle, work):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 9), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 10), required=True)
     parser.add_argument('--mutation', action='store_true')
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)

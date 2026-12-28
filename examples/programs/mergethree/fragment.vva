@@ -1,0 +1,67 @@
+use crate::block::{Block, Choice};
+use crate::policy::{Resolver, marker};
+
+// Fragments refer to an entry of the region table by ordinal. Zero-byte
+// fragments are significant: a selected deletion still has an origin.
+pub struct Fragment<'a> {
+    pub index: usize,
+    pub source: char,
+    pub bytes: &'a [u8],
+}
+
+struct Builder<'a> {
+    parts: Vec<Fragment<'a>>,
+    open: bool,
+}
+
+impl<'a> Builder<'a> {
+    fn push(&mut self, index: usize, source: char, bytes: &'a [u8]) {
+        if !bytes.is_empty() {
+            self.open = bytes[bytes.len() - 1] != b'\n';
+        }
+        self.parts.push(Fragment { index, source, bytes });
+    }
+
+    fn boundary(&mut self, index: usize, part: char) {
+        if self.open {
+            self.push(index, 'N', b"\n");
+        }
+        self.push(index, part, marker(part));
+    }
+
+    fn conflict(
+        &mut self,
+        index: usize,
+        base: &'a [u8],
+        left: &'a [u8],
+        right: &'a [u8],
+        resolver: &dyn Resolver,
+    ) {
+        let mut i = 0;
+        while let Some(part) = resolver.part(i) {
+            match part {
+                'B' => self.push(index, part, base),
+                'L' => self.push(index, part, left),
+                'R' => self.push(index, part, right),
+                _ => self.boundary(index, part),
+            }
+            i += 1;
+        }
+    }
+}
+
+pub fn fragments<'a>(
+    blocks: &[Block<'a, 'a, 'a>],
+    resolver: &dyn Resolver,
+) -> impl Iterator<Item = Fragment<'a>> + 'a {
+    let mut builder = Builder { parts: Vec::new(), open: false };
+    for (index, block) in blocks.iter().enumerate() {
+        match &block.choice {
+            Choice::Keep(s) => builder.push(index, 'B', *s),
+            Choice::Left(s) => builder.push(index, 'L', *s),
+            Choice::Right(s) => builder.push(index, 'R', *s),
+            Choice::Conflict(b, l, r) => builder.conflict(index, *b, *l, *r, resolver),
+        }
+    }
+    builder.parts.into_iter()
+}

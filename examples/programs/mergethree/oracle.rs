@@ -44,6 +44,7 @@ fn solve(op: &str, fields: &[Vec<u8>]) -> String {
     match op {
         "L" => spans(&fields[0]),
         "M" => merge(fields),
+        "b"|"l"|"r"|"m" => resolve(op, fields),
         "H" => hunks(fields),
         "S" => {
             let s = script(&lines(&fields[0]), &lines(&fields[1]));
@@ -205,4 +206,53 @@ fn merge(fields: &[Vec<u8>]) -> String {
         }
     }
     format!("M {conflicts} {}{details}", if bytes.is_empty() {"-".into()} else {hex(&bytes)})
+}
+
+fn quote(data: &[u8]) -> String {
+    let mut s=String::from("\"");
+    for &b in data {
+        match b {
+            b'\n' => s.push_str("\\n"), b'\r' => s.push_str("\\r"), b'\t' => s.push_str("\\t"),
+            b'"' => s.push_str("\\\""), b'\\' => s.push_str("\\\\"),
+            32..=126 => s.push(b as char),
+            _ => write!(s,"\\x{b:02x}").unwrap(),
+        }
+    }
+    s.push('"');
+    s
+}
+
+fn ending(data: &[u8]) -> &'static str {
+    if data.is_empty() {"empty"} else if data.ends_with(b"\r\n") {"crlf"}
+    else if data.ends_with(b"\n") {"lf"} else {"open"}
+}
+
+fn resolve(op: &str, fields: &[Vec<u8>]) -> String {
+    let rows = std::array::from_fn(|i| lines(&fields[i]));
+    let regions = layout(&rows);
+    let mut output = vec![];
+    let mut conflicts = 0;
+    for r in &regions {
+        let data = |i:usize| rows[i][r.spans[i].clone()].concat();
+        let selection = match r.kind {
+            'L'|'A' => "L", 'R' => "R", 'K' => "B",
+            _ => {
+                conflicts += 1;
+                match op {"b"=>"B","l"=>"L","r"=>"R",_=>"<L|B=R>"}
+            }
+        };
+        for part in selection.chars() {
+            if let Some(i) = "BLR".find(part) {
+                output.extend(data(i));
+            } else {
+                if !output.is_empty() && !output.ends_with(b"\n") {output.push(10);}
+                let label = match part {
+                    '<'=>"<<<<<<< LEFT\n",'|'=>"||||||| BASE\n",'='=>"=======\n",
+                    '>'=>">>>>>>> RIGHT\n",_=>unreachable!(),
+                };
+                output.extend(label.as_bytes());
+            }
+        }
+    }
+    format!("{op} {conflicts} {} {}",ending(&output),quote(&output))
 }
