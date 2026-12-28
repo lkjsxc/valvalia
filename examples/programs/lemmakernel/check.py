@@ -39,6 +39,13 @@ fn main() {
 def guards(work, through):
     cases = {"literal": ("E_PRIVACY", "E0451"), "alter": ("E_PRIVACY", "E0616"),
              "clear": ("E_PRIVACY", "E0616")}
+    if through >= 12:
+        cases.update({
+            "popped": ("E_BORROW", "E0502"),
+            "alias": ("E_BORROW", "E0499"),
+            "twice": ("E_MOVE", "E0382"),
+            "dangling": ("E_BORROW", "E0505"),
+        })
     for module in HERE.glob("*.vva"):
         (work / module.name).write_bytes(module.read_bytes())
     for name, codes in cases.items():
@@ -179,14 +186,14 @@ def check(engine, through, work):
         if actual != expected:
             raise AssertionError("".join(difflib.unified_diff(
                 expected.decode().splitlines(True), actual.decode().splitlines(True))))
-    if through >= 11:
-        speed(engine, work)
     if through >= 10:
         records(command, model)
     if through >= 5:
         guards(work, through)
     if through >= 8:
         freshness(command, work)
+    if through >= 11:
+        speed(engine, work)
     print(f"{engine} through {through} complete, {through} stages")
 
 
@@ -195,7 +202,7 @@ if __name__ == "__main__":
         raise SystemExit("run without -O so oracle assertions remain active")
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:

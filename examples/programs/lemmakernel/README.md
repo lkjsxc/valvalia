@@ -14,8 +14,8 @@ UTF-8 text on standard input and writes results on standard output.
 d=examples/programs/lemmakernel
 "$VALVALIA_COMPILER" run "$d/main.vva" --no-store --engine native \
   --grant input --grant out < "$d/fixtures/08.in"
-python3 -B "$d/check.py" interpreter --through 11
-python3 -B "$d/check.py" native --through 11
+python3 -B "$d/check.py" interpreter --through 12
+python3 -B "$d/check.py" native --through 12
 ```
 
 The harness requires Python 3 and Rust 2021 (`rustc` on PATH), builds under
@@ -144,3 +144,10 @@ is included only in the separately reported wall time. The harness allows
 "$VALVALIA_COMPILER" run examples/programs/lemmakernel/speed.vva \
   --no-store --engine interpreter --grant clock --grant out
 ```
+
+Stage 12 compiles the pairs in `tests/` against the actual logic and
+kernel modules. It checks for privacy violations on construction, mutation
+and clearing assumptions. It also compares both compilers on four lifetime
+or ownership errors. A goal view survives a pop, two exclusive borrows of
+the table overlap, a builder consumes its saved proofs twice, and an
+iterator escapes its formula. Each passing twin must compile.
