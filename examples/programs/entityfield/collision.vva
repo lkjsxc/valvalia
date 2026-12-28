@@ -4,10 +4,6 @@ use crate::store::Store;
 
 // Exchange the component normal to the nearest axis-aligned contact
 // plane. Horizontal wins ties, including coincident centres.
-fn horizontal(a: &Position, b: &Position) -> bool {
-    (a.x - b.x).abs() >= (a.y - b.y).abs()
-}
-
 fn exchange(a: &mut Velocity, b: &mut Velocity, x: bool) {
     if x {
         std::mem::swap(&mut a.dx, &mut b.dx);
@@ -17,7 +13,6 @@ fn exchange(a: &mut Velocity, b: &mut Velocity, x: bool) {
 }
 
 fn apply(
-    positions: &Store<Position>,
     velocities: &mut Store<Velocity>,
     pair: Pair,
     log: &mut String,
@@ -30,7 +25,7 @@ fn apply(
     let Some(j) = velocities.row(b) else {
         return;
     };
-    let x = horizontal(positions.get(a).unwrap(), positions.get(b).unwrap());
+    let x = pair.horizontal;
 
     // Dense order can be reversed by any prior removal. Split in storage
     // order but present the lower handle first to the contact rule.
@@ -48,6 +43,6 @@ fn apply(
 
 pub fn resolve(positions: &Store<Position>, velocities: &mut Store<Velocity>, log: &mut String) {
     for pair in contacts(positions) {
-        apply(positions, velocities, pair, log);
+        apply(velocities, pair, log);
     }
 }

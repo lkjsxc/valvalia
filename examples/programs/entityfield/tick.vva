@@ -20,7 +20,11 @@ fn integrate(field: &mut Field, log: &mut String) {
 pub fn run(field: &mut Field, log: &mut String) {
     field.clock += 1;
     log.push_str(&format!("tick {}\n", field.clock));
-    for system in order() {
+    if field.schedule.is_empty() {
+        field.schedule = order();
+    }
+    for index in 0..field.schedule.len() {
+        let system = field.schedule[index];
         match system {
             0 => integrate(field, log),
             1 => collision::resolve(&field.pos, &mut field.vel, log),

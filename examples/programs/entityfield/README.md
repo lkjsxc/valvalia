@@ -119,3 +119,18 @@ repair in a scratch copy. That copy must change exactly `v 2 5 6` to
 emits a snapshot, resets, consumes the same bytes, re-emits the image and
 runs the suffix. Both models and the selected engine must match the full
 trace. Malformed image cases have separately written diagnostics.
+
+## Timing
+
+From stage 11 the harness also calls `--entry timed --grant clock` with the
+same input and output grants. This entry treats a line containing `stop`
+as a batch boundary, reports elapsed monotonic nanoseconds, resets and
+starts another measurement. Each batch includes parsing, execution,
+formatting and writes. It excludes compiler startup, initial input read
+and field creation. The clock is unnecessary for ordinary replay.
+
+The harness reports three samples and their median for each workload,
+checking every trace against both models. Sparse moves 100 of 200 entities
+for two ticks. Dense installs 64 particles and resolves all 2016 contacts
+on the second tick. Churn queues one particle per tick for 50 ticks,
+detaching the preceding velocity and replacing that particle each time.

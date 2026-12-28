@@ -7,7 +7,6 @@ pub struct Mover<'a> {
     pub mass: Option<&'a i32>,
 }
 
-
 // Fold the infinite line into the closed interval. On the wall the
 // velocity always points inward, including landings after a full period.
 fn axis(at: i32, speed: i32) -> (i32, i32) {
@@ -29,28 +28,41 @@ pub struct Impact {
     pub mass: i32,
 }
 
-pub fn advance(
-    field: &mut Field,
-    impacts: &mut Vec<Impact>,
-) {
-    let mut keys = field.pos.keys.clone();
-    keys.sort_unstable();
-    for id in keys {
-        if let (Some(p), Some(v)) = (field.pos.get_mut(id), field.vel.get_mut(id)) {
+fn step(id: usize, row: Mover, impacts: &mut Vec<Impact>) {
+    let (x, dx) = axis(row.p.x, row.v.dx);
+    let (y, dy) = axis(row.p.y, row.v.dy);
+    if row.v.dx != dx || row.v.dy != dy {
+        let mass = match row.mass {
+            Some(m) => *m,
+            None => 1,
+        };
+        impacts.push(Impact { id, mass });
+    }
+    row.p.x = x;
+    row.p.y = y;
+    row.v.dx = dx;
+    row.v.dy = dy;
+}
+
+pub fn advance(field: &mut Field, impacts: &mut Vec<Impact>) {
+    // Equal lengths alone are insufficient after swap removal. Only zip
+    // columns that agree on every handle, including the generation.
+    if field.pos.keys == field.vel.keys {
+        let positions = field.pos.data.iter_mut();
+        let velocities = field.vel.data.iter_mut();
+        for (&id, (p, v)) in field.pos.keys.iter().zip(positions.zip(velocities)) {
             let row = Mover { p, v, mass: field.mass.get(id) };
-            let (x, dx) = axis(row.p.x, row.v.dx);
-            let (y, dy) = axis(row.p.y, row.v.dy);
-            if row.v.dx != dx || row.v.dy != dy {
-                let mass = match row.mass {
-                    Some(m) => *m,
-                    None => 1,
-                };
-                impacts.push(Impact { id, mass });
+            step(id, row, impacts);
+        }
+    } else {
+        for (&id, p) in field.pos.keys.iter().zip(field.pos.data.iter_mut()) {
+            if let Some(v) = field.vel.get_mut(id) {
+                let row = Mover { p, v, mass: field.mass.get(id) };
+                step(id, row, impacts);
             }
-            row.p.x = x;
-            row.p.y = y;
-            row.v.dx = dx;
-            row.v.dy = dy;
         }
     }
+    // Motion has no cross-entity effects. Only the emitted events
+    // need ordering and most movers have no impact this tick.
+    impacts.sort_by_key(|event| event.id);
 }

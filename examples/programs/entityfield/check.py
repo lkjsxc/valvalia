@@ -76,6 +76,9 @@ def check(args, temp):
         text += bad_input
         expected += diagnostics
     compare(args.engine, expected, run(command, text))
+    if args.through >= 11:
+        from speed import measure
+        measure(command, rust, run, compare)
     if args.through >= 2:
         # Re-run one fixture with just the reverse lookup repair omitted.
         for source in HERE.glob("*.vva"):

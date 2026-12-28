@@ -18,6 +18,7 @@ fn cell(x: i32) -> i32 {
 pub struct Pair {
     pub first: usize,
     pub second: usize,
+    pub horizontal: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -40,10 +41,19 @@ fn build<'a>(positions: &'a Store<Position>) -> Grid<'a> {
     Grid { buckets }
 }
 
-fn near(a: &Position, b: &Position) -> bool {
-    let dx = a.x - b.x;
-    let dy = a.y - b.y;
-    dx * dx + dy * dy <= RADIUS * RADIUS
+// Store the contact normal while both positions are in hand. None of
+// the contact applications can move a point during the collision phase.
+fn contact(first: usize, a: &Position, other: &Point) -> Option<Pair> {
+    let dx = a.x - other.at.x;
+    let dy = a.y - other.at.y;
+    if dx * dx + dy * dy > RADIUS * RADIUS {
+        return None;
+    }
+    Some(Pair {
+        first,
+        second: other.key,
+        horizontal: dx.abs() >= dy.abs(),
+    })
 }
 
 impl<'a> Grid<'a> {
@@ -56,8 +66,8 @@ impl<'a> Grid<'a> {
             for v in y - 1..y + 2 {
                 if let Some(bucket) = self.buckets.get(&(u, v)) {
                     for point in bucket.iter().filter(|p| p.key > first) {
-                        if near(at, point.at) {
-                            result.push(Pair { first, second: point.key });
+                        if let Some(pair) = contact(first, at, point) {
+                            result.push(pair);
                         }
                     }
                 }
@@ -70,12 +80,30 @@ impl<'a> Grid<'a> {
         for (&first, at) in keys.iter().zip(points.iter()) {
             self.scan(first, at, &mut found);
         }
-        found.sort_by_key(|pair| (pair.first, pair.second));
+        // Dense clusters often arrive in order already. Check the
+        // complete pair key because adjacent buckets can interleave.
+        if !ordered(&found) {
+            found.sort_by_key(|pair| (pair.first, pair.second));
+        }
         found
     }
 }
 
+fn ordered(pairs: &[Pair]) -> bool {
+    for i in 1..pairs.len() {
+        let a = pairs[i - 1];
+        let b = pairs[i];
+        if a.first > b.first || (a.first == b.first && a.second > b.second) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn contacts(positions: &Store<Position>) -> Vec<Pair> {
+    if positions.keys.len() < 2 {
+        return Vec::new();
+    }
     let grid = build(positions);
     grid.pairs(&positions.keys, &positions.data)
 }
