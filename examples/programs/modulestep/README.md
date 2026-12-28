@@ -11,8 +11,8 @@ Use well-framed batches. Input and output are the only grants.
 From the repository root with VALVALIA_COMPILER pointing at valvalia and rustc available,
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/modulestep/check.py native --through 7
 "$VALVALIA_COMPILER" run examples/programs/modulestep/main.vva --engine native --grant input --grant out < target/modulestep/input.bin
 ```
 
@@ -45,3 +45,9 @@ code can consume unknown operands at its frame height. Concrete operands
 above that height must still type-check. The 40 validation fixtures use
 20 expected accepts and 20 expected refusals. Rust checks each nested arm
 in isolation and supplies the exact reason and offset.
+
+One memory with up to four 64 KiB pages supports all scalar integer load
+and store widths, memory.size, memory.grow and active data at i32.const
+offsets. A missing maximum uses the implementation ceiling. Failed growth
+returns 4294967295. Successful calls with memory append its size in pages
+and up to the first 16 bytes. Bounds checks use the full effective address.

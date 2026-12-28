@@ -52,6 +52,11 @@ def cases(stage):
         return
     yield from validation()
 
+    if stage < 7:
+        return
+    for i, data in enumerate(mem_cases()):
+        yield f"memory/{i}", 6, data, None
+
 HEADER = b'\0asm\1\0\0\0'
 
 
@@ -182,3 +187,27 @@ def validation():
     for ok, group in [(True, valid), (False, invalid)]:
         for i, text in enumerate(group):
             yield f'verify/{ok}/{i}', 7, simple(hx(text)), 'valid' if ok else 'reject'
+
+
+def memory(pages=1, limit=2, segments=()):
+    sections = [(5, b'\1\1' + leb(pages) + leb(limit))]
+    if segments:
+        sections.append((11, vec([b'\0' + const(i) + b'\x0b' + blob(b) for i, b in segments])))
+    return sections
+
+
+def mem_cases():
+    for store, loads, ty in [(54, [40], 'i'), (55, [41], 'l'), (58, [44, 45], 'i'),
+                             (59, [46, 47], 'i'), (60, [48, 49], 'l'), (61, [50, 51], 'l'),
+                             (62, [52, 53], 'l')]:
+        for load in loads:
+            ops = const(1) + const(-123, ty == 'l') + bytes([store, 0, 2])
+            yield simple(ops + const(2) + bytes([load, 0, 1]), ty, extra=memory())
+    for ops in [const(65535) + hx('28 00 00'), const(-1) + hx('2d 00 01'),
+                const(65533) + const(3) + hx('36 00 00 41 00'), hx('41 01 40 00'),
+                hx('41 02 40 00'), hx('41 01 40 00 1a 3f 00'), hx('41 00 28 02 01'),
+                hx('41 00 28 03 00')]:
+        yield simple(ops, extra=memory(segments=[(1, b'abcd'), (2, b'xx')]))
+    yield simple(const(0), extra=memory(segments=[(65535, b'xx')]))
+    yield simple(hx('41 00 28 00 00'))
+    yield simple(hx('3f 00'), extra=memory(0))

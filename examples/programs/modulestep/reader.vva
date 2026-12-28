@@ -26,6 +26,10 @@ pub enum Reason {
     Unreachable,
     Label,
     Else,
+    Bounds,
+    Memory,
+    Alignment,
+    Limits,
 }
 
 #[derive(Debug, Copy, Clone)]

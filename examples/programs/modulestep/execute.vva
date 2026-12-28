@@ -1,3 +1,4 @@
+use crate::linear::Linear;
 use crate::module::{decode, Module, Ty};
 use crate::instructions::{compile, Op};
 use crate::reader::{Error, Reason, fail};
@@ -38,7 +39,7 @@ fn jump(labels: &mut Vec<Label>, stack: &mut Vec<u64>, depth: usize, at: usize) 
     Ok(pc)
 }
 
-fn invoke(m: &Module, program: &[Vec<Op>], f: usize, mut locals: Vec<u64>) -> Result<u64, Error> {
+fn invoke(memory: &mut Linear, m: &Module, program: &[Vec<Op>], f: usize, mut locals: Vec<u64>) -> Result<u64, Error> {
     let signature = &m.types[m.functions[f]];
     if locals.len() != signature.args.len() || f < m.imports.len() {
         return Err(fail(Reason::Type, 0));
@@ -105,6 +106,20 @@ fn invoke(m: &Module, program: &[Vec<Op>], f: usize, mut locals: Vec<u64>) -> Re
                 if op.tag != 32 { locals[arg] = pop(&mut stack, at)?; }
                 if op.tag != 33 { stack.push(locals[arg]); }
             }
+            40..=53 => {
+                let base = pop(&mut stack, at)?;
+                stack.push(crate::memory::load(memory, op, base)?);
+            }
+            54..=62 => {
+                let value = pop(&mut stack, at)?;
+                let base = pop(&mut stack, at)?;
+                crate::memory::store(memory, op, base, value)?;
+            }
+            63 => stack.push(memory.pages() as u64),
+            64 => {
+                let count = pop(&mut stack, at)?;
+                stack.push(memory.grow(count as usize));
+            }
             65 | 66 => stack.push(op.arg),
             _ => {
                 let b = if integer::unary(op.tag) { 0 } else { pop(&mut stack, at)? };
@@ -123,8 +138,15 @@ pub fn run(bytes: &[u8], only_validate: bool) -> Result<String, Error> {
     if only_validate { return Ok(String::from("valid")); }
     for export in &m.exports {
         if export.name == "run" {
-            let result = invoke(&m, &program, export.function, Vec::new())?;
-            return Ok(format!("= {result}"));
+            let mut memory = Linear::new(&m)?;
+            let result = invoke(&mut memory, &m, &program, export.function, Vec::new())?;
+            let mut line = format!("= {result}");
+            if m.memory.is_some() {
+                let pages = memory.pages();
+                let end = if pages == 0 { 0 } else { 16 };
+                line.push_str(&format!(" mem{} {:?}", pages, memory.view(0, end, 0)?));
+            }
+            return Ok(line);
         }
     }
     Err(fail(Reason::Export, 0))

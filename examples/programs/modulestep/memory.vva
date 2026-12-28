@@ -1,0 +1,96 @@
+use crate::reader::{Error, Reason, Reader, fail};
+use crate::module::Ty;
+use crate::instructions::Op;
+
+pub struct Bounds {
+    pub at: usize,
+}
+
+impl From<Bounds> for Error {
+    fn from(fault: Bounds) -> Self {
+        fail(Reason::Bounds, fault.at)
+    }
+}
+
+// Address and static offset are added before this interface, without
+// wrapping. A store must check the entire destination before writing.
+pub trait Memory<A> {
+    type Fault;
+    fn read(&self, address: A, width: usize, at: usize) -> Result<u64, Self::Fault>;
+    fn write(&mut self, address: A, width: usize, bits: u64, at: usize) -> Result<(), Self::Fault>;
+}
+
+pub struct Limits {
+    pub min: usize,
+    pub max: usize,
+}
+
+pub fn limits(r: &mut Reader, ceiling: usize) -> Result<Limits, Error> {
+    let at = r.at();
+    let flags = r.byte()?;
+    if flags > 1 { return Err(fail(Reason::Limits, at)); }
+    let min = r.bounded(ceiling)?;
+    let max = if flags == 1 { r.bounded(ceiling)? } else { ceiling };
+    if min > max { return Err(fail(Reason::Limits, at)); }
+    Ok(Limits { min, max })
+}
+
+pub struct Data<'a> {
+    pub offset: usize,
+    pub bytes: &'a [u8],
+    pub at: usize,
+}
+
+pub fn offset(r: &mut Reader) -> Result<usize, Error> {
+    r.expect(65)?;
+    let address = r.leb(32, true)? as u32 as usize;
+    r.expect(11)?;
+    Ok(address)
+}
+
+pub fn segment<'a>(r: &mut Reader<'a>) -> Result<Data<'a>, Error> {
+    let at = r.at();
+    r.expect(0)?;
+    let offset = offset(r)?;
+    let n = r.size()?;
+    let bytes = r.take(n)?;
+    Ok(Data { at, offset, bytes })
+}
+
+pub fn exponent(tag: u8) -> u32 {
+    match tag {
+        44 | 45 | 48 | 49 | 58 | 60 => 0,
+        46 | 47 | 50 | 51 | 59 | 61 => 1,
+        40 | 42 | 52 | 53 | 54 | 56 | 62 => 2,
+        _ => 3,
+    }
+}
+
+pub fn kind(tag: u8) -> Ty {
+    match tag {
+        40 | 44..=47 | 54 | 58 | 59 => Ty::I32,
+        42 | 56 => Ty::F32,
+        43 | 57 => Ty::F64,
+        _ => Ty::I64,
+    }
+}
+
+pub fn load<M: Memory<u64, Fault = Bounds>>(mem: &M, op: &Op, base: u64) -> Result<u64, Error> {
+    let width = 1usize << exponent(op.tag);
+    let raw = mem.read(base + op.arg, width, op.at)?;
+    let value = match op.tag {
+        44 => raw as i8 as i32 as u32 as u64,
+        46 => raw as i16 as i32 as u32 as u64,
+        48 => raw as i8 as i64 as u64,
+        50 => raw as i16 as i64 as u64,
+        52 => raw as i32 as i64 as u64,
+        _ => raw,
+    };
+    Ok(value)
+}
+
+pub fn store<M: Memory<u64, Fault = Bounds>>(mem: &mut M, op: &Op, base: u64, bits: u64) -> Result<(), Error> {
+    let width = 1usize << exponent(op.tag);
+    mem.write(base + op.arg, width, bits, op.at)?;
+    Ok(())
+}

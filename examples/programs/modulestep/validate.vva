@@ -111,7 +111,7 @@ impl State {
         Ok(())
     }
 
-    fn step(&mut self, op: &Op, locals: &[Ty]) -> Result<(), Error> {
+    fn step(&mut self, op: &Op, locals: &[Ty], m: &Module) -> Result<(), Error> {
         self.at = op.at;
         let index = op.arg as usize;
         match op.tag {
@@ -145,6 +145,17 @@ impl State {
                 if op.tag != 32 { self.take(locals[index])?; }
                 if op.tag != 33 { self.push(locals[index]); }
             }
+            40..=64 => {
+                if m.memory.is_none() { return Err(fail(Reason::Memory, op.at)); }
+                if op.align > crate::memory::exponent(op.tag) as usize {
+                    return Err(fail(Reason::Alignment, op.at));
+                }
+                let kind = crate::memory::kind(op.tag);
+                if op.tag >= 54 && op.tag <= 62 { self.take(kind)?; }
+                if op.tag != 63 { self.take(Ty::I32)?; }
+                if op.tag < 54 { self.push(kind); }
+                if op.tag >= 63 { self.push(Ty::I32); }
+            }
             65 => self.push(Ty::I32),
             66 => self.push(Ty::I64),
             _ => self.number(op.tag)?,
@@ -162,7 +173,7 @@ pub fn check(m: &Module, program: &[Vec<Op>]) -> Result<(), Error> {
         let mut state = State { stack: Vec::new(), frames: Vec::new(), at: 0 };
         state.enter(0, signature.result);
         for op in &program[i] {
-            state.step(op, &locals)?;
+            state.step(op, &locals, m)?;
         }
     }
     Ok(())

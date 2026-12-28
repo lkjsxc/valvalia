@@ -4,6 +4,7 @@ use crate::reader::{Error, Reader, Reason, fail};
 pub struct Op {
     pub tag: u8,
     pub at: usize,
+    pub align: usize,
     pub arg: u64,
     pub result: Ty,
     pub labels: Vec<usize>,
@@ -23,7 +24,16 @@ impl<'a> Stream<'a> {
         let tag = r.byte()?;
         let mut result = Ty::Void;
         let mut labels = Vec::new();
+        let mut align = 0usize;
         let arg = match tag {
+            40..=62 => {
+                align = r.size()?;
+                r.size()? as u64
+            }
+            63 | 64 => {
+                r.expect(0)?;
+                0
+            }
             0 | 1 | 5 | 15 | 27 => 0,
             2..=4 => {
                 let byte = r.byte()?;
@@ -44,7 +54,7 @@ impl<'a> Stream<'a> {
             11 | 26 | 69..=90 | 103..=138 | 167 | 172 | 173 => 0u64,
             _ => return Err(fail(Reason::Opcode, at)),
         };
-        Ok(Op { tag, at, arg, result, labels, end: 0, alternate: 0 })
+        Ok(Op { align, tag, at, arg, result, labels, end: 0, alternate: 0 })
     }
 }
 

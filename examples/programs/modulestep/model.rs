@@ -119,6 +119,8 @@ impl Input<'_> {
 }
 #[derive(Default)]
 struct Wasm<'a> {
+    memory: Option<(usize,usize)>,
+    segments: Vec<(usize,usize,&'a [u8])>,
     types: Vec<(Vec<T>, T)>,
     imports: Vec<(String, String)>,
     funcs: Vec<usize>,
@@ -143,9 +145,20 @@ fn parse(bytes: &[u8]) -> Answer<Wasm<'_>> {
         let p = r.offset;
         let n = r.num(128)?;
         if id == 10 && n != w.funcs.len() - w.imports.len() { return Err(("Count", p)); }
-        if !matches!(id,1|2|3|7|10) { return Err(("Section", p)); }
+        if !matches!(id,1|2|3|5|7|10|11) { return Err(("Section", p)); }
+        if (id==5 && n>1) || (id==11 && n>0 && w.memory.is_none()) {
+            return Err(("Memory",p));
+        }
         for _ in 0..n {
             match id {
+                5 => w.memory=Some(bounds(&mut r,4)?),
+                11 => {
+                    let at=r.offset;
+                    r.require(0)?;
+                    let dest=offset(&mut r)?;
+                    let len=r.size()?;
+                    w.segments.push((at,dest,r.take(len)?));
+                }
                 1 => {
                     r.require(96)?;
                     let args = (0..r.num(16)?).map(|_| r.ty()).collect::<Answer<_>>()?;
@@ -223,6 +236,7 @@ struct Instr {
     pos: usize,
     op: u8,
     arg: u64,
+    align:usize,
     targets: Vec<usize>,
     result: T,
     yes: Vec<Instr>,
@@ -239,7 +253,7 @@ fn tree(r: &mut Input, level: usize) -> Answer<(Vec<Instr>,u8,usize)> {
         if r.data.is_empty() { return Err(("End",pos)); }
         let op = r.byte()?;
         if op==5 || op==11 { return Ok((out,op,pos)); }
-        let mut i = Instr { pos,op,arg:0,targets:vec![],result:Void,
+        let mut i = Instr { pos,op,arg:0,align:0,targets:vec![],result:Void,
                             yes:vec![],no:vec![],alt:None,end:pos };
         match op {
             2..=4 => {
@@ -262,6 +276,8 @@ fn tree(r: &mut Input, level: usize) -> Answer<(Vec<Instr>,u8,usize)> {
                 for _ in 0..r.num(128)? { i.targets.push(r.size()?); }
                 i.arg = r.size()? as u64;
             }
+            40..=62 => { i.align=r.size()?; i.arg=r.size()? as u64; }
+            63|64 => r.require(0)?,
             12|13|32..=34 => i.arg=r.size()? as u64,
             65 => i.arg=r.int(32,true)? as u32 as u64,
             66 => i.arg=r.int(64,true)? as u64,
@@ -272,7 +288,7 @@ fn tree(r: &mut Input, level: usize) -> Answer<(Vec<Instr>,u8,usize)> {
     }
 }
 
-fn sequence(ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -> Answer<Option<usize>> {
+fn sequence(vm:&mut Machine,ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -> Answer<Option<usize>> {
     for i in ops {
         let (op,at,n)=(i.op,i.pos,i.arg as usize);
         match op {
@@ -282,7 +298,7 @@ fn sequence(ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -> Answer<Option<
                 let body=if op==4 && s.pop()==Some(0) { &i.no } else { &i.yes };
                 let len=s.len();
                 loop {
-                    match sequence(body,s,vars)? {
+                    match sequence(vm,body,s,vars)? {
                         Some(0) if op==3 => { s.truncate(len); continue; }
                         Some(0) => {
                             let v = if i.result!=Void { s.pop() } else { None };
@@ -311,6 +327,27 @@ fn sequence(ops: &[Instr], s: &mut Vec<u64>, vars: &mut [u64]) -> Answer<Option<
             32 => s.push(vars[n]),
             33 => vars[n]=s.pop().unwrap(),
             34 => vars[n]=*s.last().unwrap(),
+            40..=62 => {
+                let (len,t,sign)=layout(op);
+                let value=if op>=54 { s.pop() } else { None };
+                let start=s.pop().unwrap() as usize+n;
+                let dst=vm.bytes.get_mut(start..start+len).ok_or(("Bounds",at))?;
+                if let Some(v)=value {
+                    dst.copy_from_slice(&v.to_le_bytes()[..len]);
+                } else {
+                    let mut buf=[if sign && dst[len-1]>=128 { 255 } else { 0 };8];
+                    buf[..len].copy_from_slice(dst);
+                    let raw=u64::from_le_bytes(buf);
+                    s.push(if t==I32 { raw as u32 as u64 } else { raw });
+                }
+            }
+            63 => s.push((vm.bytes.len()/65536) as u64),
+            64 => {
+                let pages=vm.bytes.len()/65536;
+                let new=pages+s.pop().unwrap() as usize;
+                if new>vm.max { s.push(0xffffffff); }
+                else { vm.bytes.resize(new*65536,0); s.push(pages as u64); }
+            }
             65|66 => s.push(i.arg),
             _ => { let z=arithmetic(op,s,at)?; s.push(z); }
         }
@@ -326,18 +363,27 @@ fn function(w: &Wasm, f: usize) -> Answer<(Vec<Instr>,usize)> {
     if !r.data.is_empty() { return Err(("Trailing",r.offset)); }
     Ok((ops,end))
 }
-fn call(w: &Wasm, f: usize, mut vars: Vec<u64>) -> Answer<u64> {
+fn call(vm:&mut Machine,w: &Wasm, f: usize, mut vars: Vec<u64>) -> Answer<u64> {
     let (ops,_) = function(w,f)?;
     vars.resize(vars.len()+w.code[f-w.imports.len()].0.len(),0);
     let mut s=vec![];
-    sequence(&ops,&mut s,&mut vars)?;
+    sequence(vm,&ops,&mut s,&mut vars)?;
     Ok(if w.types[w.funcs[f]].1==Void { 0 } else { s.pop().unwrap() })
 }
 fn execute(data: &[u8]) -> Answer<String> {
     let w = parse(data)?;
     validate(&w)?;
     let f = w.exports.iter().find(|(k,_)| k=="run").ok_or(("Export",0))?.1;
-    Ok(format!("= {}", call(&w, f, vec![])?))
+    let (min,max)=w.memory.unwrap_or_default();
+    let mut vm=Machine { bytes:vec![0;min*65536],max };
+    for &(at,addr,src) in &w.segments {
+        vm.bytes.get_mut(addr..addr+src.len()).ok_or(("Bounds",at))?.copy_from_slice(src);
+    }
+    let mut text=format!("= {}",call(&mut vm,&w,f,vec![])?);
+    if w.memory.is_some() {
+        text+=&format!(" mem{} {:?}",vm.bytes.len()/65536,&vm.bytes[..16.min(vm.bytes.len())]);
+    }
+    Ok(text)
 }
 
 fn require(stack:&mut Vec<T>, dead:bool, t:T, at:usize) -> Answer<T> {
@@ -349,7 +395,7 @@ fn require(stack:&mut Vec<T>, dead:bool, t:T, at:usize) -> Answer<T> {
     }
 }
 
-fn verify(ops:&[Instr], end:usize, result:T, locals:&[T], labels:&mut Vec<T>) -> Answer<()> {
+fn verify(w:&Wasm, ops:&[Instr], end:usize, result:T, locals:&[T], labels:&mut Vec<T>) -> Answer<()> {
     // Each recursive arm gets a private stack. Its parent is inaccessible.
     let mut s = vec![];
     let mut dead=false;
@@ -362,8 +408,8 @@ fn verify(ops:&[Instr], end:usize, result:T, locals:&[T], labels:&mut Vec<T>) ->
             2..=4 => {
                 if i.op==4 { pop(I32)?; }
                 labels.push(if i.op==3 { Void } else { i.result });
-                verify(&i.yes,i.alt.unwrap_or(i.end),i.result,locals,labels)?;
-                if i.alt.is_some() { verify(&i.no,i.end,i.result,locals,labels)?; }
+                verify(w,&i.yes,i.alt.unwrap_or(i.end),i.result,locals,labels)?;
+                if i.alt.is_some() { verify(w,&i.no,i.end,i.result,locals,labels)?; }
                 else if i.op==4 && i.result!=Void { return Err(("Else",i.end)); }
                 labels.pop();
                 if i.result!=Void { s.push(i.result); }
@@ -386,6 +432,19 @@ fn verify(ops:&[Instr], end:usize, result:T, locals:&[T], labels:&mut Vec<T>) ->
                 if i.op!=32 { pop(t)?; }
                 if i.op!=33 { s.push(t); }
             }
+            40..=64 => {
+                if w.memory.is_none() { return Err(("Memory",p)); }
+                if i.op<63 {
+                    let (size,t,_)=layout(i.op);
+                    if i.align>size.ilog2() as usize { return Err(("Alignment",p)); }
+                    if i.op>=54 { pop(t)?; }
+                    pop(I32)?;
+                    if i.op<54 { s.push(t); }
+                } else {
+                    if i.op==64 { pop(I32)?; }
+                    s.push(I32);
+                }
+            }
             65 => s.push(I32),
             66 => s.push(I64),
             op => {
@@ -405,7 +464,35 @@ fn validate(w:&Wasm) -> Answer<()> {
         let (params,t)=&w.types[w.funcs[f]];
         let mut vars=params.clone();
         vars.extend(&w.code[f-w.imports.len()].0);
-        verify(&ops,end,*t,&vars,&mut vec![*t])?;
+        verify(w,&ops,end,*t,&vars,&mut vec![*t])?;
     }
     Ok(())
+}
+
+struct Machine {
+    bytes: Vec<u8>,
+    max: usize,
+}
+fn layout(op:u8) -> (usize,T,bool) {
+    let widths=[4,8,4,8,1,1,2,2,1,1,2,2,4,4,4,8,4,8,1,2,1,2,4];
+    let t=match op {
+        41|48..=53|55|60..=62 => I64,
+        42|56 => F32, 43|57 => F64, _ => I32,
+    };
+    (widths[(op-40) as usize],t,matches!(op,44|46|48|50|52))
+}
+fn offset(r:&mut Input) -> Answer<usize> {
+    r.require(65)?;
+    let n=r.int(32,true)? as u32;
+    r.require(11)?;
+    Ok(n as usize)
+}
+fn bounds(r:&mut Input,cap:usize) -> Answer<(usize,usize)> {
+    let p=r.offset;
+    let flag=r.byte()?;
+    if flag>1 { return Err(("Limits",p)); }
+    let min=r.num(cap)?;
+    let max=if flag==0 {cap} else {r.num(cap)?};
+    if min>max { return Err(("Limits",p)); }
+    Ok((min,max))
 }

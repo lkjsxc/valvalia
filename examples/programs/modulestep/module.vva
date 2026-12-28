@@ -1,3 +1,4 @@
+use crate::memory::{Limits, Data, limits, segment};
 use crate::reader::{Reader, Error, Reason, fail};
 use crate::sections::split;
 
@@ -47,6 +48,8 @@ pub struct Body<'a> {
 }
 
 pub struct Module<'a> {
+    pub memory: Option<Limits>,
+    pub data: Vec<Data<'a>>,
     pub types: Vec<Signature>,
     pub imports: Vec<Import>,
     pub functions: Vec<usize>,
@@ -100,6 +103,8 @@ fn body<'a>(r: &mut Reader<'a>) -> Result<Body<'a>, Error> {
 
 pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
     let mut m = Module {
+        memory: None,
+        data: Vec::new(),
         types: Vec::new(),
         functions: Vec::new(),
         imports: Vec::new(),
@@ -129,6 +134,16 @@ pub fn decode<'a>(bytes: &'a [u8]) -> Result<Module<'a>, Error> {
             3 => {
                 for _ in 0..count {
                     m.functions.push(r.index(m.types.len())?);
+                }
+            }
+            5 => {
+                if count > 1 { return Err(fail(Reason::Memory, s.start)); }
+                if count == 1 { m.memory = Some(limits(&mut r, 4)?); }
+            }
+            11 => {
+                if count > 0 && m.memory.is_none() { return Err(fail(Reason::Memory, s.start)); }
+                for _ in 0..count {
+                    m.data.push(segment(&mut r)?);
                 }
             }
             7 => {
