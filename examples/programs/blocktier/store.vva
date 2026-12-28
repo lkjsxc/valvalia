@@ -1,0 +1,45 @@
+use std::fmt::Write;
+use crate::tier::{Fault, fault};
+use crate::{images, transaction, namespace, content, tree, number, volume};
+
+pub fn run(dir: &mut Directory, log: &str, out: &mut String, verify: bool) -> Result<(), Fault> {
+    let mut device = transaction::initialize(dir, verify)?;
+    let mut view = content::open(dir, images::duplicate(&device.stable.pages))?;
+    for (index, line) in log.lines().enumerate() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        match w.len() {
+            1 => match w[0] {
+                "sync" => {
+                    view.flush(out)?;
+                    device.commit(&mut view.mem, out)?;
+                    if verify { tree::list(&view.mem.pages, out)?; }
+                }
+                "crash" => {
+                    view = content::open(dir, device.reopen()?)?;
+                    let h = volume::header(&view.mem.pages[0])?;
+                    write!(out, "crash {}\n", h.epoch).unwrap();
+                    if verify { tree::list(&view.mem.pages, out)?; }
+                }
+                _ => return Err(fault("command", index)),
+            },
+            2 => match w[0] {
+                "create" => namespace::create(&mut view.mem.pages, w[1], false)?,
+                "mkdir" => namespace::create(&mut view.mem.pages, w[1], true)?,
+                "unlink" => namespace::unlink(&mut view.mem.pages, w[1])?,
+                _ => return Err(fault("command", index)),
+            },
+            3 => {
+                if w[0] != "rename" { return Err(fault("command", index)); }
+                namespace::rename(&mut view.mem.pages, w[1], w[2])?;
+            }
+            4 => match w[0] {
+                "read" => view.read(w[1], number(w[2])?, number(w[3])?, out)?,
+                "write" => view.write(w[1], number(w[2])?, w[3].as_bytes(), out)?,
+                _ => return Err(fault("command", index)),
+            },
+            _ => return Err(fault("command", index)),
+        }
+    }
+    view.flush(out)?;
+    tree::list(&view.mem.pages, out)
+}

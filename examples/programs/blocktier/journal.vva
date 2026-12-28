@@ -20,7 +20,7 @@ pub fn intent(id: usize, page: &Block, index: usize, count: usize) -> [u8; 128] 
     // Place the page seal beside its identity even on a split write.
     raw[4..6].copy_from_slice(&page[62..]);
     raw[6..68].copy_from_slice(&page[..62]);
-    let sum = checksum(&raw[..126]);
+    let sum = 1 + checksum(&raw[..126]);
     put(&mut raw, 126, sum);
     raw
 }
@@ -30,7 +30,7 @@ pub fn accepted(raw: &[u8], pos: usize, count: usize) -> bool {
        raw[2] as usize != pos || raw[3] as usize >= HOME {
         return false;
     }
-    word(raw, 126) == checksum(&raw[..126])
+    word(raw, 126) == 1 + checksum(&raw[..126])
 }
 
 pub fn committed(image: &[u8]) -> usize {

@@ -33,6 +33,7 @@ fn main() {
             "paths" => paths(log),
             "journal" => journal(log),
             "cache" => cache(log),
+            "verify" => verify(log),
             _ => panic!("{mode}"),
         }
     }
@@ -224,4 +225,49 @@ fn cache(log: &str) {
             if dirty[n] { println!("back {n} {s}"); }
         }
     }
+}
+
+type Tree = std::collections::BTreeMap<String, Vec<u8>>;
+
+fn tree(files: &Tree) {
+    println!("tree");
+    let mut rows=Vec::new();
+    for (name,bytes) in files {
+        if name.ends_with('/') { rows.push(name.clone()); continue; }
+        let sum = bytes.iter().fold(2166136261u32, |s,b| (s^(*b as u32)).wrapping_mul(16777619));
+        rows.push(format!("{name} {} {sum:08x}", bytes.len()));
+    }
+    rows.sort();
+    for row in rows { println!("{row}"); }
+}
+
+fn verify(log: &str) {
+    let mut v = Tree::new();
+    let mut stable = vec![v.clone()];
+    for line in log.lines() {
+        let w: Vec<_> = line.split_whitespace().collect();
+        match w[0] {
+            "mkdir"=>{v.insert(format!("{}/",w[1]),vec![]);}
+            "create"=>{v.insert(w[1].into(),vec![]);}
+            "unlink"=>{v.remove(w[1]).unwrap();}
+            "rename"=>{let f=v.remove(w[1]).unwrap(); v.insert(w[2].into(),f);}
+            "write"=>{
+                let f=v.get_mut(w[1]).unwrap();
+                let i=w[2].parse::<usize>().unwrap();
+                f.resize(f.len().max(i+w[3].len()),0);
+                f[i..i+w[3].len()].copy_from_slice(w[3].as_bytes());
+            }
+            "read"=>{
+                print!("read {} ",w[1]);
+                for b in v[w[1]].iter().skip(w[2].parse().unwrap()).take(w[3].parse().unwrap()) {
+                    print!("{b:02x}");
+                }
+                println!();
+            }
+            "sync"=>{stable.push(v.clone()); println!("sync {}",stable.len()-1); tree(&v);}
+            "crash"=>{v=stable.last().unwrap().clone(); println!("crash {}",stable.len()-1); tree(&v);}
+            _=>panic!("{line}"),
+        }
+    }
+    tree(&v);
 }

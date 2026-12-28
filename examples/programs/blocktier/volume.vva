@@ -1,0 +1,82 @@
+use crate::bitmap::{self, Bitmap};
+use crate::tier::{Block, Fault, fault};
+use crate::images::{self, Memory};
+use crate::paths::{HOME, NODES};
+use crate::inode;
+
+pub const DATA_COUNT: usize = 32;
+pub const LIMIT: usize = 16384;
+pub const SLOTS: usize = 3;
+
+pub struct Header {
+    pub nodes: Bitmap,
+    pub blocks: Bitmap,
+    pub epoch: usize,
+}
+
+fn read_map(page: &Block, pos: usize, limit: usize) -> Bitmap {
+    let mut bits = 0u64;
+    for i in 0..4 {
+        bits |= (page[pos+i] as u64) << (i * 8);
+    }
+    Bitmap { bits, free: page[pos+4] as usize, limit }
+}
+
+fn put_map(page: &mut Block, pos: usize, map: &Bitmap) {
+    for i in 0..4 {
+        page[pos+i] = (map.bits >> (i * 8)) as u8;
+    }
+    page[pos+4] = map.free as u8;
+}
+
+pub fn header(page: &Block) -> Result<Header, Fault> {
+    if page[0] != 66 || page[1] != 84 || !inode::valid(page) {
+        return Err(fault("header", 0));
+    }
+    Ok(Header {
+        nodes: read_map(page, 4, NODES),
+        blocks: read_map(page, 9, DATA_COUNT),
+        epoch: inode::word(page, 2),
+    })
+}
+
+impl Header {
+    pub fn write(&self, page: &mut Block) {
+        page[0] = 66;
+        page[1] = 84;
+        inode::put(page, 2, self.epoch);
+        put_map(page, 4, &self.nodes);
+        put_map(page, 9, &self.blocks);
+        inode::seal(page);
+    }
+}
+
+pub fn format() -> Result<Memory, Fault> {
+    let mut mem = images::blank(HOME);
+    let mut h = Header {
+        nodes: bitmap::empty(NODES),
+        blocks: bitmap::empty(DATA_COUNT),
+        epoch: 0,
+    };
+    h.nodes.reserve(0)?;
+    h.write(&mut mem.pages[0]);
+    mem.pages[1] = inode::encode(0, 0, true, 0, 1)?;
+    Ok(mem)
+}
+
+pub fn file(pages: &[Block], path: &str) -> Result<usize, Fault> {
+    let id = crate::paths::resolve(pages, path)?;
+    let node = inode::decode(&pages[1+id])?;
+    if node.directory() { return Err(fault("is-dir", id)); }
+    Ok(id)
+}
+
+pub fn advance(page: &mut Block, size: usize) -> Result<(), Fault> {
+    let old = inode::decode(page)?;
+    let generation = old.generation() + 1;
+    if generation > 65535 { return Err(fault("generation", generation)); }
+    inode::put(page, 4, size);
+    inode::put(page, 6, generation);
+    inode::seal(page);
+    Ok(())
+}

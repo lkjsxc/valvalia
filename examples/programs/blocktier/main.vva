@@ -1,3 +1,9 @@
+mod transaction;
+mod content;
+mod store;
+mod volume;
+mod namespace;
+mod tree;
 mod cache;
 mod journal;
 mod paths;
@@ -70,6 +76,8 @@ fn run(dir: &mut Directory, text: &str, out: &mut String) -> Result<(), Fault> {
             "paths" => paths::run(log, out)?,
             "journal" => journal::run(log, out)?,
             "cache" => cache::run(dir, log, out)?,
+            "store" => store::run(dir, log, out, false)?,
+            "verify" => store::run(dir, log, out, true)?,
             _ => return Err(fault("mode", 0)),
         }
     }

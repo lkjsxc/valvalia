@@ -94,3 +94,34 @@ impl Tier<Block> for Failing {
         self.image.save(id, data)
     }
 }
+
+impl Disk {
+    pub fn barrier(&mut self) -> Result<(), Fault> {
+        self.writer.sync()?;
+        Ok(())
+    }
+}
+
+pub fn duplicate(pages: &[Block]) -> Memory {
+    let mut mem = blank(0);
+    for page in pages {
+        mem.pages.push(*page);
+    }
+    mem
+}
+
+pub fn read_image(dir: &mut Directory, name: &str, count: usize) -> Result<Memory, Fault> {
+    let mut file = dir.open_regular(name)?;
+    if file.seek(0, 2)? != count * SIZE { return Err(fault("image-size", count)); }
+    file.seek(0, 0)?;
+    let mut image = blank(count);
+    for i in 0..count {
+        let mut pos = 0;
+        while pos < SIZE {
+            let n = file.read(&mut image.pages[i][pos..])?;
+            if n == 0 { return Err(fault("short", i)); }
+            pos += n;
+        }
+    }
+    Ok(image)
+}

@@ -1,0 +1,41 @@
+verify
+mkdir /d
+create /d/a
+write /d/a 62 abcdef
+create /b
+write /b 0 beta
+sync
+read /d/a 61 8
+write /b 0 lost
+rename /d/a /z
+crash
+read /b 0 4
+read /d/a 62 6
+write /d/a 128 tail
+write /d/a 64 ZZ
+rename /b /d/k
+sync
+create /x
+write /x 1 transient
+unlink /d/a
+crash
+read /d/a 62 8
+rename /d/k /d/new
+create /x
+write /x 192 far
+write /x 0 near
+sync
+unlink /d/a
+create /y
+write /y 0 reuse
+read /x 191 4
+sync
+unlink /x
+write /y 1 rollback
+crash
+read /y 0 5
+write /d/new 2 !
+unlink /x
+sync
+crash
+read /d/new 0 4
