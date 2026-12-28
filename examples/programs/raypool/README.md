@@ -92,3 +92,13 @@ skipping zero-weight local lighting and scanning scenes of one or two
 objects directly. The corresponding times were 10.30 s and 2.06 ms after
 the change. These are single observations under load. The miss frame was
 slower interpreted and the shadow frame slower native in the second run.
+
+## Ownership checks
+
+[Five pairs](ownership/) use the same source with Rust and valvalia.
+The driver enables the `good` or `bad` lines separately. It runs the passing
+twins on the selected valvalia engine, checks Rust acceptance and matches
+both compilers' refusal codes plus the valvalia source locations. The
+queue guard is a user-defined exclusive borrow and the sender owns a
+vector. These cases test move and loan rules without requiring host locks
+or a channel library.

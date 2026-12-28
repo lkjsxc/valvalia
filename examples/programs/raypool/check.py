@@ -115,6 +115,29 @@ def shadow_control(cmd, oracle, tmp):
         raise AssertionError("unbounded shadow passed")
 
 
+def ownership(engine, tmp):
+    refusals = {
+        "once": ("5:16: E_MOVE job", "E0382"),
+        "tile": ("4:5: E_BORROW tile", "E0597"),
+        "guard": ("9:10: E_BORROW guard", "E0505"),
+        "sender": ("7:16: E_MOVE sender.slots", "E0382"),
+        "exclusive": ("10:23: E_BORROW first", "E0499"),
+    }
+    for key, (location, rust_code) in refusals.items():
+        source = (HERE / "ownership" / f"{key}.vva").read_text()
+        path = tmp / f"{key}.vva"
+        rust = ["rustc", "--edition=2021", "--emit=metadata", path, "-o", tmp / "case.rmeta"]
+        path.write_text(source.replace("// good: ", ""))
+        run(rust)
+        run([COMPILER, "run", path, "--engine", engine])
+        path.write_text(source.replace("// bad: ", ""))
+        for cmd, reason in ((rust, f"error[{rust_code}]"),
+                            ([COMPILER, "check", path], f"{key}.vva:{location}")):
+            p = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+            assert p.returncode > 0 and reason in p.stderr + p.stdout, (cmd, reason, p)
+    print(f"{engine} 5 passing twins and 5 located refusals matched Rust", flush=True)
+
+
 def check(engine, stage, tmp, mutant):
     oracle = tmp / "oracle"
     run(["rustc", "--edition=2021", HERE / "oracle.rs", "-o", oracle])
@@ -125,6 +148,8 @@ def check(engine, stage, tmp, mutant):
     if mutant:
         shadow_control(cmd, oracle, tmp)
         return
+    if stage >= 12:
+        ownership(engine, tmp)
     got = run(cmd, data)
     if stage >= 11:
         rows = got.splitlines()
