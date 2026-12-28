@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0275"}
+// The receiver and the key grow together. Checking Item alone repeats
+// the obligation even though the implementation gives a different Tag.
+struct Table<T> { rows: T }
+trait Load<K> { type Item; type Tag; }
+impl<T> Load<T> for Table<T>
+where Table<Table<T>>: Load<Table<T>, Item = usize, Tag = u8> {
+    type Item = usize;
+    type Tag = u16;
+}
+pub fn probe() -> i64 { 1 }

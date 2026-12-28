@@ -2724,6 +2724,16 @@ For example, `I: Iterator<Item = &'a T>` determines `'a` once `I` is known.
 cannot determine it. An undetermined lifetime here is [refused](../tests/conformance/trait_regions/reject_open_member.vva)
 (Rust's E0207).
 
+A trait implementation is checked even if no call uses it. Repeating a bound
+on one parameter with [different lifetime arguments](../tests/conformance/trait_regions/reject_ambiguous_premise.vva)
+can leave the bound ambiguous. A bound on the implementation itself cannot
+[require a different associated type](../tests/conformance/trait_regions/reject_own_definition.vva).
+A requirement that repeats the same application on an
+[ever larger receiver](../tests/conformance/trait_regions/reject_growing_receiver.vva) is refused.
+[Different type arguments or associated types](../tests/conformance/trait_regions/distinct_premises.vva)
+can prevent the repetition. A bound checked only [after the recursive requirement](../tests/conformance/trait_regions/reject_growing_first.vva)
+comes too late to stop the search.
+
 An omitted lifetime in an implementation's header, as in `impl Part<'_>`, is
 [one lifetime for all its methods](../tests/conformance/trait_regions/header_lifetimes.vva), and
 [not that of another input](../tests/conformance/trait_regions/reject_header_record.vva).

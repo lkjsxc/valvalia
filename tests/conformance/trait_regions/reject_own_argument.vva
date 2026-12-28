@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0284"}
+// The caller chooses T. An equality on Self cannot fix it to u8.
+struct Table<T> { rows: T }
+trait Size { type Value; }
+impl<T> Size for Table<T> where Self: Size<Value = Table<u8>> {
+    type Value = Table<T>;
+}
+pub fn probe() -> i64 { 1 }

@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0283"}
+// Neither lifetime occurs in the result. The two premises still compete.
+struct Row<'a> { data: &'a usize }
+struct Table<T> { rows: T }
+trait Read<'a> { type Item; }
+trait Size { type Value; }
+impl<'a, 'b, T: Read<'a, Item = Row<'b>>> Size for Table<T>
+where T: Read<'b, Item = Row<'a>> { type Value = usize; }
+pub fn probe() -> i64 { 1 }

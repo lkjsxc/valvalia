@@ -62,7 +62,7 @@ impl Canonical {
 
 /// Match only implementation variables. Query variables cannot be unified with
 /// a concrete type merely to make an implementation appear applicable.
-fn match_terms(
+pub(super) fn match_terms(
     terms: &[Term],
     pairs: Vec<Goal>,
     flexible: &BTreeSet<usize>,
@@ -687,7 +687,7 @@ fn term_contains(terms: &[Term], outer: usize, inner: usize) -> bool {
     false
 }
 
-fn expanding_goal(terms: &[Term], goal: Goal, previous: Goal) -> bool {
+pub(super) fn expanding_goal(terms: &[Term], goal: Goal, previous: Goal) -> bool {
     let (Term::DeclaredTrait(owner, arguments), Term::DeclaredTrait(earlier_owner, earlier)) =
         (&terms[goal.1], &terms[previous.1]) else { return false; };
     if owner != earlier_owner || arguments.len() != earlier.len() || !term_contains(terms, goal.0, previous.0) { return false; }

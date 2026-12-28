@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0275"}
+// In distinct_premises the Key bound comes first. Here resolving Lookup
+// already repeats before the next bound can prevent it.
+struct Table<T> { rows: T }
+trait Key {}
+trait Lookup {}
+impl<T> Lookup for Table<T> where Table<Table<T>>: Lookup, T: Key {}
+pub fn probe() -> i64 { 1 }

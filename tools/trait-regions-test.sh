@@ -26,6 +26,12 @@ for mode in off on; do
             exit 1
         fi
     done <<'CASES'
+reject_ambiguous_premise|9:10|E_TRAIT the same trait bound on this parameter requires different lifetime arguments
+reject_own_definition|8:48|E_TRAIT associated type equality conflicts with the implementation's own definition
+reject_growing_receiver|7:54|E_TRAIT implementation requires the same trait on an ever larger receiver
+reject_own_argument|6:44|E_TRAIT associated type equality conflicts with the implementation's own definition
+reject_growing_argument|8:24|E_TRAIT implementation requires the same trait on an ever larger receiver
+reject_growing_first|8:52|E_TRAIT implementation requires the same trait on an ever larger receiver
 reject_open_self_equality|7:6|E_GENERIC lifetime 'b is used in an associated type, but neither the type, the trait nor an equality bound of the implementation determines it
 fixed_is_not_fresh|7:25|E_TRAIT Reader does not implement Read
 constructor_escape|9:5|E_BORROW text conflicts with shared borrow held by kept.label (created at 9:46)
@@ -75,6 +81,9 @@ if [[ -n $rustc ]]; then
                     fi
                 else
                     case "$name" in
+                        reject_ambiguous_premise) reason='error[E0283]' ;;
+                        reject_own_definition|reject_own_argument) reason='error[E0284]' ;;
+                        reject_growing_receiver|reject_growing_argument|reject_growing_first) reason='error[E0275]' ;;
                         reject_open_*) reason='error[E0207]' ;;
                         fixed_is_not_fresh) reason='implementation of `Read` is not general enough' ;;
                         constructor_not_fresh) reason='implementation of `From` is not general enough' ;;

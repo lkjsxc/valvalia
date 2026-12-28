@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0275"}
+// Replacing T by Table<T> reproduces the requirement at every depth.
+struct Row<'a> { data: &'a usize }
+struct Table<T> { rows: T }
+trait Read { type Item; }
+impl<'a, T> Read for Table<T> where Table<Table<T>>: Read<Item = Row<'a>> { type Item = Row<'a>; }
+pub fn probe() -> i64 { 1 }

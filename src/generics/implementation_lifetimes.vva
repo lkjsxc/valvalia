@@ -2,6 +2,7 @@
 //! what selects the implementation: its type, the arguments of its trait, or an
 //! equality bound on parameters that already follow. Otherwise one application
 //! would have a member type for every lifetime.
+//! Check the premises for ambiguity and recursion even without a call.
 use super::*;
 
 type Names = BTreeSet<String>;
@@ -101,12 +102,52 @@ impl Aliases {
     }
 }
 
-/// A bound on this very implementation cannot determine its own output.
-/// Compare the receiver and the applied trait that declares each member, so
-/// another receiver, argument or declaring supertrait can still give an answer.
-fn own_equalities(source: &Program, definition: &Impl) -> Result<BTreeSet<TypeId>, Diagnostic> {
-    let mut own = BTreeSet::new();
-    let Some(applied) = definition.trait_ty else { return Ok(own); };
+/// An equality for this application cannot independently determine its own
+/// output. Keep those equalities separate, even when their values agree.
+struct Constraints {
+    own: BTreeSet<TypeId>,
+    error: Option<Diagnostic>,
+}
+
+/// An implementation parameter is fixed by the caller. A projection, on
+/// the other hand, may still normalize to the type on the other side.
+fn rigid(source: &Program, terms: &[Term], root: usize) -> bool {
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) { continue; }
+        match &terms[id] {
+            Term::Variable(_) | Term::ConstantVariable(_) | Term::Constant(_) => {}
+            Term::Named(name, children) => {
+                if name.starts_with("$") { return false; }
+                if name.contains("::") {
+                    let Some(path) = declared_name(source, name) else { return false; };
+                    if !source.structs.iter().any(|item| item.name == path)
+                        && !source.enums.iter().any(|item| item.name == path) { return false; }
+                }
+                pending.extend_from_slice(children);
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Copy the declaring trait and the expected type before adding the
+/// implementation's definition to the same term table.
+fn binding_terms(terms: &[Term], bound: usize, at: usize) -> Option<(usize, usize)> {
+    let Term::Named(name, parts) = &terms[bound] else { return None; };
+    if name != "$associated-bound" { return None; }
+    let (owner, _, expected) = signature_bounds::equality(terms, *parts.get(at + 1usize)?)?;
+    Some((owner, expected))
+}
+
+/// Compare both the receiver and the full trait application. Lifetime
+/// arguments do not select an implementation, but two different lists for
+/// the same parameter and trait leave the premise ambiguous.
+fn constraints(source: &Program, definition: &Impl) -> Result<Constraints, Diagnostic> {
+    let mut result = Constraints { own: BTreeSet::new(), error: None };
+    let Some(applied) = definition.trait_ty else { return Ok(result); };
     let mut terms = Vec::new();
     let mut next = 0usize;
     let mut env = variables(source, &definition.generics, &mut terms, &mut next);
@@ -116,26 +157,89 @@ fn own_equalities(source: &Program, definition: &Impl) -> Result<BTreeSet<TypeId
     let mut bounds = Vec::new();
     for parameter in &definition.generics {
         if let Some(subject) = env.get(&parameter.name) {
-            if equivalent(&terms, *subject, target) { bounds.extend_from_slice(&parameter.bounds); }
+            for bound in &parameter.bounds { bounds.push((*subject, *bound)); }
         }
     }
     for predicate in &definition.predicates {
         let subject = signature_type(source, predicate.target, &env, &mut terms)?;
-        if equivalent(&terms, subject, target) { bounds.extend_from_slice(&predicate.bounds); }
+        for bound in &predicate.bounds { bounds.push((subject, *bound)); }
     }
-    for bound in bounds {
+    let mut regional: Vec<(usize, usize, TypeId)> = Vec::new();
+    for position in 0usize..bounds.len() {
+        let (subject, bound) = bounds[position];
         let Type::Path(path) = &source.types[bound].kind else { continue; };
-        if path.bindings.is_empty() { continue; }
-        let term = bound_type(source, bound, target, &env, &mut terms)?;
-        let Term::Named(name, parts) = &terms[term] else { continue; };
-        if name != "$associated-bound" { continue; }
-        for (at, binding) in path.bindings.iter().enumerate() {
-            if let Some((owner, _, _)) = signature_bounds::equality(&terms, parts[at + 1usize]) {
-                if equivalent(&terms, owner, selected) { own.insert(binding.value); }
+        let lifetime_bound = matches!(terms[subject], Term::Variable(_)) && source.trait_applications.contains_key(&bound);
+        let same = equivalent(&terms, subject, target);
+        if !lifetime_bound {
+            if same && path.bindings.is_empty() { continue; }
+            if !same && !matches!(terms[selected], Term::DeclaredTrait(owner, _)
+                if bound_identity(source, path).declaration() == Some(owner)) { continue; }
+        }
+        let term = bound_type(source, bound, subject, &env, &mut terms)?;
+        let required = plain_trait_term(&terms, term);
+        if lifetime_bound {
+            for (other, previous, written) in &regional {
+                if equivalent(&terms, *other, subject) && equivalent(&terms, *previous, required)
+                    && source.trait_applications.get(written) != source.trait_applications.get(&bound) {
+                    result.error = Some(Diagnostic::new(source.types[bound].span, "E_TRAIT",
+                        "the same trait bound on this parameter requires different lifetime arguments"));
+                }
+            }
+            regional.push((subject, required, bound));
+        }
+        // A plain recursive premise can be blocked by an earlier obligation.
+        // Each associated equality has its own projection to check, even when
+        // another premise cannot hold.
+        let mut flexible = BTreeSet::new();
+        let mut substitution = BTreeMap::new();
+        if !same {
+            if !signature_bounds::expanding_goal(&terms, (subject, required), (target, selected)) { continue; }
+            for variable in 0usize..next { flexible.insert(variable); }
+            let pairs = vec![(target, subject), (selected, required)];
+            let Some(found) = signature_bounds::match_terms(&terms, pairs, &flexible, substitution) else { continue; };
+            substitution = found;
+        }
+        let mut repeats = !same && path.bindings.is_empty();
+        if repeats {
+            // A previous premise on T need not hold for Table<T>. Only
+            // follow a plain bound if those earlier goals stay unchanged.
+            // The parser appends bounds in token order, then groups
+            // where predicates on a parameter with its inline bounds.
+            for entry in &bounds {
+                let (ty, id) = *entry;
+                if id >= bound { continue; }
+                let prior = bound_type(source, id, ty, &env, &mut terms)?;
+                let pairs = vec![(ty, ty), (prior, prior)];
+                if signature_bounds::match_terms(&terms, pairs, &flexible, substitution.clone()).is_none() {
+                    repeats = false;
+                    break;
+                }
             }
         }
+        for (at, binding) in path.bindings.iter().enumerate() {
+            let Some((owner, expected)) = binding_terms(&terms, term, at) else { continue; };
+            if same {
+                if !equivalent(&terms, owner, selected) { continue; }
+                result.own.insert(binding.value);
+            } else if !equivalent(&terms, owner, required) { continue; }
+            let member = definition.associated.iter().find(|item| item.name == binding.name);
+            let Some(value) = member.and_then(|item| item.value) else { continue; };
+            let actual = signature_type(source, value, &env, &mut terms)?;
+            if same {
+                if !equivalent(&terms, actual, expected) && rigid(source, &terms, actual) && rigid(source, &terms, expected) {
+                    result.error = Some(Diagnostic::new(binding.span, "E_TRAIT",
+                        "associated type equality conflicts with the implementation's own definition"));
+                }
+            } else if signature_bounds::match_terms(&terms, vec![(actual, expected)], &flexible, substitution.clone()).is_some() {
+                repeats = true;
+            }
+        }
+        if repeats {
+            result.error = Some(Diagnostic::new(source.types[bound].span, "E_TRAIT",
+                "implementation requires the same trait on an ever larger receiver"));
+        }
     }
-    Ok(own)
+    Ok(result)
 }
 
 /// The first lifetime that a member type uses and nothing determines.
@@ -146,7 +250,7 @@ fn open(definition: &Impl, used: &Names, given: &Names) -> Option<usize> {
     None
 }
 
-fn implementation(source: &Program, definition: &Impl, aliases: &mut Aliases) -> Result<(), Diagnostic> {
+fn implementation(source: &Program, definition: &Impl, aliases: &mut Aliases, own: &BTreeSet<TypeId>) -> Result<(), Diagnostic> {
     let mut used = Names::new();
     for member in &definition.associated {
         if let Some(value) = member.value { let more = aliases.named(source, value, true); add(&mut used, &more); }
@@ -154,17 +258,16 @@ fn implementation(source: &Program, definition: &Impl, aliases: &mut Aliases) ->
     let mut given = aliases.named(source, definition.target, false);
     if let Some(applied) = definition.trait_ty { let more = aliases.named(source, applied, false); add(&mut given, &more); }
     if open(definition, &used, &given).is_none() { return Ok(()); }
-    let own = own_equalities(source, definition)?;
     let mut equalities = Vec::new();
     for parameter in &definition.generics {
         if parameter.lifetime { continue; }
         let mut subject = Names::new();
         subject.insert(parameter.name.clone());
-        for bound in &parameter.bounds { aliases.equalities(source, &subject, *bound, &own, &mut equalities); }
+        for bound in &parameter.bounds { aliases.equalities(source, &subject, *bound, own, &mut equalities); }
     }
     for predicate in &definition.predicates {
         let subject = aliases.named(source, predicate.target, true);
-        for bound in &predicate.bounds { aliases.equalities(source, &subject, *bound, &own, &mut equalities); }
+        for bound in &predicate.bounds { aliases.equalities(source, &subject, *bound, own, &mut equalities); }
     }
     // A const parameter has its own rule and holds no lifetime back.
     let mut parameters = Names::new();
@@ -191,8 +294,13 @@ fn implementation(source: &Program, definition: &Impl, aliases: &mut Aliases) ->
 pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
     let mut aliases = Aliases { kept: BTreeMap::new() };
     for definition in &source.impls {
-        if definition.associated.is_empty() || !definition.generics.iter().any(|parameter| parameter.lifetime) { continue; }
-        implementation(source, definition, &mut aliases)?;
+        let members = !definition.associated.is_empty() && definition.generics.iter().any(|parameter| parameter.lifetime);
+        let has_bounds = !definition.predicates.is_empty() || definition.generics.iter().any(|parameter| !parameter.bounds.is_empty());
+        if !members && !has_bounds { continue; }
+        let checked = if has_bounds { constraints(source, definition)? }
+            else { Constraints { own: BTreeSet::new(), error: None } };
+        if members { implementation(source, definition, &mut aliases, &checked.own)?; }
+        if let Some(error) = checked.error { return Err(error); }
     }
     Ok(())
 }

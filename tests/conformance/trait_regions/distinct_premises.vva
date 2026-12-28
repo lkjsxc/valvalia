@@ -1,0 +1,21 @@
+// expect: value 5
+// witness: {}
+struct Row<'a> { data: &'a usize }
+struct Table<T> { rows: T }
+trait Read<'a, K> { type Item; }
+trait Size { type Value; }
+trait Give { type Out; }
+trait Load<K> { type Item; }
+// Different trait arguments distinguish these premises.
+impl<'a, 'b, T: Read<'a, u8, Item = Row<'b>> + Read<'b, u16, Item = Row<'a>>> Size for Table<T> {
+    type Value = usize;
+}
+// The larger receiver requires a different associated type.
+impl<'a, T> Give for Table<T> where Table<Table<T>>: Give<Out = Row<'a>> { type Out = usize; }
+// A substitution that matches the receiver must also match K.
+impl<'a, T> Load<T> for Table<T> where Table<Table<T>>: Load<T, Item = Row<'a>> { type Item = Row<'a>; }
+// The larger table requires Table<T>: Key, which does not follow from T: Key.
+trait Key {}
+trait Lookup {}
+impl<T: Key> Lookup for Table<T> where Table<Table<T>>: Lookup {}
+pub fn probe() -> i64 { Table { rows: 5i64 }.rows }
