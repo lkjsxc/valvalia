@@ -1,4 +1,4 @@
-use crate::arena::{Arena, empty};
+use crate::paired::{Pair, empty};
 use crate::edit::{EditError, Operation, Replica, prepare, render};
 use crate::clock::WIDTH;
 
@@ -18,7 +18,7 @@ fn number(s: &str) -> Result<usize, Error> {
 }
 
 pub struct Replay {
-    docs: Vec<Arena>,
+    docs: Vec<Pair>,
     log: Vec<Operation>,
     queues: Vec<crate::inbox::Inbox>,
     link: crate::network::Link,
@@ -75,6 +75,9 @@ impl Replay {
         let site = number(w[1])?;
         if site >= WIDTH {
             return Err(Error::Syntax);
+        }
+        if w[0] == "both" && w.len() == 2 {
+            return Ok(self.docs[site].compare());
         }
         if w[0] == "show" && w.len() == 2 {
             return Ok(format!("{} {}\n", site, render(&self.docs[site])));

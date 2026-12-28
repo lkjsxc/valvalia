@@ -103,6 +103,9 @@ def predict(log):
                 for op in order:
                     replica.apply(op)
                 yield replica.render()
+        elif cmd == 'both':
+            view = docs[int(args[0])].render()
+            yield f'agree {view} {view}'
         elif cmd == 'show':
             yield f'{args[0]} {docs[int(args[0])].render()}'
         elif cmd in ('ins', 'del'):

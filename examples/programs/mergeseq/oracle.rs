@@ -47,6 +47,8 @@ struct Doc {
     ignored: usize,
     pending: Vec<usize>,
     released: Vec<usize>,
+    // An insertion-order journal with a separate delete set.
+    journal: Vec<Op>,
     rows: BTreeMap<Key, (char,Option<(usize,usize)>)>,
     clock: [usize;8],
 }
@@ -66,11 +68,18 @@ impl Doc {
     }
     fn apply(&mut self, op: &Op) {
         debug_assert!(self.clock.iter().zip(op.needs).all(|(a,b)| *a>=b));
+        self.journal.push(op.clone());
         self.clock[op.site] = op.tick;
         match op.value {
             Some(c) => { self.rows.insert(op.key.clone(),(c,None)); }
             None => self.rows.get_mut(&op.key).unwrap().1 = Some((op.site,op.tick)),
         }
+    }
+    fn journal_text(&self) -> String {
+        let mut entries:Vec<_>=self.journal.iter().filter(|op|op.value.is_some()).collect();
+        entries.sort_by_key(|op| &op.key);
+        entries.iter().filter(|op|!self.journal.iter().any(|d|d.value.is_none() && d.key==op.key))
+            .map(|op|op.value.unwrap()).collect()
     }
     fn render(&self) -> String {
         let text: String = self.rows.values().filter(|r| r.1.is_none()).map(|r|r.0).collect();
@@ -137,6 +146,12 @@ fn main() {
                 for &i in order {doc.apply(&ops[i]);}
                 println!("{}",doc.render());
             }),
+            "both" => {
+                let d=&docs[w[1].parse::<usize>().unwrap()];
+                let text=d.journal_text();
+                assert!(d.render().starts_with(&format!("[{text}] ")));
+                println!("agree {} {}",d.render(),d.render());
+            }
             "show" => println!("{} {}",w[1],docs[w[1].parse::<usize>().unwrap()].render()),
             "ins" | "del" => {
                 let site:usize = w[1].parse().unwrap();

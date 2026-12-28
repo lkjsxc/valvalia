@@ -1,0 +1,61 @@
+use crate::arena::Arena;
+use crate::flat::Flat;
+use crate::edit::{Entry, Operation, Replica, render};
+use crate::clock::Vector;
+
+#[derive(Clone)]
+pub struct Pair {
+    pub linked: Arena,
+    pub sorted: Flat,
+}
+
+pub fn empty() -> Pair {
+    Pair {
+        linked: crate::arena::empty(),
+        sorted: crate::flat::empty(),
+    }
+}
+
+impl Replica<Entry> for Pair {
+    type Clock = Vector;
+    type Op = Operation;
+
+    fn clock(&self) -> Vector {
+        self.linked.clock()
+    }
+
+    fn visible(&self) -> Vec<&Entry> {
+        self.linked.visible()
+    }
+
+    fn integrate(&mut self, op: Operation) {
+        self.linked.integrate(op.clone());
+        self.sorted.integrate(op);
+    }
+}
+
+impl Pair {
+    // Compare identity as well as value. Equal text alone may hide a
+    // disagreement about which of two identical letters was deleted.
+    pub fn agrees(&self) -> bool {
+        if self.linked.clock().relation(&self.sorted.clock()) != "equal" {
+            return false;
+        }
+        let left = self.linked.visible();
+        let right = self.sorted.visible();
+        if left.len() != right.len() {
+            return false;
+        }
+        for i in 0..left.len() {
+            if left[i].key != right[i].key || left[i].value != right[i].value {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn compare(&self) -> String {
+        let verdict = if self.agrees() { "agree" } else { "differ" };
+        format!("{} {} {}\n", verdict, render(&self.linked), render(&self.sorted))
+    }
+}
