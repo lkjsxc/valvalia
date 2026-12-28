@@ -1,0 +1,16 @@
+use crate::errors::Problem;
+
+pub struct Supplied {
+    pub tick: i64,
+}
+
+impl crate::timebase::Clock for Supplied {
+    type Error = Problem;
+
+    fn read(&self) -> Result<i64, Problem> {
+        if self.tick < 0 {
+            return Err(Problem::Integer);
+        }
+        Ok(self.tick)
+    }
+}

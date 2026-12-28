@@ -14,6 +14,7 @@ pub fn text(entry: &Entry) -> Result<Option<&[u8]>, Problem> {
 pub fn run(entry: &mut Entry, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
     let op = args[0];
     if op == b"SET" {
+        entry.deadline = None;
         entry.value = Value::Text(args[2].to_vec());
         entry.changed();
         out.extend_from_slice(b"+OK\r\n");

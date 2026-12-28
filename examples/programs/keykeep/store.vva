@@ -10,6 +10,7 @@ pub enum Value {
 pub struct Entry {
     pub key: Vec<u8>,
     pub value: Value,
+    pub deadline: Option<i64>,
     pub version: usize,
 }
 
@@ -24,12 +25,14 @@ impl Entry {
 }
 
 pub struct Store {
+    pub now: i64,
+    pub removals: Vec<crate::expiry::Removal>,
     pub entries: Vec<Entry>,
 }
 
 impl Store {
     pub fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self { now: 0, removals: Vec::new(), entries: Vec::new() }
     }
 
     // Stable slot numbers survive deletion so that watches can see reinsertion.
@@ -43,6 +46,7 @@ impl Store {
         self.entries.push(Entry {
             key: key.to_vec(),
             value: Value::Vacant,
+            deadline: None,
             version: 0,
         });
         index
@@ -56,7 +60,11 @@ impl Store {
 
     fn dispatch(&mut self, args: &[&[u8]], out: &mut Vec<u8>) -> Result<(), Problem> {
         let op = args[0];
-        let arity = if op == b"SET" || op == b"APPEND" || op == b"INCRBY" || op == b"DECRBY" {
+        let arity = if op == b"TRACE" || op == b"SWEEP" {
+            1
+        } else if op == b"TIME" || op == b"TTL" || op == b"DEL" {
+            2
+        } else if op == b"EXPIRE" || op == b"SET" || op == b"APPEND" || op == b"INCRBY" || op == b"DECRBY" {
             3
         } else if op == b"GET" || op == b"INCR" || op == b"DECR" {
             2
@@ -66,7 +74,39 @@ impl Store {
         if args.len() != arity {
             return Err(Problem::Arity);
         }
+        if op == b"TIME" {
+            self.jump(args[1])?;
+            out.extend_from_slice(b"+OK\r\n");
+            return Ok(());
+        }
+        if op == b"SWEEP" {
+            crate::reply::integer(out, self.sweep());
+            return Ok(());
+        }
+        if op == b"TRACE" {
+            self.trace(out);
+            return Ok(());
+        }
         let slot = self.slot(args[1]);
-        strings::run(&mut self.entries[slot], args, out)
+        self.expire(slot, false);
+        let entry = &mut self.entries[slot];
+        if op == b"TTL" {
+            crate::reply::integer(out, entry.ttl(self.now));
+            return Ok(());
+        }
+        if op == b"EXPIRE" {
+            let duration = crate::number::parse(args[2])?;
+            crate::reply::integer(out, entry.timeout(self.now, duration)?);
+            return Ok(());
+        }
+        if op == b"DEL" {
+            let exists = !entry.vacant();
+            if exists {
+                entry.remove();
+            }
+            crate::reply::integer(out, if exists { 1 } else { 0 });
+            return Ok(());
+        }
+        strings::run(entry, args, out)
     }
 }

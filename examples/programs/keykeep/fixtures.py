@@ -47,3 +47,13 @@ def cases(through):
             ('INCRBY', 'n', '-'), ('INCRBY', 'n', '+1'), ('GET', 'n'))
         yield 'interleave', (packet(1, b'SET two ') + packet(2, b'GET two\r\n')
                              + packet(1, b'ok\r\n') + packet(2, b'GET two\r\n'))
+    if through >= 3:
+        yield 'clock', commands(
+            ('TIME', 10), ('SET', 'a', '0'), ('SET', 'b', '1'), ('SET', 'c', '2'),
+            ('EXPIRE', 'a', 3), ('EXPIRE', 'b', 4), ('EXPIRE', 'c', 2),
+            ('TIME', 11), ('INCR', 'b'), ('TTL', 'b'), ('TIME', 8), ('TTL', 'a'),
+            ('TIME', 13), ('GET', 'a'), ('GET', 'b'), ('TIME', 14), ('SWEEP',),
+            ('TRACE',), ('TRACE',), ('TIME', -1), ('TIME', 0), ('TTL', 'a'),
+            ('SET', 'c', 'x'), ('EXPIRE', 'c', 1), ('SET', 'c', 'y'), ('TTL', 'c'),
+            ('EXPIRE', 'c', 0), ('DEL', 'c'), ('EXPIRE', 'c', 1),
+            ('TIME', 1), ('EXPIRE', 'n', 2**63 - 1), ('TTL', 'n'))

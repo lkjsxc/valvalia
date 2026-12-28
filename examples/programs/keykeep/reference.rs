@@ -18,10 +18,25 @@ enum Value {
 
 #[derive(Default)]
 pub struct Database {
+    now: i64,
+    expiry: HashMap<Bytes, i64>,
+    order: Args,
+    trace: Vec<(i64, Bytes, Bytes)>,
     values: HashMap<Bytes, Value>,
 }
 
 impl Database {
+    fn expire(&mut self, k: &Bytes, how: &[u8]) -> bool {
+        if self.expiry.get(k).is_some_and(|&t| t <= self.now) {
+            self.values.remove(k);
+            self.expiry.remove(k);
+            self.trace.push((self.now, how.to_vec(), k.clone()));
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn run(&mut self, id: usize, a: Args, out: &mut Bytes) {
         if let Err(e) = self.apply(id, &a, out) {
             write!(out, "-{e}\r\n").unwrap();
@@ -30,15 +45,76 @@ impl Database {
     fn apply(&mut self, _id: usize, a: &Args, out: &mut Bytes) -> Answer {
         let op = a[0].as_slice();
         let arity = match op {
-            b"GET" | b"INCR" | b"DECR" => 2,
-            b"SET" | b"APPEND" | b"INCRBY" | b"DECRBY" => 3,
+            b"TRACE" | b"SWEEP" => 1,
+            b"TIME" | b"TTL" | b"DEL" | b"GET" | b"INCR" | b"DECR" => 2,
+            b"EXPIRE" | b"SET" | b"APPEND" | b"INCRBY" | b"DECRBY" => 3,
             _ => return Err("ERR unknown command"),
         };
         if a.len() != arity {
             return Err(ARITY);
         }
+        match op {
+            b"TIME" => {
+                let t = number(&a[1])?;
+                if t < 0 {
+                    return Err(INTEGER);
+                }
+                self.now = t;
+                out.extend(b"+OK\r\n");
+                return Ok(());
+            }
+            b"SWEEP" => {
+                let n = self
+                    .order
+                    .clone()
+                    .iter()
+                    .filter(|k| self.expire(k, b"sweep"))
+                    .count();
+                write!(out, ":{n}\r\n").unwrap();
+                return Ok(());
+            }
+            b"TRACE" => {
+                write!(out, "*{}\r\n", self.trace.len()).unwrap();
+                for (t, what, key) in self.trace.drain(..) {
+                    write!(out, "*3\r\n:{t}\r\n").unwrap();
+                    bulk(out, &what);
+                    bulk(out, &key);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
         let k = &a[1];
+        if !self.order.contains(k) {
+            self.order.push(k.clone());
+        }
+        self.expire(k, b"lazy");
+        if matches!(op, b"TTL" | b"EXPIRE" | b"DEL") {
+            let exists = self.values.contains_key(k);
+            let value = if op == b"TTL" {
+                if !exists {
+                    -2
+                } else {
+                    self.expiry.get(k).map_or(-1, |t| t - self.now)
+                }
+            } else {
+                let time = if op == b"DEL" { 0 } else { number(&a[2])? };
+                if exists {
+                    if time <= 0 {
+                        self.expiry.remove(k);
+                        self.values.remove(k);
+                    } else {
+                        self.expiry
+                            .insert(k.clone(), self.now.checked_add(time).ok_or(OVERFLOW)?);
+                    }
+                }
+                exists as i64
+            };
+            write!(out, ":{value}\r\n").unwrap();
+            return Ok(());
+        }
         if op == b"SET" {
+            self.expiry.remove(k);
             self.values.insert(k.clone(), Value::Text(a[2].clone()));
             out.extend(b"+OK\r\n");
             return Ok(());

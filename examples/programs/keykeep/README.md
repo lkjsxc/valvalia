@@ -5,8 +5,8 @@ Run the checks from the repository root with Python 3 and rustc on PATH.
 
 ```sh
 export VALVALIA_COMPILER=/path/to/valvalia
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 2
-nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 2
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py interpreter --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/keykeep/check.py native --through 3
 "$VALVALIA_COMPILER" run examples/programs/keykeep/main.vva --engine native --grant input --grant out < script.bin
 ```
 
@@ -40,3 +40,11 @@ replaces the value. GET key returns a bulk string or null. APPEND key bytes
 returns the new byte count. INCR and DECR take a key, INCRBY and DECRBY
 also take an amount. Missing counters start at zero. Failed parsing and
 overflow leave the old bytes intact.
+
+TIME tick sets a nonnegative logical clock, initially zero. It may jump
+backwards. EXPIRE key duration sets a relative timeout, deleting immediately
+for nonpositive durations. SET clears any timeout. TTL key returns the
+remaining ticks, -1 for permanent or -2 for absent. DEL key removes a value.
+Each keyed command first expires its key if due. SWEEP visits every slot in
+first-access order. TRACE returns and clears the removal log as triples of
+tick, lazy or sweep, and key. Time travel never resurrects a removed value.
