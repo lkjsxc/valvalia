@@ -1,0 +1,8 @@
+// expect: reject E_GENERIC
+// witness: {"rustAccept":false,"rustCode":"E0207"}
+// Unit would have one member type for every 'b.
+struct Mark { size: usize }
+struct Unit { size: usize }
+trait Give { type Out; fn size(&self) -> usize; }
+impl<'b> Give for Unit { type Out = &'b Mark; fn size(&self) -> usize { self.size } }
+pub fn probe() -> i64 { Unit { size: 3 }.size() as i64 }

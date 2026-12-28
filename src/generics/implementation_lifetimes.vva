@@ -1,0 +1,157 @@
+//! A lifetime of an implementation that reaches an associated type follows from
+//! what selects the implementation: its type, the arguments of its trait, or an
+//! equality bound on parameters that already follow. Otherwise one application
+//! would have a member type for every lifetime.
+use super::*;
+
+type Names = BTreeSet<String>;
+
+fn add(names: &mut Names, more: &Names) { for name in more { names.insert(name.clone()); } }
+
+/// The parameters that each alias keeps, with and without those that it only
+/// hands to a projection.
+struct Aliases { kept: BTreeMap<(usize, bool), Names> }
+
+impl Aliases {
+    fn kept(&mut self, source: &Program, index: usize, projected: bool) -> Names {
+        if let Some(names) = self.kept.get(&(index, projected)) { return names.clone(); }
+        let names = self.named(source, source.aliases[index].ty, projected);
+        self.kept.insert((index, projected), names.clone());
+        names
+    }
+
+    /// The arguments of an alias application that its type still contains.
+    fn arguments(&mut self, source: &Program, path: &Path, index: usize, projected: bool, pending: &mut Vec<TypeId>) {
+        let mut kept = self.kept(source, index, projected);
+        let mut lifetimes = Vec::new();
+        for argument in &path.args { if is_lifetime(source, *argument) { lifetimes.push(*argument); } }
+        let others = path.non_lifetime_arguments(source);
+        let mut places = Vec::new();
+        let (mut lifetime, mut other) = (0usize, 0usize);
+        for parameter in &source.aliases[index].generics {
+            if parameter.lifetime { places.push(lifetimes.get(lifetime).copied()); lifetime += 1; }
+            else { places.push(others.get(other).copied()); other += 1; }
+        }
+        // A default names earlier parameters only.
+        let mut at = places.len();
+        while at > 0usize {
+            at -= 1usize;
+            let parameter = &source.aliases[index].generics[at];
+            if !kept.contains(&parameter.name) { continue; }
+            if let Some(argument) = places[at] { pending.push(argument); }
+            else if let Some(default) = parameter.default {
+                let more = self.named(source, default, projected);
+                add(&mut kept, &more);
+            }
+        }
+    }
+
+    /// The lifetimes and parameters that a type names with its aliases written
+    /// out. A projection does not determine what it is applied to, so those
+    /// names count only where `projected` asks for them.
+    fn named(&mut self, source: &Program, first: TypeId, projected: bool) -> Names {
+        let mut names = Names::new();
+        let mut pending = vec![first];
+        while let Some(ty) = pending.pop() {
+            if let Some(written) = source.trait_applications.get(&ty) {
+                for name in written { names.insert(name.clone()); }
+            }
+            match &source.types[ty].kind {
+                Type::Ref { lifetime, .. } => { names.insert(lifetime.clone()); }
+                Type::Path(path) => {
+                    if path.qualification.is_some() {
+                        if !projected { continue; }
+                    } else if let Some(declaration) = path.declaration {
+                        if let Item::Alias(index) = source.declarations[declaration].item {
+                            self.arguments(source, path, index, projected, &mut pending);
+                            continue;
+                        }
+                    } else if let Some(at) = path.name.find("::") {
+                        if !projected { continue; }
+                        names.insert(path.name[..at].to_string());
+                    } else { names.insert(path.name.clone()); }
+                }
+                _ => {}
+            }
+            for child in type_children(source, ty) { pending.push(child); }
+        }
+        names
+    }
+
+    /// What each equality of a bound needs, and what it then determines.
+    fn equalities(&mut self, source: &Program, subject: &Names, bound: TypeId, found: &mut Vec<(Names, Names)>) {
+        let Type::Path(path) = &source.types[bound].kind else { return; };
+        let mut inputs = path.args.clone();
+        let mut values = Vec::new();
+        if path.declaration.is_none() && inputs.len() == 2usize && matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce") {
+            values.push(inputs[1usize]);
+            inputs.truncate(1usize);
+        }
+        for binding in &path.bindings { values.push(binding.value); }
+        if values.is_empty() { return; }
+        let mut needed = subject.clone();
+        if let Some(written) = source.trait_applications.get(&bound) {
+            for name in written { needed.insert(name.clone()); }
+        }
+        for input in inputs { let more = self.named(source, input, true); add(&mut needed, &more); }
+        for value in values { found.push((needed.clone(), self.named(source, value, false))); }
+    }
+}
+
+/// The first lifetime that a member type uses and nothing determines.
+fn open(definition: &Impl, used: &Names, given: &Names) -> Option<usize> {
+    for (at, parameter) in definition.generics.iter().enumerate() {
+        if parameter.lifetime && used.contains(&parameter.name) && !given.contains(&parameter.name) { return Some(at); }
+    }
+    None
+}
+
+fn implementation(source: &Program, definition: &Impl, aliases: &mut Aliases) -> Result<(), Diagnostic> {
+    let mut used = Names::new();
+    for member in &definition.associated {
+        if let Some(value) = member.value { let more = aliases.named(source, value, true); add(&mut used, &more); }
+    }
+    let mut given = aliases.named(source, definition.target, false);
+    if let Some(applied) = definition.trait_ty { let more = aliases.named(source, applied, false); add(&mut given, &more); }
+    if open(definition, &used, &given).is_none() { return Ok(()); }
+    let mut equalities = Vec::new();
+    for parameter in &definition.generics {
+        if parameter.lifetime { continue; }
+        let mut subject = Names::new();
+        subject.insert(parameter.name.clone());
+        for bound in &parameter.bounds { aliases.equalities(source, &subject, *bound, &mut equalities); }
+    }
+    for predicate in &definition.predicates {
+        let subject = aliases.named(source, predicate.target, true);
+        for bound in &predicate.bounds { aliases.equalities(source, &subject, *bound, &mut equalities); }
+    }
+    // A const parameter has its own rule and holds no lifetime back.
+    let mut parameters = Names::new();
+    for parameter in &definition.generics { if !parameter.constant { parameters.insert(parameter.name.clone()); } }
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for (needed, value) in &equalities {
+            let mut waits = false;
+            for name in needed { if parameters.contains(name) && !given.contains(name) { waits = true; } }
+            if waits { continue; }
+            for name in value { if given.insert(name.clone()) { grown = true; } }
+        }
+    }
+    if let Some(at) = open(definition, &used, &given) {
+        let parameter = &definition.generics[at];
+        return Err(Diagnostic::new(parameter.span, "E_GENERIC", &format!(
+            "lifetime {} is used in an associated type, but neither the type, the trait nor an equality bound of the implementation determines it",
+            parameter.name)));
+    }
+    Ok(())
+}
+
+pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
+    let mut aliases = Aliases { kept: BTreeMap::new() };
+    for definition in &source.impls {
+        if definition.associated.is_empty() || !definition.generics.iter().any(|parameter| parameter.lifetime) { continue; }
+        implementation(source, definition, &mut aliases)?;
+    }
+    Ok(())
+}
