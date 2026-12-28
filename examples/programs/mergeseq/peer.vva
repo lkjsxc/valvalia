@@ -1,0 +1,93 @@
+use crate::edit::{EditError, Replica, prepare, render};
+use crate::paired::Pair;
+use crate::inbox::Inbox;
+use crate::script::{Instruction, Action, Reason, Problem};
+use crate::pipe::{Batch, Sender};
+
+pub struct Peer {
+    site: usize,
+    doc: Pair,
+    inbox: Inbox,
+    tx: Sender,
+}
+
+pub fn start(site: usize) -> Peer {
+    Peer {
+        site,
+        doc: crate::paired::empty(),
+        inbox: crate::inbox::new(),
+        tx: crate::pipe::sender(site),
+    }
+}
+
+impl Peer {
+    pub fn id(&self) -> usize {
+        self.site
+    }
+
+    pub fn version(&self) -> crate::clock::Vector {
+        self.doc.clock()
+    }
+
+    pub fn sent_number(&self, index: usize) -> Option<usize> {
+        self.tx.number(index)
+    }
+
+    pub fn waiting(&self, stamp: crate::identity::Dot) -> bool {
+        self.inbox.contains(stamp)
+    }
+
+    fn edit(&mut self, command: &Instruction) -> Result<String, Reason> {
+        let (at, value) = match command.action {
+            Action::Insert(index, c) => (index, Some(c)),
+            Action::Delete(index) => (index, None),
+            _ => return Err(Reason::Command),
+        };
+        let op = match prepare(&self.doc, self.site, at, value) {
+            Ok(op) => op,
+            Err(EditError::Position) => return Err(Reason::Position),
+            Err(EditError::Exhausted) => return Err(Reason::Exhausted),
+        };
+        let line = format!("op {} {}\n", command.ordinal, op.describe());
+        self.doc.integrate(op.clone());
+        self.tx.record(command.ordinal, op);
+        Ok(line)
+    }
+
+    pub fn inspect(&self, action: Action) -> String {
+        match action {
+            Action::View => format!("{} {}\n", self.site, render(&self.doc)),
+            Action::Compare => self.doc.compare(),
+            Action::Pending => self.inbox.describe(),
+            Action::Ignored => format!("ignored {}\n", self.inbox.ignored),
+            _ => String::new(),
+        }
+    }
+}
+
+pub fn write(peer: &mut Peer, commands: &[Instruction]) -> Result<Vec<String>, Problem> {
+    let mut rows = Vec::new();
+    for command in commands {
+        if command.site == peer.site {
+            match peer.edit(command) {
+                Ok(row) => rows.push(row),
+                Err(reason) => return Err(Problem { line: command.line, reason }),
+            }
+        }
+    }
+    Ok(rows)
+}
+
+pub fn transmit(peer: &Peer, commands: &[Instruction]) -> Result<Batch, Problem> {
+    peer.tx.send(commands)
+}
+
+pub fn receive(peer: &mut Peer, batch: Batch) -> Result<(), Problem> {
+    for frame in batch.frames {
+        if peer.site != batch.to || frame.op.stamp.site != batch.from {
+            return Err(Problem { line: frame.line, reason: Reason::Direction });
+        }
+        peer.inbox.receive(&mut peer.doc, frame.number, frame.op);
+    }
+    Ok(())
+}

@@ -137,7 +137,7 @@ in seconds, default 1800.
 ```sh
 d=examples/programs/mergeseq
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$d/check.py" "$engine" --through 12
+    nice -n 19 ionice -c 3 python3 -B "$d/check.py" "$engine" --through 13
     nice -n 19 ionice -c 3 python3 -B "$d/mutation.py" "$engine"
 done
 ```
@@ -151,6 +151,39 @@ and opens a fresh cursor at the first greater identity. Earlier insertions
 are skipped, and even compacting the anchor leaves its position well defined.
 Loading a snapshot rewinds the reader. It is local to the reader, outside
 the replicated state.
+
+### Two replicas on worker threads
+
+[exchange.vva](exchange.vva) accepts a two-site subset of the same replay
+format. It reads and validates the schedule, shares it immutably and runs
+the two peers with paired calls. Each owns its document, causal queue and
+resend journal. A writer sends a batch of up to 256 owned operations through
+a one-way channel. At the join, the two batches cross over and the peers
+receive in parallel. This permits bounded transfers without relying on
+blocking receives or shared mutable memory. A partition withholds send
+instructions until healing. The journal and total backlog can still grow.
+
+The subset admits sites 0 and 1 and the commands `reset`, `ins`, `del`,
+`send`, `cut`, `heal`, `delta`, `pull`, `queue`, `ignored`, `show` and
+`both`. Sends and pulls must cross between sites. A malformed script returns
+an error with a line number instead of a partial transcript. Native width
+two permits a sibling OS thread. The runtime can fall back to sequential
+execution. This is a fork/join exchange, with no persistent background
+thread or asynchronous shared queue.
+
+```sh
+"$VALVALIA_COMPILER" run "$d/exchange.vva" --engine native \
+    --grant input --grant out --grant threads=2 < "$d/13.log"
+```
+
+The final check compares [two schedules](13.log) with ordinary sequential
+replay, Python and Rust. It exercises widths one and two, including 257
+duplicate sends across a partition. On Linux it also samples the native
+child's `/proc/PID/task` directory during repeated runs and requires
+simultaneous tasks with the same output. That observation establishes
+thread use in the sampled run. It does not prove any particular interleaving.
+
+### Negative control and speed
 
 Through 10 skips the large timing run. The mutation script changes only
 the arena's ordering of equal first digits in a temporary copy. The

@@ -1,0 +1,147 @@
+// Two-site transport. A partition queues delivery instructions and
+// keeps the actual operations in the writer's resend journal. Healing
+// feeds the queued instructions back through the same bounded channels.
+use crate::script::{Instruction, Action, Problem, Reason, LIMIT};
+use crate::peer::{Peer, transmit, receive};
+use crate::pipe::Batch;
+
+pub struct Transport {
+    cut: bool,
+    pending: Vec<Instruction>,
+}
+
+pub fn open() -> Transport {
+    Transport { cut: false, pending: Vec::new() }
+}
+
+fn handoff(
+    a: &mut Peer, b: &mut Peer, outbound_a: Batch, outbound_b: Batch,
+) -> Result<(), Problem> {
+    let (at_a, at_b) = par { receive(a, outbound_b), receive(b, outbound_a) };
+    at_a?;
+    at_b?;
+    Ok(())
+}
+
+fn transfer(a: &mut Peer, b: &mut Peer, commands: &[Instruction]) -> Result<(), Problem> {
+    let (left, right) = par { transmit(a, commands), transmit(b, commands) };
+    handoff(a, b, left?, right?)
+}
+
+fn chunks(a: &mut Peer, b: &mut Peer, commands: &[Instruction]) -> Result<(), Problem> {
+    let mut offset = 0;
+    while offset < commands.len() {
+        let remaining = commands.len() - offset;
+        let width = if remaining > LIMIT { LIMIT } else { remaining };
+        let end = offset + width;
+        transfer(a, b, &commands[offset..end])?;
+        offset = end;
+    }
+    Ok(())
+}
+
+impl Transport {
+    fn in_flight(&self, site: usize, number: usize) -> bool {
+        for command in &self.pending {
+            if let Action::Send(n) = command.action {
+                if command.site == site && n == number {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn send(
+        &mut self, a: &mut Peer, b: &mut Peer, commands: &[Instruction],
+    ) -> Result<(), Problem> {
+        if self.cut {
+            for command in commands {
+                self.pending.push(*command);
+            }
+            Ok(())
+        } else {
+            chunks(a, b, commands)
+        }
+    }
+
+    fn heal(&mut self, a: &mut Peer, b: &mut Peer) -> Result<(), Problem> {
+        self.cut = false;
+        chunks(a, b, &self.pending)?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    // Each of the two writers has every tick of its own stream. Thus
+    // only the sender's stream can have a positive difference. Request
+    // just that suffix and omit messages already travelling or buffered.
+    fn difference(
+        &self, target: &Peer, source: &Peer, line: usize,
+    ) -> Result<crate::delta::Plan, Problem> {
+        let site = target.id();
+        let writer = source.id();
+        let mut result = crate::delta::empty_plan();
+        let first = target.version().seen[writer];
+        let end = source.version().seen[writer];
+        for i in first..end {
+            let stamp = crate::identity::Dot { site: writer, tick: i + 1 };
+            let Some(number) = source.sent_number(i) else {
+                return Err(Problem { line, reason: Reason::Missing });
+            };
+            if target.waiting(stamp) {
+                result.buffered += 1;
+            } else if self.in_flight(site, number) {
+                result.transit += 1;
+            } else {
+                result.numbers.push(number);
+            }
+        }
+        Ok(result)
+    }
+
+    fn request(
+        &mut self, a: &mut Peer, b: &mut Peer, command: &Instruction, apply: bool,
+    ) -> Result<String, Problem> {
+        let plan = if command.site == 0 {
+            self.difference(a, b, command.line)?
+        } else {
+            self.difference(b, a, command.line)?
+        };
+        let row = plan.describe();
+        if apply {
+            let mut pending = Vec::new();
+            for n in plan.numbers {
+                let send = Instruction {
+                    site: command.site,
+                    action: Action::Send(n),
+                    ordinal: command.ordinal,
+                    line: command.line,
+                };
+                pending.push(send);
+                if pending.len() == LIMIT {
+                    self.send(a, b, &pending)?;
+                    pending.clear();
+                }
+            }
+            self.send(a, b, &pending)?;
+        }
+        Ok(row)
+    }
+
+    pub fn control(
+        &mut self, a: &mut Peer, b: &mut Peer, command: &Instruction,
+    ) -> Result<String, Problem> {
+        match command.action {
+            Action::Cut => {
+                self.cut = true;
+                Ok(String::new())
+            }
+            Action::Heal => {
+                self.heal(a, b)?;
+                Ok(String::new())
+            }
+            Action::Request(apply) => self.request(a, b, command, apply),
+            _ => Err(Problem { line: command.line, reason: Reason::Command }),
+        }
+    }
+}

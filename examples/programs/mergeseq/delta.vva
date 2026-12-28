@@ -136,8 +136,12 @@ impl<'a> Iterator for Delta<'a> {
 
 pub struct Plan {
     pub numbers: Vec<usize>,
-    buffered: usize,
-    transit: usize,
+    pub buffered: usize,
+    pub transit: usize,
+}
+
+pub fn empty_plan() -> Plan {
+    Plan { numbers: Vec::new(), buffered: 0, transit: 0 }
 }
 
 impl Plan {
@@ -155,11 +159,7 @@ pub fn plan(
     journal: &Journal, source: &Vector, target: &Vector,
     site: usize, inbox: &Inbox, delayed: &[(usize, usize)],
 ) -> Plan {
-    let mut result = Plan {
-        numbers: Vec::new(),
-        buffered: 0,
-        transit: 0,
-    };
+    let mut result = empty_plan();
     for n in journal.difference(source, target) {
         let stamp = journal.operations[n].stamp;
         if inbox.contains(stamp) {

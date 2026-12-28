@@ -1,0 +1,86 @@
+use crate::edit::Operation;
+use crate::script::{Instruction, Action, Problem, Reason};
+
+struct Record {
+    number: usize,
+    op: Operation,
+}
+
+// Only the writer retains a resend copy. No receiver can read its peer's
+// journal, even while the peers share the read-only delivery schedule.
+pub struct Sender {
+    site: usize,
+    history: Vec<Record>,
+}
+
+pub struct Frame {
+    pub number: usize,
+    pub op: Operation,
+    pub line: usize,
+}
+
+// One writer produces a batch, then one reader consumes it. Rust-style
+// blocking waits are unnecessary at the phase boundary. The owned queue
+// crosses the join exactly once, with no handles shared by the two arms.
+pub struct Batch {
+    pub from: usize,
+    pub to: usize,
+    pub frames: Vec<Frame>,
+}
+
+pub fn sender(site: usize) -> Sender {
+    Sender { site, history: Vec::new() }
+}
+
+impl Sender {
+    pub fn record(&mut self, number: usize, op: Operation) {
+        self.history.push(Record { number, op });
+    }
+
+    pub fn number(&self, index: usize) -> Option<usize> {
+        self.history.get(index).map(|record| record.number)
+    }
+
+    fn lookup(&self, number: usize) -> Option<&Operation> {
+        let mut low = 0;
+        let mut high = self.history.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let record = &self.history[mid];
+            if record.number == number {
+                return Some(&record.op);
+            }
+            if record.number < number {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        None
+    }
+
+    pub fn send(&self, commands: &[Instruction]) -> Result<Batch, Problem> {
+        let mut batch = Batch {
+            from: self.site,
+            to: 1 - self.site,
+            frames: Vec::new(),
+        };
+        for command in commands {
+            if command.site == self.site {
+                continue;
+            }
+            let line = command.line;
+            let Action::Send(number) = command.action else {
+                return Err(Problem { line, reason: Reason::Command });
+            };
+            let Some(op) = self.lookup(number) else {
+                return Err(Problem { line, reason: Reason::Missing });
+            };
+            if batch.frames.len() >= crate::script::LIMIT {
+                return Err(Problem { line, reason: Reason::Limit });
+            }
+            batch.frames.push(Frame { number, op: op.clone(), line });
+        }
+        Ok(batch)
+    }
+}
