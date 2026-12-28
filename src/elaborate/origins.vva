@@ -1456,6 +1456,28 @@ impl Compiler<'_> {
         Some(super::Inferred { fallback, named: leaves.to_vec(), declared: false })
     }
 
+    // A shared sequence already bounds its elements and keeps their
+    // loans live. When both name the result lifetime, selecting the
+    // element again would require looking for that class in every
+    // possible source of the sequence, even in a stored element itself.
+    fn covered_element(&self, root: usize, candidates: &[Candidate], view: &ir::InputLeaf) -> bool {
+        let path = &view.projections;
+        if !path.contains(&ir::Projection::Each) { return false; }
+        for candidate in candidates {
+            let input = &candidate.input;
+            let end = input.projections.len();
+            if input.index != view.index || candidate.mutable || end + 2usize > path.len()
+                || !path.starts_with(&input.projections)
+                || path[end] != ir::Projection::Deref || path[end + 1usize] != ir::Projection::Each
+                || path[end + 2usize..].iter().any(|part| !matches!(part, ir::Projection::Field(_))) { continue; }
+            let Some(ty) = self.leaf_type(root, &input.projections) else { continue; };
+            let ir::TypeKind::Ref { inner, mutable: false } = self.types[ty].kind else { continue; };
+            if matches!(self.types[inner].kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }
+                | ir::TypeKind::Vec { .. }) { return true; }
+        }
+        false
+    }
+
     pub(super) fn return_leaf_contract(
         &self,
         source_index: usize,
@@ -1534,6 +1556,11 @@ impl Compiler<'_> {
                             if !named && !self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
                                 self.leaf_type(result, &leaf.path)) { continue; }
                             if (!exact || candidate.transport) && (!leaf.mutable || candidate.mutable) {
+                                if !leaf.mutable && !candidate.mutable && input == label
+                                    && matches!(label, Label::Lifetime(_))
+                                    && self.covered_element(locals[candidate.input.index].ty, candidates, &candidate.input) {
+                                    continue;
+                                }
                                 selected.push(candidate.input.clone());
                             }
                         }

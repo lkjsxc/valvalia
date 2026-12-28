@@ -1361,6 +1361,12 @@ and values derived from it keeps those bounds. For example,
 [`flatten`](../tests/conformance/nested_references/flatten_owned_options.vva)
 consumes the sequence of optional references and keeps their sources borrowed.
 
+When a [shared slice and a copied element](../tests/conformance/own_stores/slice_result.vva)
+name the same result lifetime, the slice already keeps its elements' loans
+live. The [slice must stay borrowed](../tests/conformance/own_stores/reject_slice_owner.vva)
+until the last use of that result. With [separate lifetimes](../tests/conformance/own_stores/slice_separate.vva),
+the copied view can outlive the slice.
+
 A named lifetime can link a setter's input to a stored view. For instance,
 `fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }` keeps the source
 of `s` borrowed by the caller's vector. Independent elided lifetimes do not

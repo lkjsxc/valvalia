@@ -1,0 +1,17 @@
+// expect: value 3
+// witness: {}
+#[derive(Clone, Copy)]
+struct Token<'a> { text: &'a str }
+struct Parser<'a> { tokens: &'a [Token<'a>], index: usize }
+impl<'a> Parser<'a> {
+    fn current(&self) -> Token<'a> { self.tokens[self.index] }
+    fn call(&mut self, name: Token<'a>) { self.index += name.text.len(); }
+    fn parse(&mut self) { let token = self.current(); self.call(token); }
+}
+fn eval(text: &str) -> usize {
+    let tokens = vec![Token { text }, Token { text: "end" }];
+    let mut parser = Parser { tokens: &tokens, index: 0 };
+    parser.parse();
+    parser.current().text.len()
+}
+pub fn probe() -> usize { eval("x") }

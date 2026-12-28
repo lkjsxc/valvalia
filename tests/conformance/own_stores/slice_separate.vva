@@ -1,0 +1,13 @@
+// expect: value 3
+// witness: {}
+#[derive(Clone, Copy)]
+struct Token<'a> { text: &'a str }
+fn first<'a, 'b>(tokens: &'a [Token<'b>]) -> Token<'b> { tokens[0] }
+fn read(text: &str) -> usize {
+    let value = {
+        let tokens = vec![Token { text }];
+        first(&tokens)
+    };
+    value.text.len()
+}
+pub fn probe() -> usize { read("end") }
