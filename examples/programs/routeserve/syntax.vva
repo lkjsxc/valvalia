@@ -1,0 +1,86 @@
+// Preserve the exact target. Validation never changes segmentation, so
+// encoded slashes and question marks remain bytes of a single capture.
+fn unreserved(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)
+}
+
+fn delimiter(byte: u8) -> bool {
+    b"!$&'()*+,;=".contains(&byte)
+}
+
+pub fn origin(target: &str) -> bool {
+    if !target.starts_with('/') {
+        return false;
+    }
+    let bytes = target.as_bytes();
+    let mut pos = 1;
+    while pos < bytes.len() {
+        let c = bytes[pos];
+        if c == b'%' {
+            if pos + 2 >= bytes.len() {
+                return false;
+            }
+            if !bytes[pos + 1].is_ascii_hexdigit() || !bytes[pos + 2].is_ascii_hexdigit() {
+                return false;
+            }
+            pos += 3;
+        } else if unreserved(c) || delimiter(c) || b":@/?".contains(&c) {
+            pos += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn port(text: &str) -> bool {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    text.parse::<u16>().is_ok()
+}
+
+fn label(name: &str) -> bool {
+    if name.is_empty() || name.len() > 63 || name.starts_with('-') || name.ends_with('-') {
+        return false;
+    }
+    name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+fn registered(name: &str) -> bool {
+    let raw = name.strip_suffix('.').unwrap_or(name);
+    if raw.is_empty() {
+        return false;
+    }
+    for component in raw.split('.') {
+        if !label(component) {
+            return false;
+        }
+    }
+    true
+}
+
+// A numeric address is parsed without resolving it or gaining any
+// network authority. Brackets disambiguate IPv6 from an optional port.
+pub fn host(value: &str) -> bool {
+    if let Some(rest) = value.strip_prefix('[') {
+        let (address, tail) = match rest.split_once(']') {
+            Some(parts) => parts,
+            None => return false,
+        };
+        if address.parse::<std::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        if tail.is_empty() {
+            return true;
+        }
+        return match tail.strip_prefix(':') {
+            Some(number) => port(number),
+            None => false,
+        };
+    }
+    match value.split_once(':') {
+        Some((name, number)) => registered(name) && port(number),
+        None => registered(value),
+    }
+}

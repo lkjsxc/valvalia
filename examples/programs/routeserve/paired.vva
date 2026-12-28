@@ -1,0 +1,54 @@
+mod syntax;
+mod reader;
+mod connection;
+mod response;
+mod middleware;
+mod echo;
+mod lookup;
+mod handler;
+mod router;
+mod chunks;
+mod body;
+mod headers;
+mod line;
+mod transport;
+mod jobs;
+
+mod queue;
+use transport::Reactor;
+
+// An admitted pair owns two queue slots until both outputs drain.
+// A stalled peer does not delay delivery to the other after admission.
+fn round(io: &mut Reactor, listener: &mut Listener, out: &mut Stdout, base: usize) -> Result<usize, i64> {
+    let first = io.accept(listener)?;
+    let second = io.accept(listener)?;
+    let mut left = queue::register(io, first, base)?;
+    let mut right = queue::register(io, second, base + 1)?;
+    let limits = jobs::Limits { body: 1024, budget: 64 };
+    let mut rows = vec![jobs::empty(), jobs::empty()];
+    while !left.finished() || !right.finished() {
+        queue::receive(io, &mut left, &mut right)?;
+        if left.job.ready || right.job.ready {
+            jobs::join(&mut left.job, &mut right.job, &limits, &mut rows);
+        }
+        left.settle(io, &rows[0], out)?;
+        right.settle(io, &rows[1], out)?;
+    }
+    Ok(rows[0].requests + rows[1].requests)
+}
+
+fn run(mut listener: Listener, clock: Clock, ready: Readiness, out: &mut Stdout) -> Result<usize, i64> {
+    listener.set_nonblocking(true)?;
+    let mut io = transport::start(clock, ready)?;
+    out.write(format!("{}\n", listener.port()?).as_bytes());
+    let first = round(&mut io, &mut listener, out, 0)?;
+    let second = round(&mut io, &mut listener, out, 2)?;
+    Ok(first + second)
+}
+
+pub fn main(listener: Listener, clock: Clock, ready: Readiness, mut out: Stdout, threads: Threads) {
+    match run(listener, clock, ready, &mut out) {
+        Ok(total) => out.write(format!("handled {}\n", total).as_bytes()),
+        Err(errno) => out.write(format!("errno {}\n", errno).as_bytes()),
+    }
+}

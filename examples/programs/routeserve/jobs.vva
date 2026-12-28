@@ -1,0 +1,100 @@
+use crate::{connection, handler, reader, response};
+
+// Both workers read the same immutable limits. Each has exclusive access
+// to one connection's parser and one row in the completion table.
+pub struct Limits {
+    pub body: usize,
+    pub budget: usize,
+}
+
+pub struct Stats {
+    pub requests: usize,
+    pub rejected: usize,
+    pub consumed: usize,
+    pub closed: bool,
+}
+
+pub fn empty() -> Stats {
+    Stats { requests: 0, rejected: 0, consumed: 0, closed: false }
+}
+
+struct Direct {
+    limit: usize,
+    rejected: usize,
+}
+
+impl response::Policy for Direct {
+    fn plan(&mut self, name: &'static str, value: &str, size: usize) -> Result<handler::Plan, handler::Failure> {
+        if size > self.limit {
+            self.rejected += 1;
+            return Err(handler::Failure::TooBig);
+        }
+        handler::direct(name, value)
+    }
+}
+
+// The queue has two fixed slots. A slot may have at most one unflushed
+// batch. Never mix the parser state of one client with another's suffix.
+pub struct Job {
+    pub input: Vec<u8>,
+    pub wire: Vec<u8>,
+    pub eof: bool,
+    pub ready: bool,
+    reader: reader::Reader,
+}
+
+pub fn open() -> Job {
+    Job {
+        input: Vec::new(),
+        wire: Vec::new(),
+        eof: false,
+        ready: false,
+        reader: reader::begin(),
+    }
+}
+
+fn process(job: &mut Job, limits: &Limits, stats: &mut Stats) {
+    if !job.ready {
+        return;
+    }
+    job.ready = false;
+    let mut policy = Direct { limit: limits.body, rejected: 0 };
+    let mut offset = 0;
+    while offset < job.input.len() && stats.requests < limits.budget {
+        let pending = &job.input[offset..];
+        let last = stats.requests + 1 == limits.budget;
+        match connection::serve(&mut job.reader, pending, last, &mut policy) {
+            Ok(done) => {
+                stats.requests += 1;
+                offset += done.used;
+                stats.closed = done.close;
+                job.wire.extend_from_slice(&done.wire);
+                job.reader = reader::begin();
+                if done.close {
+                    break;
+                }
+            }
+            Err(0) if !job.eof && pending.len() < 8192 => break,
+            Err(status) => {
+                let code = if status == 0 { 400 } else { status };
+                let error = connection::rejection(code, pending.starts_with(b"HEAD "));
+                job.wire.extend_from_slice(&error);
+                stats.closed = true;
+                break;
+            }
+        }
+    }
+    stats.consumed += offset;
+    stats.rejected += policy.rejected;
+    if offset > 0 {
+        job.input.drain(..offset);
+    }
+}
+
+pub fn join(left: &mut Job, right: &mut Job, limits: &Limits, rows: &mut [Stats]) {
+    let (a, b) = rows.split_at_mut(1);
+    let _ = par {
+        process(left, limits, &mut a[0]),
+        process(right, limits, &mut b[0])
+    };
+}

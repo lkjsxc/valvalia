@@ -1,0 +1,75 @@
+use crate::{body, chunks, headers, line};
+
+// No view of a previous read is stored. Until headers finish, scan only
+// newly arrived line boundaries. At the empty line borrow the complete
+// field block once to decide framing.
+pub struct Reader {
+    first: usize,
+    cursor: usize,
+    start: usize,
+    end: usize,
+    close: bool,
+    decoder: Option<chunks::Decoder>,
+}
+
+pub fn begin() -> Reader {
+    Reader {
+        first: 0,
+        cursor: 0,
+        start: 0,
+        end: 0,
+        close: false,
+        decoder: None,
+    }
+}
+
+impl Reader {
+    pub fn configure(&mut self, fields: &headers::Headers) -> Result<(), u16> {
+        let framing = body::framing(fields)?;
+        self.start = fields.end;
+        self.close = framing.close;
+        if framing.chunked {
+            self.decoder = Some(chunks::start(self.start));
+        } else {
+            self.end = self.start + framing.length;
+        }
+        Ok(())
+    }
+
+    fn header_block(&mut self, data: &[u8]) -> Result<(), u16> {
+        if self.first == 0 {
+            self.first = line::parse(data)?.end;
+            self.cursor = self.first;
+        }
+        loop {
+            let next = line::boundary(data, self.cursor, 128, 431)?;
+            if next - self.first > 512 {
+                return Err(431);
+            }
+            if next == self.cursor + 2 {
+                let fields = headers::parse(data, self.first)?;
+                return self.configure(&fields);
+            }
+            self.cursor = next;
+        }
+    }
+
+    pub fn read(&mut self, data: &[u8]) -> Result<body::Body, u16> {
+        if self.start == 0 {
+            self.header_block(data)?;
+        }
+        if let Some(decoder) = &mut self.decoder {
+            let end = decoder.read(data)?;
+            let bytes = decoder.payload().to_vec();
+            return Ok(body::Body { bytes, end, close: self.close });
+        }
+        if self.end > data.len() {
+            return Err(0);
+        }
+        Ok(body::Body {
+            bytes: data[self.start..self.end].to_vec(),
+            end: self.end,
+            close: self.close,
+        })
+    }
+}

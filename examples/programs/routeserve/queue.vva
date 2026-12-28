@@ -1,0 +1,138 @@
+use crate::jobs::{self, Job, Stats};
+use crate::transport::Reactor;
+
+// Only the reactor owns File values. No socket or erased callback enters
+// the parallel region. One writable event advances one partial write.
+pub struct Endpoint {
+    socket: Option<File>,
+    pub job: Job,
+    token: usize,
+    sent: usize,
+    interest: u8,
+}
+
+pub fn register(io: &mut Reactor, mut socket: File, token: usize) -> Result<Endpoint, i64> {
+    io.ready.watch_file(&mut socket, token, 1)?;
+    Ok(Endpoint {
+        socket: Some(socket),
+        job: jobs::open(),
+        token,
+        sent: 0,
+        interest: 1,
+    })
+}
+
+impl Endpoint {
+    pub fn finished(&self) -> bool {
+        self.socket.is_none()
+    }
+
+    fn receive(&mut self) -> Result<(), i64> {
+        let mut block = [0u8; 4096];
+        let room = (8192 - self.job.input.len()).min(block.len());
+        if room == 0 {
+            return Err(90);
+        }
+        if let Some(socket) = &mut self.socket {
+            match socket.read(&mut block[..room]) {
+                Ok(n) => {
+                    self.job.input.extend_from_slice(&block[..n]);
+                    self.job.eof = n == 0;
+                    self.job.ready = true;
+                }
+                Err(4) | Err(11) => {}
+                Err(errno) => return Err(errno),
+            }
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), i64> {
+        if let Some(socket) = &mut self.socket {
+            match socket.write(&self.job.wire[self.sent..]) {
+                Ok(0) => return Err(32),
+                Ok(n) => {
+                    self.sent += n;
+                    if self.sent == self.job.wire.len() {
+                        self.sent = 0;
+                        self.job.wire.clear();
+                    }
+                }
+                Err(4) | Err(11) => {}
+                Err(errno) => return Err(errno),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn step(&mut self, token: usize) -> Result<(), i64> {
+        if token != self.token || self.finished() {
+            return Ok(());
+        }
+        if self.interest == 1 {
+            self.receive()
+        } else {
+            self.flush()
+        }
+    }
+
+    fn watch(&mut self, io: &mut Reactor, interest: u8) -> Result<(), i64> {
+        if self.interest != interest {
+            if let Some(socket) = &mut self.socket {
+                io.ready.watch_file(socket, self.token, interest)?;
+            }
+            self.interest = interest;
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, io: &mut Reactor) -> Result<(), i64> {
+        if let Some(socket) = &mut self.socket {
+            io.ready.unwatch_file(socket)?;
+        }
+        self.socket = None;
+        Ok(())
+    }
+
+    // Stop reading while a reply is queued. A client's close cannot
+    // discard bytes still waiting for a writable notification.
+    pub fn settle(&mut self, io: &mut Reactor, stats: &Stats, out: &mut Stdout) -> Result<(), i64> {
+        if self.finished() {
+            return Ok(());
+        }
+        if !self.job.wire.is_empty() {
+            return self.watch(io, 2);
+        }
+        if stats.closed || self.job.eof {
+            self.close(io)?;
+            let summary = format!(
+                "done {} {} {} {} {}\n",
+                self.token, stats.requests, stats.consumed, stats.closed, stats.rejected
+            );
+            out.write(summary.as_bytes());
+            return Ok(());
+        }
+        self.watch(io, 1)
+    }
+}
+
+pub fn receive(io: &mut Reactor, left: &mut Endpoint, right: &mut Endpoint) -> Result<(), i64> {
+    loop {
+        if io.clock.nanoseconds()? >= io.deadline {
+            return Err(110);
+        }
+        let events = match io.ready.wait(&mut io.clock, io.deadline) {
+            Ok(events) => events,
+            Err(4) => continue,
+            Err(errno) => return Err(errno),
+        };
+        if events.is_empty() {
+            return Err(110);
+        }
+        for (token, _) in events {
+            left.step(token)?;
+            right.step(token)?;
+        }
+        return Ok(());
+    }
+}

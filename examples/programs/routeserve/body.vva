@@ -1,0 +1,81 @@
+use crate::headers::Headers;
+
+pub struct Body {
+    pub bytes: Vec<u8>,
+    pub end: usize,
+    pub close: bool,
+}
+
+pub fn length(value: &str) -> Result<usize, u16> {
+    if value.is_empty() || !value.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(400);
+    }
+    let mut size = 0usize;
+    for byte in value.bytes() {
+        size = size * 10 + (byte - 48) as usize;
+        if size > 2048 {
+            return Err(413);
+        }
+    }
+    Ok(size)
+}
+
+pub fn framing(headers: &Headers) -> Result<Framing, u16> {
+    let mut declared = None;
+    let mut chunked = false;
+    let mut close = false;
+    for field in &headers.fields {
+        if field.name.eq_ignore_ascii_case("content-length") {
+            if declared.is_some() {
+                return Err(400);
+            }
+            declared = Some(length(field.value)?);
+        }
+        if field.name.eq_ignore_ascii_case("expect") {
+            return Err(417);
+        }
+        if field.name.eq_ignore_ascii_case("connection") {
+            for tag in field.value.split(',') {
+                let name = tag.trim();
+                if name.is_empty() || !name.bytes().all(crate::line::token) {
+                    return Err(400);
+                }
+                if name.eq_ignore_ascii_case("close") {
+                    close = true;
+                }
+            }
+        }
+        if field.name.eq_ignore_ascii_case("transfer-encoding") {
+            if chunked || !field.value.eq_ignore_ascii_case("chunked") {
+                return Err(400);
+            }
+            chunked = true;
+        }
+    }
+    if chunked {
+        if declared.is_some() {
+            return Err(400);
+        }
+        return Ok(Framing { close, chunked, length: 0 });
+    }
+    Ok(Framing { close, chunked, length: declared.unwrap_or(0) })
+}
+
+pub struct Framing {
+    pub close: bool,
+    pub chunked: bool,
+    pub length: usize,
+}
+
+pub fn parse(data: &[u8], headers: &Headers) -> Result<Body, u16> {
+    let mut reader = crate::reader::begin();
+    reader.configure(headers)?;
+    reader.read(data)
+}
+
+pub fn describe(body: &Body, data: &[u8]) -> Vec<u8> {
+    let mut bytes = format!("{} {} {}\n", body.end, body.close, body.bytes.len()).into_bytes();
+    bytes.extend_from_slice(&body.bytes);
+    bytes.extend_from_slice(&data[body.end..]);
+    bytes
+}
