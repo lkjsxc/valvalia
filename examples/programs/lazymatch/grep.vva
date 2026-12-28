@@ -1,7 +1,7 @@
 //! Search UTF-8 paths below a read-only grant. Lines and matches are bytes.
 use crate::matcher::{self, Matcher};
 use crate::nfa::Program;
-use crate::{error, dfa, simulation};
+use crate::{batch, error};
 
 pub struct Options {
     pub number: bool,
@@ -114,18 +114,5 @@ pub fn command(args: &[Vec<u8>], files: &mut ReadDirectory) -> Result<Vec<u8>, e
     let flags = options(args)?;
     let pattern = &args[flags.pattern];
     let p = error::compile(pattern)?;
-    let paths = &args[flags.pattern + 1..];
-    let mut output = Vec::new();
-    for bytes in paths {
-        let path = std::str::from_utf8(bytes).map_err(|_| "invalid path".to_string())?;
-        let text = read(files, path)?;
-        let label = if paths.len() == 1 { "" } else { path };
-        let content = if flags.dfa {
-            scan(&p, dfa::Lazy { limit: 128 }, &flags, label, &text)
-        } else {
-            scan(&p, simulation::Simulation {}, &flags, label, &text)
-        };
-        output.extend_from_slice(&content);
-    }
-    Ok(output)
+    Ok(batch::run(&p, &flags, &args[flags.pattern + 1..], files)?)
 }

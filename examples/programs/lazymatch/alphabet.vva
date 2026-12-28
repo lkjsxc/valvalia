@@ -1,5 +1,5 @@
-//! Cut the byte line at every predicate boundary. Alternating between
-//! adjacent columns cannot change any predicate inside a single column.
+//! Cut the byte line at every predicate boundary. All bytes in a column
+//! give identical answers to every consuming instruction in the program.
 use crate::syntax::{Node, lower};
 use crate::nfa::Program;
 

@@ -108,7 +108,6 @@ def cases(stage):
             for mode in ("bool", "dfa"):
                 yield [mode, pattern, ""], f"error {at} {reason}"
 
-
     if stage >= 11:
         for p, t in [
             ("a+b", "zaaaaa!aaaab"), ("[ab]+c", "zababxabc"), ("a+b", "zaaaa"),
@@ -118,7 +117,6 @@ def cases(stage):
         ]:
             for mode in ("long", "dfa-long"):
                 yield [mode, p, t], span(longest(p, t))
-
 
     if stage >= 12:
         for p, prefix, t in [
@@ -148,7 +146,6 @@ def cases(stage):
             for mode in ("bool", "dfa"):
                 yield [mode, p, t], str(bool(re.search(p, t))).lower()
             yield ["span", p, t], span(re.search(p, t))
-
 
     if stage >= 13:
         for p, t in [("(a)(b)?", "ab-a"), ("([A-Z])([0-9]+)", "A2-B345"),
@@ -222,21 +219,34 @@ def run(engine, stage):
     with tempfile.TemporaryDirectory(dir=root) as temp:
         ir = Path(temp) / "main.vvair"
         subprocess.run([cc, "ir", HERE / "main.vva", "-o", ir], timeout=120, check=True)
-        cmd = [cc, "run", ir, "--engine", engine, "--grant", "args", "--grant", "out",
-               "--grant", "files=" + str(HERE / "fixtures"), "--"]
-        count = check(cmd, stage)
+        cmd = [cc, "run", ir, "--engine", engine, "--grant", "args", "--grant", "out"]
+        empty = Path(temp) / "empty"
+        empty.mkdir()
+        files = HERE / "fixtures" if stage >= 9 else empty
+        count = check([*cmd, "--grant", f"files={files}", "--"], stage)
         if stage >= 11:
             from speed import measure
             count += measure(engine, HERE / "bench.vva", root)
         if stage >= 13:
             from ownership import checks
             count += checks(cc, engine, Path(temp))
-    print(f"{engine} through {stage} complete {count}/{count}")
+        if stage >= 14:
+            import mutation
+            import parallel
+            count += mutation.check(cc, engine, ir, Path(temp))
+            count += parallel.compare(cmd, Path(temp) / "eight")
+            if engine == "native":
+                count += parallel.native_threads(cc, ir, Path(temp))
+    planned = [60, 86, 107, 123, 372, 378, 382, 392, 404, 444, 476, 590, 606, 616]
+    expected = planned[stage - 1] + (2 if stage == 14 and engine == "native" else 0)
+    if count != expected:
+        raise AssertionError(f"incomplete stage {stage}: {count}/{expected}")
+    print(f"{engine} through {stage} complete {count}/{expected}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("engine", choices=["native", "interpreter"])
-    ap.add_argument("--through", required=True, type=int)
+    ap.add_argument("--through", required=True, type=int, choices=range(1, 15))
     opts = ap.parse_args()
     run(opts.engine, opts.through)
